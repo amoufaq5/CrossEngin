@@ -151,6 +151,12 @@ import {
 import { buildClassifiedFieldIndex, type WriteMaskMode } from "./write-mask.js";
 import type { EntityWriteAuditor } from "./entity-audit.js";
 import { buildWriteSurfaces, type EffectStamp, type WriteSurface } from "./write-surface.js";
+import {
+  buildSubjectAccessHandler,
+  SUBJECT_ACCESS_OPERATION_ID,
+  SUBJECT_ACCESS_PATH_SEGMENTS,
+  type SubjectAccessOptions,
+} from "./subject-access.js";
 
 export interface OperateRuntimeOptions {
   readonly store: EntityStore;
@@ -336,6 +342,12 @@ export interface OperateRuntimeOptions {
    * enqueues the caller tenant's `userInvoked` jobs for a named action. Omit to not expose it.
    */
   readonly jobInvoker?: JobInvoker;
+  /**
+   * The GDPR Article 15/20 export (ADR-0488): when set, registers
+   * `POST /v1/meta/subject-access/export` over this compile's own manifest and store, so a tenant
+   * serving its own activated manifest is answered from that manifest's identifiers.
+   */
+  readonly subjectAccess?: SubjectAccessOptions;
   /**
    * Roles permitted to call `POST /v1/meta/jobs/invoke`. When set, the endpoint is role-gated
    * (fail-closed); omit to leave it open to any authenticated tenant principal.
@@ -1615,6 +1627,30 @@ export function compileOperateServer(
           ? { allowedRoles: new Set<string>(options.jobInvokeRoles as readonly string[]) }
           : {}),
         ...(options.jobInvokeActionRoles !== undefined ? { rolesByAction: options.jobInvokeActionRoles } : {}),
+      }),
+    );
+  }
+
+  // The subject-access export, ungated by the subscription check: a controller must be able to
+  // answer an Article 15 request whatever the state of its plan.
+  if (options.subjectAccess !== undefined) {
+    routes.register(literalRoute(SUBJECT_ACCESS_OPERATION_ID, "POST", [...SUBJECT_ACCESS_PATH_SEGMENTS]));
+    handlers.register(
+      SUBJECT_ACCESS_OPERATION_ID,
+      buildSubjectAccessHandler({
+        store,
+        permissions: ctx.permissions,
+        roles,
+        principalRoles: options.principalRoles,
+        classifiedFields: classifiedFieldIndex,
+        ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
+        ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
+        ...(options.abacBatchEvaluator !== undefined
+          ? { abacBatchEvaluator: options.abacBatchEvaluator }
+          : {}),
+        ...(options.clock !== undefined ? { clock: options.clock } : {}),
+        manifest,
+        options: options.subjectAccess,
       }),
     );
   }

@@ -912,12 +912,14 @@ said one person's data had been erased while every person's had been. The deleti
 refuses that kind before it opens a transaction, so the runner cannot mount without saying which it
 means. If you do not run the unattended runner, you do not need this flag.
 
-**Erasure is the only GDPR data-subject right this deployment has a route for.** It cannot answer a
-subject access request (Article 15) or a portability request (Article 20) by any route, flag or
-scheduler: the `data-lineage` package models both as contracts and nothing in the binary imports
-it, and nothing writes a tenant data export either. What exists is whole-tenant erasure, above —
-so before you promise a tenant GDPR compliance, know that answering "what do you hold about me"
-and "give me my data" is work you would do by hand against the database.
+**Erasure is not the only GDPR data-subject right with a route, but the other one is opt-in.**
+`--subject-access-role <role>` mounts the Article 15 (access) and Article 20 (portability) export a
+tenant's administrator runs for one person, found by a field the manifest marks `dataSubject` — see
+`README.md`'s *Answering a subject access request*. Nothing passes it by default, so on a stack you
+have not changed, answering "what do you hold about me" is still work you would do by hand. What it
+is not: a request handle with an Article 12(3) clock (the `data-lineage` package models one and
+nothing in the binary imports it), a per-subject *erasure* (Article 17 here is still whole-tenant),
+or a search across identifiers it was not given.
 
 **`--workflow-workers` and `--schedule-ms` run five of `erp-core`'s fourteen jobs.** Since ADR-0430
 the job worker has real handlers for overdue invoices, reorder points, depreciation, sales-order →

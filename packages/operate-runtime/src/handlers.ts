@@ -213,7 +213,7 @@ export interface HandlerContext {
   readonly clock?: { now(): Date };
 }
 
-function authPrincipal(
+export function authPrincipal(
   resolved: ResolvedPrincipal | null,
   principalRoles: HandlerContext["principalRoles"],
 ): Principal {

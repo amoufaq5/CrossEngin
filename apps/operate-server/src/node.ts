@@ -35,6 +35,7 @@ import {
 import { META_TABLES } from "@crossengin/kernel/bootstrap";
 import {
   ManifestSchema,
+  dataSubjectIdentifiers,
   producibleEntityEventNames,
   resolveManifest,
   type Manifest,
@@ -306,6 +307,7 @@ import { templateContentSource } from "./delivery-content.js";
 import { PostgresAuditEmitter, auditActor, auditEntry } from "./audit-log-store.js";
 import { AmbientTransactions } from "./ambient-transaction.js";
 import { buildEntityAuditRecorder, type EntityAuditRecorder } from "./entity-audit-recorder.js";
+import { buildSubjectAccessOptions } from "./subject-access-recorder.js";
 import { formatTenantSchemaRefusal } from "./tenant-schema-refusal-log.js";
 import { buildLoginAuditRecorder } from "./login-audit.js";
 import {
@@ -333,6 +335,7 @@ import {
   temporalFieldIndexFromManifest,
   withDatetimeWireType,
   withDecimalWireType,
+  type SubjectAccessOptions,
   type TransactionalEntityStore,
 } from "@crossengin/operate-runtime";
 import { columnPlansForManifest, verifyColumnSchema } from "@crossengin/operate-runtime-pg";
@@ -2614,6 +2617,35 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // Said here, after the trail is built, because whether a deleted or moved line counts against its
   // approver is read from that trail and the line has to say which.
   console.info(formatSegregationOfDuties(manifest, options.segregationOfDuties, entityAudit !== null));
+  // The GDPR Article 15/20 export (ADR-0488). `cli.ts` refuses the role without a Postgres store and
+  // without `--credential-login`, so reaching a grant here means the emitter and the pepper exist;
+  // the two conditions are re-read rather than asserted because a refusal elsewhere must not turn
+  // into a mounted route that 503s on every export.
+  let subjectAccess: SubjectAccessOptions | undefined;
+  if (options.subjectAccessRoles.length > 0 && auditEmitter !== null && credentialAuth?.ok === true) {
+    const emitter = auditEmitter;
+    subjectAccess = buildSubjectAccessOptions({
+      roles: options.subjectAccessRoles,
+      ceiling: options.subjectAccessCeiling,
+      pepper: credentialAuth.material.pepper,
+      emit: (entry) => emitter.emit(entry),
+    });
+    console.info(
+      `[subject-access] POST /v1/meta/subject-access/export for roles: ${options.subjectAccessRoles.join(", ")};` +
+        ` ${dataSubjectIdentifiers(manifest).length.toString()} dataSubject identifier(s) in this manifest;` +
+        ` reads at most ${subjectAccess.ceiling.toString()} rows and says so past it; each export is recorded` +
+        ` in meta.audit_log first, the identifier as a keyed digest`,
+    );
+  } else if (options.subjectAccessRoles.length > 0) {
+    console.warn(
+      "[subject-access] NOT mounted: the export needs an audit emitter and --credential-login's pepper",
+    );
+  } else {
+    console.info(
+      "[subject-access] GDPR Article 15/20 export not mounted (no --subject-access-role); a subject" +
+        " access request is answered by hand",
+    );
+  }
   /**
    * The emitter, for a surface that has already established it has a connection.
    *
@@ -5578,6 +5610,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     allowUncoveredSettlement: options.allowUncoveredSettlement,
     segregationOfDuties: options.segregationOfDuties,
     ...(entityAudit !== null ? { entityAudit } : {}),
+    ...(subjectAccess !== undefined ? { subjectAccess } : {}),
     ...(abac !== undefined ? { abac } : {}),
     ...(sessionRevocation !== undefined ? { sessionRevocation } : {}),
     ...(sessionStanding !== undefined ? { sessionStanding } : {}),
@@ -6666,6 +6699,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           segregationOfDuties: options.segregationOfDuties,
           // The same recorder, so a tenant serving its own manifest has its writes recorded too.
           ...(entityAudit !== null ? { entityAudit } : {}),
+          // The same export, answered from the tenant's own manifest and store, which is the only
+          // place that tenant's identifiers are declared.
+          ...(subjectAccess !== undefined ? { subjectAccess } : {}),
           // One policy layer for every gateway: a policy key is a deployment declaration and an
           // attribute is a fact about a membership in the tenant being served, so neither varies
           // with whose manifest is compiled. The per-tenant manifest's own obligations are checked

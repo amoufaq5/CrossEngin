@@ -1,0 +1,583 @@
+import { principalUserId } from "@crossengin/api-gateway";
+import type { Handler, HandlerOutput } from "@crossengin/api-gateway-runtime";
+import {
+  computeClassifiedFieldRedactionForRecords,
+  rbacCheckForRecords,
+  type Principal,
+} from "@crossengin/auth";
+import { resolvedFields } from "@crossengin/kernel/ddl";
+import {
+  dataSubjectEdges,
+  dataSubjectIdentifiers,
+  manifestHash,
+  type DataSubjectEdge,
+  type DataSubjectIdentifier,
+  type Manifest,
+} from "@crossengin/kernel/manifest";
+
+import type { HandlerContext } from "./handlers.js";
+import { authPrincipal } from "./handlers.js";
+import { drainList } from "./list-drain.js";
+import { ListSurfaceUnserveable, type EntityRecord, type ListFilter } from "./store.js";
+
+/*
+ * GDPR Article 15 (access) and Article 20 (portability), as a tool for the tenant's administrator
+ * (ADR-0488). The tenant is the controller and the platform its processor, so this answers the
+ * controller's question — *what does my deployment hold about this person* — in a machine-readable
+ * form the controller reviews and then hands on. It is not a route a data subject calls.
+ */
+
+export const SUBJECT_ACCESS_OPERATION_ID = "meta.subjectAccess.export";
+export const SUBJECT_ACCESS_PATH_SEGMENTS = ["v1", "meta", "subject-access", "export"] as const;
+
+/** The format tag every export carries, so the document says which shape it is without a header. */
+export const SUBJECT_ACCESS_EXPORT_FORMAT = "crossengin.subject-access.v1";
+
+/**
+ * The most rows one export reads, across every section. A bounded reading that says how far it
+ * looked (`READ_CEILING_EFFECT.report`), never a silent truncation: past it the export answers
+ * `complete: false`, names the sections that stopped and the edges it never reached.
+ */
+export const DEFAULT_SUBJECT_ACCESS_CEILING = 10_000;
+export const MIN_SUBJECT_ACCESS_CEILING = 100;
+export const MAX_SUBJECT_ACCESS_CEILING = 100_000;
+
+/** Ids per `in` filter, so a subject with many owned records does not build one unbounded list. */
+const ID_CHUNK = 200;
+const MAX_IDENTIFIER_LENGTH = 1024;
+
+/**
+ * How a section's records stand to the subject.
+ *
+ * `subject` — matched by the identifier the request named. `owned` — reached over a cascade
+ * relation from a record already in the export, so it is part of the subject's data and is itself
+ * expanded. `references` — names one of those records over a plain reference and is about something
+ * else; exported, never expanded. See `DATA_SUBJECT_EDGE_KINDS` for why one hop and not two.
+ */
+export const SUBJECT_ACCESS_RELATIONS = ["subject", "owned", "references"] as const;
+export type SubjectAccessRelation = (typeof SUBJECT_ACCESS_RELATIONS)[number];
+
+/** How an identifier was compared: case-folded for an email, exact for every other kind. */
+export const SUBJECT_MATCHING = ["case_insensitive", "exact"] as const;
+export type SubjectMatching = (typeof SUBJECT_MATCHING)[number];
+
+export interface SubjectAccessSection {
+  readonly entity: string;
+  readonly relation: SubjectAccessRelation;
+  /** The identifier field for `subject`; the reference field and what it names otherwise. */
+  readonly via: { readonly field: string; readonly target: string | null };
+  /** False when this section's read stopped at the ceiling. */
+  readonly complete: boolean;
+  /**
+   * The section's entity itself carries a `dataSubject` identifier, so its records are about other
+   * people too — a direct report naming the subject as manager is that report's own employee
+   * record. Article 15(4): the controller reviews these before handing the export on.
+   */
+  readonly containsOtherDataSubjects: boolean;
+  readonly records: readonly EntityRecord[];
+}
+
+export interface SubjectAccessExport {
+  readonly format: typeof SUBJECT_ACCESS_EXPORT_FORMAT;
+  readonly generatedAt: string;
+  readonly tenantId: string;
+  readonly manifest: { readonly name: string; readonly slug: string; readonly version: string; readonly hash: string };
+  readonly subject: {
+    readonly entity: string;
+    readonly field: string;
+    readonly value: string;
+    readonly matching: SubjectMatching;
+  };
+  readonly ceiling: number;
+  /** Rows read, counting rows a filter returned and the identifier comparison then rejected. */
+  readonly rowsRead: number;
+  readonly recordCount: number;
+  /** True iff every section was read in full and every edge was reached. */
+  readonly complete: boolean;
+  readonly sections: readonly SubjectAccessSection[];
+  /** Edges the ceiling left unread: `<entity>.<field> -> <target>`. Empty when `complete`. */
+  readonly unreached: readonly string[];
+  /**
+   * The manifest's other identifiers. This export searched one field on one entity; the same person
+   * may be held under another (an employee who is also a contact), and guessing that two values
+   * name one person is the controller's call, not this route's.
+   */
+  readonly otherIdentifiers: readonly { readonly entity: string; readonly field: string }[];
+  /** What this export does not follow, said rather than implied by an absence. */
+  readonly notFollowed: readonly string[];
+}
+
+const NOT_FOLLOWED = [
+  "outbound references from the subject's records (the department, the account they belong to)",
+  "many_to_many associations",
+  "references held in an array field",
+  "past values held in the audit trail (meta.audit_log), which this export does not read",
+] as const;
+
+/** What an export records about itself. The identifier is a digest, never the value. */
+export interface SubjectAccessExportEvent {
+  readonly tenantId: string;
+  readonly at: string;
+  /** The person who ran the export: a credential naming nobody is refused before anything is read. */
+  readonly actorUserId: string;
+  readonly entity: string;
+  readonly field: string;
+  readonly identifierDigest: string;
+  readonly recordCount: number;
+  readonly complete: boolean;
+  readonly sections: readonly { readonly entity: string; readonly relation: SubjectAccessRelation; readonly records: number }[];
+}
+
+export interface SubjectAccessOptions {
+  /** Roles granted the export. Empty grants nobody; the route is not mounted without one. */
+  readonly roles: ReadonlySet<string>;
+  readonly ceiling: number;
+  /**
+   * A keyed digest of the identifier, for the record. Keyed and never a bare hash: the record
+   * outlives an Article 17 erasure, and an unkeyed digest of an email is confirmable by anyone who
+   * holds the log and a candidate address (ADR-0464's reason).
+   */
+  readonly digestIdentifier: (tenantId: string, entity: string, field: string, value: string) => string;
+  /**
+   * Records the export **before** it is served; a throw answers 503 and serves nothing, because an
+   * unrecordable disclosure of personal data is refused rather than served unaccounted (ADR-0313).
+   * The event carries the digest and the counts, and nothing that names the person.
+   */
+  readonly record: (event: SubjectAccessExportEvent) => Promise<void>;
+}
+
+export type SubjectAccessContext = Pick<
+  HandlerContext,
+  | "store"
+  | "permissions"
+  | "roles"
+  | "principalRoles"
+  | "policyForEntity"
+  | "classifiedFields"
+  | "abacEvaluator"
+  | "abacBatchEvaluator"
+  | "clock"
+> & {
+  readonly manifest: Manifest;
+  readonly options: SubjectAccessOptions;
+};
+
+export interface SubjectAccessRefusal {
+  readonly entity: string;
+  readonly reason: "entity_read_not_granted" | "classified_fields_not_readable";
+  readonly fields?: readonly string[];
+}
+
+function json(status: number, body: unknown): HandlerOutput {
+  return { kind: "json", status, body };
+}
+
+function sameIdentifier(stored: unknown, value: string, matching: SubjectMatching): boolean {
+  // An identifier kind is text or an integer; any other stored shape names nobody by equality.
+  const text =
+    typeof stored === "string" ? stored : typeof stored === "number" || typeof stored === "bigint" ? stored.toString() : null;
+  if (text === null) return false;
+  return matching === "case_insensitive" ? text.toLowerCase() === value.toLowerCase() : text === value;
+}
+
+interface ReadBudget {
+  remaining: number;
+  rowsRead: number;
+}
+
+/**
+ * Reads `entity` under `filters`, keeping the records `keep` accepts, within the shared budget.
+ * Answers whether the read was complete.
+ */
+async function boundedRead(
+  ctx: SubjectAccessContext,
+  tenantId: string,
+  entity: string,
+  filters: readonly ListFilter[],
+  budget: ReadBudget,
+  keep: (record: EntityRecord) => boolean,
+  into: EntityRecord[],
+): Promise<boolean> {
+  if (budget.remaining <= 0) return false;
+  const outcome = await drainList(
+    ctx.store,
+    tenantId,
+    entity,
+    { sort: [], filters },
+    { ceiling: budget.remaining },
+    (page) => {
+      for (const record of page) if (keep(record)) into.push(record);
+    },
+  );
+  budget.remaining -= outcome.records;
+  budget.rowsRead += outcome.records;
+  return outcome.complete;
+}
+
+/**
+ * The subject's own records. Filtered by the store where the store can serve the filter; where it
+ * declines — an encrypted column on the column store, which no SQL can compare (ADR-0359) — the
+ * entity is read whole and compared here, against the same budget, so the fallback is slower and
+ * never silently narrower.
+ */
+async function readSubjectRecords(
+  ctx: SubjectAccessContext,
+  tenantId: string,
+  identifier: DataSubjectIdentifier,
+  value: string,
+  matching: SubjectMatching,
+  budget: ReadBudget,
+): Promise<{ records: EntityRecord[]; complete: boolean }> {
+  const keep = (r: EntityRecord): boolean => sameIdentifier(r[identifier.field], value, matching);
+  const records: EntityRecord[] = [];
+  // A case-folded match pre-filters with `contains`, a superset the comparison above then narrows —
+  // except for a value holding a backslash, which `ILIKE` reads as its escape character, so the
+  // pre-filter would be *narrower* than the value and lose the row. That value reads the entity.
+  if (matching === "case_insensitive" && value.includes("\\")) {
+    const complete = await boundedRead(ctx, tenantId, identifier.entity, [], budget, keep, records);
+    return { records, complete };
+  }
+  const filter: ListFilter =
+    matching === "case_insensitive"
+      ? { field: identifier.field, op: "contains", value }
+      : { field: identifier.field, op: "eq", value };
+  try {
+    const complete = await boundedRead(ctx, tenantId, identifier.entity, [filter], budget, keep, records);
+    return { records, complete };
+  } catch (err) {
+    if (!(err instanceof ListSurfaceUnserveable)) throw err;
+    const scanned: EntityRecord[] = [];
+    const complete = await boundedRead(ctx, tenantId, identifier.entity, [], budget, keep, scanned);
+    return { records: scanned, complete };
+  }
+}
+
+interface Walk {
+  readonly sections: SubjectAccessSection[];
+  readonly unreached: string[];
+}
+
+function edgeLabel(edge: DataSubjectEdge): string {
+  return `${edge.entity}.${edge.field} -> ${edge.target}`;
+}
+
+/**
+ * The owned closure and one plain hop, breadth first.
+ *
+ * A record is exported once: one reached as owned is never repeated as a reference, and the first
+ * edge that reaches a record names it. Owned records are expanded until nothing new is reached, which
+ * terminates because each round only adds records not seen before.
+ */
+async function walk(
+  ctx: SubjectAccessContext,
+  tenantId: string,
+  subject: SubjectAccessSection,
+  budget: ReadBudget,
+  subjectEntities: ReadonlySet<string>,
+): Promise<Walk> {
+  const edges = dataSubjectEdges(ctx.manifest);
+  const sections: SubjectAccessSection[] = [subject];
+  const unreached: string[] = [];
+  const seen = new Set<string>(subject.records.map((r) => `${subject.entity}:${String(r.id)}`));
+  let frontier = new Map<string, string[]>([[subject.entity, subject.records.map((r) => String(r.id))]]);
+  const owned = new Map<string, string[]>(frontier);
+
+  // Owned closure.
+  while (frontier.size > 0) {
+    const next = new Map<string, string[]>();
+    for (const edge of edges) {
+      if (edge.kind !== "owned") continue;
+      const ids = frontier.get(edge.target);
+      if (ids === undefined || ids.length === 0) continue;
+      const section = await readEdge(ctx, tenantId, edge, ids, budget, seen, subjectEntities, "owned");
+      if (section === null) {
+        unreached.push(edgeLabel(edge));
+        continue;
+      }
+      if (section.records.length === 0 && section.complete) continue;
+      sections.push(section);
+      const added = section.records.map((r) => String(r.id));
+      next.set(edge.entity, [...(next.get(edge.entity) ?? []), ...added]);
+      owned.set(edge.entity, [...(owned.get(edge.entity) ?? []), ...added]);
+    }
+    frontier = next;
+  }
+
+  // One plain hop from everything the subject owns.
+  for (const edge of edges) {
+    if (edge.kind !== "references") continue;
+    const ids = owned.get(edge.target);
+    if (ids === undefined || ids.length === 0) continue;
+    const section = await readEdge(ctx, tenantId, edge, ids, budget, seen, subjectEntities, "references");
+    if (section === null) {
+      unreached.push(edgeLabel(edge));
+      continue;
+    }
+    if (section.records.length === 0 && section.complete) continue;
+    sections.push(section);
+  }
+  return { sections, unreached };
+}
+
+/** `null` when the budget was spent before this edge could be read at all. */
+async function readEdge(
+  ctx: SubjectAccessContext,
+  tenantId: string,
+  edge: DataSubjectEdge,
+  ids: readonly string[],
+  budget: ReadBudget,
+  seen: Set<string>,
+  subjectEntities: ReadonlySet<string>,
+  relation: "owned" | "references",
+): Promise<SubjectAccessSection | null> {
+  if (budget.remaining <= 0) return null;
+  const records: EntityRecord[] = [];
+  let complete = true;
+  for (let i = 0; i < ids.length; i += ID_CHUNK) {
+    const chunk = ids.slice(i, i + ID_CHUNK);
+    const keep = (r: EntityRecord): boolean => {
+      const key = `${edge.entity}:${String(r.id)}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    };
+    const filter: ListFilter = { field: edge.field, op: "in", value: chunk };
+    const read = await boundedRead(ctx, tenantId, edge.entity, [filter], budget, keep, records);
+    if (!read) {
+      complete = false;
+      break;
+    }
+  }
+  return {
+    entity: edge.entity,
+    relation,
+    via: { field: edge.field, target: edge.target },
+    complete,
+    containsOtherDataSubjects: subjectEntities.has(edge.entity),
+    records,
+  };
+}
+
+/**
+ * The export is an act on the administrator's own grants: it may disclose nothing their ordinary
+ * reads would withhold. So every section must be readable entity-wide **and** field by field, with
+ * each record's own ABAC obligations discharged against that record; one that is not refuses the
+ * whole export by name rather than serving it with fields or records missing — an Article 15 answer
+ * that silently omits a classified field reads as complete and is not (ADR-0337's falsely-true
+ * direction). The remedy is a grant the refusal names, which a deployment gives by role.
+ *
+ * Checked over the sections that hold records, so an entity the export never touched cannot refuse
+ * it. The cost is stated: a refusal tells the administrator that such records exist, which the
+ * subject-access grant, a deliberate high privilege, is entitled to know.
+ */
+function grantRefusals(
+  ctx: SubjectAccessContext,
+  principal: Principal,
+  sections: readonly SubjectAccessSection[],
+): readonly SubjectAccessRefusal[] {
+  const byEntity = new Map<string, EntityRecord[]>();
+  for (const section of sections) {
+    if (section.records.length === 0) continue;
+    byEntity.set(section.entity, [...(byEntity.get(section.entity) ?? []), ...section.records]);
+  }
+  const refusals: SubjectAccessRefusal[] = [];
+  for (const [entity, records] of byEntity) {
+    const decisions = rbacCheckForRecords(
+      {
+        principal,
+        permissions: ctx.permissions,
+        roles: ctx.roles,
+        entity,
+        operation: "read",
+        ...(ctx.abacEvaluator !== undefined ? { abacEvaluator: ctx.abacEvaluator } : {}),
+        ...(ctx.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: ctx.abacBatchEvaluator } : {}),
+      },
+      records,
+    );
+    if (decisions.some((d) => !d.allowed)) {
+      refusals.push({ entity, reason: "entity_read_not_granted" });
+      continue;
+    }
+    const classified = ctx.classifiedFields?.get(entity) ?? [];
+    if (classified.length === 0) continue;
+    const redactions = computeClassifiedFieldRedactionForRecords(
+      principal,
+      ctx.permissions[entity] ?? {},
+      ctx.roles,
+      classified,
+      ctx.policyForEntity?.(entity),
+      {
+        entity,
+        ...(ctx.abacEvaluator !== undefined ? { evaluator: ctx.abacEvaluator } : {}),
+        ...(ctx.abacBatchEvaluator !== undefined ? { evaluateBatch: ctx.abacBatchEvaluator } : {}),
+      },
+      records,
+    );
+    const withheld = [...new Set(redactions.flatMap((r) => r.redacted))].sort();
+    if (withheld.length > 0) {
+      refusals.push({ entity, reason: "classified_fields_not_readable", fields: withheld });
+    }
+  }
+  return refusals;
+}
+
+interface ParsedRequest {
+  readonly entity: string;
+  readonly field: string;
+  readonly value: string;
+}
+
+function parseRequest(body: Record<string, unknown> | null): ParsedRequest | string {
+  if (body === null) return "a JSON body {entity, field, value} is required";
+  const allowed = new Set(["entity", "field", "value"]);
+  const extra = Object.keys(body).filter((k) => !allowed.has(k));
+  if (extra.length > 0) return `unknown key(s): ${extra.sort().join(", ")}`;
+  const { entity, field, value } = body;
+  if (typeof entity !== "string" || entity.length === 0) return "entity must be a non-empty string";
+  if (typeof field !== "string" || field.length === 0) return "field must be a non-empty string";
+  if (typeof value !== "string" || value.trim().length === 0) return "value must be a non-empty string";
+  if (value.length > MAX_IDENTIFIER_LENGTH) {
+    return `value must be at most ${MAX_IDENTIFIER_LENGTH.toString()} characters`;
+  }
+  return { entity, field, value };
+}
+
+/**
+ * `POST /v1/meta/subject-access/export` — every record this tenant holds about one data subject,
+ * found by a `dataSubject` identifier, as one self-describing JSON document.
+ *
+ * POST and not GET so the identifier, which is personal data, travels in a body rather than in a URL
+ * that proxies and access logs keep.
+ */
+export function buildSubjectAccessHandler(ctx: SubjectAccessContext): Handler {
+  const identifiers = dataSubjectIdentifiers(ctx.manifest);
+  const subjectEntities = new Set(identifiers.map((i) => i.entity));
+  const meta = ctx.manifest.meta;
+  const hash = manifestHash(ctx.manifest);
+  const fieldsByEntity = new Map<string, ReadonlySet<string>>(
+    (ctx.manifest.entities ?? []).map((e) => [
+      e.name,
+      new Set(resolvedFields(e, ctx.manifest.traits ?? []).map((f) => f.name)),
+    ]),
+  );
+
+  return async ({ principal, parsedBody }) => {
+    const tenantId = principal?.tenantId ?? null;
+    if (tenantId === null) return json(401, { error: "tenant_required" });
+    const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
+    const held = [primaryRole, ...(secondaryRoles ?? [])];
+    if (!held.some((r) => ctx.options.roles.has(r))) {
+      return json(403, {
+        error: "subject_access_role_required",
+        detail: "a subject-access export needs a role granted by --subject-access-role",
+      });
+    }
+    // A disclosure of a person's data must be attributable to a person, so a credential naming
+    // nobody — the shared bootstrap api-key is a `service_account` on one placeholder id — is
+    // refused before anything is read (ADR-0477's rule for the Article 17 request routes).
+    const actorUserId = principalUserId(principal);
+    if (actorUserId === null) {
+      return json(403, {
+        error: "principal_names_no_person",
+        detail: "a subject-access export must be run by a person's session, not a shared credential",
+      });
+    }
+    const request = parseRequest(parsedBody);
+    if (typeof request === "string") {
+      return json(400, { error: "subject_access_request_invalid", detail: request });
+    }
+    const known = fieldsByEntity.get(request.entity);
+    if (known === undefined || !known.has(request.field)) {
+      return json(400, {
+        error: "subject_identifier_unknown",
+        detail: `${request.entity}.${request.field} is not a field this tenant's manifest declares`,
+      });
+    }
+    const identifier = identifiers.find((i) => i.entity === request.entity && i.field === request.field);
+    if (identifier === undefined) {
+      return json(422, {
+        error: "field_not_a_subject_identifier",
+        detail:
+          `${request.entity}.${request.field} is not marked dataSubject, so this manifest does not ` +
+          `say its value identifies the person a record is about`,
+        identifiers: identifiers.map((i) => `${i.entity}.${i.field}`),
+      });
+    }
+
+    const matching: SubjectMatching = identifier.kind === "email" ? "case_insensitive" : "exact";
+    const budget: ReadBudget = { remaining: ctx.options.ceiling, rowsRead: 0 };
+    const own = await readSubjectRecords(ctx, tenantId, identifier, request.value, matching, budget);
+    const subjectSection: SubjectAccessSection = {
+      entity: identifier.entity,
+      relation: "subject",
+      via: { field: identifier.field, target: null },
+      complete: own.complete,
+      containsOtherDataSubjects: false,
+      records: own.records,
+    };
+    const { sections, unreached } = await walk(ctx, tenantId, subjectSection, budget, subjectEntities);
+
+    const refusals = grantRefusals(ctx, authPrincipal(principal, ctx.principalRoles), sections);
+    if (refusals.length > 0) {
+      return json(403, {
+        error: "subject_access_grant_insufficient",
+        detail:
+          "this export would disclose records or fields your roles cannot read; a subject-access " +
+          "export never withholds, so grant the roles named by these refusals and ask again",
+        refusals,
+      });
+    }
+
+    const at = (ctx.clock?.now() ?? new Date()).toISOString();
+    const complete = sections.every((s) => s.complete) && unreached.length === 0;
+    const recordCount = sections.reduce((n, s) => n + s.records.length, 0);
+    try {
+      await ctx.options.record({
+        tenantId,
+        at,
+        actorUserId,
+        entity: identifier.entity,
+        field: identifier.field,
+        // The comparison form, so two exports that matched the same person digest equally.
+        identifierDigest: ctx.options.digestIdentifier(
+          tenantId,
+          identifier.entity,
+          identifier.field,
+          matching === "case_insensitive" ? request.value.toLowerCase() : request.value,
+        ),
+        recordCount,
+        complete,
+        sections: sections.map((s) => ({ entity: s.entity, relation: s.relation, records: s.records.length })),
+      });
+    } catch {
+      return json(503, {
+        error: "subject_access_unrecordable",
+        detail: "the export could not be recorded, so it was not served",
+      });
+    }
+
+    const body: SubjectAccessExport = {
+      format: SUBJECT_ACCESS_EXPORT_FORMAT,
+      generatedAt: at,
+      tenantId,
+      manifest: { name: meta.name, slug: meta.slug, version: meta.version, hash },
+      subject: { entity: identifier.entity, field: identifier.field, value: request.value, matching },
+      ceiling: ctx.options.ceiling,
+      rowsRead: budget.rowsRead,
+      recordCount,
+      complete,
+      sections,
+      unreached,
+      otherIdentifiers: identifiers
+        .filter((i) => !(i.entity === identifier.entity && i.field === identifier.field))
+        .map((i) => ({ entity: i.entity, field: i.field })),
+      notFollowed: NOT_FOLLOWED,
+    };
+    return { kind: "json", status: 200, headers: { "cache-control": "no-store" }, body };
+  };
+}
+
+/** The ceiling a deployment may configure, refused outside its bounds by the CLI. */
+export function isSubjectAccessCeilingInRange(n: number): boolean {
+  return Number.isInteger(n) && n >= MIN_SUBJECT_ACCESS_CEILING && n <= MAX_SUBJECT_ACCESS_CEILING;
+}

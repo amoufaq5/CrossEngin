@@ -94,9 +94,10 @@ Quick map by concern:
 Three compliance triangles modelled at the contract layer — which is
 not the same as served:
 - **Privacy.** `tenant-lifecycle` (GDPR Art. 17 deletion, served as
-  whole-tenant erasure) + `data-lineage` (Art. 15 access — contracts
-  only: nothing imports the package, so no deployment can answer a
-  subject access or portability request) + `forensics` (legal hold).
+  whole-tenant erasure) + an Art. 15/20 subject export served by
+  `operate-runtime` behind `--subject-access-role` (ADR-0488) +
+  `data-lineage` (the Art. 15 request lifecycle — contracts only:
+  nothing imports the package) + `forensics` (legal hold).
 - **Access control.** `auth` (RBAC/ABAC) + `sso` (federation —
   contracts only and imported by nothing, so no deployment offers
   SAML, OIDC or SCIM sign-in) +

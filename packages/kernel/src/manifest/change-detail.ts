@@ -221,6 +221,33 @@ export function fieldClassificationChanges(
   return out;
 }
 
+export interface FieldDataSubjectChange {
+  readonly entity: string;
+  readonly field: string;
+  readonly source: FieldSource;
+  /** `true` when the field becomes a data-subject identifier, `false` when it stops being one. */
+  readonly marked: boolean;
+}
+
+/**
+ * A `dataSubject` marker added to or removed from a field both manifests resolve to (ADR-0488).
+ *
+ * Neither direction touches a column, which is why no other layer reports it, and neither is
+ * cosmetic: the marker decides which records a GDPR Article 15/20 export can find a person by, so
+ * removing it means a later request keyed on that field is refused rather than answered, and adding
+ * it widens what one export discloses.
+ */
+export function fieldDataSubjectChanges(old: Manifest, next: Manifest): readonly FieldDataSubjectChange[] {
+  const out: FieldDataSubjectChange[] = [];
+  for (const { entity, before, after, source } of commonFields(old, next)) {
+    const was = before.dataSubject === true;
+    const is = after.dataSubject === true;
+    if (was === is) continue;
+    out.push({ entity, field: after.name, source, marked: is });
+  }
+  return out;
+}
+
 export interface RoleInheritanceChange {
   readonly role: string;
   /** Roles this one now inherits: it gains every grant they hold. */

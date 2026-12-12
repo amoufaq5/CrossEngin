@@ -25,6 +25,7 @@ export const PATIENT_ENTITY: Entity = {
       required: true,
       unique: true,
       classification: "phi",
+      dataSubject: true,
     },
     {
       name: "given_name",
@@ -51,7 +52,7 @@ export const PATIENT_ENTITY: Entity = {
       default: { kind: "literal", value: "unknown" },
       classification: "phi",
     },
-    { name: "email", type: { kind: "email" }, classification: "phi" },
+    { name: "email", type: { kind: "email" }, classification: "phi", dataSubject: true },
     { name: "phone", type: { kind: "phone" }, classification: "phi" },
     {
       name: "status",

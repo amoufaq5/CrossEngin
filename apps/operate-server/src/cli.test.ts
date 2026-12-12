@@ -3313,3 +3313,50 @@ describe("--flag-routes (ADR-0489)", () => {
     ).toThrow(/requires a Postgres store/);
   });
 });
+
+describe("--subject-access-role (ADR-0488)", () => {
+  const LOGIN = [
+    "--pack",
+    "erp-core",
+    "--store",
+    "pg",
+    "--jwt-issuer",
+    "https://i.test",
+    "--jwt-audience",
+    "a",
+    "--credential-login",
+  ];
+
+  it("defaults to no grant and no ceiling, which mounts nothing", () => {
+    const o = parseServeArgs(LOGIN);
+    expect(o.subjectAccessRoles).toEqual([]);
+    expect(o.subjectAccessCeiling).toBeNull();
+  });
+
+  it("parses a repeatable grant and a ceiling, inline and spaced", () => {
+    const o = parseServeArgs([...LOGIN, "--subject-access-role=erp_admin", "--subject-access-role", "dpo", "--subject-access-ceiling", "2500"]);
+    expect(o.subjectAccessRoles).toEqual(["erp_admin", "dpo"]);
+    expect(o.subjectAccessCeiling).toBe(2500);
+  });
+
+  it("refuses the memory store, where no export could be recorded", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--subject-access-role=erp_admin"])).toThrow(
+      /--subject-access-role requires a Postgres store/,
+    );
+  });
+
+  it("refuses without --credential-login, whose pepper keys the recorded digest", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--subject-access-role=erp_admin"])).toThrow(
+      /--subject-access-role requires --credential-login/,
+    );
+  });
+
+  it("refuses a ceiling with no grant, and a ceiling out of range rather than clamping it", () => {
+    expect(() => parseServeArgs([...LOGIN, "--subject-access-ceiling=500"])).toThrow(/bounds an export no role is granted/);
+    for (const v of ["99", "100001", "1.5", "lots"]) {
+      expect(() => parseServeArgs([...LOGIN, "--subject-access-role=erp_admin", `--subject-access-ceiling=${v}`])).toThrow(
+        /--subject-access-ceiling must be an integer between 100 and 100000/,
+      );
+    }
+  });
+});

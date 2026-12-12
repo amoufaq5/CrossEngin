@@ -783,6 +783,46 @@ a time. What such a script meets, each measured against a running server
   signed-in user holding an ERP role (a session lasts one hour), or add a spec naming one —
   `<token>:erp_admin:<tenant-uuid>:<user-uuid>` — to `OPERATE_API_KEY_SPECS`.
 
+## Answering a subject access request (GDPR Articles 15 and 20)
+
+Erasure is not the only data-subject right with a route. `--subject-access-role <role>` mounts
+`POST /v1/meta/subject-access/export`, which a tenant's administrator calls to answer "what do you
+hold about me" (Article 15) and "give me my data" (Article 20) in one machine-readable JSON document.
+The tenant is the controller and answers its data subject; this route is its tool, not a route the
+person calls. It needs `--credential-login` (a person's session runs it, and the recorded identifier
+is keyed by the credential pepper) and a Postgres store. Nothing in the shipped compose passes it.
+
+```bash
+curl -sS -X POST https://api.erp.example.com/v1/meta/subject-access/export \
+  -H "authorization: Bearer $SESSION_TOKEN" -H 'content-type: application/json' \
+  -d '{"entity":"Employee","field":"work_email","value":"alice@example.com"}'
+```
+
+What it finds, and what it does not:
+
+- **Only fields the manifest marks `dataSubject: true`** can be searched by — in `erp-core`,
+  `Employee.work_email`, `.personal_email`, `.national_id`, `Contact.email` and `Lead.email`; the
+  vertical packs add `Patient.mrn`/`.email`, `Citizen.national_id`/`.contact_email` and
+  `Student.student_email`. Any other field is a 422 naming the ones that are. An email matches
+  case-insensitively, everything else exactly. The export lists the manifest's *other* identifiers
+  rather than guessing that the same person is also held under one of them — run it again for those.
+- **It follows the subject's own records outward**: records owned through a cascade relation, to
+  any depth (a patient's encounters and their observations), plus one hop of records that merely
+  reference them (a timesheet naming an employee). It does not follow outbound references, many-to-many
+  links or audit history. A section marked `containsOtherDataSubjects: true` holds other people's
+  records too (a direct report naming the subject as manager) — review it before handing the export
+  on (Article 15(4)).
+- **It never withholds.** If your role cannot read an entity, or a classified field, the export would
+  include, it refuses with 403 `subject_access_grant_insufficient` naming each one; grant the role (a
+  secondary role on the membership is enough) and ask again. A healthcare or government deployment's
+  `erp_admin` does not read `Patient` or `Citizen`, so its data-protection officer needs that role too.
+- **It is bounded and says so.** It reads at most `--subject-access-ceiling` rows (default 10,000);
+  past that `complete` is `false` and `unreached` names the edges it never read.
+- **Each export is recorded in `meta.audit_log` before it is served**, as operation
+  `subject_access.exported` with the identifier as a keyed digest and never the value — that log
+  outlives an erasure. An export that cannot be recorded is 503 and serves nothing. Nothing tracks the
+  one-month Article 12(3) deadline for you: record when the request arrived.
+
 ## Rate limiting
 
 Out of the box the gateway limits at 10,000 requests per 60s window, in memory — so the
