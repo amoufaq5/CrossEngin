@@ -740,3 +740,75 @@ describe("appendPagedNote — its clock and its append-only guard (ADR-0328)", (
     expect(outcome.reason).toContain("note_refused");
   });
 });
+
+describe("listPage (ADR-0486)", () => {
+  function storeOver(rows: readonly Record<string, unknown>[], capture?: Captured[]): PostgresIncidentStore {
+    return new PostgresIncidentStore(
+      mockConnection(capture, respondTo([["ORDER BY declared_at DESC, incident_id DESC", { rows: [...rows], rowCount: rows.length }]])),
+    );
+  }
+  const at = (minute: number): string => `2026-09-30T10:${String(minute).padStart(2, "0")}:00.000Z`;
+  const rowAt = (seq: number, minute: number): Record<string, unknown> =>
+    incidentRow(
+      declaredIncident({
+        id: `INC-2026-${String(seq).padStart(4, "0")}`,
+        declaredAt: at(minute),
+        timeline: [{ occurredAt: at(minute), actorUserId: "x", kind: "declared", message: "m" }],
+      }),
+    );
+
+  it("binds the filters and the keyset, and asks for one row more than the page", async () => {
+    const capture: Captured[] = [];
+    await storeOver([], capture).listPage({
+      status: "triaged",
+      severity: "sev1",
+      after: { declaredAt: at(5), incidentId: "INC-2026-0005" },
+      limit: 2,
+    });
+    expect(capture[0]?.params).toEqual(["triaged", "sev1", at(5), "INC-2026-0005", 3]);
+  });
+
+  it("answers no next position when the extra row did not come back", async () => {
+    const page = await storeOver([rowAt(3, 3), rowAt(2, 2)]).listPage({
+      status: null,
+      severity: null,
+      after: null,
+      limit: 2,
+    });
+    expect(page.records.map((r) => r.record.id)).toEqual(["INC-2026-0003", "INC-2026-0002"]);
+    expect(page.next).toBeNull();
+  });
+
+  it("resumes after the last row of the page, not after the extra one", async () => {
+    const page = await storeOver([rowAt(3, 3), rowAt(2, 2), rowAt(1, 1)]).listPage({
+      status: null,
+      severity: null,
+      after: null,
+      limit: 2,
+    });
+    expect(page.records).toHaveLength(2);
+    expect(page.next).toEqual({ declaredAt: at(2), incidentId: "INC-2026-0002" });
+  });
+
+  it("keeps a refused row beside the records and still resumes after it", async () => {
+    const broken = rowAt(2, 2);
+    broken["status"] = "closed";
+    const page = await storeOver([rowAt(3, 3), broken, rowAt(1, 1)]).listPage({
+      status: null,
+      severity: null,
+      after: null,
+      limit: 2,
+    });
+    expect(page.records.map((r) => r.record.id)).toEqual(["INC-2026-0003"]);
+    expect(page.unreadable.map((u) => u.identity)).toEqual(["INC-2026-0002"]);
+    expect(page.next).toEqual({ declaredAt: at(2), incidentId: "INC-2026-0002" });
+  });
+
+  it("refuses a page size outside its bounds rather than clamping in the store", async () => {
+    for (const limit of [0, -1, 1.5, 201]) {
+      await expect(
+        storeOver([]).listPage({ status: null, severity: null, after: null, limit }),
+      ).rejects.toThrow(/limit/);
+    }
+  });
+});

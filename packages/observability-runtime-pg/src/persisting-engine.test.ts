@@ -626,3 +626,42 @@ describe("buildPersistentSloEnforcementEngine — construction (ADR-0483)", () =
     expect(persistent.engine.declaredSeverities.length).toBeGreaterThan(0);
   });
 });
+
+describe("incidentRegrader (ADR-0486)", () => {
+  it("writes under the revision it just read, since an automated writer holds none of its own", async () => {
+    const { INCIDENT_COLUMN_NAMES, incidentRowValues } = await import("@crossengin/incident-response-runtime-pg");
+    const { IncidentRecordSchema } = await import("@crossengin/incident-response");
+    const { incidentRegrader } = await import("./persisting-engine.js");
+    const record = IncidentRecordSchema.parse({
+      id: "INC-2026-0031",
+      title: "SLO burn",
+      severity: "sev3",
+      category: "availability",
+      status: "declared",
+      declaredAt: BASE.toISOString(),
+      declaredBy: SYSTEM_ACTOR,
+      timeline: [{ occurredAt: BASE.toISOString(), actorUserId: SYSTEM_ACTOR, kind: "declared", message: "x" }],
+    });
+    const values = incidentRowValues(record, 5, BASE.toISOString());
+    const row: Record<string, unknown> = {};
+    INCIDENT_COLUMN_NAMES.forEach((c, i) => {
+      row[c] = values[i];
+    });
+    const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    const conn = mockConnection(capture);
+    vi.mocked(conn.query).mockImplementation((async (sql: string, params?: readonly unknown[]) => {
+      capture.push({ sql, params });
+      return sql.includes("WHERE incident_id = $1") && !sql.startsWith("UPDATE")
+        ? { rows: [row], rowCount: 1 }
+        : { rows: [], rowCount: 1 };
+    }) as PgConnection["query"]);
+    await incidentRegrader(conn).regrade("INC-2026-0031", {
+      severity: "sev2",
+      reason: "escalated",
+      actorUserId: SYSTEM_ACTOR,
+      at: BASE.toISOString(),
+    });
+    const update = capture.find((c) => c.sql.includes("UPDATE meta.incidents"));
+    expect(update?.params?.at(-1)).toBe(5);
+  });
+});

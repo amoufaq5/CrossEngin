@@ -1328,6 +1328,29 @@ describe("table column shapes", () => {
     expect(status?.check).toContain("'postmortem_pending'");
   });
 
+  it("META_INCIDENTS carries publicly_visible's attestation as three nullable, default-free columns", () => {
+    // ADR-0486. Nullable with no default because every row before them is unattested, and a
+    // default would assert an attestation nobody made.
+    for (const name of [
+      "external_comms_reference",
+      "external_comms_attested_by",
+      "external_comms_attested_at",
+    ]) {
+      const col = META_INCIDENTS.columns.find((c) => c.name === name);
+      expect(col, name).toBeDefined();
+      expect(col?.notNull ?? false).toBe(false);
+      expect(col?.default).toBeUndefined();
+      expect(col?.references ?? null).toBeNull();
+    }
+    const check = META_INCIDENTS.constraints?.find(
+      (c) => c.name === "incidents_external_comms_attestation_check",
+    );
+    expect(check?.kind).toBe("check");
+    if (check?.kind === "check") {
+      expect(check.expression).toContain("publicly_visible = (external_comms_reference IS NOT NULL)");
+    }
+  });
+
   it("META_INCIDENTS declares declared_by as TEXT, not a users foreign key", () => {
     // `IncidentRecord.declaredBy` is any non-empty string, and every incident the platform
     // declares automatically is declared by a scheduler with no `meta.users` row. A UUID FK made
@@ -3320,6 +3343,8 @@ const INSTANT_RANGE_CHECKED_COLUMNS: readonly string[] = [
   "gdpr_deletion_requests.deferred_until",
   "gdpr_deletion_requests.deadline_extended_at",
   "gdpr_deletion_requests.retry_not_before",
+  // ADR-0486: the incident's external-communication attestation, which `rowToIncident` parses.
+  "incidents.external_comms_attested_at",
 ];
 
 const UUID_SHAPE_CHECKED_COLUMNS: readonly string[] = [

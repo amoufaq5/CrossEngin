@@ -1004,11 +1004,13 @@ describe("the catalog's own emission is unchanged", () => {
     // nine cross-field clauses, and `incident_communications` went from two of fifteen to twelve.
     // The seventh is H-18's: a checkpoint's signature and its key fingerprint are written together
     // or not at all. The eighth is ADR-0464's: an access request's status decides which decision
-    // columns it must carry.
+    // columns it must carry. The ninth is ADR-0486's: an incident's `publicly_visible` is true
+    // exactly when its external-communication attestation exists.
     expect(declaring).toEqual([
       "access_requests",
       "forensic_chain_checkpoints",
       "incident_communications",
+      "incidents",
       "notification_read_watermarks",
       "notification_user_quiet_hours",
       "tenant_tombstones",

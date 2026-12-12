@@ -104,6 +104,11 @@ describe("IncidentRecordSchema", () => {
     securityIncident: false,
     breachDataClasses: [],
     postmortemId: null,
+    externalCommunication: {
+      reference: "https://status.example.test/incidents/42",
+      attestedBy: "u-1",
+      attestedAt: "2026-05-14T10:04:00Z",
+    },
   };
 
   it("accepts a valid mitigating incident", () => {
@@ -241,8 +246,50 @@ describe("IncidentRecordSchema", () => {
       IncidentRecordSchema.parse({
         ...base,
         publiclyVisible: false,
+        externalCommunication: null,
       }),
     ).toThrow(/publiclyVisible=true/);
+  });
+
+  // ADR-0486: the boolean is the attestation's shadow, held equal to it in both directions.
+  it("refuses publiclyVisible=true with no attestation behind it", () => {
+    const r = IncidentRecordSchema.safeParse({ ...base, externalCommunication: null });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues.map((i) => i.path.join("."))).toContain("externalCommunication");
+  });
+
+  it("refuses an attestation on a record reading publiclyVisible=false", () => {
+    const r = IncidentRecordSchema.safeParse({ ...base, severity: "sev3", publiclyVisible: false });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues.map((i) => i.path.join("."))).toContain("publiclyVisible");
+  });
+
+  it("accepts a sev3 with neither, which is the ordinary unannounced incident", () => {
+    const r = IncidentRecordSchema.safeParse({
+      ...base,
+      severity: "sev3",
+      publiclyVisible: false,
+      externalCommunication: null,
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it("refuses a blank or padded reference and an attestation that predates the declaration", () => {
+    const att = base.externalCommunication!;
+    for (const reference of ["", "   ", " https://x.test", "a".repeat(501)]) {
+      expect(
+        IncidentRecordSchema.safeParse({ ...base, externalCommunication: { ...att, reference } }).success,
+      ).toBe(false);
+    }
+    expect(
+      IncidentRecordSchema.safeParse({
+        ...base,
+        externalCommunication: { ...att, attestedAt: "2026-05-14T09:00:00Z" },
+      }).success,
+    ).toBe(false);
+    expect(
+      IncidentRecordSchema.safeParse({ ...base, externalCommunication: { ...att, extra: 1 } }).success,
+    ).toBe(false);
   });
 });
 
@@ -271,6 +318,11 @@ describe("helpers", () => {
     securityIncident: false,
     breachDataClasses: [],
     postmortemId: null,
+    externalCommunication: {
+      reference: "https://status.example.test/incidents/42",
+      attestedBy: "u-1",
+      attestedAt: "2026-05-14T10:04:00Z",
+    },
   };
 
   it("timeToAckMinutes computes correctly", () => {

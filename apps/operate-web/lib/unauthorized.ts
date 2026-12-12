@@ -2,11 +2,12 @@
 // carried has expired or been rejected, so the browser goes back to the login form carrying
 // where it was as the `?next=`.
 //
-// Every fetch in this app that can meet a 401 reaches here, and it does so through exactly six
+// Every fetch in this app that can meet a 401 reaches here, and it does so through exactly seven
 // error paths — `checkResponse` in lib/api.ts, one `throwProblem` or `throwDesignError` each in
-// lib/platform.ts, lib/design.ts, lib/reviews.ts and lib/notifications.ts, and the inline throw in
-// lib/schema.ts — so one call in each is the whole coverage. Nothing is left commented as a gap.
-// (`lib/users.ts` imports lib/platform.ts's `throwProblem` rather than spelling a seventh;
+// lib/platform.ts, lib/design.ts, lib/reviews.ts and lib/notifications.ts, the `refuse` in
+// lib/incidents.ts, and the inline throw in lib/schema.ts — so one call in each is the whole
+// coverage. Nothing is left commented as a gap.
+// (`lib/users.ts` imports lib/platform.ts's `throwProblem` rather than spelling an eighth;
 // `app/account/page.tsx` reads the problem body itself, because on that one path a 401 is three
 // different facts and the shared reaction answers only two of them.)
 //

@@ -1,5 +1,6 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
 import {
+  IncidentNotFoundError,
   PersistentIncidentEngine,
   PostgresIncidentDeclarer,
 } from "@crossengin/incident-response-runtime-pg";
@@ -264,7 +265,12 @@ export function incidentRegrader(conn: PgConnection): IncidentRegrader {
   const lifecycle = new PersistentIncidentEngine({ conn });
   return {
     regrade: async (incidentId, input): Promise<void> => {
-      await lifecycle.changeSeverity(incidentId, input);
+      // An automated writer holds no revision of its own, so it writes under the one it just read —
+      // what `apply` did before the incident routes made the caller's revision an argument
+      // (ADR-0486). The store's revision predicate still refuses a write another writer overtook.
+      const loaded = await lifecycle.load(incidentId);
+      if (loaded === null) throw new IncidentNotFoundError(incidentId);
+      await lifecycle.changeSeverity(incidentId, loaded.revision, input);
     },
   };
 }

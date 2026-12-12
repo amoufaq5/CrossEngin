@@ -4532,6 +4532,27 @@ export const META_INCIDENTS: TableDefinition = {
       name: "auto_declared_for",
       type: "TEXT",
     },
+    // ADR-0486: `publicly_visible` is an attestation that the incident was communicated outside the
+    // platform, and these three are its evidence — where (a status-page URL or a ticket key), who
+    // attested it (the credential, never a request body) and when. Nullable with no default: every
+    // row written before them is unattested, which is exactly what NULL says, and a default would
+    // assert an attestation nobody made. The table constraint below holds the four together.
+    {
+      name: "external_comms_reference",
+      type: "TEXT",
+      check: "char_length(external_comms_reference) BETWEEN 1 AND 500",
+    },
+    {
+      // TEXT and unreferenced, for `declared_by`'s reason: the attester is a record of a past act.
+      name: "external_comms_attested_by",
+      type: "TEXT",
+      check: "char_length(external_comms_attested_by) >= 1",
+    },
+    {
+      name: "external_comms_attested_at",
+      type: "TIMESTAMPTZ",
+      check: instantRangeCheck("external_comms_attested_at"),
+    },
     {
       // Optimistic concurrency. Two schedulers can hold the same incident — the SLO loop and the
       // audit-integrity escalator both declare and both close out — and a lost update would
@@ -4547,6 +4568,21 @@ export const META_INCIDENTS: TableDefinition = {
   primaryKey: ["id"],
   uniqueConstraints: [
     { name: "incidents_year_sequence_key", columns: ["year", "sequence_number"] },
+  ],
+  constraints: [
+    {
+      // The contract's two-way rule (ADR-0486): an attestation is all three columns or none, and
+      // `publicly_visible` is true exactly when one exists — so a boolean typed in with no evidence
+      // and evidence on a row reading false are both refused by the database as well as by the
+      // re-parse. The ordering conjunct is `IncidentRecordSchema`'s `attestedAt >= declaredAt`.
+      kind: "check",
+      name: "incidents_external_comms_attestation_check",
+      expression:
+        "(external_comms_reference IS NULL) = (external_comms_attested_by IS NULL)" +
+        " AND (external_comms_reference IS NULL) = (external_comms_attested_at IS NULL)" +
+        " AND publicly_visible = (external_comms_reference IS NOT NULL)" +
+        " AND (external_comms_attested_at IS NULL OR external_comms_attested_at >= declared_at)",
+    },
   ],
   indexes: [
     { name: "idx_incidents_severity", columns: ["severity"] },

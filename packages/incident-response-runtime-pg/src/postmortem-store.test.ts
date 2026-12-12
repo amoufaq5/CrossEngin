@@ -378,3 +378,26 @@ describe("rowToPostmortem re-validation", () => {
     expect(() => rowToPostmortem(row)).toThrow(/preventsRecurrence/);
   });
 });
+
+describe("insertAllocated (ADR-0486)", () => {
+  it("allocates the next PM-YYYY sequence under its lock and writes the record it names", async () => {
+    const capture: Captured[] = [];
+    const store = new PostgresPostmortemStore(
+      mockConnection(capture, respondTo([["split_part(postmortem_id", { rows: [{ next: "12" }], rowCount: 1 }]])),
+    );
+    const stored = await store.insertAllocated(2026, (id) => postmortem({ id }), T0);
+    expect(stored.record.id).toBe("PM-2026-0012");
+    expect(capture[0]?.params).toEqual(["PM-2026-%"]);
+    expect(capture.some((c) => c.sql.includes("INSERT INTO meta.incident_postmortems"))).toBe(true);
+  });
+
+  it("starts a year at 0001 and refuses a builder that ignores the allocated id", async () => {
+    const store = new PostgresPostmortemStore(
+      mockConnection(undefined, respondTo([["split_part(postmortem_id", { rows: [{ next: "1" }], rowCount: 1 }]])),
+    );
+    expect((await store.insertAllocated(2027, (id) => postmortem({ id }), T0)).record.id).toBe(
+      "PM-2027-0001",
+    );
+    await expect(store.insertAllocated(2027, () => postmortem(), T0)).rejects.toThrow(/allocated id/);
+  });
+});

@@ -6,6 +6,18 @@ import {
 } from "@crossengin/kernel-pg";
 import { PostmortemSchema, type Postmortem } from "@crossengin/incident-response";
 
+/** Serializes postmortem id allocation; `incident-store.ts`' sequence lock is the one beside it. */
+const POSTMORTEM_SEQUENCE_LOCK = 8_675_312n;
+
+/** `PM-YYYY-NNNN`, the shape the table's own CHECK and `POSTMORTEM_ID_REGEX` admit. */
+export function formatPostmortemId(year: number, sequence: number): string {
+  if (!Number.isInteger(year) || year < 1970 || year > 9999) throw new Error("invalid year");
+  if (!Number.isInteger(sequence) || sequence < 1 || sequence > 99_999_999) {
+    throw new Error("invalid sequence");
+  }
+  return `PM-${String(year)}-${String(sequence).padStart(4, "0")}`;
+}
+
 const SCHEMA = "meta";
 const TABLE = "incident_postmortems";
 
@@ -234,30 +246,50 @@ const REVISION_GUARD_PARAM = POSTMORTEM_COLUMN_NAMES.length + 1;
  * first's lessons and action items. Every write states the revision it read, and a zero-row update
  * raises `PostmortemRevisionConflictError` so the losing editor is told rather than ignored.
  *
- * **Nothing constructs this store, and the reason is an ordering one rather than a judgement that
- * the record does not matter.** It is load-bearing: `IncidentRecordSchema` refuses `closed` for any
- * severity whose profile sets `postmortemRequired` — sev1 and sev2, which is every grade the three
- * escalators declare at — unless `postmortemId` is set. So this store is a **prerequisite of
- * closing an incident**, and the two have to land together:
- *
- *  - a write route here *without* an incident-close route mints a postmortem no incident can point
- *    at, because the only thing that sets `postmortem_id` is `IncidentExecutor.attachPostmortem`
- *    and nothing in `operate-server` reaches it — ADR-0335's dangling `ftr_…` ids in a new table;
- *  - an incident-close route *without* this one gives an operator a sev1 they can triage and
- *    mitigate and resolve and then never close, failing the refinement above on the last step.
- *
- * Which is why the gap is not three stores but one missing surface: `meta.incidents` has no human
- * arm in the deployed binary at all. Every field here is prose a person writes — root cause,
- * detection, response, lessons learned — and publishing needs two reviewers with the author
- * excluded, so the surface that fills it is an authoring UI, not a JSON POST.
- * `packages/incident-response-runtime-pg/src/lifecycle-prerequisites.test.ts` pins the coupling so
- * a close route added later fails loudly here rather than at the first sev1.
+ * **Constructed by the incident routes since ADR-0486, and it had to land with them.**
+ * `IncidentRecordSchema` refuses `closed` for a severity whose profile sets `postmortemRequired`
+ * (sev1 and sev2) unless `postmortemId` is set, so this store is a prerequisite of closing such an
+ * incident: a close route without it gives an operator a sev1 they can resolve and never close, and
+ * a postmortem route without a close route mints a record no incident points at. Publishing needs two
+ * reviewers with the author excluded, which the contract enforces on every write here.
  */
 export class PostgresPostmortemStore {
   private readonly conn: PgConnection;
 
   constructor(conn: PgConnection) {
     this.conn = conn;
+  }
+
+  /**
+   * Allocates the next `PM-YYYY-NNNN` for a year from the rows that exist and writes the record it
+   * names without releasing the lock in between — `insertAllocated` on the incident store, for the
+   * reason recorded there. The table has no year/sequence columns, so the sequence is read back out
+   * of the id; the column CHECK is what guarantees the third part is digits, and the UNIQUE
+   * constraint on `postmortem_id` is the backstop for anything that bypasses the lock.
+   */
+  async insertAllocated(
+    year: number,
+    build: (postmortemId: string) => Postmortem,
+    at: string,
+  ): Promise<StoredPostmortem> {
+    return this.conn.withAdvisoryLock(POSTMORTEM_SEQUENCE_LOCK, async () => {
+      const result = await this.conn.query<{ next: string }>(
+        `SELECT COALESCE(MAX(split_part(postmortem_id, '-', 3)::integer), 0) + 1 AS next
+         FROM ${SCHEMA}.${TABLE}
+         WHERE postmortem_id LIKE $1`,
+        [`PM-${String(year)}-%`],
+      );
+      const row = result.rows[0];
+      const next = row === undefined ? 1 : Number.parseInt(String(row.next), 10);
+      const postmortemId = formatPostmortemId(year, next);
+      const record = build(postmortemId);
+      if (record.id !== postmortemId) {
+        throw new Error(
+          `postmortem builder returned id '${record.id}' for allocated id '${postmortemId}'`,
+        );
+      }
+      return this.insert(record, at);
+    });
   }
 
   async insert(record: Postmortem, at: string): Promise<StoredPostmortem> {

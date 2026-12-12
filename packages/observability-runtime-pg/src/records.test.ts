@@ -58,6 +58,7 @@ function breachOpened(): EnforcementDecision {
       affectedTenantIds: [],
       affectedRegions: [],
       publiclyVisible: false,
+      externalCommunication: null,
       declaredAt: NOW,
       declaredBy: "system-slo-enforcer",
       ackedAt: null,
