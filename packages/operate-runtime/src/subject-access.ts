@@ -173,8 +173,10 @@ function json(status: number, body: unknown): HandlerOutput {
 }
 
 function sameIdentifier(stored: unknown, value: string, matching: SubjectMatching): boolean {
-  if (stored === null || stored === undefined) return false;
-  const text = typeof stored === "string" ? stored : String(stored);
+  // An identifier kind is text or an integer; any other stored shape names nobody by equality.
+  const text =
+    typeof stored === "string" ? stored : typeof stored === "number" || typeof stored === "bigint" ? stored.toString() : null;
+  if (text === null) return false;
   return matching === "case_insensitive" ? text.toLowerCase() === value.toLowerCase() : text === value;
 }
 
