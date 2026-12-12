@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AlertPolicy, Slo } from "@crossengin/observability";
 import { FixedClock } from "@crossengin/observability-runtime";
-import { KILL_SWITCH_ENFORCEMENT_GAP } from "@crossengin/observability-runtime-pg";
 
 import { loadBuiltinPack } from "./manifest-source.js";
 import { buildSloEnforcement, parseSloConfig, type SloConfig } from "./slo-config.js";
@@ -53,7 +52,7 @@ function config(overrides: Partial<SloConfig> = {}): SloConfig {
 
 describe("surveySloRollbacks", () => {
   it("collects the rollback-bearing registrations of both signals, in config order", () => {
-    expect(surveySloRollbacks(config(), true).declarations).toEqual([
+    expect(surveySloRollbacks(config(), true, false).declarations).toEqual([
       { signal: "availability", sloId: "orders-create", flagId: "ff_checkout01" },
       { signal: "latency", sloId: "catalog-list", flagId: "ff_catalogv2" },
     ]);
@@ -67,7 +66,7 @@ describe("surveySloRollbacks", () => {
       ],
     });
     const merged = deriveSloConfig(manifest, sloDefaultsOptionsFromOverride(override));
-    const declarations = surveySloRollbacks(merged, true).declarations;
+    const declarations = surveySloRollbacks(merged, true, false).declarations;
     expect(declarations).toEqual([
       { signal: "availability", sloId: "custom-surface", flagId: "ff_checkout01" },
     ]);
@@ -76,10 +75,10 @@ describe("surveySloRollbacks", () => {
     expect((merged.availability ?? []).length).toBeGreaterThan(1);
   });
 
-  it("carries the workspace's one answer to whether a kill switch is applied", () => {
-    expect(surveySloRollbacks(config(), true).killSwitchApplied).toBe(
-      KILL_SWITCH_ENFORCEMENT_GAP.enforced,
-    );
+  it("applies a switch exactly when it is stored and flags are evaluated here", () => {
+    expect(surveySloRollbacks(config(), true, true).killSwitchApplied).toBe(true);
+    expect(surveySloRollbacks(config(), true, false).killSwitchApplied).toBe(false);
+    expect(surveySloRollbacks(config(), false, true).killSwitchApplied).toBe(false);
   });
 });
 
@@ -89,24 +88,31 @@ describe("formatSloRollbackSurvey", () => {
       availability: [{ slo: slo("orders.list", "orders-list", "availability") }],
       latency: [],
     });
-    expect(formatSloRollbackSurvey(surveySloRollbacks(none, true))).toBeNull();
+    expect(formatSloRollbackSurvey(surveySloRollbacks(none, true, false))).toBeNull();
   });
 
-  it("names every rollback and says nothing withholds traffic", () => {
-    const line = formatSloRollbackSurvey(surveySloRollbacks(config(), true));
+  it("names every rollback and says nothing withholds traffic when flags are not evaluated", () => {
+    const line = formatSloRollbackSurvey(surveySloRollbacks(config(), true, false));
     expect(line).toContain("[slo] 2 SLO registration(s) declare a flag rollback");
     expect(line).toContain("availability orders-create → ff_checkout01");
     expect(line).toContain("latency catalog-list → ff_catalogv2");
     expect(line).toContain("records a kill switch for that flag in meta.feature_flag_kill_switches");
-    expect(line).toContain("Nothing in this binary applies a kill switch to a flag");
+    expect(line).toContain("evaluates no flags (--flag-routes is not mounted)");
+    expect(line).toContain("nothing here withholds traffic");
     expect(line).toContain("costs neither the incident nor its page");
     // A reader must not come away believing a flag was rolled back or that one flag route is the
     // only place the block lives.
     expect(line).not.toMatch(/rolled back|--slo-config|--slo-defaults/);
   });
 
+  it("says the evaluation route answers the killed value when it is mounted over the store", () => {
+    const line = formatSloRollbackSurvey(surveySloRollbacks(config(), true, true));
+    expect(line).toContain("POST /v1/meta/flags/evaluate answers that flag's killed value");
+    expect(line).not.toContain("withholds traffic on it");
+  });
+
   it("says a breach stores nothing when no store is wired", () => {
-    const line = formatSloRollbackSurvey(surveySloRollbacks(config(), false));
+    const line = formatSloRollbackSurvey(surveySloRollbacks(config(), false, false));
     expect(line).toContain("plans a kill switch for that flag and stores it nowhere");
     expect(line).not.toContain("meta.feature_flag_kill_switches");
   });

@@ -310,9 +310,10 @@ export interface KillSwitchActivationInput {
 /**
  * A kill switch built for a declared incident. `justification` and `impactScopeNotes` are written
  * once and kept for as long as the row is, so they say only what happened when it was written:
- * nothing in this workspace applies a kill switch to a flag (`KILL_SWITCH_ENFORCEMENT_GAP`), and a
- * sentence claiming the flag was rolled back — or claiming that nothing applies the row — would be
- * false on some day of that row's life.
+ * the switch was recorded. Whether it withholds the flag is a property of the deployment reading it
+ * (`evaluateFlag` applies it where `--flag-routes` serves evaluations, ADR-0489), so a sentence
+ * claiming the flag was rolled back — or claiming that nothing applies the row — would be false on
+ * some deployment, or on some day of that row's life.
  */
 export function planKillSwitchActivation(input: KillSwitchActivationInput): KillSwitch {
   return KillSwitchSchema.parse({

@@ -66,6 +66,10 @@ export const ROLE_OPTION_IS_PLATFORM_AUTHORITY: Readonly<Record<RoleListOption, 
     sensitiveFieldRoles: false,
     readStateRoles: false,
     readStateBackfillRoles: false,
+    // A flag or kill switch can be platform-wide, so authoring them changes what every tenant is
+    // served (ADR-0489). Evaluation answers for the caller's own context only.
+    flagAdminRoles: true,
+    flagEvaluateRoles: false,
   });
 
 /** The roles this deployment's flags hand a platform authority. */

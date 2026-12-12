@@ -91,6 +91,13 @@ const RELEASABLE_FROM: readonly string[] = KILL_SWITCH_STATUSES.filter((status) 
 
 const RELEASABLE_FROM_SQL = RELEASABLE_FROM.map((status) => `'${status}'`).join(", ");
 
+/** The statuses a trigger may leave — `armed` alone today, read off the same map (ADR-0489). */
+const TRIGGERABLE_FROM_SQL = KILL_SWITCH_STATUSES.filter((status) =>
+  canTransitionKillSwitch(status, "triggered_active"),
+)
+  .map((status) => `'${status}'`)
+  .join(", ");
+
 /**
  * `isKillSwitchActive` in SQL. The expiry comparison uses the database clock deliberately: a
  * process whose clock has drifted would otherwise serve a lapsed override as live.
@@ -113,8 +120,9 @@ export class KillSwitchNotFoundError extends Error {
     readonly scopeTenantId: string | null,
     readonly storedTenantId: string | null,
     detail: string,
+    readonly action: "released" | "triggered" = "released",
   ) {
-    super(`kill switch '${killSwitchId}' was not released (${reason}): ${detail}`);
+    super(`kill switch '${killSwitchId}' was not ${action} (${reason}): ${detail}`);
     this.name = "KillSwitchNotFoundError";
   }
 }
@@ -315,6 +323,50 @@ export class PostgresKillSwitchStore {
           killSwitch.tenantId,
           refusal.storedTenantId,
           refusal.detail,
+        );
+      }
+    });
+  }
+
+  /**
+   * Writes the triggered record over an **armed** row — the second half of a four-eyes trigger.
+   *
+   * `REQUIRES_FOUR_EYES` kinds cannot reach `triggered_active` in one write: the contract demands a
+   * co-trigger distinct from both the arming and the triggering user, so a switch is first recorded
+   * `armed` by one principal and then triggered by another (ADR-0489). The status guard is what keeps
+   * two confirmers from both writing a trigger, and the scope predicate is `release`'s, strict.
+   */
+  async trigger(killSwitch: KillSwitch): Promise<void> {
+    if (killSwitch.status !== "triggered_active") {
+      throw new Error(
+        `trigger() needs a triggered_active record, got status '${killSwitch.status}'`,
+      );
+    }
+    const values = killSwitchRowValues(killSwitch);
+    const scope = scopeFilter(killSwitch.tenantId, KILL_SWITCH_PARAM_COUNT + 1);
+    await this.scopedWrite(killSwitch.tenantId, async (tx) => {
+      const result = await tx.query(
+        `UPDATE ${this.schema}.${TABLE} SET ${UPDATE_ASSIGNMENTS}
+         WHERE kill_switch_id = $1 AND ${scope.sql}
+           AND status IN (${TRIGGERABLE_FROM_SQL})`,
+        [...values, ...scope.params],
+      );
+      const refusal = await classifyScopedWriteRefusal(tx, result.rowCount, {
+        schema: this.schema,
+        table: TABLE,
+        idColumn: "kill_switch_id",
+        idValue: killSwitch.id,
+        tenantId: killSwitch.tenantId,
+        guard: `its status is not one of ${TRIGGERABLE_FROM_SQL} — it was already triggered, released or expired`,
+      });
+      if (refusal !== null) {
+        throw new KillSwitchNotFoundError(
+          killSwitch.id,
+          refusal.reason,
+          killSwitch.tenantId,
+          refusal.storedTenantId,
+          refusal.detail,
+          "triggered",
         );
       }
     });

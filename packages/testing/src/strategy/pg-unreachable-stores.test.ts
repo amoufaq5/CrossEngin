@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 import { parseCatalogSource } from "./pg-column-coverage.js";
 import { STORELESS_TABLES } from "./pg-storeless-tables.js";
 import {
-  auditCallerlessFlagLists,
   auditUnreachableStores,
   BLOCKER_BEARING_REASONS,
   classifyMember,
@@ -20,9 +19,6 @@ import {
   exportedNames,
   findConstructions,
   findIdentifierUses,
-  FLAG_LIST_FINDING_KINDS,
-  FLAG_MEMBER,
-  FLAG_SURVEY_PATH,
   formatUnreachableFindings,
   importedSpecifiers,
   isErrorBase,
@@ -30,7 +26,6 @@ import {
   MEMBER_REACHABILITIES,
   MemberFactsSchema,
   ModuleFactsSchema,
-  readCallerlessFlagStores,
   scanWorkspaceStores,
   SUBSTITUTE_BEARING_REASONS,
   SYMBOL_REACHABILITIES,
@@ -168,7 +163,6 @@ describe("the declared shape", () => {
       "declared_unused",
     ]);
     expect(UNREACHABLE_FINDING_KINDS.length).toBe(17);
-    expect(FLAG_LIST_FINDING_KINDS.length).toBe(4);
   });
 
   it("partitions the reasons that bear a field, leaving exactly the two that bear none", () => {
@@ -369,8 +363,8 @@ describe("reachability", () => {
       classifyMember(memberFacts({ importedBy: [], dependents: [], isImportable: false })),
     ).toBe("not_importable");
     // The thirteen contracts packages, derived so they cost no declaration lines — and this is also
-    // the bucket that excuses `packages/deploy`, which exports no class and holds the workspace's
-    // only `evaluateFlag()`. See the module header's fifth blind spot.
+    // the bucket that excused `packages/deploy`'s function-shaped flag subsystem until ADR-0489
+    // deleted it. See the module header's fifth blind spot.
     expect(
       classifyMember(memberFacts({ importedBy: [], dependents: [], driverClasses: [] })),
     ).toBe("contracts_only");
@@ -970,8 +964,8 @@ describe("the real workspace", () => {
       expect(member.driverClasses, member.pkg).toEqual([]);
       expect(member.pkg.endsWith("-pg"), member.pkg).toBe(false);
     }
-    // The named live member of this exemption's own blind spot, pinned so it cannot be forgotten:
-    // `packages/deploy` holds the workspace's only `evaluateFlag()` and exports no class.
+    // The member this exemption's blind spot was named after: `packages/deploy` exports no class, and
+    // held a flag subsystem with an `evaluateFlag()` until ADR-0489 deleted it.
     const deploy = scan.memberFacts.find((m) => m.pkg === "packages/deploy");
     expect(deploy?.driverClasses).toEqual([]);
     expect(deploy === undefined ? "missing" : classifyMember(deploy)).toBe("contracts_only");
@@ -1083,7 +1077,9 @@ describe("the real workspace", () => {
     // **written** while no deployment has ever put a row in it. A table in both lists would mean
     // the two disagree, and the audit reports it.
     const tables = UNREACHABLE_STORES.flatMap((d) => d.tables ?? []);
-    expect(tables.length).toBeGreaterThanOrEqual(5);
+    // 4, not 5: ADR-0489 constructed the flag and targeting-rule stores and their declarations went
+    // with them. A floor lowered by a resolution, never by a declaration going missing unread.
+    expect(tables.length).toBeGreaterThanOrEqual(4);
     for (const table of tables) {
       expect(catalogTables, table).toContain(table);
       expect(storelessTables, table).not.toContain(table);
@@ -1238,95 +1234,6 @@ describe("the real workspace", () => {
 });
 
 /* ------------------------------------------------- the second list, both ways */
-
-describe("the callerless flag-store list", () => {
-  const scan = scanWorkspaceStores();
-  const flagSymbols = scan.symbols.filter((s) => s.pkg === FLAG_MEMBER);
-  const listed = readCallerlessFlagStores();
-
-  it("reads that list out of its own declaration and nothing beside it", () => {
-    // Bounded to the `Object.freeze([...])` after the name, for `readProtectedTables`' reason:
-    // `EXPORTED_STORE_SYMBOLS` sits a few lines below and names all three of the package's stores
-    // *including the reachable one*, so a loose scan would pick up `PostgresKillSwitchStore` from the
-    // wrong declaration and invert the comparison.
-    expect(listed.length).toBeGreaterThanOrEqual(2);
-    expect(listed).not.toContain("PostgresKillSwitchStore");
-    expect(existsSync(join(REPO_ROOT, FLAG_SURVEY_PATH))).toBe(true);
-    // A parse whose failure mode is "found nothing" would make this comparison vacuous in exactly
-    // the case it exists for, so it refuses instead.
-    expect(() => readCallerlessFlagStores(join(REPO_ROOT, "docs"))).toThrow();
-  });
-
-  it("agrees with this scan and with UNREACHABLE_STORES, in both directions", () => {
-    // Three facts compared, not two: comparing the two lists alone would pass while both were stale
-    // together. ADR-0336 shipped them with no comparison at all, which is ADR-0288's shape.
-    expect(flagSymbols.length).toBeGreaterThanOrEqual(3);
-    expect(
-      auditCallerlessFlagLists({
-        listed,
-        symbols: flagSymbols,
-        declarations: UNREACHABLE_STORES,
-      }),
-    ).toEqual([]);
-  });
-
-  it("would catch each way the two lists can drift apart", () => {
-    const base = { symbols: flagSymbols, declarations: UNREACHABLE_STORES };
-    // That list names something this scan calls reachable.
-    expect(
-      auditCallerlessFlagLists({ ...base, listed: [...listed, "PostgresKillSwitchStore"] }).map(
-        (f) => f.kind,
-      ),
-    ).toEqual(["flag_list_overtaken"]);
-    // That list names something nothing exports.
-    expect(
-      auditCallerlessFlagLists({ ...base, listed: [...listed, "PostgresGhostStore"] }).map(
-        (f) => f.kind,
-      ),
-    ).toEqual(["flag_list_unknown_symbol"]);
-    // That list has a gap this scan can see — and the same omission is also a disagreement with
-    // UNREACHABLE_STORES, so both findings land and they are different facts.
-    const dropped = auditCallerlessFlagLists({ ...base, listed: listed.slice(1) });
-    expect(dropped.map((f) => f.kind).sort()).toEqual(["flag_list_incomplete", "flag_lists_disagree"]);
-    expect(dropped.every((f) => f.symbol === listed[0])).toBe(true);
-    // And the reverse direction: declared here, absent there.
-    const extra = UnreachableDeclarationSchema.parse({
-      scope: "symbol",
-      pkg: FLAG_MEMBER,
-      symbol: "PostgresKillSwitchStore",
-      reason: "unpersisted_record",
-      tables: [],
-      consequence: "a false claim, written to prove the cross-check reads both lists",
-      note: "a false claim, written to prove the cross-check reads both lists",
-    });
-    expect(
-      auditCallerlessFlagLists({ ...base, listed, declarations: [...UNREACHABLE_STORES, extra] }).map(
-        (f) => `${f.kind}:${f.symbol}`,
-      ),
-    ).toEqual(["flag_lists_disagree:PostgresKillSwitchStore"]);
-  });
-
-  it("every flag-list finding kind is reachable", () => {
-    const reached = new Set<string>([
-      ...auditCallerlessFlagLists({
-        listed: [...listed, "PostgresKillSwitchStore"],
-        symbols: flagSymbols,
-        declarations: UNREACHABLE_STORES,
-      }).map((f) => f.kind),
-      ...auditCallerlessFlagLists({
-        listed: [...listed, "PostgresGhostStore"],
-        symbols: flagSymbols,
-        declarations: UNREACHABLE_STORES,
-      }).map((f) => f.kind),
-      ...auditCallerlessFlagLists({
-        listed: listed.slice(1),
-        symbols: flagSymbols,
-        declarations: UNREACHABLE_STORES,
-      }).map((f) => f.kind),
-    ]);
-    expect([...reached].sort()).toEqual([...FLAG_LIST_FINDING_KINDS].sort());
-  });
-});
 
 /** Whether an ADR's text names a declaration's subject as code, which is what makes a citation evidence. */
 function adrNamesSubject(text: string, token: string): boolean {

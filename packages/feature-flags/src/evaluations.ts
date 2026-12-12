@@ -18,6 +18,18 @@ export const EVALUATION_REASONS = [
   "fallthrough_to_default",
   "error_returned_default",
   "expired_returned_default",
+  /**
+   * An `all_users` rule matched. There was no member for it: `all_users` is a targeting kind and no
+   * reason named it, so the only answers an evaluator had were to misname it or to refuse it
+   * (ADR-0489). Appended rather than placed, so every stored reason keeps its meaning.
+   */
+  "all_users_match",
+  /**
+   * A multivariate or percentage-rollout flag served a variant by the flag's own weighted bucket —
+   * no rule matched. Distinct from `percentage_bucket_match`, which is a *rule's* bucket and so
+   * names the rule; this one names the variant and no rule (ADR-0489).
+   */
+  "rollout_bucket_match",
 ] as const;
 export type EvaluationReason = (typeof EVALUATION_REASONS)[number];
 
@@ -88,6 +100,7 @@ export const FlagEvaluationSchema = z
       });
     }
     const ruleMatchReasons: ReadonlySet<EvaluationReason> = new Set([
+      "all_users_match",
       "specific_principal_match",
       "specific_tenant_match",
       "tenant_attribute_match",
@@ -102,6 +115,22 @@ export const FlagEvaluationSchema = z
         path: ["matchedRuleId"],
         message: `${e.reason} reason requires matchedRuleId`,
       });
+    }
+    if (e.reason === "rollout_bucket_match") {
+      if (e.servedVariantKey === null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["servedVariantKey"],
+          message: "rollout_bucket_match reason requires servedVariantKey",
+        });
+      }
+      if (e.matchedRuleId !== null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["matchedRuleId"],
+          message: "rollout_bucket_match is the flag's own bucket and names no rule",
+        });
+      }
     }
     if (
       e.reason === "error_returned_default" &&

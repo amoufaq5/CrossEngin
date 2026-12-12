@@ -52,6 +52,8 @@
     "@crossengin/dr": "workspace:*",
     "@crossengin/dr-runtime": "workspace:*",
     "@crossengin/dr-runtime-pg": "workspace:*",
+    "@crossengin/feature-flags": "workspace:*",
+    "@crossengin/feature-flags-pg": "workspace:*",
     "@crossengin/forensics": "workspace:*",
     "@crossengin/forensics-pg": "workspace:*",
     "@crossengin/incident-response": "workspace:*",

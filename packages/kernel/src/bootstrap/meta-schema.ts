@@ -10480,7 +10480,7 @@ export const META_FEATURE_FLAG_EVALUATIONS: TableDefinition = {
       type: "TEXT",
       notNull: true,
       check:
-        "reason IN ('default_returned', 'kill_switch_active', 'flag_not_found', 'flag_archived', 'flag_paused', 'flag_disabled_for_environment', 'specific_principal_match', 'specific_tenant_match', 'tenant_attribute_match', 'principal_attribute_match', 'percentage_bucket_match', 'segment_match', 'custom_predicate_match', 'exclusion_rule_hit', 'fallthrough_to_default', 'error_returned_default', 'expired_returned_default')",
+        "reason IN ('default_returned', 'kill_switch_active', 'flag_not_found', 'flag_archived', 'flag_paused', 'flag_disabled_for_environment', 'specific_principal_match', 'specific_tenant_match', 'tenant_attribute_match', 'principal_attribute_match', 'percentage_bucket_match', 'segment_match', 'custom_predicate_match', 'exclusion_rule_hit', 'fallthrough_to_default', 'error_returned_default', 'expired_returned_default', 'all_users_match', 'rollout_bucket_match')",
     },
     { name: "matched_rule_id", type: "TEXT" },
     { name: "matched_segment_id", type: "TEXT" },

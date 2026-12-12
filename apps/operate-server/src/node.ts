@@ -122,6 +122,11 @@ import {
   SloEnforcementReplayer,
 } from "@crossengin/observability-runtime-pg";
 import {
+  PostgresFeatureFlagStore,
+  PostgresKillSwitchStore,
+  PostgresTargetingRuleStore,
+} from "@crossengin/feature-flags-pg";
+import {
   AccessReviewReplayer,
   PostgresAccessReviewCampaignStore,
   PostgresAccessReviewDecisionStore,
@@ -534,6 +539,7 @@ import {
   buildPreferenceRoutes,
 } from "./preference-routes.js";
 import { PostgresNotificationPreferenceStore } from "./preference-store.js";
+import { buildFlagRoutes, formatFlagSurface } from "./flag-routes.js";
 import {
   PENDING_DELETION_ADMISSION_MAY_SERVE,
   decidePendingDeletionAdmission,
@@ -3789,6 +3795,50 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       }
     }
   }
+  // Feature flags (ADR-0489): the first evaluator the workspace has ever served. The three stores read
+  // the same tables the SLO loop's kill switches are written to, so a switch recorded on a breach
+  // withholds its flag here. `cli.ts` has already refused this on `--store memory` and without
+  // `--flag-environment`, so both are established by the time this runs.
+  if (options.flagRoutes && conn !== undefined && options.flagEnvironment !== null) {
+    extraRouteList.push(
+      ...buildFlagRoutes({
+        source: {
+          flags: new PostgresFeatureFlagStore(conn, schemaOpt),
+          rules: new PostgresTargetingRuleStore(conn, schemaOpt),
+          killSwitches: new PostgresKillSwitchStore(conn, schemaOpt),
+        },
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        environment: options.flagEnvironment,
+        evaluateRoles: new Set(options.flagEvaluateRoles),
+        adminRoles: new Set(options.flagAdminRoles),
+        // Recorded before each write; `emit` throwing is the refusal the route turns into a 503.
+        audit:
+          options.flagAdminRoles.length === 0
+            ? null
+            : async (event): Promise<void> => {
+                await requireEmitter("--flag-admin-role").emit(
+                  auditEntry({
+                    id: randomUUID(),
+                    tenantId: event.tenantId,
+                    occurredAt: event.at,
+                    operation: event.operation,
+                    entity: event.entity,
+                    entityId: event.entityId,
+                    actor: auditActor({ userId: event.principalId }),
+                    after: { ...event.after, roles: event.roles },
+                  }),
+                );
+              },
+      }),
+    );
+    console.info(
+      formatFlagSurface({
+        environment: options.flagEnvironment,
+        evaluateRoles: options.flagEvaluateRoles,
+        adminRoles: options.flagAdminRoles,
+      }),
+    );
+  }
   // The platform user registry (ADR-0335). Neither `meta.users` nor `meta.user_tenant_membership`
   // had a writer, while 42 catalogued columns reference the former NOT NULL ON DELETE RESTRICT —
   // ten on tables with a live writer — and every notification audience resolved to the empty set.
@@ -4781,7 +4831,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   }
   if (sloConfig !== null && sloEnforcement !== null) {
     const rollbackLine = formatSloRollbackSurvey(
-      surveySloRollbacks(sloConfig, sloEnforcement.persisted),
+      surveySloRollbacks(
+        sloConfig,
+        sloEnforcement.persisted,
+        // Applied only where somebody can be answered: a mounted route with no evaluate grant
+        // refuses every evaluation, so it withholds nothing either.
+        options.flagRoutes && conn !== undefined && options.flagEvaluateRoles.length > 0,
+      ),
     );
     if (rollbackLine !== null) console.info(rollbackLine);
   }

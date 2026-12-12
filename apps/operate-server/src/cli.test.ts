@@ -3227,3 +3227,56 @@ describe("--access-request-routes", () => {
     }
   });
 });
+
+describe("--flag-routes (ADR-0489)", () => {
+  const PG = ["--pack", "erp-core", "--store", "pg"];
+
+  it("is off and ungranted unless asked for", () => {
+    const o = parseServeArgs([...PG]);
+    expect(o.flagRoutes).toBe(false);
+    expect(o.flagEnvironment).toBeNull();
+    expect(o.flagEvaluateRoles).toEqual([]);
+    expect(o.flagAdminRoles).toEqual([]);
+  });
+
+  it("mounts with an environment and both grants, in both spellings", () => {
+    const o = parseServeArgs([
+      ...PG,
+      "--flag-routes",
+      "--flag-environment=staging",
+      "--flag-evaluate-role",
+      "erp_viewer",
+      "--flag-admin-role=platform_admin",
+    ]);
+    expect(o).toMatchObject({
+      flagRoutes: true,
+      flagEnvironment: "staging",
+      flagEvaluateRoles: ["erp_viewer"],
+      flagAdminRoles: ["platform_admin"],
+    });
+  });
+
+  it("refuses the routes with no environment, because no default is safe", () => {
+    expect(() => parseServeArgs([...PG, "--flag-routes"])).toThrow(/requires --flag-environment/);
+  });
+
+  it("refuses an environment no flag can be declared in", () => {
+    expect(() => parseServeArgs([...PG, "--flag-routes", "--flag-environment", "prod"])).toThrow(
+      /must be one of preview, staging, production, sandbox/,
+    );
+  });
+
+  it.each([
+    ["--flag-environment", "production"],
+    ["--flag-evaluate-role", "erp_viewer"],
+    ["--flag-admin-role", "platform_admin"],
+  ])("refuses %s with no surface mounted", (flag, value) => {
+    expect(() => parseServeArgs([...PG, flag, value])).toThrow(new RegExp(`${flag} requires --flag-routes`));
+  });
+
+  it("refuses the memory store, which has no flag tables", () => {
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--flag-routes", "--flag-environment", "production"]),
+    ).toThrow(/requires a Postgres store/);
+  });
+});
