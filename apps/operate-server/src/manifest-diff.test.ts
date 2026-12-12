@@ -1489,3 +1489,31 @@ describe("a silent layer is not a verdict", () => {
     expect(view.impact).toBe("additive");
   });
 });
+
+describe("a dataSubject marker (ADR-0488)", () => {
+  it("is shown when added, as additive, and says what it widens", () => {
+    const next = base();
+    field(next, "Customer", "contact_email")["dataSubject"] = true;
+    const view = diffManifests(base(), next);
+    expect(view.comparable).toBe(true);
+    expect(view.impact).toBe("additive");
+    expect(codes(view)).toContain("data_subject_changed");
+    expect(view.warnings.find((w) => w.code === "data_subject_changed")?.message).toContain("can now find a person");
+    expect(fieldChange(view, "Customer", "contact_email")).toEqual({
+      entity: "Customer",
+      field: "contact_email",
+      change: "data_subject_changed",
+      from: null,
+      to: "identifier",
+    });
+    expect(view.entitiesModified).toContain("Customer");
+  });
+
+  it("is breaking when removed, because a request keyed on it is then refused", () => {
+    const marked = base();
+    field(marked, "Customer", "contact_email")["dataSubject"] = true;
+    const view = diffManifests(marked, base());
+    expect(view.impact).toBe("breaking");
+    expect(fieldChange(view, "Customer", "contact_email")?.to).toBeNull();
+  });
+});

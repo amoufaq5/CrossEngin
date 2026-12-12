@@ -113,6 +113,14 @@ export const FieldSchema = z.object({
   unique: UniqueHintSchema.optional(),
   validations: z.array(ValidationRuleSchema).optional(),
   classification: DataClassificationSchema.optional(),
+  /**
+   * This field's value identifies the natural person the record is about (ADR-0488): the key a
+   * GDPR Article 15/20 export finds a data subject by, and the key a per-subject erasure will find
+   * one by. Absent is *not an identifier*. A field mentioning a person a record is not about (an
+   * order's customer email, an owner reference) is deliberately not one — that record is reached
+   * through its reference to the subject's own record instead.
+   */
+  dataSubject: z.boolean().optional(),
 });
 
 export type Field = z.infer<typeof FieldSchema>;

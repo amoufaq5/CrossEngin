@@ -581,3 +581,35 @@ export function deriveAccessRequestContactKey(pepper: Uint8Array): Uint8Array {
     ),
   );
 }
+
+/**
+ * The info string for the key a data subject's identifier is digested under when a subject-access
+ * export is recorded (ADR-0488). A seventh label, so the key is unrelated to the password HMAC's
+ * and to the access-request contact digest's even though all three come from the pepper.
+ */
+export const SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO = "crossengin.subject-access.identifier.v1";
+
+/**
+ * HKDF-SHA256(ikm = the credential pepper, salt = tenantId utf8, info =
+ * `SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO`, `AEAD_KEY_BYTES`) — the key an Article 15 export's
+ * subject identifier is HMAC'd under before it lands in `meta.audit_log`.
+ *
+ * **Keyed**, for `deriveAccessRequestContactKey`'s reason: the audit log outlives an Article 17
+ * erasure, and a bare digest of an email or a national id is confirmable by anyone holding the log
+ * and a candidate value. **Salted by the tenant**, unlike that key, because the subject is a person
+ * *of one tenant*: two tenants exporting the same address must not leave digests that link the two
+ * requests across controllers in a log the platform holds for both.
+ */
+export function deriveSubjectAccessIdentifierKey(pepper: Uint8Array, tenantId: string): Uint8Array {
+  refuseWeakSecret(pepper, CREDENTIAL_PEPPER_LABEL);
+  requireDerivationArguments(tenantId, DEFAULT_KEY_GENERATION);
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      pepper,
+      new TextEncoder().encode(tenantId),
+      new TextEncoder().encode(SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}

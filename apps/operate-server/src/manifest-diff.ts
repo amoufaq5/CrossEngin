@@ -5,6 +5,7 @@ import {
   computeManifestDiff,
   diffManifestSections,
   fieldClassificationChanges,
+  fieldDataSubjectChanges,
   fieldDefaultChanges,
   manifestSectionChangeMayWithhold,
   resolveManifest,
@@ -31,6 +32,7 @@ export type DiffWarningCode =
   | "classification_raised"
   | "classification_moved"
   | "field_default_changed"
+  | "data_subject_changed"
   | "role_inherits_changed"
   | "abac_obligation_changed"
   | "lineage_unresolved"
@@ -57,7 +59,8 @@ export interface FieldChange {
     | "required_added"
     | "required_removed"
     | "classification_changed"
-    | "default_changed";
+    | "default_changed"
+    | "data_subject_changed";
   readonly from: string | null;
   readonly to: string | null;
 }
@@ -767,6 +770,14 @@ function compare(active: Manifest, next: Manifest): ManifestDiffView {
     from: c.from,
     to: c.to,
   }));
+  const dataSubjects = fieldDataSubjectChanges(active, next);
+  const dataSubjectChanges: readonly FieldChange[] = dataSubjects.map((c) => ({
+    entity: c.entity,
+    field: c.field,
+    change: "data_subject_changed",
+    from: c.marked ? null : "identifier",
+    to: c.marked ? "identifier" : null,
+  }));
   // The whole-manifest census, which is what makes the five detail layers a *detail* rather
   // than the answer. `mayWithhold` is resolved here so the view carries one judgement.
   const sectionChanges: readonly SectionChangeView[] = diffManifestSections(active, next).map(
@@ -774,7 +785,7 @@ function compare(active: Manifest, next: Manifest): ManifestDiffView {
   );
 
   const modified: string[] = [...entities.modified];
-  for (const change of [...classificationChanges, ...defaultChanges]) {
+  for (const change of [...classificationChanges, ...defaultChanges, ...dataSubjectChanges]) {
     if (!modified.includes(change.entity)) modified.push(change.entity);
   }
 
@@ -860,6 +871,27 @@ function compare(active: Manifest, next: Manifest): ManifestDiffView {
           entities: [change.entity],
         };
     (warning.impact === "breaking" ? breaking : additive).push(warning);
+  }
+
+  // Removing an identifier is breaking because a GDPR request keyed on it is then refused rather
+  // than answered; adding one is additive, and says so, because it widens what an export finds.
+  for (const change of dataSubjects) {
+    const label = `${change.entity}.${change.field}`;
+    if (change.marked) {
+      additive.push({
+        code: "data_subject_changed",
+        impact: "additive",
+        message: `Field ${label} becomes a data-subject identifier${traitClause(change.source)} — a subject-access export can now find a person by it.`,
+        entities: [change.entity],
+      });
+    } else {
+      breaking.push({
+        code: "data_subject_changed",
+        impact: "breaking",
+        message: `Field ${label} stops being a data-subject identifier${traitClause(change.source)} — a subject-access export keyed on it is refused from activation on.`,
+        entities: [change.entity],
+      });
+    }
   }
 
   const permissionChanges = permissionLayer(active, next, entities.removed);
@@ -1042,6 +1074,7 @@ function compare(active: Manifest, next: Manifest): ManifestDiffView {
     ...entities.fieldChanges,
     ...classificationChanges,
     ...defaultChanges,
+    ...dataSubjectChanges,
   ];
   const lifecycleChanges: readonly LifecycleChange[] = lifecycleDeltas.map((delta) => ({
     entity: delta.entity,

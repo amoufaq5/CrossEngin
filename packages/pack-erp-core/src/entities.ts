@@ -65,7 +65,7 @@ export const CONTACT_ENTITY: Entity = {
       classification: "pii",
     },
     { name: "title", type: { kind: "text", maxLength: 100 } },
-    { name: "email", type: { kind: "email" }, required: true, indexed: true, classification: "pii" },
+    { name: "email", type: { kind: "email" }, required: true, indexed: true, classification: "pii", dataSubject: true },
     { name: "phone", type: { kind: "phone" }, classification: "pii" },
     {
       name: "is_primary",

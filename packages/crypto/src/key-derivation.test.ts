@@ -6,6 +6,8 @@ import { AEAD_KEY_BYTES } from "./aead.js";
 import { sha256 } from "./hashing.js";
 import {
   ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO,
+  SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO,
+  deriveSubjectAccessIdentifierKey,
   COLUMN_KEY_BYTES,
   COLUMN_KEY_DERIVATION_INFO,
   COLUMN_SECRET_REFUSAL_REASONS,
@@ -815,5 +817,54 @@ describe("deriveAccessRequestContactKey", () => {
     expect(() => deriveAccessRequestContactKey(new TextEncoder().encode("short"))).toThrow(
       ColumnSecretRefused,
     );
+  });
+});
+
+describe("deriveSubjectAccessIdentifierKey", () => {
+  const PEPPER = parseCredentialPepper("pepper-for-subject-digest-0123456789abcdef");
+  const TENANT_A = "01890a5d-ac96-774b-bcce-b302099a8057";
+  const TENANT_B = "01890a5d-ac96-774b-bcce-b302099a8058";
+
+  it("pins the info string, distinct from every other derivation label", () => {
+    expect(SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO).toBe("crossengin.subject-access.identifier.v1");
+    expect(
+      new Set([
+        SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO,
+        ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO,
+        COLUMN_KEY_DERIVATION_INFO,
+        CURSOR_KEY_DERIVATION_INFO,
+        KEK_KEY_DERIVATION_INFO,
+      ]).size,
+    ).toBe(5);
+  });
+
+  it("is HKDF-SHA256 over the pepper salted by the tenant, computed independently", () => {
+    const expected = new Uint8Array(
+      hkdfSync(
+        "sha256",
+        PEPPER,
+        new TextEncoder().encode(TENANT_A),
+        new TextEncoder().encode(SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO),
+        AEAD_KEY_BYTES,
+      ),
+    );
+    expect(deriveSubjectAccessIdentifierKey(PEPPER, TENANT_A)).toEqual(expected);
+  });
+
+  it("differs per tenant, so one address exported by two controllers leaves unlinkable digests", () => {
+    expect(deriveSubjectAccessIdentifierKey(PEPPER, TENANT_A)).not.toEqual(
+      deriveSubjectAccessIdentifierKey(PEPPER, TENANT_B),
+    );
+  });
+
+  it("is not the access-request contact key derived from the same pepper", () => {
+    expect(deriveSubjectAccessIdentifierKey(PEPPER, TENANT_A)).not.toEqual(deriveAccessRequestContactKey(PEPPER));
+  });
+
+  it("refuses a weak pepper and an empty tenant", () => {
+    expect(() => deriveSubjectAccessIdentifierKey(new TextEncoder().encode("short"), TENANT_A)).toThrow(
+      ColumnSecretRefused,
+    );
+    expect(() => deriveSubjectAccessIdentifierKey(PEPPER, "")).toThrow();
   });
 });

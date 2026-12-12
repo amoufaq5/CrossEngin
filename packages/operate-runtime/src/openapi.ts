@@ -22,6 +22,12 @@ import { entityLifecycleShape, entitySchemas, type JsonSchema } from "./openapi-
 import { entityCamel } from "./slugs.js";
 import type { RouteAction, RouteSpec } from "./operations.js";
 import type { WriteSurface } from "./write-surface.js";
+import {
+  SUBJECT_ACCESS_EXPORT_FORMAT,
+  SUBJECT_ACCESS_OPERATION_ID,
+  SUBJECT_ACCESS_RELATIONS,
+  SUBJECT_MATCHING,
+} from "./subject-access.js";
 
 /**
  * Where this deployment's API description is served, under which operation id, and in which media
@@ -267,6 +273,47 @@ const handlerErrorSchema: JsonSchema = {
 };
 
 const ref = (name: string): JsonSchema => ({ $ref: `#/components/schemas/${name}` });
+
+const SUBJECT_ACCESS_REQUEST_SCHEMA: JsonSchema = {
+  type: "object",
+  description: "A `dataSubject` identifier field and the value to find the person by.",
+  properties: { entity: { type: "string" }, field: { type: "string" }, value: { type: "string", description: "At most 1024 characters." } },
+  required: ["entity", "field", "value"],
+  additionalProperties: false,
+};
+
+const SUBJECT_ACCESS_EXPORT_SCHEMA: JsonSchema = {
+  type: "object",
+  properties: {
+    format: { type: "string", enum: [SUBJECT_ACCESS_EXPORT_FORMAT] },
+    generatedAt: { type: "string", format: "date-time" },
+    tenantId: { type: "string" },
+    manifest: { type: "object" },
+    subject: {
+      type: "object",
+      properties: { matching: { type: "string", enum: [...SUBJECT_MATCHING] } },
+    },
+    ceiling: { type: "integer" },
+    rowsRead: { type: "integer" },
+    recordCount: { type: "integer" },
+    complete: { type: "boolean" },
+    sections: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          entity: { type: "string" },
+          relation: { type: "string", enum: [...SUBJECT_ACCESS_RELATIONS] },
+          complete: { type: "boolean" },
+          containsOtherDataSubjects: { type: "boolean" },
+          records: { type: "array", items: { type: "object" } },
+        },
+      },
+    },
+    unreached: { type: "array", items: { type: "string" } },
+  },
+  required: ["format", "complete", "sections", "unreached"],
+};
 
 // ---------------------------------------------------------------------------
 // Refusal responses, as shared components composed from the producers that reach an operation.
@@ -1081,6 +1128,26 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
       responses["200"] = {
         description: "This document.",
         content: { [OPENAPI_MEDIA_TYPE]: { schema: { type: "object" } } },
+      };
+    } else if (route.operationId === SUBJECT_ACCESS_OPERATION_ID) {
+      // Described here because this module owns its shape (ADR-0488): an export is not an entity's
+      // record, so no `RouteSpec` names it, and a generated client must learn the body it posts.
+      operation["requestBody"] = { required: true, content: { "application/json": { schema: SUBJECT_ACCESS_REQUEST_SCHEMA } } };
+      responses["200"] = {
+        description: "Every record this tenant holds about the subject, as one self-describing document.",
+        content: { "application/json": { schema: SUBJECT_ACCESS_EXPORT_SCHEMA } },
+      };
+      responses["400"] = {
+        description: "The body is malformed, or names a field this tenant's manifest does not declare.",
+        content: { "application/json": { schema: ref("HandlerError") } },
+      };
+      responses["422"] = {
+        description: "The field is declared but is not a `dataSubject` identifier.",
+        content: { "application/json": { schema: ref("HandlerError") } },
+      };
+      responses["503"] ??= {
+        description: "The export could not be recorded, so it was not served.",
+        content: { "application/json": { schema: ref("HandlerError") } },
       };
     } else if (spec === undefined || entityName === null) {
       missingSuccessResponse.push(`${route.method} ${template}`);

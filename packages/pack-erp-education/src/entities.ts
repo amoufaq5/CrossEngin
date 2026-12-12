@@ -25,6 +25,7 @@ export const STUDENT_ENTITY: Entity = {
       required: true,
       // Directory contact info — PII under FERPA.
       classification: "pii",
+      dataSubject: true,
     },
     {
       name: "date_of_birth",

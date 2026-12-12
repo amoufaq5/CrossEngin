@@ -10,6 +10,7 @@ import type {
 import type {
   CursorSealer,
   EntityWriteAuditor,
+  SubjectAccessOptions,
   OpenApiCoverageGap,
   OpenApiResidencyDeclaration,
   OpenApiTenantStatusDeclaration,
@@ -523,6 +524,11 @@ export interface BuildOperateHttpServerOptions {
    * made is refused with a 503 rather than reported as done.
    */
   readonly entityAudit?: EntityWriteAuditor;
+  /**
+   * The GDPR Article 15/20 export (ADR-0488). Passed at both gateway sites so a tenant serving its
+   * own activated manifest is answered from that manifest's identifiers and store.
+   */
+  readonly subjectAccess?: SubjectAccessOptions;
   /** Allocates document numbers for sequence-defaulted fields on create. */
   readonly allocator?: SequenceAllocator;
   /**
@@ -921,6 +927,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
       ? { segregationOfDuties: options.segregationOfDuties }
       : {}),
     ...(options.entityAudit !== undefined ? { entityAudit: options.entityAudit } : {}),
+    ...(options.subjectAccess !== undefined ? { subjectAccess: options.subjectAccess } : {}),
     ...(options.abac !== undefined ? { abacEvaluator: options.abac.evaluator } : {}),
     ...(options.abac?.evaluateBatch !== undefined
       ? { abacBatchEvaluator: options.abac.evaluateBatch }

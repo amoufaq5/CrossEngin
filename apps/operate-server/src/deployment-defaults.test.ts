@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { REQUIRED_JWT_CLAIMS } from "@crossengin/api-gateway-runtime";
+import { SUBJECT_ACCESS_PATH_SEGMENTS } from "@crossengin/operate-runtime";
 
 import { AUDIT_CHAIN_TRUSTED_PUBLIC_KEYS_VAR } from "./audit-chain-env.js";
 import { helpText } from "./cli.js";
@@ -1406,11 +1407,11 @@ describe("federated identity is not documented as a path that cannot be followed
   });
 });
 
-describe("GDPR rights other than erasure are said to be absent (register P1.4)", () => {
-  it("ORACLE.md's subject-scope section says Article 15 and Article 20 have no route", () => {
-    // Before this, nothing under deploy/ mentioned Article 15, Article 20, subject access or
-    // portability, while the same section discussed Article 17 at length — so an operator could
-    // read the deletion story and conclude the rest of GDPR was covered too.
+describe("GDPR rights other than erasure: what has a route and what does not (register P1.4, ADR-0488)", () => {
+  it("ORACLE.md's subject-scope section names the Article 15/20 export, its flag, and that it is opt-in", () => {
+    // ADR-0417 made this section say Article 15 and 20 had no route, which was true then. ADR-0488
+    // gave them one, behind a flag nothing passes by default — so the section must name the flag
+    // and say it is opt-in, and an operator who has not passed it must still read "by hand".
     const oracle = deployDoc(ORACLE);
     const start = oracle.indexOf("**`--deletion-subject-scope` is a decision");
     const end = oracle.indexOf("**`--workflow-workers`", start);
@@ -1419,13 +1420,33 @@ describe("GDPR rights other than erasure are said to be absent (register P1.4)",
     const section = flat(oracle.slice(start, end));
     expect(section).toContain("Article 15");
     expect(section).toContain("Article 20");
-    expect(section).toContain("by any route");
+    expect(section).toContain("--subject-access-role");
+    expect(section).toContain("Nothing passes it by default");
+    expect(section).toContain("by hand");
+    expect(section).not.toContain("Erasure is the only GDPR data-subject right");
   });
 
-  it("the root README no longer pairs Art. 15 with 'closed', and data-lineage really is unimported", () => {
+  it("the opt-in claim is true: no compose passes the flag, and the binary has it", () => {
+    const deployDir = dirname(COMPOSE);
+    const composeFiles = readdirSync(deployDir).filter((f) => /^docker-compose.*\.ya?ml$/.test(f));
+    expect(composeFiles.length, "no compose file was found to check").toBeGreaterThanOrEqual(3);
+    for (const file of composeFiles) {
+      expect(readFileSync(resolve(deployDir, file), "utf8"), file).not.toContain("--subject-access-role");
+    }
+    expect(helpText).toContain("--subject-access-role");
+  });
+
+  it("deploy/README documents the export's route at the path the runtime registers", () => {
+    const readme = flat(deployDoc(README));
+    expect(readme).toContain("## Answering a subject access request");
+    expect(readme).toContain(`POST /${SUBJECT_ACCESS_PATH_SEGMENTS.join("/")}`);
+  });
+
+  it("the root README names the served export, and data-lineage really is unimported", () => {
     const readme = flat(readFileSync(REPO_README, "utf8"));
     expect(readme).not.toContain("Three compliance triangles closed");
-    expect(readme).toContain("`data-lineage` (Art. 15 access — contracts only");
+    expect(readme).toContain("`--subject-access-role` (ADR-0488)");
+    expect(readme).toContain("`data-lineage` (the Art. 15 request lifecycle — contracts only");
     // The sentence is true only while nothing depends on the package; a dependency added later
     // reds here rather than leaving the README asserting an absence that ended.
     expect(workspaceDependents("@crossengin/data-lineage")).toEqual([]);

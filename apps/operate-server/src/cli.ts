@@ -6,6 +6,11 @@ import {
   type RateLimitPolicyDeclaration,
 } from "@crossengin/api-gateway-pg";
 import { REQUIRED_JWT_CLAIMS } from "@crossengin/api-gateway-runtime";
+import {
+  isSubjectAccessCeilingInRange,
+  MAX_SUBJECT_ACCESS_CEILING,
+  MIN_SUBJECT_ACCESS_CEILING,
+} from "@crossengin/operate-runtime";
 import { REGIONS } from "@crossengin/residency";
 import { PackCompatibilitySchema, PackPublisherRegistry, parsePackPublisherSpec } from "@crossengin/marketplace";
 import {
@@ -677,6 +682,15 @@ export interface ServeOptions {
    * the write; it therefore also requires an audit emitter, i.e. `--store pg`.
    */
   readonly readStateBackfillRoles: readonly string[];
+  /**
+   * Roles granted the GDPR Article 15/20 export, `POST /v1/meta/subject-access/export` (ADR-0488).
+   * Repeatable; empty mounts nothing. Needs a Postgres store, because each export is recorded in
+   * `meta.audit_log` before it is served, and `--credential-login`, because the recorded identifier is
+   * a digest keyed by the credential pepper.
+   */
+  readonly subjectAccessRoles: readonly string[];
+  /** Rows one export reads at most, `null` for the default. Refused outside 100..100000. */
+  readonly subjectAccessCeiling: number | null;
   /** Maximum queryable time range in days; null uses the route default. */
   readonly auditReadMaxRangeDays: number | null;
   /** Expose the tenant-schema survey and erasure under /v1/platform/tenants/{id} — the step that makes a tenant deletion true, since ADR-0314's per-tenant schema was never removed (needs --store pg + --audit-chain-config). */
@@ -1003,6 +1017,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let readStateRoutes = false;
   const readStateRoles: string[] = [];
   const readStateBackfillRoles: string[] = [];
+  const subjectAccessRoles: string[] = [];
+  let subjectAccessCeiling: number | null = null;
   let tenantErasureRoutes = false;
   const tenantErasureRoles: string[] = [];
   let tenantDeletionRoutes = false;
@@ -1820,6 +1836,22 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--read-state-routes") {
       readStateRoutes = true;
+    } else if (arg === "--subject-access-role" || arg.startsWith("--subject-access-role=")) {
+      subjectAccessRoles.push(takeValue(arg, next, "--subject-access-role"));
+      i += consumed();
+    } else if (arg === "--subject-access-ceiling" || arg.startsWith("--subject-access-ceiling=")) {
+      const raw = takeValue(arg, next, "--subject-access-ceiling");
+      const n = Number(raw);
+      // Refused rather than clamped: a ceiling is how far an Article 15 answer looks before it says
+      // it stopped, and silently moving it would make the deployment believe a reach it did not choose.
+      if (!isSubjectAccessCeilingInRange(n)) {
+        throw new CliUsageError(
+          `--subject-access-ceiling must be an integer between ${MIN_SUBJECT_ACCESS_CEILING.toString()} ` +
+            `and ${MAX_SUBJECT_ACCESS_CEILING.toString()}, got '${raw}'`,
+        );
+      }
+      subjectAccessCeiling = n;
+      i += consumed();
     } else if (arg === "--read-state-role" || arg.startsWith("--read-state-role=")) {
       readStateRoles.push(takeValue(arg, next, "--read-state-role"));
       i += consumed();
@@ -2243,6 +2275,24 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
           .join(", ")} must also be granted with --read-state-role`,
       );
     }
+  }
+  if (subjectAccessRoles.length > 0 && store === "memory") {
+    throw new CliUsageError(
+      "--subject-access-role requires a Postgres store (--store pg or pg-columns): each export is " +
+        "recorded in meta.audit_log before it is served, and an unrecordable export is refused",
+    );
+  }
+  if (subjectAccessRoles.length > 0 && !credentialLogin) {
+    throw new CliUsageError(
+      "--subject-access-role requires --credential-login: the recorded subject identifier is an " +
+        "HMAC under a key derived from the credential pepper, and the export is a tenant " +
+        "administrator's act, which needs a person's session",
+    );
+  }
+  if (subjectAccessCeiling !== null && subjectAccessRoles.length === 0) {
+    throw new CliUsageError(
+      "--subject-access-ceiling bounds an export no role is granted; pass --subject-access-role too",
+    );
   }
   if (stripeWebhookSecret !== null && store === "memory") {
     throw new CliUsageError("--stripe-webhook-secret requires a Postgres store (--store pg or pg-columns)");
@@ -3015,6 +3065,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     readStateRoutes,
     readStateRoles,
     readStateBackfillRoles,
+    subjectAccessRoles,
+    subjectAccessCeiling,
     tenantErasureRoutes,
     // No default: irreversibly destroying a tenant's business data is nobody's privilege until it is
     // granted by name, not even the platform admin's by inheritance.
@@ -3944,6 +3996,16 @@ Options:
                        --read-state-role, which is checked first. A backfill marks a whole backlog
                        read in one call, so it is recorded BEFORE the write and an unrecordable one
                        is refused. Watermark only: a row-wise backfill is unbounded
+  --subject-access-role <r>  Role permitted to export everything this tenant holds about one data
+                       subject (GDPR Art. 15 access / Art. 20 portability): POST
+                       /v1/meta/subject-access/export {entity, field, value}, where the field is
+                       marked dataSubject in the manifest. Repeatable; default none mounts nothing.
+                       The export never withholds: it refuses, naming them, when the role cannot read
+                       an entity or a classified field it would include. Needs --store pg or
+                       pg-columns and --credential-login; each export is recorded first, with the
+                       identifier as a keyed digest
+  --subject-access-ceiling <n>  Rows one export reads before it stops and says so (100..100000,
+                       default 10000)
   --tenant-erasure-routes  Expose GET /v1/platform/tenants/{id}/schema and POST .../erase-schema —
                        survey exactly what a tenant's own schema holds, then drop it. ADR-0314 gave a
                        tenant its own schema and nothing removed it, so a GDPR Article 17 tombstone

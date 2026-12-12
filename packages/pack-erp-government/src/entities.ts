@@ -26,8 +26,9 @@ export const CITIZEN_ENTITY: Entity = {
       // A government identifier under statutory protection — redacted by
       // default from anyone lacking an explicit grant.
       classification: "regulated",
+      dataSubject: true,
     },
-    { name: "contact_email", type: { kind: "email" }, classification: "pii" },
+    { name: "contact_email", type: { kind: "email" }, classification: "pii", dataSubject: true },
     { name: "contact_phone", type: { kind: "phone" }, classification: "pii" },
     { name: "mailing_address", type: { kind: "text", maxLength: 500 } },
     {

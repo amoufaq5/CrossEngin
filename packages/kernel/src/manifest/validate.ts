@@ -48,6 +48,11 @@ import {
 import { WorkflowValidationError } from "../workflow/errors.js";
 import { validateWorkflow } from "../workflow/validate.js";
 import { ManifestValidationError } from "./errors.js";
+import {
+  DATA_SUBJECT_IDENTIFIER_CLASSIFICATIONS,
+  DATA_SUBJECT_IDENTIFIER_KINDS,
+  isDataSubjectIdentifierKind,
+} from "./data-subject.js";
 import { checkManifestLimits, MANIFEST_LIMITS } from "./limits.js";
 import type { Manifest } from "./types.js";
 
@@ -85,6 +90,7 @@ export function validateManifest(manifest: Manifest): void {
   });
   validateSearch(manifest, entityNames, fieldsByEntity);
   validateClassifications(manifest);
+  validateDataSubjects(manifest);
 }
 
 /** The resolved field names of each entity, keyed by entity name. */
@@ -178,6 +184,64 @@ function validateClassifications(manifest: Manifest): void {
             `'${field.classification}', which requires the entity to carry the 'auditable' trait; ` +
             `add 'auditable' to this entity's traits, or drop the classification from the trait — ` +
             `which changes every entity carrying it`,
+        );
+      }
+    }
+  }
+}
+
+/**
+ * A `dataSubject` marker must sit on a field that can identify a person by equality, and that is
+ * classified as personal data (ADR-0488). Both are properties of the manifest alone, so they are
+ * validation errors rather than boot refusals (ADR-0348's split): an author, `crossengin validate`
+ * and the reviewer approving an Architect design can all see them.
+ *
+ * Over `resolvedFields` for `validateClassifications`' reason, with the same two loops for the same
+ * reason: a trait's field has no index in this entity, and dropping the marker from a trait changes
+ * every entity carrying it.
+ */
+function validateDataSubjects(manifest: Manifest): void {
+  const traits = manifest.traits ?? [];
+  const problem = (field: Entity["fields"][number]): string | null => {
+    if (field.dataSubject !== true) return null;
+    if (!isDataSubjectIdentifierKind(field.type)) {
+      return (
+        `is marked dataSubject but its type is '${field.type.kind}'; a data-subject identifier ` +
+        `must be one of ${DATA_SUBJECT_IDENTIFIER_KINDS.join(", ")} — a reference names another ` +
+        `record, which an export reaches by following it, not by matching it`
+      );
+    }
+    if (
+      field.classification === undefined ||
+      !DATA_SUBJECT_IDENTIFIER_CLASSIFICATIONS.has(field.classification)
+    ) {
+      return (
+        `is marked dataSubject and classified '${field.classification ?? "none"}'; a value that ` +
+        `identifies a natural person is personal data, so classify it ` +
+        `${[...DATA_SUBJECT_IDENTIFIER_CLASSIFICATIONS].join(", ")}`
+      );
+    }
+    return null;
+  };
+  for (const [i, entity] of (manifest.entities ?? []).entries()) {
+    const own = new Set(entity.fields.map((f) => f.name));
+    for (const [j, field] of entity.fields.entries()) {
+      const reason = problem(field);
+      if (reason !== null) {
+        throw new ManifestValidationError(
+          `entities[${i}].fields[${j}].dataSubject`,
+          `field '${entity.name}.${field.name}' ${reason}`,
+        );
+      }
+    }
+    for (const field of resolvedFields(entity, traits)) {
+      if (own.has(field.name)) continue;
+      const reason = problem(field);
+      if (reason !== null) {
+        throw new ManifestValidationError(
+          `entities[${i}].traits`,
+          `field '${entity.name}.${field.name}' arrives from a trait and ${reason}; fixing it in ` +
+            `the trait changes every entity carrying it`,
         );
       }
     }
