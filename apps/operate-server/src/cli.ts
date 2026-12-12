@@ -1,3 +1,4 @@
+import { FLAG_ENVIRONMENTS, type FlagEnvironment } from "@crossengin/feature-flags";
 import {
   RateLimitPolicyDeclarationError,
   declareRateLimitPolicies,
@@ -481,6 +482,14 @@ export interface ServeOptions {
   readonly preferenceRoles: readonly string[];
   /** Additive grant for setting another user's preferences, recorded before the write. */
   readonly preferenceAdminRoles: readonly string[];
+  /** Mount the feature-flag routes: evaluation, and (under `flagAdminRoles`) authoring (ADR-0489). */
+  readonly flagRoutes: boolean;
+  /** The environment this deployment evaluates flags in. Required with `flagRoutes`; no default. */
+  readonly flagEnvironment: FlagEnvironment | null;
+  /** Roles permitted to evaluate flags for their own context. Fail-closed on empty. */
+  readonly flagEvaluateRoles: readonly string[];
+  /** Platform grant for authoring flags, rules and kill switches. Empty ⇒ the routes are not mounted. */
+  readonly flagAdminRoles: readonly string[];
   /** Path to a marketplace pack-catalog JSON ({packs:[...]}) — enables the /v1/admin/packs routes (needs pg). */
   readonly packCatalogFile: string | null;
   /** Enable the third-party authoring routes (/v1/authoring/packs — submit/review/publish pack versions). Needs pg. */
@@ -941,6 +950,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let preferenceRoutes = false;
   const preferenceRoles: string[] = [];
   const preferenceAdminRoles: string[] = [];
+  let flagRoutes = false;
+  let flagEnvironment: ServeOptions["flagEnvironment"] = null;
+  const flagEvaluateRoles: string[] = [];
+  const flagAdminRoles: string[] = [];
   let tenantStatusGateFlag: "on" | "off" | null = null;
   let tenantStatusTtlMs: number | null = null;
   let preAuthRateLimit: PreAuthLimitPolicy | null = null;
@@ -1507,6 +1520,24 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--preference-admin-role" || arg.startsWith("--preference-admin-role=")) {
       preferenceAdminRoles.push(takeValue(arg, next, "--preference-admin-role"));
+      i += consumed();
+    } else if (arg === "--flag-routes") {
+      flagRoutes = true;
+    } else if (arg === "--flag-environment" || arg.startsWith("--flag-environment=")) {
+      const value = takeValue(arg, next, "--flag-environment");
+      const environment = FLAG_ENVIRONMENTS.find((e) => e === value);
+      if (environment === undefined) {
+        throw new CliUsageError(
+          `--flag-environment must be one of ${FLAG_ENVIRONMENTS.join(", ")}; got ${JSON.stringify(value)}`,
+        );
+      }
+      flagEnvironment = environment;
+      i += consumed();
+    } else if (arg === "--flag-evaluate-role" || arg.startsWith("--flag-evaluate-role=")) {
+      flagEvaluateRoles.push(takeValue(arg, next, "--flag-evaluate-role"));
+      i += consumed();
+    } else if (arg === "--flag-admin-role" || arg.startsWith("--flag-admin-role=")) {
+      flagAdminRoles.push(takeValue(arg, next, "--flag-admin-role"));
       i += consumed();
     } else if (arg === "--tenant-status-gate" || arg === "--no-tenant-status-gate") {
       const wanted = arg === "--tenant-status-gate" ? "on" : "off";
@@ -2627,6 +2658,33 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         " meta.notification_preferences has no in-memory equivalent",
     );
   }
+  // ADR-0489. Each refusal is a flag that would otherwise be silently inert, or — the environment —
+  // one whose default would be a claim: a staging deployment defaulted to `production` would serve
+  // every production-only flag as on.
+  if (!flagRoutes) {
+    for (const [given, name] of [
+      [flagEnvironment !== null, "--flag-environment"],
+      [flagEvaluateRoles.length > 0, "--flag-evaluate-role"],
+      [flagAdminRoles.length > 0, "--flag-admin-role"],
+    ] as const) {
+      if (given) {
+        throw new CliUsageError(`${name} requires --flag-routes: with no surface mounted it is silently inert`);
+      }
+    }
+  }
+  if (flagRoutes && store === "memory") {
+    throw new CliUsageError(
+      "--flag-routes requires a Postgres store (--store pg or pg-columns): flags, targeting rules and" +
+        " kill switches live in meta.feature_flags*, which the memory store has no tables for",
+    );
+  }
+  if (flagRoutes && flagEnvironment === null) {
+    throw new CliUsageError(
+      "--flag-routes requires --flag-environment <preview|staging|production|sandbox>: a flag is" +
+        " declared per environment, and no default is safe — assuming production would serve every" +
+        " production-only flag on a staging deployment",
+    );
+  }
   // A pool bound with no pool is a setting read, validated and ignored, which reads to an operator
   // as tuned.
   try {
@@ -2962,6 +3020,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     preferenceRoutes,
     preferenceRoles,
     preferenceAdminRoles,
+    flagRoutes,
+    flagEnvironment,
+    flagEvaluateRoles,
+    flagAdminRoles,
     tenantStatusGate,
     tenantStatusGateSource,
     tenantStatusTtlMs,
@@ -3809,6 +3871,20 @@ Options:
                        fail-closed). A body naming another user is refused, not ignored
   --preference-admin-role <role>  Additive on --preference-role: may set another user's preference,
                        recorded before the write so an unrecordable privileged write is refused
+  --flag-routes        Mount the feature-flag routes (ADR-0489): POST /v1/meta/flags/evaluate, which
+                       evaluates flag keys for the caller's own tenant and principal — the context
+                       comes from the credential, never the body — and applies an active kill switch,
+                       including one the SLO loop recorded. Needs --store pg|pg-columns and
+                       --flag-environment. meta.feature_flag_evaluations is never written
+  --flag-environment <env>  The environment this deployment evaluates in: preview, staging,
+                       production or sandbox. Required with --flag-routes; no default
+  --flag-evaluate-role <role>  Role permitted to evaluate flags for its own context (repeatable,
+                       fail-closed: none ⇒ every evaluation is refused)
+  --flag-admin-role <role>  Platform grant (repeatable) for /v1/platform/flags and
+                       /v1/platform/kill-switches: author flags and targeting rules, change status,
+                       arm, trigger and release kill switches. Every write is recorded in
+                       meta.audit_log before it lands and refused when it cannot be. Absent ⇒ those
+                       routes are not mounted
   --tenant-status-gate  Enforce meta.tenants.status on EVERY request: a suspended, archived or
                        pending_deletion tenant is read-only and a deleted one is refused outright.
                        Without it the status is a column nothing on the request path reads, so a

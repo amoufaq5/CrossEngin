@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FlagDefinitionSchema, type FlagDefinition } from "@crossengin/feature-flags";
 
 import {
+  FlagRowUnreadableError,
   FEATURE_FLAG_COLUMNS,
   FEATURE_FLAG_COLUMN_NAMES,
   FEATURE_FLAG_JSONB_COLUMNS,
@@ -569,9 +570,12 @@ describe("refusing a hand-edited row on the way out", () => {
     const store = new PostgresFeatureFlagStore(
       mockConnection(undefined, respondTo([["WHERE flag_id", { rows: [row], rowCount: 1 }]])),
     );
-    await expect(store.load(FLAG_ID)).rejects.toThrow(
-      /archived flag requires archivedAt \+ archivedBy \+ archivedReason/,
-    );
+    // A typed refusal naming the field and the issue code — never the zod message, which can quote
+    // a stored value — so a caller can tell a refused row from an unreachable database (ADR-0489).
+    const err = await store.load(FLAG_ID).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(FlagRowUnreadableError);
+    expect((err as FlagRowUnreadableError).identity).toBe(FLAG_ID);
+    expect((err as FlagRowUnreadableError).detail).toBe("archivedReason: custom");
   });
 
   it("refuses a kill-switch flag whose four-eyes requirement was turned off", () => {

@@ -3,6 +3,7 @@ import {
   readRowsWithUnreadable,
   scopeFilter,
   textIdentity,
+  unreadableDetail,
   type PgConnection,
   type RowRead,
   type ScopedWriteRefusal,
@@ -263,6 +264,32 @@ export class FeatureFlagConflictError extends Error {
   }
 }
 
+/**
+ * A single-row read found the row and the contract refused it.
+ *
+ * Typed so a caller can tell a refused row — a fact about one flag — from a failure to reach the
+ * database, which is a fact about nothing (ADR-0489's evaluator turns the first into that flag's
+ * `error_returned_default` and lets the second fail the request). `detail` is `unreadableDetail`'s
+ * field-path-and-code form and never carries a stored value.
+ */
+export class FlagRowUnreadableError extends Error {
+  constructor(
+    readonly identity: string | null,
+    readonly detail: string,
+  ) {
+    super(`feature flag row ${identity ?? "<unidentified>"} does not satisfy its contract: ${detail}`);
+    this.name = "FlagRowUnreadableError";
+  }
+}
+
+const readOneFlag = (row: Record<string, unknown>): FlagDefinition => {
+  try {
+    return rowToFeatureFlag(row);
+  } catch (err) {
+    throw new FlagRowUnreadableError(textIdentity(row, "flag_id"), unreadableDetail(err));
+  }
+};
+
 export interface PostgresFeatureFlagStoreOptions {
   readonly schema?: string;
 }
@@ -381,7 +408,7 @@ export class PostgresFeatureFlagStore {
         [flagId, ...scope.params],
       );
       const row = result.rows[0];
-      return row === undefined ? null : rowToFeatureFlag(row);
+      return row === undefined ? null : readOneFlag(row);
     });
   }
 
@@ -414,7 +441,7 @@ export class PostgresFeatureFlagStore {
         [key, ...scope.params],
       );
       const row = result.rows[0];
-      return row === undefined ? null : rowToFeatureFlag(row);
+      return row === undefined ? null : readOneFlag(row);
     });
   }
 

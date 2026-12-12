@@ -567,3 +567,29 @@ describe("releaseActive — the SLO recovery path (ADR-0415)", () => {
     ).rejects.toThrow();
   });
 });
+
+describe("trigger", () => {
+  it("refuses a record that is not triggered_active", async () => {
+    const store = new PostgresKillSwitchStore(mockConnection());
+    await expect(store.trigger(releasedKillSwitch())).rejects.toThrow(/needs a triggered_active record/);
+  });
+
+  it("guards on armed, the only status a trigger may leave", async () => {
+    const capture: Captured[] = [];
+    await new PostgresKillSwitchStore(mockConnection(capture)).trigger(killSwitch());
+    const sql = written(capture).sql;
+    expect(sql).toContain("UPDATE meta.feature_flag_kill_switches SET");
+    expect(sql).toContain("status IN ('armed')");
+    expect(sql).toContain("tenant_id IS NULL");
+  });
+
+  it("names a trigger that moved no row as not triggered, with the reason", async () => {
+    const store = new PostgresKillSwitchStore(
+      mockConnection(undefined, respondTo([["UPDATE", { rows: [], rowCount: 0 }]])),
+    );
+    const err = await store.trigger(killSwitch()).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(KillSwitchNotFoundError);
+    expect((err as KillSwitchNotFoundError).action).toBe("triggered");
+    expect((err as Error).message).toMatch(/was not triggered \(row_absent\)/);
+  });
+});

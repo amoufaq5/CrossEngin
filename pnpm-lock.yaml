@@ -171,6 +171,12 @@ importers:
       '@crossengin/dr-runtime-pg':
         specifier: workspace:*
         version: link:../../packages/dr-runtime-pg
+      '@crossengin/feature-flags':
+        specifier: workspace:*
+        version: link:../../packages/feature-flags
+      '@crossengin/feature-flags-pg':
+        specifier: workspace:*
+        version: link:../../packages/feature-flags-pg
       '@crossengin/forensics':
         specifier: workspace:*
         version: link:../../packages/forensics

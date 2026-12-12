@@ -1,5 +1,3 @@
-import { KILL_SWITCH_ENFORCEMENT_GAP } from "@crossengin/observability-runtime-pg";
-
 import type { SloConfig, SloRegistrationConfig } from "./slo-config.js";
 
 export interface SloRollbackDeclaration {
@@ -13,15 +11,15 @@ export interface SloRollbackSurvey {
   /** Whether a breach stores its kill switch (`--store pg`) or only plans it. */
   readonly persisted: boolean;
   /**
-   * Whether anything in this binary applies a kill switch to a flag — assigned from
-   * `KILL_SWITCH_ENFORCEMENT_GAP.enforced`, the one place that fact is written, and typed `false` so
-   * the day that constant flips this module stops compiling. That fences the *constant*, not the
-   * sentence: `formatSloRollbackSurvey` reads neither this field nor the constant, and its "nothing
-   * applies it" clause is a fixed string, so rewording the clause is caught by nothing here
-   * (ADR-0415). Not a branch: the honest sentence once enforcement exists is a per-deployment one
-   * (is the evaluator mounted here?) that a workspace-level constant cannot answer.
+   * Whether this deployment applies a recorded kill switch to the flag it names.
+   *
+   * Per deployment, which is the answer this field's old comment said would be needed "once
+   * enforcement exists" (ADR-0415): `evaluateFlag` applies an active switch wherever flags are
+   * evaluated, and in this binary that is `--flag-routes`, reading the very table a persisted breach
+   * writes (ADR-0489). So it is true exactly when the switch is stored **and** the evaluation route is
+   * mounted; a switch that is only planned in memory is applied by nothing either way.
    */
-  readonly killSwitchApplied: false;
+  readonly killSwitchApplied: boolean;
 }
 
 /**
@@ -32,7 +30,11 @@ export interface SloRollbackSurvey {
  * `extraLatency`, which are the same registration schema — and a survey of one route would tell the
  * other's operator nothing.
  */
-export function surveySloRollbacks(config: SloConfig, persisted: boolean): SloRollbackSurvey {
+export function surveySloRollbacks(
+  config: SloConfig,
+  persisted: boolean,
+  flagEvaluationMounted: boolean,
+): SloRollbackSurvey {
   const of = (
     signal: SloRollbackDeclaration["signal"],
     regs: readonly SloRegistrationConfig[] | undefined,
@@ -43,15 +45,15 @@ export function surveySloRollbacks(config: SloConfig, persisted: boolean): SloRo
   return {
     declarations: [...of("availability", config.availability), ...of("latency", config.latency)],
     persisted,
-    killSwitchApplied: KILL_SWITCH_ENFORCEMENT_GAP.enforced,
+    killSwitchApplied: persisted && flagEvaluationMounted,
   };
 }
 
 /**
  * One `[slo]` line for a deployment whose registrations declare a rollback, or null when none does.
  *
- * Says what a breach does with the block and what it does not, because the block reads as a rollback
- * and nothing rolls anything back. Names no flag an operator passed: the block arrives by either of
+ * Says what a breach does with the block and whether this deployment applies it, because the block
+ * reads as a rollback and whether anything withholds the flag depends on `--flag-routes`. Names no flag an operator passed: the block arrives by either of
  * two routes. Silent when nothing declares one — a line on every deployment about a block nobody
  * wrote would be noise.
  */
@@ -62,10 +64,16 @@ export function formatSloRollbackSurvey(survey: SloRollbackSurvey): string | nul
   const kept = survey.persisted
     ? "records a kill switch for that flag in meta.feature_flag_kill_switches"
     : "plans a kill switch for that flag and stores it nowhere (no --store pg)";
+  const applied = survey.killSwitchApplied
+    ? "While it is active, POST /v1/meta/flags/evaluate answers that flag's killed value with " +
+      "reason kill_switch_active, until the switch is released or expires."
+    : survey.persisted
+      ? "This deployment evaluates no flags (--flag-routes is not mounted), so the switch is " +
+        "recorded and nothing here withholds traffic on it."
+      : "Nothing reads a switch that was never stored, so no traffic is withheld.";
   return (
     `[slo] ${String(declarations.length)} SLO registration(s) declare a flag rollback (${named}): ` +
-    `a breach on one ${kept}. Nothing in this binary applies a kill switch to a flag, so no ` +
-    "traffic is withheld. A kill switch that cannot be planned or stored is given up, and costs " +
-    "neither the incident nor its page."
+    `a breach on one ${kept}. ${applied} A kill switch that cannot be planned or stored is given ` +
+    "up, and costs neither the incident nor its page."
   );
 }

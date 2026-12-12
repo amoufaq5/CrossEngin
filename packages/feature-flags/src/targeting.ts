@@ -300,10 +300,40 @@ export const sortRulesByPriority = (
     a.priority !== b.priority ? a.priority - b.priority : a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
   );
 
-/** The first rule that matched, and whether matching it *withholds* the flag. */
+/**
+ * Whether this evaluator can answer a condition at all, as opposed to answering it `false`.
+ *
+ * `evaluateTargetingCondition` answers `false` for a `custom_predicate` (nothing here evaluates a
+ * predicate string) and for a `segment_match` it cannot resolve, so for those two a `false` is not a
+ * statement about the context. For an inclusion rule that is harmless — not matching grants nothing —
+ * but for an **exclusion** rule it is a fail-open: the rule exists to withhold the flag from a cohort,
+ * and reading "cannot tell" as "not in the cohort" hands the feature to exactly the principals it was
+ * written to keep out (ADR-0489). A segment is evaluable only if it resolves and every one of its own
+ * conditions is.
+ */
+export const isConditionEvaluable = (
+  condition: TargetingRuleCondition,
+  segmentResolver?: (segmentId: string) => Segment | null,
+): boolean => {
+  if (condition.kind === "custom_predicate") return false;
+  if (condition.kind !== "segment_match") return true;
+  if (segmentResolver === undefined) return false;
+  const segment = segmentResolver(condition.segmentId);
+  if (segment === null) return false;
+  return segment.rules.every((r) => isConditionEvaluable(r, segmentResolver));
+};
+
+/**
+ * The first rule that matched, whether matching it *withholds* the flag, and the exclusion rule this
+ * evaluator could not answer, if the walk reached one before any match.
+ *
+ * `unevaluable` is **required** and `null` when nothing stopped the walk, so a caller cannot read a
+ * decision without having been told that an exclusion went unanswered (ADR-0489).
+ */
 export interface TargetingDecision {
   readonly matched: TargetingRule | null;
   readonly excluded: boolean;
+  readonly unevaluable: TargetingRule | null;
 }
 
 /**
@@ -321,9 +351,10 @@ export interface TargetingDecision {
  * exclusions out before calling would turn the one rule kind that denies into one that does nothing.
  * `evaluations.ts` has a reason for that outcome (`exclusion_rule_hit`) and it is terminal.
  *
- * A `custom_predicate` condition always answers false here, because nothing in this workspace
- * evaluates a predicate string; a rule of that kind is therefore inert rather than wrong, and it is
- * the caller's survey — not this function — that should notice one is declared.
+ * An inclusion rule this evaluator cannot answer (`isConditionEvaluable`) is skipped: not matching
+ * grants nothing. An **exclusion** rule it cannot answer stops the walk and is returned as
+ * `unevaluable`, because skipping it would grant the flag to the cohort it withholds — the walk was
+ * previously silent here and `evaluateFlag` turns this into `error_returned_default` (ADR-0489).
  */
 export const chooseTargetingRule = (
   rules: readonly TargetingRule[],
@@ -331,8 +362,12 @@ export const chooseTargetingRule = (
   segmentResolver?: (segmentId: string) => Segment | null,
 ): TargetingDecision => {
   for (const rule of sortRulesByPriority(rules)) {
+    if (!isConditionEvaluable(rule.condition, segmentResolver)) {
+      if (rule.isExclusion) return { matched: null, excluded: false, unevaluable: rule };
+      continue;
+    }
     if (!evaluateTargetingCondition(rule.condition, context, segmentResolver)) continue;
-    return { matched: rule, excluded: rule.isExclusion };
+    return { matched: rule, excluded: rule.isExclusion, unevaluable: null };
   }
-  return { matched: null, excluded: false };
+  return { matched: null, excluded: false, unevaluable: null };
 };
