@@ -454,6 +454,18 @@ services:
       # says which. Approving needs this deployment's platform-admin, platform-user AND
       # credential-admin grants together, which the bootstrap operator holds.
       - --access-request-routes
+      # The incident lifecycle (ADR-0486): list, read, declare, assign roles, change severity, move
+      # through the lifecycle, note, attest external communication, and draft/review/publish/attach a
+      # postmortem, under /v1/platform/incidents and Platform -> Incidents in the console. Before it,
+      # an incident an escalator declared could reach only `cancelled`, and a sev1/sev2 one could
+      # never be closed at all. Every act is recorded in meta.audit_log at platform scope before it
+      # is written (a record that cannot be made is a 503, not an unaudited change), every write
+      # names a person (a credential naming nobody is 403), and every write carries the revision the
+      # operator read, so two people acting at once get a 409 rather than overwriting each other.
+      # Mounting it changes nothing that works today: no route here existed before, and the routes
+      # only read and write meta.incidents / meta.incident_postmortems.
+      - --incident-role
+      - platform_admin
       # Who may read and write THIS TENANT'S OWN settings -- GET/PUT /v1/admin/settings, the two
       # routes behind the console's Settings and Billing pages. Repeatable, and BOTH names are
       # needed here for a measured reason rather than for symmetry:

@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import { IncidentRecordSchema, type IncidentRecord } from "@crossengin/incident-response";
 import { FixedClock, IncidentTransitionBlockedError } from "@crossengin/incident-response-runtime";
 
-import { IncidentNotFoundError, PostgresIncidentStore } from "./incident-store.js";
+import {
+  IncidentNotFoundError,
+  IncidentRevisionConflictError,
+  IncidentRowUnreadableError,
+  PostgresIncidentStore,
+} from "./incident-store.js";
 import {
   IncidentTimelineRewriteError,
   PersistentIncidentEngine,
@@ -117,7 +122,7 @@ describe("apply", () => {
   it("reads, transforms and writes under the revision it read", async () => {
     const capture: Captured[] = [];
     const engine = engineOver(declaredIncident(), 4, capture);
-    const stored = await engine.apply("INC-2026-0007", (r) =>
+    const stored = await engine.apply("INC-2026-0007", 4, (r) =>
       IncidentRecordSchema.parse({ ...r, title: "renamed" }),
     );
     expect(stored.record.title).toBe("renamed");
@@ -127,7 +132,7 @@ describe("apply", () => {
   });
 
   it("throws IncidentNotFoundError for an unknown incident", async () => {
-    await expect(engineOver(null).apply("INC-2026-9999", (r) => r)).rejects.toThrow(
+    await expect(engineOver(null).apply("INC-2026-9999", 1, (r) => r)).rejects.toThrow(
       IncidentNotFoundError,
     );
   });
@@ -135,7 +140,7 @@ describe("apply", () => {
   it("refuses a mutation that drops a recorded timeline entry", async () => {
     const engine = engineOver(triaged());
     await expect(
-      engine.apply("INC-2026-0007", (r) =>
+      engine.apply("INC-2026-0007", 1, (r) =>
         IncidentRecordSchema.parse({ ...r, timeline: [r.timeline[0]] }),
       ),
     ).rejects.toThrow(IncidentTimelineRewriteError);
@@ -144,7 +149,7 @@ describe("apply", () => {
   it("refuses a mutation that edits a recorded timeline entry", async () => {
     const engine = engineOver(declaredIncident());
     await expect(
-      engine.apply("INC-2026-0007", (r) =>
+      engine.apply("INC-2026-0007", 1, (r) =>
         IncidentRecordSchema.parse({
           ...r,
           timeline: [{ ...r.timeline[0]!, message: "rewritten" }],
@@ -157,7 +162,7 @@ describe("apply", () => {
     const capture: Captured[] = [];
     const engine = engineOver(declaredIncident(), 1, capture);
     await expect(
-      engine.apply("INC-2026-0007", (r) =>
+      engine.apply("INC-2026-0007", 1, (r) =>
         IncidentRecordSchema.parse({
           ...r,
           timeline: [{ ...r.timeline[0]!, message: "rewritten" }],
@@ -169,7 +174,7 @@ describe("apply", () => {
 
   it("allows a mutation that only appends", async () => {
     const engine = engineOver(declaredIncident());
-    const stored = await engine.apply("INC-2026-0007", (r) =>
+    const stored = await engine.apply("INC-2026-0007", 1, (r) =>
       IncidentRecordSchema.parse({
         ...r,
         timeline: [
@@ -182,11 +187,61 @@ describe("apply", () => {
   });
 });
 
+describe("prepare (ADR-0486)", () => {
+  it("refuses a caller's stale revision before running the mutation or writing", async () => {
+    const capture: Captured[] = [];
+    const engine = engineOver(declaredIncident(), 3, capture);
+    let ran = false;
+    await expect(
+      engine.prepare("INC-2026-0007", 2, (r) => {
+        ran = true;
+        return r;
+      }),
+    ).rejects.toThrow(IncidentRevisionConflictError);
+    expect(ran).toBe(false);
+    expect(capture.some((c) => c.sql.includes("UPDATE"))).toBe(false);
+  });
+
+  it("returns the contract-accepted version without writing, and commit writes it under that revision", async () => {
+    const capture: Captured[] = [];
+    const engine = engineOver(declaredIncident(), 3, capture);
+    const prepared = await engine.prepare("INC-2026-0007", 3, (r) =>
+      IncidentRecordSchema.parse({ ...r, title: "renamed" }),
+    );
+    expect(prepared.next.title).toBe("renamed");
+    expect(capture.some((c) => c.sql.includes("UPDATE"))).toBe(false);
+    const stored = await engine.commit(prepared);
+    expect(stored.revision).toBe(4);
+    const update = capture.find((c) => c.sql.includes("UPDATE meta.incidents"));
+    expect(update?.params?.[INCIDENT_COLUMN_NAMES.length]).toBe(3);
+  });
+
+  it("names a stored row the contract refuses, rather than reading as a refusal of the change", async () => {
+    // A triaged sev1 stored with publicly_visible = false: edited into a state the contract forbids.
+    const row = incidentRow({ ...declaredIncident(), severity: "sev1" }, 3);
+    row["status"] = "triaged";
+    const capture: Captured[] = [];
+    const conn = mockConnection(capture, respondTo([["WHERE incident_id = $1", { rows: [row], rowCount: 1 }]]));
+    const engine = new PersistentIncidentEngine({ conn, clock: new FixedClock(new Date(T1)) });
+    let ran = false;
+    const err = await engine
+      .prepare("INC-2026-0007", 3, (r) => {
+        ran = true;
+        return r;
+      })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(IncidentRowUnreadableError);
+    expect((err as IncidentRowUnreadableError).detail).toContain("publiclyVisible");
+    expect(ran).toBe(false);
+    expect(capture.some((c) => c.sql.includes("UPDATE"))).toBe(false);
+  });
+});
+
 describe("transition", () => {
   it("persists a legal transition", async () => {
     const capture: Captured[] = [];
     const engine = engineOver(triaged(), 2, capture);
-    const stored = await engine.transition("INC-2026-0007", {
+    const stored = await engine.transition("INC-2026-0007", 2, {
       to: "mitigating",
       at: T1,
       actorUserId: "a",
@@ -199,7 +254,7 @@ describe("transition", () => {
     const capture: Captured[] = [];
     const engine = engineOver(declaredIncident(), 1, capture);
     await expect(
-      engine.transition("INC-2026-0007", { to: "triaged", at: T1, actorUserId: "a" }),
+      engine.transition("INC-2026-0007", 1, { to: "triaged", at: T1, actorUserId: "a" }),
     ).rejects.toThrow(IncidentTransitionBlockedError);
     expect(capture.some((c) => c.sql.includes("UPDATE"))).toBe(false);
   });
@@ -208,7 +263,7 @@ describe("transition", () => {
 describe("role operations", () => {
   it("persists a role assignment", async () => {
     const engine = engineOver(declaredIncident());
-    const stored = await engine.assignRole("INC-2026-0007", {
+    const stored = await engine.assignRole("INC-2026-0007", 1, {
       role: "incident_commander",
       userId: "alice",
       actorUserId: "alice",
@@ -220,7 +275,7 @@ describe("role operations", () => {
   it("persists a handoff as one write", async () => {
     const capture: Captured[] = [];
     const engine = engineOver(triaged(), 1, capture);
-    const stored = await engine.handOffRole("INC-2026-0007", {
+    const stored = await engine.handOffRole("INC-2026-0007", 1, {
       role: "incident_commander",
       toUserId: "dave",
       reason: "shift",
@@ -235,7 +290,7 @@ describe("role operations", () => {
 describe("changeSeverity, note, attachPostmortem", () => {
   it("persists a severity change", async () => {
     const engine = engineOver(declaredIncident());
-    const stored = await engine.changeSeverity("INC-2026-0007", {
+    const stored = await engine.changeSeverity("INC-2026-0007", 1, {
       severity: "sev4",
       reason: "narrower",
       actorUserId: "a",
@@ -246,7 +301,7 @@ describe("changeSeverity, note, attachPostmortem", () => {
 
   it("persists a note without changing status", async () => {
     const engine = engineOver(declaredIncident());
-    const stored = await engine.note("INC-2026-0007", {
+    const stored = await engine.note("INC-2026-0007", 1, {
       kind: "observation",
       message: "errors falling",
       actorUserId: "a",
@@ -258,7 +313,7 @@ describe("changeSeverity, note, attachPostmortem", () => {
 
   it("persists a postmortem link", async () => {
     const engine = engineOver(declaredIncident());
-    const stored = await engine.attachPostmortem("INC-2026-0007", {
+    const stored = await engine.attachPostmortem("INC-2026-0007", 1, {
       postmortemId: "PM-2026-0001",
       actorUserId: "a",
       at: T1,

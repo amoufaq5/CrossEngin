@@ -38,6 +38,7 @@ const PLATFORM_LINKS: ReadonlyArray<{ href: string; label: string }> = [
   { href: "/platform/users", label: "Users" },
   { href: "/platform/reviews", label: "Design Reviews" },
   { href: "/platform/access-requests", label: "Access requests" },
+  { href: "/platform/incidents", label: "Incidents" },
 ];
 
 /** The one platform link that carries a count: the requests a customer is waiting on. */

@@ -35,6 +35,8 @@ export const ROLE_OPTION_IS_PLATFORM_AUTHORITY: Readonly<Record<RoleListOption, 
   Object.freeze({
     platformUserRoles: true,
     credentialAdminRoles: true,
+    // ADR-0486: meta.incidents is platform-wide, so an incident role acts across every tenant.
+    incidentRoles: true,
     platformAdminRoles: true,
     designReviewRoles: true,
     integrityVerdictPlatformRoles: true,

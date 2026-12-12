@@ -594,6 +594,32 @@ describe("the tenant-settings grant", () => {
   });
 });
 
+describe("the incident lifecycle grant (ADR-0486)", () => {
+  const args = apiCommandArgs();
+
+  it("mounts the routes, without which a sev1 or sev2 incident can never be closed", () => {
+    // Before ADR-0486 nothing could move an incident past `declared` except the automated
+    // cancellation, so a declared sev1 was permanent. The grant is opt-in in the binary and on here.
+    expect(args).toContain("--incident-role");
+  });
+
+  it("grants the bootstrap operator, which is the only person a fresh stack has", () => {
+    expect(valuesAfter(args, "--incident-role")).toContain("platform_admin");
+  });
+
+  it("grants no role the command does not already hand out as platform authority", () => {
+    // The routes are platform-wide (meta.incidents has no tenant_id), so the grant belongs with the
+    // other platform grants rather than with a tenant role.
+    const platform = new Set([
+      ...valuesAfter(args, "--platform-admin-role"),
+      ...valuesAfter(args, "--platform-user-role"),
+      ...valuesAfter(args, "--credential-admin-role"),
+    ]);
+    expect(platform.size).toBeGreaterThan(0);
+    expect(valuesAfter(args, "--incident-role").filter((r) => !platform.has(r))).toEqual([]);
+  });
+});
+
 describe("what the command must not carry", () => {
   const args = apiCommandArgs();
 

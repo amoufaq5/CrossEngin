@@ -43,7 +43,6 @@ export interface DeclareIncidentInput {
   readonly declaredAt?: string;
   readonly affectedTenantIds?: readonly string[];
   readonly affectedRegions?: readonly string[];
-  readonly publiclyVisible?: boolean;
   readonly securityIncident?: boolean;
   readonly breachDataClasses?: readonly string[];
   /** The automated signal this declaration is for; null for a human declaration. */
@@ -73,7 +72,6 @@ export interface ChangeSeverityInput {
   readonly reason: string;
   readonly actorUserId: string;
   readonly at?: string;
-  readonly publiclyVisible?: boolean;
 }
 
 export interface NoteInput {
@@ -94,6 +92,29 @@ export interface AttachPostmortemInput {
   readonly postmortemId: string;
   readonly actorUserId: string;
   readonly at?: string;
+}
+
+export interface AttestExternalCommunicationInput {
+  /** Where it was communicated: a status-page URL or a ticket key an auditor can follow. */
+  readonly reference: string;
+  /** The person attesting. A route takes this from the credential and never from the body. */
+  readonly actorUserId: string;
+  readonly at?: string;
+}
+
+/**
+ * Attesting twice is refused rather than overwriting: the attestation is a record of a past act, and
+ * replacing it would lose who made the first claim. A later update to customers is a `comms_sent`
+ * note, which is what the timeline already has for it.
+ */
+export class ExternalCommunicationAlreadyAttestedError extends Error {
+  constructor(
+    readonly incidentId: string,
+    readonly attestedBy: string,
+  ) {
+    super(`incident '${incidentId}' was already attested as communicated externally by '${attestedBy}'`);
+    this.name = "ExternalCommunicationAlreadyAttestedError";
+  }
 }
 
 export interface IncidentExecutorOptions {
@@ -125,7 +146,6 @@ export class IncidentExecutor {
       status: "declared",
       affectedTenantIds: [...(input.affectedTenantIds ?? [])],
       affectedRegions: [...(input.affectedRegions ?? [])],
-      publiclyVisible: input.publiclyVisible ?? false,
       securityIncident: input.securityIncident ?? false,
       breachDataClasses: [...(input.breachDataClasses ?? [])],
       autoDeclaredFor: input.autoDeclaredFor ?? null,
@@ -223,11 +243,7 @@ export class IncidentExecutor {
   changeSeverity(record: IncidentRecord, input: ChangeSeverityInput): IncidentRecord {
     const at = input.at ?? this.clock.nowIso();
     return this.withEntry(
-      {
-        ...record,
-        severity: input.severity,
-        publiclyVisible: input.publiclyVisible ?? record.publiclyVisible,
-      },
+      { ...record, severity: input.severity },
       {
         occurredAt: at,
         actorUserId: input.actorUserId,
@@ -274,6 +290,44 @@ export class IncidentExecutor {
       message: pagedTimelineMessage(input.facts),
       metadata: pagedTimelineMetadata(input.facts),
     });
+  }
+
+  /**
+   * Records that the incident was communicated outside the platform, which is what
+   * `publiclyVisible` means (ADR-0486). It used to be a boolean any caller could pass on a
+   * transition or a severity change; the contract demands it for sev1/sev2 before triage, so a
+   * severe incident's lifecycle was gated on a claim nobody made. It is set here and nowhere else,
+   * with the reference and the attester beside it, and the contract holds the two equal.
+   */
+  attestExternalCommunication(
+    record: IncidentRecord,
+    input: AttestExternalCommunicationInput,
+  ): IncidentRecord {
+    if (record.externalCommunication !== null) {
+      throw new ExternalCommunicationAlreadyAttestedError(
+        record.id,
+        record.externalCommunication.attestedBy,
+      );
+    }
+    const at = input.at ?? this.clock.nowIso();
+    return this.withEntry(
+      {
+        ...record,
+        publiclyVisible: true,
+        externalCommunication: {
+          reference: input.reference,
+          attestedBy: input.actorUserId,
+          attestedAt: at,
+        },
+      },
+      {
+        occurredAt: at,
+        actorUserId: input.actorUserId,
+        kind: "comms_sent",
+        message: `communicated externally: ${input.reference}`,
+        metadata: { reference: input.reference, attestation: true },
+      },
+    );
   }
 
   attachPostmortem(record: IncidentRecord, input: AttachPostmortemInput): IncidentRecord {

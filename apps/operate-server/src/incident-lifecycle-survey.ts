@@ -4,6 +4,10 @@ import {
   INCIDENT_STATUSES,
   INCIDENT_TRANSITIONS,
   SEVERITIES,
+  SEV1_REQUIRED_ROLES,
+  activeAssignmentFor,
+  profileFor,
+  requiresPostmortem,
   type IncidentRecord,
   type IncidentStatus,
   type Severity,
@@ -20,6 +24,7 @@ import type { DeletionEscalationConfig } from "./deletion-escalation-config.js";
 import type { DeletionEvidenceEscalator } from "./deletion-evidence-escalation.js";
 import type { IntegrityEscalationConfig } from "./integrity-escalation-config.js";
 import type { IntegrityEscalator } from "./integrity-escalation.js";
+import { INCIDENT_ROUTE_OPERATIONS } from "./incident-routes.js";
 import type { IntegrityProofConfig } from "./integrity-proof.js";
 import type { SloEnforcement } from "./slo-config.js";
 
@@ -36,8 +41,11 @@ import type { SloEnforcement } from "./slo-config.js";
  * against a declared record until nothing new is reached, and the edges they caused are counted
  * against `INCIDENT_TRANSITIONS`. Which writers exist is fenced by a workspace census in the test.
  *
- * It names no remedy for closing an incident, deliberately: the contract permits closing every grade,
- * and what is missing is a caller of `transition`, which no flag supplies (ADR-0334).
+ * With no incident route mounted it names no remedy for closing an incident: the contract permits
+ * closing every grade, and what is missing is a caller of `transition`. The incident routes
+ * (`--incident-role`, ADR-0486) are that caller, and when the live registry holds their transition
+ * route they count as a writer like the automated ones — their reach is derived by running the same
+ * executor calls the routes make, not asserted.
  */
 
 /** The flag that built the integrity proof, because the remedy for "no escalation" differs by it. */
@@ -104,15 +112,15 @@ export interface IncidentEdge {
   readonly from: IncidentStatus;
   readonly to: IncidentStatus;
   /** The writers that cause it. */
-  readonly by: readonly AutomatedIncidentWriter[];
+  readonly by: readonly IncidentWriter[];
 }
 
 export interface IncidentLifecycleSurvey {
   readonly escalators: readonly SurveyedEscalator[];
   /** Set when the integrity proof runs with no escalation, which pages nobody. */
   readonly integrityWithoutEscalation: { readonly flag: IntegrityProofFlag; readonly recordsVerdict: boolean } | null;
-  /** The automated writers of `meta.incidents` this wiring constructs. */
-  readonly writers: readonly AutomatedIncidentWriter[];
+  /** The writers of `meta.incidents` this wiring constructs, the operator's routes included. */
+  readonly writers: readonly IncidentWriter[];
   /** Edges of `INCIDENT_TRANSITIONS` those writers can cause on a stored record. */
   readonly reachableEdges: readonly IncidentEdge[];
   readonly totalEdges: number;
@@ -199,12 +207,62 @@ const PROBE_ACTOR = "incident-lifecycle-survey";
 export const AUTOMATED_INCIDENT_WRITERS = ["declarer", "paged_note", "stall_note", "regrader"] as const;
 export type AutomatedIncidentWriter = (typeof AUTOMATED_INCIDENT_WRITERS)[number];
 
+/** Every writer the derivation runs: the automated ones, and the operator's incident routes. */
+export const INCIDENT_WRITERS = [...AUTOMATED_INCIDENT_WRITERS, "operator_routes"] as const;
+export type IncidentWriter = (typeof INCIDENT_WRITERS)[number];
+
 interface WriterSpec {
   readonly label: string;
   /** How an edge it causes is attributed in the line. */
   readonly short: string;
-  /** The status change it makes to a stored record, or null when it declines. */
-  readonly step: (record: IncidentRecord, ex: IncidentExecutor) => IncidentRecord | null;
+  /** The records it can move a stored record to; empty when it declines. */
+  readonly step: (record: IncidentRecord, ex: IncidentExecutor) => readonly IncidentRecord[];
+}
+
+function one(record: IncidentRecord | null): readonly IncidentRecord[] {
+  return record === null ? [] : [record];
+}
+
+const PROBE_POSTMORTEM_ID = "PM-2026-0001";
+
+/**
+ * What the incident routes can do to a record, by calling what they call: assign the roles a grade
+ * needs, attest external communication, attach a postmortem, then each transition the map permits
+ * with a root cause and a cancellation reason supplied. The published-postmortem gate the transition
+ * route adds is satisfiable through the postmortem routes, so it narrows nothing here.
+ */
+function operatorSteps(record: IncidentRecord, ex: IncidentExecutor): readonly IncidentRecord[] {
+  const targets = INCIDENT_TRANSITIONS[record.status];
+  if (targets.length === 0) return [];
+  let r = record;
+  for (const role of SEV1_REQUIRED_ROLES) {
+    if (activeAssignmentFor(r.roleAssignments, role) === null) {
+      r = ex.assignRole(r, { role, userId: `probe-${role}`, actorUserId: PROBE_ACTOR, at: PROBE_AT });
+    }
+  }
+  if (profileFor(r.severity).requiresStatusPage && r.externalCommunication === null) {
+    r = ex.attestExternalCommunication(r, { reference: "probe", actorUserId: PROBE_ACTOR, at: PROBE_AT });
+  }
+  if (requiresPostmortem(r.severity) && r.postmortemId === null) {
+    r = ex.attachPostmortem(r, { postmortemId: PROBE_POSTMORTEM_ID, actorUserId: PROBE_ACTOR, at: PROBE_AT });
+  }
+  const out: IncidentRecord[] = [];
+  for (const to of targets) {
+    try {
+      out.push(
+        ex.transition(r, {
+          to,
+          at: PROBE_AT,
+          actorUserId: PROBE_ACTOR,
+          rootCause: "probe",
+          cancelledReason: "probe",
+        }),
+      );
+    } catch {
+      /* a refused edge is not reached */
+    }
+  }
+  return out;
 }
 
 /**
@@ -212,36 +270,44 @@ interface WriterSpec {
  * `PostgresIncidentDeclarer.closeOut` is `cancelIfUntriaged` (its `declare` only ever creates a
  * `declared` row), `appendPagedNote` is `IncidentExecutor.notePage`, and `appendIncidentNote` — the
  * deletion escalator's stall-kind note — is `IncidentExecutor.note`, and the SLO engines' escalation
- * regrade (`incidentRegrader`) is `IncidentExecutor.changeSeverity`. A total map, so a fifth writer
- * is a compile error until it says what it does to a status.
+ * regrade (`incidentRegrader`) is `IncidentExecutor.changeSeverity`, and the operator's routes are
+ * `operatorSteps` above. A total map, so another writer is a compile error until it says what it does
+ * to a status.
  */
-const WRITERS: Readonly<Record<AutomatedIncidentWriter, WriterSpec>> = Object.freeze({
+const WRITERS: Readonly<Record<IncidentWriter, WriterSpec>> = Object.freeze({
   declarer: {
     label: "PostgresIncidentDeclarer (declare; cancel on recovery)",
     short: "the declarer's close-out",
-    step: (r) => cancelIfUntriaged(r, { at: PROBE_AT, actorUserId: PROBE_ACTOR, reason: "probe" }),
+    step: (r) => one(cancelIfUntriaged(r, { at: PROBE_AT, actorUserId: PROBE_ACTOR, reason: "probe" })),
   },
   paged_note: {
     label: "the paged-timeline note (appendPagedNote)",
     short: "the paged note",
     step: (r, ex) =>
-      ex.notePage(r, {
-        facts: { channels: [], delivered: 0, attempted: 0 },
-        actorUserId: PROBE_ACTOR,
-        at: PROBE_AT,
-      }),
+      one(
+        ex.notePage(r, {
+          facts: { channels: [], delivered: 0, attempted: 0 },
+          actorUserId: PROBE_ACTOR,
+          at: PROBE_AT,
+        }),
+      ),
   },
   stall_note: {
     label: "the deletion stall-kind note (appendIncidentNote)",
     short: "the stall-kind note",
     step: (r, ex) =>
-      ex.note(r, { kind: "observation", message: "probe", actorUserId: PROBE_ACTOR, at: PROBE_AT }),
+      one(ex.note(r, { kind: "observation", message: "probe", actorUserId: PROBE_ACTOR, at: PROBE_AT })),
   },
   regrader: {
     label: "the SLO escalation regrade (changeSeverity)",
     short: "the escalation regrade",
     step: (r, ex) =>
-      ex.changeSeverity(r, { severity: "sev1", reason: "probe", actorUserId: PROBE_ACTOR, at: PROBE_AT }),
+      one(ex.changeSeverity(r, { severity: "sev1", reason: "probe", actorUserId: PROBE_ACTOR, at: PROBE_AT })),
+  },
+  operator_routes: {
+    label: "the incident routes (--incident-role: declare, assign, attest, attach a postmortem, transition)",
+    short: "the incident routes",
+    step: operatorSteps,
   },
 });
 
@@ -251,11 +317,11 @@ const WRITERS: Readonly<Record<AutomatedIncidentWriter, WriterSpec>> = Object.fr
  * which is what the live writer would cause too.
  */
 function deriveEdges(
-  writers: readonly AutomatedIncidentWriter[],
+  writers: readonly IncidentWriter[],
   grades: readonly Severity[],
 ): readonly IncidentEdge[] {
   const ex = new IncidentExecutor({ clock: new FixedClock(new Date(PROBE_AT)) });
-  const edges = new Map<string, { from: IncidentStatus; to: IncidentStatus; by: Set<AutomatedIncidentWriter> }>();
+  const edges = new Map<string, { from: IncidentStatus; to: IncidentStatus; by: Set<IncidentWriter> }>();
   for (const severity of grades) {
     const declared = ex.declare({
       id: "INC-2026-0001",
@@ -270,27 +336,29 @@ function deriveEdges(
     const frontier: IncidentRecord[] = [declared];
     for (let record = frontier.pop(); record !== undefined; record = frontier.pop()) {
       for (const writer of writers) {
-        let next: IncidentRecord | null;
+        let nexts: readonly IncidentRecord[];
         try {
-          next = WRITERS[writer].step(record, ex);
+          nexts = WRITERS[writer].step(record, ex);
         } catch {
-          next = null;
+          nexts = [];
         }
-        if (next === null || next.status === record.status) continue;
-        const key = `${record.status}>${next.status}`;
-        const edge = edges.get(key) ?? { from: record.status, to: next.status, by: new Set() };
-        edge.by.add(writer);
-        edges.set(key, edge);
-        if (!reached.has(next.status)) {
-          reached.add(next.status);
-          frontier.push(next);
+        for (const next of nexts) {
+          if (next.status === record.status) continue;
+          const key = `${record.status}>${next.status}`;
+          const edge = edges.get(key) ?? { from: record.status, to: next.status, by: new Set() };
+          edge.by.add(writer);
+          edges.set(key, edge);
+          if (!reached.has(next.status)) {
+            reached.add(next.status);
+            frontier.push(next);
+          }
         }
       }
     }
   }
   const rank = (s: IncidentStatus): number => INCIDENT_STATUSES.indexOf(s);
   return [...edges.values()]
-    .map((e) => ({ from: e.from, to: e.to, by: AUTOMATED_INCIDENT_WRITERS.filter((w) => e.by.has(w)) }))
+    .map((e) => ({ from: e.from, to: e.to, by: INCIDENT_WRITERS.filter((w) => e.by.has(w)) }))
     .sort((a, b) => rank(a.from) - rank(b.from) || rank(a.to) - rank(b.to));
 }
 
@@ -299,7 +367,7 @@ export function surveyIncidentLifecycle(input: IncidentLifecycleSurveyInput): In
   const stored = escalators.filter((e) => e.storage !== "memory");
   // The paged note writes only through the store `node.ts` builds beside a connection, which every
   // stored escalator implies; the stall note only through the deletion escalator.
-  const writers: AutomatedIncidentWriter[] = [];
+  const writers: IncidentWriter[] = [];
   if (stored.length > 0) writers.push("declarer", "paged_note");
   if (input.deletion !== null && input.deletion.declarer instanceof PostgresIncidentDeclarer) {
     writers.push("stall_note");
@@ -314,6 +382,11 @@ export function surveyIncidentLifecycle(input: IncidentLifecycleSurveyInput): In
   ) {
     writers.push("regrader");
   }
+  // The routes count when the live registry holds the transition route, which is the one that moves
+  // a status; a human declares at any grade, so every grade is derived from.
+  const operatorRoutes = input.routes.some((r) => r.operationId === INCIDENT_ROUTE_OPERATIONS.transition);
+  if (operatorRoutes) writers.push("operator_routes");
+  const grades = operatorRoutes ? SEVERITIES : sortedGrades(stored.flatMap((e) => e.grades));
   const integrity = input.integrity;
   return {
     escalators,
@@ -322,7 +395,7 @@ export function surveyIncidentLifecycle(input: IncidentLifecycleSurveyInput): In
         ? { flag: integrity.flag, recordsVerdict: integrity.proof.recordVerdict }
         : null,
     writers,
-    reachableEdges: deriveEdges(writers, sortedGrades(stored.flatMap((e) => e.grades))),
+    reachableEdges: deriveEdges(writers, grades),
     totalEdges: INCIDENT_STATUSES.reduce((n, s) => n + INCIDENT_TRANSITIONS[s].length, 0),
     incidentRoutes: input.routes.filter(isIncidentRoute).map((r) => r.operationId),
   };
@@ -340,8 +413,13 @@ function integrityClause(i: NonNullable<IncidentLifecycleSurvey["integrityWithou
 /** One info-level line. */
 export function formatIncidentLifecycle(s: IncidentLifecycleSurvey): string {
   const clauses: string[] = [];
+  const operatorRoutes = s.writers.includes("operator_routes");
   if (s.escalators.length === 0) {
-    clauses.push("no incident escalator is built, so nothing in this process declares an incident");
+    clauses.push(
+      operatorRoutes
+        ? "no incident escalator is built, so incidents are declared only by hand, through the incident routes"
+        : "no incident escalator is built, so nothing in this process declares an incident",
+    );
   } else {
     const list = s.escalators
       .map((e) => `${e.name} at ${e.grades.join("/")}${STORAGE_CLAUSE[e.storage]}`)
@@ -357,13 +435,21 @@ export function formatIncidentLifecycle(s: IncidentLifecycleSurvey): string {
       .join("; ");
     const silent = s.writers.filter((w) => !s.reachableEdges.some((e) => e.by.includes(w)));
     clauses.push(
-      `the automated writers of meta.incidents are ${s.writers.map((w) => WRITERS[w].label).join(", ")}; ` +
+      `the writers of meta.incidents are ${s.writers.map((w) => WRITERS[w].label).join(", ")}; ` +
         `they reach ${s.reachableEdges.length.toString()} of ${s.totalEdges.toString()} lifecycle edges` +
         `${edges.length > 0 ? ` (${edges})` : ""}` +
         `${silent.length > 0 ? ` and ${silent.map((w) => WRITERS[w].short).join(" and ")} ${silent.length === 1 ? "moves" : "move"} no status` : ""}`,
     );
   }
-  if (s.escalators.length > 0) {
+  if (operatorRoutes) {
+    clauses.push(
+      `every grade is triaged once its on-call roles are held; ${SEVERITIES.filter((g) => profileFor(g).requiresStatusPage).join("/")} also need their external communication attested, ` +
+        `and ${SEVERITIES.filter((g) => requiresPostmortem(g)).join("/")} close only on a published postmortem` +
+        (s.escalators.length > 0
+          ? "; closing an incident through the routes does not resolve an alert it paged, which stays open at the paging provider until it is resolved there or the signal recovers first"
+          : ""),
+    );
+  } else if (s.escalators.length > 0) {
     if (s.incidentRoutes.length === 0) {
       clauses.push(
         "no HTTP route, and so no console page, can acknowledge, assign, advance, attach a postmortem to or close an incident" +
@@ -379,7 +465,7 @@ export function formatIncidentLifecycle(s: IncidentLifecycleSurvey): string {
     } else {
       clauses.push(
         `${s.incidentRoutes.length.toString()} incident route(s) are registered (${s.incidentRoutes.join(", ")}); ` +
-          "the edge count above covers automated writers only and does not say what those routes reach",
+          "none of them is the incident transition route, so the edge count above does not say what they reach",
       );
     }
   }

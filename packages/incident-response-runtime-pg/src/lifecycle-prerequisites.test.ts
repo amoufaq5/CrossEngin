@@ -47,8 +47,10 @@ function closedIncident(severity: Severity, postmortemId: string | null) {
     resolvedAt: AFTER,
     closedAt: AFTER,
     rootCause: "a bounded buffer was not bounded",
-    // sev1 and sev2 additionally refuse any status past `declared` without this.
+    // sev1 and sev2 additionally refuse any status past `declared` without this, and the boolean is
+    // an attestation now (ADR-0486), so it travels with its evidence.
     publiclyVisible: true,
+    externalCommunication: { reference: "TICKET-42", attestedBy: "u-operator", attestedAt: AFTER },
     postmortemId,
   };
 }
@@ -87,11 +89,11 @@ describe("closing an incident is gated on a Postmortem record", () => {
  * set of inputs the executor needs, so an increment that mounts a lifecycle route knows what its
  * request body must carry, and an increment that relaxes a refinement knows it was not a blocker.
  *
- * Two of those inputs are **claims the caller types in**: `publiclyVisible` asserts a status page
- * nothing in this repository serves, and `postmortemId` is free text naming no stored postmortem
- * (`meta.incidents.postmortem_id` is unconstrained TEXT). So "the executor accepts it" is not "a
- * route may accept it": ADR-0336 declared these stores rather than wiring a route that would record
- * those two claims and report success.
+ * Two of those inputs were **claims the caller typed in**, and ADR-0486 gave each its evidence:
+ * `publiclyVisible` is set only by `attestExternalCommunication`, carrying a reference and the
+ * attester, and the incident routes attach a `postmortemId` only after reading the postmortem it
+ * names and checking it belongs to this incident — the shape check below is the contract's, the
+ * existence check is the route's.
  */
 describe("which grades close through the pure executor, and on what inputs", () => {
   const ACTOR = "u-operator";
@@ -126,13 +128,19 @@ describe("which grades close through the pure executor, and on what inputs", () 
     for (const role of SEV1_REQUIRED_ROLES) {
       record = ex.assignRole(record, { role, userId: `u-${role}`, actorUserId: ACTOR, at: T0 });
     }
+    if (supply.publiclyVisible) {
+      record = ex.attestExternalCommunication(record, {
+        reference: "https://status.example.test/42",
+        actorUserId: ACTOR,
+        at: T0,
+      });
+    }
     for (const to of CLOSED_PATH) {
       try {
         record = ex.transition(record, {
           to,
           at: AFTER,
           actorUserId: ACTOR,
-          ...(supply.publiclyVisible && to === "triaged" ? { publiclyVisible: true } : {}),
           ...(supply.rootCause && to === "closed" ? { rootCause: "a bounded buffer" } : {}),
           ...(supply.postmortemId && to === "closed" ? { postmortemId: "PM-2026-0001" } : {}),
         });
@@ -197,9 +205,8 @@ describe("which grades close through the pure executor, and on what inputs", () 
     expect(() =>
       ex.attachPostmortem(declaredIncident(), { postmortemId: "anything", actorUserId: ACTOR, at: AFTER }),
     ).toThrow();
-    // A well-shaped id that names no stored postmortem is still accepted: existence is a store
-    // question, so wiring a close route before `PostgresPostmortemStore` has a caller still needs
-    // its own check.
+    // A well-shaped id that names no stored postmortem is still accepted here: existence is a store
+    // question, which the incident routes answer before they call this (ADR-0486).
     const attached = ex.attachPostmortem(declaredIncident(), {
       postmortemId: "PM-2026-0001",
       actorUserId: ACTOR,
@@ -242,13 +249,16 @@ describe("cancelIfUntriaged is the only automatic exit", () => {
         declaredBy: "operate-server",
         detail: "probe",
         declaredAt: T0,
-        publiclyVisible: true,
       });
       expect(() =>
         ex.transition(declared, { to: "triaged", at: AFTER, actorUserId: "u" }),
       ).toThrow(/roleAssignments|role/);
 
-      let triaged = declared;
+      let triaged = ex.attestExternalCommunication(declared, {
+        reference: "TICKET-43",
+        actorUserId: "u",
+        at: T0,
+      });
       for (const role of SEV1_REQUIRED_ROLES) {
         triaged = ex.assignRole(triaged, { role, userId: `u-${role}`, actorUserId: "u", at: T0 });
       }
@@ -275,5 +285,23 @@ describe("cancelIfUntriaged is the only automatic exit", () => {
       roleAssignments: [{ role: "incident_commander", userId: "u", assignedAt: T0 }],
     });
     expect(declared.roleAssignments).toEqual([]);
+  });
+
+  it("cannot be declared publicly visible — the attestation is the one setter (ADR-0486)", () => {
+    const ex = new IncidentExecutor({ clock: new FixedClock(new Date(T0)) });
+    const declared = ex.declare({
+      id: "INC-2026-0045",
+      title: "probe",
+      severity: "sev1",
+      category: "availability",
+      declaredBy: "operate-server",
+      detail: "probe",
+      declaredAt: T0,
+      // @ts-expect-error — `DeclareIncidentInput` carries no `publiclyVisible`: a boolean typed in
+      // at declaration is the claim-without-evidence ADR-0486 removed.
+      publiclyVisible: true,
+    });
+    expect(declared.publiclyVisible).toBe(false);
+    expect(declared.externalCommunication).toBeNull();
   });
 });

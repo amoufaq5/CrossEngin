@@ -1077,9 +1077,10 @@ describe("the real workspace", () => {
     // **written** while no deployment has ever put a row in it. A table in both lists would mean
     // the two disagree, and the audit reports it.
     const tables = UNREACHABLE_STORES.flatMap((d) => d.tables ?? []);
-    // 4, not 5: ADR-0489 constructed the flag and targeting-rule stores and their declarations went
-    // with them. A floor lowered by a resolution, never by a declaration going missing unread.
-    expect(tables.length).toBeGreaterThanOrEqual(4);
+    // 3, not 5: ADR-0489 constructed the flag and targeting-rule stores and ADR-0486 the postmortem
+    // store, and their declarations went with them. A floor lowered by a resolution, never by a
+    // declaration going missing unread.
+    expect(tables.length).toBeGreaterThanOrEqual(3);
     for (const table of tables) {
       expect(catalogTables, table).toContain(table);
       expect(storelessTables, table).not.toContain(table);

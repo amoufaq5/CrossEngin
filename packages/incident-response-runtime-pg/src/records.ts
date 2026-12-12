@@ -38,6 +38,9 @@ export const INCIDENT_COLUMN_NAMES: readonly string[] = Object.freeze([
   "breach_data_classes",
   "postmortem_id",
   "auto_declared_for",
+  "external_comms_reference",
+  "external_comms_attested_by",
+  "external_comms_attested_at",
   "revision",
   "updated_at",
 ]);
@@ -118,6 +121,9 @@ export function incidentRowValues(
     JSON.stringify(valid.breachDataClasses),
     valid.postmortemId,
     valid.autoDeclaredFor,
+    valid.externalCommunication?.reference ?? null,
+    valid.externalCommunication?.attestedBy ?? null,
+    valid.externalCommunication?.attestedAt ?? null,
     revision,
     updatedAt,
   ];
@@ -180,12 +186,28 @@ export function rowToIncident(row: Record<string, unknown>): StoredIncident {
     breachDataClasses: asJson(row["breach_data_classes"]),
     postmortemId: asNullableString(row["postmortem_id"]),
     autoDeclaredFor: asNullableString(row["auto_declared_for"]),
+    externalCommunication: attestationOf(row),
   });
   return {
     record,
     revision: Number(row["revision"] ?? 1),
     updatedAt: asIso(row["updated_at"]),
   };
+}
+
+/**
+ * The attestation from its three columns: absent when all three are NULL, which is what every row
+ * written before ADR-0486 holds and what an unattested incident means. Any other mix is handed to the
+ * schema with its NULLs intact so it is **refused** rather than read as unattested — a partial
+ * attestation is a row edited into a state the table's own constraint forbids, and reading it as
+ * "nobody attested" would launder the edit into the claim-free answer.
+ */
+function attestationOf(row: Record<string, unknown>): unknown {
+  const reference = asNullableString(row["external_comms_reference"]);
+  const attestedBy = asNullableString(row["external_comms_attested_by"]);
+  const attestedAt = asNullableIso(row["external_comms_attested_at"]);
+  if (reference === null && attestedBy === null && attestedAt === null) return null;
+  return { reference, attestedBy, attestedAt };
 }
 
 /**

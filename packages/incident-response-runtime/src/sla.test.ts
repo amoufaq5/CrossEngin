@@ -113,6 +113,7 @@ describe("assessIncidentSla", () => {
         { role: "comms_lead", userId: "c", assignedAt: T0 },
       ],
       publiclyVisible: true,
+      externalCommunication: { reference: "TICKET-1", attestedBy: "a", attestedAt: T0 },
       status: "resolved",
       ackedAt: atMinutes(2),
       mitigatedAt: atMinutes(20),

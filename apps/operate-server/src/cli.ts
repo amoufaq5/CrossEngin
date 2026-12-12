@@ -467,6 +467,14 @@ export interface ServeOptions {
    */
   readonly credentialAdminRoles: readonly string[];
   /**
+   * Roles permitted to manage incidents under `/v1/platform/incidents` — declare, assign roles,
+   * change severity, move the lifecycle, note, attest external communication, and write and attach
+   * the postmortem a sev1/sev2 closes on (ADR-0486). Repeatable; the routes mount only when a role is
+   * granted. A platform authority: `meta.incidents` is platform-wide, so the role check is the whole
+   * authorisation with no tenant policy behind it.
+   */
+  readonly incidentRoles: readonly string[];
+  /**
    * Mount the public access-request intake and the operator's approval routes (ADR-0464). Refused
    * at parse without every grant an approval needs, because an approval creates a tenant,
    * provisions a user and sets a password, and a queue nobody can approve is a promise to customers
@@ -956,6 +964,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let platformUserRoutes = false;
   const platformUserRoles: string[] = [];
   const credentialAdminRoles: string[] = [];
+  const incidentRoles: string[] = [];
   let accessRequestRoutes = false;
   let accessRequestMaxPending: number | null = null;
   let accessRequestTtlHours: number | null = null;
@@ -1484,6 +1493,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       arg.startsWith("--credential-admin-role=")
     ) {
       credentialAdminRoles.push(takeValue(arg, next, "--credential-admin-role"));
+      i += consumed();
+    } else if (arg === "--incident-role" || arg.startsWith("--incident-role=")) {
+      incidentRoles.push(takeValue(arg, next, "--incident-role"));
       i += consumed();
     } else if (arg === "--access-request-routes") {
       accessRequestRoutes = true;
@@ -2433,6 +2445,16 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   if (jobInvokeActionRoles.length > 0 && !enableJobInvoke) {
     throw new CliUsageError("--job-invoke-action-role requires --enable-job-invoke");
   }
+  // The incident record lives in meta.incidents and its postmortems in meta.incident_postmortems,
+  // neither of which the memory store has — a route answering 404 for every incident would read as
+  // "no incidents" rather than "this server cannot hold one" (ADR-0486).
+  if (incidentRoles.length > 0 && store === "memory") {
+    throw new CliUsageError(
+      "--incident-role requires a Postgres store (--store pg or pg-columns): incidents live in" +
+        " meta.incidents and their postmortems in meta.incident_postmortems, which the memory store" +
+        " does not have.",
+    );
+  }
   // ADR-0329 refused this flag outright, because the premise it names was true: the binary
   // instantiated no `WorkflowEngine` and `meta.workflow_definitions` had no writer, so there was no
   // source of definitions for one to be built from, and a route over an empty map would have
@@ -3062,6 +3084,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     platformUserRoutes,
     platformUserRoles,
     credentialAdminRoles,
+    incidentRoles,
     accessRequestRoutes,
     accessRequestMaxPending: accessRequestMaxPending ?? 200,
     accessRequestTtlHours: accessRequestTtlHours ?? 72,
@@ -3896,6 +3919,14 @@ Options:
                        --credential-login. The route refuses being aimed at the caller — changing
                        your own password is POST /v1/account/password, which needs no grant and
                        mounts with --credential-login
+  --incident-role <role>  Role permitted to manage incidents under /v1/platform/incidents (repeatable,
+                       fail-closed: with no role the routes are not mounted). Declare, assign roles,
+                       change severity, move the lifecycle, add notes, attest that an incident was
+                       communicated externally (which is what publiclyVisible means, and the
+                       attester is the credential), and draft, review, publish and attach the
+                       postmortem a sev1/sev2 closes on. Every write is recorded in meta.audit_log
+                       before it lands and needs a credential naming a person. Needs --store pg or
+                       pg-columns
   --access-request-routes  Mount the public access-request intake (POST /v1/public/access-requests
                        and GET /v1/public/access-requests/terms, unauthenticated) and the operator's
                        routes under /v1/platform/access-requests. A request creates NOTHING; an

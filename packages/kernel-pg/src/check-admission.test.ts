@@ -258,8 +258,8 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     const instantRanges = unclassified.filter((d) => d.expression === instantRangeCheck(d.column));
     // 37 from ADR-0402, plus ADR-0464's four on `meta.access_requests`, plus ADR-0481's two on
     // `meta.audit_integrity_verdicts` (`verified_at`, `created_at`), plus ADR-0477's nine on
-    // `meta.gdpr_deletion_requests`.
-    expect(instantRanges.length).toBe(52);
+    // `meta.gdpr_deletion_requests`, plus ADR-0486's `meta.incidents.external_comms_attested_at`.
+    expect(instantRanges.length).toBe(53);
     // ADR-0464's six text-length bounds use the catalog's `char_length(x) BETWEEN …` idiom, which
     // this taxonomy leaves unclassified like the nine siblings already in the tail. Named rather
     // than absorbed into the ceiling, so the fence still holds at 25 for everything else.
@@ -291,11 +291,20 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "rejected_reason",
       "verified_by",
     ]);
+    // ADR-0486's two on the incident's external-communication attestation, named for the same reason.
+    const incidentAttestationLengths = unclassified.filter(
+      (d) => d.table === "meta.incidents" && d.expression.startsWith(`char_length(${d.column})`),
+    );
+    expect(incidentAttestationLengths.map((d) => d.column).sort()).toEqual([
+      "external_comms_attested_by",
+      "external_comms_reference",
+    ]);
     expect(
       unclassified.length -
         instantRanges.length -
         accessRequestLengths.length -
-        deletionRequestLengths.length,
+        deletionRequestLengths.length -
+        incidentAttestationLengths.length,
     ).toBeLessThan(25);
   });
 

@@ -1,11 +1,13 @@
-import type { PgConnection, UnreadableRowReporter } from "@crossengin/kernel-pg";
+import { unreadableDetail, type PgConnection, type UnreadableRowReporter } from "@crossengin/kernel-pg";
 import type { IncidentRecord } from "@crossengin/incident-response";
+import { ZodError } from "zod";
 import {
   IncidentExecutor,
   SystemClock,
   cancelIfUntriaged,
   type AssignRoleInput,
   type AttachPostmortemInput,
+  type AttestExternalCommunicationInput,
   type ChangeSeverityInput,
   type Clock,
   type DeclareIncidentInput,
@@ -16,6 +18,8 @@ import {
 
 import {
   IncidentNotFoundError,
+  IncidentRevisionConflictError,
+  IncidentRowUnreadableError,
   PostgresIncidentStore,
 } from "./incident-store.js";
 // Re-exported, not redefined: this module owned both until `appendPagedNote` needed them too, and
@@ -28,6 +32,13 @@ import {
 } from "./records.js";
 
 export { IncidentTimelineRewriteError };
+
+/** A version of an incident the contract accepted and nothing has written yet. */
+export interface PreparedIncidentWrite {
+  readonly before: IncidentRecord;
+  readonly next: IncidentRecord;
+  readonly expectedRevision: number;
+}
 
 /** What `declare` needs beyond the executor's input: the id comes from the store. */
 export type PersistentDeclareInput = Omit<DeclareIncidentInput, "id">;
@@ -91,53 +102,111 @@ export class PersistentIncidentEngine {
   }
 
   /**
-   * The single write path. `mutate` must return a record whose timeline extends the loaded one;
-   * rewriting or dropping an already-recorded entry is refused rather than persisted, because the
-   * timeline is the incident's account of itself and an update that edits history is not an
-   * append.
+   * Builds the next version of a stored incident without writing it.
+   *
+   * Split from `commit` so a caller can record the act between the two (ADR-0313's record-before-
+   * write rule): the contract has already accepted the result here, so a write that is then
+   * recorded is one the database is the only thing left to refuse. `expectedRevision` is the
+   * revision the **caller** read — a console page held open while somebody else moved the incident
+   * is refused with `IncidentRevisionConflictError` here, before anything is recorded, and again by
+   * the store's own predicate on the write. `mutate` must return a record whose timeline extends the
+   * loaded one; an edit to an already-recorded entry is refused rather than persisted.
    */
-  async apply(
+  async prepare(
     incidentId: string,
+    expectedRevision: number,
     mutate: (record: IncidentRecord) => IncidentRecord,
-  ): Promise<StoredIncident> {
-    const loaded = await this.store.load(incidentId);
+  ): Promise<PreparedIncidentWrite> {
+    let loaded: StoredIncident | null;
+    try {
+      loaded = await this.store.load(incidentId);
+    } catch (err) {
+      // Only a contract refusal of the STORED row is renamed; anything else (a connection error)
+      // keeps its own identity. `unreadableDetail` answers paths and codes and no value.
+      if (err instanceof ZodError) {
+        throw new IncidentRowUnreadableError(incidentId, unreadableDetail(err));
+      }
+      throw err;
+    }
     if (loaded === null) throw new IncidentNotFoundError(incidentId);
+    if (loaded.revision !== expectedRevision) {
+      throw new IncidentRevisionConflictError(incidentId, expectedRevision);
+    }
     const next = mutate(loaded.record);
     assertAppendOnly(loaded.record, next);
-    return this.store.update(next, loaded.revision, this.clock.nowIso());
+    return { before: loaded.record, next, expectedRevision };
+  }
+
+  /** Writes a prepared version under the revision it was prepared against. */
+  async commit(prepared: PreparedIncidentWrite): Promise<StoredIncident> {
+    return this.store.update(prepared.next, prepared.expectedRevision, this.clock.nowIso());
+  }
+
+  /** `prepare` then `commit`, for a caller with nothing to record in between. */
+  async apply(
+    incidentId: string,
+    expectedRevision: number,
+    mutate: (record: IncidentRecord) => IncidentRecord,
+  ): Promise<StoredIncident> {
+    return this.commit(await this.prepare(incidentId, expectedRevision, mutate));
   }
 
   async transition(
     incidentId: string,
+    expectedRevision: number,
     input: TransitionIncidentInput,
   ): Promise<StoredIncident> {
-    return this.apply(incidentId, (record) => this.executor.transition(record, input));
+    return this.apply(incidentId, expectedRevision, (r) => this.executor.transition(r, input));
   }
 
-  async assignRole(incidentId: string, input: AssignRoleInput): Promise<StoredIncident> {
-    return this.apply(incidentId, (record) => this.executor.assignRole(record, input));
+  async assignRole(
+    incidentId: string,
+    expectedRevision: number,
+    input: AssignRoleInput,
+  ): Promise<StoredIncident> {
+    return this.apply(incidentId, expectedRevision, (r) => this.executor.assignRole(r, input));
   }
 
-  async handOffRole(incidentId: string, input: HandOffRoleInput): Promise<StoredIncident> {
-    return this.apply(incidentId, (record) => this.executor.handOffRole(record, input));
+  async handOffRole(
+    incidentId: string,
+    expectedRevision: number,
+    input: HandOffRoleInput,
+  ): Promise<StoredIncident> {
+    return this.apply(incidentId, expectedRevision, (r) => this.executor.handOffRole(r, input));
   }
 
   async changeSeverity(
     incidentId: string,
+    expectedRevision: number,
     input: ChangeSeverityInput,
   ): Promise<StoredIncident> {
-    return this.apply(incidentId, (record) => this.executor.changeSeverity(record, input));
+    return this.apply(incidentId, expectedRevision, (r) => this.executor.changeSeverity(r, input));
   }
 
-  async note(incidentId: string, input: NoteInput): Promise<StoredIncident> {
-    return this.apply(incidentId, (record) => this.executor.note(record, input));
+  async note(
+    incidentId: string,
+    expectedRevision: number,
+    input: NoteInput,
+  ): Promise<StoredIncident> {
+    return this.apply(incidentId, expectedRevision, (r) => this.executor.note(r, input));
+  }
+
+  async attestExternalCommunication(
+    incidentId: string,
+    expectedRevision: number,
+    input: AttestExternalCommunicationInput,
+  ): Promise<StoredIncident> {
+    return this.apply(incidentId, expectedRevision, (r) =>
+      this.executor.attestExternalCommunication(r, input),
+    );
   }
 
   async attachPostmortem(
     incidentId: string,
+    expectedRevision: number,
     input: AttachPostmortemInput,
   ): Promise<StoredIncident> {
-    return this.apply(incidentId, (record) => this.executor.attachPostmortem(record, input));
+    return this.apply(incidentId, expectedRevision, (r) => this.executor.attachPostmortem(r, input));
   }
 
   /**
@@ -166,11 +235,9 @@ export class PersistentIncidentEngine {
    * decides: a wrapper that supplied its own would be choosing what a finding is worth on behalf of
    * a caller it cannot see, which is the defect `UnreadableRowReporter` is required against
    * (ADR-0364's addendum — a reporter defaulting to "drop it silently" is the defect restated as a
-   * default). Odd-looking in review for one reason worth stating: this wrapper has **no caller**,
-   * so the parameter is a requirement on nobody yet. Deleting it instead is available and is a
-   * separate question — ADR-0337's rule is that a callerless symbol is a question rather than a
-   * verdict, and answering it means deciding whether `PersistentIncidentEngine` is the surface an
-   * incident route will be built on.
+   * default). Still callerless, and that question is now answered the other way round: the engine
+   * *is* the surface the incident routes are built on (ADR-0486), and their list reads the store's
+   * `listPage`, which pages and filters where this cannot.
    */
   async listOpen(
     onUnreadable: UnreadableRowReporter,

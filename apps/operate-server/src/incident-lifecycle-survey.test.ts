@@ -33,6 +33,7 @@ import {
   surveyIncidentLifecycle,
   type IncidentLifecycleSurveyInput,
 } from "./incident-lifecycle-survey.js";
+import { INCIDENT_ROUTE_OPERATIONS } from "./incident-routes.js";
 import { IntegrityEscalationConfigSchema } from "./integrity-escalation-config.js";
 import { IntegrityEscalator } from "./integrity-escalation.js";
 import { DEFAULT_INTEGRITY_PROOF_CONFIG } from "./integrity-proof.js";
@@ -367,6 +368,40 @@ describe("the route half is read off the live registry", () => {
   });
 });
 
+describe("the incident routes count as a writer once the registry holds their transition route (ADR-0486)", () => {
+  const routes = Object.values(INCIDENT_ROUTE_OPERATIONS).map((op) => route(op, ["v1", "platform", "incidents"]));
+
+  it("reaches every edge of the lifecycle with the routes mounted and nothing else built", () => {
+    const s = surveyIncidentLifecycle({ ...NOTHING, routes });
+    expect(s.writers).toEqual(["operator_routes"]);
+    expect(s.reachableEdges.length).toBe(s.totalEdges);
+    const line = formatIncidentLifecycle(s);
+    expect(line).toContain("incidents are declared only by hand, through the incident routes");
+    expect(line).toContain(`they reach ${String(s.totalEdges)} of ${String(s.totalEdges)} lifecycle edges`);
+    expect(line).toContain("sev1/sev2 also need their external communication attested");
+    expect(line).toContain("sev1/sev2 close only on a published postmortem");
+    expect(line).not.toContain("no HTTP route");
+  });
+
+  it("derives the reach rather than asserting it: with a store-backed escalator it still names who causes each edge", () => {
+    const s = surveyIncidentLifecycle({ ...EVERYTHING, routes });
+    const cancel = s.reachableEdges.find((e) => e.from === "declared" && e.to === "cancelled");
+    expect(cancel?.by).toEqual(["declarer", "operator_routes"]);
+    const close = s.reachableEdges.find((e) => e.from === "resolved" && e.to === "closed");
+    expect(close?.by).toEqual(["operator_routes"]);
+    expect(formatIncidentLifecycle(s)).toContain("does not resolve an alert it paged");
+  });
+
+  it("does not count the routes when the transition route is absent, which is the case it cannot derive", () => {
+    const s = surveyIncidentLifecycle({
+      ...EVERYTHING,
+      routes: [route(INCIDENT_ROUTE_OPERATIONS.list, ["v1", "platform", "incidents"])],
+    });
+    expect(s.writers).not.toContain("operator_routes");
+    expect(formatIncidentLifecycle(s)).toContain("none of them is the incident transition route");
+  });
+});
+
 describe("the writer table is the whole set of automated writers of meta.incidents", () => {
   // The derivation above runs only the writers this module knows. If an incident route lands in a
   // new file holding its own engine or store, this census names it — so the line cannot keep printing
@@ -379,7 +414,10 @@ describe("the writer table is the whole set of automated writers of meta.inciden
     observationNote: /\bappendIncidentNote\(/,
   };
   const EXPECTED: Readonly<Record<string, readonly string[]>> = {
+    // node.ts constructs the one the incident routes write through (ADR-0486), which the survey
+    // counts as `operator_routes` when the registry holds the transition route.
     engine: [
+      "apps/operate-server/src/node.ts",
       "packages/incident-response-runtime-pg/src/declarer.ts",
       "packages/observability-runtime-pg/src/persisting-engine.ts",
     ],

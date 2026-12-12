@@ -1491,9 +1491,9 @@ export function scanWorkspaceStores(
  * past is a test failure, not a stale comment.
  *
  * Ordered by member, because the clusters are the finding. Three of the six drift replayers are the
- * same decision taken five times — a verification pass with no subcommand to invoke it — and three
- * stores are `incident-response-runtime-pg`, which is one ADR's worth (ADR-0296) that never grew a
- * surface.
+ * same decision taken five times — a verification pass with no subcommand to invoke it — and two
+ * stores are `incident-response-runtime-pg`, which is what is left of ADR-0296's three after the
+ * incident routes (ADR-0486) wired the postmortem store.
  */
 export const UNREACHABLE_STORES: readonly UnreachableDeclaration[] = Object.freeze([
   /* --------------------------------------------------------- active-active (1) */
@@ -1552,19 +1552,7 @@ export const UNREACHABLE_STORES: readonly UnreachableDeclaration[] = Object.free
     tables: ["meta.incident_runbook_executions"],
     consequence:
       "A runbook execution and its per-step outcomes are never recorded, so a postmortem opens on an incident whose remediation is not reconstructible from the database, and the revision guard this store carries has never guarded a row.",
-    note: "ADR-0296 built this and the two below — `the three stores that were dead since Phase 1` — each with its own revision guard. No HTTP route over incidents exists in any commit of this repository: `meta.incidents` is written only by the automated declarer (`PostgresIncidentDeclarer`, ADR-0293, ADR-0294) and the paged/observation note writers, and read only by `operate-server replay`. So there is no incident surface for a runbook route to join, and nothing has ever constructed this store outside `runbook-store.test.ts`.",
-  },
-  {
-    scope: "symbol",
-    pkg: "packages/incident-response-runtime-pg",
-    symbol: "PostgresPostmortemStore",
-    reason: "prerequisite_of_unbuilt_surface",
-    blockedBy:
-      "a postmortem route, and the incident surface it would sit on, which does not exist. `IncidentExecutor.attachPostmortem` exists and nothing reaches it — `PersistentIncidentEngine.attachPostmortem` has no non-test caller — so the missing pieces are the HTTP edge and the store beside it, with no contract change: the narrowest of these three.",
-    tables: ["meta.incident_postmortems"],
-    consequence:
-      "A blameless postmortem and its prioritized action items are stored nowhere: the incident record can carry only a `postmortemId`, and nothing reaches the method that sets one — so the four-eyes rule on review (`author ∉ reviewers`) is enforced against a value that is never stored.",
-    note: "ADR-0296's reasoning for the revision guard here was that `a postmortem is edited by humans over days`, which is also the clearest statement of why this store is wanted rather than redundant.",
+    note: "ADR-0296 built this and the two beside it — `the three stores that were dead since Phase 1` — each with its own revision guard. ADR-0486 gave incidents their HTTP surface (`--incident-role`) and wired the postmortem store, which this list declared beside this one until then; a runbook route was deliberately not part of it, because `RunbookSpec` carries no steps (it points at a `storageUri`), so there is nothing a route could execute step by step. Nothing has ever constructed this store outside `runbook-store.test.ts`.",
   },
   {
     scope: "symbol",

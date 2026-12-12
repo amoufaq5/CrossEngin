@@ -3360,3 +3360,29 @@ describe("--subject-access-role (ADR-0488)", () => {
     }
   });
 });
+
+describe("--incident-role (ADR-0486)", () => {
+  const PG = ["--pack", "erp-core", "--store", "pg"];
+
+  it("is repeatable and empty by default, so nothing mounts unless granted", () => {
+    expect(parseServeArgs([...PG]).incidentRoles).toEqual([]);
+    expect(
+      parseServeArgs([...PG, "--incident-role", "platform_admin", "--incident-role=oncall"]).incidentRoles,
+    ).toEqual(["platform_admin", "oncall"]);
+  });
+
+  it("is refused on the memory store, naming both tables", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--incident-role", "oncall"])).toThrow(
+      /requires a Postgres store[\s\S]*meta\.incidents[\s\S]*meta\.incident_postmortems/,
+    );
+  });
+
+  it("is documented, as a block naming the attestation and the postmortem", () => {
+    const at = helpText.indexOf("  --incident-role <role>");
+    expect(at).toBeGreaterThanOrEqual(0);
+    const entry = helpText.slice(at, helpText.indexOf("\n  --", at + 3));
+    expect(entry).toContain("publiclyVisible");
+    expect(entry).toContain("postmortem");
+    expect(entry).toContain("meta.audit_log");
+  });
+});

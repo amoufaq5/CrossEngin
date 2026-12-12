@@ -1,13 +1,18 @@
 import {
+  isoInstant,
   readRows,
+  readRowsWithUnreadable,
   textIdentity,
   type PgConnection,
+  type UnreadableRow,
   type UnreadableRowReporter,
 } from "@crossengin/kernel-pg";
 import {
   formatIncidentId,
   type IncidentRecord,
+  type IncidentStatus,
   type PagedTimelineFacts,
+  type Severity,
 } from "@crossengin/incident-response";
 import { IncidentExecutor } from "@crossengin/incident-response-runtime";
 
@@ -42,6 +47,36 @@ function incidentIdentity(row: Record<string, unknown>): string | null {
   return textIdentity(row, "incident_id");
 }
 
+/** Where a page of `listPage` resumes: the last row it **read**, readable or not. */
+export interface IncidentPagePosition {
+  readonly declaredAt: string;
+  readonly incidentId: string;
+}
+
+export interface IncidentPageQuery {
+  readonly status: IncidentStatus | null;
+  readonly severity: Severity | null;
+  readonly after: IncidentPagePosition | null;
+  readonly limit: number;
+}
+
+/**
+ * A page of incidents newest-first, with the rows the contract refused **beside** the records.
+ *
+ * The verifier shape and not a reporter (`read-rows.ts`): this page is what an operator reads to find
+ * the incidents that need a human, and an incident edited into a state the contract forbids is one of
+ * them — a page silently one short would read as "nothing else is open". `next` is derived from the
+ * last row read rather than the last record, because a refused row holds a position in the ordering
+ * too (`TombstoneScanPage`'s rule).
+ */
+export interface IncidentPage {
+  readonly records: readonly StoredIncident[];
+  readonly unreadable: readonly UnreadableRow[];
+  readonly next: IncidentPagePosition | null;
+}
+
+export const INCIDENT_PAGE_MAX_LIMIT = 200;
+
 export class IncidentRevisionConflictError extends Error {
   constructor(
     readonly incidentId: string,
@@ -59,6 +94,23 @@ export class IncidentNotFoundError extends Error {
   constructor(readonly incidentId: string) {
     super(`incident '${incidentId}' not found`);
     this.name = "IncidentNotFoundError";
+  }
+}
+
+/**
+ * A stored incident row the contract refuses (ADR-0486). Distinct from a refusal of the *new*
+ * state, which is what a `ZodError` out of `prepare` would otherwise read as: an operator told
+ * "the contract refuses this change" about a row that was edited into a forbidden state before
+ * they touched it would go looking at their request. `detail` is the field paths and issue codes
+ * and never a stored value (`unreadableDetail`'s rule).
+ */
+export class IncidentRowUnreadableError extends Error {
+  constructor(
+    readonly incidentId: string,
+    readonly detail: string,
+  ) {
+    super(`incident '${incidentId}' is stored in a state the incident contract refuses (${detail})`);
+    this.name = "IncidentRowUnreadableError";
   }
 }
 
@@ -338,6 +390,52 @@ export class PostgresIncidentStore {
       [limit],
     );
     return readRows(result.rows, rowToIncident, incidentIdentity, onUnreadable);
+  }
+
+  /**
+   * Incidents newest-first, optionally narrowed to one status and one severity, resumable after a
+   * position. One more row than asked for is read so `next` is exact: a page that happens to end the
+   * set says so rather than handing back a cursor to an empty page.
+   *
+   * The keyset is `(declared_at, incident_id)`, both NOT NULL and the second unique, so the order is
+   * total and a page boundary can neither repeat nor skip a row two incidents declared in the same
+   * millisecond would otherwise tie on.
+   */
+  async listPage(query: IncidentPageQuery): Promise<IncidentPage> {
+    if (!Number.isInteger(query.limit) || query.limit <= 0 || query.limit > INCIDENT_PAGE_MAX_LIMIT) {
+      throw new Error(`limit must be an integer in 1..${String(INCIDENT_PAGE_MAX_LIMIT)}`);
+    }
+    const result = await this.conn.query<Record<string, unknown>>(
+      `SELECT ${INCIDENT_COLUMNS} FROM ${SCHEMA}.${TABLE}
+       WHERE ($1::text IS NULL OR status = $1)
+         AND ($2::text IS NULL OR severity = $2)
+         AND ($3::timestamptz IS NULL OR (declared_at, incident_id) < ($3::timestamptz, $4::text))
+       ORDER BY declared_at DESC, incident_id DESC
+       LIMIT $5`,
+      [
+        query.status,
+        query.severity,
+        query.after?.declaredAt ?? null,
+        query.after?.incidentId ?? null,
+        query.limit + 1,
+      ],
+    );
+    const more = result.rows.length > query.limit;
+    const rows = more ? result.rows.slice(0, query.limit) : result.rows;
+    const read = readRowsWithUnreadable(rows, rowToIncident, incidentIdentity);
+    const last = rows.at(-1);
+    let next: IncidentPagePosition | null = null;
+    if (more && last !== undefined) {
+      const declaredAt = isoInstant(last["declared_at"]);
+      const incidentId = last["incident_id"];
+      if (declaredAt === null || typeof incidentId !== "string") {
+        // Both columns are NOT NULL, so this is a row the database should not hold; a cursor built
+        // from it would resume somewhere arbitrary, which is worse than refusing the page.
+        throw new Error("an incident row carries no declared_at or incident_id to resume after");
+      }
+      next = { declaredAt, incidentId };
+    }
+    return { records: read.records, unreadable: read.unreadable, next };
   }
 
   async listForTenant(

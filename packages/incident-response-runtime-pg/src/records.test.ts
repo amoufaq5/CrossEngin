@@ -155,6 +155,35 @@ describe("rowToIncident", () => {
     expect("customerImpactSummary" in record).toBe(false);
   });
 
+  // ADR-0486: three columns, all or none, and the record reads unattested only when all are NULL.
+  it("round-trips an external-communication attestation and reads three NULLs as unattested", () => {
+    const attested = IncidentRecordSchema.parse({
+      ...declaredIncident(),
+      publiclyVisible: true,
+      externalCommunication: { reference: "TICKET-9", attestedBy: "carol", attestedAt: T0 },
+    });
+    const row = incidentRow(attested);
+    expect(row["external_comms_reference"]).toBe("TICKET-9");
+    expect(row["external_comms_attested_by"]).toBe("carol");
+    row["external_comms_attested_at"] = new Date(T0);
+    expect(rowToIncident(row).record.externalCommunication).toEqual(attested.externalCommunication);
+    expect(rowToIncident(incidentRow(declaredIncident())).record.externalCommunication).toBeNull();
+  });
+
+  it("refuses a partial attestation rather than reading it as unattested", () => {
+    const attested = IncidentRecordSchema.parse({
+      ...declaredIncident(),
+      publiclyVisible: true,
+      externalCommunication: { reference: "TICKET-9", attestedBy: "carol", attestedAt: T0 },
+    });
+    const row = incidentRow(attested);
+    row["external_comms_attested_by"] = null;
+    expect(() => rowToIncident(row)).toThrow();
+    const typedIn = incidentRow(declaredIncident());
+    typedIn["publicly_visible"] = true;
+    expect(() => rowToIncident(typedIn)).toThrow();
+  });
+
   it("accepts Date objects where the driver returns them", () => {
     const row = incidentRow(declaredIncident());
     row["declared_at"] = new Date(T0);

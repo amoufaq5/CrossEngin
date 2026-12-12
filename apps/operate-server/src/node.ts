@@ -534,6 +534,7 @@ import {
   buildPlatformUserRoutes,
 } from "./platform-users.js";
 import { formatUserFkReadiness, surveyUserFkReadiness } from "./user-fk-readiness.js";
+import { buildIncidentRoutes } from "./incident-routes.js";
 import {
   PREFERENCE_ADMIN_OPERATION,
   PREFERENCE_CLEARED_OPERATION,
@@ -750,8 +751,10 @@ import {
 } from "@crossengin/crypto-pg";
 import { PostgresChainCheckpointStore, PostgresChainLogReader } from "@crossengin/forensics-pg";
 import {
+  PersistentIncidentEngine,
   PostgresIncidentDeclarer,
   PostgresIncidentStore,
+  PostgresPostmortemStore,
 } from "@crossengin/incident-response-runtime-pg";
 import {
   buildTenantAuditPolicyCache,
@@ -4009,6 +4012,51 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         `[platform-users] registry routes mounted for roles: ${options.platformUserRoles.join(", ")}`,
       );
     }
+  }
+  // The incident lifecycle over HTTP (ADR-0486). Until this, nothing could triage, advance or close
+  // an incident: the only reachable edge was the declarer's own `declared -> cancelled`, so a sev1 or
+  // sev2 taken by hand could never be closed. `cli.ts` refuses the flag under --store memory, so a
+  // connection is here whenever a role is.
+  if (options.incidentRoles.length > 0 && conn !== undefined) {
+    const emitter = requireEmitter("--incident-role");
+    const incidentStore = new PostgresIncidentStore(conn);
+    extraRouteList.push(
+      ...buildIncidentRoutes({
+        engine: new PersistentIncidentEngine({ conn, store: incidentStore }),
+        store: incidentStore,
+        postmortems: new PostgresPostmortemStore(conn),
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        roles: new Set(options.incidentRoles),
+        // Platform scope, always: an incident may name many tenants or none, and filing the act
+        // under the operator's own tenant would file it under an arbitrary one (ADR-0331).
+        audit: async (event): Promise<void> => {
+          await emitter.emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: null,
+              occurredAt: event.at,
+              operation: event.operation,
+              // A postmortem act is about the postmortem (null for a draft whose id is not minted
+              // yet); every other act, a refusal included, is about the incident.
+              entity: event.operation.startsWith("platform.postmortem") ? "IncidentPostmortem" : "Incident",
+              entityId: event.operation.startsWith("platform.postmortem")
+                ? event.postmortemId
+                : event.incidentId,
+              actor: auditActor({ userId: event.principalId }),
+              after: {
+                roles: event.roles,
+                incidentId: event.incidentId,
+                postmortemId: event.postmortemId,
+                ...event.detail,
+              },
+            }),
+          );
+        },
+      }),
+    );
+    console.info(
+      `[incident] lifecycle routes mounted under /v1/platform/incidents for roles: ${options.incidentRoles.join(", ")}`,
+    );
   }
   // Setting a password over HTTP, which until now only a shell could do.
   //
