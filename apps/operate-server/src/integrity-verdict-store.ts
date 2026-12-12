@@ -1,14 +1,19 @@
 import { sha256 } from "@crossengin/crypto";
 import {
+  readRowsWithUnreadable,
   requireIsoInstant,
   setPlatformWriteSql,
+  textIdentity,
   unreadableDetail,
   type PgConnection,
 } from "@crossengin/kernel-pg";
 import { withTenantContext } from "@crossengin/operate-runtime-pg";
 import { z } from "zod";
 
+import type { StoredVerdictCensus, StoredVerdictClaim } from "./stored-verdict-census.js";
 import type { AttestedWitnessRead } from "./witness-memory.js";
+
+export type { StoredVerdictCensus } from "./stored-verdict-census.js";
 
 /**
  * The readable projection of an audit-integrity verdict (ADR-0287 follow-up).
@@ -816,6 +821,34 @@ export class PostgresIntegrityVerdictStore {
     });
   }
 
+  /**
+   * Every row in scope, as `storedVerdictClaimOf` binds it — the census (ADR-0491). Unbounded, which
+   * is a measured choice and not an oversight: each row was stored after appending one entry to this
+   * scope's chain, so the rows are at most the chain's length, and every caller of this already
+   * loads that chain whole. A `LIMIT` would make the census a sample, and a sample's silence is not
+   * evidence.
+   */
+  async chainClaims(scope: IntegrityVerdictReadScope): Promise<readonly StoredVerdictClaim[]> {
+    return this.read(scope, async (tx, base) => {
+      const result = await tx.query(
+        `SELECT verdict_id, payload_sha256, report FROM ${this.table}` +
+          ` WHERE ${base.conditions.join(" AND ")} ORDER BY verdict_id`,
+        base.params,
+      );
+      // Through the verifier primitive, though the mapper refuses nothing it can foresee: a row it
+      // throws on anyway is a row this census still holds, and as a claim with no digest it reads
+      // `unbound` — `unproven` — rather than shortening the census, which would let it read
+      // `consistent` about fewer rows than the scope holds (ADR-0373's rule).
+      const read = readRowsWithUnreadable(result.rows, storedVerdictClaimOf, (row) =>
+        textIdentity(row, "verdict_id"),
+      );
+      return [
+        ...read.records,
+        ...read.unreadable.map((u) => ({ verdictId: u.identity, recordedDigest: null, reportDigest: null })),
+      ];
+    });
+  }
+
   private filters(
     query: Pick<IntegrityVerdictListQuery, "verdict" | "from" | "to">,
     params: unknown[],
@@ -973,38 +1006,47 @@ export async function attestedWitnessFrom(
 }
 
 /**
- * How many verdict rows of **any** verdict this deployment has stored for a scope — the census
- * `verify-chain` reads beside the baseline (ADR-0481's review).
+ * Every verdict row this deployment stored for a scope, as the two digests that bind it to the
+ * chain — the census both `verify-chain` and the hourly pass compare against the chain
+ * (`stored-verdict-census.ts`, ADR-0491).
  *
- * Needed because the baseline is a *filtered* read and the filter is on columns the scope's own
- * tenant can write: `latestBaseline` asks for `verdict = 'verified' AND chain_sequence_number IS NOT
- * NULL`, and the isolation arm on this table is `ALL`-scope, so a tenant-context `UPDATE … SET
- * verdict = 'unproven'` (one column, measured `UPDATE 1` as the confined `crossengin_app` role)
- * takes every row out of it. With the chain and its checkpoints then destroyed, `verify-chain`
- * read `NO HISTORY` and exited 0 again — the state ADR-0481 exists to close, reopened by one write.
+ * It replaced a **count** (ADR-0481's review), which was right about the empty chain and silent about
+ * a chain cut short: a row's existence proves the chain once held an entry, and its digest says
+ * *which* one, so asking each row is strictly stronger and costs a read of the same rows.
  *
- * The **existence** of a row is the fact that survives such an edit, and it is sufficient on its
- * own: `record()` appends the verdict's chain entry to the **same scope's** chain before it stores
- * the row, so every row a deployment wrote implies that scope's chain held at least one entry. A
- * tenant cannot remove its rows (the restrictive `FOR DELETE` fence, ADR-0400) nor move them out of
- * scope (the isolation arm's `USING` is its `WITH CHECK`). A forged row can only make a scope fail,
- * which is the safe direction. `unreadable` is its own answer rather than zero, for
- * `attestedWitnessFrom`'s reason: a census that did not happen is not a census of nothing.
+ * `unreadable` is its own answer rather than an empty census, for `attestedWitnessFrom`'s reason: a
+ * census that did not happen is not a census of nothing. The catch lives here at the seam for the
+ * same reason that one's does — an escaping throw on the hourly path is `outcome: "error"`, which is
+ * no verdict, no finding and no page (ADR-0374).
  */
-export type StoredVerdictCensus =
-  | { readonly kind: "counted"; readonly rows: number }
-  | { readonly kind: "unreadable"; readonly detail: string };
-
 export async function storedVerdictCensusFrom(
-  store: Pick<PostgresIntegrityVerdictStore, "counts">,
+  store: Pick<PostgresIntegrityVerdictStore, "chainClaims">,
   scope: string | null,
 ): Promise<StoredVerdictCensus> {
   try {
-    const counts = await store.counts({
-      scope: scope === null ? { kind: "platform" } : { kind: "tenant", tenantId: scope },
-    });
-    return { kind: "counted", rows: counts.total };
+    const claims = await store.chainClaims(
+      scope === null ? { kind: "platform" } : { kind: "tenant", tenantId: scope },
+    );
+    return { kind: "read", claims };
   } catch (err) {
     return { kind: "unreadable", detail: err instanceof Error ? err.message : String(err) };
   }
+}
+
+const DIGEST_RE = /^[0-9a-f]{64}$/;
+
+/**
+ * One row's binding, built **without** refusing the row: a row the contract refuses is not a reason
+ * to stop reading the others, and its recorded digest is still a claim the chain can be asked about.
+ * Only the three columns that bind a row to the chain are read — see `stored-verdict-census.ts` for
+ * why the projection columns beside them are not.
+ */
+export function storedVerdictClaimOf(row: Record<string, unknown>): StoredVerdictClaim {
+  const recorded = row["payload_sha256"];
+  const parsed = StoredIntegrityReportSchema.safeParse(jsonOf(row["report"]));
+  return {
+    verdictId: typeof row["verdict_id"] === "string" ? row["verdict_id"] : null,
+    recordedDigest: typeof recorded === "string" && DIGEST_RE.test(recorded) ? recorded : null,
+    reportDigest: parsed.success ? integrityVerdictPayloadSha256(parsed.data) : null,
+  };
 }

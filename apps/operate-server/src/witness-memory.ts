@@ -1,6 +1,13 @@
 import type { ChainedLogEntry } from "@crossengin/forensics";
 
 import type { ChainTruncationCheck } from "./anchor-audit.js";
+import {
+  compareStoredVerdicts,
+  formatStoredVerdictCensus,
+  noStoredVerdictCensus,
+  type StoredVerdictCensus,
+  type StoredVerdictCensusCheck,
+} from "./stored-verdict-census.js";
 
 /**
  * What a **prior** verdict attested about this scope's anchor table, and whether this pass's
@@ -214,7 +221,8 @@ export type WitnessMemorySource = (
   scope: string | null,
 ) => Promise<AttestedWitnessRead>;
 
-export interface WitnessMemoryCheck {
+/** What the newest baseline attested, and whether this pass agrees with it. */
+interface BaselineCheck {
   readonly outcome: WitnessMemoryOutcome;
   /** The attested witness, when one was read. `null` carries no claim about the table. */
   readonly attestedWitness: number | null;
@@ -224,7 +232,24 @@ export interface WitnessMemoryCheck {
   readonly detail: string | null;
 }
 
-function noClaim(outcome: WitnessMemoryOutcome, detail: string | null): WitnessMemoryCheck {
+export interface WitnessMemoryCheck extends BaselineCheck {
+  /**
+   * Every stored verdict row compared against the chain by content (ADR-0491) — the half of this
+   * deployment's memory that no column a tenant can write takes away.
+   *
+   * On this check rather than beside it because it is the same memory read a second way: the
+   * baseline is the newest **verified** row and is a filtered read over columns a tenant-context
+   * session can `UPDATE`, so one write empties it, and every row stays a claim about the chain
+   * whatever was written to its projection columns. `outcome` above stays the baseline's alone, so
+   * the two can be graded and named apart — see `stored-verdict-census.ts`.
+   *
+   * **Required**, so a fixture or a reader cannot hold a memory with no answer on this half;
+   * `noWitnessMemory()` answers `not_recorded` for it.
+   */
+  readonly census: StoredVerdictCensusCheck;
+}
+
+function noClaim(outcome: WitnessMemoryOutcome, detail: string | null): BaselineCheck {
   return { outcome, attestedWitness: null, attestedTail: null, attestedAt: null, detail };
 }
 
@@ -242,7 +267,7 @@ function noClaim(outcome: WitnessMemoryOutcome, detail: string | null): WitnessM
  * answer rather than the absent one.
  */
 export function noWitnessMemory(): WitnessMemoryCheck {
-  return noClaim("not_recorded", null);
+  return { ...noClaim("not_recorded", null), census: noStoredVerdictCensus() };
 }
 
 /**
@@ -267,7 +292,24 @@ export function compareWitnessMemory(input: {
    * from a lower-bound witness would page — see `witness_not_comparable` for the measurement.
    */
   readonly currentScanComplete: boolean;
+  /**
+   * Every stored verdict row, or `null` when this deployment records none. **Required** as a key,
+   * for `read`'s reason: an omitted census must be an observable `not_recorded`, not a default.
+   */
+  readonly census: StoredVerdictCensus | null;
 }): WitnessMemoryCheck {
+  return {
+    ...compareBaseline(input),
+    census: compareStoredVerdicts({ census: input.census, chain: input.chain }),
+  };
+}
+
+function compareBaseline(input: {
+  readonly read: AttestedWitnessRead | null;
+  readonly current: ChainTruncationCheck;
+  readonly chain: readonly ChainedLogEntry[] | null;
+  readonly currentScanComplete: boolean;
+}): BaselineCheck {
   const { read, current, chain } = input;
   if (read === null) return noClaim("not_recorded", null);
   if (read.kind === "none") return noClaim("no_prior_verdict", null);
@@ -447,6 +489,10 @@ const OUTCOME_PHRASES: Readonly<Record<WitnessMemoryOutcome, string>> = {
  * exactly the thing this stack keeps finding nobody said (ADR-0372).
  */
 export function formatWitnessMemory(check: WitnessMemoryCheck): readonly string[] {
+  return [...formatBaseline(check), ...formatStoredVerdictCensus(check.census)];
+}
+
+function formatBaseline(check: BaselineCheck): readonly string[] {
   if (check.outcome === "consistent") return [];
   const head = `witness memory: ${OUTCOME_PHRASES[check.outcome]}`;
   if (check.outcome === "witness_regressed") {

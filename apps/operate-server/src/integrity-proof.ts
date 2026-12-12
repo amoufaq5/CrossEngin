@@ -30,7 +30,13 @@ import {
   PostgresIntegrityVerdictStore,
   attestedWitnessFrom,
   integrityVerdictInputFor,
+  storedVerdictCensusFrom,
 } from "./integrity-verdict-store.js";
+import {
+  storedVerdictCensusDisproves,
+  storedVerdictCensusUnproven,
+  type StoredVerdictCensusSource,
+} from "./stored-verdict-census.js";
 import type { IntervalHandle, IntervalScheduler } from "./jwks.js";
 import {
   compareWitnessMemory,
@@ -336,6 +342,12 @@ export async function proveScopeIntegrity(
      * store — so the producer exists precisely when there is something to read (ADR-0341's rule).
      */
     readonly witnessMemory?: WitnessMemorySource;
+    /**
+     * Every verdict row this deployment stored for the scope (ADR-0491). Optional on the same terms
+     * as `witnessMemory`, and supplied by `buildIntegrityProofLifecycle` under the same condition, so
+     * its absence is the observable `not_recorded` on the report rather than a default.
+     */
+    readonly storedVerdicts?: StoredVerdictCensusSource;
   },
 ): Promise<IntegrityProofReport> {
   // Read order is part of this proof, and the rule is **directional**: of two reads whose values
@@ -370,6 +382,7 @@ export async function proveScopeIntegrity(
   // when it is read earlier. The comparisons, each with the read that must come second:
   //
   //   a prior verdict's chain entry  ∈   the chain        → the chain, after the baseline
+  //   every stored verdict's digest  ∈   the chain        → the chain, after the census
   //   each audit row's chain entry   ∈   the chain        → the chain, after the rows
   //   a prior verdict's witness      ≤   the anchor scan  → the scan, after the baseline
   //   the anchor witness             ≤   the tail         → the tail, after the anchor scan
@@ -413,6 +426,12 @@ export async function proveScopeIntegrity(
   // recompute, while a chain edit also fails `verifyChainIntegrity` as a sequence gap or
   // `verifyChainSignatures` over bytes that cover `payloadSha256`.
   const priorVerdict = deps.witnessMemory === undefined ? null : await deps.witnessMemory(scope);
+  // The census is a claim side for the baseline's reason (each row names content the chain must
+  // carry), so it is read here, before the chain. An honest pass recording in the window appends its
+  // entry and only then stores its row, so a row this read sees has an entry the later chain read
+  // holds — the order makes the comparison a proof rather than a race (ADR-0491).
+  const storedVerdicts =
+    deps.storedVerdicts === undefined ? null : await deps.storedVerdicts(scope);
 
   // Read **before** the chain, which is the whole of the second fix. `verdictFor` answers
   // `anchor_missing` for a row whose anchor sequence is absent from the chain it was handed,
@@ -548,6 +567,7 @@ export async function proveScopeIntegrity(
     current: { ...truncation, checkpointSequence: anchorAudit.readableWitnessSequence },
     chain: correspondenceChain,
     currentScanComplete: anchorAudit.complete,
+    census: storedVerdicts,
   });
 
   return {
@@ -676,6 +696,12 @@ export const COMPROMISE_CAUSES = [
   // table and the prior verdict — which are the two rows that were edited.
   "witness_regressed",
   "verdict_disagrees_with_chain",
+  // Last, after the baseline's two, and for their reason: a genuine cut with the anchors and the
+  // baseline left alone exhibits `chain_truncated` and the baseline's contradiction, so an operator
+  // meeting a real cut is still sent to the chain first. This one is what remains when the baseline
+  // was emptied by a column edit first — then it is the only cause the destruction leaves, which is
+  // ADR-0481's open question 5 on the hourly pass and its question 6 everywhere (ADR-0491).
+  "stored_verdict_absent_from_chain",
 ] as const;
 export type CompromiseCause = (typeof COMPROMISE_CAUSES)[number];
 
@@ -748,6 +774,9 @@ const COMPROMISE_CAUSE_HOLDS: Record<CompromiseCause, (evidence: CompromiseEvide
   // exactly one cause here, and every cause here names a real outcome.
   witness_regressed: (e) => e.witnessMemory.outcome === "witness_regressed",
   verdict_disagrees_with_chain: (e) => e.witnessMemory.outcome === "prior_verdict_contradicted",
+  // The census half of the memory, read through its own grade rather than `===` on one outcome, so
+  // a second `disproves` member of `STORED_VERDICT_CENSUS_OUTCOMES` is named here by construction.
+  stored_verdict_absent_from_chain: (e) => storedVerdictCensusDisproves(e.witnessMemory.census),
 };
 
 /**
@@ -816,6 +845,11 @@ export function integrityVerdictFor(
   // added to a `.strict()` stored shape) would otherwise be a paging sev1 caused by a schema
   // evolution. The other five non-finding outcomes carry no claim at all and reach neither arm.
   if (witnessMemoryUnproven(witnessMemory)) return "unproven";
+  // The census's non-findings, on the same argument: a census that could not be read, or a row that
+  // cannot be bound to the chain, establishes nothing about history — and with the chain empty that
+  // `unproven` is also what keeps `isEmptyScope` from discarding a scope whose census it could not
+  // read, since only `verified` is ever skipped.
+  if (storedVerdictCensusUnproven(witnessMemory.census)) return "unproven";
   if (anchors === null) return "verified";
   // `anchors.ok` also requires nothing unanchored; that is split out here, because an unanchored
   // row is unproven rather than disproven and must not page anyone. A deployment upgrading from
@@ -1104,6 +1138,13 @@ function isEmptyScope(report: IntegrityProofReport): boolean {
   //
   // The residual is stated rather than hidden: a scope destroyed before anything ever attested it
   // has no memory to refute "this scope is new", and is genuinely indistinguishable from one.
+  //
+  // This clause reads the **baseline**, which is a filtered read a tenant can empty with one column
+  // edit (`verdict := 'unproven'` on every row), and after that edit and the destruction it answered
+  // `no_prior_verdict` here and the scope was skipped — ADR-0481's open question 5. What closes that
+  // is not a fourth conjunct but the verdict clause above: the census (ADR-0491) reads every stored
+  // row by content, so such a scope is `compromised` (`stored_verdict_absent_from_chain`) or, with an
+  // unreadable census, `unproven`, and only `verified` reaches this line.
   const hadHistory = witnessMemoryShowsHistory(report.witnessMemory);
   return (
     report.verdict === "verified" &&
@@ -1397,7 +1438,12 @@ export function buildIntegrityProofLifecycle(
         // page. That is ADR-0374's defect exactly, on a read this increment adds to the hourly
         // path, so the refusal is routed at the seam rather than left to whoever calls it.
         ...(verdicts !== null
-          ? { witnessMemory: (s: string | null) => attestedWitnessFrom(verdicts, s) }
+          ? {
+              witnessMemory: (s: string | null) => attestedWitnessFrom(verdicts, s),
+              // Under the same condition and from the same store, so the baseline and the census
+              // are one memory turned on by one flag. `storedVerdictCensusFrom` owns the catch.
+              storedVerdicts: (s: string | null) => storedVerdictCensusFrom(verdicts, s),
+            }
           : {}),
       }),
     ...(config.recordVerdict

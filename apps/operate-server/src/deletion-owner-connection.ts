@@ -70,8 +70,8 @@ export function resolveDeletionOwnerConfig(
 /**
  * What a compromise of the process holding this credential yields, as Postgres answers it.
  *
- * - `dedicated`: no superuser attribute, no route to one, no role membership of any kind, owns no
- *   catalog table, and holds no `UPDATE` in `meta` and no `DELETE` on a retained table — the narrow
+ * - `dedicated`: no superuser attribute, no route to one, no role membership but the narrow
+ *   per-tenant schema owner's (TENANT_SCHEMA_OWNER, ADR-0491, asked of Postgres), owns no catalog table, and holds no `UPDATE` in `meta` and no `DELETE` on a retained table — the narrow
  *   role ADR-0458 provisions. Every one of those is asked, because `BYPASSRLS` makes the absence of a
  *   grant the only thing standing between this role and the retained audit trail.
  * - `superuser`: the role is a superuser (the official image's `POSTGRES_USER` is).
@@ -156,12 +156,32 @@ const SCHEMA_QUESTION =
   "SELECT n.nspname AS schema_name, pg_has_role(n.nspowner, 'USAGE') AS droppable" +
   " FROM pg_namespace n WHERE starts_with(n.nspname, $1) ORDER BY n.nspname";
 
+/**
+ * Whether a declared per-tenant schema owner (TENANT_SCHEMA_OWNER, ADR-0491) is still the narrow role
+ * the app-role step provisions: NOLOGIN, NOSUPERUSER, NOBYPASSRLS, a member of nothing, owning nothing
+ * outside the per-tenant schemas (`$2` is their prefix; `pg_toast` is the storage of tables it owns
+ * there). Only then is the deletion role's membership in it exempt from breadth, because only then is
+ * what the membership reaches the per-tenant schemas and nothing else. Asked, never assumed from the
+ * name — a role an operator widened by hand reads broader on the next boot.
+ */
+const TENANT_OWNER_QUESTION = `SELECT (NOT r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolbypassrls
+    AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid)
+    AND NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                     WHERE c.relowner = r.oid AND n.nspname <> 'pg_toast' AND NOT starts_with(n.nspname, $2))
+    AND NOT EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspowner = r.oid AND NOT starts_with(n.nspname, $2))
+  ) AS narrow FROM pg_roles r WHERE r.rolname = $1`;
+
 /** Whether this role inherits the privileges of the role that will create later per-tenant schemas. */
 const FUTURE_SCHEMA_QUESTION =
   "SELECT EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolname = $1 AND pg_has_role(r.oid, 'USAGE')) AS droppable";
 
 function yes(value: unknown): boolean {
   return value === true || value === "t" || value === "true" || value === "on";
+}
+
+/** A text column's value, or `fallback` for anything node-postgres did not hand back as a string. */
+function text(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
 }
 
 function count(value: unknown): number {
@@ -198,16 +218,31 @@ export async function probeDeletionConnection(
      * than a throw at boot. Absent means none is created, and the structural question is not asked.
      */
     readonly futureSchemaCreator?: PgConnection;
+    /**
+     * The role per-tenant schemas are created as (TENANT_SCHEMA_OWNER, ADR-0491), when declared. It is
+     * then the future owner the structural question asks about — not the serving role, which only SET
+     * ROLEs to it — and the deletion role's membership in it is not breadth while it stays narrow.
+     */
+    readonly tenantSchemaOwner?: string;
   } = {},
 ): Promise<DeletionConnectionProbe> {
   try {
     const who = await conn.query<Record<string, unknown>>(ROLE_QUESTION, [[...RETAINED_SHARED_TABLES]]);
     const row = who.rows[0];
-    const role = String(row?.["role"] ?? "?");
+    const role = text(row?.["role"], "?");
     const breadth: string[] = [];
-    const memberships = String(row?.["memberships"] ?? "")
+    const prefix = opts.tenantSchemaPrefix ?? DEFAULT_TENANT_SCHEMA_PREFIX;
+    let narrowOwner: string | null = null;
+    if (opts.tenantSchemaOwner !== undefined) {
+      const owner = await conn.query<{ narrow: unknown }>(TENANT_OWNER_QUESTION, [
+        opts.tenantSchemaOwner,
+        prefix,
+      ]);
+      if (yes(owner.rows[0]?.narrow)) narrowOwner = opts.tenantSchemaOwner;
+    }
+    const memberships = text(row?.["memberships"])
       .split(",")
-      .filter((m) => m.length > 0);
+      .filter((m) => m.length > 0 && m !== narrowOwner);
     if (memberships.length > 0) breadth.push(`a member of ${memberships.join(", ")}`);
     const owns = count(row?.["owns_meta"]);
     if (owns > 0) breadth.push(`owns ${owns.toString()} meta table(s)`);
@@ -222,20 +257,21 @@ export async function probeDeletionConnection(
         : breadth.length > 0
           ? "broader"
           : "dedicated";
-    const prefix = opts.tenantSchemaPrefix ?? DEFAULT_TENANT_SCHEMA_PREFIX;
     const schemas = await conn.query<{ schema_name: unknown; droppable: unknown }>(SCHEMA_QUESTION, [
       prefix,
     ]);
     const undroppableSchemas = schemas.rows
-      .map((r) => ({ schemaName: String(r.schema_name ?? ""), droppable: yes(r.droppable) }))
+      .map((r) => ({ schemaName: text(r.schema_name), droppable: yes(r.droppable) }))
       .filter((r) => isTenantSchemaName(r.schemaName, prefix) && !r.droppable)
       .map((r) => r.schemaName);
     let futureSchemas: FutureTenantSchemas = { kind: "not_applicable" };
     if (opts.futureSchemaCreator !== undefined) {
-      const creator = await opts.futureSchemaCreator.query<{ role: unknown }>(
-        "SELECT current_user AS role",
-      );
-      const owner = String(creator.rows[0]?.role ?? "");
+      const owner =
+        opts.tenantSchemaOwner ??
+        text(
+          (await opts.futureSchemaCreator.query<{ role: unknown }>("SELECT current_user AS role")).rows[0]
+            ?.role,
+        );
       const future = await conn.query<{ droppable: unknown }>(FUTURE_SCHEMA_QUESTION, [owner]);
       futureSchemas = {
         kind: yes(future.rows[0]?.droppable) ? "droppable" : "undroppable",
@@ -362,7 +398,7 @@ export function buildDeletionPreflight(
         {
           reason: "schema_not_droppable",
           detail:
-            "the deletion connection's role neither owns nor inherits the owner of the tenant's schema, so DROP SCHEMA would be refused; grant the schema owner's role to the deletion role, or connect the deletion as the owner",
+            "the deletion connection's role neither owns nor inherits the owner of the tenant's schema, so DROP SCHEMA would be refused; set TENANT_SCHEMA_OWNER so the role steps make the deletion role a member of the narrow per-tenant schema owner (deploy/README.md), or connect the deletion as the owner",
         },
       ];
     }
@@ -410,8 +446,9 @@ function schemaClause(probe: ProbedRole): string {
   const consequence =
     "so --tenant-erasure-routes answers schema_not_droppable for such a tenant, and a deletion " +
     "reaching the schema eraser for one rolls back and stays in_progress for reconciliation; a role " +
-    "that can drop them is their owner or a superuser, and making this role a member of their owner " +
-    "would give it that owner's every other object too";
+    "that can drop them is their owner or a superuser; set TENANT_SCHEMA_OWNER (deploy/README.md, \"The " +
+    "database roles\"), which makes them owned by a role that owns nothing else and this role a member of " +
+    "it, rather than making it a member of a role that owns more";
   if (probe.futureSchemas.kind === "undroppable") {
     return (
       `; it can drop no per-tenant schema: they are created by ${probe.futureSchemas.owner}, which it ` +

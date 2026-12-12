@@ -69,6 +69,13 @@ import {
   witnessMemoryUnproven,
   type WitnessMemoryCheck,
 } from "./witness-memory.js";
+import {
+  STORED_VERDICT_CENSUS_GRADE,
+  STORED_VERDICT_CENSUS_OUTCOMES,
+  noStoredVerdictCensus,
+  type StoredVerdictCensus,
+  type StoredVerdictCensusCheck,
+} from "./stored-verdict-census.js";
 
 const TENANT_A = "11111111-1111-1111-1111-111111111111";
 const TENANT_B = "22222222-2222-2222-2222-222222222222";
@@ -919,6 +926,13 @@ describe("COMPROMISE_CAUSES", () => {
     ...over,
   });
   const refusedRow: UnreadableRow = { identity: "2", detail: "kind: invalid_enum_value" };
+  const absentCensus: StoredVerdictCensusCheck = {
+    outcome: "absent_from_chain",
+    rows: 2,
+    absent: 2,
+    unbound: 0,
+    absentVerdictIds: [],
+  };
   /**
    * One evidence set per cause, exhibiting that cause and no other — which the second test proves
    * rather than this comment claiming. Total, so a seventh member does not compile until somebody
@@ -962,6 +976,7 @@ describe("COMPROMISE_CAUSES", () => {
         attestedTail: 5,
         attestedAt: AT,
         detail: null,
+        census: noStoredVerdictCensus(),
       },
     },
     verdict_disagrees_with_chain: {
@@ -971,7 +986,13 @@ describe("COMPROMISE_CAUSES", () => {
         attestedTail: 5,
         attestedAt: AT,
         detail: null,
+        census: noStoredVerdictCensus(),
       },
+    },
+    // The census half of the memory (ADR-0491). Every other axis clean, which is the state the
+    // flip-then-destroy leaves: the baseline is gone, so only the rows' contents still speak.
+    stored_verdict_absent_from_chain: {
+      witnessMemory: { ...noWitnessMemory(), census: absentCensus },
     },
   };
   const verdictOf = (e: CompromiseEvidence) =>
@@ -979,7 +1000,7 @@ describe("COMPROMISE_CAUSES", () => {
   /** The causes that read `witnessMemory.outcome`, which is one field and so names one of them. */
   const MEMORY_CAUSES = ["witness_regressed", "verdict_disagrees_with_chain"] as const;
 
-  it("enumerates the nine conditions, the first six in the order they were asked in", () => {
+  it("enumerates the conditions, the first six in the order they were asked in", () => {
     // The seventh is placed beside its sibling rather than appended, so this assertion is also
     // where an insertion in the middle is visible: `compromiseCauses` filters, so inserting there
     // cannot change `causes[0]` for any evidence the original six describe, and the test below
@@ -1001,6 +1022,9 @@ describe("COMPROMISE_CAUSES", () => {
       "audit_row_refused",
       "witness_regressed",
       "verdict_disagrees_with_chain",
+      // Appended after the baseline's two, so a genuine cut still reads `chain_truncated` first
+      // (ADR-0491).
+      "stored_verdict_absent_from_chain",
     ]);
   });
 
@@ -1049,6 +1073,24 @@ describe("COMPROMISE_CAUSES", () => {
       }
     }
     expect([...named].sort()).toEqual([...MEMORY_CAUSES].sort());
+  });
+
+  it("names every census outcome graded `disproves`, and drives the verdict from the rest (ADR-0491)", () => {
+    // The census half's fence, the baseline's shape one table across: its cause reads the grade, so
+    // a second `disproves` member would be named here by construction — what this pins is that the
+    // grade the cause reads and the verdict it drives agree, in both directions, over the enum.
+    for (const outcome of STORED_VERDICT_CENSUS_OUTCOMES) {
+      const memory = {
+        ...noWitnessMemory(),
+        census: { ...noStoredVerdictCensus(), outcome },
+      };
+      const causes = compromiseCauses(evidence({ witnessMemory: memory }));
+      const grade = STORED_VERDICT_CENSUS_GRADE[outcome];
+      expect(causes, outcome).toEqual(grade === "disproves" ? ["stored_verdict_absent_from_chain"] : []);
+      expect(verdictOf(evidence({ witnessMemory: memory })), outcome).toBe(
+        grade === "disproves" ? "compromised" : grade === "unproven" ? "unproven" : "verified",
+      );
+    }
   });
 
   it("names each cause, and only it, for evidence exhibiting exactly that one", () => {
@@ -1107,7 +1149,12 @@ describe("COMPROMISE_CAUSES", () => {
             },
           }),
           anchors: anchors({ ok: false, tampered: [tamperedResult], unreadable: [refusedRow] }),
-          ...EXHIBITS.witness_regressed,
+          // The baseline's regression and the census's absence at once: two halves of one memory,
+          // independent of each other, so both can hold (ADR-0491).
+          witnessMemory: {
+            ...(EXHIBITS.witness_regressed.witnessMemory ?? noWitnessMemory()),
+            census: absentCensus,
+          },
         }),
       ),
     ).toEqual(COMPROMISE_CAUSES.filter((c) => c !== "verdict_disagrees_with_chain"));
@@ -1514,6 +1561,110 @@ describe("IntegrityProofScheduler — a refused row is not an empty scope", () =
       ),
     ).toBe("proved");
     expect(await outcomeFor(anchorAudit({ scanned: 9, complete: false }))).toBe("proved");
+  });
+});
+
+/**
+ * ADR-0481's open question 5, on the hourly pass: the baseline emptied by a column edit, then the
+ * chain and its anchors destroyed. The witness memory answers `no_prior_verdict`, every other axis
+ * answers `verified`, and `isEmptyScope` discarded the report with zero callbacks. The census
+ * (ADR-0491) reads every stored row by content, so the pass now files a finding — driven through the
+ * real `proveScopeIntegrity` and the real scheduler, with the negative control beside it.
+ */
+describe("IntegrityProofScheduler — a destroyed scope whose baseline was emptied is not an empty scope", () => {
+  const storedRow = {
+    verdictId: "aiv_0123456789abcdef0123456789abcdef",
+    recordedDigest: "e".repeat(64),
+    reportDigest: "e".repeat(64),
+  };
+  const depsFor = (census: StoredVerdictCensus) =>
+    ({
+      logStore: {
+        loadChain: async () => ({ entries: [], unreadable: [] }),
+        tail: async () => null,
+      },
+      checkpoints: fakeCheckpoints({}),
+      registry: { getByFingerprint: async () => null },
+      audit: { listAnchoredForScope: async () => ({ rows: [], unreadable: [] }) },
+      auditRowLimit: 10,
+      fromCheckpoint: false,
+      now: () => new Date(AT),
+      // What the flip leaves: `latestBaseline` filters on `verdict = 'verified'`, so it finds none.
+      witnessMemory: async () => ({ kind: "none" }),
+      storedVerdicts: async () => census,
+    }) as unknown as Parameters<typeof proveScopeIntegrity>[1];
+
+  const passOver = async (deps: Parameters<typeof proveScopeIntegrity>[1]) => {
+    const calls: string[] = [];
+    const s = new IntegrityProofScheduler({
+      onPassSkipped: () => {},
+      prove: (scope) => proveScopeIntegrity(scope, deps),
+      record: async () => {
+        calls.push("record");
+        return 7;
+      },
+      escalate: async () => {
+        calls.push("escalate");
+        return { kind: "opened", incidentId: "INC-2026-0001" };
+      },
+      scopes: () => [TENANT_A],
+      intervalMs: 1000,
+      onPass: () => calls.push("onPass"),
+      onFinding: () => calls.push("onFinding"),
+    });
+    return { result: (await s.runOnce())[0], calls };
+  };
+
+  it("files a compromised verdict and every callback when a stored row names a chain that is gone", async () => {
+    const deps = depsFor({ kind: "read", claims: [storedRow] });
+    const proof = await proveScopeIntegrity(TENANT_A, deps);
+    expect(proof.witnessMemory.outcome).toBe("no_prior_verdict");
+    expect(proof.witnessMemory.census).toMatchObject({ outcome: "absent_from_chain", rows: 1, absent: 1 });
+    expect(compromiseCauses(proof)).toEqual(["stored_verdict_absent_from_chain"]);
+    expect(proof.verdict).toBe("compromised");
+    expect(formatIntegrityProof(proof)).toContain("stored verdicts: HISTORY DESTROYED — 1 of 1");
+    const { result, calls } = await passOver(deps);
+    expect(result).toMatchObject({ outcome: "proved", recordedAt: 7 });
+    expect(calls).toEqual(["onPass", "onFinding", "record", "escalate"]);
+  });
+
+  it("still skips a scope that stored no verdict (the control)", async () => {
+    const deps = depsFor({ kind: "read", claims: [] });
+    expect((await proveScopeIntegrity(TENANT_A, deps)).verdict).toBe("verified");
+    const { result, calls } = await passOver(deps);
+    expect(result).toEqual({ scope: TENANT_A, outcome: "skipped_empty" });
+    expect(calls).toEqual([]);
+  });
+
+  it("publishes an unreadable census as unproven rather than discarding the scope", async () => {
+    const deps = depsFor({ kind: "unreadable", detail: "permission denied" });
+    const proof = await proveScopeIntegrity(TENANT_A, deps);
+    expect(proof.verdict).toBe("unproven");
+    const { result, calls } = await passOver(deps);
+    expect(result?.outcome).toBe("proved");
+    expect(calls).toEqual(["onPass", "record", "escalate"]);
+  });
+
+  it("reads the census before the chain, the claim side first (ADR-0407)", async () => {
+    const order: string[] = [];
+    const base = depsFor({ kind: "read", claims: [] }) as unknown as Record<string, unknown>;
+    const deps = {
+      ...base,
+      storedVerdicts: async () => {
+        order.push("census");
+        return { kind: "read", claims: [] };
+      },
+      logStore: {
+        loadChain: async () => {
+          order.push("chain");
+          return { entries: [], unreadable: [] };
+        },
+        tail: async () => null,
+      },
+    } as unknown as Parameters<typeof proveScopeIntegrity>[1];
+    await proveScopeIntegrity(TENANT_A, deps);
+    expect(order.indexOf("census")).toBeGreaterThan(-1);
+    expect(order.indexOf("census")).toBeLessThan(order.indexOf("chain"));
   });
 });
 
@@ -2704,6 +2855,20 @@ describe("periodicFullFoldSchedule (H-18)", () => {
       .join("\n");
     expect(body).toContain("periodicFullFoldSchedule(config.fullFoldEveryPasses)");
     expect(body).toMatch(/\bperiodicFullFold: periodicFullFold\(scope\),/);
+  });
+
+  it("wires the stored-verdict census beside the baseline, from the same store (ADR-0491)", async () => {
+    // The census is what turns a destroyed scope with an emptied baseline from `skipped_empty` into
+    // a finding, and `proveScopeIntegrity` answers `not_recorded` when the dependency is absent — so
+    // a lifecycle that dropped it would pass every other test here, measured by mutation.
+    const source = await readFile(new URL("./integrity-proof.ts", import.meta.url), "utf8");
+    const start = source.indexOf("export function buildIntegrityProofLifecycle(");
+    const body = source
+      .slice(start)
+      .split("\n")
+      .filter((l) => !l.trim().startsWith("//"))
+      .join("\n");
+    expect(body).toMatch(/witnessMemory: \(s: string \| null\) => attestedWitnessFrom\(verdicts, s\),\s*storedVerdicts: \(s: string \| null\) => storedVerdictCensusFrom\(verdicts, s\),/);
   });
 
   it("defaults to a day of hourly passes", () => {

@@ -253,6 +253,10 @@ export const COMPROMISE_CAUSE_PAYLOAD_KEY: Record<CompromiseCause, string> = {
   // separates them. Splitting it would put the same three fields on the row twice under two names.
   witness_regressed: "witnessMemory",
   verdict_disagrees_with_chain: "witnessMemory",
+  // Its own key rather than the shared `witnessMemory` one, because its evidence is a different
+  // object: how many stored rows name content the chain lost and which, where the baseline's key
+  // carries one prior verdict's attested figures (ADR-0491).
+  stored_verdict_absent_from_chain: "storedVerdicts",
 };
 
 // `planIntegrityEscalation` lived here: it built an incident record around an id the *caller* invented,
@@ -673,6 +677,15 @@ export class IntegrityEscalator {
               attestedWitness: report.witnessMemory.attestedWitness,
               attestedTail: report.witnessMemory.attestedTail,
               attestedAt: report.witnessMemory.attestedAt,
+            },
+            // The census half of the memory (ADR-0491): counts plus the first absent rows' ids,
+            // which are content-hash prefixes and the one handle an operator needs to find the rows.
+            storedVerdicts: {
+              outcome: report.witnessMemory.census.outcome,
+              rows: report.witnessMemory.census.rows,
+              absent: report.witnessMemory.census.absent,
+              unbound: report.witnessMemory.census.unbound,
+              absentVerdictIds: report.witnessMemory.census.absentVerdictIds,
             },
           },
           reason:

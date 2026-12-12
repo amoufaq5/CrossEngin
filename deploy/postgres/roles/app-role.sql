@@ -20,6 +20,11 @@
 \getenv app_user CROSSENGIN_APP_DB_USER
 \getenv app_password CROSSENGIN_APP_DB_PASSWORD
 \getenv owner_password PGPASSWORD
+\getenv tenant_owner CROSSENGIN_TENANT_SCHEMA_OWNER
+\if :{?tenant_owner}
+\else
+  \set tenant_owner ''
+\endif
 \if :{?app_user}
 \else
   \set app_user ''
@@ -151,6 +156,103 @@ SELECT format('REVOKE DELETE ON %I.%I FROM %I', n.nspname, c.relname, :'app_user
  WHERE n.nspname = 'meta' AND p.polcmd = 'd' AND NOT p.polpermissive
    AND pg_get_expr(p.polqual, p.polrelid) = 'false'
 \gexec
+
+-- The role per-tenant schemas are created as and owned by (ADR-0491), opt-in through
+-- TENANT_SCHEMA_OWNER. Only `--store pg-columns --per-tenant-manifests` creates such schemas
+-- (`t_<hex>`, ADR-0314), and without this role it cannot: the confined app role holds no CREATE on
+-- the database, so every activated manifest was refused to the JSONB fallback (measured, `42501
+-- permission denied for database`). Granting the app CREATE instead made the app own the schema,
+-- and then the Article 17 deletion role could DROP it only as a member of the app role — inheriting
+-- UPDATE on every meta table beside BYPASSRLS. This role owns the per-tenant schemas and nothing
+-- else: NOLOGIN, NOSUPERUSER, NOBYPASSRLS, a member of no role, holding CREATE on the database and
+-- USAGE on public. The app may SET ROLE to it (for the one transaction that applies a tenant's DDL)
+-- and inherits nothing from it, so row-level security confines the app on the tenant's tables, which
+-- it no longer owns; the eraser-role step makes the deletion role a member that inherits and cannot
+-- SET ROLE, which is exactly what DROP SCHEMA needs.
+\set tenant_marker 'crossengin:tenant-schema-owner'
+SELECT (:'tenant_owner' = '') AS tenant_owner_unset \gset
+\if :tenant_owner_unset
+\else
+SELECT format('DO $r$ BEGIN RAISE EXCEPTION %L; END $r$', refusal)
+  FROM (
+    SELECT CASE
+      WHEN :'tenant_owner' !~ '^[a-z_][a-z0-9_]{0,62}$' THEN
+        'app-role: TENANT_SCHEMA_OWNER must be a lowercase identifier (crossengin_tenant_schemas is the shipped name)'
+      WHEN :'tenant_owner' = :'app_user' OR :'tenant_owner' = current_user THEN
+        'app-role: TENANT_SCHEMA_OWNER names ' || :'tenant_owner'
+        || '; the per-tenant schema owner must be its own role (crossengin_tenant_schemas is the shipped name)'
+      -- An existing role is adopted only if this step made it: a LOGIN role, or one owning anything,
+      -- would hand the app and the deletion role whatever it already holds.
+      WHEN EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolname = :'tenant_owner'
+                    AND coalesce(shobj_description(r.oid, 'pg_authid'), '') <> :'tenant_marker') THEN
+        'app-role: TENANT_SCHEMA_OWNER names ' || :'tenant_owner'
+        || ', a role this step did not create; name a new role (crossengin_tenant_schemas is the shipped name)'
+      WHEN EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles o ON o.oid = m.member
+                    WHERE o.rolname = :'tenant_owner') THEN
+        'app-role: ' || :'tenant_owner' || ' is a member of a role, and the app and the deletion role '
+        || 'would reach whatever it inherits; REVOKE that membership'
+      WHEN EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname IN ('meta', 'public')
+                      AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = :'tenant_owner')) THEN
+        'app-role: ' || :'tenant_owner' || ' owns a table in schema meta or public; '
+        || 'ALTER TABLE ... OWNER TO ' || current_user || ' first'
+    END AS refusal
+  ) r
+ WHERE refusal IS NOT NULL
+\gexec
+SELECT format('CREATE ROLE %I NOLOGIN', :'tenant_owner')
+ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'tenant_owner')
+\gexec
+SELECT format('COMMENT ON ROLE %I IS %L', :'tenant_owner', :'tenant_marker') \gexec
+SELECT format(
+  'ALTER ROLE %I WITH NOLOGIN NOCREATEDB NOCREATEROLE%s%s%s',
+  r.rolname,
+  CASE WHEN r.rolsuper THEN ' NOSUPERUSER' ELSE '' END,
+  CASE WHEN r.rolbypassrls THEN ' NOBYPASSRLS' ELSE '' END,
+  CASE WHEN r.rolreplication THEN ' NOREPLICATION' ELSE '' END)
+  FROM pg_roles r WHERE r.rolname = :'tenant_owner'
+\gexec
+SELECT format('GRANT CREATE ON DATABASE %I TO %I', current_database(), :'tenant_owner') \gexec
+SELECT format('GRANT USAGE ON SCHEMA public TO %I', :'tenant_owner') \gexec
+-- SET without INHERIT on PG 16 and later, so the app can become the owner for one transaction and
+-- holds none of its privileges otherwise. Before 16 a membership always carries SET, and INHERIT is a
+-- property of the member, so the app is made NOINHERIT; it holds no other membership (refused above).
+SELECT CASE WHEN current_setting('server_version_num')::int >= 160000
+         THEN format('GRANT %I TO %I WITH INHERIT FALSE, SET TRUE', :'tenant_owner', :'app_user')
+         ELSE format('GRANT %I TO %I', :'tenant_owner', :'app_user') END \gexec
+SELECT format('ALTER ROLE %I NOINHERIT', :'app_user')
+ WHERE current_setting('server_version_num')::int < 160000
+\gexec
+-- A schema the app created and owns (before this role existed, under a hand-granted CREATE) is moved
+-- to the owner with every table in it, so one role owns every per-tenant schema and the deletion
+-- role's one membership reaches them all. Then the app is (re-)granted what the store issues, on
+-- every per-tenant schema the owner holds, so a table added between two runs is covered too.
+SELECT stmt
+  FROM pg_namespace n
+  CROSS JOIN LATERAL unnest(ARRAY[format('ALTER SCHEMA %I OWNER TO %I', n.nspname, :'tenant_owner')]
+    || ARRAY(SELECT format('ALTER TABLE %I.%I OWNER TO %I', n.nspname, c.relname, :'tenant_owner')
+               FROM pg_class c WHERE c.relnamespace = n.oid AND c.relkind IN ('r', 'p')
+                AND c.relowner = n.nspowner)) AS stmt
+ WHERE n.nspname ~ '^t_[0-9a-f]{32}$'
+   AND n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = :'app_user')
+\gexec
+SELECT stmt
+  FROM pg_namespace n
+  CROSS JOIN LATERAL unnest(ARRAY[
+    format('GRANT USAGE ON SCHEMA %I TO %I', n.nspname, :'app_user'),
+    format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA %I TO %I', n.nspname, :'app_user')
+  ]) AS stmt
+ WHERE n.nspname ~ '^t_[0-9a-f]{32}$'
+   AND n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = :'tenant_owner')
+\gexec
+SELECT format(
+  'app-role: per-tenant schemas are owned by %s -- login=%s superuser=%s bypassrls=%s memberships=%s; owns %s per-tenant schema(s); %s may SET ROLE to it and inherits nothing from it',
+  r.rolname, r.rolcanlogin, r.rolsuper, r.rolbypassrls,
+  (SELECT count(*) FROM pg_auth_members m WHERE m.member = r.oid),
+  (SELECT count(*) FROM pg_namespace n WHERE n.nspowner = r.oid AND n.nspname ~ '^t_[0-9a-f]{32}$'),
+  :'app_user') AS tenant_schema_owner
+  FROM pg_roles r WHERE r.rolname = :'tenant_owner';
+\endif
 
 -- The result, read back from the catalog rather than asserted: what the API's own boot line will say.
 SELECT format(

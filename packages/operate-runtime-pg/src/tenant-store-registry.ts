@@ -77,6 +77,12 @@ export interface TenantColumnStoreRegistryOptions {
    * names. Resolved once per application, so it may hit the database.
    */
   readonly resolveSchema?: (tenantId: string) => string | Promise<string>;
+  /**
+   * The role each tenant's schema is created as and owned by (`TenantSchemaOptions.ownerRole`,
+   * ADR-0491). Absent, the registry's own connection role owns them. Readable back through
+   * `schemaOwnerRole`, so a boot line states what this registry does rather than what was passed.
+   */
+  readonly schemaOwnerRole?: string;
 }
 
 interface RegistryEntry {
@@ -208,6 +214,8 @@ export class TenantColumnStoreRegistry {
   private readonly refusalRetryMs: number;
   private readonly now: () => number;
   private readonly resolveSchema: ((tenantId: string) => string | Promise<string>) | null;
+  /** The role per-tenant schemas are created as, or `null` for this connection's own role. */
+  readonly schemaOwnerRole: string | null;
   private readonly entries = new Map<string, RegistryEntry>();
   /**
    * Kept apart from `entries` so a refused re-application cannot overwrite it: `entries` is the
@@ -226,6 +234,7 @@ export class TenantColumnStoreRegistry {
     this.refusalRetryMs = opts.refusalRetryMs ?? DEFAULT_REFUSAL_RETRY_MS;
     this.now = opts.now ?? Date.now;
     this.resolveSchema = opts.resolveSchema ?? null;
+    this.schemaOwnerRole = opts.schemaOwnerRole ?? null;
   }
 
   /**
@@ -298,6 +307,7 @@ export class TenantColumnStoreRegistry {
     const application = await applyTenantManifestSchema(this.conn, tenantId, manifest, {
       prefix: this.prefix,
       ...(schema !== undefined ? { schema } : {}),
+      ...(this.schemaOwnerRole !== null ? { ownerRole: this.schemaOwnerRole } : {}),
     });
     const store = application.applied
       ? new ColumnMappedEntityStore(this.conn, manifest, {

@@ -103,6 +103,19 @@ describe("TenantColumnStoreRegistry", () => {
     expect(registry.storeFor(TENANT)).toBeInstanceOf(ColumnMappedEntityStore);
   });
 
+  it("creates the schema as a declared owner and says so, and as itself when none is (ADR-0491)", async () => {
+    const owned = capturePg();
+    const registry = new TenantColumnStoreRegistry(owned.conn, { schemaOwnerRole: "crossengin_tenant_schemas" });
+    expect(registry.schemaOwnerRole).toBe("crossengin_tenant_schemas");
+    await registry.ensure(TENANT, V1);
+    expect(owned.sqls).toContain('SET LOCAL ROLE "crossengin_tenant_schemas"');
+    const own = capturePg();
+    const plain = new TenantColumnStoreRegistry(own.conn);
+    expect(plain.schemaOwnerRole).toBeNull();
+    await plain.ensure(TENANT, V1);
+    expect(own.sqls.some((s) => s.startsWith("SET LOCAL ROLE"))).toBe(false);
+  });
+
   it("memoises on the manifest hash: a second ensure sends no SQL", async () => {
     const cap = capturePg();
     const registry = new TenantColumnStoreRegistry(cap.conn);

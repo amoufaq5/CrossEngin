@@ -81,6 +81,8 @@ function compare(input: {
     current: input.current ?? truncation(5, 5),
     chain: input.chain === undefined ? chainOf([0, 1, 2, 3, 4, 5]) : input.chain,
     currentScanComplete: input.currentScanComplete ?? true,
+    // No census by default, so every test above the census block asserts the baseline alone.
+    census: null,
   });
 }
 

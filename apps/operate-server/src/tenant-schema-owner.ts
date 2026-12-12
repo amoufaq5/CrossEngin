@@ -1,0 +1,147 @@
+import type { PgConnection } from "@crossengin/kernel-pg";
+
+/**
+ * The role per-tenant schemas (ADR-0314, `t_<hex>`) are created as and owned by (ADR-0491).
+ *
+ * Measured on PG 16 as the shipped confined app role: it holds no `CREATE` on the database, so
+ * `--store pg-columns --per-tenant-manifests` could create no tenant schema at all and every activated
+ * manifest was refused to the JSONB fallback (ADR-0440's open item, `42501 permission denied for
+ * database`). Granting the app `CREATE` by hand made the app own each schema it created, and then the
+ * Article 17 deletion role could `DROP SCHEMA` one only as a member of the app role — inheriting
+ * `UPDATE` on every `meta` table beside `BYPASSRLS` (ADR-0477's open question). A NOLOGIN role owning
+ * the per-tenant schemas and nothing else is what both can be granted without being granted more:
+ * the app may `SET ROLE` to it for the one transaction applying a tenant's DDL, and the deletion role
+ * inherits from it without being able to become it. `deploy/postgres/roles/app-role.sql` provisions it.
+ *
+ * Read from the environment and never argv, beside `DELETION_PGUSER`, because the compose roles steps
+ * read the same variable and one name must mean one thing to all three.
+ */
+export const TENANT_SCHEMA_OWNER_VAR = "TENANT_SCHEMA_OWNER";
+
+/** The name `deploy/` ships for it, commented in `.env.example`. */
+export const SHIPPED_TENANT_SCHEMA_OWNER = "crossengin_tenant_schemas";
+
+const ROLE_RE = /^[a-z_][a-z0-9_]{0,62}$/;
+
+/** Unset, or a role name the role scripts would also accept. A malformed name refuses the boot. */
+export function resolveTenantSchemaOwner(env: NodeJS.ProcessEnv = process.env): string | null {
+  const raw = env[TENANT_SCHEMA_OWNER_VAR] ?? "";
+  if (raw.length === 0) return null;
+  if (!ROLE_RE.test(raw)) {
+    throw new Error(
+      `${TENANT_SCHEMA_OWNER_VAR} must be a lowercase role name (${SHIPPED_TENANT_SCHEMA_OWNER} is the shipped one)`,
+    );
+  }
+  return raw;
+}
+
+/**
+ * Whether the serving connection can create a tenant schema as the declared owner: the role exists,
+ * the session may `SET ROLE` to it, and the role holds `CREATE` on the database. Asked of Postgres
+ * rather than inferred from the variable, because each half is set by a different step and a missing
+ * half is otherwise met as a `42501` on a tenant's first activation, reported as a refused application.
+ *
+ * `pg_has_role(..., 'SET')` exists from PG 16; before it every membership carries SET, so `MEMBER` is
+ * the same question there.
+ */
+const OWNER_STANDING_QUESTION = `SELECT
+    EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1) AS present,
+    CASE WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1) THEN false
+         WHEN current_setting('server_version_num')::int >= 160000 THEN pg_has_role(current_user, $1, 'SET')
+         ELSE pg_has_role(current_user, $1, 'MEMBER') END AS settable,
+    CASE WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1) THEN false
+         ELSE has_database_privilege($1, current_database(), 'CREATE') END AS creates,
+    CASE WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1) THEN false
+         ELSE pg_has_role(current_user, $1, 'USAGE') END AS inherits`;
+
+export type TenantSchemaOwnerStanding =
+  | { readonly kind: "ready"; readonly role: string }
+  | {
+      readonly kind: "unready";
+      readonly role: string;
+      readonly absent: boolean;
+      readonly settable: boolean;
+      readonly creates: boolean;
+    }
+  /** The serving role inherits the owner, so it would bypass the policies on the tenant's tables. */
+  | { readonly kind: "inherited"; readonly role: string }
+  | { readonly kind: "unreachable"; readonly role: string; readonly detail: string };
+
+function yes(value: unknown): boolean {
+  return value === true || value === "t" || value === "true";
+}
+
+export async function probeTenantSchemaOwner(
+  conn: PgConnection,
+  role: string,
+): Promise<TenantSchemaOwnerStanding> {
+  try {
+    const result = await conn.query<Record<string, unknown>>(OWNER_STANDING_QUESTION, [role]);
+    const row = result.rows[0] ?? {};
+    const present = yes(row["present"]);
+    const settable = yes(row["settable"]);
+    const creates = yes(row["creates"]);
+    if (present && settable && creates) {
+      return yes(row["inherits"]) ? { kind: "inherited", role } : { kind: "ready", role };
+    }
+    return { kind: "unready", role, absent: !present, settable, creates };
+  } catch (err) {
+    return { kind: "unreachable", role, detail: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** The `[tenant-schema]` boot line, said either way. */
+export function formatTenantSchemaOwner(
+  owner: string | null,
+  standing: TenantSchemaOwnerStanding | null,
+): { readonly level: "info" | "warn"; readonly line: string } {
+  if (owner === null || standing === null) {
+    return {
+      level: "info",
+      line:
+        `per-tenant schemas are created and owned by the serving role (${TENANT_SCHEMA_OWNER_VAR} unset); ` +
+        "a confined serving role holds no CREATE on the database, so a tenant's activated manifest is " +
+        `refused to the JSONB fallback — set ${TENANT_SCHEMA_OWNER_VAR}=${SHIPPED_TENANT_SCHEMA_OWNER} ` +
+        '(deploy/README.md, "The database roles")',
+    };
+  }
+  switch (standing.kind) {
+    case "ready":
+      return {
+        level: "info",
+        line:
+          `per-tenant schemas are created as and owned by ${owner}, which this session may SET ROLE to and ` +
+          "inherits nothing from, so row-level security confines its ordinary statements on every " +
+          "tenant's tables (a statement issued after SET ROLE runs as their owner, which is the one " +
+          "transaction that applies a tenant's DDL)",
+      };
+    case "inherited":
+      return {
+        level: "warn",
+        line:
+          `per-tenant schemas are owned by ${owner}, and this session inherits that role's privileges, so ` +
+          "it bypasses every policy on the tenant tables it serves; the app-role step grants the " +
+          "membership WITH INHERIT FALSE — re-run it, or REVOKE the membership and re-grant it that way",
+      };
+    case "unready": {
+      const missing = standing.absent
+        ? [`the role ${owner} does not exist`]
+        : [
+            ...(standing.settable ? [] : ["this session may not SET ROLE to it"]),
+            ...(standing.creates ? [] : ["it holds no CREATE on the database"]),
+          ];
+      return {
+        level: "warn",
+        line:
+          `${TENANT_SCHEMA_OWNER_VAR}=${owner}, but ${missing.join(" and ")}, so applying a tenant's ` +
+          "manifest will be refused and that tenant served from the JSONB fallback; the app-role step " +
+          "provisions all of it — re-run docker compose up",
+      };
+    }
+    case "unreachable":
+      return {
+        level: "warn",
+        line: `${TENANT_SCHEMA_OWNER_VAR}=${owner}; whether this session can create tenant schemas as it could not be checked at boot (${standing.detail})`,
+      };
+  }
+}

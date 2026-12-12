@@ -145,6 +145,8 @@ import {
   type ReplaySection,
   type ReplaySubsystem,
   type ReplaySubsystemRunner,
+  REPLAY_TENANT_STATUSES,
+  unreachableInSweep,
 } from "./replay.js";
 import { PruneScheduler } from "./prune-scheduler.js";
 import {
@@ -494,6 +496,11 @@ import {
   tenantSchemaDroppable,
 } from "./deletion-owner-connection.js";
 import {
+  formatTenantSchemaOwner,
+  probeTenantSchemaOwner,
+  resolveTenantSchemaOwner,
+} from "./tenant-schema-owner.js";
+import {
   DeletionCapabilitiesSchema,
   TENANT_LIFECYCLE_STATES,
   absentSubsystemsFor,
@@ -641,7 +648,6 @@ import {
   PostgresIntegrityVerdictStore,
   attestedWitnessFrom,
   storedVerdictCensusFrom,
-  type StoredVerdictCensus,
 } from "./integrity-verdict-store.js";
 import { assessManifestRisk } from "./design-review.js";
 import { projectManifestView } from "./manifest-view.js";
@@ -1556,6 +1562,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     options,
     manifest,
   );
+  // The role per-tenant schemas are created as and owned by (ADR-0491). Read once, because the
+  // deletion probe and the per-tenant registry must mean the same role by it.
+  const tenantSchemaOwner = resolveTenantSchemaOwner(process.env);
   if (conn !== undefined) {
     // Whether the isolation policies apply to the role this process connected as, said before the
     // first request either way (ADR-0338's rule: reported, never refused).
@@ -2033,6 +2042,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ...(options.perTenantManifests || options.tenantErasureRoutes
           ? { futureSchemaCreator: conn }
           : {}),
+        ...(tenantSchemaOwner !== null ? { tenantSchemaOwner } : {}),
       }),
     );
     if (said.level === "info") console.info(`[deletion] ${said.line}`);
@@ -6683,6 +6693,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         : store;
     if (store instanceof ColumnMappedEntityStore && conn !== undefined) {
       tenantStoreRegistry = new TenantColumnStoreRegistry(columnConn ?? conn, {
+        // Created as a narrow NOLOGIN owner the serving role SET ROLEs to, when one is declared
+        // (ADR-0491): the confined serving role cannot create a schema, and the deletion role must be
+        // able to drop one without inheriting the serving role's catalog grants.
+        ...(tenantSchemaOwner !== null ? { schemaOwnerRole: tenantSchemaOwner } : {}),
         // The same resolver the boot store got, so a tenant's key is derived from the one
         // deployment secret and cached once. Absent when this deployment encrypts nothing, in
         // which case a tenant activating a manifest with a classified field is refused by the
@@ -6713,6 +6727,14 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           console.error(formatTenantSchemaRefusal(application, refusal));
         },
       });
+      // Read back from the registry rather than the variable, so the line states what it will do.
+      const owner = tenantStoreRegistry.schemaOwnerRole;
+      const said = formatTenantSchemaOwner(
+        owner,
+        owner === null ? null : await probeTenantSchemaOwner(columnConn ?? conn, owner),
+      );
+      if (said.level === "info") console.info(`[tenant-schema] ${said.line}`);
+      else console.warn(`[tenant-schema] ${said.line}`);
     }
     // One router *per tenant*, not one for the deployment, and that is the whole reason this is a
     // function rather than a value. Without `encryptedEntities` the fallback is a silent downgrade
@@ -7734,7 +7756,13 @@ export async function runReplay(options: ReplayOptions): Promise<ReplayReport> {
       // A loop over `meta.tenants`, which for two of the six subsystems is the only complete mode:
       // their tables carry the isolation policy as their only arm, so an unscoped read matches
       // zero rows as a non-owner. `prune-links`' precedent, and the same reason.
-      const tenants = await new PostgresTenantSource(conn).activeTenantIds();
+      // Every status (ADR-0491): a retired tenant's rows are stored, so a drift sweep reads them.
+      const tenants = await new PostgresTenantSource(conn, {
+        statuses: REPLAY_TENANT_STATUSES,
+      }).activeTenantIds();
+      console.info(
+        `[replay] --all-tenants: ${tenants.length.toString()} tenant(s) of any status, then the platform and unscoped scopes`,
+      );
       for (const tenantId of tenants) {
         const coverage: ReplayCoverage = { kind: "tenant", tenantId };
         const servable = selected.filter((sub) => subsystemsServedBy(coverage).includes(sub));
@@ -7753,19 +7781,18 @@ export async function runReplay(options: ReplayOptions): Promise<ReplayReport> {
           );
         }
       }
-      // Anything the whole sweep could never reach is still reported, rather than quietly absent.
-      const reached = new Set(sections.map((sec) => sec.subsystem));
-      for (const sub of selected) {
-        if (!reached.has(sub)) {
-          sections.push({
-            subsystem: sub,
-            coverage: { kind: "unscoped" },
-            complete: false,
-            scanned: 0,
-            refusal: "no scope in this sweep can serve this subsystem",
-            findings: [],
-          });
-        }
+      // Anything the whole sweep could never reach is still reported, rather than quietly absent —
+      // asked of the coverages visited, so a tenant loop that found no tenant is a complete read of
+      // nothing and not a gap (ADR-0491).
+      for (const sub of unreachableInSweep(selected, ["tenant", "platform", "unscoped"])) {
+        sections.push({
+          subsystem: sub,
+          coverage: { kind: "unscoped" },
+          complete: false,
+          scanned: 0,
+          refusal: "no scope in this sweep can serve this subsystem",
+          findings: [],
+        });
       }
       return summarizeReplay(sections);
     }
@@ -7944,12 +7971,6 @@ export interface VerifyChainReport {
    * the prior verdict since ADR-0399 — answered `compromised`.
    */
   readonly witnessMemory: WitnessMemoryCheck;
-  /**
-   * How many verdict rows of any verdict this deployment stored for the scope (ADR-0481's review):
-   * the baseline above is a filtered read over columns the tenant can write, and a row's existence
-   * is what survives such an edit. See `storedVerdictCensusFrom`.
-   */
-  readonly storedVerdicts: StoredVerdictCensus;
 }
 
 export async function runVerifyChain(options: VerifyChainOptions): Promise<VerifyChainReport> {
@@ -7978,8 +7999,9 @@ export async function runVerifyChain(options: VerifyChainOptions): Promise<Verif
     // unreadable baseline is an `unreadable` read rather than a thrown command (ADR-0481).
     const verdictStore = new PostgresIntegrityVerdictStore(conn, schemaOpt);
     const priorVerdict = await attestedWitnessFrom(verdictStore, tenantId);
-    // The census is a claim side too (every row implies a chain entry), so it is read before the
-    // chain for the same reason.
+    // The census is a claim side too (every row names a chain entry's content), so it is read before
+    // the chain for the same reason. It rides on the witness memory (ADR-0491), where the hourly pass
+    // carries it too, so the two answer one scope from one comparison.
     const storedVerdicts = await storedVerdictCensusFrom(verdictStore, tenantId);
     // The verification **and** the entries it examined. `verifyChainForAudit` hands back what
     // `foldFromGenesis` already loaded, which is five of the six reachable paths — the full mode
@@ -8018,6 +8040,7 @@ export async function runVerifyChain(options: VerifyChainOptions): Promise<Verif
       anchors,
       truncation,
       correspondenceChain: verification.correspondenceChain,
+      census: storedVerdicts,
     });
     return {
       trust: formatChainTrust(trust),
@@ -8025,7 +8048,6 @@ export async function runVerifyChain(options: VerifyChainOptions): Promise<Verif
       anchors,
       truncation,
       witnessMemory,
-      storedVerdicts,
     };
   } finally {
     await conn.close();
