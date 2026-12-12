@@ -281,6 +281,13 @@ export interface ServeOptions {
   readonly licenseKey: string | null;
   /** Stripe webhook signing secret — enables POST /v1/webhooks/stripe (needs a pg store). */
   readonly stripeWebhookSecret: string | null;
+  /**
+   * Whether the Stripe snapshots in `meta.billing_subscriptions` gate a tenant's entity routes
+   * (ADR-0485). Separate from the webhook secret, which mounts only the route that writes those
+   * rows: one variable doing both left no setup order without a 402 window for every tenant whose
+   * first subscription event had not arrived yet.
+   */
+  readonly stripeEntitlementGate: boolean;
   /** Path to a plan-catalog JSON ({plans:[...]}) — resolves record caps for webhook events. */
   readonly planCatalogFile: string | null;
   /** Stripe secret API key (sk_…) — enables POST /v1/meta/billing-portal (needs a pg store). */
@@ -892,6 +899,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let licenseFile: string | null = null;
   let licenseKey: string | null = null;
   let stripeWebhookSecret: string | null = null;
+  let stripeEntitlementGate = false;
   let planCatalogFile: string | null = null;
   let stripeApiKey: string | null = null;
   let billingPortalReturnUrl: string | null = null;
@@ -1202,6 +1210,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--stripe-webhook-secret" || arg.startsWith("--stripe-webhook-secret=")) {
       stripeWebhookSecret = takeValue(arg, next, "--stripe-webhook-secret");
       i += consumed();
+    } else if (arg === "--stripe-entitlement-gate") {
+      stripeEntitlementGate = true;
     } else if (arg === "--plan-catalog" || arg.startsWith("--plan-catalog=")) {
       planCatalogFile = takeValue(arg, next, "--plan-catalog");
       i += consumed();
@@ -2247,6 +2257,21 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   if (stripeWebhookSecret !== null && store === "memory") {
     throw new CliUsageError("--stripe-webhook-secret requires a Postgres store (--store pg or pg-columns)");
   }
+  // ADR-0485. The webhook-secret half of the requirement is decided at boot
+  // (`stripeRequirementRefusal`), because the secret may arrive through STRIPE_WEBHOOK_SECRET, which
+  // this parser cannot see; these two are visible here.
+  if (stripeEntitlementGate && store === "memory") {
+    throw new CliUsageError(
+      "--stripe-entitlement-gate requires a Postgres store (--store pg or pg-columns): it reads" +
+        " meta.billing_subscriptions, which the memory store does not have",
+    );
+  }
+  if (stripeEntitlementGate && licenseFile !== null) {
+    throw new CliUsageError(
+      "--stripe-entitlement-gate and --license both arm the subscription gate and the license would" +
+        " decide, so the Stripe gate would do nothing; pass one",
+    );
+  }
   // `--plan-catalog` without a webhook secret, and `--stripe-usage-sync-config` without an API key,
   // are refused at BOOT now (`stripeRequirementRefusal`), over the resolved secrets: the secret may
   // arrive through STRIPE_WEBHOOK_SECRET / STRIPE_API_KEY, which this parser cannot see by design.
@@ -2885,6 +2910,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     licenseFile,
     licenseKey,
     stripeWebhookSecret,
+    stripeEntitlementGate,
     planCatalogFile,
     stripeApiKey,
     billingPortalReturnUrl,
@@ -3621,9 +3647,14 @@ Options:
   --license <file>     Offline Ed25519 license token file (on-prem entitlement)
   --license-key <b64>  Licensor Ed25519 public key, base64 (required with --license)
   --stripe-webhook-secret <s>  Enable POST /v1/webhooks/stripe → billing_subscriptions
-                       (needs --store pg|pg-columns; also enforces the subscription gate).
-                       Prefer STRIPE_WEBHOOK_SECRET in the environment: argv is readable
-                       via ps. Both may be set only if they agree
+                       (needs --store pg|pg-columns). Writes snapshots and gates nothing;
+                       see --stripe-entitlement-gate. Prefer STRIPE_WEBHOOK_SECRET in the
+                       environment: argv is readable via ps. Both may be set only if they
+                       agree
+  --stripe-entitlement-gate  Gate every tenant's entity requests, reads included, on its
+                       meta.billing_subscriptions row (402 no_subscription when absent).
+                       Needs the webhook secret and a pg store, and not --license. Turn it
+                       on once the [entitlement] boot line counts 0 tenants without a row
   --plan-catalog <file>  Plan-catalog JSON {plans:[...]} resolving webhook record caps
                        by plan/price id (requires a webhook secret, flag or environment)
   --stripe-api-key <sk>  Stripe secret key — enables POST /v1/meta/billing-portal

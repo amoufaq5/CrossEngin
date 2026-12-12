@@ -1379,32 +1379,40 @@ that re-keys a hash fails until the schema is current.
 
 ### Turning on the subscription gate
 
-The gate refuses a tenant's entity requests on its subscription, and it is armed by configuration
-rather than by a flag of its own — so it can be armed by accident. Two sources, read from the live
-resolver and said at boot on the `[entitlement]` line:
+The gate refuses a tenant's entity requests on its subscription. It is off unless one of two sources
+is configured, and the `[entitlement]` boot line says which one gates, read from the live resolver:
 
 - **A license** (`--license <file>` with `--license-key`): only the tenant the license names is
   admitted; every other tenant's entity requests answer **402** `no_subscription`, and an expired or
-  invalid license refuses that tenant too. A license wins over Stripe when both are configured.
-- **Stripe snapshots.** Setting `STRIPE_WEBHOOK_SECRET` (on `--store pg`/`pg-columns`) mounts
-  `POST /v1/webhooks/stripe`, which writes each subscription event to
-  `meta.billing_subscriptions` keyed by the subscription's `metadata.tenant_id`, **and arms the
-  gate over that table**. A tenant with **no row** there is refused **every** entity request —
-  **reads included**, not only writes — with **402** `no_subscription`; `past_due` keeps reads and
-  refuses writes. On a deployment that has never received a webhook, that is every tenant.
+  invalid license refuses that tenant too.
+- **Stripe snapshots** (`--stripe-entitlement-gate`, on `--store pg`/`pg-columns`): a tenant with
+  **no row** in `meta.billing_subscriptions` is refused **every** entity request — **reads
+  included**, not only writes — with **402** `no_subscription`; `past_due` keeps reads and refuses
+  writes. The flag needs the webhook secret (the binary refuses to boot without it, since nothing
+  else writes those rows) and is refused beside `--license`, which would decide instead.
 
-There is no order that avoids the window entirely, because the route that writes the rows is
-mounted by the same variable that arms the gate: until the secret is set nothing writes a row, and
-once it is set a tenant without one is refused. So narrow it rather than skip it — give each
-tenant's Stripe subscription a `metadata.tenant_id` and point the Stripe endpoint at
-`https://api.<DOMAIN>/v1/webhooks/stripe` first, then set the secret at a moment you can accept
-refusals, and have Stripe deliver one subscription event per tenant straight away (resending a
-recent `customer.subscription.*` event from the Stripe dashboard does it). Check
-`select tenant_id from meta.billing_subscriptions` against your tenant list; every tenant missing
-from it is answering 402 until its event arrives. `STRIPE_API_KEY` alone
-gates nothing: it feeds the billing portal (`--billing-portal-return-url`) and usage sync
-(`--stripe-usage-sync-config`). The schema and settings routes are not gated, so an administrator
-can still sign in and see what happened.
+Setting `STRIPE_WEBHOOK_SECRET` (or `--stripe-webhook-secret`) **gates nothing**. It mounts
+`POST /v1/webhooks/stripe`, which writes each subscription event to `meta.billing_subscriptions`
+keyed by the subscription's `metadata.tenant_id`. Until ADR-0485 the same variable also armed the
+gate, so there was no order that avoided refusing every tenant whose first event had not arrived;
+the two are separate now, and this is the order:
+
+1. Give each tenant's Stripe subscription a `metadata.tenant_id` and point the Stripe endpoint at
+   `https://api.<DOMAIN>/v1/webhooks/stripe`.
+2. Set `STRIPE_WEBHOOK_SECRET` and restart. Nothing is refused.
+3. Have Stripe deliver one subscription event per tenant (resending a recent
+   `customer.subscription.*` event from the Stripe dashboard does it).
+4. Restart and read the `[entitlement]` line: `Tenants without a subscription row: N of M`. It
+   counts every tenant whose status still reads (all but `deleted`), and on the shipped
+   `crossengin_app` role it asks each tenant under that tenant's own context, which is the read the
+   gate makes per request. An `UNKNOWN` count is not zero.
+5. When it reads **0**, add `--stripe-entitlement-gate` to the `api` command and restart.
+
+The count is of tenants with **no row**; a tenant whose latest row is `canceled` or `unpaid` has a
+row and is still refused once the gate is on. `STRIPE_API_KEY` alone gates nothing either: it feeds
+the billing portal (`--billing-portal-return-url`) and usage sync (`--stripe-usage-sync-config`).
+The schema and settings routes are not gated, so an administrator can still sign in and see what
+happened.
 
 ### Clearing the foreign-key drift after an upgrade
 

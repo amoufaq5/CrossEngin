@@ -75,6 +75,7 @@ export const OPENAPI_REFUSALS = [
   "path_collision",
   "method_not_describable",
   "write_surface_absent",
+  "declared_refusal_conflict",
 ] as const;
 export type OpenApiRefusalKind = (typeof OPENAPI_REFUSALS)[number];
 
@@ -129,7 +130,71 @@ export interface OpenApiEmitInput {
    * caller cannot leave a refusal undeclared by omission.
    */
   readonly writeRefusals: OpenApiWriteRefusalDeclaration;
+  /**
+   * The refusals a deployment-injected route declares beside itself, keyed by operation id
+   * (ADR-0485). Required, so a caller states which: an extra route has no `RouteSpec`, so its
+   * handler's own refusals are invisible to this emitter unless its builder says them, and an empty
+   * map is the claim that none does.
+   */
+  readonly routeRefusals: ReadonlyMap<string, readonly OpenApiRouteRefusal[]>;
 }
+
+/**
+ * The statuses a declared route refusal may carry. Each composes into an entry this emitter already
+ * builds — the 403 beside the role refusal, the 503 beside the route's own and the gateway's — so a
+ * declared refusal names its code without replacing a producer the entry already admits. A further
+ * status is a member here and a branch in the emitter, which is the point of the union.
+ */
+export const OPENAPI_ROUTE_REFUSAL_STATUSES = ["403", "503"] as const;
+export type OpenApiRouteRefusalStatus = (typeof OPENAPI_ROUTE_REFUSAL_STATUSES)[number];
+
+/**
+ * One refusal a deployment-injected route answers, as `application/json` with `{error, detail, …}`
+ * (the body `runtime.ts` preserves verbatim from a handler's `json` output).
+ *
+ * Declared by the module that builds the handler, beside the route, so the code and its status are
+ * read from that module's own vocabulary rather than restated here.
+ */
+export interface OpenApiRouteRefusal {
+  readonly status: OpenApiRouteRefusalStatus;
+  /** The stable `error` code. Also names the body's schema component. */
+  readonly code: string;
+  /** What the refusal means for a caller; becomes part of the response's description. */
+  readonly sentence: string;
+  /** Members the body carries beside `error` and `detail`, all present when this code is answered. */
+  readonly properties?: Readonly<Record<string, JsonSchema>>;
+}
+
+const pascal = (code: string): string =>
+  code
+    .split(/[^A-Za-z0-9]+/)
+    .filter((part) => part !== "")
+    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
+    .join("");
+
+/** The schema component a declared refusal's body is described by: keyed by its code. */
+export const routeRefusalComponent = (code: string): string => `Refusal${pascal(code)}`;
+
+const routeRefusalSchema = (refusal: OpenApiRouteRefusal): JsonSchema => {
+  const extra = refusal.properties ?? {};
+  return {
+    type: "object",
+    description: refusal.sentence,
+    properties: {
+      error: { type: "string", enum: [refusal.code] },
+      detail: { type: "string" },
+      ...extra,
+    },
+    required: ["error", "detail", ...Object.keys(extra)],
+  };
+};
+
+const routeRefusalArm = (refusal: OpenApiRouteRefusal): ResponseArm => ({
+  key: `Or${pascal(refusal.code)}`,
+  sentence: `\`${refusal.code}\`: ${refusal.sentence}`,
+  problem: [],
+  json: [routeRefusalComponent(refusal.code)],
+});
 
 /**
  * The two facts about a compiled server's writes the manifest alone does not say.
@@ -895,6 +960,31 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
     };
   }
 
+  // One component per code, so two routes declaring one code must declare one body. A second,
+  // different declaration would leave one of the two routes described by the other's schema, which
+  // is a body the server does not send — refused rather than resolved by whichever came first.
+  const declaredRefusalSchemas = new Map<string, { readonly schema: JsonSchema; readonly operationId: string }>();
+  for (const [operationId, refusals] of input.routeRefusals) {
+    for (const refusal of refusals) {
+      const name = routeRefusalComponent(refusal.code);
+      const schema = routeRefusalSchema(refusal);
+      const prior = declaredRefusalSchemas.get(name);
+      if (prior !== undefined && JSON.stringify(prior.schema) !== JSON.stringify(schema)) {
+        return {
+          document: null,
+          refused: {
+            kind: "declared_refusal_conflict",
+            detail:
+              `two routes declare the refusal \`${refusal.code}\` with different bodies, and one ` +
+              `component describes one body`,
+            operationIds: [prior.operationId, operationId],
+          },
+        };
+      }
+      if (prior === undefined) declaredRefusalSchemas.set(name, { schema, operationId });
+    }
+  }
+
   const traits: readonly Trait[] = input.manifest.traits ?? [];
   const entities: readonly Entity[] = input.manifest.entities ?? [];
   const specByOperation = new Map(input.routeSpecs.map((s) => [s.operationId, s]));
@@ -907,6 +997,7 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
   // if one referenced them: a schema no operation can produce would be a dead component.
   const tenantStatusDecl = input.tenantStatus;
   const lazySchemas: Readonly<Record<string, () => JsonSchema>> = {
+    ...Object.fromEntries([...declaredRefusalSchemas].map(([name, { schema }]) => [name, () => schema])),
     [VALIDATION_FAILED_COMPONENT]: () => validationFailedSchema,
     ...(tenantStatusDecl !== null
       ? {
@@ -1007,10 +1098,14 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
       input.tenantStatus !== null && input.tenantStatus.gatedOperationIds.has(route.operationId)
         ? input.tenantStatus
         : null;
+    const declared = input.routeRefusals.get(route.operationId) ?? [];
+    const declaredArms = (status: OpenApiRouteRefusalStatus): ResponseArm[] =>
+      declared.filter((r) => r.status === status).map(routeRefusalArm);
     const forbiddenArms: ResponseArm[] = [
       ROLE_REFUSAL_ARM,
       ...(input.residency !== null ? [RESIDENCY_FORBIDDEN_ARM] : []),
       ...(tenantStatus !== null ? [tenantStateForbiddenArm(tenantStatus)] : []),
+      ...declaredArms("403"),
     ];
     responses["403"] = useResponse(`${FORBIDDEN_RESPONSE}${forbiddenArms.map((a) => a.key).join("")}`, forbiddenArms);
     if (isList) responses["400"] = LIST_QUERY_REFUSED_RESPONSE;
@@ -1053,6 +1148,7 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
         : []),
       ...(tenantStatus !== null ? [tenantStatusUnavailableArm(tenantStatus)] : []),
       ...(audited ? [WRITE_AUDIT_UNAVAILABLE_ARM] : []),
+      ...declaredArms("503"),
     ];
     if (unavailableArms.length > 0) {
       // A declared 503 always admits the gateway's own, and on a route that is not the entity

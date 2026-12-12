@@ -70,7 +70,13 @@ function secrets(apiKey: string | null, webhookSecret: string | null): StripeSec
 }
 
 describe("stripeRequirementRefusal", () => {
-  const base = { store: "pg" as const, planCatalogFile: null, billingPortalReturnUrl: null, stripeUsageSyncConfig: null };
+  const base = {
+    store: "pg" as const,
+    planCatalogFile: null,
+    billingPortalReturnUrl: null,
+    stripeUsageSyncConfig: null,
+    entitlementGate: false,
+  };
 
   it("admits an environment-only deployment the parse-time check used to refuse", () => {
     expect(
@@ -105,6 +111,20 @@ describe("stripeRequirementRefusal", () => {
     ).toBeNull();
   });
 
+  it("refuses the entitlement gate with no webhook secret from either source (ADR-0485)", () => {
+    // The gate reads rows only the webhook writes, so without a secret every tenant would be refused
+    // for ever. The secret may arrive through the environment, which is why this is a boot check.
+    expect(stripeRequirementRefusal({ ...base, secrets: secrets(KEY_A, null), entitlementGate: true })).toMatch(
+      /--stripe-entitlement-gate requires a Stripe webhook secret/,
+    );
+    expect(stripeRequirementRefusal({ ...base, secrets: secrets(null, HOOK), entitlementGate: true })).toBeNull();
+    const flaggedHook = resolveStripeSecrets({ flagApiKey: null, flagWebhookSecret: HOOK, env: {} });
+    expect(stripeRequirementRefusal({ ...base, secrets: flaggedHook, entitlementGate: true })).toBeNull();
+    // The refusal names the variable and never the value.
+    const message = stripeRequirementRefusal({ ...base, secrets: secrets(KEY_A, null), entitlementGate: true });
+    expect(message).not.toContain(KEY_A);
+  });
+
   it("does not refuse a variable set only in the environment that this deployment will not use", () => {
     // Before this binary read STRIPE_*, a deployment carrying them booted; the variable may be set
     // for a sibling service. Refusing it would refuse a deployment that works (ADR-0338).
@@ -115,7 +135,13 @@ describe("stripeRequirementRefusal", () => {
 });
 
 describe("stripeUnusedSecretWarnings", () => {
-  const base = { store: "pg" as const, planCatalogFile: null, billingPortalReturnUrl: null, stripeUsageSyncConfig: null };
+  const base = {
+    store: "pg" as const,
+    planCatalogFile: null,
+    billingPortalReturnUrl: null,
+    stripeUsageSyncConfig: null,
+    entitlementGate: false,
+  };
 
   it("warns, naming the variable and never the value, for an environment secret nothing uses", () => {
     const memory = stripeUnusedSecretWarnings({ ...base, secrets: secrets(KEY_A, HOOK), store: "memory" });

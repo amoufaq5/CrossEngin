@@ -814,10 +814,51 @@ function announceToolResult(
     );
     return;
   }
+  opts.io.stdout.write(`\n${toolResultLine(call.name, result)}\n`);
+}
+
+/**
+ * The line a person reads for one tool result.
+ *
+ * A manifest edit the tool did **not** write is said as `NOT APPLIED` with its reason and its message
+ * in full (ADR-0485). It used to print `OK` and the first 240 characters of the JSON the model gets,
+ * so a hard refusal — a pack-bound entity's audit trail removed, a `phi` column moved to plaintext —
+ * read to the person at the keyboard as a successful call, and the sentence saying what was refused
+ * and why sat past the cut. The result the model receives is unchanged: it is not an error, because
+ * the model is meant to read the refusal and propose something else.
+ */
+export function toolResultLine(name: string, result: { readonly output: string; readonly isError: boolean }): string {
+  const notApplied = name === "propose_manifest_edit" && !result.isError ? notAppliedOf(result.output) : null;
+  if (notApplied !== null) {
+    const detail = [notApplied.refusal, notApplied.message, notApplied.citation]
+      .filter((part): part is string => part !== null)
+      .join(" — ");
+    return (
+      `[tool ${visibleLine(name)} NOT APPLIED (${visibleLine(notApplied.reason)})]` +
+      (detail === "" ? "" : ` ${visibleLine(detail)}`)
+    );
+  }
   const status = result.isError ? "ERROR" : "OK";
-  opts.io.stdout.write(
-    `\n[tool ${visibleLine(call.name)} ${status}] ${visibleLine(truncateForDisplay(result.output))}\n`,
-  );
+  return `[tool ${visibleLine(name)} ${status}] ${visibleLine(truncateForDisplay(result.output))}`;
+}
+
+function notAppliedOf(output: string): {
+  readonly reason: string;
+  readonly refusal: string | null;
+  readonly message: string | null;
+  readonly citation: string | null;
+} | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const record = parsed as Record<string, unknown>;
+  if (record["applied"] !== false || typeof record["reason"] !== "string") return null;
+  const text = (key: string): string | null => (typeof record[key] === "string" ? (record[key] as string) : null);
+  return { reason: record["reason"], refusal: text("refusal"), message: text("message"), citation: text("citation") };
 }
 
 function truncateForDisplay(text: string, limit = 240): string {

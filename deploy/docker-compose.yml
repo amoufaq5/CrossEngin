@@ -320,10 +320,11 @@ services:
       OPERATE_TOKEN_SIGNING_KEY: ${OPERATE_TOKEN_SIGNING_KEY:-}
       # Stripe, for the subscription gate and usage sync (ADR-0418, ADR-0448). Here and never as
       # `--stripe-api-key` / `--stripe-webhook-secret` on `command:` (argv is readable via ps).
-      # CAREFUL: STRIPE_WEBHOOK_SECRET alone ARMS the subscription gate on this store -- from then on
-      # every entity request (reads too) for a tenant with no billing_subscriptions row answers 402
-      # `no_subscription`, which on a fresh deployment is every tenant. The boot line `[entitlement]`
-      # says which source gates; README "Turning on the subscription gate" has the order to do it in.
+      # STRIPE_WEBHOOK_SECRET mounts the webhook that writes meta.billing_subscriptions and gates
+      # nothing (ADR-0485). The gate is `--stripe-entitlement-gate` on `command:`; once on, every
+      # entity request (reads too) for a tenant with no row answers 402 `no_subscription`. Add it
+      # once the boot line `[entitlement]` reads "Tenants without a subscription row: 0"; README
+      # "Turning on the subscription gate" has the order.
       # STRIPE_API_KEY alone gates nothing (it feeds the billing portal and usage sync).
       STRIPE_API_KEY: ${STRIPE_API_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}

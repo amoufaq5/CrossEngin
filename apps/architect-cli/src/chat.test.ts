@@ -31,6 +31,7 @@ import {
   runChatTurn,
   systemPromptSha256,
   type Transcript,
+  toolResultLine,
 } from "./chat.js";
 import type { IoStreams } from "./format.js";
 import { buildToolCatalog } from "./tools.js";
@@ -1357,5 +1358,43 @@ describe("formatSessionSummary", () => {
     const s = formatSessionSummary(2, usage, 4.5);
     expect(s).toContain("Session ended after 2 turn(s)");
     expect(s).toContain("Tenant month-to-date spend: $4.500000.");
+  });
+});
+
+describe("toolResultLine — a manifest edit the tool did not write (ADR-0485)", () => {
+  it("says a hard refusal is NOT APPLIED and prints its reason in full, where it used to print OK and cut at 240", () => {
+    const message = "x".repeat(300);
+    const output = JSON.stringify({
+      applied: false,
+      reason: "refused",
+      refusal: "weaken_encryption_below_pack_minimum",
+      message,
+      citation: "HIPAA §164.312(a)(2)(iv)",
+      auditSeverity: "P0",
+    });
+    const line = toolResultLine("propose_manifest_edit", { output, isError: false });
+    expect(line).toMatch(/^\[tool propose_manifest_edit NOT APPLIED \(refused\)\]/);
+    expect(line).toContain("weaken_encryption_below_pack_minimum");
+    expect(line).toContain(message);
+    expect(line).toContain("HIPAA");
+    expect(line).not.toContain(" OK]");
+  });
+
+  it("names every other not-applied reason the same way", () => {
+    const line = toolResultLine("propose_manifest_edit", {
+      output: JSON.stringify({ applied: false, reason: "user_denied", path: "m.json" }),
+      isError: false,
+    });
+    expect(line).toBe("[tool propose_manifest_edit NOT APPLIED (user_denied)]");
+  });
+
+  it("keeps OK for an applied edit and for every other tool, and ERROR for an error", () => {
+    const applied = JSON.stringify({ applied: true, path: "m.json" });
+    expect(toolResultLine("propose_manifest_edit", { output: applied, isError: false })).toMatch(/ OK\] /);
+    const notApplied = JSON.stringify({ applied: false, reason: "refused" });
+    // Only the manifest-edit tool's results carry this shape; another tool's look-alike is not read.
+    expect(toolResultLine("validate_manifest", { output: notApplied, isError: false })).toMatch(/ OK\] /);
+    expect(toolResultLine("propose_manifest_edit", { output: '{"error":"x"}', isError: true })).toMatch(/ ERROR\] /);
+    expect(toolResultLine("propose_manifest_edit", { output: "not json", isError: false })).toMatch(/ OK\] /);
   });
 });

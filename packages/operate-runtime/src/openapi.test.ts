@@ -33,6 +33,8 @@ import {
   buildOpenApiDocument,
   type OpenApiCoverageGap,
   type OpenApiEmitInput,
+  type OpenApiRouteRefusal,
+  routeRefusalComponent,
   type OpenApiTenantStatusDeclaration,
 } from "./openapi.js";
 import { routeFromSpec, type RouteAction } from "./operations.js";
@@ -61,7 +63,8 @@ const UNGATED = {
   tenantStatus: null,
   writeAudit: null,
   writeRefusals: { checks: false, stateConditionedEntities: new Set<string>() },
-} as const satisfies Pick<OpenApiEmitInput, "tenantStatus" | "writeAudit" | "writeRefusals">;
+  routeRefusals: new Map<string, readonly OpenApiRouteRefusal[]>(),
+} as const satisfies Pick<OpenApiEmitInput, "tenantStatus" | "writeAudit" | "writeRefusals" | "routeRefusals">;
 
 const emitFor = (manifest: Manifest, role: string, coverage: readonly OpenApiCoverageGap[] = []) => {
   const compiled = compileOperateServer(manifest, {
@@ -1051,6 +1054,16 @@ describe("buildOpenApiDocument — every refusal declared resolves, and every co
     tenantStatus: tenantStatusFixture(everyId),
     writeAudit: { associationWriteOperationIds: new Set() },
     writeRefusals: { checks: true, stateConditionedEntities: lifecycleEntities(CORE) },
+    // A declared route refusal of each status, so the components it adds are inside the checks below.
+    routeRefusals: new Map<string, readonly OpenApiRouteRefusal[]>([
+      [
+        "meta.schema.read",
+        [
+          { status: "403", code: "fixture_refused", sentence: "A fixture.", properties: { roles: { type: "array" } } },
+          { status: "503", code: "fixture_unresolved", sentence: "A fixture." },
+        ],
+      ],
+    ]),
   }).document!;
 
   it("leaves no dead component and no unresolvable reference, with every producer declared", () => {
@@ -1563,5 +1576,165 @@ describe("buildOpenApiDocument — the 401 and 403 are components (ADR-0471, ADR
     // does.
     expect(operations).toBeGreaterThan(300);
     expect(inlinedBytes - sharedBytes).toBeGreaterThan(operations * 500);
+  });
+});
+
+describe("buildOpenApiDocument — a deployment-injected route declares its own refusals (ADR-0485)", () => {
+  const extraRoute = (operationId: string, segments: readonly string[]): RouteDefinition => ({
+    id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
+    operationId,
+    method: "POST",
+    pathSegments: segments.map((value) => ({ kind: "literal" as const, value })),
+    apiVersion: "v1",
+    isDeprecated: false,
+    deprecatedSince: null,
+    sunsetAt: null,
+    successorOperationId: null,
+    requiredScopes: [],
+    rateLimitPolicyId: null,
+    idempotencyRequired: false,
+    requestSchemaSha256: null,
+    responseSchemaSha256: null,
+  });
+  const ESCALATION: OpenApiRouteRefusal = {
+    status: "403",
+    code: "fixture_escalation",
+    sentence: "The fixture refuses a takeover.",
+    properties: { roles: { type: "array", items: { type: "string" } } },
+  };
+  const UNRESOLVED: OpenApiRouteRefusal = { status: "503", code: "fixture_unresolved", sentence: "Not established." };
+  const compileWith = (refusals: readonly OpenApiRouteRefusal[] | undefined, second?: readonly OpenApiRouteRefusal[]) =>
+    compileOperateServer(CORE, {
+      store: new InMemoryEntityStore(),
+      principalRoles: () => ({ primaryRole: "erp_admin" }),
+      extraRoutes: [
+        {
+          route: extraRoute("fixture.declared", ["v1", "fixture", "declared"]),
+          handler: async () => ({ kind: "json", status: 200, body: {} }),
+          ...(refusals !== undefined ? { refusals } : {}),
+        },
+        {
+          route: extraRoute("fixture.other", ["v1", "fixture", "other"]),
+          handler: async () => ({ kind: "json", status: 200, body: {} }),
+          ...(second !== undefined ? { refusals: second } : {}),
+        },
+      ],
+    });
+  const servedDocument = async (server: CompiledOperateServer): Promise<Readonly<Record<string, unknown>>> => {
+    const route = server.routes.list().find((r) => r.operationId === OPENAPI_OPERATION_ID)!;
+    const handler = server.handlers.resolve(OPENAPI_OPERATION_ID)!;
+    const out = await handler({
+      request: buildIncomingRequest({
+        id: "req_s3openapi02",
+        receivedAt: "2026-06-03T12:00:00.000Z",
+        method: "GET",
+        path: "/v1/meta/openapi",
+        headers: {},
+        host: "api.example.com",
+        scheme: "https",
+        bodyBytes: null,
+        clientIp: "203.0.113.1",
+        edgeTrust: "untrusted",
+      }),
+      route,
+      principal: {
+        principalId: "00000000-0000-4000-8000-0000000000aa",
+        tenantId: "11111111-1111-4111-8111-111111111111",
+        principalKind: "user",
+        authScheme: "api_key_header",
+        grantedScopes: ["erp_admin"],
+        mfaProofAgeSeconds: null,
+        resolvedAt: "2026-06-03T12:00:00.000Z",
+      },
+      params: {},
+      parsedBody: null,
+    });
+    if (out.kind !== "json" || out.status !== 200) throw new Error(`document refused: ${JSON.stringify(out)}`);
+    return out.body as Readonly<Record<string, unknown>>;
+  };
+  const responsesOf = (doc: Readonly<Record<string, unknown>>, opId: string) =>
+    documentOperations(doc["paths"] as Record<string, Record<string, unknown>>).find(
+      (o) => o.operation["operationId"] === opId,
+    )!.operation["responses"] as Record<string, Record<string, unknown>>;
+  const jsonSchemas = (entry: Record<string, unknown> | undefined): string[] => {
+    const schema = (entry?.["content"] as Record<string, { schema: Record<string, unknown> }> | undefined)?.[
+      "application/json"
+    ]?.schema;
+    if (schema === undefined) return [];
+    const refs = (schema["anyOf"] as { $ref: string }[] | undefined) ?? [schema as { $ref: string }];
+    return refs.map((r) => r.$ref.replace("#/components/schemas/", ""));
+  };
+
+  it("names a declared 403 and 503 on exactly the declaring operation, beside the producers already there", async () => {
+    const doc = await servedDocument(compileWith([ESCALATION, UNRESOLVED]));
+    const declared = responsesOf(doc, "fixture.declared");
+    const forbidden = resolveResponse(doc, declared["403"]);
+    expect(jsonSchemas(forbidden)).toEqual(["HandlerError", routeRefusalComponent("fixture_escalation")]);
+    expect(String(forbidden?.["description"])).toContain("`fixture_escalation`");
+    const unavailable = resolveResponse(doc, declared["503"]);
+    // The route's own and the gateway's 503 are still admitted: a declared code names one producer
+    // and does not claim to be the only one.
+    expect(jsonSchemas(unavailable)).toEqual([routeRefusalComponent("fixture_unresolved"), "HandlerError"]);
+    expect(String(unavailable?.["description"])).toContain("does not enumerate");
+    // The sibling route declares nothing and is described exactly as before.
+    const other = responsesOf(doc, "fixture.other");
+    expect(other["503"]).toBeUndefined();
+    expect(jsonSchemas(resolveResponse(doc, other["403"]))).toEqual(["HandlerError"]);
+  });
+
+  it("describes the body each declared code sends, with its extra members required", async () => {
+    const doc = await servedDocument(compileWith([ESCALATION, UNRESOLVED]));
+    const schemas = (doc["components"] as { schemas: Record<string, { properties: Record<string, unknown>; required: string[] }> })
+      .schemas;
+    const escalation = schemas[routeRefusalComponent("fixture_escalation")]!;
+    expect(escalation.properties["error"]).toEqual({ type: "string", enum: ["fixture_escalation"] });
+    expect(escalation.required).toEqual(["error", "detail", "roles"]);
+    expect(schemas[routeRefusalComponent("fixture_unresolved")]!.required).toEqual(["error", "detail"]);
+  });
+
+  it("emits no refusal component when no route declares one", async () => {
+    const doc = await servedDocument(compileWith(undefined));
+    const names = Object.keys((doc["components"] as { schemas: Record<string, unknown> }).schemas);
+    expect(names.filter((n) => n.startsWith("Refusal"))).toEqual([]);
+    expect(responsesOf(doc, "fixture.declared")["503"]).toBeUndefined();
+  });
+
+  it("refuses two routes declaring one code with two bodies, rather than describing one with the other's", () => {
+    const server = compileWith([ESCALATION], [{ ...ESCALATION, properties: {} }]);
+    const routes = server.routes.list();
+    const out = buildOpenApiDocument({
+      manifest: CORE,
+      routes,
+      routeSpecs: server.routeSpecs,
+      title: "CrossEngin",
+      version: "manifest-hash",
+      coverage: [],
+      writeSurfaces: server.writeSurfaces,
+      residency: null,
+      ...UNGATED,
+      routeRefusals: new Map([
+        ["fixture.declared", [ESCALATION]],
+        ["fixture.other", [{ ...ESCALATION, properties: {} }]],
+      ]),
+    });
+    expect(out.refused?.kind).toBe("declared_refusal_conflict");
+    expect(out.refused?.operationIds).toEqual(["fixture.declared", "fixture.other"]);
+    // The same body declared twice is one component, not a conflict.
+    const same = buildOpenApiDocument({
+      manifest: CORE,
+      routes,
+      routeSpecs: server.routeSpecs,
+      title: "CrossEngin",
+      version: "manifest-hash",
+      coverage: [],
+      writeSurfaces: server.writeSurfaces,
+      residency: null,
+      ...UNGATED,
+      routeRefusals: new Map([
+        ["fixture.declared", [ESCALATION]],
+        ["fixture.other", [ESCALATION]],
+      ]),
+    });
+    expect(same.refused).toBeNull();
   });
 });

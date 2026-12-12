@@ -2,9 +2,17 @@ import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { Handler, HandlerInput, HandlerOutput } from "@crossengin/api-gateway-runtime";
 import { hashPassword, verifyPassword } from "@crossengin/crypto";
 import type { PgConnection } from "@crossengin/kernel-pg";
+import {
+  compileOperateServer,
+  InMemoryEntityStore,
+  OPENAPI_OPERATION_ID,
+  routeRefusalComponent,
+} from "@crossengin/operate-runtime";
 import { describe, expect, it } from "vitest";
 
 import {
+  OPERATOR_CREDENTIAL_TAKEOVER_REFUSALS,
+  type CredentialRefusal,
   CREDENTIAL_CHANGED_OPERATION,
   CREDENTIAL_REFUSALS,
   CREDENTIAL_REFUSAL_STATUS,
@@ -800,6 +808,78 @@ describe("the operator route", () => {
         parsedBody: setBody(),
       });
       expect(out.status).toBe(200);
+    });
+
+    it("is declared on the operator route's API description, with a body schema each answer satisfies (ADR-0485)", async () => {
+      const escalation = fakeDb({ reads: [credentialRow()] });
+      const { ctx } = ctxFor(new PostgresCredentialStore(escalation.conn), {
+        roles: ["credential_admin"],
+        adminRoles: ["credential_admin"],
+        subjectMemberships: [{ primaryRole: "erp_viewer", secondaryRoles: ["platform_admin"] }],
+      });
+      const unresolvedDb = fakeDb({ reads: [credentialRow()] });
+      const unresolved = ctxFor(new PostgresCredentialStore(unresolvedDb.conn), { subjectMemberships: "throw" });
+      const answers = {
+        role_escalation: await invoke(handlerFor(ctx, SET), {
+          principal: principal(),
+          params: { id: TARGET },
+          parsedBody: setBody(),
+        }),
+        subject_roles_unresolved: await invoke(handlerFor(unresolved.ctx, SET), {
+          principal: principal(),
+          params: { id: TARGET },
+          parsedBody: setBody(),
+        }),
+      };
+      // The document the compiled server serves, with these routes injected as the binary injects them.
+      const server = compileOperateServer(
+        { manifestVersion: "1.0", meta: { name: "t", slug: "t/x", version: "1" }, entities: [] },
+        {
+          store: new InMemoryEntityStore(),
+          principalRoles: () => ({ primaryRole: "credential_admin", secondaryRoles: [] }),
+          extraRoutes: buildCredentialRoutes(ctx),
+        },
+      );
+      const doc = body(
+        await invoke(server.handlers.resolve(OPENAPI_OPERATION_ID)!, { principal: principal(), params: {}, parsedBody: null }),
+      );
+      const components = doc["components"] as {
+        responses: Record<string, Record<string, unknown>>;
+        schemas: Record<string, { required: string[]; properties: Record<string, { enum?: string[] }> }>;
+      };
+      const responsesOf = (opId: string): Record<string, { $ref?: string }> => {
+        for (const item of Object.values(doc["paths"] as Record<string, Record<string, Record<string, unknown>>>)) {
+          for (const op of Object.values(item)) {
+            if (op["operationId"] === opId) return op["responses"] as Record<string, { $ref?: string }>;
+          }
+        }
+        throw new Error(`no operation ${opId}`);
+      };
+      const jsonSchemasOf = (entry: { $ref?: string } | undefined): string[] => {
+        const resolved = components.responses[String(entry?.$ref).replace("#/components/responses/", "")];
+        const schema = (resolved?.["content"] as Record<string, { schema: Record<string, unknown> }> | undefined)?.[
+          "application/json"
+        ]?.schema;
+        if (schema === undefined) return [];
+        const refs = (schema["anyOf"] as { $ref: string }[] | undefined) ?? [schema as { $ref: string }];
+        return refs.map((r) => r.$ref.replace("#/components/schemas/", ""));
+      };
+      for (const [code, out] of Object.entries(answers)) {
+        const component = routeRefusalComponent(code);
+        const declared = jsonSchemasOf(responsesOf(SET)[String(out.status)]);
+        expect(declared, `${code} is not declared on the ${String(out.status)}`).toContain(component);
+        const schema = components.schemas[component]!;
+        expect(schema.properties["error"]?.enum).toEqual([code]);
+        for (const key of schema.required) expect(body(out)[key], `${code} body lacks ${key}`).toBeDefined();
+      }
+      // Declared where they are answered and nowhere else: the self-service route answers neither.
+      const self = responsesOf(CHANGE);
+      expect(self["503"]).toBeUndefined();
+      expect(jsonSchemasOf(self["403"])).not.toContain(routeRefusalComponent("role_escalation"));
+      // The status declared is the one the handler's own map answers.
+      for (const r of OPERATOR_CREDENTIAL_TAKEOVER_REFUSALS) {
+        expect(r.status).toBe(String(CREDENTIAL_REFUSAL_STATUS[r.code as CredentialRefusal]));
+      }
     });
 
     it("503s subject_roles_unresolved and writes nothing when the subject's memberships cannot be read", async () => {

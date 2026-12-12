@@ -524,6 +524,68 @@ describe("executeToolCall — propose_manifest_edit", () => {
   });
 });
 
+describe("propose_manifest_edit — the encryption-weakening refusal reaches the write path (ADR-0485)", () => {
+  const withTrait = (classification: string | undefined) => ({
+    manifestVersion: "1.0",
+    meta: { name: "Care", slug: "care", version: "1.0.0", compliancePacks: ["hipaa"] },
+    traits: [
+      {
+        name: "patient_identity",
+        fields: [
+          {
+            name: "mrn",
+            type: { kind: "text", maxLength: 64 },
+            ...(classification !== undefined ? { classification } : {}),
+          },
+        ],
+      },
+    ],
+    entities: [
+      {
+        name: "Patient",
+        traits: ["auditable", "patient_identity"],
+        fields: [{ name: "label", type: { kind: "text", maxLength: 32 } }],
+      },
+    ],
+  });
+
+  it("refuses moving a trait-carried phi field to plaintext before any person is asked, and writes nothing", async () => {
+    const dir = await tempDir();
+    const path = join(dir, "m.json");
+    const before = JSON.stringify(withTrait("phi"), null, 2);
+    await writeFile(path, before, "utf8");
+    const approver = new RecordingApprover(true);
+    const tools = buildToolCatalog({ allowFileWrite: true, approver, fileRootDir: dir });
+    const result = await executeToolCall(tools, {
+      id: "pe1",
+      name: "propose_manifest_edit",
+      input: { path: "m.json", new_manifest_json: JSON.stringify(withTrait("internal")) },
+    });
+    expect(result.isError).toBe(false);
+    const parsed = JSON.parse(result.output) as { applied: boolean; reason: string; refusal: string; message: string };
+    expect(parsed).toMatchObject({ applied: false, reason: "refused", refusal: "weaken_encryption_below_pack_minimum" });
+    expect(parsed.message.length).toBeGreaterThan(0);
+    // Refused ahead of the approver, so no person was shown a diff for an edit that cannot land.
+    expect(approver.requests).toHaveLength(0);
+    expect(await readFile(path, "utf8")).toBe(before);
+  });
+
+  it("offers the raise (internal → phi) for approval as an ordinary edit — the control", async () => {
+    const dir = await tempDir();
+    const path = join(dir, "m.json");
+    await writeFile(path, JSON.stringify(withTrait("internal"), null, 2), "utf8");
+    const approver = new RecordingApprover(true);
+    const tools = buildToolCatalog({ allowFileWrite: true, approver, fileRootDir: dir });
+    const result = await executeToolCall(tools, {
+      id: "pe2",
+      name: "propose_manifest_edit",
+      input: { path: "m.json", new_manifest_json: JSON.stringify(withTrait("phi")) },
+    });
+    expect((JSON.parse(result.output) as { applied: boolean }).applied).toBe(true);
+    expect(approver.requests).toHaveLength(1);
+  });
+});
+
 describe("H-29 — the file tools are confined to one root", () => {
   async function rootWithOutside(): Promise<{ root: string; outside: string }> {
     const base = await tempDir();

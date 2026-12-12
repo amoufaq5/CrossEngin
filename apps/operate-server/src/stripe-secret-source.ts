@@ -99,6 +99,8 @@ export interface StripeRequirementInput {
   readonly planCatalogFile: string | null;
   readonly billingPortalReturnUrl: string | null;
   readonly stripeUsageSyncConfig: string | null;
+  /** `--stripe-entitlement-gate` (ADR-0485). Required, so no caller inherits "not asked". */
+  readonly entitlementGate: boolean;
 }
 
 /**
@@ -113,6 +115,14 @@ export function stripeRequirementRefusal(input: StripeRequirementInput): string 
   }
   if (SOURCE_IS_A_FLAG[apiKey.source] && input.store === "memory") {
     return "--stripe-api-key requires a Postgres store (--store pg or pg-columns)";
+  }
+  if (input.entitlementGate && webhookSecret.value === null) {
+    // ADR-0485: the gate reads rows only the webhook writes, so with no secret every tenant is
+    // refused for ever — the falsely-armed state, refused rather than booted.
+    return (
+      `--stripe-entitlement-gate requires a Stripe webhook secret (${STRIPE_WEBHOOK_SECRET_VAR} or` +
+      " --stripe-webhook-secret): nothing else writes the meta.billing_subscriptions rows it gates on"
+    );
   }
   if (input.planCatalogFile !== null && webhookSecret.value === null) {
     return (

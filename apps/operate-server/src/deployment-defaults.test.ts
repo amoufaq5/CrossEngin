@@ -2358,14 +2358,33 @@ describe("rotation, the subscription gate and backups are documented where an op
     expect(gate).toContain("reads included");
     expect(gate).toContain("402** `no_subscription`");
     expect(gate).toContain("meta.billing_subscriptions");
-    // The route that writes a row is mounted by the same variable that arms the gate, so "make a row
-    // exist before you set the secret" is a remedy that cannot be followed (ADR-0334); the section
-    // has to say there is no such order rather than prescribe one.
-    expect(gate).toContain("There is no order that avoids the window");
-    expect(gate).not.toMatch(/before\*\* you set the secret/);
-    // The compose comment beside the variable says the same and does not call it inert.
-    const composeComment = composeService(COMPOSE, "api");
-    expect(flat(composeComment)).toContain("STRIPE_WEBHOOK_SECRET alone ARMS the subscription gate");
+  });
+
+  it("documents the gate as its own flag, armed after the webhook has written the rows (ADR-0485)", () => {
+    const gate = section(readme, "### Turning on the subscription gate");
+    // The secret gates nothing now, so "there is no order" — true while one variable did both — is
+    // the sentence a reader must not meet any more, and the order that exists has to be stated.
+    expect(gate).toContain("--stripe-entitlement-gate");
+    expect(gate).toContain("**gates nothing**");
+    expect(gate).not.toContain("There is no order that avoids the window");
+    expect(gate).toContain("Tenants without a subscription row");
+    const secretStep = gate.indexOf("Set `STRIPE_WEBHOOK_SECRET`");
+    const gateStep = gate.indexOf("add `--stripe-entitlement-gate`");
+    expect(secretStep).toBeGreaterThan(0);
+    expect(gateStep).toBeGreaterThan(secretStep);
+    // The flag the section documents is the one the CLI parses.
+    expect(readFileSync(resolve(here, "./cli.ts"), "utf8")).toContain('arg === "--stripe-entitlement-gate"');
+    // The compose comment and the example env say the same, and neither calls the secret an arming.
+    const composeComment = flat(composeService(COMPOSE, "api"));
+    expect(composeComment).toContain("STRIPE_WEBHOOK_SECRET mounts the webhook");
+    expect(composeComment).not.toMatch(/STRIPE_WEBHOOK_SECRET alone ARMS/);
+    const env = flat(readFileSync(resolve(here, "../../../deploy/.env.example"), "utf8"));
+    expect(env).toContain("--stripe-entitlement-gate");
+    expect(env).not.toMatch(/AND arms the subscription gate/);
+  });
+
+  it("does not arm the gate on the shipped compose, which has no tenant rows yet", () => {
+    expect(apiCommandArgs()).not.toContain("--stripe-entitlement-gate");
   });
 
   it("no longer tells anyone there is no rotation path, or to keep a key registered", () => {

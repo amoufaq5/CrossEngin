@@ -7,7 +7,12 @@ import {
   verifyPassword,
   type PepperSource,
 } from "@crossengin/crypto";
-import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
+import {
+  OPENAPI_ROUTE_REFUSAL_STATUSES,
+  type ExtraGatewayRoute,
+  type OpenApiRouteRefusal,
+  type OpenApiRouteRefusalStatus,
+} from "@crossengin/operate-runtime";
 import { z } from "zod";
 
 import { credentialIsLocked } from "./auth-token-route.js";
@@ -816,6 +821,44 @@ export function buildLogoutHandler(ctx: CredentialRoutesContext): Handler {
   };
 }
 
+/**
+ * The status a refusal is declared at in the API description, read off `CREDENTIAL_REFUSAL_STATUS`
+ * so the document cannot say one status while the handler answers another. A refusal whose status
+ * the emitter cannot compose throws at module load, which is a build-time failure rather than a
+ * declaration silently dropped.
+ */
+function declaredStatus(refusal: CredentialRefusal): OpenApiRouteRefusalStatus {
+  const status = OPENAPI_ROUTE_REFUSAL_STATUSES.find((s) => s === String(CREDENTIAL_REFUSAL_STATUS[refusal]));
+  if (status === undefined) {
+    throw new Error(`credential refusal ${refusal} answers a status the API description cannot declare`);
+  }
+  return status;
+}
+
+/**
+ * The operator reset's takeover refusals (ADR-0479), declared on that route's API description
+ * (ADR-0485, closing ADR-0479's open question 3). Only these two: they are the refusals a client
+ * holding the grant cannot predict from its own request, and the ones ADR-0479 added to this route.
+ */
+export const OPERATOR_CREDENTIAL_TAKEOVER_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  {
+    status: declaredStatus("role_escalation"),
+    code: "role_escalation",
+    sentence:
+      "The subject holds a platform role the caller does not, so setting their password without " +
+      "their current one would take that authority; `roles` names those roles. Only a principal " +
+      "already holding them may reset this user's password.",
+    properties: { roles: { type: "array", items: { type: "string" } } },
+  },
+  {
+    status: declaredStatus("subject_roles_unresolved"),
+    code: "subject_roles_unresolved",
+    sentence:
+      "The subject's memberships could not be read, so whether this reset would hand the caller a " +
+      "platform authority is not established; nothing was changed. Retryable.",
+  },
+];
+
 function route(
   operationId: string,
   method: RouteDefinition["method"],
@@ -898,6 +941,7 @@ export function buildCredentialRoutes(
         "credential",
       ]),
       handler: buildSetUserCredentialHandler(ctx),
+      refusals: OPERATOR_CREDENTIAL_TAKEOVER_REFUSALS,
     });
   }
   return routes;

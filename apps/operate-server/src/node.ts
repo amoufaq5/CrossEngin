@@ -774,7 +774,12 @@ import {
 import { PostgresJobInvoker, buildActionRoleMap, mergeActionRoleMaps } from "./job-invoke.js";
 import { buildErpJobProviders, erpJobCoverage, type JobAccessResolver } from "./erp-job-handlers.js";
 import { tenantStandingFromDirectory } from "./job-tenant-standing.js";
-import { entitlementGateSourceOf, formatEntitlementSurvey } from "./entitlement-survey.js";
+import {
+  entitlementGateSourceOf,
+  formatEntitlementSurvey,
+  subscriptionCoverageWarrantsWarning,
+  surveySubscriptionCoverage,
+} from "./entitlement-survey.js";
 import { invokeRolesByAction, isUnservableJobVerdict, type JobProducer } from "@crossengin/jobs";
 
 function firstHeader(v: string | readonly string[] | undefined): string | undefined {
@@ -1462,6 +1467,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     planCatalogFile: options.planCatalogFile,
     billingPortalReturnUrl: options.billingPortalReturnUrl,
     stripeUsageSyncConfig: options.stripeUsageSyncConfig,
+    entitlementGate: options.stripeEntitlementGate,
   };
   const stripeRefusal = stripeRequirementRefusal(stripeRequirement);
   if (stripeRefusal !== null) throw new Error(`[stripe] ${stripeRefusal}`);
@@ -2117,10 +2123,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     options.licenseFile !== null && options.licenseKey !== null
       ? new LicenseEntitlementResolver((await readFile(options.licenseFile, "utf8")).trim(), options.licenseKey)
       : undefined;
-  // Cloud billing: a Stripe webhook writes subscription snapshots to billing_subscriptions
-  // and (unless a license already gates) the gate reads them via a Postgres resolver — so a
-  // Stripe subscription change flows straight into enforcement. Signature-authenticated, so
-  // the route runs ahead of the gateway's API-key/JWT pipeline.
+  // Cloud billing: a Stripe webhook writes subscription snapshots to billing_subscriptions.
+  // Signature-authenticated, so the route runs ahead of the gateway's API-key/JWT pipeline. The
+  // gate that reads those rows is armed separately, by --stripe-entitlement-gate (ADR-0485).
   // One subscription store backs both the webhook (writes snapshots) and the billing portal
   // (reads the tenant's Stripe customer id), when either is configured over a pg connection.
   const subscriptionStore =
@@ -2141,7 +2146,6 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   let webhookRoute: WebhookRoute | undefined;
   if (stripeWebhookSecret !== null && conn !== undefined && subscriptionStore !== undefined) {
     const secret = stripeWebhookSecret;
-    if (entitlementResolver === undefined) entitlementResolver = new PostgresEntitlementResolver(conn, schemaOpt);
     // Optional declarative plan catalog: a webhook event resolves its record cap + features from
     // the catalog (by plan or Stripe price id), falling back to the subscription's own metadata.
     let planLimits: PlanLimitsLookup | undefined;
@@ -2172,15 +2176,30 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       },
     };
   }
-  // Said here, after the webhook block that may have built the Stripe resolver, and read off the live
-  // resolver: the gate refuses reads as well as writes for a tenant with no entitlement, and nothing
-  // printed that it was armed (ADR-0418 Q6, ADR-0482).
-  console.info(
-    `[entitlement] ${formatEntitlementSurvey({
-      source: entitlementGateSourceOf(entitlementResolver),
+  // ADR-0485: the Stripe gate is its own decision. The parser refuses it beside --license and on the
+  // memory store, and `stripeRequirementRefusal` refuses it with no webhook secret, so reaching here
+  // with the flag means a connection and a webhook writing the rows it reads.
+  if (options.stripeEntitlementGate && conn !== undefined) {
+    entitlementResolver = new PostgresEntitlementResolver(conn, schemaOpt);
+  }
+  // Said here, after the Stripe resolver may have been built, and read off the live resolver: the
+  // gate refuses reads as well as writes for a tenant with no entitlement (ADR-0418 Q6, ADR-0482).
+  // The coverage count is taken whenever the webhook is mounted, so an operator can see the figure
+  // the gate would act on before arming it (ADR-0485).
+  {
+    const source = entitlementGateSourceOf(entitlementResolver);
+    const coverage =
+      webhookRoute !== undefined && conn !== undefined
+        ? await surveySubscriptionCoverage(conn, schemaOpt)
+        : null;
+    const line = `[entitlement] ${formatEntitlementSurvey({
+      source,
       stripeWebhookMounted: webhookRoute !== undefined,
-    })}`,
-  );
+      coverage,
+    })}`;
+    if (subscriptionCoverageWarrantsWarning(coverage, source)) console.warn(line);
+    else console.info(line);
+  }
   // Stripe Billing Portal: POST /v1/meta/billing-portal mints a hosted session so a tenant can
   // manage/fix their subscription. The subscription store resolves the tenant's Stripe customer
   // id; the Stripe client (with the secret key) creates the session. Both structural.

@@ -120,6 +120,7 @@ import {
 import type {
   OpenApiCoverageGap,
   OpenApiResidencyDeclaration,
+  OpenApiRouteRefusal,
   OpenApiTenantStatusDeclaration,
 } from "./openapi.js";
 import { buildAgingHandler, type AgingSpec } from "./aging-handler.js";
@@ -358,6 +359,12 @@ export interface OperateRuntimeOptions {
 export interface ExtraGatewayRoute {
   readonly route: RouteDefinition;
   readonly handler: Handler;
+  /**
+   * The refusals this route's handler answers, for the API description (ADR-0485). Optional because
+   * most injected routes declare none yet, and absent is what every one of them meant before this
+   * field: the document then names none of the route's own codes, only the gates' and the generic body.
+   */
+  readonly refusals?: readonly OpenApiRouteRefusal[];
 }
 
 export interface BillingPortalWiring {
@@ -1534,6 +1541,13 @@ export function compileOperateServer(
           options.entityAudit !== undefined
             ? { associationWriteOperationIds: new Set(associationWriteSpecs.map((s) => s.operationId)) }
             : null,
+        routeRefusals: new Map(
+          (options.extraRoutes ?? []).flatMap((extra) =>
+            extra.refusals !== undefined && extra.refusals.length > 0
+              ? [[extra.route.operationId, extra.refusals] as const]
+              : [],
+          ),
+        ),
         writeRefusals: {
           checks:
             (ctx.writeGuards?.length ?? 0) > 0 ||

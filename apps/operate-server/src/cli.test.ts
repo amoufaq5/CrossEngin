@@ -688,6 +688,39 @@ describe("parseServeArgs", () => {
     expect(opts.stripeWebhookSecret).toBe("whsec_x");
   });
 
+  it("parses --stripe-entitlement-gate as off by default and on when passed (ADR-0485)", () => {
+    expect(parseServeArgs(["--pack", "erp-core", "--store", "pg"]).stripeEntitlementGate).toBe(false);
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--stripe-entitlement-gate"]).stripeEntitlementGate,
+    ).toBe(true);
+  });
+
+  it("does not arm the gate from the webhook secret alone (ADR-0485)", () => {
+    const opts = parseServeArgs(["--pack", "erp-core", "--store", "pg", "--stripe-webhook-secret", "whsec_x"]);
+    expect(opts.stripeEntitlementGate).toBe(false);
+  });
+
+  it("refuses --stripe-entitlement-gate on the memory store, naming the table it reads", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--stripe-entitlement-gate"])).toThrow(
+      /--stripe-entitlement-gate requires a Postgres store[\s\S]*meta\.billing_subscriptions/,
+    );
+  });
+
+  it("refuses --stripe-entitlement-gate beside --license, which would decide instead", () => {
+    expect(() =>
+      parseServeArgs([
+        "--pack", "erp-core", "--store", "pg", "--stripe-entitlement-gate",
+        "--license", "./lic", "--license-key", "AAAA",
+      ]),
+    ).toThrow(/--stripe-entitlement-gate and --license both arm the subscription gate/);
+  });
+
+  it("admits --stripe-entitlement-gate with no webhook-secret flag: STRIPE_WEBHOOK_SECRET may supply it, so boot decides", () => {
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--stripe-entitlement-gate"]),
+    ).not.toThrow();
+  });
+
   it("rejects --stripe-webhook-secret with the memory store", () => {
     expect(() => parseServeArgs(["--pack", "erp-core", "--stripe-webhook-secret", "whsec_x"])).toThrow(/requires a Postgres store/);
   });
