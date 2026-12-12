@@ -769,8 +769,8 @@ and what is not:
 | **Notifications** (`/notifications`) | Every in-app notice this deployment delivered to you, each marked read, unread or **Unknown**, with per-notice and mark-all-read. The sidebar badge points here and nowhere else — it used to hang off AI Studio, which renders only review decisions and digests, so a badge counting every unread notice led to a page showing a subset of them. A digest's rendered body and a decision's notes are still read in AI Studio; this page links there. |
 | **/account** | Change your own password. Needs the current one, so it is the one credential act that needs no grant. |
 
-Five things it does **not** do, so you know where the edges are — the first four by design, the
-last because the subsystem is unbuilt:
+Six things it does **not** do, so you know where the edges are — the first four by design, the
+last two because the surface is unbuilt:
 
 - **Email search is exact, not partial.** `?email=` is matched whole and case-folded, because
   `meta.users.email` is UNIQUE so an equality is one index lookup where a substring search is an
@@ -795,6 +795,11 @@ last because the subsystem is unbuilt:
   onboarding is contracts only and nothing imports it. The only path is one `POST` per record
   through the same entity routes the UI uses, and a script doing that meets the hazards in
   [Loading existing records](#loading-existing-records).
+- **No file upload control.** A `file` field (an expense's receipt, say) holds the id of an
+  uploaded file, and with object storage configured the API serves the whole upload flow at
+  `/v1/files` — see [Object storage](#object-storage). The console has no upload button: on a
+  record form a `file` field is a text box that takes a file id, so attaching one from the UI means
+  uploading through the API first.
 
 Setting someone's password needs `--credential-admin-role` on the `api` command; the shipped
 compose grants it to `platform_admin`. Without it the panel says so and names
@@ -951,6 +956,67 @@ noisy caller exhausts for all. `--trusted-edge-client-cert` makes the server bel
 the API through Caddy — but not console users, whose requests the `web` proxy makes server-side.
 Repeated wrong passwords are bounded regardless: the login counts each attempt before it verifies
 it, locks the account, and caps concurrent password checks.
+
+## Object storage
+
+Uploaded files — a receipt on an expense, a scanned invoice — live in one **S3-compatible bucket**
+and a row in `meta.files` names each one (ADR-0487). Nothing here stores bytes in Postgres. Without
+a bucket the deployment works as before, except that a `file` field refuses every value with
+`422 file_storage_unavailable` and the boot line says so.
+
+Configure it in `.env` (never on the command line — the key and secret are credentials):
+
+| Variable | |
+| --- | --- |
+| `OBJECT_STORAGE_ENDPOINT` | The service's origin, no path. |
+| `OBJECT_STORAGE_REGION` | The bucket's region (`auto` on R2). |
+| `OBJECT_STORAGE_BUCKET` | The bucket name. |
+| `OBJECT_STORAGE_ACCESS_KEY_ID` / `OBJECT_STORAGE_SECRET_ACCESS_KEY` | A key that can list, read, write and delete in that bucket and nothing else. |
+| `OBJECT_STORAGE_ADDRESSING` | `path` (the default, works everywhere) or `virtual_host`. |
+| `OBJECT_STORAGE_KEY_PREFIX` | Optional, e.g. `crossengin/`, when the bucket is shared. |
+| `OBJECT_STORAGE_SESSION_TOKEN` | Only for a temporary credential. |
+
+The first five are required together: a partial set **refuses to boot** and names what is missing,
+because a half-configured bucket would boot, report storage as working and fail on the first
+upload. Endpoints for the providers this was written against:
+
+- **AWS S3:** `https://s3.<region>.amazonaws.com`.
+- **Cloudflare R2:** `https://<account-id>.r2.cloudflarestorage.com`, region `auto`, with an R2 API
+  token's access key id and secret.
+- **Oracle Object Storage:** the S3 compatibility endpoint,
+  `https://<namespace>.compat.objectstorage.<region>.oraclecloud.com`, with a **Customer Secret
+  Key** (Profile → Customer secret keys) as the access key id and secret, and path-style addressing.
+  The namespace is on the tenancy's details page. Buckets used this way live in the compartment the
+  tenancy's S3 compatibility settings name.
+- **MinIO:** its own origin, e.g. `http://minio:9000`; any region string.
+
+Then add `--file-routes` to the `api` command to mount the upload API. It requires a Postgres store,
+and three optional flags set the policy: `--file-max-bytes` (default `25mb`, at most `5gib` because
+uploads are a single PUT), `--file-content-type` (repeatable; the default is PDF, JPEG, PNG, WebP,
+CSV and plain text — deliberately nothing a browser runs, such as HTML or SVG), and
+`--file-url-ttl-seconds` (default 300).
+
+**How an upload works.** A client asks `POST /v1/files` for an upload naming the entity and field
+it is for, the filename, the content type, the size and optionally a SHA-256; it gets back a file id
+and a presigned `PUT` URL with headers it must send exactly (the length, the type and the checksum
+are signed, so the bucket refuses anything else). It uploads the bytes straight to the bucket, then
+calls `POST /v1/files/{id}/complete`, which checks the object's size and checksum. Only then is the
+file `available` and only an available file of the caller's own tenant, uploaded for that field, can
+be put in a record — anything else is `422 file_reference_invalid`. `GET /v1/files/{id}/download`
+gives a short-lived URL that downloads as an attachment. Who may do each is the field's own grant:
+uploading needs write access to the field, downloading needs read access to it. A field classified `phi` or `regulated` takes no upload (`422 file_classification_unsupported`): those fields are encrypted at rest under the tenant's key in Postgres, and a file in the bucket would be under the provider's encryption alone. Every upload,
+completion, download URL and deletion is recorded in the audit trail before it happens, and refused
+(503) if the record cannot be written — a presigned URL cannot be revoked once issued.
+
+**Tenant deletion empties the tenant's objects.** Objects live under `t_<tenant id>/` in the bucket,
+and an Article 17 deletion lists and deletes that whole prefix and puts the count in the tombstone.
+To make the proof say so, declare `--deletion-capability object_storage=erases`; with a bucket
+configured, declaring it `absent` or `present_not_erased` refuses to boot, because the proof would
+then claim no files exist. **This step cannot be undone and is not part of the database
+transaction**: if a later step of the deletion fails, the database rolls back and the objects stay
+deleted, and the retry finds nothing left and attests the same count of completed files (an object of an upload never completed is counted only by the attempt that saw it). Bucket versioning, replication
+and the provider's own backups keep copies this deletion does not reach — turn versioning off for
+this bucket, or set a lifecycle rule that expires noncurrent versions, if the proof must hold for them.
 
 ## The listener, and stopping it
 

@@ -3,10 +3,12 @@ import { ASSEMBLY_REFUSAL_REASONS, type AssemblyRefusalReason } from "@crossengi
 import {
   PIPELINE_CONNECT_REFUSAL_REASONS,
   PIPELINE_INPUT_REFUSAL_REASONS,
+  PIPELINE_OBJECTS_REFUSAL_REASONS,
   PIPELINE_PREFLIGHT_REFUSAL_REASONS,
   SCHEMA_ERASER_REFUSAL_REASONS,
   type PipelineConnectRefusalReason,
   type PipelineInputRefusalReason,
+  type PipelineObjectsRefusalReason,
   type PipelinePreflightRefusalReason,
   type SchemaEraserRefusalReason,
 } from "./deletion-pipeline.js";
@@ -65,6 +67,7 @@ export const DELETION_REFUSAL_RETRYABILITY: {
   readonly input: Readonly<Record<PipelineInputRefusalReason, DeletionRefusalDisposition>>;
   readonly connect: Readonly<Record<PipelineConnectRefusalReason, DeletionRefusalDisposition>>;
   readonly preflight: Readonly<Record<PipelinePreflightRefusalReason, DeletionRefusalDisposition>>;
+  readonly objects: Readonly<Record<PipelineObjectsRefusalReason, DeletionRefusalDisposition>>;
   readonly erase: Readonly<
     Record<SharedTableErasureRefusalReason, DeletionRefusalDisposition> &
       Record<SchemaEraserRefusalReason, "final">
@@ -100,6 +103,11 @@ export const DELETION_REFUSAL_RETRYABILITY: {
     schema_not_droppable: "retry",
     external_dependents: "retry",
     preflight_failed: "retry",
+  }),
+  // The object store refused or did not answer (ADR-0487): the database was rolled back and some
+  // objects may be gone, and an erasure is idempotent, so the retry finishes what this one started.
+  objects: Object.freeze({
+    object_erasure_failed: "retry",
   }),
   erase: Object.freeze({
     // The shared-table erasure's own — every one established before it writes anything.
@@ -156,12 +164,14 @@ export const DELETION_REFUSAL_VOCABULARY: {
   readonly input: readonly string[];
   readonly connect: readonly string[];
   readonly preflight: readonly string[];
+  readonly objects: readonly string[];
   readonly erase: readonly string[];
   readonly assemble: readonly string[];
 } = Object.freeze({
   input: PIPELINE_INPUT_REFUSAL_REASONS,
   connect: PIPELINE_CONNECT_REFUSAL_REASONS,
   preflight: PIPELINE_PREFLIGHT_REFUSAL_REASONS,
+  objects: PIPELINE_OBJECTS_REFUSAL_REASONS,
   erase: [...new Set<string>([...SHARED_TABLE_ERASURE_REFUSAL_REASONS, ...SCHEMA_ERASER_REFUSAL_REASONS])],
   assemble: ASSEMBLY_REFUSAL_REASONS,
 });
@@ -171,6 +181,7 @@ function dispositionOf(stage: string, reason: string): DeletionRefusalDispositio
     stage === "input" ||
     stage === "connect" ||
     stage === "preflight" ||
+    stage === "objects" ||
     stage === "erase" ||
     stage === "assemble"
       ? DELETION_REFUSAL_RETRYABILITY[stage]

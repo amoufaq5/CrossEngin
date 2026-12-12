@@ -695,9 +695,10 @@ describe("the real workspace", () => {
     expect(byTarget.get("meta.tenants.id")).toBe(101);
     // 96 and not 97 since ADR-0370 dropped `notification_templates.approved_by`'s, which is this
     // assertion doing its job rather than a figure to carry: the edit that removed the reference
-    // failed here, naming the count, before anything else in the sweep noticed. 97 since ADR-0490:
-    // `tenant_oidc_subjects.user_id` is a person's own sign-in link and cascades with them.
-    expect(byTarget.get("meta.users.id")).toBe(97);
+    // failed here, naming the count, before anything else in the sweep noticed. 96: ADR-0490 added
+    // `tenant_oidc_subjects.user_id` (a person's own sign-in link, cascading with them) and ADR-0487
+    // dropped `files.uploaded_by`'s on ADR-0335's actor rule (an api-key upload names no person).
+    expect(byTarget.get("meta.users.id")).toBe(96);
     expect(byTarget.get("meta.sso_providers.id")).toBe(4);
     expect(catalog.every((t) => t.columns.every((c) => c.type !== null))).toBe(true);
     // A column-level `unique` is how this catalog marks a row's own business key; a table-level

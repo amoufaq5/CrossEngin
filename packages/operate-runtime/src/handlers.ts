@@ -61,6 +61,7 @@ import {
   type ListPage,
 } from "./store.js";
 import { maskWrite, type WriteMaskMode, type WriteMaskRefusal } from "./write-mask.js";
+import { fileReferenceRefusal, namedFileReferences, type FileService } from "./files.js";
 import {
   callerRecordIdIsWellFormed,
   CREATED_BY_FIELD,
@@ -106,6 +107,12 @@ const FALLBACK_LIST_CONFIG: ListConfig = {
 
 export interface HandlerContext {
   readonly store: EntityStore;
+  /**
+   * The deployment's file storage (ADR-0487), which a `file` field's value must name a completed
+   * upload in. Absent, a file value is refused `file_storage_unavailable` — never stored unchecked,
+   * which is what `file` accepting any JSON amounted to.
+   */
+  readonly files?: FileService;
   readonly permissions: PermissionMap;
   readonly roles: ReadonlyMap<RoleName, RoleDefinition>;
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
@@ -604,6 +611,11 @@ export function buildSpecHandler(spec: RouteSpec, ctx: HandlerContext): Handler 
         // (a 422 between JE-…30 and JE-…32, measured live).
         const createErrors = validateEntity(ctx, spec.entity, body, "create");
         if (createErrors !== null) return createErrors;
+        const createRefs = namedFileReferences(ctx, spec.entity, body);
+        if (createRefs.length > 0) {
+          const refused = await fileReferenceRefusal(ctx, spec.entity, tenantId, createRefs);
+          if (refused !== null) return refused;
+        }
         // Allocated here and not inside `writeTxn`: the Postgres allocator commits on a connection
         // of its own, so allocating while the entity transaction holds one takes two pool slots per
         // create — as many concurrent creates as the pool has connections each hold one and wait for
@@ -705,6 +717,11 @@ export function buildSpecHandler(spec: RouteSpec, ctx: HandlerContext): Handler 
         }
         const updateErrors = validateEntity(ctx, spec.entity, raw, "update");
         if (updateErrors !== null) return updateErrors;
+        const updateRefs = namedFileReferences(ctx, spec.entity, raw);
+        if (updateRefs.length > 0) {
+          const refused = await fileReferenceRefusal(ctx, spec.entity, tenantId, updateRefs);
+          if (refused !== null) return refused;
+        }
         const patch = {
           ...raw,
           updated_at: nowIso(ctx),

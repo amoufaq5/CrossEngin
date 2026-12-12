@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   PIPELINE_CONNECT_REFUSAL_REASONS,
   PIPELINE_INPUT_REFUSAL_REASONS,
+  PIPELINE_OBJECTS_REFUSAL_REASONS,
   PIPELINE_PREFLIGHT_REFUSAL_REASONS,
   PIPELINE_REFUSAL_STAGES,
   SCHEMA_ERASER_REFUSAL_REASONS,
@@ -122,8 +123,14 @@ describe("DELETION_REFUSAL_RETRYABILITY", () => {
       ...PIPELINE_PREFLIGHT_REFUSAL_REASONS.map((r) => `preflight/${r}`),
       ...SHARED_TABLE_ERASURE_REFUSAL_REASONS.map((r) => `erase/${r}`),
     ]);
+    // The one exception, and it is the reason the exception exists (ADR-0487): an object-store
+    // failure is raised after the database erasures, which roll back, and after objects may be gone,
+    // which nothing rolls back. Rejecting it would restore a tenant whose files are destroyed;
+    // releasing it lets an idempotent erasure finish what it started.
+    const afterWrite = new Set(PIPELINE_OBJECTS_REFUSAL_REASONS.map((r) => `objects/${r}`));
     expect(retryable.length).toBeGreaterThan(0);
-    for (const key of retryable) expect(preWrite.has(key)).toBe(true);
+    for (const key of retryable) expect(preWrite.has(key) || afterWrite.has(key)).toBe(true);
+    for (const key of afterWrite) expect(retryable).toContain(key);
   });
 
   it("has both dispositions in use, so neither half is a dead branch", () => {

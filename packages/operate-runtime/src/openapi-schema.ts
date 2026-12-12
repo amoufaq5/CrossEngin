@@ -131,13 +131,12 @@ export const FIELD_RESPONSE_SCHEMAS: {
     description: `The id of a ${t.target} record. Record ids are generated \`rec_\` + base36, and a caller-supplied id is kept as given, so no pattern is enforced.`,
   }),
   json: () => ({ description: "An arbitrary JSON document." }),
-  // No `type`: the value is unconstrained (`FIELD_TYPE_CHECKS.file` is `acceptAny`) and both stores
-  // keep any JSON value, so `type: "string"` was a constraint only a generated client enforced.
-  // "A file reference" claimed what this binary cannot honour — it has no object storage and nothing
-  // resolves a value to file content — and what a file value *is* stays undecided, so this says less.
+  // No `type` on the response, though a request may send only a file id (ADR-0487): a record
+  // written before file storage existed holds whatever JSON it was given then, and reading it back
+  // must not contradict this document. The request schema below is the strict one.
   file: () => ({
     description:
-      "Any JSON value. Its shape is not validated, and the server does not resolve it to stored file content.",
+      "The id of an uploaded file — see `/v1/files`. A record written before this deployment had file storage may hold any JSON value here.",
   }),
   email: () => ({ type: "string", format: "email" }),
   phone: () => ({ type: "string" }),
@@ -207,6 +206,14 @@ export const FIELD_REQUEST_SCHEMAS: {
     type: "string",
     // Request also accepts `HH:MM`, which the response renders `HH:MM:SS`.
     pattern: "^\\d{1,2}:\\d{2}(:\\d{2}(\\.\\d+)?)?$",
+  }),
+  // Narrower than the response, for the reason the response gives: a write names a completed upload.
+  file: () => ({
+    type: "string",
+    format: "uuid",
+    pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    description:
+      "The id of a completed upload of this tenant made for this field (POST /v1/files, then .../complete). Refused 422 when it names no such file, and refused outright when the deployment has no file storage.",
   }),
 };
 

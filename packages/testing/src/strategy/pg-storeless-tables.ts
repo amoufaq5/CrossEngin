@@ -891,14 +891,6 @@ export const STORELESS_TABLES: readonly StorelessDeclaration[] = Object.freeze([
     note: "Contracts-only package.",
   },
   {
-    table: "meta.files",
-    reason: "unbuilt_subsystem",
-    owner: "files",
-    consequence:
-      "File handling does not exist: nothing can be uploaded, scanned, quarantined or signed for, so the manifest's file-type declarations validate against a subsystem with no storage. OCR and embedding status are likewise unreachable.",
-    note: "`files` is contracts-only, and the kernel's manifest validation imports its declaration schema — so the contract is load-bearing while the table is not.",
-  },
-  {
     table: "meta.integration_calls",
     reason: "unbuilt_subsystem",
     owner: "integrations",
