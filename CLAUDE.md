@@ -22,10 +22,10 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**87 packages + 3 apps, 147 meta-schema tables, 25,347 tests**, all green, no
+**88 packages + 3 apps, 149 meta-schema tables, 25,820 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
-sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (all 89 members
+sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (all 90 members
 report, `apps/operate-web` included since ADR-0478).
 
 - **Phase 1** (contracts) and **Phase 2** (M1–M8, runtime pillars) are complete.
@@ -4051,7 +4051,7 @@ increment. See **What's actually left** at the bottom for the current open ends.
 
 ## Package map
 
-87 packages under `packages/`, 3 apps under `apps/`. Almost every package is
+88 packages under `packages/`, 3 apps under `apps/`. Almost every package is
 `packages/<name>` with `src/index.ts` re-exporting 3-30 sibling `src/*.ts` modules and a
 matching `*.test.ts` per module.
 
@@ -4088,7 +4088,7 @@ packages exist at only one layer, noted below where that is true.
 ### Substrate (the kernel itself)
 
 - **`kernel`** — the meta-schema and manifest compiler. Four areas: `bootstrap/`
-  (`META_TABLES`, the catalog of **147** platform Postgres tables, plus deterministic DDL
+  (`META_TABLES`, the catalog of **149** platform Postgres tables, plus deterministic DDL
   emit), `ddl/` (the DDL *vocabulary* — `resolvedFields`, field→Postgres types, built-in
   traits, column naming, default rendering, identifier quoting, structural entity diff;
   it does **not** emit entity tables, `operate-runtime-pg` does — ADR-0284),
@@ -5824,6 +5824,10 @@ packages exist at only one layer, noted below where that is true.
 - **`sso`** — federated identity contracts: SAML 2.0 + OIDC provider configs, SCIM 2.0
   provisioning, claim mappings with transforms and JIT user policies, session lifecycle,
   login audit.
+  **`id-token-verify.ts` is its one served module** (ADR-0490): the OIDC ID-token verifier
+  (RS256/ES256/EdDSA, `alg: none` and HS* refused, `email_verified` must be the boolean `true`), used
+  once at sign-in by `operate-server`, which then mints its own session — so the gateway never trusts
+  an identity provider's token. The SAML and SCIM contracts are still unserved.
 - **`security`** — field/entity data classification resolution, at-rest encryption + key
   management options, CSP builder, backup policy, incident classification, threat model,
   certification standards, and a `SECURITY.md` disclosure-policy emitter.
@@ -5998,6 +6002,11 @@ packages exist at only one layer, noted below where that is true.
 - **`files`** — file lifecycle contracts (uploading → scanning → available → quarantined →
   archived), storage tiers and regions, signed-URL operations, OCR + embedding status,
   quota tiers, audit.
+- **`files-s3`** — the impure sibling (ADR-0487): one S3-compatible client (AWS S3, R2, MinIO, Oracle
+  Object Storage's S3 API) with zero runtime dependencies and an injectable `fetch`, signing with
+  `@crossengin/crypto`'s SigV4 (which gained query-string presigning, checked against AWS's published
+  vectors). HEAD, GET, DELETE, ListObjectsV2, DeleteObjects and prefix erasure; objects sit under a
+  per-tenant prefix the caller never chooses.
 
 ### AI surface
 
@@ -6528,7 +6537,9 @@ shape — `entities` / `relations` / `roles` / `permissions` / `workflows` / `jo
   by two people over days was last-writer-wins. ADR-0296 resolved the *tables* (they had no
   business-key column, so a record could be written and never looked up) and said in its own last
   follow-up that nothing exposes these records over HTTP; the *records* have never been written, and
-  ADR-0336 declares why, per store, rather than wiring them. **There is no incident lifecycle surface
+  ADR-0336 declares why, per store, rather than wiring them. **ADR-0486 built the surface this
+  paragraph says is missing** (`--incident-role`, 13 routes, 12 of 12 lifecycle edges, a console page,
+  and `publiclyVisible` as an attestation of external communication); the rest is history. **There was no incident lifecycle surface
   in the deployed binary at all** — no `/incidents` route anywhere, and `PersistentIncidentEngine` is
   constructed only by `PostgresIncidentDeclarer`, which calls `declare` / `findOpenFor` / `load` /
   `cancelIfUntriaged` and never `assignRole`, `changeSeverity`, `transition` or
@@ -6611,6 +6622,9 @@ shape — `entities` / `relations` / `roles` / `permissions` / `workflows` / `jo
 - **`feature-flags`** — 7 flag kinds, 10 targeting rule kinds with FNV-1a sticky percentage
   bucketing, a 9-stage rollout ramp state machine, 8-trigger kill switches with strict
   separation of duties, 17 evaluation reasons, and a 23-kind append-only change audit.
+  **ADR-0489 made flags evaluate**: `evaluateFlag` lives in this package, 17 of its 19 evaluation
+  reasons now have a producer, and `--flag-routes` serves it with a kill switch changing the answer.
+  What follows is the history that increment closed.
   **Nothing in the workspace evaluates a flag** (ADR-0336), and that is the disease behind both of
   this domain's callerless stores. Every ingredient is modelled and none composed — `isFlagActive`,
   `isFlagInEnvironment`, `parseDefaultValue`, `parseKilledValue`, `findActiveKillSwitch`,
@@ -6655,7 +6669,8 @@ shape — `entities` / `relations` / `roles` / `permissions` / `workflows` / `jo
   it, while no caller exists. See *What's actually left* — the storeless rule's inverse is unfenced.
 - **`deploy`** — apps × 4 environments × 4 strategies, artifact kinds, migration records,
   release channels, on-prem/BYOC packaging (Helm/Terraform).
-  It also ships **a second, complete feature-flag subsystem** (ADR-0336) and has **zero importers**,
+  It **used to** ship a second, complete feature-flag subsystem — **deleted by ADR-0489**, which kept
+  `@crossengin/feature-flags` as the model. The history: it had (ADR-0336) **zero importers**,
   which is the `api-gateway-pg` condition before ADR-0335. `src/feature-flags.ts` holds the
   workspace's only `evaluateFlag()`, with its own 4-member `FLAG_KINDS` against
   `@crossengin/feature-flags`' 7 (a strict subset), its own `TargetingRuleSchema`, and a `hash*31`
@@ -8747,12 +8762,12 @@ Recurring patterns enforced by zod `superRefine`:
 
 ## Meta-schema
 
-`packages/kernel/src/bootstrap/meta-schema.ts` is the central catalog of **147**
+`packages/kernel/src/bootstrap/meta-schema.ts` is the central catalog of **149**
 platform-level Postgres tables. Each new package adds tables there and updates
 `meta-schema.test.ts` (count, sorted expected-names list, column assertions).
 
 **A fresh database holds one more table than the catalog does**, and it is not a stale count:
-`information_schema` reports 148 `meta` base tables against `META_TABLES`' 147, because
+`information_schema` reports 150 `meta` base tables against `META_TABLES`' 149, because
 `_meta_migrations` is created by `kernel-pg`'s applier for its own per-statement hash bookkeeping and
 is deliberately not emitted from the catalog. Verified. Count the catalog, not the database.
 
@@ -11175,7 +11190,8 @@ opened them.
   approval gate is on the narrow side of the split**, which is the sharpest remaining member and
   arguably its own increment. **(2)** `refusal.ts`'s `detectEncryptionWeakening` gates the
   `weaken_encryption_below_pack_minimum` hard refusal and reads raw, and `classifyManifestEditRefusal`
-  has no caller outside its own test — so wiring that gate must widen the read in the same change or
+  has no caller outside its own test (**wrong when written**: `tools.ts` has called it before the
+  approver since `3e67a22`, measured by ADR-0485, which instead made the chat print a refusal's reason) — so wiring that gate must widen the read in the same change or
   it ships the hole. **(3)** `ui-schema.ts` is the widest `incomplete` member: no trait field reaches
   the web client at all, so `created_at`/`updated_at` are absent from every list, record and form
   view on all **68** `auditable` entities in every deployment, and all 25 of `operate-web`'s own reads
@@ -13784,7 +13800,10 @@ three make the rest honest, cheap or verifiable.
    possible**, because there is no runner to add one to — so it is fenced by a live probe against a
    hand-built hostile origin and by nothing that will run again. The probe is in ADR-0398's notes
    and will not be re-run by CI, which is exactly the shape this item describes.
-4. **GDPR Article 15 access and Article 20 portability have no code path at all**, against fifteen
+4. ~~**GDPR Article 15 access and Article 20 portability have no code path at all**~~ — **closed by
+   ADR-0488**: fields carry `dataSubject: true` and `--subject-access-role` serves a controller-side
+   export, recorded with a keyed digest of the identifier; the original entry follows.
+   **GDPR Article 15 access and Article 20 portability had no code path at all**, against fifteen
    increments of Article 17. `@crossengin/data-lineage` has zero importers, its six tables are
    declared `unbuilt_subsystem`, there is no SAR route, store, scheduler or flag, and
    `meta.tenant_data_exports` has no writer. Prerequisite for doing per-subject erasure honestly
@@ -13804,7 +13823,11 @@ three make the rest honest, cheap or verifiable.
    that erasure is the only data-subject right with a route — both fenced against
    `@crossengin/data-lineage` having zero dependents. The *"fifteen increments"* figure reproduces:
    ADR-0316..ADR-0330 is 15 files.
-5. **No object storage anywhere**, so no tenant can attach a document to anything.
+5. ~~**No object storage anywhere**~~ — **closed by ADR-0487**: `@crossengin/files-s3` is one
+   S3-compatible client, `--file-routes` serves presigned upload and download, a `file` field must name a
+   completed upload of the same tenant, and `object_storage: erases` is satisfiable (the prefix is emptied
+   and attested). No upload control in the console yet. The original entry:
+   **No object storage anywhere**, so no tenant can attach a document to anything.
    `@crossengin/files` is path builders and schemas; no S3/GCS/Azure/MinIO client in any
    `package.json`, no upload route among `operate-server`'s 137 flags. Shared prerequisite for the
    Article 15 export bundle, the marketplace pack bundle, and the `object_storage` deletion
@@ -13886,7 +13909,8 @@ three make the rest honest, cheap or verifiable.
    confirms this file's corrected 27-of-55 figure rather than ADR-0362's prose. What is left is this
    entry's own remainder: `JOB_HANDLER_PROVIDERS` is still empty, so **0 served** everywhere, and the
    increment makes the platform honest about not running its jobs rather than running them.
-7. **No incident route exists**, so an auto-declared sev1 or sev2 is permanently uncloseable and
+7. ~~**No incident route exists**~~ — **closed by ADR-0486** (routes, console, attestation; 12 of 12
+   edges reachable). The original entry: **No incident route exists**, so an auto-declared sev1 or sev2 is permanently uncloseable and
    `declared → cancelled` is the whole reachable lifecycle — **1 of 12 edges**, derived from the
    status writers. Re-measured: six of this item's supporting clauses were wrong and the
    corrections are above, the two that change the work being that **`human_owned`'s consequence was
@@ -13962,7 +13986,9 @@ three make the rest honest, cheap or verifiable.
    `DeadlineBreach`'s own doc comment already argues against `sev1` ("no page can fix it"), which
    points at the **approaching** case as the escalatable one — exactly what `daysUntilDeadline`
    computes and nothing calls.
-9. **SAML, OIDC and SCIM are contracts-only**: `@crossengin/sso` has zero importers, no runtime or
+9. **OIDC is served since ADR-0490** (authorization code + PKCE, per-tenant providers, exchanged for
+   this deployment's own session; no just-in-time provisioning). **SAML and SCIM are still not built**;
+   the entry below predates that. **SAML, OIDC and SCIM are contracts-only**: `@crossengin/sso` has zero importers, no runtime or
    pg sibling, five tables declared `unbuilt_subsystem`, and the gateway's auth schemes do not
    include `saml` or `oidc`, so there is no pipeline position for one. Normally a procurement gate.
    **ADR-0417 stopped the documents offering a path that does not exist.** `deploy/README.md`'s
@@ -14202,7 +14228,8 @@ three make the rest honest, cheap or verifiable.
     written, and no push device-token table exists), and no template body on the send path. The
     sms/voice suppression loop cannot close either, since a Twilio bounce keys on the E.164 `To`
     while the drain matches against the recipient's email. Not booted live with SES and Twilio set.
-15. **Nothing evaluates a feature flag** and the only `evaluateFlag()` is in a package with zero
+15. ~~**Nothing evaluates a feature flag**~~ — **closed by ADR-0489**, which kept FNV-1a and deleted the
+    `deploy` copy. The original entry: **Nothing evaluates a feature flag** and the only `evaluateFlag()` is in a package with zero
     importers under six colliding names. Blocked on the product decision ADR-0336 declined. Sharp
     edge for later: the two use different bucketing (`hash*31` vs FNV-1a), so wiring the wrong one
     silently re-randomises every in-flight rollout.
@@ -16206,7 +16233,8 @@ multi-row reads from the credentials slice.
   - All three secret rotations have a documented deploy route.
   - The compose forwards their variables and gives the API `stop_grace_period: 20s`, because 8 s of
     grace plus a 2 s drain equalled Docker's 10 s default.
-  - The `[entitlement]` line says that `STRIPE_WEBHOOK_SECRET` alone arms the subscription gate
+  - The `[entitlement]` line said that `STRIPE_WEBHOOK_SECRET` alone arms the subscription gate
+    (no longer true since ADR-0485, which made the gate its own flag)
     (402 on reads as well as writes).
   - `ci.yml` declares `permissions: contents: read`, a per-ref `concurrency` and
     `timeout-minutes: 45`.
@@ -16232,14 +16260,59 @@ multi-row reads from the credentials slice.
   - `crossengin diff` prints the section census.
   - `crossengin pack verify` runs the server's release verifier.
 
-Still open from batch B, each recorded in its ADR:
-- the hourly integrity proof's empty-scope discard has the flip-then-destroy hole that
-  `verify-chain` now closes;
-- `classifyManifestEditRefusal` still has no caller;
-- `STRIPE_WEBHOOK_SECRET` couples mounting the webhook and arming the gate, so no order avoids a
-  402 window — an owner decision;
-- a released `preflight/schema_not_droppable` needs the schema owner's role granted to the eraser;
-- the takeover check's two refusals are undeclared in the OpenAPI document.
+All five items batch B left open are closed by batch C below (ADR-0485 and ADR-0491); the claim that
+`classifyManifestEditRefusal` had no caller was wrong when written.
+
+**The owner's recommendations on what was waiting on decisions, plus batch B's residuals: seven slices
+(ADR-0485 – ADR-0491).** Each ran in its own worktree, was verified live on PG 16 as the confined
+`crossengin_app` role, and was merged by the orchestrator. Rotating the credentials leaked in
+`7bc8db9` on `main` is still the owner's to do and is not done here.
+
+- **ADR-0485, small items.** `--stripe-entitlement-gate` (off by default) arms the Postgres
+  subscription gate; the webhook secret alone now only mounts the webhook, so a deployment can let the
+  webhook backfill rows and read `[entitlement] Tenants without a subscription row: N of M` (honest on a
+  confined role, `UNKNOWN` on a failed read, never 0) before turning the gate on. A deployment that
+  relied on the secret alone to gate is ungated after upgrade until it passes the flag. The takeover
+  refusals (`role_escalation`, `subject_roles_unresolved`) are declared on the operator reset route
+  through a new `ExtraGatewayRoute.refusals`. `classifyManifestEditRefusal` already had a caller
+  (`3e67a22`); what was wrong is that the chat cut a refusal's reason off, now printed in full.
+- **ADR-0486, incidents.** `--incident-role` mounts 13 routes under `/v1/platform/incidents` and the
+  console gains `/platform/incidents`: declare, assign, regrade, transition, note, attest, and draft /
+  review / attach a postmortem, so the reachable lifecycle is **12 of 12** edges where it was 1. Every
+  write needs a person, carries the revision it read (409 when stale), and is recorded at platform scope
+  first (503 if it cannot be). `publiclyVisible` is now held equal to an `externalCommunication`
+  attestation (reference, attester = credential, instant), with a table CHECK — standing manual SQL on
+  existing deployments. The compose passes `--incident-role platform_admin`.
+- **ADR-0487, object storage.** See register P1.5 and the `files-s3` package entry. `meta.files` got a
+  store (`uploaded_by` is TEXT under ADR-0335's actor rule) and the deletion pipeline gained an
+  `objects` stage. Open: no console upload control, no sweep of never-completed uploads, no malware
+  scanning, bucket versioning not probed.
+- **ADR-0488, subject access.** `dataSubject: true` marks identifying fields (10 marked across the
+  packs, conservatively); `--subject-access-role` serves a controller-side export that walks cascade
+  children and one hop of references under a declared ceiling, refuses rather than withholds when the
+  caller cannot read a classified field, and records a keyed digest of the identifier before serving.
+  Not a deadline-tracked request handle.
+- **ADR-0489, feature flags.** `evaluateFlag` with a fixed precedence (unreadable → missing → kill
+  switch → status → expiry → environment → targeting → bucket → default), faults distinct from absence,
+  `--flag-routes` for evaluation and authoring with four-eyes on manual kill switches, and a release
+  route. `packages/deploy`'s flag module is deleted. `meta.feature_flag_evaluations` still has no writer,
+  on purpose.
+- **ADR-0490, OIDC sign-in.** Per-tenant providers with sealed client secrets (`OIDC_SSO_SECRET`), a
+  sealed expiring state, and an ID token verified once and exchanged for this deployment's own session;
+  no just-in-time provisioning, a first sign-in links the provider subject so a moved address cannot take
+  the account over. **Found live**: a regex length bound over 255 that Postgres accepts at `CREATE` and
+  raises on first write — a catalog test now refuses any. Entra omits `email_verified` by default, so its
+  sign-ins are refused until that is decided.
+- **ADR-0491, residuals.** The hourly integrity proof checks every stored verdict row against the chain
+  (`stored_verdict_absent_from_chain`), closing the flip-then-destroy discard and the partial cut; the
+  catalog owner can still defeat it by deleting verdict and audit rows too. `TENANT_SCHEMA_OWNER` names a
+  login-less role owning per-tenant schemas, which the eraser holds and the app may switch to for one DDL
+  transaction (a session in that role bypasses RLS on those tables, as the app did when it owned them).
+  Batch B's shared edits are now verified live; that run found `replay --all-tenants` visiting only
+  active tenants (exit 1 when all were retired) and fixed it.
+
+Merging found one defect no slice had: two parse arms in `cli.ts` merged with a lost `i += consumed()`,
+which made `--incident-role <role>` answer `unknown argument` — caught by the CLI tests, not by any type.
 
 ### Demoted, with the measurement that demoted them
 
@@ -16264,7 +16337,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 478 records; 399 Accepted, 79 Proposed (the
+title or status change cannot drift. 485 records; 406 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

@@ -311,9 +311,15 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.tenant_oidc_subjects.issuer",
       "meta.tenant_oidc_subjects.subject",
     ]);
+    // ADR-0487's two non-empty checks on `meta.files`' owner columns, named for the same reason.
+    const fileOwnerLengths = unclassified.filter(
+      (d) => d.table === "meta.files" && d.expression === `char_length(${d.column}) >= 1`,
+    );
+    expect(fileOwnerLengths.map((d) => d.column).sort()).toEqual(["owner_entity", "owner_field"]);
     expect(
       unclassified.length -
         instantRanges.length -
+        fileOwnerLengths.length -
         accessRequestLengths.length -
         deletionRequestLengths.length -
         incidentAttestationLengths.length -

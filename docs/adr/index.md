@@ -1,10 +1,10 @@
 # ADR index
 
-478 records. Generated from the ADR files themselves — regenerate rather than
+485 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 399  **Proposed:** 79
+- **Accepted:** 406  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -490,3 +490,10 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0482](0482-rotation-the-subscription-gate-and-backups-are-documented-where-an-operator-looks.md) | Rotation, the subscription gate and backups are documented where an operator looks, and the CI workflow declares its token, its concurrency and its timeouts | — | Accepted | 2026-11-25 |
 | [0483](0483-an-slo-declaration-cannot-be-silent-a-replay-default-can-pass-and-one-refused-usage-record-no-longer-stops-billing.md) | An SLO declaration cannot fail silently, a replay default can pass, and one refused usage record no longer stops billing | — | Accepted | 2026-11-25 |
 | [0484](0484-the-architect-cli-refuses-what-it-cannot-show-and-the-secret-rule-reads-what-it-names.md) | The Architect CLI refuses what it cannot show, and the secret rule reads the part of a value it names | — | Accepted | 2026-11-25 |
+| [0485](0485-the-subscription-gate-is-its-own-flag-the-takeover-refusals-are-in-the-api-description-and-a-refused-edit-is-said-to-the-person.md) | The subscription gate is its own flag, the takeover refusals are in the API description, and a refused manifest edit is said to the person | — | Accepted | 2026-12-12 |
+| [0486](0486-incidents-have-a-lifecycle-surface-and-publicly-visible-is-an-attestation.md) | Incidents have a lifecycle surface, and `publiclyVisible` is an attestation of external communication | — | Accepted | 2026-12-12 |
+| [0487](0487-object-storage-files-and-their-article-17-erasure.md) | Object storage — uploaded files, the `file` field, and their Article 17 erasure | — | Accepted | 2026-12-12 |
+| [0488](0488-a-subject-access-export-for-the-controller-found-by-a-declared-identifier.md) | A subject-access export for the controller, found by a declared identifier | — | Accepted | 2026-12-12 |
+| [0489](0489-feature-flags-evaluate-and-a-kill-switch-changes-an-answer.md) | Feature flags evaluate, and a recorded kill switch changes an answer | — | Accepted | 2026-12-12 |
+| [0490](0490-single-sign-on-is-an-oidc-sign-in-exchanged-for-this-deployments-own-session.md) | Single sign-on is an OIDC sign-in exchanged for this deployment's own session | — | Accepted | 2026-12-12 |
+| [0491](0491-a-destroyed-scope-is-a-finding-per-tenant-schemas-have-a-narrow-owner-and-batch-b-is-verified-live.md) | A destroyed scope is a finding, per-tenant schemas have a narrow owner, and batch B is verified live | — | Accepted | 2026-12-12 |
