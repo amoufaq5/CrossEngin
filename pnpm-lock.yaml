@@ -171,6 +171,12 @@ importers:
       '@crossengin/dr-runtime-pg':
         specifier: workspace:*
         version: link:../../packages/dr-runtime-pg
+      '@crossengin/files':
+        specifier: workspace:*
+        version: link:../../packages/files
+      '@crossengin/files-s3':
+        specifier: workspace:*
+        version: link:../../packages/files-s3
       '@crossengin/forensics':
         specifier: workspace:*
         version: link:../../packages/forensics
@@ -1256,6 +1262,28 @@ importers:
         specifier: ^2.1.0
         version: 2.1.9(@types/node@22.19.19)
 
+  packages/files-s3:
+    dependencies:
+      '@crossengin/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+    devDependencies:
+      '@crossengin/config':
+        specifier: workspace:*
+        version: link:../config
+      '@crossengin/testing':
+        specifier: workspace:*
+        version: link:../testing
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.19
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.0
+        version: 2.1.9(@types/node@22.19.19)
+
   packages/finops:
     dependencies:
       '@crossengin/residency':
@@ -1840,6 +1868,9 @@ importers:
       '@crossengin/crypto':
         specifier: workspace:*
         version: link:../crypto
+      '@crossengin/files':
+        specifier: workspace:*
+        version: link:../files
       '@crossengin/kernel':
         specifier: workspace:*
         version: link:../kernel

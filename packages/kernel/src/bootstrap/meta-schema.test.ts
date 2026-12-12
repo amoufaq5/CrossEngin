@@ -3329,6 +3329,7 @@ const UUID_SHAPE_CHECKED_COLUMNS: readonly string[] = [
   "access_review_decisions.decided_by_user_id",
   "gateway_pipeline_executions.principal_id",
   "access_requests.decided_by",
+  "files.uploaded_by",
 ];
 
 function columnsCarrying(expected: (column: string) => string): readonly string[] {

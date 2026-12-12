@@ -14,6 +14,7 @@ import {
   type DecimalSpec,
   type ExactDecimal,
 } from "./decimal.js";
+import { isFileId } from "./files.js";
 
 /** One field's validation rule, distilled from the manifest field schema. */
 export interface FieldRule {
@@ -270,6 +271,21 @@ function stringThen(next: FieldCheck): FieldCheck {
 }
 
 /**
+ * A `file` field holds the id of an uploaded file — the lower-case uuid `meta.files.id` carries —
+ * and nothing else (ADR-0487). This is the shape; whether the id names an available file of this
+ * tenant bound to this field is asked after validation by `fileReferenceRefusal`, which needs the
+ * store this pure plan does not have. Until ADR-0487 the kind was `acceptAny` and held any JSON.
+ */
+const checkFileId: FieldCheck = (rule, value) =>
+  isFileId(value)
+    ? null
+    : {
+        field: rule.name,
+        code: "type",
+        message: `${rule.name} must be the id of an uploaded file (a lower-case uuid from POST /v1/files)`,
+      };
+
+/**
  * The check for every field kind — a **total** map over `PrimitiveFieldType["kind"]`, so a
  * twenty-fourth kind is a compile error here rather than a field type that silently accepts
  * anything.
@@ -280,10 +296,10 @@ function stringThen(next: FieldCheck): FieldCheck {
  * are closed here — `date`, `time`, `datetime`, the kinds whose values have an *order* a store
  * must agree about. Five more require a string and nothing further — `uuid`, `reference`,
  * `country_code`, `language_code`, `timezone` — because the response schema publishes them as one
- * (see `checkString`); their *format* is still a rule nobody has written. The six left `acceptAny`
- * — `json`, `file`, `currency_amount`, `geo_point`, `geo_polygon`, `duration` — are the kinds whose
+ * (see `checkString`); their *format* is still a rule nobody has written. The five left `acceptAny`
+ * — `json`, `currency_amount`, `geo_point`, `geo_polygon`, `duration` — are the kinds whose
  * published schema carries no `type` at all, so accepting any JSON there is the contract rather
- * than a gap in it.
+ * than a gap in it. `file` was the sixth until ADR-0487 gave it storage and an id.
  */
 const FIELD_TYPE_CHECKS: { readonly [K in PrimitiveFieldType["kind"]]: FieldCheck } = {
   text: stringThen(checkTextLength),
@@ -299,7 +315,7 @@ const FIELD_TYPE_CHECKS: { readonly [K in PrimitiveFieldType["kind"]]: FieldChec
   enum: stringThen(checkEnum),
   reference: checkString,
   json: acceptAny,
-  file: acceptAny,
+  file: checkFileId,
   email: checkEmail,
   phone: stringThen(checkTextLength),
   url: stringThen(checkTextLength),

@@ -241,6 +241,20 @@ import {
 import { formatAdminGrant } from "./admin-grant.js";
 import { formatTenantManifestSurvey, servedFromOf, surveyTenantManifest } from "./tenant-manifest-survey.js";
 import { readFlagJsonFile } from "./flag-json-file.js";
+import { S3ObjectStore } from "@crossengin/files-s3";
+import { PostgresFileStore } from "./file-store.js";
+import { ObjectFileService } from "./file-service.js";
+import {
+  DEFAULT_FILE_CONTENT_TYPES,
+  DEFAULT_FILE_MAX_BYTES,
+  DEFAULT_FILE_URL_TTL_SECONDS,
+} from "./file-route-options.js";
+import {
+  buildObjectStorageEraser,
+  formatObjectStorage,
+  globalS3Fetch,
+  resolveObjectStorageEnv,
+} from "./object-storage-env.js";
 import { formatServingRoleSurvey, surveyServingRole } from "./serving-role-survey.js";
 import { userIdentityFromStore } from "./user-identity.js";
 import {
@@ -469,6 +483,7 @@ import {
   formatDeadlineFinding,
   lifecycleTrailGaps,
   probeLifecycleTrail,
+  type ObjectStorageEraser,
 } from "@crossengin/tenant-lifecycle-pg";
 import {
   formatDeletionConnectionLine,
@@ -2670,6 +2685,97 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       );
     }
   }
+  // ADR-0487. Object storage, from the environment (credentials never on argv, ADR-0301), and what
+  // it serves: the `/v1/files` routes under `--file-routes`, and — whenever a bucket is configured,
+  // whether or not the routes are mounted — the Article 17 erasure of each tenant's prefix. A
+  // partial configuration refuses the boot by name rather than booting a store that fails on use.
+  const objectStorageEnv = resolveObjectStorageEnv(process.env);
+  if (objectStorageEnv.kind === "refused") {
+    console.error(formatObjectStorage(objectStorageEnv, options.fileRoutes));
+    throw new Error(`object storage cannot be served: ${objectStorageEnv.reason}`);
+  }
+  if (options.fileRoutes && objectStorageEnv.kind !== "configured") {
+    throw new Error(
+      "--file-routes needs object storage: set OBJECT_STORAGE_ENDPOINT, OBJECT_STORAGE_REGION," +
+        " OBJECT_STORAGE_BUCKET, OBJECT_STORAGE_ACCESS_KEY_ID and OBJECT_STORAGE_SECRET_ACCESS_KEY",
+    );
+  }
+  let fileService: ObjectFileService | null = null;
+  let objectStorageEraser: ObjectStorageEraser | null = null;
+  if (objectStorageEnv.kind === "configured" && conn !== undefined) {
+    const objectStore = new S3ObjectStore(objectStorageEnv.config, globalS3Fetch);
+    const fileStore = new PostgresFileStore(conn, {
+      ...schemaOpt,
+      onUnreadable: (row) =>
+        console.error(`[files] meta.files row unreadable (${row.identity ?? "id unreadable"}): ${row.detail}`),
+    });
+    objectStorageEraser = buildObjectStorageEraser({
+      store: fileStore,
+      objects: objectStore,
+      keyPrefix: objectStorageEnv.keyPrefix,
+    });
+    if (options.fileRoutes) {
+      const emitter = requireEmitter("--file-routes");
+      fileService = new ObjectFileService({
+        store: fileStore,
+        objects: objectStore,
+        keyPrefix: objectStorageEnv.keyPrefix,
+        region: objectStorageEnv.config.region,
+        limits: {
+          maxBytes: options.fileMaxBytes ?? DEFAULT_FILE_MAX_BYTES,
+          contentTypes: new Set(
+            options.fileContentTypes.length > 0 ? options.fileContentTypes : DEFAULT_FILE_CONTENT_TYPES,
+          ),
+        },
+        urlTtlSeconds: options.fileUrlTtlSeconds ?? DEFAULT_FILE_URL_TTL_SECONDS,
+        // Recorded before each act and refused when unrecordable (ADR-0313): an issued URL is a
+        // capability that leaves the platform, so its record is the only trace it will ever have.
+        audit: async (event): Promise<void> => {
+          await emitter.emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: event.tenantId,
+              occurredAt: event.at,
+              operation: event.operation,
+              entity: "File",
+              entityId: event.fileId,
+              actor: auditActor({ userId: event.actor.userId }),
+              after: { roles: event.actor.roles, requestId: event.actor.requestId, ...event.detail },
+            }),
+          );
+        },
+      });
+    }
+  }
+  console.info(formatObjectStorage(objectStorageEnv, fileService !== null));
+  if (fileService !== null) {
+    console.info(
+      `[files] uploads up to ${fileService.limits.maxBytes.toString()} bytes of` +
+        ` ${[...fileService.limits.contentTypes].sort().join(", ")}; presigned URLs live` +
+        ` ${(options.fileUrlTtlSeconds ?? DEFAULT_FILE_URL_TTL_SECONDS).toString()}s`,
+    );
+  }
+  if (deletionCapabilities !== null) {
+    // The declaration and the deployment have to agree about object storage, and the two ways they
+    // can disagree fail in opposite directions. Configured and declared self-exempting: every
+    // deletion would sign a proof silent about a bucket the pipeline empties anyway, so the boot is
+    // refused. Declared `erases` with no bucket: every deletion refuses before it starts
+    // (`declared_subsystem_unattested`), which is loud already, so it is said here and not refused.
+    const disposition = deletionCapabilities.object_storage;
+    if (objectStorageEraser !== null && (disposition === "absent" || disposition === "present_not_erased")) {
+      throw new Error(
+        `--deletion-capabilities declares object_storage=${disposition} while object storage is` +
+          " configured, and every deletion erases the tenant's objects; declare object_storage=erases",
+      );
+    }
+    if (objectStorageEraser === null && disposition === "erases") {
+      console.warn(
+        "[deletion] capabilities: object_storage=erases but no object storage is configured, so every" +
+          " deletion is refused declared_subsystem_unattested; configure OBJECT_STORAGE_* or declare" +
+          " object_storage as it really is",
+      );
+    }
+  }
   // ADR-0352. Whether this database admits the values the catalog declares — every catalogued CHECK
   // rather than the one column ADR-0351 probed, which was never special.
   //
@@ -3048,6 +3154,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                   // ADR-0477: a schema the eraser cannot drop is refused before the first DELETE,
                   // so the request is released for retry rather than stranded mid-erasure.
                   preflight: buildDeletionPreflight(),
+                  // ADR-0487: the tenant's objects, erased inside the pipeline after the database
+                  // erasures and attested by it, whenever this deployment has a bucket.
+                  ...(objectStorageEraser !== null ? { objectStorage: objectStorageEraser } : {}),
                   kind: req.kind,
                   executedBy: req.executedBy,
                   approvedBy: req.approvedBy,
@@ -5503,6 +5612,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     allowUncoveredSettlement: options.allowUncoveredSettlement,
     segregationOfDuties: options.segregationOfDuties,
     ...(entityAudit !== null ? { entityAudit } : {}),
+    ...(fileService !== null ? { files: fileService } : {}),
     ...(abac !== undefined ? { abac } : {}),
     ...(sessionRevocation !== undefined ? { sessionRevocation } : {}),
     ...(sessionStanding !== undefined ? { sessionStanding } : {}),
@@ -6030,6 +6140,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               tombstoneId: input.tombstoneId,
               bootSchema: deletionBootSchema,
               preflight: buildDeletionPreflight(),
+              ...(objectStorageEraser !== null ? { objectStorage: objectStorageEraser } : {}),
               /*
                * `tenant_deletion`, from the deployment's `--deletion-subject-scope` declaration —
                * **not** `data_subject_erasure`, which is what stood here.
@@ -6591,6 +6702,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           segregationOfDuties: options.segregationOfDuties,
           // The same recorder, so a tenant serving its own manifest has its writes recorded too.
           ...(entityAudit !== null ? { entityAudit } : {}),
+          // The same service on a tenant's own gateway (ADR-0487): the storage is the deployment's,
+          // and the grants that authorise a file are the tenant manifest's, compiled into this server.
+          ...(fileService !== null ? { files: fileService } : {}),
           // One policy layer for every gateway: a policy key is a deployment declaration and an
           // attribute is a fact about a membership in the tenant being served, so neither varies
           // with whose manifest is compiled. The per-tenant manifest's own obligations are checked

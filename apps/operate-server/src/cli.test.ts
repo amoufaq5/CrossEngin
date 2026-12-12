@@ -3227,3 +3227,54 @@ describe("--access-request-routes", () => {
     }
   });
 });
+
+describe("--file-routes (ADR-0487)", () => {
+  it("is off by default", () => {
+    const opts = parseServeArgs(["--pack", "erp-core", "--store", "pg"]);
+    expect(opts.fileRoutes).toBe(false);
+  });
+
+  it("parses the policy flags beside it", () => {
+    const opts = parseServeArgs([
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--file-routes",
+      "--file-max-bytes",
+      "10mb",
+      "--file-content-type",
+      "application/pdf",
+      "--file-content-type",
+      "application/pdf",
+      "--file-url-ttl-seconds",
+      "120",
+    ]);
+    expect(opts.fileRoutes).toBe(true);
+    expect(opts.fileMaxBytes).toBe(10 * 1024 * 1024);
+    expect(opts.fileContentTypes).toEqual(["application/pdf"]);
+    expect(opts.fileUrlTtlSeconds).toBe(120);
+  });
+
+  it("refuses the routes on the memory store, where meta.files does not exist", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--file-routes"])).toThrow(/Postgres store/);
+  });
+
+  it("refuses a policy flag without the routes it configures", () => {
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--file-max-bytes", "1mb"]),
+    ).toThrow(/--file-routes, which is not on/);
+  });
+
+  it("refuses a repeated size and a malformed type by name", () => {
+    expect(() =>
+      parseServeArgs([
+        "--pack", "erp-core", "--store", "pg", "--file-routes",
+        "--file-max-bytes", "1mb", "--file-max-bytes", "2mb",
+      ]),
+    ).toThrow(/more than once/);
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--file-routes", "--file-content-type", "pdf"]),
+    ).toThrow(/--file-content-type/);
+  });
+});

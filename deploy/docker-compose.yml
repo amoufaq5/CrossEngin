@@ -271,6 +271,17 @@ services:
       TWILIO_STATUS_CALLBACK_URL: ${TWILIO_STATUS_CALLBACK_URL:-}
       TWILIO_BASE_URL: ${TWILIO_BASE_URL:-}
       NOTIFICATION_BOUNCE_SECRET: ${NOTIFICATION_BOUNCE_SECRET:-}
+      # The S3-compatible bucket behind /v1/files and the Article 17 object erasure (ADR-0487). In the
+      # environment and never in `command:`, because two of these are a credential. All empty means
+      # no object storage; a partial set refuses to boot. README "Object storage" has the endpoints.
+      OBJECT_STORAGE_ENDPOINT: ${OBJECT_STORAGE_ENDPOINT:-}
+      OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-}
+      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-}
+      OBJECT_STORAGE_ACCESS_KEY_ID: ${OBJECT_STORAGE_ACCESS_KEY_ID:-}
+      OBJECT_STORAGE_SECRET_ACCESS_KEY: ${OBJECT_STORAGE_SECRET_ACCESS_KEY:-}
+      OBJECT_STORAGE_SESSION_TOKEN: ${OBJECT_STORAGE_SESSION_TOKEN:-}
+      OBJECT_STORAGE_ADDRESSING: ${OBJECT_STORAGE_ADDRESSING:-}
+      OBJECT_STORAGE_KEY_PREFIX: ${OBJECT_STORAGE_KEY_PREFIX:-}
       # The master secret at-rest column encryption derives each tenant's key from (HKDF-SHA256,
       # salted with the tenant id). Needed only by a pack declaring phi/regulated fields, and only
       # on --store pg-columns; see the OPERATE_PACK note below. In the environment and never in

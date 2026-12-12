@@ -101,6 +101,14 @@ export const PIPELINE_REFUSAL_STAGES = [
    */
   "preflight",
   "erase",
+  /**
+   * The tenant's objects in object storage (ADR-0487), erased through `ObjectStorageEraser` after
+   * both database erasures and before the proof is assembled. Its own stage because it is the one
+   * step that is **not transactional**: a refusal here rolls the database back and cannot roll the
+   * objects back, so "nothing was destroyed" is not true of it — some objects may be gone.
+   * Retryable all the same, because an erasure is idempotent and the request is still owed.
+   */
+  "objects",
   "assemble",
   "store",
 ] as const;
@@ -138,6 +146,45 @@ type InputPipelineRefusal = PipelineRefusal & {
 /** The `connect` stage's one reason. */
 export const PIPELINE_CONNECT_REFUSAL_REASONS = ["owner_connection_unavailable"] as const;
 export type PipelineConnectRefusalReason = (typeof PIPELINE_CONNECT_REFUSAL_REASONS)[number];
+
+/** The `objects` stage's one reason (ADR-0487): the object store refused or did not answer. */
+export const PIPELINE_OBJECTS_REFUSAL_REASONS = ["object_erasure_failed"] as const;
+export type PipelineObjectsRefusalReason = (typeof PIPELINE_OBJECTS_REFUSAL_REASONS)[number];
+
+/**
+ * What an object-storage erasure reports: every object of the tenant is gone from `bucket`, and
+ * these are the figures for the files it removed. The figure is the eraser's to make durable: a
+ * retry after a rollback finds the objects gone and must still report what an earlier attempt
+ * erased (ADR-0487 counts the files that were available, from rows the rollback restored).
+ * Throws when the store refused or still lists an object.
+ */
+export interface ObjectStorageErasure {
+  readonly bucket: string;
+  readonly fileCount: number;
+  readonly storageBytes: number;
+  readonly erasedAt: string;
+}
+
+/**
+ * The third structural seam, beside `SchemaEraserWithin` and `PipelinePreflightWithin` (ADR-0487):
+ * the object store's client lives in `@crossengin/files-s3`, which this package does not depend on.
+ *
+ * **It is called inside the deletion's transaction and outside its atomicity.** Placed after both
+ * database erasures have run and passed every refusal they can raise — so a deletion that refuses
+ * for a reason the erasures decide never touches an object — and before the proof is assembled.
+ * What it cannot be is rolled back: a failure after it (an assembly refusal, a failed store, a lost
+ * connection) rolls the database back with the objects already gone. That is the one place this
+ * pipeline's "either both or neither" does not hold, and it is stated rather than hidden: the
+ * request is released and the retry erases nothing new and attests the files that were available,
+ * because the eraser reads them from rows the rollback restored rather than from the listing.
+ * An eraser must only **read** those rows: this transaction has already deleted them and holds
+ * their locks, so a write from another connection would wait on it while it waits on the eraser.
+ *
+ * Present, `object_storage` is a subsystem this pipeline performs: a caller's attestation for it is
+ * refused and the self-exempting dispositions are refused, exactly as for the two subsystems it
+ * performs unconditionally.
+ */
+export type ObjectStorageEraser = (tenantId: string) => Promise<ObjectStorageErasure>;
 
 /**
  * The `preflight` stage's vocabulary (ADR-0477): what `PipelinePreflightWithin` may answer.
@@ -346,6 +393,12 @@ export interface DeleteTenantInput {
    * typed `final`, and a `42501` from an undroppable schema strands the request.
    */
   readonly preflight?: PipelinePreflightWithin;
+  /**
+   * The tenant's object-storage erasure (ADR-0487), present exactly when the deployment has object
+   * storage. Absent, `object_storage` is not a subsystem this pipeline performs and is governed by
+   * the declaration alone — which is how every deployment without storage behaves.
+   */
+  readonly objectStorage?: ObjectStorageEraser;
   readonly clock?: () => Date;
   /**
    * Where to record the `… -> deleted` transition, and what to say about it.
@@ -483,6 +536,33 @@ function eraseRefusals(
 }
 
 /**
+ * The subsystems this deletion erases itself: the two it always performs, and `object_storage`
+ * when an eraser is supplied (ADR-0487).
+ */
+function performedSubsystemsFor(input: DeleteTenantInput): ReadonlySet<DeletionSubsystem> {
+  return new Set<DeletionSubsystem>([
+    ...PIPELINE_PERFORMED_SUBSYSTEMS,
+    ...(input.objectStorage !== undefined ? (["object_storage"] as const) : []),
+  ]);
+}
+
+/**
+ * The detail an `objects` refusal carries: the error's class and, for an object store answer, its
+ * status code — never its message, which for a transport error can name a host and for a store
+ * error has been seen to echo a key.
+ */
+function objectErasureCause(err: unknown): string {
+  if (typeof err === "object" && err !== null) {
+    const named = err as { readonly name?: unknown; readonly status?: unknown; readonly code?: unknown };
+    const name = typeof named.name === "string" ? named.name : "Error";
+    const status = typeof named.status === "number" ? ` ${named.status.toString()}` : "";
+    const code = typeof named.code === "string" && /^[A-Za-z_]{1,64}$/.test(named.code) ? ` ${named.code}` : "";
+    return `${name}${status}${code}`;
+  }
+  return "unknown";
+}
+
+/**
  * Everything refusable about the *input*, settled before the transaction opens.
  *
  * Both refusals are the caller claiming something about a subsystem this pipeline performs itself, and
@@ -498,7 +578,7 @@ function eraseRefusals(
  */
 function inputRefusals(input: DeleteTenantInput): readonly InputPipelineRefusal[] {
   const out: InputPipelineRefusal[] = [];
-  const performed = new Set<DeletionSubsystem>(PIPELINE_PERFORMED_SUBSYSTEMS);
+  const performed = performedSubsystemsFor(input);
   for (const attestation of input.attestations ?? []) {
     if (!performed.has(attestation.subsystem)) continue;
     // Refused rather than dropped, which is what ADR-0319 did with the one subsystem it protected.
@@ -516,7 +596,7 @@ function inputRefusals(input: DeleteTenantInput): readonly InputPipelineRefusal[
         " an attestation about work this transaction is about to do is a prediction, not evidence",
     });
   }
-  for (const subsystem of PIPELINE_PERFORMED_SUBSYSTEMS) {
+  for (const subsystem of performed) {
     // Read from the contracts map rather than compared against `"absent"`, which is what this was
     // and what made it half a check. `absent` was the only self-exempting disposition when it was
     // written; `present_not_erased` was added beside it and inherited "fine" from a `!==`, so the
@@ -556,7 +636,7 @@ function inputRefusals(input: DeleteTenantInput): readonly InputPipelineRefusal[
    * transaction opens; the assembler's check stays as the backstop and stays `final`.
    */
   const performedOrAttested = new Set<DeletionSubsystem>([
-    ...PIPELINE_PERFORMED_SUBSYSTEMS,
+    ...performed,
     ...(input.attestations ?? []).map((a) => a.subsystem),
   ]);
   const unattested = requiredSubsystemsFor(input.capabilities).filter(
@@ -750,9 +830,48 @@ export async function deleteTenantAtomically(
         throw new DeletionPipelineAborted(eraseRefusals(erasure.refusals));
       }
 
+      // The objects, last of the three erasures (ADR-0487): after both database erasures have run and
+      // passed their refusals — uncommitted, so still undone by a throw — and before the proof is
+      // assembled. Every refusal the erasures can raise is therefore decided before an object is
+      // touched, and what can still fail after it is the assembly and the store. A failure here is
+      // thrown, rolling the database back; objects may already be gone, which no rollback reaches.
+      let objectAttestation: DeletionAttestation | null = null;
+      if (input.objectStorage !== undefined) {
+        let objects: ObjectStorageErasure;
+        try {
+          objects = await input.objectStorage(input.tenantId);
+        } catch (err) {
+          throw new DeletionPipelineAborted([
+            {
+              stage: "objects",
+              reason: "object_erasure_failed",
+              detail:
+                `the tenant's objects could not all be erased (${objectErasureCause(err)}); the database` +
+                " erasure is rolled back, some objects may already be gone, and the request is" +
+                " released to be tried again",
+            },
+          ]);
+        }
+        objectAttestation =
+          objects.fileCount === 0
+            ? { subsystem: "object_storage", outcome: "nothing_to_erase", attestedBy, attestedAt: objects.erasedAt }
+            : {
+                subsystem: "object_storage",
+                outcome: "erased",
+                scope: {
+                  objectStorageBuckets: [objects.bucket],
+                  fileCount: objects.fileCount,
+                  storageBytes: objects.storageBytes,
+                },
+                attestedBy,
+                attestedAt: objects.erasedAt,
+              };
+      }
+
       const attestations = [
         ATTESTERS.tenant_schema(erasure, attestedBy),
         ATTESTERS.shared_tables(shared, attestedBy),
+        ...(objectAttestation !== null ? [objectAttestation] : []),
         ...(input.attestations ?? []),
       ];
       // Nothing is filtered out of the caller's attestations any more: one for a performed subsystem is

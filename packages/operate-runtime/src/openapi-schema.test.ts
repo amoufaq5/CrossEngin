@@ -69,20 +69,23 @@ describe("FIELD_RESPONSE_SCHEMAS / FIELD_REQUEST_SCHEMAS", () => {
     expect(new RegExp(s?.pattern ?? "").test("10.5")).toBe(false);
   });
 
-  it("publishes no wire type for a file field, the shape json and currency_amount already have", () => {
-    // `FIELD_TYPE_CHECKS.file` is acceptAny and both stores keep any JSON value, so the old
-    // `type: "string"` was a constraint only a generated client enforced — and "A file reference"
-    // promised a resolution this binary has no storage to perform. The three JSONB-typed kinds now
-    // share one shape: a description and no type.
-    for (const kind of ["file", "json", "currency_amount"] as const) {
+  it("publishes no wire type for json and currency_amount, and none on a file field's response", () => {
+    for (const kind of ["json", "currency_amount"] as const) {
       for (const s of [fieldResponseSchema({ kind } as Field["type"]), fieldRequestSchema({ kind } as Field["type"])]) {
         expect(s?.type, kind).toBeUndefined();
         expect(Object.keys(s ?? {}), kind).toEqual(["description"]);
       }
     }
-    const file = fieldResponseSchema({ kind: "file" } as Field["type"]);
-    expect(file?.description).not.toMatch(/file reference/i);
-    expect(file?.description).toMatch(/does not resolve it to stored file content/);
+    // A record written before file storage (ADR-0487) may hold any JSON, so the response stays
+    // untyped; a request may send only a file id.
+    const response = fieldResponseSchema({ kind: "file" } as Field["type"]);
+    expect(response?.type).toBeUndefined();
+    expect(response?.description).toMatch(/id of an uploaded file/);
+    const request = fieldRequestSchema({ kind: "file" } as Field["type"]);
+    expect(request?.type).toBe("string");
+    expect(request?.format).toBe("uuid");
+    expect(new RegExp(request?.pattern ?? "").test("0190a4c8-7b2e-7c00-8a00-000000000001")).toBe(true);
+    expect(new RegExp(request?.pattern ?? "").test("0190A4C8-7B2E-7C00-8A00-000000000001")).toBe(false);
   });
 
   it("accepts a decimal as either a string or a number on the request, because the server does", () => {

@@ -39,6 +39,7 @@ import {
   type EntitlementResolver,
   type EntityStore,
   type ExtraGatewayRoute,
+  type FileService,
   type JobInvoker,
   type OperateServer,
   type ReportSurface,
@@ -523,6 +524,12 @@ export interface BuildOperateHttpServerOptions {
    * made is refused with a 503 rather than reported as done.
    */
   readonly entityAudit?: EntityWriteAuditor;
+  /**
+   * File storage (ADR-0487): present, `/v1/files` is mounted on this server and a `file` field may
+   * name a completed upload; absent, a file value is refused. One service serves every tenant's
+   * gateway — the authorisation is the compiled manifest's, the storage the deployment's.
+   */
+  readonly files?: FileService;
   /** Allocates document numbers for sequence-defaulted fields on create. */
   readonly allocator?: SequenceAllocator;
   /**
@@ -921,6 +928,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
       ? { segregationOfDuties: options.segregationOfDuties }
       : {}),
     ...(options.entityAudit !== undefined ? { entityAudit: options.entityAudit } : {}),
+    ...(options.files !== undefined ? { files: options.files } : {}),
     ...(options.abac !== undefined ? { abacEvaluator: options.abac.evaluator } : {}),
     ...(options.abac?.evaluateBatch !== undefined
       ? { abacBatchEvaluator: options.abac.evaluateBatch }

@@ -99,6 +99,11 @@ import type { RekeyOptions } from "./rekey.js";
 import type { BillWithholdingBackfillOptions } from "./bill-withholding-backfill.js";
 import { REPLAY_SUBSYSTEMS, type ReplaySubsystem } from "./replay.js";
 import {
+  parseFileContentType,
+  parseFileMaxBytes,
+  parseFileUrlTtlSeconds,
+} from "./file-route-options.js";
+import {
   GatewayExecutionCaptureConfigSchema,
   type GatewayExecutionCaptureConfig,
 } from "./gateway-execution-capture.js";
@@ -776,6 +781,17 @@ export interface ServeOptions {
   readonly deletionGraceDays: number;
   /** Requests the runner may take per tick (default 5). Each one is a whole tenant's data. */
   readonly deletionRunnerBatchSize: number | null;
+  /**
+   * Mount `/v1/files` over the object storage `OBJECT_STORAGE_*` configures (ADR-0487). Needs a
+   * Postgres store. Without it a `file` field refuses every value, since no upload can exist.
+   */
+  readonly fileRoutes: boolean;
+  /** The largest upload `/v1/files` presigns, in bytes (default `DEFAULT_FILE_MAX_BYTES`). */
+  readonly fileMaxBytes: number | null;
+  /** The content types `/v1/files` accepts; empty means `DEFAULT_FILE_CONTENT_TYPES`. */
+  readonly fileContentTypes: readonly string[];
+  /** How long a presigned upload or download URL lives (default `DEFAULT_FILE_URL_TTL_SECONDS`). */
+  readonly fileUrlTtlSeconds: number | null;
   /** Maximum buffered request body, as bytes or a size like 25mb (default 10mb, floor 1kb, ceiling 1gb). */
   readonly maxRequestBodyBytes: number | null;
   /**
@@ -1027,6 +1043,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let deletionGraceDays: number = DEFAULT_DELETION_GRACE_DAYS;
   let deletionRunnerBatchSize: number | null = null;
   let maxRequestBodyBytes: number | null = null;
+  let fileRoutes = false;
+  let fileMaxBytes: number | null = null;
+  const fileContentTypes: string[] = [];
+  let fileUrlTtlSeconds: number | null = null;
   const pgPool: { -readonly [K in keyof PgPoolSettings]?: number } = {};
   const httpListener: { -readonly [K in keyof HttpListenerSettings]?: number } = {};
   const maxRequestBodyRouteSpecs: string[] = [];
@@ -1414,6 +1434,31 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       arg.startsWith("--rate-limit-default-policy=")
     ) {
       rateLimitDefaultPolicyId = takeValue(arg, next, "--rate-limit-default-policy");
+      i += consumed();
+    } else if (arg === "--file-routes") {
+      fileRoutes = true;
+    } else if (arg === "--file-max-bytes" || arg.startsWith("--file-max-bytes=")) {
+      if (fileMaxBytes !== null) throw new CliUsageError("--file-max-bytes given more than once");
+      try {
+        fileMaxBytes = parseFileMaxBytes(takeValue(arg, next, "--file-max-bytes"));
+      } catch (err) {
+        throw new CliUsageError(err instanceof Error ? err.message : String(err));
+      }
+      i += consumed();
+    } else if (arg === "--file-content-type" || arg.startsWith("--file-content-type=")) {
+      try {
+        fileContentTypes.push(parseFileContentType(takeValue(arg, next, "--file-content-type")));
+      } catch (err) {
+        throw new CliUsageError(err instanceof Error ? err.message : String(err));
+      }
+      i += consumed();
+    } else if (arg === "--file-url-ttl-seconds" || arg.startsWith("--file-url-ttl-seconds=")) {
+      if (fileUrlTtlSeconds !== null) throw new CliUsageError("--file-url-ttl-seconds given more than once");
+      try {
+        fileUrlTtlSeconds = parseFileUrlTtlSeconds(takeValue(arg, next, "--file-url-ttl-seconds"));
+      } catch (err) {
+        throw new CliUsageError(err instanceof Error ? err.message : String(err));
+      }
       i += consumed();
     } else if (arg === "--idempotency-store" || arg.startsWith("--idempotency-store=")) {
       idempotencyStoreKind = takeValue(arg, next, "--idempotency-store");
@@ -2616,6 +2661,18 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         "opens no database connection, so they would bound nothing.",
     );
   }
+  // `meta.files` does not exist under `--store memory`, and the file sub-flags configure a surface
+  // that is not there without `--file-routes` — both refused rather than left inert (ADR-0368).
+  if (fileRoutes && store === "memory") {
+    throw new CliUsageError(
+      "--file-routes requires a Postgres store (--store pg or pg-columns): an upload's record lives in meta.files",
+    );
+  }
+  if (!fileRoutes && (fileMaxBytes !== null || fileContentTypes.length > 0 || fileUrlTtlSeconds !== null)) {
+    throw new CliUsageError(
+      "--file-max-bytes, --file-content-type and --file-url-ttl-seconds configure --file-routes, which is not on",
+    );
+  }
   // The gate reads `meta.tenants`, which the memory store does not have — and unlike a scheduler
   // that would merely go quiet, a gate whose directory throws refuses *every* request with a 503.
   if (tenantStatusGateFlag === "on" && store === "memory") {
@@ -3048,6 +3105,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     deletionGraceDays,
     deletionRunnerBatchSize,
     maxRequestBodyBytes,
+    fileRoutes,
+    fileMaxBytes,
+    fileContentTypes: [...new Set(fileContentTypes)],
+    fileUrlTtlSeconds,
     pgPool,
     httpListener,
     maxRequestBodyRoutes: parsedRouteLimits.limits,
@@ -3714,6 +3775,14 @@ Options:
                        pg deduplicates a sequential retry fleet-wide; two CONCURRENT retries of one
                        key can still both execute (there is no reserve step). Needs --store pg or
                        pg-columns
+  --file-routes        Mount /v1/files over the S3-compatible bucket OBJECT_STORAGE_* names: request
+                       a presigned upload for an entity's file field, complete it, download, list,
+                       delete. Authorised by that field's grants. Needs --store pg or pg-columns and
+                       object storage configured; without it a file field refuses every value
+  --file-max-bytes <size>  Largest upload presigned (default 25mb, ceiling 5gib)
+  --file-content-type <type>  An accepted upload type; repeatable (default pdf, jpeg, png, webp,
+                       csv, plain text)
+  --file-url-ttl-seconds <n>  Lifetime of a presigned URL, 60..3600 (default 300)
   --retention-sweep    Prune operational tables hourly, per tenant, in batches: terminal job_runs
                        older than 90 days (the newest run of each job is kept: it is the cron
                        scheduler's memory), gateway_pipeline_executions and rate_limit_decisions

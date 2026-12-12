@@ -39,7 +39,8 @@ import {
   buildAdminSettingsUpdateHandler,
   type AdminContext,
 } from "./admin-handlers.js";
-import { buildSpecHandler, type HandlerContext } from "./handlers.js";
+import { authPrincipal, buildSpecHandler, type HandlerContext } from "./handlers.js";
+import { FILE_OPERATION_IDS, buildFileHandlers, type FileService } from "./files.js";
 import { handlerFaultReporterFrom } from "./handler-fault.js";
 import { approvalContentFromManifest } from "./maker-checker.js";
 import { buildSystemEntityAccess, type SystemEntityAccess } from "./system-writer.js";
@@ -351,6 +352,11 @@ export interface OperateRuntimeOptions {
    * marketplace pack install). Registered after the built-in routes.
    */
   readonly extraRoutes?: readonly ExtraGatewayRoute[];
+  /**
+   * File storage (ADR-0487). Present, the six `/v1/files` routes are registered and a `file` field
+   * may name a completed upload; absent, no route is registered and a file value is refused.
+   */
+  readonly files?: FileService;
   readonly clock?: { now(): Date };
 }
 
@@ -373,6 +379,15 @@ const DEFAULT_FINANCE_ROLES: readonly RoleName[] = [
   "erp_accountant",
   "ap_clerk",
 ].map((r) => r as RoleName);
+
+/** How many of an entity's records a file delete scans for a reference before refusing. */
+const FILE_REFERENCE_SCAN_CEILING = 20_000;
+/** A file id path segment: the lower-case uuid, so `/v1/files/{id}` never shadows a literal. */
+const FILE_ID_SEGMENT_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+
+function lit(value: string): PathSegment {
+  return { kind: "literal", value };
+}
 
 function literalRoute(
   operationId: string,
@@ -1434,6 +1449,7 @@ export function compileOperateServer(
       ? { segregationOfDuties: true, approvalContent: approvalContentFromManifest(manifest) }
       : {}),
     ...(options.entityAudit !== undefined ? { entityAudit: options.entityAudit } : {}),
+    ...(options.files !== undefined ? { files: options.files } : {}),
     ...(options.allocator !== undefined ? { allocator: options.allocator } : {}),
     ...(options.settingsStore !== undefined ? { settingsStore: options.settingsStore } : {}),
     ...(settingsScope !== undefined ? { settingsScope } : {}),
@@ -1559,6 +1575,33 @@ export function compileOperateServer(
     routes.register(literalRoute("admin.settings.update", "PUT", ["v1", "admin", "settings"]));
     handlers.register("admin.settings.read", buildAdminSettingsReadHandler(adminCtx));
     handlers.register("admin.settings.update", buildAdminSettingsUpdateHandler(adminCtx));
+  }
+
+  // File storage (ADR-0487). Here rather than injected as `extraRoutes`, because a file is
+  // authorised by the grants of the field it is for, and only this compiled server holds the
+  // manifest those grants come from — a per-tenant gateway answers from the tenant's own manifest.
+  if (options.files !== undefined) {
+    const fileHandlers = buildFileHandlers({
+      ctx,
+      files: options.files,
+      authPrincipal: (resolved) => authPrincipal(resolved, ctx.principalRoles),
+      referenceScanCeiling: FILE_REFERENCE_SCAN_CEILING,
+    });
+    const id = { kind: "parameter" as const, name: "id", pattern: FILE_ID_SEGMENT_PATTERN };
+    const fileRoutes: readonly [string, RouteDefinition["method"], readonly PathSegment[]][] = [
+      [FILE_OPERATION_IDS.requestUpload, "POST", [lit("v1"), lit("files")]],
+      [FILE_OPERATION_IDS.list, "GET", [lit("v1"), lit("files")]],
+      [FILE_OPERATION_IDS.read, "GET", [lit("v1"), lit("files"), id]],
+      [FILE_OPERATION_IDS.remove, "DELETE", [lit("v1"), lit("files"), id]],
+      [FILE_OPERATION_IDS.completeUpload, "POST", [lit("v1"), lit("files"), id, lit("complete")]],
+      [FILE_OPERATION_IDS.download, "GET", [lit("v1"), lit("files"), id, lit("download")]],
+    ];
+    for (const [operationId, method, segments] of fileRoutes) {
+      routes.register({ ...literalRoute(operationId, method, []), pathSegments: [...segments] });
+      const handler = fileHandlers[operationId];
+      if (handler === undefined) throw new Error(`no file handler for ${operationId}`);
+      handlers.register(operationId, gate(handler, method === "GET" ? "read" : "write"));
+    }
   }
 
   // Deployment-injected admin routes (e.g. marketplace pack install) — registered ungated; each

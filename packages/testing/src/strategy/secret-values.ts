@@ -296,6 +296,15 @@ export const SECRET_SCAN_EXEMPTIONS: readonly SecretExemption[] = [
       "`EXAMPLEKEY` — used so the SigV4 signer is exercised with the values AWS documents, which no AWS " +
       "account can hold.",
   },
+  {
+    path: "packages/crypto/src/aws-sigv4.test.ts",
+    kind: "aws_access_key_id",
+    count: 3,
+    reason:
+      "The same AWS-published example pair, where the SigV4 signer now lives (ADR-0487): the worked " +
+      "examples' expected signatures are computed by AWS over exactly that key id, so a known-answer " +
+      "test cannot use any other. It ends `EXAMPLE`, which no AWS account can hold.",
+  },
 ];
 
 /** Reads `SECRET_PLACEHOLDER_PREFIX` out of the crypto package's source; throws rather than guessing. */

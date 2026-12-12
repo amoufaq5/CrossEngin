@@ -179,17 +179,30 @@ describe("checkType is a total map over the field-type enum", () => {
     }
   });
 
-  it("leaves open only the six kinds whose published schema carries no type", () => {
+  it("leaves open only the five kinds whose published schema carries no type", () => {
     // 14 of 23 reached `default: return null`. `date`, `time` and `datetime` closed first; five
-    // string kinds followed when a JSON number was measured passing them. These six publish no
-    // `type`, so any JSON is their contract and each is a visible line.
-    const open = ["duration", "json", "file", "currency_amount", "geo_point", "geo_polygon"];
+    // string kinds followed when a JSON number was measured passing them. These five publish no
+    // `type`, so any JSON is their contract and each is a visible line. `file` left this list in
+    // ADR-0487, when it became a file id.
+    const open = ["duration", "json", "currency_amount", "geo_point", "geo_polygon"];
     for (const kind of open) {
       const rule = { name: "f", required: false, kind, serverManaged: false };
       expect(validateBody([rule], { f: "anything at all" }, "update")).toEqual([]);
       expect(validateBody([rule], { f: 42 }, "update")).toEqual([]);
       expect(validateBody([rule], { f: { a: 1 } }, "update")).toEqual([]);
     }
+  });
+
+  it("accepts only a lower-case uuid in a file field, and in an array of files", () => {
+    const rule = { name: "f", required: false, kind: "file", serverManaged: false };
+    const id = "0190a4c8-7b2e-7c00-8a00-000000000001";
+    expect(validateBody([rule], { f: id }, "update")).toEqual([]);
+    for (const bad of [id.toUpperCase(), "t_1/receipt.pdf", 42, { url: "x" }]) {
+      expect(validateBody([rule], { f: bad }, "update")[0]?.code).toBe("type");
+    }
+    const array = { name: "fs", required: false, kind: "array", serverManaged: false, element: { ...rule, name: "fs" } };
+    expect(validateBody([array], { fs: [id] }, "update")).toEqual([]);
+    expect(validateBody([array], { fs: [id, "nope"] }, "update")[0]?.code).toBe("type");
   });
 
   it.each([

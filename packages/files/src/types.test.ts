@@ -22,6 +22,8 @@ const baseRef = {
   dataClass: "phi" as const,
   fileTypeId: "prescriptionScan",
   region: "eu-central",
+  ownerEntity: "Prescription",
+  ownerField: "scan",
 };
 
 describe("FileReferenceSchema", () => {
@@ -56,10 +58,31 @@ describe("FileReferenceSchema", () => {
     ).toThrow(/archiveAfter must be <= deleteAfter/);
   });
 
-  it("requires scannedAt when status is available", () => {
+  it("admits an unscanned available file — no scanner exists, and null says so (ADR-0487)", () => {
     expect(() =>
       FileReferenceSchema.parse({ ...baseRef, status: "available", scannedAt: null }),
-    ).toThrow(/'available' status must have scannedAt set/);
+    ).not.toThrow();
+  });
+
+  it("requires scannedAt when status is quarantined", () => {
+    expect(() =>
+      FileReferenceSchema.parse({ ...baseRef, status: "quarantined", scannedAt: null }),
+    ).toThrow(/'quarantined' status must have scannedAt set/);
+  });
+
+  it("admits a file with no declared checksum, file type or retention class", () => {
+    const r = FileReferenceSchema.parse({
+      ...baseRef,
+      checksumSha256: null,
+      fileTypeId: null,
+      retentionClass: null,
+    });
+    expect(r.checksumSha256).toBeNull();
+  });
+
+  it("requires the owning entity and field", () => {
+    const { ownerField: _omit, ...rest } = baseRef;
+    expect(() => FileReferenceSchema.parse(rest)).toThrow();
   });
 
   it("rejects negative sizeBytes", () => {
@@ -83,8 +106,8 @@ describe("canTransition", () => {
     expect(canTransition("scanning", "quarantined")).toBe(true);
   });
 
-  it("forbids skipping the scan step", () => {
-    expect(canTransition("uploading", "available")).toBe(false);
+  it("allows uploading → available, since no scanner runs (ADR-0487)", () => {
+    expect(canTransition("uploading", "available")).toBe(true);
   });
 
   it("forbids leaving the deleting state", () => {

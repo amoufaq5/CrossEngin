@@ -885,12 +885,136 @@ describe("deleteTenantAtomically", () => {
     expect(out.ok).toBe(true);
   });
 
-  it("declares its six stages, the two new ones both before the first destructive statement", () => {
+  describe("the object-storage erasure (ADR-0487)", () => {
+    const OBJECT_CAPS: DeletionCapabilities = { ...CAPABILITIES, object_storage: "erases" };
+
+    it("erases the objects after both database erasures and signs what it removed", async () => {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      const seenAt: number[] = [];
+      const out = await deleteTenantAtomically(
+        h.conn,
+        h.store,
+        h.erase,
+        inputOf({
+          capabilities: OBJECT_CAPS,
+          objectStorage: async (tenantId) => {
+            expect(tenantId).toBe(TENANT);
+            seenAt.push(h.sql().length);
+            return { bucket: "crossengin-files", fileCount: 3, storageBytes: 4096, erasedAt: AT };
+          },
+        }),
+      );
+      expect(out.ok).toBe(true);
+      if (!out.ok) return;
+      // Called once, and after the shared erasure's DELETEs and the schema DROP were issued.
+      expect(seenAt).toHaveLength(1);
+      const before = h.sql().slice(0, seenAt[0]);
+      expect(before.some((s) => s.startsWith("WITH deleted AS (DELETE FROM"))).toBe(true);
+      expect(before.some((s) => s.startsWith("DROP SCHEMA"))).toBe(true);
+      expect(out.stored.record.scope.objectStorageBuckets).toEqual(["crossengin-files"]);
+      expect(out.stored.record.scope.fileCount).toBe(3);
+      expect(verifyTombstoneHashes(out.stored.record).proofOk).toBe(true);
+    });
+
+    it("attests nothing_to_erase for a tenant with no objects, which a declared `erases` admits", async () => {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      const out = await deleteTenantAtomically(
+        h.conn,
+        h.store,
+        h.erase,
+        inputOf({
+          capabilities: OBJECT_CAPS,
+          objectStorage: async () => ({ bucket: "b", fileCount: 0, storageBytes: 0, erasedAt: AT }),
+        }),
+      );
+      expect(out.ok).toBe(true);
+      if (!out.ok) return;
+      expect(out.stored.record.scope.fileCount).toBe(0);
+      expect(out.stored.record.scope.objectStorageBuckets).toEqual([]);
+    });
+
+    it("rolls the database back and releases the request when the store fails, naming no message", async () => {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      const err = await deleteTenantAtomically(
+        h.conn,
+        h.store,
+        h.erase,
+        inputOf({
+          capabilities: OBJECT_CAPS,
+          objectStorage: async () => {
+            throw Object.assign(new Error("https://bucket.test/t_abc?X-Amz-Signature=secret"), {
+              name: "S3RequestFailed",
+              status: 503,
+              code: "SlowDown",
+            });
+          },
+        }),
+      ).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(DeletionPipelineAborted);
+      const refusals = (err as DeletionPipelineAborted).refusals;
+      expect(refusals.map((r) => `${r.stage}/${r.reason}`)).toEqual(["objects/object_erasure_failed"]);
+      expect(refusals[0]?.detail).toContain("S3RequestFailed 503 SlowDown");
+      expect(refusals[0]?.detail).not.toContain("Signature");
+      expect(h.sql()).toContain("ROLLBACK");
+      expect(deletionRefusalDisposition(refusals)).toBe("retry");
+    });
+
+    it("refuses a caller's object_storage attestation once the pipeline performs that erasure", async () => {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      const out = await deleteTenantAtomically(
+        h.conn,
+        h.store,
+        h.erase,
+        inputOf({
+          capabilities: OBJECT_CAPS,
+          objectStorage: async () => ({ bucket: "b", fileCount: 0, storageBytes: 0, erasedAt: AT }),
+          attestations: [
+            { subsystem: "object_storage", outcome: "nothing_to_erase", attestedBy: "x", attestedAt: AT },
+          ],
+        }),
+      );
+      expect(out.ok).toBe(false);
+      if (out.ok) return;
+      expect(out.refusals.map((r) => r.reason)).toEqual(["performed_subsystem_attested"]);
+    });
+
+    it("refuses a declaration that object storage is absent while an eraser is supplied", async () => {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      let called = false;
+      const out = await deleteTenantAtomically(
+        h.conn,
+        h.store,
+        h.erase,
+        inputOf({
+          capabilities: { ...CAPABILITIES, object_storage: "absent" },
+          objectStorage: async () => {
+            called = true;
+            return { bucket: "b", fileCount: 0, storageBytes: 0, erasedAt: AT };
+          },
+        }),
+      );
+      expect(out.ok).toBe(false);
+      if (out.ok) return;
+      expect(out.refusals.map((r) => r.reason)).toEqual(["performed_subsystem_self_exempted"]);
+      expect(called).toBe(false);
+    });
+
+    it("leaves a declared `erases` with no eraser refused before the transaction, as before", async () => {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf({ capabilities: OBJECT_CAPS }));
+      expect(out.ok).toBe(false);
+      if (out.ok) return;
+      expect(out.refusals.map((r) => r.reason)).toEqual(["declared_subsystem_unattested"]);
+    });
+  });
+
+  it("declares its seven stages, `objects` (ADR-0487) after the database erasures and before the assembly", () => {
     expect([...PIPELINE_REFUSAL_STAGES]).toEqual([
       "input",
       "connect",
       "preflight",
       "erase",
+      "objects",
       "assemble",
       "store",
     ]);

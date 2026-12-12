@@ -1130,10 +1130,11 @@ export const META_FILES: TableDefinition = {
     { name: "filename", type: "TEXT", notNull: true },
     { name: "mime_type", type: "TEXT", notNull: true },
     { name: "size_bytes", type: "BIGINT", notNull: true, check: "size_bytes >= 0" },
+    // Nullable since ADR-0487: an uploader may declare no checksum, and then only the size was
+    // verified. A NULL here is that fact; a fabricated digest would claim a verification.
     {
       name: "checksum_sha256",
       type: "CHAR(64)",
-      notNull: true,
       check: "checksum_sha256 ~ '^[0-9a-f]{64}$'",
     },
     {
@@ -1143,7 +1144,10 @@ export const META_FILES: TableDefinition = {
       check:
         "status IN ('uploading', 'scanning', 'available', 'quarantined', 'archived', 'deleting')",
     },
-    { name: "uploaded_by", type: "UUID", notNull: true, references: USER_FK },
+    // TEXT and unreferenced (ADR-0487, ADR-0335's rule): who uploaded a file is a record of the
+    // past, and a `meta.users` reference would make an uploader undeletable for having uploaded —
+    // and would refuse every upload by an api-key service account, whose id names no user row.
+    { name: "uploaded_by", type: "TEXT", notNull: true, check: uuidShapeCheck("uploaded_by") },
     { name: "uploaded_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "scanned_at", type: "TIMESTAMPTZ" },
     {
@@ -1158,7 +1162,8 @@ export const META_FILES: TableDefinition = {
       check:
         "embedding_status IS NULL OR embedding_status IN ('pending', 'done', 'skipped', 'failed')",
     },
-    { name: "retention_class", type: "TEXT", notNull: true },
+    // Nullable since ADR-0487: null is "the manifest declares no file type, so no retention class".
+    { name: "retention_class", type: "TEXT" },
     { name: "archive_after", type: "TIMESTAMPTZ" },
     { name: "delete_after", type: "TIMESTAMPTZ" },
     {
@@ -1168,8 +1173,22 @@ export const META_FILES: TableDefinition = {
       check:
         "data_class IN ('public', 'internal', 'commercial_sensitive', 'pii', 'phi', 'regulated')",
     },
-    { name: "file_type_id", type: "TEXT", notNull: true },
+    { name: "file_type_id", type: "TEXT" },
     { name: "region", type: "TEXT", notNull: true },
+    // The entity and `file` field the upload is for (ADR-0487): the grants that authorise the
+    // upload and the download are that field's, and a record of another entity may not reference it.
+    {
+      name: "owner_entity",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(owner_entity) >= 1",
+    },
+    {
+      name: "owner_field",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(owner_field) >= 1",
+    },
     { name: "metadata", type: "JSONB", notNull: true, default: "'{}'::jsonb" },
   ],
   primaryKey: ["id"],
