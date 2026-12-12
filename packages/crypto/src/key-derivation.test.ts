@@ -18,6 +18,11 @@ import {
   PLATFORM_COLUMN_KEY_SCOPE,
   columnKeyFingerprint,
   deriveAccessRequestContactKey,
+  deriveOidcClientSecretKey,
+  deriveOidcStateKey,
+  OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO,
+  OIDC_STATE_KEY_DERIVATION_INFO,
+  parseOidcSsoSecret,
   deriveTenantColumnKey,
   deriveTenantCursorKey,
   deriveTenantKek,
@@ -815,5 +820,47 @@ describe("deriveAccessRequestContactKey", () => {
     expect(() => deriveAccessRequestContactKey(new TextEncoder().encode("short"))).toThrow(
       ColumnSecretRefused,
     );
+  });
+});
+
+describe("OIDC single sign-on derivations (ADR-0490)", () => {
+  const SSO = new TextEncoder().encode("crossengin-oidc-sso-secret-0123456789abcdefXYZ");
+  const T1 = "00000000-0000-4000-8000-000000000001";
+  const T2 = "00000000-0000-4000-8000-000000000002";
+
+  it("derives HKDF-SHA256 with the tenant as salt and each label as info", () => {
+    // Known-answer computed independently with node's hkdfSync, so a silent change to either
+    // derivation (which would orphan every sealed client secret) fails here.
+    const expected = (info: string): Buffer =>
+      Buffer.from(hkdfSync("sha256", SSO, new TextEncoder().encode(T1), new TextEncoder().encode(info), 32));
+    expect(Buffer.from(deriveOidcClientSecretKey(SSO, T1)).equals(expected(OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO))).toBe(true);
+    expect(Buffer.from(deriveOidcStateKey(SSO, T1)).equals(expected(OIDC_STATE_KEY_DERIVATION_INFO))).toBe(true);
+    expect(deriveOidcStateKey(SSO, T1)).toHaveLength(AEAD_KEY_BYTES);
+  });
+
+  it("separates the two uses, the tenants, and every other label", () => {
+    const secretKey = Buffer.from(deriveOidcClientSecretKey(SSO, T1));
+    const stateKey = Buffer.from(deriveOidcStateKey(SSO, T1));
+    expect(secretKey.equals(stateKey)).toBe(false);
+    expect(Buffer.from(deriveOidcStateKey(SSO, T2)).equals(stateKey)).toBe(false);
+    expect(Buffer.from(deriveOidcClientSecretKey(SSO, T2)).equals(secretKey)).toBe(false);
+    // Same secret bytes under the cursor label must not collide with either.
+    expect(Buffer.from(deriveTenantCursorKey(SSO, T1)).equals(stateKey)).toBe(false);
+    expect(new Set([
+      OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO,
+      OIDC_STATE_KEY_DERIVATION_INFO,
+      COLUMN_KEY_DERIVATION_INFO,
+      CURSOR_KEY_DERIVATION_INFO,
+      KEK_KEY_DERIVATION_INFO,
+      ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO,
+    ]).size).toBe(6);
+  });
+
+  it("refuses a weak or placeholder secret by the variable's name, and an empty tenant", () => {
+    expect(() => parseOidcSsoSecret("short")).toThrow(/OIDC_SSO_SECRET.*too_short/);
+    expect(() => parseOidcSsoSecret("REPLACE_WITH_32_PLUS_RANDOM_CHARS_xxxxx")).toThrow(/unreplaced_placeholder/);
+    expect(() => deriveOidcStateKey(new TextEncoder().encode("a".repeat(40)), T1)).toThrow(/too_uniform/);
+    expect(() => deriveOidcStateKey(SSO, "")).toThrow(/non-empty/);
+    expect(parseOidcSsoSecret(new TextDecoder().decode(SSO))).toEqual(SSO);
   });
 });

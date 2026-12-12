@@ -35,6 +35,8 @@ export const ROLE_OPTION_IS_PLATFORM_AUTHORITY: Readonly<Record<RoleListOption, 
   Object.freeze({
     platformUserRoles: true,
     credentialAdminRoles: true,
+    // Configuring a tenant's identity provider decides who can sign in as any of its members.
+    oidcAdminRoles: true,
     platformAdminRoles: true,
     designReviewRoles: true,
     integrityVerdictPlatformRoles: true,

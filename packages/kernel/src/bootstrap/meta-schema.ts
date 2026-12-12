@@ -13279,6 +13279,130 @@ export const META_ACCESS_REQUESTS: TableDefinition = {
   ],
 };
 
+/**
+ * A tenant's OpenID Connect identity provider (ADR-0490): one per tenant, so `/v1/auth/oidc/start`
+ * resolves the tenant's slug to exactly one issuer.
+ *
+ * A new table rather than `meta.sso_providers`, which is catalogued and has no writer, for three
+ * measured reasons. Its `client_secret_sha256` is a digest, and a confidential client must *send*
+ * its secret to the token endpoint, so the one column a confidential client needs cannot be stored
+ * there. Its `created_by` is `UUID NOT NULL REFERENCES meta.users ON DELETE RESTRICT` — ADR-0335's
+ * actor class — so the shipped bootstrap api-key (a principal naming no `meta.users` row) could
+ * never write it, and dropping that reference is `--allow-loosening` on every existing deployment.
+ * And its config contract (`OidcProviderConfigSchema`) stores the endpoints statically and
+ * requires `jit_policy`, while this design discovers the endpoints from the issuer and refuses
+ * just-in-time provisioning by construction.
+ *
+ * `client_secret_sealed` is the confidential client's secret sealed (AES-256-GCM) under a key derived
+ * per tenant from `OIDC_SSO_SECRET`; NULL is a public client, which authenticates to the token
+ * endpoint by PKCE alone. The secret is never stored in a form this table's reader can use without
+ * the deployment secret.
+ */
+export const META_TENANT_OIDC_PROVIDERS: TableDefinition = {
+  schema: "meta",
+  name: "tenant_oidc_providers",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    {
+      name: "tenant_id",
+      type: "UUID",
+      notNull: true,
+      references: TENANT_FK,
+      unique: { constraintName: "tenant_oidc_providers_tenant_id_key" },
+    },
+    {
+      name: "issuer",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(issuer) BETWEEN 8 AND 2048 AND issuer ~ '^https?://'",
+    },
+    {
+      name: "client_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(client_id) BETWEEN 1 AND 512",
+    },
+    // The length is a `char_length` bound and not a regex repetition count:
+    // Postgres caps a bound at 255 (RE_DUP_MAX) and compiles the regex when the
+    // CHECK is EVALUATED, not when the table is created — so `{40,4096}` applied
+    // cleanly and then raised on the first INSERT (found live, ADR-0490).
+    {
+      name: "client_secret_sealed",
+      type: "TEXT",
+      check:
+        "char_length(client_secret_sealed) BETWEEN 40 AND 4096 AND client_secret_sealed ~ '^[A-Za-z0-9_-]+$'",
+    },
+    {
+      name: "allowed_email_domains",
+      type: "TEXT[]",
+      notNull: true,
+      check: "cardinality(allowed_email_domains) BETWEEN 1 AND 64",
+    },
+    {
+      name: "scopes",
+      type: "TEXT[]",
+      notNull: true,
+      check: "'openid' = ANY(scopes) AND 'email' = ANY(scopes) AND cardinality(scopes) <= 32",
+    },
+    { name: "enabled", type: "BOOLEAN", notNull: true, default: "true" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    // An actor column: TEXT with no reference, so the operator who configured it stays deletable
+    // (ADR-0335), and a principal naming no `meta.users` row can still be recorded.
+    { name: "updated_by", type: "TEXT", check: "char_length(updated_by) BETWEEN 1 AND 200" },
+  ],
+  primaryKey: ["id"],
+  rls: {
+    enabled: true,
+    policies: [{ name: "tenant_oidc_providers_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * Which `meta.users` row an identity provider's subject signed in as, per tenant and issuer
+ * (ADR-0490).
+ *
+ * OpenID Connect's stable identifier is `(iss, sub)` and an email address is not: an IdP may let an
+ * address move to another account. So the address is used once, to *enrol* a subject against the
+ * user who holds it, and every later sign-in by that subject is resolved through this row. A second
+ * subject presenting an address whose user is already linked to a different subject is refused,
+ * which is what stops a reassigned address from taking over the account it used to name.
+ *
+ * `user_id` cascades with the user, because a link is that person's own state (`USER_OWNED_FK`).
+ */
+export const META_TENANT_OIDC_SUBJECTS: TableDefinition = {
+  schema: "meta",
+  name: "tenant_oidc_subjects",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "issuer",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(issuer) BETWEEN 8 AND 2048",
+    },
+    {
+      name: "subject",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(subject) BETWEEN 1 AND 255",
+    },
+    { name: "user_id", type: "UUID", notNull: true, references: USER_OWNED_FK },
+    { name: "linked_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["id"],
+  uniqueConstraints: [
+    { name: "tenant_oidc_subjects_subject_key", columns: ["tenant_id", "issuer", "subject"] },
+    { name: "tenant_oidc_subjects_user_key", columns: ["tenant_id", "issuer", "user_id"] },
+  ],
+  indexes: [{ name: "idx_tenant_oidc_subjects_user", columns: ["user_id"] }],
+  rls: {
+    enabled: true,
+    policies: [{ name: "tenant_oidc_subjects_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -13427,6 +13551,8 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_NOTIFICATION_FAX_OBSERVATIONS,
   META_TENANT_DATA_KEYS,
   META_ACCESS_REQUESTS,
+  META_TENANT_OIDC_PROVIDERS,
+  META_TENANT_OIDC_SUBJECTS,
 ];
 
 /**

@@ -699,7 +699,8 @@ describe("deleteTenantAtomically", () => {
     // obligation. The 97th is ADR-0347's `meta.tenant_data_keys`: the wrapped per-tenant column key
     // is a tenant's row like any other, so the erasure that already walks this set destroys it, and
     // the crypto-shred is a consequence of the existing pipeline rather than a new step in it.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(97);
+    // 99 since ADR-0490's two single sign-on tables, both erased with the tenant.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(99);
     expect(out.erasedSharedTables.retainedTables).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 
@@ -1031,9 +1032,9 @@ describe("the boot-schema target seam", () => {
     );
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    // 97 catalogued plus the two handed over, in deletion order — the only list in which a boot
+    // 99 catalogued plus the two handed over, in deletion order — the only list in which a boot
     // target this tenant had no rows in is visible at all.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(99);
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(101);
     expect(out.erasedSharedTables.examinedTables.slice(0, 2)).toEqual([
       "public.encounter",
       "public.patient",
@@ -1173,7 +1174,7 @@ describe("the boot-schema target seam", () => {
     if (!out.ok) return;
     // Identical to what a deployment with no entity tables of its own always got: 97 catalogued
     // tables examined and a scope naming only the catalogued rows and the dropped schema's.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(97);
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(99);
     expect(out.stored.record.scope.tables).toEqual([
       "meta.operate_entity_records",
       "meta.operate_sequences",

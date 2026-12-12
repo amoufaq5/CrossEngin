@@ -282,6 +282,21 @@ export class PostgresCredentialStore {
    * Returns whether a row matched, so a caller naming a user who does not exist is told rather
    * than reporting a success it did not have.
    */
+  /**
+   * Stamps `last_login_at` for a sign-in that did not use the password (ADR-0490), and nothing else.
+   *
+   * Not `recordSuccess`, which also clears the password's failure counter and lock. A sign-in at an
+   * identity provider proves who the person is and says nothing about who has been guessing their
+   * password here, so clearing the counter would hand whoever was guessing a fresh allowance every
+   * time the real person signed in another way.
+   */
+  async recordFederatedLogin(userId: string): Promise<void> {
+    await this.conn.query(
+      `UPDATE ${this.users} SET last_login_at = now(), updated_at = now() WHERE id = $1::uuid`,
+      [userId],
+    );
+  }
+
   async setCredential(userId: string, credentialHash: string): Promise<boolean> {
     return this.setCredentialWithin(this.conn, userId, credentialHash);
   }

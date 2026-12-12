@@ -478,11 +478,73 @@ meet:
   but then the login's revocation check stays on, and it refuses any token subject with no active
   membership. A key-holder's `sub` must therefore name a provisioned `meta.users` id with an active
   membership in the tenant it acts in, or every request is a 401.
-- **The UI has no way to present a third-party token.** Its only sign-in is the email-and-password
-  form, so none of this changes how people log in.
+- **The UI has no way to present a third-party token.** It signs people in with the
+  email-and-password form or with single sign-on below, and both end in this deployment's own
+  session token, so none of this changes how people log in.
 
-Federated login (SAML, OIDC, SCIM) is not available: the `sso` package is contracts only and nothing
-in the binary imports it.
+### Single sign-on (OIDC)
+
+**A tenant's people can sign in with their own identity provider over OpenID Connect** (ADR-0490).
+The provider is asked who the person is, once; the API verifies the ID token it returns and then
+mints **its own** session token through the same mint the password login uses, so nothing on the
+request path ever trusts a provider's token. **SAML and SCIM are not built**, and neither is
+sign-up by SSO: a sign-in reaches only a person you have already provisioned with an active
+membership (the five bootstrap calls), matched by the **verified** email address the provider
+asserts. Off by default; three flags and one secret turn it on.
+
+1. **The secret, in `deploy/.env`.** `OIDC_SSO_SECRET` seals each tenant's client secret at rest
+   and the short-lived state a browser carries to the provider and back, under keys derived per
+   tenant. 32+ random bytes, generated as `.env.example` shows; the compose file forwards it. A
+   weak or placeholder value refuses boot by name. Changing it later makes every stored client
+   secret unopenable, so re-`PUT` each tenant's provider after a rotation.
+2. **The flags, on the `api` command**: `--oidc-login`, `--oidc-redirect-uri
+   https://<your domain>/api/auth/oidc/callback` (the **web app's** URL — the `{$DOMAIN}` site, not
+   `api.`; plain `http` is refused except on a loopback address), and `--oidc-admin-role
+   platform_admin` for whoever may configure providers. `--oidc-login` needs `--credential-login`
+   and `--store pg`, which the shipped command already has. The boot log says
+   `[auth] oidc login: serving …` or names what is missing.
+3. **Register the client at the provider** as a *web* application using the authorization-code
+   flow, with exactly that redirect URI and the `openid email profile` scopes. A confidential
+   client (with a secret) is the default; a public client (PKCE alone, no secret) works too.
+4. **Configure the tenant**, with the bootstrap api-key or an operator session:
+
+   ```bash
+   curl -X PUT http://127.0.0.1:8787/v1/platform/tenants/<tenant-id>/oidc-provider \
+     -H "x-api-key: <the token half of OPERATE_ADMIN_API_KEY>" \
+     -H 'content-type: application/json' \
+     -d '{"issuer":"https://login.example.com","clientId":"<client id>","clientSecret":"<client secret>","allowedEmailDomains":["example.com"]}'
+   ```
+
+   The API fetches the issuer's discovery document before saving, so a typo is a 422 now rather
+   than a failed sign-in later. `clientSecret: null` makes the client public; leaving it out keeps
+   the stored one, but only for the same issuer and client id. `GET` shows the configuration
+   (never the secret); `DELETE` removes it. Every change is audited. Put the client secret in the
+   request body, not on a command line anyone can read with `ps`: `-d @file` works.
+5. **People sign in** on `/login` → *Sign in with single sign-on*, with the workspace slug.
+
+What is refused, all with one identical 401 so the response says nothing about which step failed
+(the reason is in the API's log): an ID token whose signature, issuer, audience, expiry, nonce or
+`at_hash` does not verify — `none` and `HS*` included; an address the provider does not mark
+`email_verified: true`; a domain not in `allowedEmailDomains`; a person with no `meta.users` row or
+no active membership in that tenant (nobody is created by a sign-in); and a provider account that
+asserts an address already linked to a **different** account at the same issuer, because an address
+reassigned at the provider must not hand over the account. An unknown workspace, one with no
+provider, and a deleted one all answer the same 404 at the start.
+
+Provider notes, from each one's documentation and **not tested against them here** — the live run
+used a local provider:
+
+- **Google** — issuer `https://accounts.google.com`, register an *OAuth client ID* of type *Web
+  application*. Its ID tokens carry `email_verified`. A Google account can be made for any address
+  its holder can receive mail at, so a sign-in proves control of the address and not membership of
+  your organisation: list only domains you control in `allowedEmailDomains` (it is required), and
+  remember the person must also be provisioned here before a sign-in reaches anything.
+- **Okta** — issuer `https://<your-org>.okta.com` (or a custom authorization server's URL), an OIDC
+  *Web Application* integration. `email_verified` arrives with the `email` scope.
+- **Microsoft Entra ID** — issuer `https://login.microsoftonline.com/<tenant-id>/v2.0`. **Expect
+  every sign-in to be refused until you check this**: Entra's ID tokens do not carry
+  `email_verified` by default, and an address the provider does not say it verified is refused
+  rather than trusted.
 
 See `operate-server --help` for the full flag surface (SLO enforcement, audit chain,
 checkpoints, billing, marketplace, etc.) — add the flags you want to the `api` command.

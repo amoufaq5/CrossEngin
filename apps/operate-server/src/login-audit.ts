@@ -4,12 +4,15 @@ import type { AuditLogEntry } from "@crossengin/auth";
 
 import { auditActor, auditEntry } from "./audit-log-store.js";
 import type { CountedLoginAttempt, LoginAuditRecorder } from "./auth-token-route.js";
+import type { OidcLoginAudit } from "./oidc-login-route.js";
 
 /** The operations a sign-in is recorded under, one spelling each. */
 export const LOGIN_AUDIT_OPERATIONS = {
   succeeded: "auth.login",
   failed: "auth.login_failed",
   locked: "auth.account_locked",
+  /** A sign-in completed through a tenant's OpenID Connect provider (ADR-0490). */
+  oidcSucceeded: "auth.login_oidc",
 } as const;
 
 export interface LoginAuditSink {
@@ -80,5 +83,34 @@ function attemptPayload(attempt: CountedLoginAttempt): Record<string, unknown> {
     tenantId: attempt.tenantId,
     failedAttempts: attempt.failedAttempts,
     lockedUntil: attempt.lockedUntil,
+  };
+}
+
+/**
+ * A single sign-on, recorded like a password sign-in (same tenant scope, same actor) under its own
+ * operation, so the trail says which door a session came through. The issuer is recorded; the IdP's
+ * subject and the ID token are not — the subject is a personal identifier at somebody else's
+ * service, and this table outlives an Article 17 erasure.
+ */
+export function buildOidcLoginAuditRecorder(
+  sink: LoginAuditSink,
+  opts: { readonly now?: () => Date; readonly newId?: () => string } = {},
+): OidcLoginAudit {
+  const now = opts.now ?? (() => new Date());
+  const newId = opts.newId ?? randomUUID;
+  return {
+    succeeded: (input) =>
+      sink.emit(
+        auditEntry({
+          id: newId(),
+          tenantId: input.tenantId,
+          occurredAt: now().toISOString(),
+          actor: auditActor({ kind: "user", userId: input.userId }),
+          operation: LOGIN_AUDIT_OPERATIONS.oidcSucceeded,
+          entity: "user",
+          entityId: input.userId,
+          after: { roles: [...input.roles], method: "oidc", issuer: input.issuer },
+        }),
+      ),
   };
 }

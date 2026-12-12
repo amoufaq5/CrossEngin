@@ -6,6 +6,7 @@ import { ACCESS_REQUEST_INTAKE_PATH, ACCESS_REQUEST_TERMS_PATH } from "./access-
 import { AUTH_TOKEN_PATH } from "./auth-token-route.js";
 import { BOUNCE_WEBHOOK_PATH_PREFIX } from "./bounce-webhook-routes.js";
 import { HEALTH_PATHS } from "./health.js";
+import { OIDC_CALLBACK_PATH, OIDC_START_PATH } from "./oidc-login-route.js";
 
 /**
  * `POST /v1/webhooks/stripe`.
@@ -25,6 +26,8 @@ export const OUT_OF_REGISTRY_SURFACE_KINDS = [
   "stripe_webhook",
   "access_request_terms",
   "access_request_intake",
+  "oidc_start",
+  "oidc_callback",
 ] as const;
 export type OutOfRegistrySurfaceKind = (typeof OUT_OF_REGISTRY_SURFACE_KINDS)[number];
 
@@ -155,6 +158,29 @@ export const OUT_OF_REGISTRY_SURFACES: Readonly<
       "Public and unauthenticated, ahead of the gateway for the login's reason. It answers a new " +
       "request and an absorbed re-submit with one body, so it is not an oracle for who has asked.",
   },
+  oidc_start: {
+    methods: ["GET"],
+    path: OIDC_START_PATH,
+    pathKind: "exact",
+    mountedBy: "--oidc-login",
+    mountSymbol: "buildOidcLoginInterceptor",
+    describable: true,
+    note:
+      "Unauthenticated: answers the tenant's IdP authorization URL with the flow's secrets sealed " +
+      "into `state`. An unknown tenant and one with no provider answer one 404, so it is not a " +
+      "directory of workspaces. Mounted by the same interceptor as the callback.",
+  },
+  oidc_callback: {
+    methods: ["POST"],
+    path: OIDC_CALLBACK_PATH,
+    pathKind: "exact",
+    mountedBy: "--oidc-login",
+    mountSymbol: "buildOidcLoginInterceptor",
+    describable: true,
+    note:
+      "Unauthenticated: exchanges the code, verifies the ID token and answers this deployment's own " +
+      "session token, the login's body. Every refusal is one 401.",
+  },
 };
 
 /** Every out-of-registry surface the deployment mounted, as `(method, path)` pairs. */
@@ -246,15 +272,17 @@ export const auditOutOfRegistrySurfaces = (sources: {
 
 /**
  * The interceptor-mounted kinds, one per wrapper, which is what `EXPECTED_INTERCEPTORS` counts. The
- * access-request intake serves two paths through one wrapper, so it is named once.
+ * access-request intake and single sign-on each serve two paths through one wrapper, so each is
+ * named once.
  */
 const INTERCEPTOR_KINDS: readonly OutOfRegistrySurfaceKind[] = [
   "bounce_webhook",
   "credential_login",
   "liveness",
   "access_request_intake",
+  "oidc_callback",
 ];
-const EXPECTED_INTERCEPTORS = 4;
+const EXPECTED_INTERCEPTORS = 5;
 const EXPECTED_WEBHOOK_ROUTES = 1;
 
 export interface ServedSurface {

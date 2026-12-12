@@ -490,5 +490,6 @@ So you can answer customers honestly:
 - **Printable invoices, data import, customer-managed staff, billing** — none built: invoices are
   not rendered or emailed, data is entered by hand or through the API, you add every user, and every
   tenant gets the whole product.
-- **Single sign-on** (SAML/OIDC) — not built; people sign in with email and password.
+- **Single sign-on** — OIDC is built but off by default (README "Single sign-on (OIDC)": one secret, three
+  flags and a per-tenant provider); SAML and SCIM are not built, and a sign-in never creates an account.
 - **File attachments** — no object storage is configured.
