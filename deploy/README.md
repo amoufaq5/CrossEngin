@@ -257,7 +257,26 @@ RLS-bypassing role is one of its refusals above.
   switching to it connects the API as the owner, or grants the app role `CREATE ON SCHEMA public` —
   and either way the API then owns the entity tables, so on those tables the store's own `tenant_id`
   predicates are again the only isolation. `--per-tenant-manifests` on that store additionally
-  creates one schema per tenant, which needs `CREATE` on the database.
+  creates one schema per tenant, which needs `CREATE` on the database — and the confined app role
+  holds none, so without the next paragraph every tenant's activated manifest is refused
+  (`42501 permission denied for database`, measured) and served from the JSONB fallback.
+  **Set `TENANT_SCHEMA_OWNER=crossengin_tenant_schemas`** (ADR-0491) and the `app-role` step
+  provisions a `NOLOGIN` role that owns the per-tenant schemas and nothing else (`NOSUPERUSER`,
+  `NOBYPASSRLS`, a member of no role, holding `CREATE` on the database and `USAGE` on `public`),
+  grants it to the app role `WITH INHERIT FALSE, SET TRUE`, and moves any `t_<hex>` schema the app
+  role already owns (with its tables) to it. The API then `SET LOCAL ROLE`s to it for the one
+  transaction that applies a tenant's DDL and grants itself `USAGE` and DML on the schema, so it
+  serves a tenant's tables **without owning them** — row-level security now confines it there too,
+  where as their owner it bypassed every policy. The boot line `[tenant-schema] per-tenant schemas
+  are created as and owned by …` asks Postgres whether the API can `SET ROLE` to it and whether it
+  holds `CREATE`, rather than trusting the variable. The step refuses a name equal to the app role or
+  the owner, a role it did not create, and one that has since gained a membership or a table in
+  `meta`/`public`. It needs the app-role split: with `POSTGRES_APP_USER` naming the owner the step
+  provisions nothing, and the API (a superuser then) owns what it creates as before. A session that
+  issues `SET ROLE` to it *is* the schemas' owner, so the confinement holds for the API's ordinary
+  statements and not against one that can issue arbitrary SQL — the same reach the app role had when
+  it owned the schemas itself. Unsetting the variable later leaves the role and its schemas as they are; on
+  Postgres before 16 a membership always carries `SET`, so the app role is made `NOINHERIT` instead.
 - **The Article 17 deletion pipeline** (run by `--tenant-deletion-routes` and `--deletion-runner-ms`)
   refuses every deletion on a confined session with `rls_would_confine_this_session`, by design: the
   shared-table erasure asks Postgres before it deletes anything, because a `DELETE` the policies
@@ -295,11 +314,18 @@ RLS-bypassing role is one of its refusals above.
   `table_privilege_missing` before anything is destroyed and handed back for a retry. Its line reads
   `a dedicated role` at info level, and a role holding more than this — a membership, an owned
   table, an `UPDATE`, a `DELETE` on a table the erasure retains — reads `broader than the erasure needs` at warning level.
-  **What it cannot do is `DROP SCHEMA` a per-tenant `t_<hex>` schema**, because that needs the
-  schema's owner and membership is refused: on a deployment with `--per-tenant-manifests` (which
-  creates them, on `--store pg-columns`) or `--tenant-erasure-routes` the boot line says so, and the
+  **It drops a per-tenant `t_<hex>` schema only through `TENANT_SCHEMA_OWNER`** (ADR-0491).
+  `DROP SCHEMA` needs the schema's owner, so the one membership the step grants it is in that role,
+  `WITH INHERIT TRUE, SET FALSE` — it can drop the schemas and cannot become the role that creates
+  them — and only while that role is still the narrow one `app-role` made: any other membership is
+  still refused, and so is this one once the owner holds more than the per-tenant schemas. It does
+  inherit that role's `CREATE` on the database, which lets it create a schema and nothing in `meta`.
+  The `[deletion]` line asks the same narrowness of Postgres and reads `a dedicated role` with it.
+  Without `TENANT_SCHEMA_OWNER`, on a deployment with `--per-tenant-manifests` (which creates them,
+  on `--store pg-columns`) or `--tenant-erasure-routes` the boot line says it can drop none, the
   schema-erasure routes answer `503 schema_not_droppable` for an existing schema rather than failing
-  partway. Such a deployment runs its deletions as the owner. The owner (`POSTGRES_USER`) still works
+  partway, and a deletion of such a tenant is released `preflight/schema_not_droppable` before
+  anything is destroyed (ADR-0477). The owner (`POSTGRES_USER`) still works
   for all three surfaces and the step leaves it alone, but in the official image it is a
   **superuser**, so a compromise of the internet-facing `api` process then yields the whole database
   server (`COPY … TO PROGRAM` included); the boot line warns of it on every start.

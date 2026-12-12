@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { TENANT_STATUSES } from "./platform-tenants.js";
 import {
+  REPLAY_TENANT_STATUSES,
+  unreachableInSweep,
   REPLAY_SCOPE_SUPPORT,
   REPLAY_SUBSYSTEMS,
   SCOPE_NONE,
@@ -268,5 +271,29 @@ describe("selectReplaySubsystems (ADR-0483)", () => {
     expect(sel.selected).toEqual([...REPLAY_SUBSYSTEMS]);
     expect(summarizeReplay(await runReplaySections(conn, PLATFORM, sel.selected, {}, 10)).ok).toBe(false);
     expect(summarizeReplay([]).ok).toBe(true); // why the floor exists
+  });
+});
+
+describe("the --all-tenants sweep (ADR-0491)", () => {
+  it("visits every tenant status, not the cron scheduler's `active` alone", () => {
+    expect([...REPLAY_TENANT_STATUSES].sort()).toEqual([...TENANT_STATUSES].sort());
+    expect(REPLAY_TENANT_STATUSES).toContain("suspended");
+    expect(REPLAY_TENANT_STATUSES).toContain("deleted");
+  });
+
+  it("calls a tenant-only subsystem read when the tenant loop ran, even over zero tenants", () => {
+    // Measured live before this: with no active tenant, access_reviews printed NOT READ and a clean
+    // deployment's sweep exited 1.
+    expect(unreachableInSweep(["access_reviews", "dr", "incidents"], ["tenant", "platform", "unscoped"])).toEqual(
+      [],
+    );
+  });
+
+  it("still names a subsystem no visited coverage can serve", () => {
+    expect(unreachableInSweep(["access_reviews", "incidents"], ["platform"])).toEqual([
+      "access_reviews",
+      "incidents",
+    ]);
+    expect(unreachableInSweep(["dr"], ["platform"])).toEqual([]);
   });
 });

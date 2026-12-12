@@ -1886,6 +1886,63 @@ describe("the Article 17 pipeline connects as a dedicated eraser role, not the s
   });
 });
 
+describe("per-tenant schemas are owned by a narrow role the API SET ROLEs to and the eraser inherits (ADR-0491)", () => {
+  const strip = (path: string): string =>
+    readFileSync(resolve(here, path), "utf8")
+      .split("\n")
+      .filter((l) => !l.trim().startsWith("--"))
+      .join("\n");
+  const app = strip("../../../deploy/postgres/roles/app-role.sql");
+  const eraser = strip("../../../deploy/postgres/roles/eraser-role.sql");
+
+  it("passes one variable to both role steps and the API, opt-in and commented in .env.example", () => {
+    for (const service of ["app-role", "eraser-role"]) {
+      expect(liveLines(composeService(COMPOSE, service)), service).toContain(
+        "CROSSENGIN_TENANT_SCHEMA_OWNER: ${TENANT_SCHEMA_OWNER:-}",
+      );
+    }
+    expect(liveLines(composeService(COMPOSE, "api"))).toContain("TENANT_SCHEMA_OWNER: ${TENANT_SCHEMA_OWNER:-}");
+    const env = readFileSync(resolve(here, "../../../deploy/.env.example"), "utf8");
+    expect(env).toMatch(/^#TENANT_SCHEMA_OWNER=crossengin_tenant_schemas$/m);
+    expect(env).not.toMatch(/^TENANT_SCHEMA_OWNER=/m);
+  });
+
+  it("app-role makes it NOLOGIN, gives the app SET without INHERIT, and moves app-owned tenant schemas to it", () => {
+    expect(app).toContain("\\getenv tenant_owner CROSSENGIN_TENANT_SCHEMA_OWNER");
+    expect(app).toContain("format('CREATE ROLE %I NOLOGIN', :'tenant_owner')");
+    expect(app).toContain("'ALTER ROLE %I WITH NOLOGIN NOCREATEDB NOCREATEROLE%s%s%s'");
+    expect(app).toContain("format('GRANT %I TO %I WITH INHERIT FALSE, SET TRUE', :'tenant_owner', :'app_user')");
+    expect(app).toContain("format('ALTER SCHEMA %I OWNER TO %I', n.nspname, :'tenant_owner')");
+    // Refusals before the role is created or altered.
+    expect(app.indexOf("a role this step did not create")).toBeLessThan(
+      app.indexOf("format('CREATE ROLE %I NOLOGIN', :'tenant_owner')"),
+    );
+    // The opt-out quits before any of it: an API connecting as the owner owns its schemas anyway.
+    expect(app.indexOf("AS app_is_owner \\gset")).toBeLessThan(app.indexOf("AS tenant_owner_unset \\gset"));
+  });
+
+  it("eraser-role exempts exactly that membership, only while the owner is narrow, and grants it inheriting and not SET-able", () => {
+    expect(eraser).toContain("\\set tenant_marker 'crossengin:tenant-schema-owner'");
+    const refusal = eraser.indexOf("AND NOT (coalesce(shobj_description(g.oid, 'pg_authid'), '') = :'tenant_marker'");
+    expect(refusal).toBeGreaterThan(0);
+    for (const clause of [
+      "AND NOT g.rolcanlogin AND NOT g.rolsuper AND NOT g.rolbypassrls",
+      "AND NOT EXISTS (SELECT 1 FROM pg_auth_members gm WHERE gm.member = g.oid)",
+      "WHERE gn.nspname IN ('meta', 'public') AND gc.relowner = g.oid)",
+    ]) {
+      expect(eraser, clause).toContain(clause);
+    }
+    expect(eraser).toContain("format('GRANT %I TO %I WITH INHERIT TRUE, SET FALSE', :'tenant_owner', :'eraser_user')");
+    // Inside the transaction that recomputes every grant, and still no pg_has_role anywhere.
+    const grant = eraser.indexOf("WITH INHERIT TRUE, SET FALSE");
+    expect(grant).toBeGreaterThan(eraser.indexOf("BEGIN;"));
+    expect(grant).toBeLessThan(eraser.indexOf("COMMIT;"));
+    expect(eraser).not.toContain("pg_has_role(");
+    // A holder the variable no longer pairs with the owner loses the membership on the next up.
+    expect(eraser).toContain("AND NOT (e.rolname = :'eraser_user' AND g.rolname = :'tenant_owner')");
+  });
+});
+
 describe("the owner builds --store pg's unique indexes before the confined API starts (ADR-0423)", () => {
   const AI_COMPOSE = resolve(here, "../../../deploy/docker-compose.ai.yml");
   const api = liveLines(composeService(COMPOSE, "api"));

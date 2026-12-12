@@ -7,6 +7,7 @@ import {
   applyTenantManifestSchema,
   resolveTenantSchema,
   TENANT_SCHEMA_LOCK_SQL,
+  tenantSchemaServingGrants,
 } from "./tenant-schema-apply.js";
 import { SEARCH_FUNCTION_PRESENT_ROW, SEARCH_FUNCTION_PROBE_MATCH } from "./search-function.js";
 import { tenantSchemaName } from "./tenant-schema.js";
@@ -375,6 +376,56 @@ describe("applyTenantManifestSchema", () => {
  * `ColumnMappedEntityStore.ensureSchema` — so `unique: true` was enforced for one and not the
  * other, which is the increment's own class one applier over.
  */
+describe("applyTenantManifestSchema — a declared schema owner (ADR-0491)", () => {
+  it("becomes the owner first thing in the transaction, so the schema and every table are its", async () => {
+    const cap = capturePg();
+    await applyTenantManifestSchema(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]), {
+      ownerRole: "crossengin_tenant_schemas",
+    });
+    const all = cap.sql();
+    const begin = all.indexOf("BEGIN");
+    // SET LOCAL, so the role ends with the transaction and cannot leak onto a pooled connection.
+    expect(all[begin + 1]).toBe('SET LOCAL ROLE "crossengin_tenant_schemas"');
+    expect(all.indexOf('SET LOCAL ROLE "crossengin_tenant_schemas"')).toBeLessThan(
+      all.findIndex((s) => s.startsWith("CREATE SCHEMA")),
+    );
+  });
+
+  it("grants the session role what the store issues, after every table and index, inside the transaction", async () => {
+    const cap = capturePg();
+    const result = await applyTenantManifestSchema(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]), {
+      ownerRole: "crossengin_tenant_schemas",
+    });
+    const all = cap.sql();
+    const grants = tenantSchemaServingGrants(SCHEMA);
+    expect(grants).toEqual([
+      `GRANT USAGE ON SCHEMA "${SCHEMA}" TO SESSION_USER;`,
+      `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "${SCHEMA}" TO SESSION_USER;`,
+    ]);
+    const first = all.indexOf(grants[0] ?? "");
+    expect(first).toBeGreaterThan(all.findIndex((s) => s.includes("CREATE POLICY")));
+    expect(first).toBeLessThan(all.indexOf("COMMIT"));
+    expect(all.indexOf(grants[1] ?? "")).toBe(first + 1);
+    // What ran is what an operator reads back, so the grants are in it.
+    expect(result.statements.slice(-2)).toEqual(grants);
+  });
+
+  it("issues neither the role change nor the grants without one — the serving role owns, as before", async () => {
+    const cap = capturePg();
+    await applyTenantManifestSchema(cap.conn, TENANT, manifestOf([ACCOUNT]));
+    expect(cap.sql().some((s) => s.startsWith("SET LOCAL ROLE"))).toBe(false);
+    expect(cap.sql().some((s) => s.includes("TO SESSION_USER"))).toBe(false);
+  });
+
+  it("refuses an owner name it would have to quote into nonsense, before any statement", async () => {
+    const cap = capturePg();
+    await expect(
+      applyTenantManifestSchema(cap.conn, TENANT, manifestOf([ACCOUNT]), { ownerRole: 'x"; DROP' }),
+    ).rejects.toThrow();
+    expect(cap.sql()).toEqual([]);
+  });
+});
+
 describe("applyTenantManifestSchema — declared uniqueness", () => {
   const PRODUCT: Entity = {
     name: "Product",

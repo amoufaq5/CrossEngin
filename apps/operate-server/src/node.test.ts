@@ -924,11 +924,13 @@ describe("runVerifyChain — the anchor audit's chain argument", () => {
     const census = body.indexOf("storedVerdictCensusFrom(");
     expect(census, "storedVerdictCensusFrom call").toBeGreaterThan(-1);
     expect(census).toBeLessThan(body.indexOf("verifyChainForAudit("));
-    expect(body).toMatch(/return \{[^}]*storedVerdicts[^}]*\}/);
     expect(body).toMatch(/new PostgresIntegrityVerdictStore\(conn, schemaOpt\)/);
     expect(body).toMatch(
       /verifyChainWitnessMemory\(\{[\s\S]*?correspondenceChain: verification\.correspondenceChain/,
     );
+    // And the census reaches the comparison (ADR-0491): read and then dropped, it would leave the
+    // command answering the cut chain its open question 6 named.
+    expect(body).toMatch(/verifyChainWitnessMemory\(\{[\s\S]*?census: storedVerdicts/);
     expect(body).toMatch(/return \{[^}]*witnessMemory[^}]*\}/);
   });
 });

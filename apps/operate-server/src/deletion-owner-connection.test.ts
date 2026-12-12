@@ -79,6 +79,8 @@ function probeConn(opts: {
   /** The serving connection's role, and whether this one inherits it. */
   readonly creatorRole?: string;
   readonly inheritsCreator?: boolean;
+  /** Whether a declared per-tenant schema owner is still the narrow role (ADR-0491). */
+  readonly narrowOwner?: boolean;
   /** `schema.table (PRIVILEGE)` the pipeline-privilege probe answers ungranted. */
   readonly pipelineUngranted?: readonly string[];
   /** Per-tenant schema names, and whether this role may drop each. */
@@ -117,6 +119,11 @@ function probeConn(opts: {
           ],
           rowCount: 1,
         };
+      }
+      // Before the future-schema branch: both statements end in the same `WHERE r.rolname = $1`, and
+      // a shape match must be specific to its statement and not merely true of it (ADR-0363).
+      if (text.includes("AS narrow FROM pg_roles r")) {
+        return { rows: [{ narrow: opts.narrowOwner === true }], rowCount: 1 };
       }
       if (text.includes("FROM pg_roles r WHERE r.rolname = $1")) {
         return { rows: [{ droppable: opts.inheritsCreator === true }], rowCount: 1 };
@@ -328,6 +335,57 @@ describe("probeDeletionConnection", () => {
       { futureSchemaCreator: creator.conn },
     );
     expect(droppable).toMatchObject({ futureSchemas: { kind: "droppable", owner: "crossengin" } });
+  });
+
+  it("does not count membership in a narrow per-tenant schema owner as breadth, and asks about that owner (ADR-0491)", async () => {
+    const creator = probeConn({ role: "crossengin_app" });
+    const p = probeConn({
+      role: "crossengin_eraser",
+      memberships: ["crossengin_tenant_schemas"],
+      narrowOwner: true,
+      inheritsCreator: true,
+    });
+    const probe = await probeDeletionConnection(p.conn, {
+      futureSchemaCreator: creator.conn,
+      tenantSchemaOwner: "crossengin_tenant_schemas",
+    });
+    expect(probe).toMatchObject({
+      kind: "can_complete",
+      posture: "dedicated",
+      breadth: [],
+      futureSchemas: { kind: "droppable", owner: "crossengin_tenant_schemas" },
+    });
+    // The owner is the role it asks about, not the serving role that only SET ROLEs to it.
+    const future = p.calls.find((c) => c.text.includes("AS droppable") && c.text.includes("pg_roles"));
+    expect(future?.params).toEqual(["crossengin_tenant_schemas"]);
+    expect(creator.calls).toEqual([]);
+    if (probe.kind === "unreachable") throw new Error("unreachable");
+    expect(formatDeletionConnectionLine("configured", probe).level).toBe("info");
+    // The narrowness is asked of the role, with the schema prefix the deletion uses.
+    const asked = p.calls.find((c) => c.text.includes("AS narrow"));
+    expect(asked?.params).toEqual(["crossengin_tenant_schemas", "t_"]);
+  });
+
+  it("counts that membership as breadth once the owner holds more than the per-tenant schemas, and any other membership always", async () => {
+    const widened = await probeDeletionConnection(
+      probeConn({ role: "crossengin_eraser", memberships: ["crossengin_tenant_schemas"], narrowOwner: false }).conn,
+      { tenantSchemaOwner: "crossengin_tenant_schemas" },
+    );
+    expect(widened).toMatchObject({ posture: "broader", breadth: ["a member of crossengin_tenant_schemas"] });
+    const other = await probeDeletionConnection(
+      probeConn({
+        role: "crossengin_eraser",
+        memberships: ["crossengin_app", "crossengin_tenant_schemas"],
+        narrowOwner: true,
+      }).conn,
+      { tenantSchemaOwner: "crossengin_tenant_schemas" },
+    );
+    expect(other).toMatchObject({ posture: "broader", breadth: ["a member of crossengin_app"] });
+    // Undeclared, the same membership is breadth: the exemption is the declaration, never the name.
+    const undeclared = await probeDeletionConnection(
+      probeConn({ role: "crossengin_eraser", memberships: ["crossengin_tenant_schemas"], narrowOwner: true }).conn,
+    );
+    expect(undeclared).toMatchObject({ posture: "broader" });
   });
 
   it("names a missing INSERT on a table the pipeline appends to as a missing grant (ADR-0458)", async () => {

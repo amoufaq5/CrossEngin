@@ -31,6 +31,7 @@ import {
   integrityVerdictInputFor,
   storedIntegrityReportFor,
   storedReportMismatches,
+  storedVerdictClaimOf,
   withPlatformAudit,
   type IntegrityVerdictAnchor,
   type IntegrityProofReportLike,
@@ -502,6 +503,60 @@ describe("integrity-verdict-store — projection and id", () => {
         sha256(integrityVerdictPayload(fullReportFor(report))),
       );
     }
+  });
+});
+
+describe("integrity-verdict-store — the census binding (ADR-0491)", () => {
+  it("binds a row to exactly the digest its chain entry committed to", () => {
+    // The census's whole premise: the recorded digest and the report's recomputed digest are both
+    // the chain entry's own `payloadSha256`, so a row can be asked of the chain by content.
+    const report = reportFor();
+    const stored = storedIntegrityReportFor(report);
+    const committed = sha256(integrityVerdictPayload(fullReportFor(report)));
+    expect(storedVerdictClaimOf(rowFor(stored))).toEqual({
+      verdictId: integrityVerdictIdFor(stored),
+      recordedDigest: committed,
+      reportDigest: committed,
+    });
+  });
+
+  it("is unmoved by the column edit that empties the baseline", () => {
+    // `verdict := 'unproven'` is what takes a row out of `latestBaseline`, and `rowToRecord` refuses
+    // such a row as disagreeing with its report. The census reads neither, so the row still speaks.
+    const stored = storedIntegrityReportFor(reportFor());
+    const flipped = storedVerdictClaimOf(rowFor(stored, { verdict: "unproven", chain_sequence_number: null, chain_entry_hash: null }));
+    expect(flipped).toEqual(storedVerdictClaimOf(rowFor(stored)));
+  });
+
+  it("keeps the two digests apart when one column was edited, and drops what is not a digest", () => {
+    const stored = storedIntegrityReportFor(reportFor());
+    const edited = storedVerdictClaimOf(rowFor(stored, { payload_sha256: "a".repeat(64) }));
+    expect(edited.recordedDigest).toBe("a".repeat(64));
+    expect(edited.reportDigest).toBe(integrityVerdictPayloadSha256(stored));
+    const garbage = storedVerdictClaimOf(rowFor(stored, { report: { kind: "x" }, payload_sha256: "not-hex" }));
+    expect(garbage).toMatchObject({ recordedDigest: null, reportDigest: null });
+  });
+
+  it("reads only the binding columns, every row in scope, under the scope's own context", async () => {
+    const stored = storedIntegrityReportFor(reportFor());
+    const sqls: string[] = [];
+    const conn: PgConnection = {
+      query: (async (sql: string, params?: unknown[]) => {
+        sqls.push(`${sql} ${JSON.stringify(params ?? [])}`);
+        if (sql.includes("set_config")) return { rows: [], rowCount: 0 };
+        return { rows: [rowFor(stored)], rowCount: 1 };
+      }) as PgConnection["query"],
+      transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
+      withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+      close: (async () => undefined) as PgConnection["close"],
+    };
+    const claims = await new PostgresIntegrityVerdictStore(conn).chainClaims({ kind: "tenant", tenantId: TENANT_A });
+    expect(claims).toHaveLength(1);
+    const select = sqls.find((q) => q.startsWith("SELECT verdict_id"));
+    expect(select).toContain("SELECT verdict_id, payload_sha256, report FROM meta.audit_integrity_verdicts");
+    expect(select).toContain("WHERE tenant_id = $1");
+    expect(select).not.toMatch(/LIMIT/);
+    expect(sqls.some((q) => q.includes("set_config") && q.includes(TENANT_A))).toBe(true);
   });
 });
 

@@ -49,10 +49,38 @@ export interface TenantSchemaOptions {
    * because it reaches DDL.
    */
   readonly schema?: string;
+  /**
+   * The role the tenant's schema and every table in it are created as and owned by, which the
+   * application `SET LOCAL ROLE`s to for its one transaction (ADR-0491). Absent, the session's own
+   * role creates and owns them, as before.
+   *
+   * Why a role other than the serving one owns them, measured on PG 16 as the shipped serving role:
+   * the confined app role cannot create a schema at all (`42501 permission denied for database`, so
+   * every per-tenant manifest was refused to the JSONB fallback — ADR-0440's open item), and where an
+   * operator granted it `CREATE` the schema it created was owned by the app role — which the Article
+   * 17 deletion role could drop only as a member of the app role, i.e. by inheriting `UPDATE` on
+   * every `meta` table with `BYPASSRLS` beside it (ADR-0477's open question). A NOLOGIN role that owns
+   * the per-tenant schemas and nothing else is what both the app (to create them) and the deletion
+   * role (to drop them) can be granted without being granted anything more.
+   *
+   * After the DDL, the **session** role is granted `USAGE` on the schema and DML on every table in
+   * it, because it is the role that serves them and it no longer owns them — so row-level security
+   * now confines it on its own tenant's tables, where as their owner it bypassed every policy.
+   */
+  readonly ownerRole?: string;
 }
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
 const MAX_IDENTIFIER_LEN = 63;
+
+/** What the serving role is granted on a schema another role owns (ADR-0491). */
+export function tenantSchemaServingGrants(schema: string): readonly string[] {
+  const q = quoteIdent(schema);
+  return [
+    `GRANT USAGE ON SCHEMA ${q} TO SESSION_USER;`,
+    `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${q} TO SESSION_USER;`,
+  ];
+}
 
 /**
  * The schema one tenant's tables live in: the explicit override if given,
@@ -248,12 +276,17 @@ export async function applyTenantManifestSchema(
   const joinPlans = joinTablePlansForManifest(manifest, { schema });
   const deletePolicies = relationDeleteIndex(manifest);
   const hash = manifestHash(manifest);
+  // Quoted once here, before the extensions are touched, so an unsafe name throws having issued nothing.
+  const ownerRole = opts.ownerRole === undefined ? null : quoteIdent(opts.ownerRole);
 
   // Outside the transaction: an extension is database-wide shared ground, and one
   // tenant's refusal must not roll back an install another tenant now depends on.
   await ensureColumnStoreExtensions(conn, plansRequirePgcrypto(plans));
 
   return conn.transaction(async (tx) => {
+    // First, so the schema and every object below are created as — and owned by — that role.
+    // `SET LOCAL`, so the role ends with this transaction and cannot leak onto a pooled connection.
+    if (ownerRole !== null) await tx.query(`SET LOCAL ROLE ${ownerRole}`);
     await tx.query(TENANT_SCHEMA_LOCK_SQL, [schema]);
     // Before introspecting: on a first activation the schema does not exist, and
     // an absent schema introspects as "no tables", which is what it is.
@@ -301,6 +334,16 @@ export async function applyTenantManifestSchema(
             cause: uniqueIndexRefusalCause(error),
           });
         }
+      }
+    }
+    // The serving role no longer owns what it serves, so it is granted what it issues: the four
+    // statements the store runs, on every table in the schema, re-granted on every application so a
+    // table a later manifest added is covered. `SESSION_USER` because `CURRENT_USER` is the owner role
+    // here, and granting the owner its own tables is a no-op.
+    if (ownerRole !== null) {
+      for (const stmt of tenantSchemaServingGrants(schema)) {
+        await tx.query(stmt);
+        executed.push(stmt);
       }
     }
     // `statements` is what *ran*, which its own contract says, so a refused index is in

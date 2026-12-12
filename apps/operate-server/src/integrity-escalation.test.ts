@@ -32,6 +32,7 @@ import {
   type CompromiseCause,
   type IntegrityProofReport,
 } from "./integrity-proof.js";
+import { noStoredVerdictCensus } from "./stored-verdict-census.js";
 import { noWitnessMemory } from "./witness-memory.js";
 
 const TENANT_A = "11111111-1111-1111-1111-111111111111";
@@ -730,6 +731,7 @@ describe("IntegrityEscalator — every compromise cause has a key that explains 
         attestedTail: 5,
         attestedAt: AT,
         detail: null,
+        census: noStoredVerdictCensus(),
       },
     },
     verdict_disagrees_with_chain: {
@@ -740,6 +742,21 @@ describe("IntegrityEscalator — every compromise cause has a key that explains 
         attestedTail: 5,
         attestedAt: AT,
         detail: null,
+        census: noStoredVerdictCensus(),
+      },
+    },
+    // The census half (ADR-0491): its own key, because its evidence is rows and not one baseline.
+    stored_verdict_absent_from_chain: {
+      anchors: cleanAnchors(),
+      witnessMemory: {
+        ...noWitnessMemory(),
+        census: {
+          outcome: "absent_from_chain",
+          rows: 3,
+          absent: 1,
+          unbound: 0,
+          absentVerdictIds: ["aiv_0123456789abcdef0123456789abcdef"],
+        },
       },
     },
   };

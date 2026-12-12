@@ -11,9 +11,10 @@
 --
 -- BYPASSRLS takes the restrictive `FOR DELETE USING (false)` fences out of play for this role, so the
 -- absence of a grant is the only protection the retained tables have against it. That is why every
--- grant below is derived from what the pipeline issues and nothing is inherited: the script refuses
--- any role membership in either direction, and the API's `[deletion]` line reports a role holding a
--- membership, an owned table, an UPDATE or a DELETE on a retained table as broader than it needs.
+-- grant below is derived from what the pipeline issues and nothing else is inherited: the script
+-- refuses any role membership in either direction but one — the narrow per-tenant schema owner,
+-- below (ADR-0491) — and the API's `[deletion]` line reports a role holding any other membership, an
+-- owned table, an UPDATE or a DELETE on a retained table as broader than it needs.
 --
 -- What it can do, measured against the pipeline (ADR-0458; `DELETION_PIPELINE_PRIVILEGES` in
 -- packages/tenant-lifecycle-pg is the list the API asks about at boot and before the first DELETE):
@@ -34,10 +35,13 @@
 -- Nothing else: no UPDATE anywhere (the request's transition and the tenant row's move stay on the app
 -- role's connection), no read of `meta.users`, of other tables' rows or of any table created later.
 --
--- What it deliberately cannot do: DROP a per-tenant `t_<hex>` schema. That needs ownership of the
--- schema, i.e. membership in the role that created it, and membership is refused here. A deployment
--- with per-tenant schemas runs its deletions as their owner; the `[deletion]` boot line says so, and
--- the schema-erasure route answers `schema_not_droppable`.
+-- What it can do only through TENANT_SCHEMA_OWNER: DROP a per-tenant `t_<hex>` schema (ADR-0491).
+-- That needs ownership of the schema, i.e. membership in the role that created it. When the variable
+-- names the NOLOGIN owner the app-role step provisions — owning the per-tenant schemas and nothing
+-- else — this role is made a member WITH INHERIT TRUE, SET FALSE, which reaches exactly those schemas
+-- (and the owner's CREATE on the database). Without it, a deletion of such a tenant is released
+-- `preflight/schema_not_droppable` before anything is destroyed (ADR-0477), and the `[deletion]` boot
+-- line says it can drop none.
 --
 -- Run by the one-shot `eraser-role` service on EVERY `up`, after `migrate`, as POSTGRES_USER. Every
 -- statement is idempotent and the grants are recomputed from the catalog inside one transaction, so
@@ -58,6 +62,11 @@
 \getenv app_user CROSSENGIN_APP_DB_USER
 \getenv app_password CROSSENGIN_APP_DB_PASSWORD
 \getenv owner_password PGPASSWORD
+\getenv tenant_owner CROSSENGIN_TENANT_SCHEMA_OWNER
+\if :{?tenant_owner}
+\else
+  \set tenant_owner ''
+\endif
 \if :{?eraser_user}
 \else
   \set eraser_user ''
@@ -79,6 +88,11 @@
   \set owner_password ''
 \endif
 \set marker 'crossengin:eraser-role'
+-- The one membership this role may hold (ADR-0491): in the per-tenant schema owner the app-role step
+-- provisions under TENANT_SCHEMA_OWNER, and only while that role is still what the step made it —
+-- NOLOGIN, NOSUPERUSER, NOBYPASSRLS, a member of nothing, owning no table in meta or public. Through it
+-- the deletion role can DROP a per-tenant schema, which needs ownership and nothing narrower grants.
+\set tenant_marker 'crossengin:tenant-schema-owner'
 
 -- The refusals run before anything is touched, the retirement included: a refused run must leave
 -- every role exactly as it found it (measured live, ADR-0458: a refused DELETION_PGUSER naming the
@@ -114,7 +128,16 @@ SELECT format('DO $r$ BEGIN RAISE EXCEPTION %L; END $r$', refusal)
       -- TO PROGRAM. Asked of pg_auth_members, which a superuser attribute cannot answer for, so it is
       -- right whatever the role's attributes are now.
       WHEN EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles e ON e.oid = m.member
-                    WHERE e.rolname = :'eraser_user') THEN
+                     JOIN pg_roles g ON g.oid = m.roleid
+                    WHERE e.rolname = :'eraser_user'
+                      -- Any role app-role made a tenant-schema owner, not only the one the variable
+                      -- names now: when it no longer names it, the step below revokes the membership,
+                      -- and refusing here first would make unsetting the variable a dead end.
+                      AND NOT (coalesce(shobj_description(g.oid, 'pg_authid'), '') = :'tenant_marker'
+                               AND NOT g.rolcanlogin AND NOT g.rolsuper AND NOT g.rolbypassrls
+                               AND NOT EXISTS (SELECT 1 FROM pg_auth_members gm WHERE gm.member = g.oid)
+                               AND NOT EXISTS (SELECT 1 FROM pg_class gc JOIN pg_namespace gn ON gn.oid = gc.relnamespace
+                                                WHERE gn.nspname IN ('meta', 'public') AND gc.relowner = g.oid))) THEN
         'eraser-role: ' || :'eraser_user' || ' is a member of '
         || (SELECT string_agg(g.rolname, ', ' ORDER BY g.rolname)
               FROM pg_auth_members m JOIN pg_roles e ON e.oid = m.member JOIN pg_roles g ON g.oid = m.roleid
@@ -173,6 +196,19 @@ SELECT stmt
  WHERE shobj_description(r.oid, 'pg_authid') = :'marker'
    AND r.rolname <> :'eraser_user'
    AND r.rolname <> current_user
+\gexec
+
+-- The per-tenant schema owner's membership follows the same rule: it is held by the role
+-- DELETION_PGUSER names, and only while TENANT_SCHEMA_OWNER names that owner. Any other holder this
+-- step could have given it to — a retired eraser, or the current one after TENANT_SCHEMA_OWNER was
+-- unset or renamed — loses it here.
+SELECT format('REVOKE %I FROM %I', g.rolname, e.rolname)
+  FROM pg_auth_members m
+  JOIN pg_roles g ON g.oid = m.roleid
+  JOIN pg_roles e ON e.oid = m.member
+ WHERE coalesce(shobj_description(g.oid, 'pg_authid'), '') = :'tenant_marker'
+   AND coalesce(shobj_description(e.oid, 'pg_authid'), '') LIKE :'marker' || '%'
+   AND NOT (e.rolname = :'eraser_user' AND g.rolname = :'tenant_owner')
 \gexec
 
 SELECT (:'eraser_user' = '') AS eraser_unset \gset
@@ -276,12 +312,29 @@ SELECT format('GRANT SELECT, DELETE ON %I.%I TO %I', n.nspname, c.relname, :'era
    AND EXISTS (SELECT 1 FROM pg_policy p
                 WHERE p.polrelid = c.oid AND p.polname = c.relname || '_tenant_isolation')
 \gexec
+
+-- The per-tenant schemas (ADR-0491): membership in their owner, inheriting and never SET-able, so a
+-- deletion can DROP SCHEMA one and cannot become the role that creates them. Refused here rather than
+-- skipped when TENANT_SCHEMA_OWNER names a role the app-role step has not made, since then deletions
+-- would be refused schema_not_droppable for every per-tenant tenant and nothing would say why.
+SELECT format('DO $r$ BEGIN RAISE EXCEPTION %L; END $r$',
+  'eraser-role: TENANT_SCHEMA_OWNER names ' || :'tenant_owner'
+  || ', which the app-role step has not provisioned; run it first (docker compose up runs it before this step)')
+ WHERE :'tenant_owner' <> ''
+   AND NOT EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolname = :'tenant_owner'
+                    AND coalesce(shobj_description(r.oid, 'pg_authid'), '') = :'tenant_marker')
+\gexec
+SELECT CASE WHEN current_setting('server_version_num')::int >= 160000
+         THEN format('GRANT %I TO %I WITH INHERIT TRUE, SET FALSE', :'tenant_owner', :'eraser_user')
+         ELSE format('GRANT %I TO %I', :'tenant_owner', :'eraser_user') END
+ WHERE :'tenant_owner' <> ''
+\gexec
 COMMIT;
 
 -- The result, read back from the catalog rather than asserted: what the API's `[deletion]` line
 -- will say about this role.
 SELECT format(
-  'eraser-role: %s is ready -- superuser=%s bypassrls=%s memberships=%s; SELECT on %s and DELETE on %s meta tables, DELETE on %s retained, UPDATE on %s; DELETE on %s boot-schema tables; INSERT on %s of 3 append tables; owns %s tables',
+  'eraser-role: %s is ready -- superuser=%s bypassrls=%s memberships=%s; SELECT on %s and DELETE on %s meta tables, DELETE on %s retained, UPDATE on %s; DELETE on %s boot-schema tables; INSERT on %s of 3 append tables; owns %s tables; drops per-tenant schemas through %s',
   r.rolname, r.rolsuper, r.rolbypassrls,
   (SELECT count(*) FROM pg_auth_members m WHERE m.member = r.oid OR m.roleid = r.oid),
   (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -300,5 +353,7 @@ SELECT format(
     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND has_table_privilege(r.oid, c.oid, 'DELETE')),
   (SELECT count(*) FROM unnest(ARRAY['meta.tenant_tombstones', 'meta.forensic_chain_entries', 'meta.tenant_lifecycle_events']) t
     WHERE to_regclass(t) IS NOT NULL AND has_table_privilege(r.oid, to_regclass(t), 'INSERT')),
-  (SELECT count(*) FROM pg_class c WHERE c.relowner = r.oid AND c.relkind IN ('r', 'p'))) AS eraser_role
+  (SELECT count(*) FROM pg_class c WHERE c.relowner = r.oid AND c.relkind IN ('r', 'p')),
+  coalesce((SELECT string_agg(g.rolname, ', ') FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
+             WHERE m.member = r.oid), 'no role (TENANT_SCHEMA_OWNER unset)')) AS eraser_role
   FROM pg_roles r WHERE r.rolname = :'eraser_user';

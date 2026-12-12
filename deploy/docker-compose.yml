@@ -155,6 +155,8 @@ services:
       # lines, the password as a placeholder this script refuses (ADR-0424).
       CROSSENGIN_APP_DB_USER: ${POSTGRES_APP_USER:-${POSTGRES_USER}}
       CROSSENGIN_APP_DB_PASSWORD: ${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD}}
+      # The NOLOGIN role per-tenant schemas are created as (ADR-0491), opt-in; empty provisions none.
+      CROSSENGIN_TENANT_SCHEMA_OWNER: ${TENANT_SCHEMA_OWNER:-}
     volumes:
       - ./postgres/roles:/roles:ro
     entrypoint: ["psql"]
@@ -179,6 +181,9 @@ services:
       CROSSENGIN_ERASER_DB_PASSWORD: ${DELETION_PGPASSWORD:-}
       CROSSENGIN_APP_DB_USER: ${POSTGRES_APP_USER:-${POSTGRES_USER}}
       CROSSENGIN_APP_DB_PASSWORD: ${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD}}
+      # The deletion role is made a member of it, inheriting and never SET-able, so it can DROP a
+      # per-tenant schema (ADR-0491).
+      CROSSENGIN_TENANT_SCHEMA_OWNER: ${TENANT_SCHEMA_OWNER:-}
     volumes:
       - ./postgres/roles:/roles:ro
     entrypoint: ["psql"]
@@ -234,6 +239,9 @@ services:
       # the deletion flags is on the command below, so setting these alone changes nothing.
       DELETION_PGUSER: ${DELETION_PGUSER:-}
       DELETION_PGPASSWORD: ${DELETION_PGPASSWORD:-}
+      # The role per-tenant schemas are created as, which the API SET ROLEs to (ADR-0491). Only
+      # `--store pg-columns --per-tenant-manifests` creates one; empty keeps the API's own role.
+      TENANT_SCHEMA_OWNER: ${TENANT_SCHEMA_OWNER:-}
       NODE_ENV: production
       # Credentials reach the API through the environment, not through `command`, because argv is
       # readable by anyone who can run `ps` (ADR-0301). `${VAR:-}` passes an empty value when the

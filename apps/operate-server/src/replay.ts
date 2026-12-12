@@ -1,5 +1,7 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
 
+import { TENANT_STATUSES } from "./platform-tenants.js";
+
 /**
  * The read-only drift-replay surface: `operate-server replay`.
  *
@@ -163,6 +165,34 @@ export function scopeRefusal(
 /** The subsystems a given scope can serve, so the CLI can report a selection it will skip. */
 export function subsystemsServedBy(coverage: ReplayCoverage): readonly ReplaySubsystem[] {
   return REPLAY_SUBSYSTEMS.filter((s) => scopeRefusal(s, coverage) === null);
+}
+
+/**
+ * The tenant statuses `replay --all-tenants` visits (ADR-0491): every status. It read
+ * `PostgresTenantSource`'s default, `active` alone — a cron scheduler's answer — so a suspended or
+ * archived tenant's projections were never examined, and a deployment whose tenants were all retired
+ * (or that had none yet) reported every tenant-only subsystem `NOT READ` and exited 1 on a clean
+ * database. A drift sweep reads what is stored, and a retired tenant's rows are stored.
+ */
+export const REPLAY_TENANT_STATUSES: readonly string[] = Object.freeze([...TENANT_STATUSES]);
+
+/**
+ * What an `--all-tenants` sweep could never have read: a selected subsystem that no coverage kind the
+ * sweep *visited* can serve. Asked of the coverage kinds rather than of the sections produced, which
+ * is the difference that matters with zero tenants: the tenant loop ran and found no tenant, so a
+ * tenant-only subsystem was read completely — over nothing — rather than left unreached. Reporting it
+ * `NOT READ` there claimed a gap in a sweep that had none (ADR-0491, measured live).
+ */
+export function unreachableInSweep(
+  selected: readonly ReplaySubsystem[],
+  visited: readonly ReplayCoverage["kind"][],
+): readonly ReplaySubsystem[] {
+  const probe: Record<ReplayCoverage["kind"], ReplayCoverage> = {
+    tenant: { kind: "tenant", tenantId: "00000000-0000-4000-8000-000000000000" },
+    platform: { kind: "platform" },
+    unscoped: { kind: "unscoped" },
+  };
+  return selected.filter((sub) => !visited.some((kind) => scopeRefusal(sub, probe[kind]) === null));
 }
 
 /** Why the default selection left a subsystem out. */
