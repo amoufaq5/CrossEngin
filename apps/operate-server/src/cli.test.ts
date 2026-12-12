@@ -3386,3 +3386,46 @@ describe("--incident-role (ADR-0486)", () => {
     expect(entry).toContain("meta.audit_log");
   });
 });
+
+describe("--oidc-login (ADR-0490)", () => {
+  const base = [
+    "--pack", "erp-core", "--store", "pg", "--jwt-issuer", "https://i.test", "--jwt-audience", "https://a.test",
+  ];
+  const sso = ["--oidc-login", "--oidc-redirect-uri", "https://app.test/api/auth/oidc/callback"];
+
+  it("parses the three flags beside the login", () => {
+    const opts = parseServeArgs([...base, "--credential-login", ...sso, "--oidc-admin-role", "platform_admin"]);
+    expect(opts).toMatchObject({
+      oidcLogin: true,
+      oidcRedirectUri: "https://app.test/api/auth/oidc/callback",
+      oidcAdminRoles: ["platform_admin"],
+    });
+  });
+
+  it("defaults off with no redirect and no grant", () => {
+    expect(parseServeArgs(["--pack", "erp-core"])).toMatchObject({
+      oidcLogin: false,
+      oidcRedirectUri: null,
+      oidcAdminRoles: [],
+    });
+  });
+
+  it("refuses a repeated redirect URI rather than taking the last one", () => {
+    expect(() =>
+      parseServeArgs([...base, "--credential-login", ...sso, "--oidc-redirect-uri", "https://other.test/cb"]),
+    ).toThrow(/--oidc-redirect-uri was given twice/);
+  });
+
+  it("refuses each inert combination by name", () => {
+    expect(() => parseServeArgs([...base, ...sso])).toThrow(/--oidc-login requires --credential-login/);
+    expect(() => parseServeArgs([...base, "--credential-login", "--oidc-login"])).toThrow(
+      /--oidc-login requires --oidc-redirect-uri/,
+    );
+    expect(() =>
+      parseServeArgs([...base, "--credential-login", "--oidc-redirect-uri", "https://app.test/cb"]),
+    ).toThrow(/--oidc-redirect-uri requires --oidc-login/);
+    expect(() => parseServeArgs([...base, "--credential-login", "--oidc-admin-role", "x"])).toThrow(
+      /--oidc-admin-role requires --oidc-login/,
+    );
+  });
+});

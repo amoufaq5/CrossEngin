@@ -291,6 +291,13 @@ shared with the login; and the UI cannot present such a token. The single-VM gui
 [Going to production (auth)](./README.md#going-to-production-auth) lists the preconditions. See
 `operate-server --help` for the full flag surface.
 
+Single sign-on over OpenID Connect is the federated route, and it is off by default: set
+`OIDC_SSO_SECRET` beside the other secrets, add `--oidc-login`, `--oidc-redirect-uri
+https://<your Vercel domain>/api/auth/oidc/callback` and `--oidc-admin-role` to the command, and
+configure each tenant's provider — the single-VM guide's
+[Single sign-on (OIDC)](./README.md#single-sign-on-oidc) has the steps. SAML and SCIM are not
+built.
+
 ---
 
 ## 6. The AI Architect (open-source model)

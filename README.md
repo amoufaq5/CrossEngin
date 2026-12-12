@@ -99,8 +99,9 @@ not the same as served:
   `data-lineage` (the Art. 15 request lifecycle — contracts only:
   nothing imports the package) + `forensics` (legal hold).
 - **Access control.** `auth` (RBAC/ABAC) + `sso` (federation —
-  contracts only and imported by nothing, so no deployment offers
-  SAML, OIDC or SCIM sign-in) +
+  OIDC sign-in is served, off by default, through the ID-token
+  verifier `operate-server` imports; SAML and SCIM are contracts
+  only, so no deployment offers either) +
   `access-reviews` (SOC 2 CC6.3 periodic attestation).
 - **Runtime safety.** `feature-flags` (kill switches +
   gradual rollout) + `rate-limiting` (admission control) +

@@ -475,6 +475,17 @@ export interface ServeOptions {
    */
   readonly incidentRoles: readonly string[];
   /**
+   * Mount OpenID Connect sign-in (ADR-0490): `GET /v1/auth/oidc/start` and
+   * `POST /v1/auth/oidc/callback`, which exchange a verified IdP sign-in for this deployment's own
+   * session token. Requires `--credential-login` (its mint, its session material and its user
+   * store), `--oidc-redirect-uri`, and `OIDC_SSO_SECRET` in the environment.
+   */
+  readonly oidcLogin: boolean;
+  /** The web app's callback URL every tenant's provider registers. Required with `--oidc-login`. */
+  readonly oidcRedirectUri: string | null;
+  /** Roles permitted to configure a tenant's provider. Fail-closed: empty mounts no route. */
+  readonly oidcAdminRoles: readonly string[];
+  /**
    * Mount the public access-request intake and the operator's approval routes (ADR-0464). Refused
    * at parse without every grant an approval needs, because an approval creates a tenant,
    * provisions a user and sets a password, and a queue nobody can approve is a promise to customers
@@ -965,6 +976,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const platformUserRoles: string[] = [];
   const credentialAdminRoles: string[] = [];
   const incidentRoles: string[] = [];
+  let oidcLogin = false;
+  let oidcRedirectUri: string | null = null;
+  const oidcAdminRoles: string[] = [];
   let accessRequestRoutes = false;
   let accessRequestMaxPending: number | null = null;
   let accessRequestTtlHours: number | null = null;
@@ -1496,6 +1510,19 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--incident-role" || arg.startsWith("--incident-role=")) {
       incidentRoles.push(takeValue(arg, next, "--incident-role"));
+      i += consumed();
+    } else if (arg === "--oidc-login") {
+      oidcLogin = true;
+    } else if (arg === "--oidc-redirect-uri" || arg.startsWith("--oidc-redirect-uri=")) {
+      // Refused when repeated rather than last-wins: every tenant's provider registers this exact
+      // URL, so which of two values the code exchange sends must not depend on argv order.
+      if (oidcRedirectUri !== null) {
+        throw new CliUsageError("--oidc-redirect-uri was given twice; pass the web app's callback URL once");
+      }
+      oidcRedirectUri = takeValue(arg, next, "--oidc-redirect-uri");
+      i += consumed();
+    } else if (arg === "--oidc-admin-role" || arg.startsWith("--oidc-admin-role=")) {
+      oidcAdminRoles.push(takeValue(arg, next, "--oidc-admin-role"));
       i += consumed();
     } else if (arg === "--access-request-routes") {
       accessRequestRoutes = true;
@@ -2655,6 +2682,30 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   // rather than a routes flag: the credential routes are built from the material
   // `resolveCredentialAuth` returns, so without a login there is no pepper to hash under and the
   // grant would reach a route that was never mounted.
+  // Single sign-on mints through the password login's own material and reads its user store, so
+  // without the login there is nothing to exchange an IdP sign-in for (ADR-0490). The two satellite
+  // flags are the inert-grant rule: each is silently meaningless without the routes it configures.
+  if (oidcLogin && !credentialLogin) {
+    throw new CliUsageError(
+      "--oidc-login requires --credential-login: a single sign-on is exchanged for the session token" +
+        " the login mints, under the login's signing key, for a user the login's store resolves",
+    );
+  }
+  if (oidcLogin && oidcRedirectUri === null) {
+    throw new CliUsageError(
+      "--oidc-login requires --oidc-redirect-uri: the web app's callback URL, which every tenant's" +
+        " identity provider registers and which is never taken from a request",
+    );
+  }
+  if (!oidcLogin && oidcRedirectUri !== null) {
+    throw new CliUsageError("--oidc-redirect-uri requires --oidc-login, or it configures nothing");
+  }
+  if (!oidcLogin && oidcAdminRoles.length > 0) {
+    throw new CliUsageError(
+      "--oidc-admin-role requires --oidc-login: a provider configured with no sign-in route mounted" +
+        " would be a grant to change something nothing reads",
+    );
+  }
   if (credentialAdminRoles.length > 0 && !credentialLogin) {
     throw new CliUsageError(
       "--credential-admin-role requires --credential-login: the credential routes hash under the" +
@@ -3085,6 +3136,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     platformUserRoles,
     credentialAdminRoles,
     incidentRoles,
+    oidcLogin,
+    oidcRedirectUri,
+    oidcAdminRoles,
     accessRequestRoutes,
     accessRequestMaxPending: accessRequestMaxPending ?? 200,
     accessRequestTtlHours: accessRequestTtlHours ?? 72,
@@ -3927,6 +3981,23 @@ Options:
                        postmortem a sev1/sev2 closes on. Every write is recorded in meta.audit_log
                        before it lands and needs a credential naming a person. Needs --store pg or
                        pg-columns
+  --oidc-login         Mount OpenID Connect single sign-on (authorization code + PKCE):
+                       GET /v1/auth/oidc/start and POST /v1/auth/oidc/callback. The IdP's ID token
+                       (RS256, ES256 or EdDSA) is verified once at sign-in and exchanged for THIS
+                       deployment's own session token, so the gateway still accepts only its own
+                       tokens. Nobody is provisioned by a sign-in: the IdP subject must resolve to
+                       an existing active user (by a recorded link, else by an email_verified
+                       address in the tenant's allowed domains) with an active membership. Requires
+                       --credential-login, --oidc-redirect-uri and OIDC_SSO_SECRET in the
+                       environment (never argv). SAML and SCIM are not built
+  --oidc-redirect-uri <url>  The web app's SSO callback, e.g.
+                       https://app.example.com/api/auth/oidc/callback — register exactly this at
+                       every tenant's IdP. https, or http only to a loopback host
+  --oidc-admin-role <role>  Role permitted to configure a tenant's identity provider over
+                       GET/PUT/DELETE /v1/platform/tenants/{id}/oidc-provider (repeatable,
+                       fail-closed: with no role no route is mounted). Its own grant: whoever
+                       controls a tenant's issuer can sign in as any member it vouches for.
+                       Requires --oidc-login
   --access-request-routes  Mount the public access-request intake (POST /v1/public/access-requests
                        and GET /v1/public/access-requests/terms, unauthenticated) and the operator's
                        routes under /v1/platform/access-requests. A request creates NOTHING; an

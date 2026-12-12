@@ -318,6 +318,11 @@ services:
       CREDENTIAL_PEPPER_RETIRED_2: ${CREDENTIAL_PEPPER_RETIRED_2:-}
       CREDENTIAL_PEPPER_RETIRED_3: ${CREDENTIAL_PEPPER_RETIRED_3:-}
       OPERATE_TOKEN_SIGNING_KEY: ${OPERATE_TOKEN_SIGNING_KEY:-}
+      # Single sign-on (ADR-0490), read only when `--oidc-login` is on the command (it is not, by
+      # default): it seals each tenant's identity-provider client secret at rest and the short-lived
+      # sign-in state, both under a key derived per tenant. Here and never on argv. README "Single
+      # sign-on (OIDC)" has the three flags and the per-tenant configuration call.
+      OIDC_SSO_SECRET: ${OIDC_SSO_SECRET:-}
       # Stripe, for the subscription gate and usage sync (ADR-0418, ADR-0448). Here and never as
       # `--stripe-api-key` / `--stripe-webhook-secret` on `command:` (argv is readable via ps).
       # STRIPE_WEBHOOK_SECRET mounts the webhook that writes meta.billing_subscriptions and gates

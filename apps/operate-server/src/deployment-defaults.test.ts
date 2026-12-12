@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -1430,6 +1430,54 @@ describe("federated identity is not documented as a path that cannot be followed
       }
     }
     expect(commands, "no deploy document carries a serve command any more").toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("single sign-on is documented as what the binary serves (ADR-0490)", () => {
+  // Before ADR-0490 every deploy guide said federated login was unavailable because nothing
+  // imported `sso`. Each sentence that replaced it is fenced against the code that makes it true,
+  // so the prose cannot outlive the behaviour in either direction.
+  const readme = flat(deployDoc(README));
+
+  it("no deploy document still says federated login is unavailable, and the dependency is real", () => {
+    for (const { doc, src } of deployMarkdown()) {
+      expect(flat(src), `${doc} still calls federated login unavailable`).not.toContain(
+        "Federated login (SAML, OIDC, SCIM) is not available",
+      );
+    }
+    const root = flat(readFileSync(REPO_README, "utf8"));
+    expect(root).not.toContain("contracts only and imported by nothing, so no deployment offers SAML, OIDC or SCIM");
+    expect(root).toContain("OIDC sign-in is served");
+    // The positive half: the README's "served" is true only while the server imports the verifier.
+    expect(workspaceDependents("@crossengin/sso")).toContain("apps/operate-server");
+  });
+
+  it("names the three flags the CLI parses and the web route the redirect URI must point at", () => {
+    const cli = readFileSync(resolve(here, "./cli.ts"), "utf8");
+    for (const flag of ["--oidc-login", "--oidc-redirect-uri", "--oidc-admin-role"]) {
+      expect(cli).toContain(`arg === "${flag}"`);
+      expect(readme, `README never names ${flag}`).toContain(flag);
+    }
+    expect(readme).toContain("/api/auth/oidc/callback");
+    expect(
+      existsSync(resolve(here, "../../operate-web/app/api/auth/oidc/callback/route.ts")),
+      "README points the redirect URI at a web route that does not exist",
+    ).toBe(true);
+    expect(readme).toContain("SAML and SCIM are not built");
+  });
+
+  it("warns that a provider omitting email_verified is refused, because the verifier requires true", () => {
+    const verifier = readFileSync(resolve(here, "../../../packages/sso/src/id-token-verify.ts"), "utf8");
+    expect(verifier).toContain('if (claims["email_verified"] !== true) return null;');
+    expect(readme).toContain("do not carry `email_verified` by default");
+  });
+
+  it("forwards the secret through the environment and leaves the feature off by default", () => {
+    const compose = readFileSync(COMPOSE, "utf8");
+    expect(compose).toContain("OIDC_SSO_SECRET: ${OIDC_SSO_SECRET:-}");
+    expect(apiCommandArgs()).not.toContain("--oidc-login");
+    // Never on argv: no flag carries the secret, and no compose command names it.
+    expect(readFileSync(resolve(here, "./cli.ts"), "utf8")).not.toContain("--oidc-sso-secret");
   });
 });
 

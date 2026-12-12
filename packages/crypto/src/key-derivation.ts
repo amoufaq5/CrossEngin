@@ -613,3 +613,67 @@ export function deriveSubjectAccessIdentifierKey(pepper: Uint8Array, tenantId: s
     ),
   );
 }
+
+/**
+ * The info strings for the two keys OpenID Connect single sign-on derives per tenant from
+ * `OIDC_SSO_SECRET` (ADR-0490): one seals a confidential client's secret at rest, the other seals the
+ * short-lived authorization state a browser carries to the identity provider and back.
+ *
+ * Two labels and not one, for the module header's reason: the state is handed to the browser and the
+ * identity provider by design, while the sealed client secret never leaves the database. One key for
+ * both would let anything that can make the server seal a chosen state — every caller of the
+ * unauthenticated start route — produce ciphertext under the key that guards the secret, and a
+ * failure in either use would be a failure of both.
+ *
+ * No generation suffix yet: the variable has no rotation path, and a suffix nothing varies would be
+ * a claim about a capability that does not exist. Adding one is a new label (`v2`), not a reuse.
+ */
+export const OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO = "crossengin.oidc-client-secret.v1";
+export const OIDC_STATE_KEY_DERIVATION_INFO = "crossengin.oidc-state.v1";
+
+const OIDC_SSO_SECRET_LABEL = "OIDC single sign-on secret (OIDC_SSO_SECRET)";
+
+/**
+ * The same validation for the single sign-on deployment secret, differing only in the variable the
+ * refusal names — `parseCredentialPepper`'s reason, a seventh time.
+ *
+ * @throws ColumnSecretRefused `unreplaced_placeholder`, `too_short` or `too_uniform`.
+ */
+export function parseOidcSsoSecret(raw: string): Uint8Array {
+  const bytes = new TextEncoder().encode(raw);
+  refuseWeakSecret(bytes, OIDC_SSO_SECRET_LABEL);
+  return bytes;
+}
+
+function deriveOidcKey(secret: Uint8Array, tenantId: string, info: string): Uint8Array {
+  refuseWeakSecret(secret, OIDC_SSO_SECRET_LABEL);
+  requireDerivationArguments(tenantId, DEFAULT_KEY_GENERATION);
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      secret,
+      new TextEncoder().encode(tenantId),
+      new TextEncoder().encode(info),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}
+
+/**
+ * HKDF-SHA256(ikm = secret, salt = tenantId utf8, info = `OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO`,
+ * `AEAD_KEY_BYTES`) — the key a tenant's confidential OIDC client secret is sealed under at rest.
+ * Tenant-salted for `deriveTenantColumnKey`'s reason: one tenant's sealed secret must not open under
+ * another tenant's key even if a row is copied between them.
+ */
+export function deriveOidcClientSecretKey(secret: Uint8Array, tenantId: string): Uint8Array {
+  return deriveOidcKey(secret, tenantId, OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO);
+}
+
+/**
+ * HKDF-SHA256(ikm = secret, salt = tenantId utf8, info = `OIDC_STATE_KEY_DERIVATION_INFO`,
+ * `AEAD_KEY_BYTES`) — the key an authorization state is sealed under. Tenant-salted, so a state
+ * started for one tenant cannot be presented at another's callback: it does not open there.
+ */
+export function deriveOidcStateKey(secret: Uint8Array, tenantId: string): Uint8Array {
+  return deriveOidcKey(secret, tenantId, OIDC_STATE_KEY_DERIVATION_INFO);
+}

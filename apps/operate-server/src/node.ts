@@ -309,7 +309,7 @@ import { AmbientTransactions } from "./ambient-transaction.js";
 import { buildEntityAuditRecorder, type EntityAuditRecorder } from "./entity-audit-recorder.js";
 import { buildSubjectAccessOptions } from "./subject-access-recorder.js";
 import { formatTenantSchemaRefusal } from "./tenant-schema-refusal-log.js";
-import { buildLoginAuditRecorder } from "./login-audit.js";
+import { buildLoginAuditRecorder, buildOidcLoginAuditRecorder } from "./login-audit.js";
 import {
   TENANT_SCOPE_DENIED_OPERATION,
   TENANT_SCOPE_GRANTED_OPERATION,
@@ -393,6 +393,9 @@ import {
   DEFAULT_LOGIN_LOCKOUT_SECONDS,
   parseLoginLockout,
   verifyLogin,
+  type LoginOutcome,
+  type MembershipRoleResolver,
+  type MintedToken,
 } from "./auth-token-route.js";
 import {
   LoginAdmission,
@@ -419,6 +422,11 @@ import {
   resolveAiSetting,
 } from "./ai-model-source.js";
 import { buildCredentialRoutes, DEFAULT_MIN_PASSWORD_LENGTH } from "./credential-routes.js";
+import { buildOidcAdminRoutes } from "./oidc-admin-routes.js";
+import { OidcIssuerDirectory } from "./oidc-client.js";
+import { formatOidcLogin, resolveOidcLogin } from "./oidc-env.js";
+import { buildOidcLoginInterceptor, isOidcPath, OIDC_CALLBACK_PATH } from "./oidc-login-route.js";
+import { PostgresOidcProviderStore } from "./oidc-provider-store.js";
 import { deriveAccessRequestContactKey, hashPassword, pepperRingOf } from "@crossengin/crypto";
 import {
   AccessRequestSweeper,
@@ -1351,6 +1359,17 @@ const DOCUMENT_UNIQUE_REFUSAL_REASON: Readonly<
  * the line says so at warning level because that is the state in which the ledger can name an
  * account that does not exist.
  */
+/**
+ * Whether a sign-in may reach a tenant in this state — the one predicate both the password login and
+ * single sign-on read (ADR-0490). `blocksReads` called rather than restated (ADR-0334); a status this
+ * build does not know answers `true`, because an unknown state must not admit a session.
+ */
+function loginTenantBlocksAccess(status: string): boolean {
+  return (TENANT_LIFECYCLE_STATES as readonly string[]).includes(status)
+    ? blocksReads(status as TenantLifecycleState)
+    : true;
+}
+
 function sayReferenceIntegrity(store: PostgresEntityStore, allowDangling: boolean): void {
   const plan = store.integrityPlan();
   const edges = plan === null ? [] : [...plan.referencesFrom.values()].flat();
@@ -1851,6 +1870,22 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   if (credentialAuth !== null) {
     console.info(`[auth] ${formatCredentialAuth(credentialAuth)}`);
   }
+  // OpenID Connect single sign-on (ADR-0490). Refused rather than warned, for the credential login's
+  // reason above: an operator who passed `--oidc-login` asked for a sign-in button, and one that
+  // cannot start is a page that fails every person who presses it. The CLI already refused it
+  // without `--credential-login` and `--oidc-redirect-uri`, so only the secret is left to check.
+  const oidcLogin =
+    options.oidcLogin && options.oidcRedirectUri !== null
+      ? resolveOidcLogin({ env: process.env, redirectUri: options.oidcRedirectUri })
+      : null;
+  if (oidcLogin !== null && !oidcLogin.ok) {
+    console.error(`[auth] ${formatOidcLogin(oidcLogin, options.oidcAdminRoles)}`);
+    throw new Error(`--oidc-login cannot be served: ${oidcLogin.refusal} — ${oidcLogin.detail}`);
+  }
+  // One directory per process, shared by the sign-in routes and the configuration route, so a
+  // discovery document fetched to validate a PUT is the one the next sign-in uses.
+  const oidcIssuers =
+    oidcLogin?.ok === true ? new OidcIssuerDirectory({ fetch: (url, init) => fetch(url, init) }) : null;
   // ADR-0369. Said after the credential line because that one is about *whether* a token can be
   // minted and this one about *what* one carries, which only matters once it can.
   // `externalJwks` is any of the three static/remote JWKS flags: `--credential-login` refuses
@@ -4190,6 +4225,38 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       `[auth] new passwords must be at least ${(options.minPasswordLength ?? DEFAULT_MIN_PASSWORD_LENGTH).toString()}` +
         " characters; checked when one is set, never at login, so an existing shorter password" +
         " works until it is changed",
+    );
+  }
+  // The single sign-on configuration route (ADR-0490). `--oidc-login` implies `--credential-login`,
+  // which implies a Postgres store, so the connection and the credential store are both here.
+  if (oidcLogin?.ok === true && oidcIssuers !== null && conn !== undefined && credentialStore !== null) {
+    const emitter = requireEmitter("--oidc-admin-role");
+    const oidcSecret = oidcLogin.secret;
+    extraRouteList.push(
+      ...buildOidcAdminRoutes({
+        providers: new PostgresOidcProviderStore(conn, schemaOpt),
+        issuers: oidcIssuers,
+        resolveTenant: (ref) => credentialStore.resolveTenant(ref),
+        secret: oidcSecret,
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        adminRoles: new Set(options.oidcAdminRoles),
+        // Filed under the tenant the provider belongs to, so that tenant's auditor can read who
+        // pointed its sign-in at which issuer. The client secret never reaches the payload.
+        audit: async (event): Promise<void> => {
+          await emitter.emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: event.tenantId,
+              occurredAt: new Date().toISOString(),
+              operation: event.operation,
+              entity: "TenantOidcProvider",
+              entityId: event.tenantId,
+              actor: auditActor({ userId: event.principalId }),
+              after: { roles: event.roles, ...event.detail },
+            }),
+          );
+        },
+      }),
     );
   }
   // Public access requests and the operator's one-click approval (ADR-0464). The CLI refuses the
@@ -7095,24 +7162,42 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // The one result hoisted above the credential routes, which enforce the same lock.
     const lockout = loginLockout;
     const ttl = options.sessionTokenTtl ?? DEFAULT_SESSION_TOKEN_SECONDS;
+    // The whole row's role list since ADR-0369, where this returned `primaryRole` alone and
+    // was the producer half of the two truncations that made `secondary_roles` reach no
+    // authorization decision. `MembershipRecord.secondaryRoles` has carried the column since
+    // ADR-0335 and `rowToMembership` has mapped it; nothing read it here.
+    // Named, because single sign-on (ADR-0490) resolves a session's roles through this same reader.
+    const roleForMembership: MembershipRoleResolver = async (tenantId, userId) => {
+      const membership = await userStore.membershipFor(tenantId, userId);
+      if (membership === null || membership.status !== "active") return null;
+      return {
+        primaryRole: membership.primaryRole,
+        secondaryRoles: membership.secondaryRoles,
+      };
+    };
+    // Named for the same reason: a single sign-on is exchanged for exactly this token, through this
+    // mint, so a second spelling of the issuer, audience, lifetime or key could not drift from it.
+    const mintLoginSession = (outcome: Extract<LoginOutcome, { ok: true }>): MintedToken =>
+      mintSessionToken({
+        issuer: options.jwtIssuer ?? "",
+        audience: options.jwtAudience ?? "",
+        userId: outcome.userId,
+        tenantId: outcome.tenantId,
+        roles: outcome.roles,
+        sessionEpoch: outcome.sessionEpoch,
+        now: new Date(),
+        lifetimeSeconds: ttl,
+        kid: material.kid,
+        signingSeedBase64: material.signingSeedBase64,
+        publicKeyBase64: material.publicKeyBase64,
+      });
     const login = buildAuthTokenInterceptor({
       verify: (request) =>
         verifyLogin({
           request,
           store: credentialStore,
           pepper: material.pepper,
-          // The whole row's role list since ADR-0369, where this returned `primaryRole` alone and
-          // was the producer half of the two truncations that made `secondary_roles` reach no
-          // authorization decision. `MembershipRecord.secondaryRoles` has carried the column since
-          // ADR-0335 and `rowToMembership` has mapped it; nothing read it here.
-          roleFor: async (tenantId, userId) => {
-            const membership = await userStore.membershipFor(tenantId, userId);
-            if (membership === null || membership.status !== "active") return null;
-            return {
-              primaryRole: membership.primaryRole,
-              secondaryRoles: membership.secondaryRoles,
-            };
-          },
+          roleFor: roleForMembership,
           lockout,
           now: new Date(),
           // `blocksReads` called, not restated: one vocabulary of five tenant states
@@ -7120,25 +7205,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // A status this build does not know answers **true** — the column's CHECK can be wider
           // than the contract on a database the catalog has not caught up with, and an unknown
           // state must not admit a session.
-          tenantBlocksAccess: (status) =>
-            (TENANT_LIFECYCLE_STATES as readonly string[]).includes(status)
-              ? blocksReads(status as TenantLifecycleState)
-              : true,
+          tenantBlocksAccess: loginTenantBlocksAccess,
         }),
-      mint: (outcome) =>
-        mintSessionToken({
-          issuer: options.jwtIssuer ?? "",
-          audience: options.jwtAudience ?? "",
-          userId: outcome.userId,
-          tenantId: outcome.tenantId,
-          roles: outcome.roles,
-          sessionEpoch: outcome.sessionEpoch,
-          now: new Date(),
-          lifetimeSeconds: ttl,
-          kid: material.kid,
-          signingSeedBase64: material.signingSeedBase64,
-          publicKeyBase64: material.publicKeyBase64,
-        }),
+      mint: mintLoginSession,
       onSuccess: async (userId, rehash) => {
         await credentialStore.recordSuccess(userId);
         if (rehash !== null) {
@@ -7212,6 +7281,55 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ` ${(DEFAULT_ABAC_TTL_MS / 1000).toString()}s, so revoking one (or suspending the user)` +
         ` stops it within that, not at the next login ${ttl.toString()}s away`,
     );
+    // OpenID Connect sign-in (ADR-0490), mounted inside the login's block because it is exchanged
+    // for the login's own token: the same mint, the same membership reader, the same user store.
+    if (oidcLogin?.ok === true && oidcIssuers !== null) {
+      const oidcProviders = new PostgresOidcProviderStore(conn, schemaOpt);
+      const userRecord = (r: { readonly userId: string; readonly status: string; readonly sessionEpoch: number } | null) =>
+        r === null ? null : { userId: r.userId, status: r.status, sessionEpoch: r.sessionEpoch };
+      const sso = buildOidcLoginInterceptor({
+        secret: oidcLogin.secret,
+        redirectUri: oidcLogin.redirectUri,
+        resolveTenant: (ref) => credentialStore.resolveTenant(ref),
+        // The password login's predicate itself, so the two sign-in routes cannot come to admit
+        // different tenant states (a suspended tenant is read-only, so both admit it).
+        tenantBlocksAccess: loginTenantBlocksAccess,
+        providers: oidcProviders,
+        issuers: oidcIssuers,
+        findUserByEmail: async (email) => userRecord(await credentialStore.findByEmail(email)),
+        findUserById: async (userId) => userRecord(await credentialStore.findById(userId)),
+        roleFor: roleForMembership,
+        mint: mintLoginSession,
+        onSuccess: (userId) => credentialStore.recordFederatedLogin(userId),
+        audit: auditEmitter !== null ? buildOidcLoginAuditRecorder(auditEmitter) : null,
+        clock: () => new Date(),
+        clockSkewSeconds: 60,
+        maxIssuedAgeSeconds: 600,
+        maxConcurrentExchanges: 16,
+        onRefusal: (info) => console.info(`[auth] single sign-on refused ${info.refusal}: ${info.detail}`),
+        onError: (err) => console.error("[auth] single sign-on failure", err),
+      });
+      mountedOutOfRegistry.add("oidc_start");
+      mountedOutOfRegistry.add("oidc_callback");
+      const inner = dispatchTarget;
+      dispatchTarget = {
+        dispatch: async (raw, body): Promise<RawHttpResponse> => {
+          // Both paths are unauthenticated and the callback costs a round trip to the provider, so
+          // both are counted by the pre-authentication bound the login uses — once, and marked.
+          if (preAuthLimiter !== undefined && isOidcPath(raw.url)) {
+            const decision = preAuthLimiter.check(raw);
+            markPreAuthCounted(raw);
+            if (!decision.allowed) return preAuthLimitedResponse(decision.retryAfterSeconds);
+          }
+          return (await sso(raw, body)) ?? (await inner.dispatch(raw, body));
+        },
+      };
+      console.info(`[auth] ${formatOidcLogin(oidcLogin, options.oidcAdminRoles)}`);
+      console.info(
+        `[auth] single sign-on callback ${OIDC_CALLBACK_PATH}: at most 16 code exchanges at once,` +
+          " ID tokens accepted within 60s of clock skew and 600s of issue",
+      );
+    }
   }
   // The public intake, in front of the gateway for the login's reason (ADR-0464). Its POST is
   // bounded by the same per-client pre-authentication limiter the login uses, checked only for its

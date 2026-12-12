@@ -299,12 +299,25 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "external_comms_attested_by",
       "external_comms_reference",
     ]);
+    // ADR-0490's single sign-on tables: length bounds and the array checks (cardinality, and `openid`/`email` membership), named for the same reason.
+    const ssoChecks = unclassified.filter(
+      (d) => d.table === "meta.tenant_oidc_providers" || d.table === "meta.tenant_oidc_subjects",
+    );
+    expect(ssoChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
+      "meta.tenant_oidc_providers.allowed_email_domains",
+      "meta.tenant_oidc_providers.client_id",
+      "meta.tenant_oidc_providers.scopes",
+      "meta.tenant_oidc_providers.updated_by",
+      "meta.tenant_oidc_subjects.issuer",
+      "meta.tenant_oidc_subjects.subject",
+    ]);
     expect(
       unclassified.length -
         instantRanges.length -
         accessRequestLengths.length -
         deletionRequestLengths.length -
-        incidentAttestationLengths.length,
+        incidentAttestationLengths.length -
+        ssoChecks.length,
     ).toBeLessThan(25);
   });
 

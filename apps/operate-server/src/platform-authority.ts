@@ -37,6 +37,8 @@ export const ROLE_OPTION_IS_PLATFORM_AUTHORITY: Readonly<Record<RoleListOption, 
     credentialAdminRoles: true,
     // ADR-0486: meta.incidents is platform-wide, so an incident role acts across every tenant.
     incidentRoles: true,
+    // Configuring a tenant's identity provider decides who can sign in as any of its members.
+    oidcAdminRoles: true,
     platformAdminRoles: true,
     designReviewRoles: true,
     integrityVerdictPlatformRoles: true,

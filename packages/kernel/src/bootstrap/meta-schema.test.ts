@@ -326,8 +326,8 @@ describe("no table carries the permissive platform arm any more", () => {
 });
 
 describe("META_TABLES", () => {
-  it("contains 147 tables", () => {
-    expect(META_TABLES).toHaveLength(147);
+  it("contains 149 tables", () => {
+    expect(META_TABLES).toHaveLength(149);
   });
 
   it("each table is in the meta schema with a unique name", () => {
@@ -472,6 +472,8 @@ describe("META_TABLES", () => {
       "tenant_data_exports",
       "tenant_data_keys",
       "tenant_lifecycle_events",
+      "tenant_oidc_providers",
+      "tenant_oidc_subjects",
       "tenant_residency_profiles",
       "tenant_storage_usage",
       "tenant_tombstones",
@@ -3541,6 +3543,46 @@ describe("a runtime index namespace", () => {
       ];
       return declared.filter((n) => n.startsWith(prefix)).map((n) => `${t.name}.${n}`);
     });
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe("regular-expression repetition bounds in a CHECK (ADR-0490)", () => {
+  // Postgres caps a regex repetition bound at 255 (RE_DUP_MAX) and compiles the
+  // pattern when the CHECK is evaluated, not when the table is created. So a
+  // bound above it applies cleanly at bootstrap and then raises "invalid
+  // repetition count(s)" on the first INSERT — the bootstrap, the reconciler and
+  // every offline test are all green. Found live on
+  // meta.tenant_oidc_providers.client_secret_sealed, whose `{40,4096}` turned the
+  // first SSO configuration into an unclassified 500.
+  const RE_DUP_MAX = 255;
+  const boundsOver = (expr: string): number[] =>
+    [...expr.matchAll(/\{(\d+)(?:,(\d*))?\}/g)]
+      .flatMap((m) => [m[1], m[2]])
+      .filter((n): n is string => n !== undefined && n !== "")
+      .map(Number)
+      .filter((n) => n > RE_DUP_MAX);
+
+  it("has no repetition bound Postgres would refuse at evaluation", () => {
+    const offenders: string[] = [];
+    let regexChecks = 0;
+    for (const t of META_TABLES) {
+      const exprs = [
+        ...t.columns.flatMap((c) => (c.check === undefined ? [] : [`${t.name}.${c.name}`, c.check])),
+        ...(t.constraints ?? []).flatMap((k) => ("expression" in k ? [`${t.name}.${k.name}`, k.expression] : [])),
+      ];
+      for (let i = 0; i < exprs.length; i += 2) {
+        const where = exprs[i] as string;
+        const expr = exprs[i + 1] as string;
+        if (expr.includes("~")) regexChecks += 1;
+        if (boundsOver(expr).length > 0) offenders.push(where);
+      }
+    }
+    // Non-vacuity: the catalog really does carry pattern CHECKs, and the
+    // detector really does see an over-limit bound.
+    expect(regexChecks).toBeGreaterThan(100);
+    expect(boundsOver("x ~ '^[a-z]{40,4096}$'")).toEqual([4096]);
+    expect(boundsOver("x ~ '^[0-9a-f]{64}$'")).toEqual([]);
     expect(offenders).toEqual([]);
   });
 });
