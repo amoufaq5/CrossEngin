@@ -3361,6 +3361,26 @@ describe("--subject-access-role (ADR-0488)", () => {
   });
 });
 
+describe("--unusual-entries-role (ADR-0499)", () => {
+  const BASE = ["--pack", "erp-core"];
+
+  it("is empty by default, repeatable, and takes a ceiling", () => {
+    expect(parseServeArgs(BASE).unusualEntriesRoles).toEqual([]);
+    const o = parseServeArgs([...BASE, "--unusual-entries-role=erp_admin", "--unusual-entries-role", "controller", "--unusual-entries-ceiling", "500"]);
+    expect(o.unusualEntriesRoles).toEqual(["erp_admin", "controller"]);
+    expect(o.unusualEntriesCeiling).toBe(500);
+  });
+
+  it("refuses a ceiling with no grant, and one out of range rather than clamping it", () => {
+    expect(() => parseServeArgs([...BASE, "--unusual-entries-ceiling=500"])).toThrow(/bounds a scan no role is granted/);
+    for (const v of ["99", "100001", "1.5", "lots"]) {
+      expect(() => parseServeArgs([...BASE, "--unusual-entries-role=erp_admin", `--unusual-entries-ceiling=${v}`])).toThrow(
+        /--unusual-entries-ceiling must be an integer between 100 and 100000/,
+      );
+    }
+  });
+});
+
 describe("--incident-role (ADR-0486)", () => {
   const PG = ["--pack", "erp-core", "--store", "pg"];
 
