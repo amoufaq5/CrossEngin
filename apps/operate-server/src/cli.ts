@@ -13,6 +13,11 @@ import {
   MAX_SUBJECT_ACCESS_CEILING,
   MIN_SUBJECT_ACCESS_CEILING,
 } from "@crossengin/operate-runtime";
+import {
+  isUnusualEntriesCeilingInRange,
+  MAX_UNUSUAL_ENTRIES_CEILING,
+  MIN_UNUSUAL_ENTRIES_CEILING,
+} from "@crossengin/operate-runtime";
 import { REGIONS } from "@crossengin/residency";
 import { PackCompatibilitySchema, PackPublisherRegistry, parsePackPublisherSpec } from "@crossengin/marketplace";
 import {
@@ -734,6 +739,14 @@ export interface ServeOptions {
   readonly subjectAccessRoles: readonly string[];
   /** Rows one export reads at most, `null` for the default. Refused outside 100..100000. */
   readonly subjectAccessCeiling: number | null;
+  /**
+   * Roles granted the unusual-entries review, `GET /v1/meta/unusual-entries` and its AI narrative
+   * (ADR-0499). Repeatable; empty mounts nothing. The grant is who may run the scan: every row it
+   * reads is read through the caller's own entity and field grants, so it widens nothing.
+   */
+  readonly unusualEntriesRoles: readonly string[];
+  /** Rows one entity read takes at most, `null` for the default. Refused outside 100..100000. */
+  readonly unusualEntriesCeiling: number | null;
   /** Maximum queryable time range in days; null uses the route default. */
   readonly auditReadMaxRangeDays: number | null;
   /** Expose the tenant-schema survey and erasure under /v1/platform/tenants/{id} — the step that makes a tenant deletion true, since ADR-0314's per-tenant schema was never removed (needs --store pg + --audit-chain-config). */
@@ -1083,6 +1096,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const readStateBackfillRoles: string[] = [];
   const subjectAccessRoles: string[] = [];
   let subjectAccessCeiling: number | null = null;
+  const unusualEntriesRoles: string[] = [];
+  let unusualEntriesCeiling: number | null = null;
   let tenantErasureRoutes = false;
   const tenantErasureRoles: string[] = [];
   let tenantDeletionRoutes = false;
@@ -1976,6 +1991,20 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--read-state-routes") {
       readStateRoutes = true;
+    } else if (arg === "--unusual-entries-role" || arg.startsWith("--unusual-entries-role=")) {
+      unusualEntriesRoles.push(takeValue(arg, next, "--unusual-entries-role"));
+      i += consumed();
+    } else if (arg === "--unusual-entries-ceiling" || arg.startsWith("--unusual-entries-ceiling=")) {
+      const raw = takeValue(arg, next, "--unusual-entries-ceiling");
+      const n = Number(raw);
+      if (!isUnusualEntriesCeilingInRange(n)) {
+        throw new CliUsageError(
+          `--unusual-entries-ceiling must be an integer between ${MIN_UNUSUAL_ENTRIES_CEILING.toString()} ` +
+            `and ${MAX_UNUSUAL_ENTRIES_CEILING.toString()}, got '${raw}'`,
+        );
+      }
+      unusualEntriesCeiling = n;
+      i += consumed();
     } else if (arg === "--subject-access-role" || arg.startsWith("--subject-access-role=")) {
       subjectAccessRoles.push(takeValue(arg, next, "--subject-access-role"));
       i += consumed();
@@ -2432,6 +2461,11 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   if (subjectAccessCeiling !== null && subjectAccessRoles.length === 0) {
     throw new CliUsageError(
       "--subject-access-ceiling bounds an export no role is granted; pass --subject-access-role too",
+    );
+  }
+  if (unusualEntriesCeiling !== null && unusualEntriesRoles.length === 0) {
+    throw new CliUsageError(
+      "--unusual-entries-ceiling bounds a scan no role is granted; pass --unusual-entries-role too",
     );
   }
   if (stripeWebhookSecret !== null && store === "memory") {
@@ -3305,6 +3339,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     readStateBackfillRoles,
     subjectAccessRoles,
     subjectAccessCeiling,
+    unusualEntriesRoles,
+    unusualEntriesCeiling,
     tenantErasureRoutes,
     // No default: irreversibly destroying a tenant's business data is nobody's privilege until it is
     // granted by name, not even the platform admin's by inheritance.
@@ -4304,6 +4340,14 @@ Options:
                        identifier as a keyed digest
   --subject-access-ceiling <n>  Rows one export reads before it stops and says so (100..100000,
                        default 10000)
+  --unusual-entries-role <r>  Role permitted to review unusual entries: GET /v1/meta/unusual-entries
+                       runs fixed rules (likely duplicate bills, manual journals posted off-hours or
+                       for large round amounts, overpaid invoices and bills, over-credited invoices)
+                       over records read through the caller's own grants, and POST .../narrative
+                       adds an AI-written summary (needs --ai-design). Read-only. Repeatable;
+                       default none mounts nothing
+  --unusual-entries-ceiling <n>  Rows one entity read takes before it stops and says so
+                       (100..100000, default 20000)
   --tenant-erasure-routes  Expose GET /v1/platform/tenants/{id}/schema and POST .../erase-schema —
                        survey exactly what a tenant's own schema holds, then drop it. ADR-0314 gave a
                        tenant its own schema and nothing removed it, so a GDPR Article 17 tombstone

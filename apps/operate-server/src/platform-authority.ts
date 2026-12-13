@@ -57,6 +57,8 @@ export const ROLE_OPTION_IS_PLATFORM_AUTHORITY: Readonly<Record<RoleListOption, 
     workflowCancelRoles: false,
     preferenceRoles: false,
     subjectAccessRoles: false,
+    // Read-only, and every row read through the caller's own grants on their own tenant (ADR-0499).
+    unusualEntriesRoles: false,
     preferenceAdminRoles: false,
     adminRoles: false,
     packAdminRoles: false,

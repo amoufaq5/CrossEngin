@@ -280,6 +280,18 @@ export function Sidebar() {
             >
               Period Close
             </Link>
+            {/* Shown to the finance roles beside the reports; the scan itself reads through the viewer's
+                own grants, and a role the deployment did not grant it is told so on the page. */}
+            <Link
+              href="/review"
+              className={`block rounded-lg px-3 py-1.5 text-sm transition ${
+                pathname === "/review"
+                  ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                  : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+              }`}
+            >
+              Unusual entries
+            </Link>
             {hasWht && (
               <Link
                 href="/reports/wht"

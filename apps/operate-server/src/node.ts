@@ -588,8 +588,10 @@ import {
 } from "./ai-tenant-pseudonym.js";
 import { buildAiDesignRoutes } from "./ai-design-routes.js";
 import { buildAiAssist, formatAiAssist, parseAiFeatureCeilings, type AiAssist } from "./ai-assist.js";
-import { buildAiActionRecorder as buildRecordQueryRecorder } from "./ai-assist.js";
 import { buildRecordQueryRoutes } from "./record-query-routes.js";
+import { buildAiActionRecorder } from "./ai-assist.js";
+import { buildAnomalyNarrator } from "./anomaly-narrative.js";
+import { DEFAULT_UNUSUAL_ENTRIES_CEILING, type UnusualEntriesNarrator, type UnusualEntriesOptions } from "@crossengin/operate-runtime";
 import {
   TenantGatewayCache,
   bearerTenantVerifier,
@@ -4744,6 +4746,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // one meaning in this process, so honouring a stray cloud key instead would send the tenant's
   // business description to a vendor the operator deliberately opted out of. With no provider the
   // routes answer 503 but review/activate of existing proposals still works. Activation invalidates the per-tenant gateway cache below.
+  // The unusual-entries narrative (ADR-0499) reaches the model through `aiAssist`, which exists only
+  // inside the block below; the route itself is mounted after it whether or not a provider exists.
+  let anomalyNarrator: UnusualEntriesNarrator | undefined;
   if (options.aiDesign && manifestStore !== null) {
     // The model now has an environment route as well as a flag, which is what let
     // `docker-compose.ai.yml` stop carrying its own copy of this entire command — see
@@ -4955,7 +4960,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         assist: aiAssist,
         record:
           recordQueryAudit !== null
-            ? buildRecordQueryRecorder(recordQueryAudit, randomUUID, () => new Date())
+            ? buildAiActionRecorder(recordQueryAudit, randomUUID, () => new Date())
             : () => Promise.reject(new Error("no audit emitter on this deployment")),
         surfaceFor: async (tenantId) => {
           const cache = gatewayCache;
@@ -4977,6 +4982,14 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ` the model is given entity and field names only and never a record, and each call is recorded` +
         `${recordQueryAudit !== null ? "" : " — NOT here: no audit emitter, so every answer is refused 503"}`,
     );
+    // Every narrative call is recorded in the tenant's audit scope before it is answered, and refused
+    // when it cannot be (ADR-0492); with no emitter there is nothing to record it in, so no narrative.
+    if (aiAssist !== null && options.unusualEntriesRoles.length > 0 && auditEmitter !== null) {
+      anomalyNarrator = buildAnomalyNarrator({
+        assist: aiAssist,
+        record: buildAiActionRecorder(auditEmitter, randomUUID, () => new Date()),
+      });
+    }
     // With review required, a new proposal must enter the queue as `pending` — otherwise it
     // keeps the default `not_required`, the activation gate denies it forever, and it never
     // appears for a reviewer. Enrolment is best-effort: a failure never loses the proposal.
@@ -5038,6 +5051,26 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     );
   }
   const extraRoutes = extraRouteList.length > 0 ? extraRouteList : undefined;
+  // Unusual entries for review (ADR-0499): read-only, every row read through the caller's own grants,
+  // so the role is who may run the scan and never what it may see. The narrative needs a provider and
+  // an audit emitter; without them the read route still serves and the narrative route says why not.
+  let unusualEntries: UnusualEntriesOptions | undefined;
+  if (options.unusualEntriesRoles.length > 0) {
+    unusualEntries = {
+      roles: new Set(options.unusualEntriesRoles),
+      ceiling: options.unusualEntriesCeiling ?? DEFAULT_UNUSUAL_ENTRIES_CEILING,
+      ...(anomalyNarrator !== undefined ? { narrator: anomalyNarrator } : {}),
+    };
+    console.info(
+      `[unusual-entries] GET /v1/meta/unusual-entries for roles: ${options.unusualEntriesRoles.join(", ")}; ` +
+        `reads at most ${unusualEntries.ceiling.toString()} rows per entity, each through the caller's own grants; ` +
+        (anomalyNarrator !== undefined
+          ? "POST /v1/meta/unusual-entries/narrative writes an AI summary, each call recorded in meta.audit_log first"
+          : "the AI narrative answers 503 (needs --ai-design with a provider and a Postgres audit emitter)"),
+    );
+  } else {
+    console.info("[unusual-entries] not mounted (no --unusual-entries-role)");
+  }
   const regionGuard =
     options.region !== null && residencyDirectory !== undefined
       ? { region: options.region as Region, directory: residencyDirectory }
@@ -5899,6 +5932,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     segregationOfDuties: options.segregationOfDuties,
     ...(entityAudit !== null ? { entityAudit } : {}),
     ...(subjectAccess !== undefined ? { subjectAccess } : {}),
+    ...(unusualEntries !== undefined ? { unusualEntries } : {}),
     ...(fileService !== null ? { files: fileService } : {}),
     ...(abac !== undefined ? { abac } : {}),
     ...(sessionRevocation !== undefined ? { sessionRevocation } : {}),
@@ -7004,6 +7038,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // The same export, answered from the tenant's own manifest and store, which is the only
           // place that tenant's identifiers are declared.
           ...(subjectAccess !== undefined ? { subjectAccess } : {}),
+          // The same scan, read through the tenant's own manifest grants (ADR-0499).
+          ...(unusualEntries !== undefined ? { unusualEntries } : {}),
           // The same service on a tenant's own gateway (ADR-0487): the storage is the deployment's,
           // and the grants that authorise a file are the tenant manifest's, compiled into this server.
           ...(fileService !== null ? { files: fileService } : {}),

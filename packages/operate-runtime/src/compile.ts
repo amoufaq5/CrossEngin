@@ -159,6 +159,17 @@ import {
   type SubjectAccessOptions,
 } from "./subject-access.js";
 import { buildRecordQuerySurface, recordQueryCatalog, type RecordQuerySurface } from "./record-query.js";
+import {
+  buildUnusualEntriesHandler,
+  buildUnusualEntriesNarrativeHandler,
+  UNUSUAL_ENTRIES_NARRATIVE_OPERATION_ID,
+  UNUSUAL_ENTRIES_NARRATIVE_PATH_SEGMENTS,
+  UNUSUAL_ENTRIES_OPERATION_ID,
+  UNUSUAL_ENTRIES_PATH_SEGMENTS,
+  UNUSUAL_ENTRIES_REFUSALS,
+  UNUSUAL_ENTRIES_NARRATIVE_REFUSALS,
+  type UnusualEntriesOptions,
+} from "./unusual-entries.js";
 
 export interface OperateRuntimeOptions {
   readonly store: EntityStore;
@@ -350,6 +361,12 @@ export interface OperateRuntimeOptions {
    * serving its own activated manifest is answered from that manifest's identifiers.
    */
   readonly subjectAccess?: SubjectAccessOptions;
+  /**
+   * Unusual entries for review (ADR-0499): when set, registers `GET /v1/meta/unusual-entries` and
+   * `POST /v1/meta/unusual-entries/narrative` over this compile's own manifest and store, so a tenant
+   * serving its own activated manifest is read through that manifest's grants.
+   */
+  readonly unusualEntries?: UnusualEntriesOptions;
   /**
    * Roles permitted to call `POST /v1/meta/jobs/invoke`. When set, the endpoint is role-gated
    * (fail-closed); omit to leave it open to any authenticated tenant principal.
@@ -1576,13 +1593,21 @@ export function compileOperateServer(
           options.entityAudit !== undefined
             ? { associationWriteOperationIds: new Set(associationWriteSpecs.map((s) => s.operationId)) }
             : null,
-        routeRefusals: new Map(
-          (options.extraRoutes ?? []).flatMap((extra) =>
+        routeRefusals: new Map([
+          ...(options.extraRoutes ?? []).flatMap((extra) =>
             extra.refusals !== undefined && extra.refusals.length > 0
               ? [[extra.route.operationId, extra.refusals] as const]
               : [],
           ),
-        ),
+          // The two unusual-entries routes are compiled here rather than injected, and declare their
+          // own refusals the same way (ADR-0499).
+          ...(options.unusualEntries !== undefined
+            ? ([
+                [UNUSUAL_ENTRIES_OPERATION_ID, UNUSUAL_ENTRIES_REFUSALS],
+                [UNUSUAL_ENTRIES_NARRATIVE_OPERATION_ID, UNUSUAL_ENTRIES_NARRATIVE_REFUSALS],
+              ] as const)
+            : []),
+        ]),
         writeRefusals: {
           checks:
             (ctx.writeGuards?.length ?? 0) > 0 ||
@@ -1702,6 +1727,35 @@ export function compileOperateServer(
         manifest,
         options: options.subjectAccess,
       }),
+    );
+  }
+
+  // Unusual entries for review (ADR-0499). Behind the subscription gate as a read, unlike the export
+  // above: it reads the same records a list does, and a lapsed tenant's list reads are refused.
+  if (options.unusualEntries !== undefined) {
+    const unusualCtx = {
+      store,
+      permissions: ctx.permissions,
+      roles,
+      principalRoles: options.principalRoles,
+      classifiedFields: classifiedFieldIndex,
+      ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
+      ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
+      ...(options.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: options.abacBatchEvaluator } : {}),
+      ...(options.clock !== undefined ? { clock: options.clock } : {}),
+      ...(options.settingsStore !== undefined ? { settingsStore: options.settingsStore } : {}),
+      reportFault: ctx.reportFault,
+      manifest,
+      options: options.unusualEntries,
+    };
+    routes.register(literalRoute(UNUSUAL_ENTRIES_OPERATION_ID, "GET", [...UNUSUAL_ENTRIES_PATH_SEGMENTS]));
+    handlers.register(UNUSUAL_ENTRIES_OPERATION_ID, gate(buildUnusualEntriesHandler(unusualCtx), "read"));
+    routes.register(
+      literalRoute(UNUSUAL_ENTRIES_NARRATIVE_OPERATION_ID, "POST", [...UNUSUAL_ENTRIES_NARRATIVE_PATH_SEGMENTS]),
+    );
+    handlers.register(
+      UNUSUAL_ENTRIES_NARRATIVE_OPERATION_ID,
+      gate(buildUnusualEntriesNarrativeHandler(unusualCtx), "read"),
     );
   }
 
