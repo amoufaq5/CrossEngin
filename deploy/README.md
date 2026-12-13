@@ -961,6 +961,38 @@ What the run will not do:
 To read the document through a proxy or a mirror, add `--fx-rates-url <https url>`. To turn the
 feed off, remove `--fx-rates-source ecb`; the job is then declined by name at boot and never enqueued.
 
+## Importing bank statements (ADR-0504)
+
+There is no live bank feed. Instead, a person exports a statement from their bank and imports it on
+the console's **Bank statements** page (`/bank`), or through `POST /v1/bank-statements/import`. The
+page needs no flag; it appears when the pack declares bank accounts, which `erp-core` and every pack
+extending it do.
+
+1. Add a **Bank account** (Finance → Bank Accounts) with the currency it is held in, and optionally
+   its IBAN or account number. A statement that names a different account is refused.
+2. Export the statement as **CAMT.053** (ISO 20022 XML), **MT940**, or **CSV**. A CSV needs a header
+   row with a date column in `YYYY-MM-DD`, and either an amount column (money out negative) or credit
+   and debit columns. Dates written day-first or month-first are refused rather than guessed.
+3. **Preview**, then **Import**. Importing the same statement again adds nothing. Only booked entries
+   are imported, and one unreadable line refuses the whole file, naming the line.
+4. For each line under **To match**, **Find match** lists the open invoices (money in) or bills
+   (money out) that owe exactly that amount in that currency. **Record payment** creates, submits and
+   completes the payment as you, which settles the document and posts the settlement.
+
+Who can do it: `erp_admin`, `ap_clerk` and `erp_accountant` import and match; finance readers see the
+lines. An agent cannot use these routes. It can read lines and file a payment request naming a line,
+which a person approves.
+
+A payment that names a line must move exactly that line's money (amount, currency and direction), or
+it is refused `bank_line_mismatch`. A line's amount, dates and currency cannot be edited after import
+(`bank_line_fixed`). A part payment, or a transfer net of bank fees, is recorded by hand from the
+payment screen.
+
+**Upgrading on `--store pg-columns`:** the compose has no step that creates the two new tables and
+the new `Payment` column, so run `column-schema` once as the database owner before the upgraded API
+boots, as for ADR-0466 below; otherwise the boot refuses, naming what is missing. `--store pg` needs
+nothing: the `document-indexes` step builds the two new unique indexes on the next `up`.
+
 ## Answering a subject access request (GDPR Articles 15 and 20)
 
 Erasure is not the only data-subject right with a route. `--subject-access-role <role>` mounts

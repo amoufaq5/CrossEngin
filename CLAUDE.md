@@ -16459,6 +16459,29 @@ invoice of 100.00 posted at 108.20 USD where it was refused `exchange_rate_unres
 second source for unquoted currencies, the posting lookup still not preferring `spot` or manual rows,
 and no backfill of earlier dates.
 
+**Bank statements are imported from the bank's own export and matched exactly (ADR-0504).** Step 4's
+second source. There is no live feed: `erp-core` gains `BankAccount` and `BankStatementLine` (signed
+`amount`, `external_id` unique per account) and `Payment.bank_statement_line_id` (unique), and
+`apps/operate-server/src/bank-statements.ts` parses CAMT.053 (booked entries only), MT940 and a
+headed CSV strictly, so one unreadable line refuses the whole file. A line with no bank reference is
+identified by a content fingerprint, so a re-import writes nothing. `/v1/bank-statements/import`,
+`/reconciliation`, `/lines/{id}/candidates` and `/lines/{id}/match` dispatch **as the caller**
+through the gateway's own handlers (ADR-0502's dispatcher), so a match is that person's
+`payment.create` → `submit` → `complete`, with their grants, guards and audit rows; agents are refused
+these routes and instead file payment requests naming a line. Candidates are open invoices or bills
+in the line's currency whose outstanding amount (total − withholding − completed payments) **equals**
+the line's amount; a part payment is recorded by hand. The rule lives in the write path:
+`bankLineMatchGuard` holds any payment naming a line to its amount, currency and direction (422
+`bank_line_mismatch`), and `bankStatementLineFixedGuard` refuses editing an imported line's money
+(409 `bank_line_fixed`). The console gains `/bank`. Verified live on PG 16 as `crossengin_app` on
+`--store pg`, in the API and the console: a match completed the payment, marked the invoice paid and
+posted Dr cash / Cr AR. Not run on `pg-columns`, where an upgrade needs `column-schema` run once by
+the owner. **The sweep was red on five pins ADR-0501/0502 left behind** (the three agent tables in
+`tenant-lifecycle-pg`'s erasure counts and `kernel-pg`'s admission census), because those increments
+ran package tests and not the full sweep. Open: a live feed, split or fee-netted matches, a named
+refusal for a second payment on one line, and `BankAccount.ledger_account_id` not yet read by the
+settlement posting.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16482,7 +16505,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 497 records; 418 Accepted, 79 Proposed (the
+title or status change cannot drift. 498 records; 419 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

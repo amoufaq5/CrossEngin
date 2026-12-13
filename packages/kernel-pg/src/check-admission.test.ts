@@ -258,8 +258,9 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     const instantRanges = unclassified.filter((d) => d.expression === instantRangeCheck(d.column));
     // 37 from ADR-0402, plus ADR-0464's four on `meta.access_requests`, plus ADR-0481's two on
     // `meta.audit_integrity_verdicts` (`verified_at`, `created_at`), plus ADR-0477's nine on
-    // `meta.gdpr_deletion_requests`, plus ADR-0486's `meta.incidents.external_comms_attested_at`.
-    expect(instantRanges.length).toBe(53);
+    // `meta.gdpr_deletion_requests`, plus ADR-0486's `meta.incidents.external_comms_attested_at`, plus
+    // ADR-0502's `agent_proposals.expires_at`/`decided_at` and `agent_runs.finished_at`.
+    expect(instantRanges.length).toBe(56);
     // ADR-0464's six text-length bounds use the catalog's `char_length(x) BETWEEN …` idiom, which
     // this taxonomy leaves unclassified like the nine siblings already in the tail. Named rather
     // than absorbed into the ceiling, so the fence still holds at 25 for everything else.
@@ -311,6 +312,35 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.tenant_oidc_subjects.issuer",
       "meta.tenant_oidc_subjects.subject",
     ]);
+    // ADR-0501/ADR-0502's agent tables: length bounds, array cardinalities and JSON shapes, named
+    // for the same reason (they landed without this line, so the fence was red until ADR-0504).
+    const agentChecks = unclassified.filter(
+      (d) => d.table.startsWith("meta.agent") && d.expression !== instantRangeCheck(d.column),
+    );
+    expect(agentChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
+      "meta.agent_proposals.body",
+      "meta.agent_proposals.decided_by",
+      "meta.agent_proposals.decision_note",
+      "meta.agent_proposals.entity",
+      "meta.agent_proposals.operation_id",
+      "meta.agent_proposals.params",
+      "meta.agent_proposals.rationale",
+      "meta.agent_proposals.result_error",
+      "meta.agent_proposals.result_record_id",
+      "meta.agent_proposals.transition",
+      "meta.agent_runs.actions",
+      "meta.agent_runs.requested_by",
+      "meta.agent_runs.stop_reason",
+      "meta.agent_runs.summary",
+      "meta.agents.automatic_writes",
+      "meta.agents.created_by",
+      "meta.agents.description",
+      "meta.agents.instructions",
+      "meta.agents.name",
+      "meta.agents.primary_role",
+      "meta.agents.secondary_roles",
+      "meta.agents.updated_by",
+    ]);
     // ADR-0487's two non-empty checks on `meta.files`' owner columns, named for the same reason.
     const fileOwnerLengths = unclassified.filter(
       (d) => d.table === "meta.files" && d.expression === `char_length(${d.column}) >= 1`,
@@ -323,7 +353,8 @@ describe("declaredAdmissionChecks over the real catalog", () => {
         accessRequestLengths.length -
         deletionRequestLengths.length -
         incidentAttestationLengths.length -
-        ssoChecks.length,
+        ssoChecks.length -
+        agentChecks.length,
     ).toBeLessThan(25);
   });
 
