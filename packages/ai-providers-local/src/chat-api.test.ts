@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { CompletionRequest } from "@crossengin/ai-providers";
 
 import {
+  LOCAL_ATTACHMENT_SUPPORT,
   buildLocalRequest,
   extractText,
   extractToolCalls,
@@ -117,5 +118,31 @@ describe("extractText / extractToolCalls", () => {
     const calls = extractToolCalls(response);
     expect(calls[0]).toEqual({ id: "c1", name: "calc", input: { x: 2 } });
     expect(calls[1]).toEqual({ id: "c2", name: "noop", input: {} });
+  });
+});
+
+describe("attachments (ADR-0498)", () => {
+  const JPEG = "/9j/4AAQSkZJRgABAQ==";
+  const PDF = "JVBERi0xLjcKJeLj";
+
+  it("sends an image as an image_url part with no detail key", () => {
+    const built = buildLocalRequest(
+      baseReq({ messages: [{ role: "user", content: "", attachments: [{ mediaType: "image/jpeg", dataBase64: JPEG }] }] }),
+      { defaultModel: "llava" },
+    );
+    expect(built.messages[0]).toEqual({
+      role: "user",
+      content: [{ type: "image_url", image_url: { url: `data:image/jpeg;base64,${JPEG}` } }],
+    });
+  });
+
+  it("bounds an image only by the context window and refuses a PDF", () => {
+    expect(LOCAL_ATTACHMENT_SUPPORT["image/png"]).toMatchObject({ accepted: true, inputTokenBound: "context_window" });
+    expect(() =>
+      buildLocalRequest(
+        baseReq({ messages: [{ role: "user", content: "x", attachments: [{ mediaType: "application/pdf", dataBase64: PDF }] }] }),
+        { defaultModel: "llava" },
+      ),
+    ).toThrow(/application\/pdf is not accepted/);
   });
 });

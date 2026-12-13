@@ -190,6 +190,13 @@ export const SHARED_AI_ROUTE_REFUSALS = {
       "The credential names no person — a shared api-key, say — and a model is only ever asked on a " +
       "signed-in person's behalf.",
   },
+  aiActionUnrecorded: {
+    status: "503",
+    code: "ai_action_unrecorded",
+    sentence:
+      "The model answered but the call could not be recorded in the audit trail, so the answer was not " +
+      "served. Retryable.",
+  },
 } as const satisfies Readonly<Record<string, OpenApiRouteRefusal>>;
 
 const pascal = (code: string): string =>

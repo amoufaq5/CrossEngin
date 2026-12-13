@@ -1128,13 +1128,7 @@ export const RECORD_IMPORT_REFUSALS: Readonly<Record<RecordImportStep, readonly 
   suggest: [
     SHARED_AI_ROUTE_REFUSALS.principalNamesNoPerson,
     SHARED_AI_ROUTE_REFUSALS.aiUnavailable,
-    {
-      status: "503",
-      code: "ai_action_unrecorded",
-      sentence:
-        "The model answered but the call could not be recorded in the audit trail, so the answer was not " +
-        "served. Retryable.",
-    },
+    SHARED_AI_ROUTE_REFUSALS.aiActionUnrecorded,
   ],
   preview: [],
 };

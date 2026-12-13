@@ -10,6 +10,7 @@ import {
   type PerRequestCostCeiling,
 } from "@crossengin/ai-architect-runtime";
 import type {
+  AttachmentSupport,
   CompletionChunk,
   CompletionRequest,
   LlmMessage,
@@ -53,6 +54,13 @@ export interface DesignCompletionProvider {
   complete(req: CompletionRequest): AsyncIterable<CompletionChunk>;
   /** Present on every real provider; needed to price a request before it is sent. */
   readonly pricing?: ProviderPricing;
+  /**
+   * Which attachments the provider takes and what one may cost, read by `AiAssist` and never by the
+   * designer (ADR-0498). Absent: none, so a document is refused rather than sent.
+   */
+  readonly attachmentSupport?: AttachmentSupport;
+  /** Read for the context window, the one bound a document whose cost has no other bound has. */
+  readonly capabilities?: { readonly maxContextTokens: number };
 }
 
 export interface DesignUsage {

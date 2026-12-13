@@ -1,3 +1,4 @@
+import { DOCUMENT_EXTRACTION_VENDOR_FLAG } from "./ai-document-extraction.js";
 import { FLAG_ENVIRONMENTS, type FlagEnvironment } from "@crossengin/feature-flags";
 import { AiFeatureCeilingInvalid, parseAiFeatureCeilings } from "./ai-assist.js";
 import {
@@ -646,6 +647,11 @@ export interface ServeOptions {
   readonly aiModelPrice: DeclaredModelPrice | null;
   /** Serve a model with no catalogue or declared price, whose ceilings then bound nothing. */
   readonly allowUnpricedModel: boolean;
+  /**
+   * `--ai-document-extraction-vendor`: the operator's declaration that a supplier document may be
+   * sent whole to a model outside the deployment (ADR-0498). Without it a vendor endpoint refuses.
+   */
+  readonly aiDocumentExtractionVendor: boolean;
   /** Where the AI provider runs, as a residency profile's allowedLlmProviders names it. */
   readonly aiProviderRef: string | null;
   /** Whether AI design requests carry the keyed per-tenant pseudonym (ADR-0456) or none (ADR-0461). */
@@ -1079,6 +1085,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let aiMaxOutputTokens: number | null = null;
   let aiModelPrice: DeclaredModelPrice | null = null;
   let allowUnpricedModel = false;
+  let aiDocumentExtractionVendor = false;
   let aiProviderRef: string | null = null;
   let aiTenantPseudonym: AiTenantPseudonymMode = DEFAULT_AI_TENANT_PSEUDONYM_MODE;
   let aiTenantPseudonymGiven = false;
@@ -1889,6 +1896,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--ai-allow-unpriced-model") {
       allowUnpricedModel = true;
+    } else if (arg === DOCUMENT_EXTRACTION_VENDOR_FLAG) {
+      aiDocumentExtractionVendor = true;
     } else if (arg === AI_TENANT_PSEUDONYM_FLAG || arg.startsWith(`${AI_TENANT_PSEUDONYM_FLAG}=`)) {
       const raw = takeValue(arg, next, AI_TENANT_PSEUDONYM_FLAG);
       if (!isAiTenantPseudonymMode(raw)) {
@@ -2390,6 +2399,14 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     throw new CliUsageError(
       `${AI_TENANT_PSEUDONYM_FLAG} requires --ai-design: it decides what an AI design request ` +
         "carries, and without --ai-design no request is made",
+    );
+  }
+  // The declaration governs a route mounted only with the Architect, so without it the flag would
+  // read as a decision about where documents go and change nothing (ADR-0498).
+  if (aiDocumentExtractionVendor && !aiDesign) {
+    throw new CliUsageError(
+      `${DOCUMENT_EXTRACTION_VENDOR_FLAG} requires --ai-design: it decides whether a supplier document ` +
+        "may be sent to a vendor model, and without --ai-design no document is read",
     );
   }
   if (designReview && !aiDesign) {
@@ -3321,6 +3338,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     aiMaxOutputTokens,
     aiModelPrice,
     allowUnpricedModel,
+    aiDocumentExtractionVendor,
     aiProviderRef,
     aiTenantPseudonym,
     notificationTemplateRoutes,
@@ -4269,6 +4287,10 @@ Options:
                        OPERATE_AI_MODEL_PRICE; 0:0 declares a free model)
   --ai-allow-unpriced-model  Serve a model with no catalogue or declared price. Its ceilings then
                        admit every request; refused at boot without this flag or --ai-model-price
+  --ai-document-extraction-vendor  Declare that a supplier bill or receipt may be sent whole to the
+                       AI model when it runs outside this deployment (a vendor API or an unplaced
+                       base URL). Everything printed on it goes too: tax ids, bank details. Without
+                       it, reading a document is refused unless the model is self-hosted
   --ai-provider-ref <provider:qualifier>  Where the AI provider runs, as a tenant residency
                        profile's allowedLlmProviders names it (e.g. anthropic:us). A tenant whose
                        profile does not list it is refused AI design; undeclared, every profiled

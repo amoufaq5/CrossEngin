@@ -829,4 +829,24 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   ),
   "ai_action_unrecorded": e("The AI's answer could not be recorded in the audit trail, so it was not shown.", RETRY),
 
+  // ---- reading a supplier bill (ADR-0498) ------------------------------------------------------
+  "bill_extraction_request_invalid": e("The request to read a bill was not in the expected form.", FIX_INPUT),
+  "document_type_unsupported": e(
+    "That kind of file cannot be read here.",
+    "Upload a photo or scan of the bill as a PNG or JPEG image.",
+  ),
+  "document_too_large": e("The file is larger than one read accepts.", "Upload a smaller image of the bill (under 3 MB)."),
+  "document_invalid": e(
+    "The file's contents do not match its type, so it was not read.",
+    "Save the bill again as a PNG or JPEG image and upload that.",
+  ),
+  "attachment_unsupported": notServed("The AI model this deployment uses cannot read that kind of file."),
+  "document_extraction_vendor_not_acknowledged": notServed(
+    "Reading documents with an outside AI service is turned off here, because the whole document would be sent to it.",
+  ),
+  "extraction_unreadable": aiRefusal(
+    "The AI's reading of the bill could not be understood, so nothing was filled in.",
+    "Try a clearer image of the bill, or enter the bill by hand.",
+  ),
+
 };

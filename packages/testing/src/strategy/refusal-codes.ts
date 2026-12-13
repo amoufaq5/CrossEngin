@@ -111,6 +111,26 @@ const POSTING_REFUSED: RefusalCodeSource = {
  * keyed by `error`.
  */
 export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDeclaration>> = {
+  [`${SERVER}/ai-document-extraction.ts::BILL_EXTRACTION_AI_UNAVAILABLE`]: {
+    occurrences: 1,
+    sources: [{ kind: "vocabulary", file: `${RUNTIME}/bill-extraction.ts`, constant: "BILL_EXTRACTION_AI_UNAVAILABLE", take: "members" }],
+  },
+  [`${SERVER}/ai-document-extraction.ts::BILL_EXTRACTION_VENDOR_REFUSAL`]: {
+    occurrences: 1,
+    sources: [{ kind: "vocabulary", file: `${RUNTIME}/bill-extraction.ts`, constant: "BILL_EXTRACTION_VENDOR_REFUSAL", take: "members" }],
+  },
+  [`${SERVER}/ai-document-extraction.ts::BILL_EXTRACTION_UNRECORDED`]: {
+    occurrences: 1,
+    sources: [{ kind: "vocabulary", file: `${RUNTIME}/bill-extraction.ts`, constant: "BILL_EXTRACTION_UNRECORDED", take: "members" }],
+  },
+  [`${SERVER}/ai-document-extraction.ts::BILL_EXTRACTION_UNREADABLE`]: {
+    occurrences: 1,
+    sources: [{ kind: "vocabulary", file: `${RUNTIME}/bill-extraction.ts`, constant: "BILL_EXTRACTION_UNREADABLE", take: "members" }],
+  },
+  [`${RUNTIME}/bill-extraction.ts::BILL_EXTRACTION_UNREADABLE`]: {
+    occurrences: 1,
+    sources: [{ kind: "vocabulary", file: `${RUNTIME}/bill-extraction.ts`, constant: "BILL_EXTRACTION_UNREADABLE", take: "members" }],
+  },
   [`${SERVER}/anomaly-narrative.ts::UNUSUAL_ENTRIES_NARRATIVE_UNRECORDABLE`]: {
     occurrences: 1,
     sources: [

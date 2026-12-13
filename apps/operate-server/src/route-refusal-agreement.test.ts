@@ -1,4 +1,5 @@
 import {
+  BILL_EXTRACTION_REFUSALS,
   RECORD_IMPORT_REFUSALS,
   SHARED_AI_ROUTE_REFUSALS,
   UNUSUAL_ENTRIES_NARRATIVE_REFUSALS,
@@ -24,6 +25,7 @@ const DECLARATIONS: Readonly<Record<string, readonly OpenApiRouteRefusal[]>> = {
   importPreview: RECORD_IMPORT_REFUSALS.preview,
   unusualEntries: UNUSUAL_ENTRIES_REFUSALS,
   unusualEntriesNarrative: UNUSUAL_ENTRIES_NARRATIVE_REFUSALS,
+  billExtraction: BILL_EXTRACTION_REFUSALS,
 };
 
 describe("route-level refusal declarations agree", () => {
@@ -45,6 +47,7 @@ describe("route-level refusal declarations agree", () => {
     const declaring = (code: string): number =>
       Object.values(DECLARATIONS).filter((refusals) => refusals.some((r) => r.code === code)).length;
     expect(declaring(SHARED_AI_ROUTE_REFUSALS.aiUnavailable.code)).toBeGreaterThanOrEqual(3);
-    expect(declaring(SHARED_AI_ROUTE_REFUSALS.principalNamesNoPerson.code)).toBeGreaterThanOrEqual(2);
+    expect(declaring(SHARED_AI_ROUTE_REFUSALS.principalNamesNoPerson.code)).toBeGreaterThanOrEqual(3);
+    expect(declaring(SHARED_AI_ROUTE_REFUSALS.aiActionUnrecorded.code)).toBeGreaterThanOrEqual(2);
   });
 });

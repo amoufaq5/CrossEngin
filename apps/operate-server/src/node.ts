@@ -354,6 +354,7 @@ import {
   type SubjectAccessOptions,
   type TransactionalEntityStore,
 } from "@crossengin/operate-runtime";
+import type { BillExtractionOptions } from "@crossengin/operate-runtime";
 import { columnPlansForManifest, verifyColumnSchema } from "@crossengin/operate-runtime-pg";
 import { resolvedClassifiedFields } from "@crossengin/kernel";
 import { DIGEST_TEMPLATE_ID, digestLocale } from "./digest-assembly.js";
@@ -595,6 +596,7 @@ import { DEFAULT_UNUSUAL_ENTRIES_CEILING, type UnusualEntriesNarrator, type Unus
 import { buildRefusalExplanationRoutes } from "./refusal-explanation-route.js";
 import { buildImportMappingAssist } from "./import-mapping-assist.js";
 import type { ImportMappingAssist, RecordImportOptions } from "@crossengin/operate-runtime";
+import { buildBillDocumentReader, formatDocumentExtraction } from "./ai-document-extraction.js";
 import {
   TenantGatewayCache,
   bearerTenantVerifier,
@@ -2693,6 +2695,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // the two conditions are re-read rather than asserted because a refusal elsewhere must not turn
   // into a mounted route that 503s on every export.
   let subjectAccess: SubjectAccessOptions | undefined;
+  // Reading a supplier bill into a proposed Bill (ADR-0498). Assigned inside the `--ai-design` block,
+  // where the one guarded model call is built, and passed at both gateway sites below.
+  let billExtraction: BillExtractionOptions | undefined;
   if (options.subjectAccessRoles.length > 0 && auditEmitter !== null && credentialAuth?.ok === true) {
     const emitter = auditEmitter;
     subjectAccess = buildSubjectAccessOptions({
@@ -5013,6 +5018,27 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         buildAiActionRecorder(auditEmitter, randomUUID, () => new Date()),
       );
     }
+    // Reading a supplier bill (ADR-0498): mounted whenever the Architect is, so a deployment with no
+    // provider answers 503 `ai_unavailable` rather than 404. Every call is recorded before it is
+    // served; with no audit emitter nothing could be, so the route is not mounted and the line says so.
+    {
+      const extractionLine = formatDocumentExtraction({
+        assist: aiAssist,
+        vendorAcknowledged: options.aiDocumentExtractionVendor,
+        support: providerBuild?.provider.attachmentSupport,
+      });
+      if (auditEmitter !== null) {
+        billExtraction = buildBillDocumentReader({
+          assist: aiAssist,
+          vendorAcknowledged: options.aiDocumentExtractionVendor,
+          record: buildAiActionRecorder(auditEmitter, randomUUID, () => new Date()),
+        });
+        if (extractionLine.level === "warn") console.warn(`[ai-assist] ${extractionLine.line}`);
+        else console.log(`[ai-assist] ${extractionLine.line}`);
+      } else {
+        console.warn("[ai-assist] document extraction: not mounted — no audit emitter, so no call could be recorded");
+      }
+    }
     // With review required, a new proposal must enter the queue as `pending` — otherwise it
     // keeps the default `not_required`, the activation gate denies it forever, and it never
     // appears for a reviewer. Enrolment is best-effort: a failure never loses the proposal.
@@ -5973,6 +5999,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     ...(subjectAccess !== undefined ? { subjectAccess } : {}),
     ...(unusualEntries !== undefined ? { unusualEntries } : {}),
     ...(recordImport !== undefined ? { recordImport } : {}),
+    ...(billExtraction !== undefined ? { billExtraction } : {}),
     ...(fileService !== null ? { files: fileService } : {}),
     ...(abac !== undefined ? { abac } : {}),
     ...(sessionRevocation !== undefined ? { sessionRevocation } : {}),
@@ -7082,6 +7109,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ...(unusualEntries !== undefined ? { unusualEntries } : {}),
           // The same import routes, checked against the tenant's own manifest (ADR-0497).
           ...(recordImport !== undefined ? { recordImport } : {}),
+          ...(billExtraction !== undefined ? { billExtraction } : {}),
           // The same service on a tenant's own gateway (ADR-0487): the storage is the deployment's,
           // and the grants that authorise a file are the tenant manifest's, compiled into this server.
           ...(fileService !== null ? { files: fileService } : {}),

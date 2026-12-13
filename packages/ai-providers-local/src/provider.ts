@@ -17,7 +17,7 @@ import type {
   Usage,
 } from "@crossengin/ai-providers";
 
-import { buildLocalRequest, type LocalResponse } from "./chat-api.js";
+import { LOCAL_ATTACHMENT_SUPPORT, buildLocalRequest, type LocalResponse } from "./chat-api.js";
 import { LocalProviderError, fromHttpResponse, fromNetworkError } from "./errors.js";
 import { LOCAL_ZERO_PRICING, priceLocalUsage } from "./pricing.js";
 import { chunksFromSse, readSseStream } from "./streaming.js";
@@ -98,6 +98,7 @@ export class LocalLlmProvider implements LlmProvider {
   readonly capabilities: ProviderCapabilities;
   readonly residency: readonly Region[];
   readonly pricing: ProviderPricing;
+  readonly attachmentSupport = LOCAL_ATTACHMENT_SUPPORT;
 
   private readonly defaultModel: string;
   private readonly defaultEmbeddingModel: string;

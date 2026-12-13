@@ -7,6 +7,7 @@ import { Badge } from "@/components/Badge";
 import { RefusalNotice, type RefusalFailure } from "@/components/RefusalNotice";
 import { ColumnChooser } from "@/components/ColumnChooser";
 import { FieldInput } from "@/components/FieldInput";
+import { ReadBillPanel } from "@/components/ReadBillPanel";
 import { ReferenceLabel } from "@/components/ReferenceLabel";
 import { Topbar } from "@/components/Topbar";
 import { createRecord, deleteRecord, listRecords, runTransition, type ListResult } from "@/lib/api";
@@ -289,6 +290,11 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
   const [showNew, setShowNew] = useState(
     () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("new") === "1",
   );
+  // "Read a bill" (ADR-0498): the AI proposes, the create form below is where the person commits.
+  // `key` remounts the form so a second document replaces the first proposal rather than merging.
+  const readsBills = entity.name === "Bill" && canCreate;
+  const [showReadBill, setShowReadBill] = useState(false);
+  const [proposal, setProposal] = useState<{ readonly values: Record<string, string>; readonly n: number } | null>(null);
   // Seed the create form from query params matching field names (e.g. a "Raise WHT
   // certificate" link prefills invoice_id/account_id/currency). Generic across entities.
   const initialValues = useMemo(() => {
@@ -529,21 +535,40 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
               {bulkBusy ? "Deleting…" : `Delete ${selected.size}`}
             </button>
           )}
+          {readsBills && (
+            <button
+              onClick={() => setShowReadBill((s) => !s)}
+              className="ml-auto rounded-lg border border-line px-4 py-2 text-sm font-medium text-ink hover:bg-surface-soft"
+            >
+              {showReadBill ? "Close reader" : "Read a bill"}
+            </button>
+          )}
           {canCreate && (
             <button
               onClick={() => setShowNew((s) => !s)}
-              className="ml-auto rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-600"
+              className={`${readsBills ? "" : "ml-auto "}rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-600`}
             >
               {showNew ? "Close" : `New ${entity.singular}`}
             </button>
           )}
         </div>
 
+        {showReadBill && readsBills && (
+          <ReadBillPanel
+            schema={schema}
+            onProposal={(values) => {
+              setProposal((prev) => ({ values, n: (prev?.n ?? 0) + 1 }));
+              setShowNew(true);
+            }}
+          />
+        )}
+
         {showNew && canCreate && (
           <CreateForm
+            key={proposal?.n ?? 0}
             entity={entity}
             schema={schema}
-            initialValues={initialValues}
+            initialValues={proposal?.values ?? initialValues}
             onDone={() => {
               setShowNew(false);
               load();

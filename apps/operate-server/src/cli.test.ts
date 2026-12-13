@@ -3112,6 +3112,28 @@ describe("parseServeArgs — AI provider timeout, price and residency (M-16, M-1
   });
 });
 
+describe("parseServeArgs — --ai-document-extraction-vendor (ADR-0498)", () => {
+  const base = ["--pack", "erp-core", "--store", "pg", "--ai-design"];
+
+  it("defaults to false, so a vendor provider refuses every document until an operator says otherwise", () => {
+    expect(parseServeArgs(base).aiDocumentExtractionVendor).toBe(false);
+  });
+
+  it("reads the flag", () => {
+    expect(parseServeArgs([...base, "--ai-document-extraction-vendor"]).aiDocumentExtractionVendor).toBe(true);
+  });
+
+  it("refuses it without --ai-design, where it would acknowledge a provider nothing builds", () => {
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--ai-document-extraction-vendor"]),
+    ).toThrow(CliUsageError);
+  });
+
+  it("documents the flag in --help", () => {
+    expect(helpText).toContain("--ai-document-extraction-vendor");
+  });
+});
+
 describe("parseServeArgs — --column-key-survey-ceiling (ADR-0460)", () => {
   const BASE = ["--pack", "erp-core", "--store", "pg-columns"];
   const { min, max } = COLUMN_KEY_SURVEY_CEILING_BOUNDS;

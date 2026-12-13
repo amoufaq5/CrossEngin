@@ -2,6 +2,7 @@ import type { CompletionRequest } from "@crossengin/ai-providers";
 import { describe, expect, it } from "vitest";
 
 import {
+  ANTHROPIC_ATTACHMENT_SUPPORT,
   buildAnthropicRequest,
   extractText,
   extractToolCalls,
@@ -295,5 +296,60 @@ describe("extractToolCalls", () => {
       usage: { input_tokens: 5, output_tokens: 3 },
     };
     expect(extractToolCalls(response)).toEqual([]);
+  });
+});
+
+describe("attachments (ADR-0498)", () => {
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  const PDF = "JVBERi0xLjcKJeLj";
+
+  it("sends an image block and a document block before the text", () => {
+    const built = buildAnthropicRequest(
+      fixtureCompletionRequest({
+        messages: [
+          {
+            role: "user",
+            content: "Read this bill",
+            attachments: [
+              { mediaType: "image/png", dataBase64: PNG },
+              { mediaType: "application/pdf", dataBase64: PDF },
+            ],
+          },
+        ],
+      }),
+      { defaultModel: "fixture-model" },
+    );
+    expect(built.messages[0]).toEqual({
+      role: "user",
+      content: [
+        { type: "image", source: { type: "base64", media_type: "image/png", data: PNG } },
+        { type: "document", source: { type: "base64", media_type: "application/pdf", data: PDF } },
+        { type: "text", text: "Read this bill" },
+      ],
+    });
+  });
+
+  it("sends no empty text block beside an attachment", () => {
+    const built = buildAnthropicRequest(
+      fixtureCompletionRequest({ messages: [{ role: "user", content: "", attachments: [{ mediaType: "image/png", dataBase64: PNG }] }] }),
+      { defaultModel: "fixture-model" },
+    );
+    expect(built.messages[0]?.content).toHaveLength(1);
+  });
+
+  it("declares every media type, the PDF bounded only by the context window", () => {
+    expect(ANTHROPIC_ATTACHMENT_SUPPORT["application/pdf"]).toMatchObject({ accepted: true, inputTokenBound: "context_window" });
+    expect(ANTHROPIC_ATTACHMENT_SUPPORT["image/png"]).toMatchObject({ accepted: true, inputTokenBound: 5_000 });
+  });
+
+  it("refuses an attachment on a system message", () => {
+    expect(() =>
+      buildAnthropicRequest(
+        fixtureCompletionRequest({
+          messages: [{ role: "system", content: "x", attachments: [{ mediaType: "image/png", dataBase64: PNG }] }],
+        }),
+        { defaultModel: "fixture-model" },
+      ),
+    ).toThrow(/user message/);
   });
 });

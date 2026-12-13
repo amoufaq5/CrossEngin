@@ -227,3 +227,39 @@ describe("declared price and inactivity timeout", () => {
     });
   });
 });
+
+describe("LocalLlmProvider attachments (ADR-0498)", () => {
+  it("refuses a PDF before anything is sent, and sends an image", async () => {
+    const captured: Captured[] = [];
+    const fetchImpl: FetchLike = async (url, init) => {
+      captured.push({ url, body: init.body, headers: init.headers });
+      return streamResponse(sse({ choices: [{ index: 0, delta: { content: "{}" } }] }, "[DONE]"));
+    };
+    const p = new LocalLlmProvider({ fetch: fetchImpl });
+    const pdf: CompletionRequest = req({
+      messages: [{ role: "user", content: "x", attachments: [{ mediaType: "application/pdf", dataBase64: "JVBERi0xLjcK" }] }],
+    });
+    await expect(async () => {
+      for await (const _ of p.complete(pdf)) void _;
+    }).rejects.toThrow(/application\/pdf is not accepted/);
+    expect(captured).toHaveLength(0);
+
+    const png: CompletionRequest = req({
+      messages: [
+        {
+          role: "user",
+          content: "x",
+          attachments: [
+            {
+              mediaType: "image/png",
+              dataBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+            },
+          ],
+        },
+      ],
+    });
+    for await (const _ of p.complete(png)) void _;
+    expect(captured).toHaveLength(1);
+    expect(captured[0]?.body).toContain('"type":"image_url"');
+  });
+});
