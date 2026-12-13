@@ -280,7 +280,8 @@ that fits: `erp_admin`, `erp_accountant`, `controller`, `ap_clerk`, `sales_manag
 1. **Admin → Settings**: company profile, default currency, timezone, fiscal year start,
    **payment terms (days)**. Set the payment terms before the first sales order is fulfilled: the
    automatic sales order → invoice job takes the due date from it, and without it the order is left
-   uninvoiced with nothing on any page saying so (ORACLE.md section 14 lists what each job does).
+   uninvoiced and the admins get an inbox notice saying so (ORACLE.md section 14 lists what each job
+   does).
 2. Check the **chart of accounts**. A workspace approved with the default, or onboarded by the
    script, already has the starter chart (ADR-0465) and its finance account-code settings point at
    it. The admin can rename accounts and add more in the ledger accounts list. **Settings → Finance &

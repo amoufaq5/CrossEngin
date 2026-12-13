@@ -51,6 +51,7 @@ import {
   type SystemEntityAccess,
   type RecordImportOptions,
   type TaxRemittanceWiring,
+  type UnusualEntriesScan,
   type RecordQuerySurface,
   type WriteEffect,
   type WriteMaskMode,
@@ -263,6 +264,11 @@ export class OperateHttpServer {
   /** What the plain-English record query may offer on this server's manifest (ADR-0496), for the same reason. */
   get recordQuery(): RecordQuerySurface {
     return this.gateway.recordQuery;
+  }
+
+  /** The scheduled unusual-entries scan on this server's manifest (ADR-0500), for the same reason; null when unmounted. */
+  get unusualEntriesScan(): UnusualEntriesScan | null {
+    return this.gateway.unusualEntriesScan;
   }
 
   /**

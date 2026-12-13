@@ -946,8 +946,9 @@ enqueue only the five that can run. Four things to know:
 
 - **Set Settings → Finance → default payment terms before a customer's order is fulfilled.** An
   account carries no payment terms, so that setting is the only due date an automatic invoice can
-  have; without it the job writes nothing, the order stays `fulfilled`, and the only record is a
-  `payment_terms_unconfigured` failure in `meta.job_runs`, which no page shows. The starter chart
+  have; without it the job writes nothing and the order stays `fulfilled`. The failed run now
+  raises an inbox notice to the workspace's administrators naming this setting (ADR-0500), and the
+  order is not retried, so raise its invoice by hand once the setting is in. The starter chart
   does not set it, because payment terms are your decision rather than something the chart can
   derive.
 - **An order needs a delivered quantity.** A line's `fulfilled_quantity` is what is invoiced, and a
@@ -958,6 +959,16 @@ enqueue only the five that can run. Four things to know:
   earlier months unposted — post those by hand once.
 - **The overdue job moves the invoice and sends no email**: an account's billing address is not a
   notification recipient.
+- **A job run that fails tells someone** (ADR-0500). Each `failed` or `dead-lettered` run becomes
+  one notice in the inbox of the workspace's administrators (`--notification-admin-role`, by
+  default `erp_admin`, `tenant_admin` and `platform_admin`), saying what to fix and whether the work
+  will be retried. It is delivered by `--notification-drain-ms` like every other notice, so without
+  the drain it is recorded and never shown. A failure older than a day when first seen is not
+  announced.
+- **The unusual-entries review also runs on its own**, once a day (`--unusual-entries-scan-hours
+  24`), as the job role, and sends each holder of an `--unusual-entries-role` one notice per new set
+  of findings: a count and a link to the Review page, never a figure from a record. The same
+  findings on the next day raise nothing new.
 
 The timer and activity workers still refuse `no_definitions`, because no workflow definition is
 authored on a stock deployment; that is harmless and printed. Read the boot log after each

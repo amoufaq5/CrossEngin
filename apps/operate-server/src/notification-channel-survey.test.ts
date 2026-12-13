@@ -18,7 +18,7 @@ import {
   type NotificationChannelVerdict,
 } from "./notification-channel-survey.js";
 
-const ALL_PRODUCERS: ReadonlySet<DispatchProducer> = new Set(["design_review_decision"]);
+const ALL_PRODUCERS: ReadonlySet<DispatchProducer> = new Set(["design_review_decision", "job_failure", "unusual_entries_scan"]);
 const NONE: ReadonlySet<DispatchProducer> = new Set();
 
 /** The shipped compose: `--store pg`, design review, a drain, and no SES or Twilio variable set. */
@@ -219,10 +219,10 @@ describe("the producer map against the workspace", () => {
         .length;
       if (n > 0) counts.set(f.file, n);
     }
-    // node.ts: the design-review notifier's store, and the digest assembler's sink. A third
-    // construction is a third way into the table — re-adjudicate the producer map before moving
-    // this number.
-    expect(Object.fromEntries(counts)).toEqual({ "apps/operate-server/src/node.ts": 2 });
+    // node.ts: the design-review notifier's store, the digest assembler's sink, and ADR-0500's
+    // automation notices (constructed only when the shared store was not). A fourth construction is
+    // a fourth way into the table — re-adjudicate the producer map before moving this number.
+    expect(Object.fromEntries(counts)).toEqual({ "apps/operate-server/src/node.ts": 3 });
   });
 
   type AudienceRole = "declares_shape" | "maps_stored_row" | "originates" | "inherits";
@@ -231,6 +231,7 @@ describe("the producer map against the workspace", () => {
     "packages/notifications/src/delivery.ts": "declares_shape",
     "apps/operate-server/src/delivery-store.ts": "maps_stored_row",
     "apps/operate-server/src/design-notifications.ts": "originates",
+    "apps/operate-server/src/automation-notices.ts": "originates",
     "apps/operate-server/src/digest-assembly.ts": "inherits",
   };
   const audienceFiles = sources.filter((f) =>

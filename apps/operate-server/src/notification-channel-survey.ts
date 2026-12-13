@@ -26,18 +26,20 @@ import { UNROUTED_ERROR_CODE, unroutedResult } from "./delivery-senders.js";
  * re-emits the channel of dispatches already written, so it can never put a message on a channel
  * nothing else reaches.
  */
-export type DispatchProducer = "design_review_decision";
+export type DispatchProducer = "design_review_decision" | "job_failure" | "unusual_entries_scan";
 
 const PRODUCER_DESCRIPTION: Readonly<Record<DispatchProducer, string>> = {
   design_review_decision:
     "a design-review decision, mounted by --design-review or --require-design-review",
+  job_failure: "a failed background job run, mounted by --workflow-workers when a job has a handler (ADR-0500)",
+  unusual_entries_scan: "the scheduled unusual-entries review, mounted by --unusual-entries-scan-hours (ADR-0500)",
 };
 
 /** Total over the channels, so a seventh channel is a compile error here rather than a silence. */
 const CHANNEL_DISPATCH_PRODUCERS: Readonly<
   Record<NotificationChannel, readonly DispatchProducer[]>
 > = {
-  in_app: ["design_review_decision"],
+  in_app: ["design_review_decision", "job_failure", "unusual_entries_scan"],
   email: [],
   sms: [],
   push_mobile: [],

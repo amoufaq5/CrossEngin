@@ -16370,6 +16370,21 @@ new flags is on the shipped compose. Open (in the ADRs): a per-feature monthly b
 refusals undeclarable in the API description, PDF extraction, cross-entity record questions, and
 import idempotency lasting only the gateway's 24 hours.
 
+**A failed job and a scheduled review tell someone (ADR-0500).** With the five `erp-core` jobs on,
+a run that ended `failed` or `dead-lettered` becomes one in-app notice to the tenant's administrators
+(`--notification-admin-role`), naming the remedy and whether the work is retried — a fulfilled order
+on a tenant with no payment terms used to be left uninvoiced with only a `meta.job_runs` row saying so.
+`--unusual-entries-scan-hours <n>` (compose: 24) runs ADR-0499's rules as `--job-actor-role` and sends
+each holder of an `--unusual-entries-role` one notice per new set of findings (a count and a link,
+keyed on a fingerprint of the records named). Both ride the ordinary ledger and drain; the ledger
+stores no text, so each notice carries its copy in a correlation id `automation-notices.ts` writes and
+parses (`<jobId>:<code>:<runId>`, `<count>:<fingerprint>`), and the inbox route adds `automation`
+`{title, detail, href}`. Exactly-once comes from the ledger's idempotency key plus a `NOT EXISTS`
+read under the tenant's context, so there is no cursor. **Found live**: the compose notified the
+controller while granting the inbox to two other roles (403), so the compose now grants the controller
+read state, a deployment test pairs the lists, and the `[automation]` boot line names any notified role
+not granted the inbox. Open: job names come from the boot manifest only, and nothing is emailed.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16393,7 +16408,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 493 records; 414 Accepted, 79 Proposed (the
+title or status change cannot drift. 494 records; 415 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

@@ -1169,6 +1169,47 @@ function admit(ctx: UnusualEntriesContext, principal: Parameters<Handler>[0]["pr
   return { ok: true, tenantId, userId };
 }
 
+/** What the scheduled scan asks for: one tenant, read through these roles' grants. */
+export interface UnusualEntriesScanInput {
+  readonly tenantId: string;
+  /** Primary role first; must be non-empty, because authorization is the manifest's grants. */
+  readonly roles: readonly string[];
+  readonly requestId: string;
+}
+
+export type UnusualEntriesScan = (input: UnusualEntriesScanInput) => Promise<UnusualEntriesReport>;
+
+/**
+ * The same report background work runs (ADR-0500), with no person signed in.
+ *
+ * The route stays person-only: `admit` refuses a credential naming nobody, because the page answers
+ * "what may *I* review". A scheduled scan answers a different question, "is there anything here for
+ * somebody to review", so it reads through a `system` principal holding the roles the deployment's
+ * jobs act as. What it produces must therefore leave the process only as a count: the person a
+ * notice reaches may hold narrower grants, and opens the page to see their own share of it.
+ *
+ * `abacAttributes` is `null`, so a record-bearing obligation answers `undischargeable` and the rows
+ * it guards are not read: a system actor has no attributes, and the denying direction is the safe one.
+ */
+export function buildUnusualEntriesScan(ctx: UnusualEntriesContext): UnusualEntriesScan {
+  return async ({ tenantId, roles, requestId }) => {
+    const [primary, ...secondary] = roles;
+    if (primary === undefined) {
+      throw new Error("an unusual-entries scan needs at least one role: authorization is the manifest's grants");
+    }
+    const principal: Principal = {
+      kind: "system",
+      tenantId: tenantId as Principal["tenantId"],
+      userId: null,
+      primaryRole: primary,
+      secondaryRoles: secondary,
+      abacAttributes: null,
+      mfaProofAgeSeconds: null,
+    };
+    return buildUnusualEntriesReport(ctx, principal, tenantId, requestId);
+  };
+}
+
 /** `GET /v1/meta/unusual-entries` — the deterministic report, no model involved. */
 export function buildUnusualEntriesHandler(ctx: UnusualEntriesContext): Handler {
   return async ({ principal, request }) => {

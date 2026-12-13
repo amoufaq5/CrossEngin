@@ -688,6 +688,13 @@ import { enrolNewProposalsForReview } from "./review-enrolment.js";
 import { buildDesignDecisionDispatch } from "./design-notifications.js";
 import { PostgresNotificationStore } from "./notification-store.js";
 import { buildNotificationRoutes } from "./notification-routes.js";
+import {
+  AutomationNoticeScheduler,
+  automationNoticeContent,
+  notifiedRolesWithoutInbox,
+  PostgresFailedJobRunSource,
+  type UnusualEntriesScanPlan,
+} from "./automation-notices.js";
 import { startDesignJob, type DesignRunnerInput } from "./design-runner.js";
 import {
   PostgresEstimateInflationStore,
@@ -4656,6 +4663,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
         selfRoles: new Set(listGrant.roles),
         digestTemplateId: DIGEST_TEMPLATE_ID,
+        // A notice raised by background work carries its copy in its correlation id (ADR-0500);
+        // the job's display name comes from this deployment's manifest and falls back to its id.
+        resolveAutomation: (templateId: string, correlationId: string | null) =>
+          automationNoticeContent(templateId, correlationId, (jobId) => manifest.jobs?.[jobId]?.name ?? null),
         // Per-recipient by default: a person's inbox is what the delivery ledger actually
         // delivered to one of their addresses. An unidentifiable principal therefore sees
         // nothing, which is the safe direction — the leak this closes was seeing everything.
@@ -5187,24 +5198,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // hand it on. An unrouted delivery is retried on the drain's ladder and then recorded `dropped`,
   // so a sender configured later does not deliver the backlog (ADR-0274's retryability, bounded).
   const senderWiring = buildSenderRegistryFromEnv();
-  for (const { level, line } of formatNotificationChannelSurvey(
-    surveyNotificationChannels({
-      registeredChannels: senderWiring.registry.channels(),
-      // The one producer that originates a dispatch is the design-review notifier, wired inside
-      // `options.designReview && conn !== undefined` and only when the notification store exists.
-      // The digest summary re-emits a pooled dispatch's channel and so originates none.
-      mountedProducers: new Set<DispatchProducer>(
-        options.designReview && conn !== undefined && notificationStore !== null
-          ? ["design_review_decision"]
-          : [],
-      ),
-      drainMounted: options.notificationDrainMs !== null && conn !== undefined,
-      storeKind: options.store,
-    }),
-  )) {
-    if (level === "warn") console.warn(line);
-    else console.info(line);
-  }
+  // The channel survey is printed further down, once the job registry and ADR-0500's notice producers
+  // are known: a producer counted before it is known to be mounted is ADR-0413's reassuring answer.
   for (const skipped of senderWiring.report.skipped) {
     console.warn(`[notify] ${skipped}`);
   }
@@ -6441,6 +6436,157 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     } else if (queueVisibility.visibility !== "visible") {
       console.warn(`[jobs] job queue: ${queueVisibility.detail}`);
     }
+  }
+  // Notices about work nobody watched happen (ADR-0500): a job run that ended `failed` or
+  // `dead-lettered` becomes one inbox notice to the tenant's administrators naming the remedy, and
+  // `--unusual-entries-scan-hours` runs the review on its own and tells its reviewers once per set
+  // of findings. Both ride the ordinary notification ledger, so they are delivered by the drain,
+  // counted unread and marked read like any other notice — which is also why a deployment with no
+  // drain is told that the notices will sit queued.
+  let automationNotices: AutomationNoticeScheduler | null = null;
+  const automationProducers: DispatchProducer[] = [];
+  {
+    const scanHours = options.unusualEntriesScanHours;
+    const wantsFailures = jobWorkerExecutes;
+    const wantsScan = scanHours !== null && gateway.unusualEntriesScan !== null;
+    if (scanHours !== null && gateway.unusualEntriesScan === null) {
+      console.warn(
+        "[automation] --unusual-entries-scan-hours is set and no unusual-entries review is mounted" +
+          " on this deployment's gateway; no scan runs",
+      );
+    }
+    if ((wantsFailures || wantsScan) && conn !== undefined) {
+      const notices = notificationStore ?? new PostgresNotificationStore(conn, schemaOpt);
+      const resolver =
+        recipientResolver ??
+        new PostgresRecipientResolver(conn, { ...schemaOpt, adminRoles: options.notificationAdminRoles });
+      const scanPlan: UnusualEntriesScanPlan | null =
+        wantsScan && scanHours !== null
+          ? {
+              resolve: async (tenantId) => {
+                const cache = gatewayCache;
+                if (cache === null) return gateway.unusualEntriesScan;
+                const resolved = await cache.serverFor(tenantId);
+                if (resolved.kind === "server") return resolved.server.unusualEntriesScan;
+                if (resolved.kind === "none") return gateway.unusualEntriesScan;
+                console.warn(
+                  `[automation] tenant ${tenantId}'s own activated manifest cannot be served` +
+                    ` (${resolved.reason}), so its unusual-entries scan did not run`,
+                );
+                return null;
+              },
+              actorRoles: options.jobActorRoles,
+              reviewerRoles: options.unusualEntriesRoles,
+              reviewers: {
+                usersHolding: async (tenantId, roles) => {
+                  const seen = new Set<string>();
+                  for (const roleSlug of roles) {
+                    for (const r of await resolver.resolveAudience(tenantId, {
+                      kind: "role_in_tenant",
+                      tenantId,
+                      roleSlug,
+                    })) {
+                      seen.add(r.userId);
+                    }
+                  }
+                  return [...seen];
+                },
+              },
+              everyMs: scanHours * 60 * 60 * 1000,
+            }
+          : null;
+      if (wantsFailures) automationProducers.push("job_failure");
+      if (scanPlan !== null) automationProducers.push("unusual_entries_scan");
+      automationNotices = new AutomationNoticeScheduler({
+        tenants: new PostgresTenantSource(conn, schemaOpt),
+        notices: notices,
+        failures: wantsFailures
+          ? new PostgresFailedJobRunSource(
+              conn,
+              (row) =>
+                console.error(
+                  `[automation] a failed job run ${row.identity ?? "(unidentified)"} could not be read and was not announced: ${row.detail}`,
+                ),
+              metaSchema,
+            )
+          : null,
+        scan: scanPlan,
+        onNotice: (e) =>
+          console.log(
+            `[automation] tenant ${e.tenantId}: ${e.kind === "job_failed" ? `job run ${e.subject} failed` : `unusual entries ${e.subject}`}` +
+              ` → ${e.recipients.toString()} notice(s) queued`,
+          ),
+        onScan: (e) =>
+          console.log(
+            `[automation] tenant ${e.tenantId}: unusual-entries scan found ${e.findings.toString()} finding(s)` +
+              (e.complete ? "" : " (incomplete: a read reached its ceiling)"),
+          ),
+        onError: (err, where) =>
+          console.error(
+            `[automation] ${where.pass} pass failed${where.tenantId !== null ? ` for tenant ${where.tenantId}` : ""}`,
+            err,
+          ),
+      });
+      const parts: string[] = [];
+      if (wantsFailures) parts.push("a failed or dead-lettered job run notifies the tenant's administrators");
+      if (scanPlan !== null) {
+        parts.push(
+          `the unusual-entries scan runs every ${(scanHours ?? 0).toString()}h as ${options.jobActorRoles.join(", ")}` +
+            ` and notifies holders of ${options.unusualEntriesRoles.join(", ")} once per set of findings`,
+        );
+      }
+      const drained = options.notificationDrainMs !== null;
+      const line =
+        `[automation] ${parts.join("; ")}` +
+        (drained
+          ? ""
+          : " — but no --notification-drain-ms is mounted, so these notices are recorded and never delivered to an inbox");
+      if (drained) console.info(line);
+      else console.warn(line);
+      // The reviewer roles are named by the operator, so each counts. The administrators' set is
+      // defaulted by the CLI (erp_admin, tenant_admin, platform_admin) whether or not the pack
+      // declares those roles, so only the ones this deployment's manifest declares are checked:
+      // warning about `tenant_admin` on an erp-core deployment, where nobody can hold it as an ERP
+      // role, would teach people to ignore the line (found live).
+      const declaredRoles = new Set(Object.keys(manifest.roles ?? {}));
+      const inboxRoles = notificationListGrant(options.readStateRoles, options.aiDesignRoles).roles;
+      const unreadable = notifiedRolesWithoutInbox(
+        [
+          ...(scanPlan !== null ? options.unusualEntriesRoles : []),
+          ...(wantsFailures ? options.notificationAdminRoles.filter((r) => declaredRoles.has(r)) : []),
+        ],
+        inboxRoles,
+      );
+      if (unreadable.length > 0) {
+        console.warn(
+          `[automation] ${unreadable.join(", ")} ${unreadable.length === 1 ? "is" : "are"} notified and not granted the` +
+            ` inbox (${inboxRoles.length > 0 ? inboxRoles.join(", ") : "nobody"}), so a person holding only` +
+            ` ${unreadable.length === 1 ? "that role" : "those roles"} cannot open the notice; add a --read-state-role for each`,
+        );
+      }
+    } else if (options.workflowWorkers && !wantsFailures && conn !== undefined) {
+      console.info("[automation] no job this deployment runs, so no failed-job notices");
+    }
+  }
+  for (const { level, line } of formatNotificationChannelSurvey(
+    surveyNotificationChannels({
+      registeredChannels: senderWiring.registry.channels(),
+      // The producers that originate a dispatch: the design-review notifier, wired inside
+      // `options.designReview && conn !== undefined` and only when the notification store exists,
+      // and ADR-0500's two notices, exactly when their scheduler was built with them. The digest
+      // summary re-emits a pooled dispatch's channel and so originates none.
+      mountedProducers: new Set<DispatchProducer>([
+        ...(options.designReview && conn !== undefined && notificationStore !== null
+          ? (["design_review_decision"] as const)
+          : []),
+        ...automationProducers,
+      ]),
+      drainMounted: options.notificationDrainMs !== null && conn !== undefined,
+      storeKind: options.store,
+    }),
+  )) {
+    if (level === "warn") console.warn(line);
+    else console.info(line);
   }
   // In-process dangling-link prune sweep: periodically prune every active tenant's orphaned m2m
   // association links from the JSONB store. Enabled by --prune-links-ms over the JSONB pg store
@@ -7771,6 +7917,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   jobScheduler?.start();
   workflowWorkers?.start();
   pruneScheduler?.start();
+  automationNotices?.start();
   idempotencyPrune?.start();
   operationalRetention?.start();
   deletionScheduler?.start();
@@ -7820,6 +7967,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         manifestPoller?.stop();
         jobScheduler?.stop();
         pruneScheduler?.stop();
+        automationNotices?.stop();
         idempotencyPrune?.stop();
         operationalRetention?.stop();
         // The aggregate, once, at the one moment it is actionable. Every swallowed write is already

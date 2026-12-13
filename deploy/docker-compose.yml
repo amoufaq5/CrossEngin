@@ -670,6 +670,13 @@ services:
       # handler at all, and the boot line says so.
       - --job-actor-role
       - erp_admin
+      # A failed job run tells the workspace's administrators in their inbox, naming the remedy
+      # (no default payment terms, no depreciation accounts, nothing delivered...). That needs no
+      # flag: it follows from the worker above and the drain below. This one runs the unusual-entries
+      # review on its own once a day, as the job role above, and sends each erp_admin and controller
+      # one notice per NEW set of findings — a count and a link, never a figure from a record.
+      - --unusual-entries-scan-hours
+      - "24"
       # Nothing in this binary delivers a notification except the drain, `in_app` included -- so
       # without this flag the review decision this file turns on above is written to
       # `meta.notification_dispatches` and never reaches the tenant, and the inbox is permanently
@@ -716,6 +723,11 @@ services:
       - erp_admin
       - --read-state-role
       - platform_admin
+      # The controller too, because the scheduled unusual-entries review below notifies the holders
+      # of --unusual-entries-role, and a notice in an inbox its reader may not open is read by no one
+      # (ADR-0500). The boot `[automation]` line names any notified role still missing here.
+      - --read-state-role
+      - controller
       # Enforce `meta.tenants.status` on every request: a suspended, archived or pending_deletion
       # tenant is read-only and a deleted one is refused. `/v1/platform` routes are exempt, because
       # the gate answers for the tenant a request ACTS ON and a platform route acts on the

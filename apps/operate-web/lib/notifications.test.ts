@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DIGEST_TEMPLATE_ID,
@@ -6,6 +6,8 @@ import {
   UNREAD_PARTITION_WINDOW_MAX,
   extendPartitionOnto,
   fetchUnreadPartitionCovering,
+  internalHref,
+  listNotifications,
   mergeNoticePages,
   mergeUnreadPartitions,
   partitionPagesAfter,
@@ -211,5 +213,58 @@ describe("extendPartitionOnto (an extension landing on a page that moved on)", (
     });
     expect(calls).toEqual([{ limit: 1, cursor: "2" }]);
     expect([...out.unreadIds]).toEqual(["c"]);
+  });
+});
+
+describe("notices raised by background work (ADR-0500)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps only a path inside this app as a link", () => {
+    expect(internalHref("/admin/settings")).toBe("/admin/settings");
+    expect(internalHref("/review")).toBe("/review");
+    for (const bad of ["//evil.example", "/\\evil.example", "https://evil.example", "javascript:alert(1)", "review", "/a?b=1", 7, null]) {
+      expect(internalHref(bad)).toBeNull();
+    }
+  });
+
+  it("parses the server's copy onto the notice, and drops a link that would leave the app", async () => {
+    const row = (automation: unknown) => ({
+      dispatchId: "disp_0123456789abcdef",
+      templateId: "automation.job_failed",
+      channel: "in_app",
+      category: "system_notice",
+      priority: "high",
+      correlationId: "erp-core-x:nothing_fulfilled:00000000-0000-4000-8000-000000000001",
+      status: "delivered",
+      queuedAt: "2026-12-13T10:00:00.000Z",
+      requestingSystem: "operate-server.automation",
+      automation,
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            data: [
+              row({ title: "Background job failed: X", detail: "Set it.", href: "/admin/settings" }),
+              row({ title: "Background job failed: Y", detail: "d", href: "//evil.example" }),
+              row({ title: "  ", detail: "no title" }),
+              row(undefined),
+            ],
+            page: { nextCursor: null },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+    const page = await listNotifications();
+    expect(page.data.map((n) => n.automation ?? null)).toEqual([
+      { title: "Background job failed: X", detail: "Set it.", href: "/admin/settings" },
+      { title: "Background job failed: Y", detail: "d", href: null },
+      null,
+      null,
+    ]);
   });
 });

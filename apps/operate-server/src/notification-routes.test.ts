@@ -12,6 +12,7 @@ import {
   type TenantNotificationLike,
   type TenantNotificationListQueryLike,
   type TenantNotificationSourceLike,
+  automationFragment,
   digestFragment,
   recipientFilterFor,
   requestedScope,
@@ -419,6 +420,25 @@ describe("notification-routes — proposal join", () => {
     expect((await call(withResolver, {}, "anon_visitor")).status).toBe(403);
     expect((await call(withResolver, { tenantId: null })).status).toBe(400);
     expect(resolver.calls).toHaveLength(0);
+  });
+});
+
+describe("notification-routes — automationFragment (ADR-0500)", () => {
+  const content = { title: "Background job failed: x", detail: "d", href: "/admin/settings" };
+
+  it("omits the key with no resolver, and for a notice the resolver does not recognise", () => {
+    expect(automationFragment(undefined, "automation.job_failed", "c")).toEqual({});
+    expect(automationFragment(() => null, "design.decision", "c")).toEqual({});
+  });
+
+  it("carries the resolver's copy for a notice it recognises", () => {
+    const calls: Array<[string, string | null]> = [];
+    const out = automationFragment((t, c) => {
+      calls.push([t, c]);
+      return content;
+    }, "automation.job_failed", "job:code:run");
+    expect(out).toEqual({ automation: content });
+    expect(calls).toEqual([["automation.job_failed", "job:code:run"]]);
   });
 });
 

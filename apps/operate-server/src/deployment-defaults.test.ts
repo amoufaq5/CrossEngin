@@ -17,6 +17,7 @@ import { CREDENTIAL_PEPPER_RETIRED_PREFIX, CREDENTIAL_PEPPER_VERSION_VAR } from 
 import { DEFAULT_HTTP_LISTENER_SETTINGS } from "./http-listener.js";
 import { IntegrityProofConfigSchema } from "./integrity-proof.js";
 import { notificationListGrant } from "./notification-routes.js";
+import { notifiedRolesWithoutInbox } from "./automation-notices.js";
 import { STRIPE_API_KEY_VAR, STRIPE_WEBHOOK_SECRET_VAR } from "./stripe-secret-source.js";
 
 /**
@@ -669,6 +670,21 @@ describe("background jobs (ADR-0430, ADR-0440; on by the owner's decision)", () 
 
   it("states the role jobs write as, because it decides what an unattended process may change", () => {
     expect(valuesAfter(args, "--job-actor-role")).toEqual(["erp_admin"]);
+  });
+
+  it("schedules the unusual-entries review daily, and delivers what it and a failed job report (ADR-0500)", () => {
+    // The scan's notice goes to holders of the review roles, so the review must be granted; and
+    // both notices — this one and a failed job's — reach an inbox only through the drain.
+    expect(Number(valueAfter(args, "--unusual-entries-scan-hours"))).toBe(24);
+    expect(valuesAfter(args, "--unusual-entries-role").length).toBeGreaterThan(0);
+    expect(valueAfter(args, "--notification-drain-ms")).not.toBeNull();
+  });
+
+  it("lets every role the scan notifies open its inbox (ADR-0500)", () => {
+    // Measured live: with the inbox granted to erp_admin and platform_admin only, the controller was
+    // notified and refused its inbox with a 403.
+    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role")).roles;
+    expect(notifiedRolesWithoutInbox(valuesAfter(args, "--unusual-entries-role"), inbox)).toEqual([]);
   });
 });
 

@@ -352,6 +352,9 @@ RLS-bypassing role is one of its refusals above.
   the same grants, guards, ledger effects and audit row a person's does, as `--job-actor-role`
   (`erp_admin`). The timer and activity workers still print `no_definitions` and stay off, because
   no workflow definition is authored on a stock deployment, and `--workflow-cancel-role` is not on.
+  A run that fails raises one inbox notice to the workspace's administrators naming the remedy, and
+  `--unusual-entries-scan-hours 24` runs the Review page's rules daily and tells its reviewers about
+  new findings (ADR-0500); both are delivered by `--notification-drain-ms`.
 - **The `rekey` and `replay --all-tenants` subcommands** run as the owner by design — the first
   refuses a confined session, because a confined session would count zero rows to re-encrypt beside
   a key generation it is about to destroy, and the second is an owner-only diagnostic. Pass the

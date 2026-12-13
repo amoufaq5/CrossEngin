@@ -60,6 +60,28 @@ export type DigestNoticeResolver = (
   digestId: string,
 ) => Promise<DigestNoticeContentLike | null>;
 
+export interface AutomationNoticeContentLike {
+  readonly title: string;
+  readonly detail: string;
+  readonly href: string | null;
+}
+
+export type AutomationNoticeResolver = (
+  templateId: string,
+  correlationId: string | null,
+) => AutomationNoticeContentLike | null;
+
+/** Spreads to nothing unless the resolver recognises the notice, so ordinary notices are unchanged. */
+export function automationFragment(
+  resolveAutomation: AutomationNoticeResolver | undefined,
+  templateId: string,
+  correlationId: string | null,
+): { automation?: AutomationNoticeContentLike } {
+  if (resolveAutomation === undefined) return {};
+  const content = resolveAutomation(templateId, correlationId);
+  return content === null ? {} : { automation: content };
+}
+
 export interface NotificationRoutesContext {
   readonly source: TenantNotificationSourceLike;
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
@@ -84,6 +106,12 @@ export interface NotificationRoutesContext {
   readonly resolveDigest?: DigestNoticeResolver;
   /** Template id that marks a notification as an assembled digest. */
   readonly digestTemplateId?: string;
+  /**
+   * Turns a notice raised by background work (ADR-0500) into readable copy, from its template and
+   * correlation id. Synchronous and store-free: everything a reader is shown is in the correlation
+   * id, so no join can fail. `null` for a notice it does not recognise.
+   */
+  readonly resolveAutomation?: AutomationNoticeResolver;
   /**
    * Turns the calling principal into the address hashes the delivery ledger recorded for them.
    * Wiring this switches the inbox from tenant-wide to per-recipient.
@@ -373,6 +401,7 @@ function buildListHandler(ctx: NotificationRoutesContext): Handler {
           tenant,
           notification.correlationId,
         )),
+        ...automationFragment(ctx.resolveAutomation, notification.templateId, notification.correlationId),
       })),
     );
     return json(200, { data, page: { nextCursor: page.nextCursor }, scope: hashes === null ? "tenant" : "self" });

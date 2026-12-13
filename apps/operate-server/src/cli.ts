@@ -1,4 +1,9 @@
 import { DOCUMENT_EXTRACTION_VENDOR_FLAG } from "./ai-document-extraction.js";
+import {
+  isUnusualEntriesScanHoursInRange,
+  MAX_UNUSUAL_ENTRIES_SCAN_HOURS,
+  MIN_UNUSUAL_ENTRIES_SCAN_HOURS,
+} from "./automation-notices.js";
 import { FLAG_ENVIRONMENTS, type FlagEnvironment } from "@crossengin/feature-flags";
 import { AiFeatureCeilingInvalid, parseAiFeatureCeilings } from "./ai-assist.js";
 import {
@@ -754,6 +759,12 @@ export interface ServeOptions {
   /** Rows one entity read takes at most, `null` for the default. Refused outside 100..100000. */
   readonly unusualEntriesCeiling: number | null;
   /**
+   * Hours between scheduled unusual-entries scans, `null` for none (ADR-0500). The scan reads as
+   * `--job-actor-role` and notifies holders of the review roles once per set of findings.
+   * Refused outside 1..168, without `--unusual-entries-role`, and without a Postgres store.
+   */
+  readonly unusualEntriesScanHours: number | null;
+  /**
    * Mount the spreadsheet import routes, `POST /v1/meta/import/{analyze,suggest,preview}`
    * (ADR-0497). None of them writes: rows are written by the person's own create requests.
    */
@@ -1110,6 +1121,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let subjectAccessCeiling: number | null = null;
   const unusualEntriesRoles: string[] = [];
   let unusualEntriesCeiling: number | null = null;
+  let unusualEntriesScanHours: number | null = null;
   let recordImport = false;
   let tenantErasureRoutes = false;
   const tenantErasureRoles: string[] = [];
@@ -2020,6 +2032,17 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       unusualEntriesCeiling = n;
       i += consumed();
+    } else if (arg === "--unusual-entries-scan-hours" || arg.startsWith("--unusual-entries-scan-hours=")) {
+      const raw = takeValue(arg, next, "--unusual-entries-scan-hours");
+      const n = Number(raw);
+      if (!isUnusualEntriesScanHoursInRange(n)) {
+        throw new CliUsageError(
+          `--unusual-entries-scan-hours must be an integer between ${MIN_UNUSUAL_ENTRIES_SCAN_HOURS.toString()} ` +
+            `and ${MAX_UNUSUAL_ENTRIES_SCAN_HOURS.toString()}, got '${raw}'`,
+        );
+      }
+      unusualEntriesScanHours = n;
+      i += consumed();
     } else if (arg === "--subject-access-role" || arg.startsWith("--subject-access-role=")) {
       subjectAccessRoles.push(takeValue(arg, next, "--subject-access-role"));
       i += consumed();
@@ -2491,6 +2514,16 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   if (unusualEntriesCeiling !== null && unusualEntriesRoles.length === 0) {
     throw new CliUsageError(
       "--unusual-entries-ceiling bounds a scan no role is granted; pass --unusual-entries-role too",
+    );
+  }
+  if (unusualEntriesScanHours !== null && unusualEntriesRoles.length === 0) {
+    throw new CliUsageError(
+      "--unusual-entries-scan-hours schedules a scan whose findings nobody may open; pass --unusual-entries-role too",
+    );
+  }
+  if (unusualEntriesScanHours !== null && store === "memory") {
+    throw new CliUsageError(
+      "--unusual-entries-scan-hours notifies through the notification ledger, which needs a Postgres store (--store pg or pg-columns)",
     );
   }
   if (stripeWebhookSecret !== null && store === "memory") {
@@ -3367,6 +3400,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     subjectAccessCeiling,
     unusualEntriesRoles,
     unusualEntriesCeiling,
+    unusualEntriesScanHours,
     recordImport,
     tenantErasureRoutes,
     // No default: irreversibly destroying a tenant's business data is nobody's privilege until it is
@@ -4379,6 +4413,11 @@ Options:
                        default none mounts nothing
   --unusual-entries-ceiling <n>  Rows one entity read takes before it stops and says so
                        (100..100000, default 20000)
+  --unusual-entries-scan-hours <n>  Run the unusual-entries scan on its own every n hours
+                       (1..168) as --job-actor-role, and send each holder of an
+                       --unusual-entries-role one inbox notice per new set of findings; the notice
+                       carries a count and links to the review page. Needs --unusual-entries-role
+                       and a Postgres store; default none
   --record-import      Mount POST /v1/meta/import/{analyze,suggest,preview}: read a CSV (comma-
                        separated, up to 1 MiB and 2,000 rows; .xlsx is refused, export as CSV),
                        propose a column-to-field mapping, and preview every row through the create

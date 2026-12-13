@@ -12,6 +12,7 @@ import { InMemoryEntityStore, type EntityStore } from "./store.js";
 import {
   buildUnusualEntriesHandler,
   buildUnusualEntriesNarrativeHandler,
+  buildUnusualEntriesScan,
   calendarDay,
   detectCreditNotesExceedingInvoice,
   detectDuplicateBills,
@@ -516,6 +517,41 @@ describe("GET /v1/meta/unusual-entries", () => {
     const overpaid = report.findings.filter((f) => f.detector === "overpaid_bills");
     expect(overpaid).toHaveLength(1);
     expect(overpaid[0]!.summary).toContain("completed payments of 150.00 USD exceed the 100.00 USD due");
+  });
+});
+
+describe("buildUnusualEntriesScan (ADR-0500)", () => {
+  function scanCtx(store: EntityStore) {
+    return {
+      store,
+      permissions: PACK.permissions ?? {},
+      roles: new Map(Object.entries(PACK.roles ?? {})) as ReadonlyMap<RoleName, RoleDefinition>,
+      principalRoles,
+      classifiedFields: buildClassifiedFieldIndex(PACK),
+      clock: { now: () => new Date("2026-12-12T10:00:00.000Z") },
+      settingsStore: new InMemorySettingsStore(),
+      reportFault: () => undefined,
+      manifest: PACK,
+      options: { roles: new Set(["erp_admin"]), ceiling: 1000 },
+    };
+  }
+
+  it("runs the same rules as the route, reading through the roles it is given", async () => {
+    const store = new InMemoryEntityStore();
+    await seedBills(store);
+    const scan = buildUnusualEntriesScan(scanCtx(store));
+    const asAdmin = await scan({ tenantId: TENANT, roles: ["erp_admin"], requestId: "req_scan_1" });
+    expect(asAdmin.findings.filter((f) => f.detector === "duplicate_bills")).toHaveLength(1);
+    // The grant on the route is not consulted: authorization is the manifest's grants on the rows,
+    // so a role that cannot list bills finds nothing there, exactly as the route would answer it.
+    const asHr = await scan({ tenantId: TENANT, roles: ["hr_manager"], requestId: "req_scan_2" });
+    expect(asHr.findings).toEqual([]);
+    expect(asHr.detectors.find((d) => d.detector === "duplicate_bills")).toMatchObject({ status: "skipped" });
+  });
+
+  it("refuses to run with no role at all", async () => {
+    const scan = buildUnusualEntriesScan(scanCtx(new InMemoryEntityStore()));
+    await expect(scan({ tenantId: TENANT, roles: [], requestId: "req_scan_3" })).rejects.toThrow(/at least one role/);
   });
 });
 

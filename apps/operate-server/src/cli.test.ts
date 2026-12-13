@@ -3403,6 +3403,31 @@ describe("--unusual-entries-role (ADR-0499)", () => {
   });
 });
 
+describe("--unusual-entries-scan-hours (ADR-0500)", () => {
+  const PG = ["--pack", "erp-core", "--store", "pg"];
+
+  it("is off by default and takes hours with a grant on a Postgres store", () => {
+    expect(parseServeArgs(PG).unusualEntriesScanHours).toBeNull();
+    const o = parseServeArgs([...PG, "--unusual-entries-role", "erp_admin", "--unusual-entries-scan-hours", "24"]);
+    expect(o.unusualEntriesScanHours).toBe(24);
+    expect(parseServeArgs([...PG, "--unusual-entries-role=erp_admin", "--unusual-entries-scan-hours=1"]).unusualEntriesScanHours).toBe(1);
+  });
+
+  it("refuses a schedule nobody may open, one on the memory store, and one out of range", () => {
+    expect(() => parseServeArgs([...PG, "--unusual-entries-scan-hours", "24"])).toThrow(
+      /schedules a scan whose findings nobody may open/,
+    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--unusual-entries-role", "erp_admin", "--unusual-entries-scan-hours", "24"]),
+    ).toThrow(/needs a Postgres store/);
+    for (const v of ["0", "169", "2.5", "daily"]) {
+      expect(() => parseServeArgs([...PG, "--unusual-entries-role=erp_admin", `--unusual-entries-scan-hours=${v}`])).toThrow(
+        /--unusual-entries-scan-hours must be an integer between 1 and 168/,
+      );
+    }
+  });
+});
+
 describe("--incident-role (ADR-0486)", () => {
   const PG = ["--pack", "erp-core", "--store", "pg"];
 

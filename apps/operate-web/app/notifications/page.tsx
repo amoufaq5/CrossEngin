@@ -78,6 +78,8 @@ const READ_STATE_STYLE: Readonly<
 
 /** A one-line description of a notice, from whichever of its three sources is populated. */
 function summarise(n: TenantNotification): string {
+  const automationTitle = n.automation?.title ?? "";
+  if (automationTitle !== "") return automationTitle;
   const digestTitle = n.digest?.title?.trim() ?? "";
   if (digestTitle !== "") return digestTitle;
   const name = n.proposal?.name?.trim() ?? "";
@@ -396,7 +398,11 @@ export default function NotificationsPage(): ReactElement {
               // A digest's rendered body and a decision's review notes are shown in AI Studio, which
               // is the one place in this app that renders server-rendered notice HTML. Linking there
               // beats a second `dangerouslySetInnerHTML` site.
-              const detailHref = decision !== null || digest != null ? STUDIO_PATH : null;
+              // A notice raised by background work names where its remedy is (settings, or the
+              // review page), and says it in a sentence of its own under the title.
+              const automation = n.automation ?? null;
+              const detailHref =
+                automation !== null ? automation.href : decision !== null || digest != null ? STUDIO_PATH : null;
               return (
                 <div key={n.dispatchId} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
                   <span
@@ -412,6 +418,9 @@ export default function NotificationsPage(): ReactElement {
                   >
                     {summarise(n)}
                   </span>
+                  {automation !== null && automation.detail !== "" && (
+                    <p className="order-last w-full pl-5 text-sm text-ink-muted">{automation.detail}</p>
+                  )}
                   {digest != null && (
                     <span className="chip">{digest.itemCount.toString()} grouped</span>
                   )}

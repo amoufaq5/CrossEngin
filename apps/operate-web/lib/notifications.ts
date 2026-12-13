@@ -35,6 +35,17 @@ export interface NotificationDigest {
 
 export const DIGEST_TEMPLATE_ID = "notification.digest";
 
+/**
+ * The copy of a notice raised by background work — a job that failed, or a scheduled unusual-entries
+ * scan (ADR-0500). The server builds it from the notice's own correlation id, so it is present only
+ * on those notices. `href` is a path inside this app, or null when the remedy is not on a page.
+ */
+export interface NotificationAutomation {
+  readonly title: string;
+  readonly detail: string;
+  readonly href: string | null;
+}
+
 export interface TenantNotification {
   readonly dispatchId: string;
   readonly templateId: string;
@@ -48,6 +59,7 @@ export interface TenantNotification {
   readonly requestingSystem: string;
   readonly proposal?: NotificationProposal | null;
   readonly digest?: NotificationDigest | null;
+  readonly automation?: NotificationAutomation | null;
 }
 
 export interface NotificationPage {
@@ -146,6 +158,23 @@ function toDigest(raw: unknown): NotificationDigest | null {
   };
 }
 
+/**
+ * Only an in-app path is kept: the link is rendered as an anchor, so anything that could leave the
+ * app (`//host`, a scheme, a backslash a browser normalises to a slash) becomes no link at all.
+ */
+export function internalHref(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  return /^\/(?![/\\])[A-Za-z0-9/_-]*$/.test(raw) ? raw : null;
+}
+
+function toAutomation(raw: unknown): NotificationAutomation | null {
+  if (raw === null || typeof raw !== "object") return null;
+  const a = raw as Record<string, unknown>;
+  const title = str(a["title"]).trim();
+  if (title === "") return null;
+  return { title, detail: str(a["detail"]), href: internalHref(a["href"]) };
+}
+
 function toNotification(raw: unknown): TenantNotification | null {
   if (raw === null || typeof raw !== "object") return null;
   const n = raw as Record<string, unknown>;
@@ -163,6 +192,7 @@ function toNotification(raw: unknown): TenantNotification | null {
     requestingSystem: str(n["requestingSystem"]),
     proposal: toProposal(n["proposal"]),
     digest: toDigest(n["digest"]),
+    automation: toAutomation(n["automation"]),
   };
 }
 

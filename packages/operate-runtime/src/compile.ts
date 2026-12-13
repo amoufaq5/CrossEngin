@@ -170,6 +170,7 @@ import {
 import { buildRecordQuerySurface, recordQueryCatalog, type RecordQuerySurface } from "./record-query.js";
 import {
   buildUnusualEntriesHandler,
+  buildUnusualEntriesScan,
   buildUnusualEntriesNarrativeHandler,
   UNUSUAL_ENTRIES_NARRATIVE_OPERATION_ID,
   UNUSUAL_ENTRIES_NARRATIVE_PATH_SEGMENTS,
@@ -178,6 +179,7 @@ import {
   UNUSUAL_ENTRIES_REFUSALS,
   UNUSUAL_ENTRIES_NARRATIVE_REFUSALS,
   type UnusualEntriesOptions,
+  type UnusualEntriesScan,
 } from "./unusual-entries.js";
 import {
   RECORD_IMPORT_OPERATION_IDS,
@@ -1424,6 +1426,11 @@ export interface CompiledOperateServer {
    * two fields above are: a tenant serving its own activated manifest is asked about its own entities.
    */
   readonly recordQuery: RecordQuerySurface;
+  /**
+   * The unusual-entries report as background work runs it (ADR-0500), or `null` when the review is
+   * not mounted. It reads through a `system` principal, so only a count may leave the process.
+   */
+  readonly unusualEntriesScan: UnusualEntriesScan | null;
 }
 
 /** One mounted report route, as built. See {@link CompiledOperateServer.reportSurfaces}. */
@@ -1742,7 +1749,7 @@ export function compileOperateServer(
       buildJobInvokeHandler(options.jobInvoker, {
         principalRoles: options.principalRoles,
         ...(options.jobInvokeRoles !== undefined
-          ? { allowedRoles: new Set<string>(options.jobInvokeRoles as readonly string[]) }
+          ? { allowedRoles: new Set<string>(options.jobInvokeRoles) }
           : {}),
         ...(options.jobInvokeActionRoles !== undefined ? { rolesByAction: options.jobInvokeActionRoles } : {}),
       }),
@@ -1775,6 +1782,7 @@ export function compileOperateServer(
 
   // Unusual entries for review (ADR-0499). Behind the subscription gate as a read, unlike the export
   // above: it reads the same records a list does, and a lapsed tenant's list reads are refused.
+  let unusualEntriesScan: UnusualEntriesScan | null = null;
   if (options.unusualEntries !== undefined) {
     const unusualCtx = {
       store,
@@ -1793,6 +1801,9 @@ export function compileOperateServer(
     };
     routes.register(literalRoute(UNUSUAL_ENTRIES_OPERATION_ID, "GET", [...UNUSUAL_ENTRIES_PATH_SEGMENTS]));
     handlers.register(UNUSUAL_ENTRIES_OPERATION_ID, gate(buildUnusualEntriesHandler(unusualCtx), "read"));
+    // The scheduled scan (ADR-0500) reads through the same context the route does, so the two
+    // cannot disagree about which rules run or which rows a role may read.
+    unusualEntriesScan = buildUnusualEntriesScan(unusualCtx);
     routes.register(
       literalRoute(UNUSUAL_ENTRIES_NARRATIVE_OPERATION_ID, "POST", [...UNUSUAL_ENTRIES_NARRATIVE_PATH_SEGMENTS]),
     );
@@ -2015,6 +2026,7 @@ export function compileOperateServer(
       ...(options.clock !== undefined ? { clock: options.clock } : {}),
     }),
     taxRemittance: taxRemittanceWiring(manifest),
+    unusualEntriesScan,
     // The same permission map, roles, principal-role reader and ABAC layer the list handler's
     // `rbacCheck` is built from, so an entity is offered exactly when its list would serve.
     recordQuery: buildRecordQuerySurface({
