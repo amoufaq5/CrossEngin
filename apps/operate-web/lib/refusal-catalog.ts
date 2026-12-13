@@ -806,4 +806,27 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Start a new design from a description instead, or tell a platform operator.",
   ),
 
+  // ---- spreadsheet import (ADR-0497) -----------------------------------------------------------
+  "import_request_invalid": e("The import request was not in the expected form.", FIX_INPUT),
+  "csv_unreadable": e(
+    "The file could not be read as CSV (it may be a spreadsheet file, too large, or have too many rows).",
+    "Export the sheet as CSV (comma-separated, under 1 MB and 2,000 rows) and upload that.",
+  ),
+  "import_entity_unknown": e("That kind of record does not exist in this workspace, or you cannot create it.", ASK_ROLE),
+  "import_mapping_invalid": e("The column mapping names a column or a field that is not there.", "Reload the import page and map the columns again."),
+  "import_mapping_empty": e("No column is mapped to a field, so there is nothing to import.", "Map at least one column to a field, then preview again."),
+  "field_not_importable": e(
+    (f) => `${fieldName(f)} is filled in by the system or is not yours to set, so a file cannot supply it.`,
+    "Leave that column unmapped.",
+  ),
+  "field_mapped_twice": e(
+    (f) => `Two columns are mapped to ${fieldName(f)}.`,
+    "Map that field from one column only.",
+  ),
+  "import_suggestion_unusable": aiRefusal(
+    "The AI's suggested mapping could not be read, so nothing was suggested.",
+    "Map the remaining columns yourself; the columns matched by name are kept.",
+  ),
+  "ai_action_unrecorded": e("The AI's answer could not be recorded in the audit trail, so it was not shown.", RETRY),
+
 };

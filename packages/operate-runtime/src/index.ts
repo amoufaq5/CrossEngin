@@ -57,3 +57,4 @@ export * from "./subject-access.js";
 export * from "./record-query.js";
 export * from "./unusual-entries.js";
 export * from "./files.js";
+export * from "./record-import.js";

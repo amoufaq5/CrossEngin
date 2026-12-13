@@ -6,7 +6,7 @@ import {
   type HandlerOutput,
   type PrincipalRoles,
 } from "@crossengin/api-gateway-runtime";
-import type { ExtraGatewayRoute, OpenApiRouteRefusal } from "@crossengin/operate-runtime";
+import { SHARED_AI_ROUTE_REFUSALS, type ExtraGatewayRoute, type OpenApiRouteRefusal } from "@crossengin/operate-runtime";
 import { z } from "zod";
 
 import type { ActivationCheck } from "./activation-check.js";
@@ -465,11 +465,7 @@ function buildReviseHandler(ctx: AiDesignContext): Handler {
 
 /** The 503s the revise route answers itself, for the API description (ADR-0485). */
 export const REVISE_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
-  {
-    status: "503",
-    code: "ai_unavailable",
-    sentence: "No AI provider is configured on this deployment, so nothing can be revised.",
-  },
+  SHARED_AI_ROUTE_REFUSALS.aiUnavailable,
   {
     status: "503",
     code: "async_unavailable",

@@ -593,6 +593,8 @@ import { buildAiActionRecorder } from "./ai-assist.js";
 import { buildAnomalyNarrator } from "./anomaly-narrative.js";
 import { DEFAULT_UNUSUAL_ENTRIES_CEILING, type UnusualEntriesNarrator, type UnusualEntriesOptions } from "@crossengin/operate-runtime";
 import { buildRefusalExplanationRoutes } from "./refusal-explanation-route.js";
+import { buildImportMappingAssist } from "./import-mapping-assist.js";
+import type { ImportMappingAssist, RecordImportOptions } from "@crossengin/operate-runtime";
 import {
   TenantGatewayCache,
   bearerTenantVerifier,
@@ -4750,6 +4752,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // The unusual-entries narrative (ADR-0499) reaches the model through `aiAssist`, which exists only
   // inside the block below; the route itself is mounted after it whether or not a provider exists.
   let anomalyNarrator: UnusualEntriesNarrator | undefined;
+  // The spreadsheet import's model seam (ADR-0497), set inside the AI block below when this
+  // deployment has a provider; `null` is the claim that it has none, and `suggest` answers 503 then.
+  let importMappingAssist: ImportMappingAssist | null = null;
   if (options.aiDesign && manifestStore !== null) {
     // The model now has an environment route as well as a flag, which is what let
     // `docker-compose.ai.yml` stop carrying its own copy of this entire command — see
@@ -4999,6 +5004,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         record: auditEmitter !== null ? buildAiActionRecorder(auditEmitter, randomUUID, () => new Date()) : null,
       }),
     );
+    // Every model call is recorded before its answer is served (ADR-0492). `auditEmitter` exists on
+    // every Postgres deployment and this block needs one, so the null arm is unreachable and is the
+    // fail-closed reading anyway: a call that could not be recorded is not made.
+    if (options.recordImport && aiAssist !== null && auditEmitter !== null) {
+      importMappingAssist = buildImportMappingAssist(
+        aiAssist,
+        buildAiActionRecorder(auditEmitter, randomUUID, () => new Date()),
+      );
+    }
     // With review required, a new proposal must enter the queue as `pending` — otherwise it
     // keeps the default `not_required`, the activation gate denies it forever, and it never
     // appears for a reviewer. Enrolment is best-effort: a failure never loses the proposal.
@@ -5079,6 +5093,22 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     );
   } else {
     console.info("[unusual-entries] not mounted (no --unusual-entries-role)");
+  }
+  // Spreadsheet import (ADR-0497): three routes that write nothing, compiled into every gateway so a
+  // tenant's own manifest is the one its rows are checked against.
+  const recordImport: RecordImportOptions | undefined = options.recordImport
+    ? { assist: importMappingAssist }
+    : undefined;
+  if (recordImport !== undefined) {
+    console.log(
+      `[import] POST /v1/meta/import/{analyze,suggest,preview} mounted; rows are written by the ` +
+        `person's own create requests; mapping suggestions: ` +
+        (importMappingAssist === null
+          ? "off (no AI provider: pass --ai-design with one configured), so suggest answers 503"
+          : importMappingAssist.mayReceiveClassifiedValues
+            ? "on, and sample values may be sent (self-hosted model)"
+            : "on, headers only while a sensitive field is unmapped (the model is not self-hosted)"),
+    );
   }
   const regionGuard =
     options.region !== null && residencyDirectory !== undefined
@@ -5942,6 +5972,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     ...(entityAudit !== null ? { entityAudit } : {}),
     ...(subjectAccess !== undefined ? { subjectAccess } : {}),
     ...(unusualEntries !== undefined ? { unusualEntries } : {}),
+    ...(recordImport !== undefined ? { recordImport } : {}),
     ...(fileService !== null ? { files: fileService } : {}),
     ...(abac !== undefined ? { abac } : {}),
     ...(sessionRevocation !== undefined ? { sessionRevocation } : {}),
@@ -7049,6 +7080,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ...(subjectAccess !== undefined ? { subjectAccess } : {}),
           // The same scan, read through the tenant's own manifest grants (ADR-0499).
           ...(unusualEntries !== undefined ? { unusualEntries } : {}),
+          // The same import routes, checked against the tenant's own manifest (ADR-0497).
+          ...(recordImport !== undefined ? { recordImport } : {}),
           // The same service on a tenant's own gateway (ADR-0487): the storage is the deployment's,
           // and the grants that authorise a file are the tenant manifest's, compiled into this server.
           ...(fileService !== null ? { files: fileService } : {}),

@@ -30,6 +30,7 @@
     "@crossengin/crypto": "workspace:*",
     "@crossengin/files": "workspace:*",
     "@crossengin/kernel": "workspace:*",
+    "@crossengin/migration": "workspace:*",
     "@crossengin/types": "workspace:*",
     "zod": "^3.23.0"
   },

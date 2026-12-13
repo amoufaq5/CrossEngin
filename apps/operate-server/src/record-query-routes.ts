@@ -6,6 +6,7 @@ import {
   resolveRecordQueryClock,
   validateRecordQueryAnswer,
   type ExtraGatewayRoute,
+  SHARED_AI_ROUTE_REFUSALS,
   type OpenApiRouteRefusal,
   type RecordQuerySurface,
 } from "@crossengin/operate-runtime";
@@ -58,23 +59,13 @@ function json(status: number, body: unknown): HandlerOutput {
  * (ADR-0485). The 400 and 422 arms are not declarable statuses there and are named in the ADR.
  */
 export const RECORD_QUERY_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
-  {
-    status: "403",
-    code: "principal_names_no_person",
-    sentence:
-      "The question is asked on a person's behalf and this credential names nobody; sign in as a user. " +
-      "A bare api-key is refused.",
-  },
+  SHARED_AI_ROUTE_REFUSALS.principalNamesNoPerson,
   {
     status: "403",
     code: "no_listable_entity",
     sentence: "This person may list no entity, so there is nothing a question could be translated into.",
   },
-  {
-    status: "503",
-    code: "ai_unavailable",
-    sentence: "This deployment has no AI provider configured; nothing was sent anywhere.",
-  },
+  SHARED_AI_ROUTE_REFUSALS.aiUnavailable,
   {
     status: "503",
     code: "audit_unavailable",

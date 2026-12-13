@@ -171,6 +171,27 @@ export interface OpenApiRouteRefusal {
   readonly properties?: Readonly<Record<string, JsonSchema>>;
 }
 
+/**
+ * The AI refusals more than one route answers with (ADR-0492's features and the designer). One
+ * component describes one body, so two routes declaring `ai_unavailable` with two sentences make
+ * the document refuse itself (`declared_refusal_conflict`); every route that answers one of these
+ * declares this object rather than its own copy.
+ */
+export const SHARED_AI_ROUTE_REFUSALS = {
+  aiUnavailable: {
+    status: "503",
+    code: "ai_unavailable",
+    sentence: "No AI provider is configured on this deployment, so nothing was sent to a model.",
+  },
+  principalNamesNoPerson: {
+    status: "403",
+    code: "principal_names_no_person",
+    sentence:
+      "The credential names no person — a shared api-key, say — and a model is only ever asked on a " +
+      "signed-in person's behalf.",
+  },
+} as const satisfies Readonly<Record<string, OpenApiRouteRefusal>>;
+
 const pascal = (code: string): string =>
   code
     .split(/[^A-Za-z0-9]+/)

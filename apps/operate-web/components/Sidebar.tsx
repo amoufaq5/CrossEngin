@@ -24,6 +24,7 @@ import {
   viewerLabel,
   viewerName,
 } from "@/lib/schema";
+import { canAccess } from "@/lib/schema";
 
 /**
  * The Platform group's links, declared rather than written out three times.
@@ -214,6 +215,21 @@ export function Sidebar() {
             </span>
           )}
         </Link>
+        {/* Spreadsheet import (ADR-0497): offered when the viewer may create some entity, since the
+            rows are written by the viewer's own creates. A deployment without --record-import answers
+            the page's first request with the route matcher's 404, which the page says in its words. */}
+        {schema !== null && schema.entities.some((e) => canAccess(schema, e, "create")) && (
+          <Link
+            href="/import"
+            className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
+              pathname === "/import"
+                ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+            }`}
+          >
+            Import
+          </Link>
+        )}
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}

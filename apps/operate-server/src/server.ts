@@ -48,6 +48,7 @@ import {
   type SequenceAllocator,
   type SettingsStore,
   type SystemEntityAccess,
+  type RecordImportOptions,
   type TaxRemittanceWiring,
   type RecordQuerySurface,
   type WriteEffect,
@@ -543,6 +544,11 @@ export interface BuildOperateHttpServerOptions {
    */
   readonly unusualEntries?: UnusualEntriesOptions;
   /**
+   * The spreadsheet import routes (ADR-0497). Passed at both gateway sites so a tenant serving its
+   * own activated manifest previews against that manifest.
+   */
+  readonly recordImport?: RecordImportOptions;
+  /**
    * File storage (ADR-0487): present, `/v1/files` is mounted on this server and a `file` field may
    * name a completed upload; absent, a file value is refused. One service serves every tenant's
    * gateway — the authorisation is the compiled manifest's, the storage the deployment's.
@@ -948,6 +954,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     ...(options.entityAudit !== undefined ? { entityAudit: options.entityAudit } : {}),
     ...(options.subjectAccess !== undefined ? { subjectAccess: options.subjectAccess } : {}),
     ...(options.unusualEntries !== undefined ? { unusualEntries: options.unusualEntries } : {}),
+    ...(options.recordImport !== undefined ? { recordImport: options.recordImport } : {}),
     ...(options.files !== undefined ? { files: options.files } : {}),
     ...(options.abac !== undefined ? { abacEvaluator: options.abac.evaluator } : {}),
     ...(options.abac?.evaluateBatch !== undefined
