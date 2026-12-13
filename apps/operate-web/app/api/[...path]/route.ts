@@ -62,6 +62,11 @@ async function proxy(req: NextRequest, path: string[]): Promise<Response> {
   };
   const contentType = req.headers.get("content-type");
   if (contentType) headers["content-type"] = contentType;
+  // The one other header a caller chooses: the spreadsheet import posts each row with a key derived
+  // from the file and the row (ADR-0497), so a re-run replays rather than creating again. The API
+  // scopes a key to the credential and validates its shape; nothing else here reads it.
+  const idempotencyKey = req.headers.get("idempotency-key");
+  if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
 
   const method = req.method.toUpperCase();
   let body: Uint8Array<ArrayBuffer> | undefined;

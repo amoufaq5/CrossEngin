@@ -790,11 +790,14 @@ last two because the surface is unbuilt:
 - **No database browser and no SQL.** A tenant's records are served by that tenant's own
   compiled gateway, under that tenant's field grants, classification and redaction. A
   platform-level reader would be a second path to the same rows with none of that applied.
-- **No import, backfill or bulk route.** Nothing in this deployment loads existing records in
-  bulk — no CSV upload, no batch endpoint, no import flag; the `migration` package that models
-  onboarding is contracts only and nothing imports it. The only path is one `POST` per record
-  through the same entity routes the UI uses, and a script doing that meets the hazards in
-  [Loading existing records](#loading-existing-records).
+- **Spreadsheet import is CSV only, and there is still no bulk write route.** With
+  `--record-import` the console's **Import** page reads a comma-separated file (up to 1 MiB and
+  2,000 rows; an `.xlsx` workbook is refused — export the sheet as CSV), proposes which column goes
+  to which field, and previews every row through the create route's own checks before anything is
+  written (ADR-0497). The rows are then written by **your own** `POST` per record, from the browser,
+  each with an `Idempotency-Key` derived from the file and the row — so the hazards in
+  [Loading existing records](#loading-existing-records) apply to it as to any script, and closing
+  the page mid-import leaves the rows already posted. There is no server-side batch endpoint.
 - **No file upload control.** A `file` field (an expense's receipt, say) holds the id of an
   uploaded file, and with object storage configured the API serves the whole upload flow at
   `/v1/files` — see [Object storage](#object-storage). The console has no upload button: on a
@@ -830,8 +833,8 @@ or on Caddy holding a certificate. The same API is at `https://api.$DOMAIN` from
 
 ### Loading existing records
 
-There is no importer, so moving data in from another system is a script that `POST`s one record at
-a time. What such a script meets, each measured against a running server
+The console's import (`--record-import`, above) and a script are the same thing to the server: one
+`POST` per record. What either meets, each measured against a running server
 (`--store pg`, the shipped default, unless it says otherwise):
 
 - **A re-run of a declared `unique` value is refused — once the `document-indexes` step has run.**

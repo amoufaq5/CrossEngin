@@ -1883,6 +1883,9 @@ importers:
       '@crossengin/kernel':
         specifier: workspace:*
         version: link:../kernel
+      '@crossengin/migration':
+        specifier: workspace:*
+        version: link:../migration
       '@crossengin/types':
         specifier: workspace:*
         version: link:../types

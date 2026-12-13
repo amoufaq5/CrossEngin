@@ -545,77 +545,10 @@ export function buildSpecHandler(spec: RouteSpec, ctx: HandlerContext): Handler 
         return json(200, fields === null ? record : projectRecord(record, fields));
       }
       case "create": {
-        // Field-level write authorization, on the **caller's own keys** and nothing else. It runs
-        // here, before the settings read and before any default is applied, for two reasons:
-        //
-        // 1. A sequence / literal / settings default and the `created_at`/`updated_at` stamp are
-        //    the *server* writing a field, not the caller writing it. Masking those would refuse
-        //    an entity whose classified field carries a server default for every role on earth.
-        // 2. The 403 must precede `validateEntity`'s 422. A 422 enumerates the fields the body is
-        //    missing, so answering it first would hand an unauthorized caller a map of what to
-        //    send next. The authorization answer comes first.
-        //
-        // No record is passed, and none ever can be: the record a field's policy is about does not
-        // exist until this write commits. So a record-bearing obligation answers `deferred` here
-        // and that is **final**, carrying the structural reason — `deferred` on its own reads like
-        // a retry, and there is nothing to retry with.
-        // The caller's own keys, read once and used twice: the write mask asks "may they write
-        // these", `writeTxn` asks "did they name the field a unique index refused". Both questions
-        // are about the same set and the comment above is the shared reason, so a second
-        // `Object.keys` here would be a second spelling of one rule.
-        const createKeys = Object.keys(parsedBody ?? {});
-        const createMask = evaluateMask(ctx, spec.entity, auth, "create", createKeys);
-        if (createMask !== null) {
-          return maskForbidden(
-            spec.entity,
-            createMask.refusal,
-            createMask.kind === "deferred" ? ABAC_RECORD_AVAILABILITY_REASONS.field_update : undefined,
-          );
-        }
-        // After the mask, so a field this principal may not write is a 403 before a 422 tells them
-        // anything about the entity's shape, and before validation, so a key the server owns is
-        // named as such rather than type-checked as though the client could set it.
-        const surface = ctx.writeSurfaces?.get(spec.entity);
-        if (surface !== undefined) {
-          const refused = writeSurfaceRefusal(surface, createKeys, "create");
-          if (refused !== null) return surfaceRefused(spec.entity, refused);
-          if (createKeys.includes("id") && !callerRecordIdIsWellFormed(parsedBody?.["id"])) {
-            return json(422, {
-              error: "record_id_malformed",
-              detail:
-                "a caller-supplied id must be 1-200 characters of letters, digits, '_' or '-'; omit it and the server mints one",
-              field: "id",
-            });
-          }
-        }
-        const settings =
-          ctx.settingsStore !== undefined ? await ctx.settingsStore.get(tenantId) : undefined;
-        let body = parsedBody ?? {};
-        const settingsPlan = ctx.settingsDefaultPlans?.get(spec.entity);
-        if (settingsPlan !== undefined && settings !== undefined) {
-          body = applySettingsDefaults(body, settingsPlan, settings, ctx.clock?.now());
-        }
-        body = applyLiteralDefaults(body, ctx.defaultPlans?.get(spec.entity) ?? []);
-        const createdAt = nowIso(ctx);
-        body = {
-          ...body,
-          created_at: createdAt,
-          updated_at: createdAt,
-          ...(surface?.stampsActor === true
-            ? { [CREATED_BY_FIELD]: actorId, [UPDATED_BY_FIELD]: actorId }
-            : {}),
-        };
-        // Validate AFTER literal and settings defaults are applied, so a required field one fills
-        // passes, and BEFORE a sequence number is allocated. A sequence field is server-managed, so
-        // validation never reads it; allocating first only meant a refused create spent a number
-        // (a 422 between JE-…30 and JE-…32, measured live).
-        const createErrors = validateEntity(ctx, spec.entity, body, "create");
-        if (createErrors !== null) return createErrors;
-        const createRefs = namedFileReferences(ctx, spec.entity, body);
-        if (createRefs.length > 0) {
-          const refused = await fileReferenceRefusal(ctx, spec.entity, tenantId, createRefs);
-          if (refused !== null) return refused;
-        }
+        const pre = await precheckCreate(ctx, spec.entity, auth, actorId, tenantId, parsedBody);
+        if (!pre.ok) return pre.output;
+        let body = pre.body;
+        const { createKeys, settings } = pre;
         // Allocated here and not inside `writeTxn`: the Postgres allocator commits on a connection
         // of its own, so allocating while the entity transaction holds one takes two pool slots per
         // create — as many concurrent creates as the pool has connections each hold one and wait for
@@ -924,6 +857,136 @@ export function buildSpecHandler(spec: RouteSpec, ctx: HandlerContext): Handler 
         );
     }
   };
+}
+
+/**
+ * What the create arm decides before it spends a sequence number or opens a transaction.
+ * `settings` rides along because the sequence allocation after it reads them too.
+ */
+export type CreatePrecheck =
+  | {
+      readonly ok: true;
+      /** The body with literal and settings defaults applied and the server's stamps added. */
+      readonly body: Record<string, unknown>;
+      readonly createKeys: readonly string[];
+      readonly settings: TenantSettings | undefined;
+    }
+  | { readonly ok: false; readonly output: HandlerOutput };
+
+/**
+ * The create arm's checks up to the first one the transaction decides: the write mask on the
+ * caller's own keys, the write surface, the defaults and stamps, the validation plan and the file
+ * references. One function behind the create handler and the record-import preview (ADR-0497), so a
+ * row the preview passes is a row these checks pass and a row it refuses carries the create's own
+ * answer — two spellings would be a preview that disagrees with the write it previews.
+ */
+export async function precheckCreate(
+  ctx: HandlerContext,
+  entity: string,
+  auth: Principal,
+  actorId: string | null,
+  tenantId: string,
+  parsedBody: Record<string, unknown> | null,
+): Promise<CreatePrecheck> {
+  // Field-level write authorization, on the **caller's own keys** and nothing else. It runs
+  // here, before the settings read and before any default is applied, for two reasons:
+  //
+  // 1. A sequence / literal / settings default and the `created_at`/`updated_at` stamp are
+  //    the *server* writing a field, not the caller writing it. Masking those would refuse
+  //    an entity whose classified field carries a server default for every role on earth.
+  // 2. The 403 must precede `validateEntity`'s 422. A 422 enumerates the fields the body is
+  //    missing, so answering it first would hand an unauthorized caller a map of what to
+  //    send next. The authorization answer comes first.
+  //
+  // No record is passed, and none ever can be: the record a field's policy is about does not
+  // exist until this write commits. So a record-bearing obligation answers `deferred` here
+  // and that is **final**, carrying the structural reason — `deferred` on its own reads like
+  // a retry, and there is nothing to retry with.
+  // The caller's own keys, read once and used twice: the write mask asks "may they write
+  // these", `writeTxn` asks "did they name the field a unique index refused". Both questions
+  // are about the same set and the comment above is the shared reason, so a second
+  // `Object.keys` here would be a second spelling of one rule.
+  const createKeys = Object.keys(parsedBody ?? {});
+  const createMask = evaluateMask(ctx, entity, auth, "create", createKeys);
+  if (createMask !== null) {
+    return {
+      ok: false,
+      output: maskForbidden(
+        entity,
+        createMask.refusal,
+        createMask.kind === "deferred" ? ABAC_RECORD_AVAILABILITY_REASONS.field_update : undefined,
+      ),
+    };
+  }
+  // After the mask, so a field this principal may not write is a 403 before a 422 tells them
+  // anything about the entity's shape, and before validation, so a key the server owns is
+  // named as such rather than type-checked as though the client could set it.
+  const surface = ctx.writeSurfaces?.get(entity);
+  if (surface !== undefined) {
+    const refused = writeSurfaceRefusal(surface, createKeys, "create");
+    if (refused !== null) return { ok: false, output: surfaceRefused(entity, refused) };
+    if (createKeys.includes("id") && !callerRecordIdIsWellFormed(parsedBody?.["id"])) {
+      return {
+        ok: false,
+        output: json(422, {
+          error: "record_id_malformed",
+          detail:
+            "a caller-supplied id must be 1-200 characters of letters, digits, '_' or '-'; omit it and the server mints one",
+          field: "id",
+        }),
+      };
+    }
+  }
+  const settings =
+    ctx.settingsStore !== undefined ? await ctx.settingsStore.get(tenantId) : undefined;
+  let body = parsedBody ?? {};
+  const settingsPlan = ctx.settingsDefaultPlans?.get(entity);
+  if (settingsPlan !== undefined && settings !== undefined) {
+    body = applySettingsDefaults(body, settingsPlan, settings, ctx.clock?.now());
+  }
+  body = applyLiteralDefaults(body, ctx.defaultPlans?.get(entity) ?? []);
+  const createdAt = nowIso(ctx);
+  body = {
+    ...body,
+    created_at: createdAt,
+    updated_at: createdAt,
+    ...(surface?.stampsActor === true
+      ? { [CREATED_BY_FIELD]: actorId, [UPDATED_BY_FIELD]: actorId }
+      : {}),
+  };
+  // Validate AFTER literal and settings defaults are applied, so a required field one fills
+  // passes, and BEFORE a sequence number is allocated. A sequence field is server-managed, so
+  // validation never reads it; allocating first only meant a refused create spent a number
+  // (a 422 between JE-…30 and JE-…32, measured live).
+  const createErrors = validateEntity(ctx, entity, body, "create");
+  if (createErrors !== null) return { ok: false, output: createErrors };
+  const createRefs = namedFileReferences(ctx, entity, body);
+  if (createRefs.length > 0) {
+    const refused = await fileReferenceRefusal(ctx, entity, tenantId, createRefs);
+    if (refused !== null) return { ok: false, output: refused };
+  }
+  return { ok: true, body, createKeys, settings };
+}
+
+/**
+ * The create write mask's answer for a set of keys alone, before any value is read — what the
+ * record-import preview asks once for its mapped fields (ADR-0497), so a column mapped to a field
+ * the person may not write is refused once rather than on every row. The same `evaluateMask` and
+ * the same 403 the create arm answers, so the two cannot word one refusal two ways.
+ */
+export function createMaskRefusal(
+  ctx: HandlerContext,
+  entity: string,
+  auth: Principal,
+  keys: readonly string[],
+): HandlerOutput | null {
+  const mask = evaluateMask(ctx, entity, auth, "create", keys);
+  if (mask === null) return null;
+  return maskForbidden(
+    entity,
+    mask.refusal,
+    mask.kind === "deferred" ? ABAC_RECORD_AVAILABILITY_REASONS.field_update : undefined,
+  );
 }
 
 function idConflict(entity: string): HandlerOutput {

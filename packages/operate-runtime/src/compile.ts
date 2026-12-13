@@ -7,6 +7,7 @@ import type {
 } from "@crossengin/auth";
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { PathSegment, RouteDefinition } from "@crossengin/api-gateway";
+import { renderPathTemplate } from "@crossengin/api-gateway";
 import { resolvedFields } from "@crossengin/kernel/ddl";
 import { manifestHash, type Manifest } from "@crossengin/kernel/manifest";
 import {
@@ -158,6 +159,17 @@ import {
   SUBJECT_ACCESS_PATH_SEGMENTS,
   type SubjectAccessOptions,
 } from "./subject-access.js";
+import {
+  RECORD_IMPORT_OPERATION_IDS,
+  RECORD_IMPORT_PATH_SEGMENTS,
+  RECORD_IMPORT_REFUSALS,
+  buildImportAnalyzeHandler,
+  buildImportModels,
+  buildImportPreviewHandler,
+  buildImportSuggestHandler,
+  type RecordImportContext,
+  type RecordImportOptions,
+} from "./record-import.js";
 
 export interface OperateRuntimeOptions {
   readonly store: EntityStore;
@@ -349,6 +361,12 @@ export interface OperateRuntimeOptions {
    * serving its own activated manifest is answered from that manifest's identifiers.
    */
   readonly subjectAccess?: SubjectAccessOptions;
+  /**
+   * Importing records from a spreadsheet (ADR-0497): when set, registers the three
+   * `/v1/meta/import/*` routes over this compile's own manifest, store and checks, so a tenant
+   * serving its own activated manifest previews against that manifest. None of them writes.
+   */
+  readonly recordImport?: RecordImportOptions;
   /**
    * Roles permitted to call `POST /v1/meta/jobs/invoke`. When set, the endpoint is role-gated
    * (fail-closed); omit to leave it open to any authenticated tenant principal.
@@ -1569,13 +1587,20 @@ export function compileOperateServer(
           options.entityAudit !== undefined
             ? { associationWriteOperationIds: new Set(associationWriteSpecs.map((s) => s.operationId)) }
             : null,
-        routeRefusals: new Map(
-          (options.extraRoutes ?? []).flatMap((extra) =>
+        routeRefusals: new Map([
+          ...(options.extraRoutes ?? []).flatMap((extra) =>
             extra.refusals !== undefined && extra.refusals.length > 0
               ? [[extra.route.operationId, extra.refusals] as const]
               : [],
           ),
-        ),
+          ...(options.recordImport !== undefined
+            ? Object.entries(RECORD_IMPORT_REFUSALS).flatMap(([step, refusals]) =>
+                refusals.length > 0
+                  ? [[RECORD_IMPORT_OPERATION_IDS[step as keyof typeof RECORD_IMPORT_OPERATION_IDS], refusals] as const]
+                  : [],
+              )
+            : []),
+        ]),
         writeRefusals: {
           checks:
             (ctx.writeGuards?.length ?? 0) > 0 ||
@@ -1696,6 +1721,35 @@ export function compileOperateServer(
         options: options.subjectAccess,
       }),
     );
+  }
+
+  // Importing records from a spreadsheet (ADR-0497). Gated as a write: the flow exists to create
+  // records, so a tenant that may not write is told at the first step rather than at the commit.
+  if (options.recordImport !== undefined) {
+    // The path the browser posts each row to, rendered from the route this compile registered for
+    // the entity's create, so the import and the record form cannot name two different paths.
+    const createPaths = new Map<string, string>();
+    for (const spec of routeSpecs) {
+      if (spec.action !== "create") continue;
+      const rendered = renderPathTemplate(spec.pathSegments, "openapi");
+      if (rendered.template !== null) createPaths.set(spec.entity, rendered.template);
+    }
+    const importContext: RecordImportContext = {
+      ctx,
+      models: buildImportModels(manifest, ctx, createPaths),
+      options: options.recordImport,
+    };
+    const importHandlers = {
+      analyze: buildImportAnalyzeHandler(importContext),
+      suggest: buildImportSuggestHandler(importContext),
+      preview: buildImportPreviewHandler(importContext),
+    } as const;
+    for (const step of ["analyze", "suggest", "preview"] as const) {
+      routes.register(
+        literalRoute(RECORD_IMPORT_OPERATION_IDS[step], "POST", [...RECORD_IMPORT_PATH_SEGMENTS[step]]),
+      );
+      handlers.register(RECORD_IMPORT_OPERATION_IDS[step], gate(importHandlers[step], "write"));
+    }
   }
 
   // AR/AP aging report, when the manifest models invoices/bills + payments.

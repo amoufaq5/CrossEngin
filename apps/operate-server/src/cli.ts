@@ -734,6 +734,11 @@ export interface ServeOptions {
   readonly subjectAccessRoles: readonly string[];
   /** Rows one export reads at most, `null` for the default. Refused outside 100..100000. */
   readonly subjectAccessCeiling: number | null;
+  /**
+   * Mount the spreadsheet import routes, `POST /v1/meta/import/{analyze,suggest,preview}`
+   * (ADR-0497). None of them writes: rows are written by the person's own create requests.
+   */
+  readonly recordImport: boolean;
   /** Maximum queryable time range in days; null uses the route default. */
   readonly auditReadMaxRangeDays: number | null;
   /** Expose the tenant-schema survey and erasure under /v1/platform/tenants/{id} — the step that makes a tenant deletion true, since ADR-0314's per-tenant schema was never removed (needs --store pg + --audit-chain-config). */
@@ -1083,6 +1088,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const readStateBackfillRoles: string[] = [];
   const subjectAccessRoles: string[] = [];
   let subjectAccessCeiling: number | null = null;
+  let recordImport = false;
   let tenantErasureRoutes = false;
   const tenantErasureRoles: string[] = [];
   let tenantDeletionRoutes = false;
@@ -1992,6 +1998,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       subjectAccessCeiling = n;
       i += consumed();
+    } else if (arg === "--record-import") {
+      recordImport = true;
     } else if (arg === "--read-state-role" || arg.startsWith("--read-state-role=")) {
       readStateRoles.push(takeValue(arg, next, "--read-state-role"));
       i += consumed();
@@ -3305,6 +3313,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     readStateBackfillRoles,
     subjectAccessRoles,
     subjectAccessCeiling,
+    recordImport,
     tenantErasureRoutes,
     // No default: irreversibly destroying a tenant's business data is nobody's privilege until it is
     // granted by name, not even the platform admin's by inheritance.
@@ -4304,6 +4313,12 @@ Options:
                        identifier as a keyed digest
   --subject-access-ceiling <n>  Rows one export reads before it stops and says so (100..100000,
                        default 10000)
+  --record-import      Mount POST /v1/meta/import/{analyze,suggest,preview}: read a CSV (comma-
+                       separated, up to 1 MiB and 2,000 rows; .xlsx is refused, export as CSV),
+                       propose a column-to-field mapping, and preview every row through the create
+                       handler's own checks. Nothing is written: the console posts each row as the
+                       signed-in person's own create. suggest asks the AI model about unmapped
+                       columns when --ai-design has a provider, and answers 503 otherwise
   --tenant-erasure-routes  Expose GET /v1/platform/tenants/{id}/schema and POST .../erase-schema —
                        survey exactly what a tenant's own schema holds, then drop it. ADR-0314 gave a
                        tenant its own schema and nothing removed it, so a GDPR Article 17 tombstone
