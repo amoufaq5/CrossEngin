@@ -588,6 +588,8 @@ import {
 } from "./ai-tenant-pseudonym.js";
 import { buildAiDesignRoutes } from "./ai-design-routes.js";
 import { buildAiAssist, formatAiAssist, parseAiFeatureCeilings, type AiAssist } from "./ai-assist.js";
+import { buildAiActionRecorder as buildRecordQueryRecorder } from "./ai-assist.js";
+import { buildRecordQueryRoutes } from "./record-query-routes.js";
 import {
   TenantGatewayCache,
   bearerTenantVerifier,
@@ -4943,6 +4945,38 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           })
         : null;
     if (aiAssist !== null) console.log(`[ai-design] ${formatAiAssist(aiAssist)}`);
+    // Plain-English record questions (ADR-0496). Mounted with the designer whether or not a provider
+    // is configured, so the route answers 503 by name rather than 404. The surface is resolved per
+    // request because a tenant serving its own activated manifest is asked about its own entities —
+    // the job runner's reason, `resolveTenantServing` below.
+    const recordQueryAudit = auditEmitter;
+    extraRouteList.push(
+      ...buildRecordQueryRoutes({
+        assist: aiAssist,
+        record:
+          recordQueryAudit !== null
+            ? buildRecordQueryRecorder(recordQueryAudit, randomUUID, () => new Date())
+            : () => Promise.reject(new Error("no audit emitter on this deployment")),
+        surfaceFor: async (tenantId) => {
+          const cache = gatewayCache;
+          if (cache === null) return { kind: "surface", surface: gateway.recordQuery };
+          const served = await cache.serverFor(tenantId);
+          if (served.kind === "server") return { kind: "surface", surface: served.server.recordQuery };
+          if (served.kind === "none") return { kind: "surface", surface: gateway.recordQuery };
+          return {
+            kind: "unavailable",
+            detail: `this tenant's own activated manifest cannot be served (${served.reason})`,
+          };
+        },
+        timezoneSettingFor: async (tenantId) => (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
+        now: () => new Date(),
+      }),
+    );
+    console.log(
+      `[ai-design] record query: POST /v1/ai/record-query ${aiAssist !== null ? "answers" : "answers 503 ai_unavailable (no provider)"};` +
+        ` the model is given entity and field names only and never a record, and each call is recorded` +
+        `${recordQueryAudit !== null ? "" : " — NOT here: no audit emitter, so every answer is refused 503"}`,
+    );
     // With review required, a new proposal must enter the queue as `pending` — otherwise it
     // keeps the default `not_required`, the activation gate denies it forever, and it never
     // appears for a reviewer. Enrolment is best-effort: a failure never loses the proposal.

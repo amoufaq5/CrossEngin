@@ -158,6 +158,7 @@ import {
   SUBJECT_ACCESS_PATH_SEGMENTS,
   type SubjectAccessOptions,
 } from "./subject-access.js";
+import { buildRecordQuerySurface, recordQueryCatalog, type RecordQuerySurface } from "./record-query.js";
 
 export interface OperateRuntimeOptions {
   readonly store: EntityStore;
@@ -1368,6 +1369,12 @@ export interface CompiledOperateServer {
    * manifest that tenant is actually served by.
    */
   readonly taxRemittance: TaxRemittanceWiring | null;
+  /**
+   * What the plain-English record query may offer a principal (ADR-0496): every entity with a list
+   * route, as that route serves it, and who may list each. Per compiled server for the reason the
+   * two fields above are: a tenant serving its own activated manifest is asked about its own entities.
+   */
+  readonly recordQuery: RecordQuerySurface;
 }
 
 /** One mounted report route, as built. See {@link CompiledOperateServer.reportSurfaces}. */
@@ -1857,6 +1864,16 @@ export function compileOperateServer(
       ...(options.clock !== undefined ? { clock: options.clock } : {}),
     }),
     taxRemittance: taxRemittanceWiring(manifest),
+    // The same permission map, roles, principal-role reader and ABAC layer the list handler's
+    // `rbacCheck` is built from, so an entity is offered exactly when its list would serve.
+    recordQuery: buildRecordQuerySurface({
+      catalog: recordQueryCatalog(manifest, routeSpecs),
+      permissions: ctx.permissions,
+      roles,
+      principalRoles: options.principalRoles,
+      ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
+      ...(options.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: options.abacBatchEvaluator } : {}),
+    }),
   };
 }
 
