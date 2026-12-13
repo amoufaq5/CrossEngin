@@ -21,6 +21,8 @@ import type {
 // A value import, not a type-only one: `decideCursorDisclosure` and `surveySortableClassifiedFields`
 // are called below, which is what makes the per-tenant survey possible. There is no cycle —
 // `cursor-encryption.ts` references `server.js` zero times.
+import { applyAgentAutonomyGate, agentOperationIndex } from "./agent-autonomy.js";
+import { withAgentCredentials, type AgentDirectory } from "./agent-identity.js";
 import {
   decideCursorDisclosure,
   surveySortableClassifiedFields,
@@ -618,6 +620,12 @@ export interface BuildOperateHttpServerOptions {
    */
   readonly tenantStatusGate?: TenantStatusGateOptions;
   /**
+   * Agent identities (ADR-0501): the directory that authenticates `cea_` tokens and answers what an
+   * agent may do on its own. Absent ⇒ no agent token is accepted, and the autonomy rule — which is
+   * applied either way — refuses any agent principal that reaches a handler.
+   */
+  readonly agents?: AgentDirectory;
+  /**
    * The per-request rate-limit decision maker. Absent ⇒ `buildOperateGateway` installs
    * `InMemoryRateLimitChecker` at 10,000/window, which is today's behaviour and persists nothing:
    * `meta.rate_limit_decisions` had a store and no caller, so no deployment has ever written a row.
@@ -844,11 +852,15 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
   // `request-signing.ts` beside the derivation, while the resolver answers *who that key is* and
   // belongs with every other principal. Passing only the first is the state a live run found —
   // signature verified, then 401 `principal_not_found` one stage later.
-  const wiring = buildPrincipalWiring(options.apiKeys, {
+  const baseWiring = buildPrincipalWiring(options.apiKeys, {
     ...(options.now !== undefined ? { now: options.now } : {}),
     ...(options.requestSigning !== undefined ? { hmacKeys: options.requestSigning.keys } : {}),
     ...(options.mtlsClients !== undefined ? { mtlsClients: options.mtlsClients.clients } : {}),
   });
+  // Agent tokens (ADR-0501) go in front of every other credential: a `cea_` value is only ever an
+  // agent's, so it is answered by the directory and never reaches the api-key specs.
+  const wiring =
+    options.agents !== undefined ? withAgentCredentials(baseWiring, options.agents) : baseWiring;
   // Decorated here rather than inside `buildPrincipalWiring`: the directory needs a connection and
   // this is the seam that already takes deployment-supplied collaborators, so the api-key and JWT
   // paths both get attributes from one wrap instead of two.
@@ -987,6 +999,14 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
   // `extraRoutes` entry — and a decorator applied per call site covers the ones somebody remembered.
   // `GatewayRuntime` resolves a handler per request from this same registry, so replacing entries
   // after it was constructed takes effect.
+  // The autonomy rule (ADR-0501), on every handler and **unconditionally**: it does nothing for a
+  // principal that is not an agent, and with no directory it refuses every agent, so a gateway built
+  // without the option cannot serve an agent unrestricted. Applied first, so it is the innermost
+  // wrapper and the tenant-status and residency refusals are answered before it is asked.
+  applyAgentAutonomyGate(gateway.handlers, {
+    index: agentOperationIndex(gateway.routeSpecs),
+    policies: options.agents ?? null,
+  });
   if (options.tenantStatusGate !== undefined) {
     tenantStatusDeclaration = tenantStatusOpenApiDeclaration(
       applyTenantStatusGate(gateway.handlers, options.tenantStatusGate),

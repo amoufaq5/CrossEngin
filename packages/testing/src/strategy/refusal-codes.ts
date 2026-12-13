@@ -169,6 +169,24 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
       },
     ],
   },
+  [`${SERVER}/agent-autonomy.ts::error`]: {
+    occurrences: 1,
+    sources: [{ kind: "vocabulary", file: `${SERVER}/agent-autonomy.ts`, constant: "AGENT_REFUSAL_CODES", take: "values" }],
+  },
+  [`${SERVER}/agent-routes.ts::error`]: {
+    occurrences: 1,
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refuse",
+        argument: 1,
+        files: [`${SERVER}/agent-routes.ts`],
+        forwarding: {
+          "checked.error": "`checkAgentPolicy`'s literal `error` fields, in this file",
+        },
+      },
+    ],
+  },
   [`${SERVER}/credential-routes.ts::refusal`]: {
     occurrences: 1,
     sources: [{ kind: "vocabulary", file: `${SERVER}/credential-routes.ts`, constant: "CREDENTIAL_REFUSALS", take: "members" }],

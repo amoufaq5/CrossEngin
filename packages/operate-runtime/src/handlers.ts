@@ -18,7 +18,11 @@ import {
   type SensitiveFieldPolicy,
 } from "@crossengin/auth";
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
-import { principalAbacAttributes, principalUserId } from "@crossengin/api-gateway";
+import {
+  principalAbacAttributes,
+  principalActorId,
+  principalUserId,
+} from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 
 import {
@@ -342,7 +346,13 @@ export function buildSpecHandler(spec: RouteSpec, ctx: HandlerContext): Handler 
     // The person a write is attributed to, or null when the credential names none. Through
     // `principalUserId` and not `principalId` directly: a bare api-key resolves to one placeholder
     // shared by every such key, and writing that into `created_by` would claim one actor for many.
-    const actorId = principalUserId(principal);
+    const actorUserId = principalUserId(principal);
+    // What `created_by`/`updated_by` and the maker-checker comparison read: the person for a person,
+    // **and the agent for an agent** (ADR-0501), so a record an agent made names that agent. Separate
+    // from `actorUserId`, which the audit row's actor kind is decided from and must stay `null` for an
+    // agent — the agent is named in the row's reason instead, so it never reads as a person.
+    const actorId = principalActorId(principal);
+    const agentId = principal?.principalKind === "agent" ? actorId : null;
     // What every record of a write by this request carries, assembled once so the five write paths
     // cannot attribute one request two ways.
     const origin = systemWriteOriginOf(principal);
@@ -351,7 +361,8 @@ export function buildSpecHandler(spec: RouteSpec, ctx: HandlerContext): Handler 
       requestId: request.id,
       entity: spec.entity,
       tenantId,
-      actorUserId: actorId,
+      actorUserId,
+      agentId,
       origin,
     };
     // Built once and used three ways — asked with no record, re-asked with one, and handed to
@@ -854,6 +865,7 @@ export function buildSpecHandler(spec: RouteSpec, ctx: HandlerContext): Handler 
           actorId,
           request.id,
           origin,
+          agentId,
         );
     }
   };
@@ -1037,6 +1049,7 @@ async function applyTransition(
   actorId: string | null,
   requestId: string,
   origin: SystemWriteOrigin | null,
+  agentId: string | null,
 ): Promise<HandlerOutput> {
   const t = spec.transition;
   if (t === undefined) return json(500, { error: "missing_transition_spec" });
@@ -1155,7 +1168,8 @@ async function applyTransition(
       entity: spec.entity,
       tenantId,
       recordId: id,
-      actorUserId: actorId,
+      actorUserId: agentId === null ? actorId : null,
+      agentId,
       origin,
       detail: t.name,
       before: record,
@@ -1716,6 +1730,8 @@ async function recordEntityWrite(
     readonly tenantId: string;
     readonly recordId: string | null;
     readonly actorUserId: string | null;
+    /** The agent that made the write (ADR-0501), or `null` for any other principal. */
+    readonly agentId: string | null;
     readonly origin: SystemWriteOrigin | null;
     readonly detail: string | null;
     readonly before: EntityRecord | null;
@@ -1742,6 +1758,7 @@ async function recordEntityWrite(
     tenantId: input.tenantId,
     recordId: input.recordId,
     actorUserId: input.actorUserId,
+    ...(input.agentId !== null ? { agentId: input.agentId } : {}),
     ...(input.origin !== null ? { origin: input.origin } : {}),
     detail: input.detail,
     ...payloads,

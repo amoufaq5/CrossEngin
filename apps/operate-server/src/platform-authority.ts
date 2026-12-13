@@ -77,6 +77,9 @@ export const ROLE_OPTION_IS_PLATFORM_AUTHORITY: Readonly<Record<RoleListOption, 
     // served (ADR-0489). Evaluation answers for the caller's own context only.
     flagAdminRoles: true,
     flagEvaluateRoles: false,
+    // ADR-0501: manages agents in the caller's own tenant, and an agent may hold only roles its
+    // creator holds, so this grant confers nothing the tenant's own roles do not.
+    agentAdminRoles: false,
   });
 
 /** The roles this deployment's flags hand a platform authority. */

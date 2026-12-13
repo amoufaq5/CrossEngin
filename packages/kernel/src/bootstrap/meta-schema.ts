@@ -13464,6 +13464,92 @@ export const META_TENANT_OIDC_SUBJECTS: TableDefinition = {
   },
 };
 
+/**
+ * A tenant's automated workers (ADR-0501): an identity per agent, so the audit trail says *which*
+ * agent did what and one agent can be suspended or revoked without touching any other credential.
+ *
+ * Not a `meta.users` row, on purpose: an agent is not a person, so it must not satisfy any check
+ * that asks for one (four-eyes, password, Article 17 verification) and must not receive a person's
+ * notifications — and `meta.users.email` is required, which an agent does not have.
+ *
+ * `token_sha256` is the digest of a 256-bit random secret and never the secret: the token is shown
+ * once at creation or rotation and is unrecoverable afterwards. A plain digest and not a password
+ * KDF, because the input is uniformly random and so cannot be guessed from its hash, and because it
+ * is checked on every request an agent makes.
+ *
+ * `automatic_writes` is the autonomy grant: `Entity.create` / `Entity.update` pairs this agent may
+ * perform without a person's approval. Everything not named there that writes needs approval, and
+ * deletes and lifecycle transitions are never automatic — the server decides that, not this column.
+ */
+export const META_AGENTS: TableDefinition = {
+  schema: "meta",
+  name: "agents",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "name",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(name) BETWEEN 1 AND 100",
+    },
+    { name: "description", type: "TEXT", check: "char_length(description) <= 1000" },
+    {
+      name: "primary_role",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(primary_role) BETWEEN 1 AND 200",
+    },
+    {
+      name: "secondary_roles",
+      type: "TEXT[]",
+      notNull: true,
+      default: "'{}'",
+      check: "cardinality(secondary_roles) <= 32",
+    },
+    {
+      name: "automatic_writes",
+      type: "TEXT[]",
+      notNull: true,
+      default: "'{}'",
+      check: "cardinality(automatic_writes) <= 400",
+    },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      check: "status IN ('active', 'suspended', 'revoked')",
+    },
+    {
+      name: "token_sha256",
+      type: "TEXT",
+      notNull: true,
+      check: "token_sha256 ~ '^[0-9a-f]{64}$'",
+    },
+    { name: "token_issued_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    // Actor columns: TEXT with no reference, so the person who created or revoked an agent stays
+    // deletable (ADR-0335).
+    {
+      name: "created_by",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(created_by) BETWEEN 1 AND 200",
+    },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_by", type: "TEXT", check: "char_length(updated_by) BETWEEN 1 AND 200" },
+  ],
+  primaryKey: ["id"],
+  uniqueConstraints: [
+    { name: "agents_tenant_name_key", columns: ["tenant_id", "name"] },
+    { name: "agents_token_sha256_key", columns: ["token_sha256"] },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "agents_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -13614,6 +13700,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_ACCESS_REQUESTS,
   META_TENANT_OIDC_PROVIDERS,
   META_TENANT_OIDC_SUBJECTS,
+  META_AGENTS,
 ];
 
 /**

@@ -13,7 +13,7 @@ import {
   type RoleName,
 } from "@crossengin/auth";
 import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengin/api-gateway";
-import { principalAbacAttributes, principalUserId } from "@crossengin/api-gateway";
+import { principalAbacAttributes, principalActorId, principalUserId } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 import type { Manifest } from "@crossengin/kernel/manifest";
 
@@ -610,6 +610,9 @@ export function buildAssociationWriteHandler(spec: AssociationWriteRouteSpec, ct
           tenantId,
           recordId: ownerId,
           actorUserId: principalUserId(principal),
+          ...(principal?.principalKind === "agent" && principalActorId(principal) !== null
+            ? { agentId: principalActorId(principal) as string }
+            : {}),
           detail: spec.relatedEntity,
           // Ids only: a link names two records and carries no field of either, so nothing here is
           // classified and nothing needs withholding.

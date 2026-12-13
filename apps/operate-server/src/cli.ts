@@ -531,6 +531,11 @@ export interface ServeOptions {
   readonly flagEvaluateRoles: readonly string[];
   /** Platform grant for authoring flags, rules and kill switches. Empty ⇒ the routes are not mounted. */
   readonly flagAdminRoles: readonly string[];
+  /**
+   * Roles that may create and manage a tenant's agents at /v1/admin/agents (ADR-0501). Empty ⇒ no
+   * agent can be created, and no agent token is accepted.
+   */
+  readonly agentAdminRoles: readonly string[];
   /** Path to a marketplace pack-catalog JSON ({packs:[...]}) — enables the /v1/admin/packs routes (needs pg). */
   readonly packCatalogFile: string | null;
   /** Enable the third-party authoring routes (/v1/authoring/packs — submit/review/publish pack versions). Needs pg. */
@@ -1045,6 +1050,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let flagEnvironment: ServeOptions["flagEnvironment"] = null;
   const flagEvaluateRoles: string[] = [];
   const flagAdminRoles: string[] = [];
+  const agentAdminRoles: string[] = [];
   let tenantStatusGateFlag: "on" | "off" | null = null;
   let tenantStatusTtlMs: number | null = null;
   let preAuthRateLimit: PreAuthLimitPolicy | null = null;
@@ -1682,6 +1688,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--flag-admin-role" || arg.startsWith("--flag-admin-role=")) {
       flagAdminRoles.push(takeValue(arg, next, "--flag-admin-role"));
+      i += consumed();
+    } else if (arg === "--agent-admin-role" || arg.startsWith("--agent-admin-role=")) {
+      agentAdminRoles.push(takeValue(arg, next, "--agent-admin-role"));
       i += consumed();
     } else if (arg === "--tenant-status-gate" || arg === "--no-tenant-status-gate") {
       const wanted = arg === "--tenant-status-gate" ? "on" : "off";
@@ -2947,6 +2956,12 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
     }
   }
+  if (agentAdminRoles.length > 0 && store === "memory") {
+    throw new CliUsageError(
+      "--agent-admin-role requires a Postgres store (--store pg or pg-columns): agents live in" +
+        " meta.agents, which the memory store has no table for",
+    );
+  }
   if (flagRoutes && store === "memory") {
     throw new CliUsageError(
       "--flag-routes requires a Postgres store (--store pg or pg-columns): flags, targeting rules and" +
@@ -3315,6 +3330,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     flagEnvironment,
     flagEvaluateRoles,
     flagAdminRoles,
+    agentAdminRoles,
     tenantStatusGate,
     tenantStatusGateSource,
     tenantStatusTtlMs,
@@ -4221,6 +4237,13 @@ Options:
                        arm, trigger and release kill switches. Every write is recorded in
                        meta.audit_log before it lands and refused when it cannot be. Absent ⇒ those
                        routes are not mounted
+  --agent-admin-role <role>  Role (repeatable) that may create and manage a tenant's agents at
+                       /v1/admin/agents (ADR-0501). An agent is an identity of its own with a token
+                       (x-api-key: cea_…), roles no wider than its creator's, and a server-side
+                       autonomy rule: reads run, creates and updates need a person's approval unless
+                       granted per agent and per entity, deletes and transitions always need a person,
+                       and every other route is person-only. Needs --store pg|pg-columns. Absent ⇒ no
+                       agent can be created and no agent token is accepted
   --tenant-status-gate  Enforce meta.tenants.status on EVERY request: a suspended, archived or
                        pending_deletion tenant is read-only and a deleted one is refused outright.
                        Without it the status is a column nothing on the request path reads, so a

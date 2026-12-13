@@ -884,6 +884,36 @@ The console's import (`--record-import`, above) and a script are the same thing 
   signed-in user holding an ERP role (a session lasts one hour), or add a spec naming one —
   `<token>:erp_admin:<tenant-uuid>:<user-uuid>` — to `OPERATE_API_KEY_SPECS`.
 
+## Agents (ADR-0501)
+
+An agent is an automated worker with an identity of its own: its own token, its own roles, and every
+write it makes recorded under its name. The compose passes `--agent-admin-role erp_admin`, so a
+workspace administrator creates one at **Settings → Agents**:
+
+1. Name it, choose its roles. You can only give it roles you hold yourself.
+2. Tick the record types it may **create or update without a person's approval**. Leave a box
+   unticked and that write is refused with `agent_approval_required`.
+3. Copy the token (`cea_…`). It is shown once. The worker sends it as the `x-api-key` header.
+
+What an agent may do is decided by the server for every request, not by the agent:
+
+| The agent asks to | Answer |
+|---|---|
+| list or read records its roles allow | allowed |
+| create or update a record type you ticked | allowed, attributed to the agent |
+| create or update anything else | 403 `agent_approval_required` |
+| delete a record, or approve, post, send, pay (any state change) | 403 `agent_approval_required`, always |
+| anything outside records: settings, users, agents, passwords, reports, design review, the AI features | 403 `agent_person_only` |
+
+An agent can call `GET /v1/agent/self` to see this table for itself, and `GET /v1/meta/openapi` to
+see what it can call. Suspend, revoke or rotate a token from the same page: this server stops
+accepting the token at once, and other replicas within 30 seconds. A revoked agent stays listed,
+because its id is what the audit trail names. "Needs approval" is a refusal for now; an approval queue
+where a person accepts an agent's proposed action is the next step.
+
+To see what an agent did: its records carry its id in `created_by`, and each audit row's reason
+starts `agent:<id>`.
+
 ## Answering a subject access request (GDPR Articles 15 and 20)
 
 Erasure is not the only data-subject right with a route. `--subject-access-role <role>` mounts

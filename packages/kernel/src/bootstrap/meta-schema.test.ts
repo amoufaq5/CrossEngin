@@ -326,8 +326,8 @@ describe("no table carries the permissive platform arm any more", () => {
 });
 
 describe("META_TABLES", () => {
-  it("contains 149 tables", () => {
-    expect(META_TABLES).toHaveLength(149);
+  it("contains 150 tables", () => {
+    expect(META_TABLES).toHaveLength(150);
   });
 
   it("each table is in the meta schema with a unique name", () => {
@@ -351,6 +351,7 @@ describe("META_TABLES", () => {
       "access_review_exceptions",
       "access_review_items",
       "access_review_templates",
+      "agents",
       "ai_conversations",
       "ai_provider_calls",
       "api_keys",

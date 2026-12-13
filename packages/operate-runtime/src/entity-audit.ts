@@ -66,6 +66,11 @@ export interface EntityWriteAuditEvent {
   readonly recordId: string | null;
   /** The person, through `principalUserId`; null for a credential that names nobody. */
   readonly actorUserId: string | null;
+  /**
+   * The agent that made the write (ADR-0501). Absent for every other principal. `actorUserId` is
+   * `null` beside it, because an agent is not a person; a recorder names the agent from this field.
+   */
+  readonly agentId?: string;
   /** The transition's name for `transition`, and for `link`/`unlink` the related entity. */
   readonly detail: string | null;
   /**

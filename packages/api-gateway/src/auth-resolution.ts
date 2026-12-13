@@ -1001,7 +1001,7 @@ export function isPrincipalRefused(
 export interface ResolvedPrincipal {
   readonly principalId: string;
   readonly tenantId: string | null;
-  readonly principalKind: "user" | "service_account" | "ai_architect" | "system";
+  readonly principalKind: "user" | "service_account" | "ai_architect" | "system" | "agent";
   readonly authScheme: AuthScheme;
   readonly grantedScopes: readonly string[];
   readonly mfaProofAgeSeconds: number | null;
@@ -1028,6 +1028,7 @@ export const ResolvedPrincipalSchema = z.object({
     "service_account",
     "ai_architect",
     "system",
+    "agent",
   ]),
   authScheme: z.enum(AUTH_SCHEMES),
   grantedScopes: z.array(z.string().max(200)),
@@ -1077,6 +1078,11 @@ export const PRINCIPAL_KIND_NAMES_A_PERSON: Readonly<
   service_account: false,
   ai_architect: false,
   system: false,
+  // An agent is a tenant's automated worker with its own `meta.agents` row (ADR-0501), and it is
+  // deliberately not a person: every surface that refuses a credential naming nobody — four-eyes
+  // approvals, password changes, Article 17 verification, the AI assist features — refuses an
+  // agent by this one answer, which is what makes "person only" enforceable without a list.
+  agent: false,
 });
 
 export function principalNamesAPerson(principal: ResolvedPrincipal): boolean {
@@ -1103,6 +1109,21 @@ const PRINCIPAL_UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-f
 export function principalUserId(principal: ResolvedPrincipal | null): string | null {
   if (principal === null || !principalNamesAPerson(principal)) return null;
   return PRINCIPAL_UUID_RE.test(principal.principalId) ? principal.principalId : null;
+}
+
+/**
+ * The id a write is **attributed** to: the person for a person, the agent for an agent (ADR-0501),
+ * and `null` for every credential that names nobody in particular. Distinct from `principalUserId`,
+ * which answers "is this a person" and must stay `null` for an agent — an agent's id in
+ * `created_by` says which agent made the record, while an agent's id where a *person* is required
+ * would let it satisfy a four-eyes check as one.
+ */
+export function principalActorId(principal: ResolvedPrincipal | null): string | null {
+  if (principal === null) return null;
+  if (principal.principalKind === "agent") {
+    return PRINCIPAL_UUID_RE.test(principal.principalId) ? principal.principalId : null;
+  }
+  return principalUserId(principal);
 }
 
 export const isStrongAuthScheme = (scheme: AuthScheme): boolean =>

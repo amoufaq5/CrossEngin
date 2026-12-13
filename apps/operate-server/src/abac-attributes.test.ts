@@ -146,6 +146,8 @@ describe("constants", () => {
       service_account: false,
       ai_architect: false,
       system: false,
+      // ADR-0501: an agent is never a person, which is what closes every person-only surface to it.
+      agent: false,
     });
   });
 

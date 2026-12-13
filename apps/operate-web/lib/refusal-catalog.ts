@@ -856,4 +856,28 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The facts above are complete without it; ask again later if you want the paragraph.",
   ),
 
+
+  // ---- agents and the autonomy rule (ADR-0501) -------------------------------------------------
+  "agent_approval_required": e(
+    "An agent asked to do something that needs a person's approval, so it was not done.",
+    "A person with the right role has to do it, or grant this agent that write under Settings → Agents.",
+  ),
+  "agent_person_only": e(
+    "An agent asked to do something only a person may do, so it was not done.",
+    "A person has to do this; no setting lets an agent do it.",
+  ),
+  "agent_inactive": e("This agent is suspended or revoked, or no longer exists.", "Reactivate it under Settings → Agents, or use another agent."),
+  "not_an_agent": e("This address answers only for an agent's own token.", "Call it with the agent's token, not a person's session."),
+  "agent_not_found": notFound("agent"),
+  "agent_name_taken": badInput("Another agent in this workspace already has that name."),
+  "agent_revoked": conflict("That agent has been revoked, so it can no longer be changed."),
+  "agent_status_conflict": conflict("That agent's status changed, or cannot move to the status you chose."),
+  "agent_role_escalation": e(
+    "You cannot give an agent a role you do not hold yourself.",
+    "Choose roles you hold, or ask someone who holds that role to set the agent up.",
+  ),
+  "automatic_write_invalid": badInput("One of the writes is not a create or update on a record type this workspace has."),
+  "automatic_write_not_permitted": badInput(
+    "The agent's roles do not allow one of the writes you granted, so that grant would never apply.",
+  ),
 };

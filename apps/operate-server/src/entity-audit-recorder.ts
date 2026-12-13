@@ -180,7 +180,11 @@ export function entityAuditEntry(
  * row shape with nothing to tell them apart (ADR-0331's shared placeholder, at the audit trail).
  */
 function reasonOf(event: EntityWriteAuditEvent): string | null {
-  const act = event.detail === null ? null : `${event.action}:${event.detail}`;
+  const detail = event.detail === null ? null : `${event.action}:${event.detail}`;
+  // An agent's write names the agent (ADR-0501): the actor is `system` with no user id, exactly as a
+  // job's is, so this is the one place the trail says which agent acted.
+  const act =
+    event.agentId === undefined ? detail : detail === null ? `agent:${event.agentId}` : `agent:${event.agentId} ${detail}`;
   if (event.origin === undefined) return act;
   const by = originReason(event.origin);
   return act === null ? by : `${by} ${act}`;

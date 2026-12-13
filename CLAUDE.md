@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**88 packages + 3 apps, 149 meta-schema tables, 25,820 tests**, all green, no
+**88 packages + 3 apps, 150 meta-schema tables, 25,820 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (all 90 members
@@ -4088,7 +4088,7 @@ packages exist at only one layer, noted below where that is true.
 ### Substrate (the kernel itself)
 
 - **`kernel`** — the meta-schema and manifest compiler. Four areas: `bootstrap/`
-  (`META_TABLES`, the catalog of **149** platform Postgres tables, plus deterministic DDL
+  (`META_TABLES`, the catalog of **150** platform Postgres tables, plus deterministic DDL
   emit), `ddl/` (the DDL *vocabulary* — `resolvedFields`, field→Postgres types, built-in
   traits, column naming, default rendering, identifier quoting, structural entity diff;
   it does **not** emit entity tables, `operate-runtime-pg` does — ADR-0284),
@@ -8762,12 +8762,12 @@ Recurring patterns enforced by zod `superRefine`:
 
 ## Meta-schema
 
-`packages/kernel/src/bootstrap/meta-schema.ts` is the central catalog of **149**
+`packages/kernel/src/bootstrap/meta-schema.ts` is the central catalog of **150**
 platform-level Postgres tables. Each new package adds tables there and updates
 `meta-schema.test.ts` (count, sorted expected-names list, column assertions).
 
 **A fresh database holds one more table than the catalog does**, and it is not a stale count:
-`information_schema` reports 150 `meta` base tables against `META_TABLES`' 149, because
+`information_schema` reports 151 `meta` base tables against `META_TABLES`' 150, because
 `_meta_migrations` is created by `kernel-pg`'s applier for its own per-statement hash bookkeeping and
 is deliberately not emitted from the catalog. Verified. Count the catalog, not the database.
 
@@ -16385,6 +16385,28 @@ controller while granting the inbox to two other roles (403), so the compose now
 read state, a deployment test pairs the lists, and the `[automation]` boot line names any notified role
 not granted the inbox. Open: job names come from the boot manifest only, and nothing is emailed.
 
+**Agents have their own identity, and the server decides what they may do alone (ADR-0501).** Step 2
+of the automation plan. `meta.agents` (150th table, tenant-scoped, isolation-only RLS) holds one row
+per agent with its roles, its autonomy grant, its status (`active`/`suspended`/`revoked`, revoked
+terminal) and the SHA-256 of a `cea_<tenant>_<agent>_<secret>` token sent as `x-api-key`, shown once.
+`ResolvedPrincipal.principalKind` gains `agent` with `PRINCIPAL_KIND_NAMES_A_PERSON.agent = false`, so
+every person-only surface refuses an agent through `principalUserId` with no list to maintain;
+`principalActorId` is the separate answer `created_by`/`updated_by` stamp, so an agent's records name
+it, while its audit rows keep actor `system` and name it in the reason (`agent:<id>`).
+`withAgentCredentials` answers every `cea_` value from `AgentDirectory` (30 s cache, forgotten on
+every management change) and never lets one fall through to the api-key specs. `applyAgentAutonomyGate`
+wraps every handler **unconditionally** in `buildOperateHttpServer` (no directory ⇒ every agent
+refused): reads automatic, `create`/`update` need a person unless the agent holds that exact
+`Entity.action` grant, `delete`/`transition` always need a person, and every non-entity route is
+person-only except the OpenAPI document, the UI schema and `GET /v1/agent/self`. Creates are not
+automatic by default on a measurement: `FixedAsset` (in service, so depreciation posts), `GoodsReceipt`
+(posts inventory) and `FiscalPeriod` (opens) are consequential creates. `--agent-admin-role` (compose:
+`erp_admin`) mounts `/v1/admin/agents` and Settings → Agents; an agent may hold only roles the manifest
+declares and its creator holds (`agent_role_escalation`), and every change is audited first. Verified
+live as `crossengin_app`; the browser run found the role picker offering an undeclared `platform_admin`.
+Open: management checks the deployment's manifest, not a tenant's own; "needs a person" is a refusal
+until the approval inbox exists; no per-agent rate or spend limit.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16408,7 +16430,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 494 records; 415 Accepted, 79 Proposed (the
+title or status change cannot drift. 495 records; 416 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

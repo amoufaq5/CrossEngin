@@ -677,6 +677,14 @@ services:
       # one notice per NEW set of findings — a count and a link, never a figure from a record.
       - --unusual-entries-scan-hours
       - "24"
+      # Agent identities (ADR-0501): a workspace administrator can create an agent at Settings →
+      # Agents, give it roles they hold themselves, and hand its token (x-api-key: cea_…) to an
+      # automated worker. The server decides what an agent may do alone: reads run; creates and
+      # updates need a person's approval unless granted per agent and per record type; deletes and
+      # transitions (approve, post, send, pay) always need a person; every other route is closed to
+      # agents. Remove this line and no agent can be created and no agent token is accepted.
+      - --agent-admin-role
+      - erp_admin
       # Nothing in this binary delivers a notification except the drain, `in_app` included -- so
       # without this flag the review decision this file turns on above is written to
       # `meta.notification_dispatches` and never reaches the tenant, and the inbox is permanently

@@ -345,6 +345,16 @@ export function Sidebar() {
           >
             Billing
           </Link>
+          <Link
+            href="/admin/agents"
+            className={`block rounded-lg px-3 py-1.5 text-sm transition ${
+              pathname === "/admin/agents"
+                ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+            }`}
+          >
+            Agents
+          </Link>
           {/* No badge here any more. /setup renders review decisions and digests — its own
               content — and a count of every unread in-app notice was never a count of those. */}
           <Link

@@ -1,10 +1,10 @@
 # ADR index
 
-494 records. Generated from the ADR files themselves — regenerate rather than
+495 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 415  **Proposed:** 79
+- **Accepted:** 416  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -506,3 +506,4 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0498](0498-a-supplier-bill-is-read-into-a-proposal-the-person-submits.md) | A supplier bill is read into a proposal the person submits | — | Accepted | 2026-12-13 |
 | [0499](0499-unusual-entries-are-flagged-for-review-by-fixed-rules-read-as-the-person.md) | Unusual entries are flagged for review by fixed rules, read as the person | — | Accepted | 2026-12-13 |
 | [0500](0500-a-failed-job-and-a-scheduled-review-tell-someone.md) | A failed job and a scheduled review tell someone | — | Accepted | 2026-12-13 |
+| [0501](0501-agents-have-their-own-identity-and-the-server-decides-what-they-may-do-alone.md) | Agents have their own identity, and the server decides what they may do alone | — | Accepted | 2026-12-13 |

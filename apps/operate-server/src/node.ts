@@ -91,6 +91,9 @@ import {
   DOCUMENT_LOOKUP_INDEX_PREFIX,
 } from "@crossengin/operate-runtime-pg";
 
+import { agentOperationIndex, formatAgentSurface } from "./agent-autonomy.js";
+import { AgentDirectory, PostgresAgentStore } from "./agent-identity.js";
+import { buildAgentRoutes } from "./agent-routes.js";
 import type {
   ColumnSchemaOptions,
   DocumentIndexesOptions,
@@ -355,6 +358,7 @@ import {
   type TransactionalEntityStore,
 } from "@crossengin/operate-runtime";
 import type { BillExtractionOptions } from "@crossengin/operate-runtime";
+import { manifestRouteSpecs } from "@crossengin/operate-runtime";
 import { columnPlansForManifest, verifyColumnSchema } from "@crossengin/operate-runtime-pg";
 import { resolvedClassifiedFields } from "@crossengin/kernel";
 import { DIGEST_TEMPLATE_ID, digestLocale } from "./digest-assembly.js";
@@ -4074,6 +4078,50 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       }),
     );
   }
+  // Agent identities and the autonomy rule (ADR-0501). The directory is built whenever a person can
+  // manage agents, and handed to both gateway builds below so a per-tenant gateway authenticates the
+  // same tokens and applies the same rule. With no `--agent-admin-role` there is no directory, so no
+  // agent token is accepted — and the rule, which `buildOperateHttpServer` applies either way, refuses
+  // any agent principal that reached a handler regardless.
+  const agentStore =
+    options.agentAdminRoles.length > 0 && conn !== undefined
+      ? new PostgresAgentStore(conn, {
+          ...schemaOpt,
+          onUnreadable: (row) =>
+            console.error(`[agents] meta.agents row ${row.identity ?? "(no id)"} is unreadable: ${row.detail}`),
+        })
+      : undefined;
+  const agentDirectory: AgentDirectory | undefined =
+    agentStore !== undefined ? new AgentDirectory(agentStore) : undefined;
+  if (agentStore !== undefined && agentDirectory !== undefined) {
+    const agentOperations = agentOperationIndex(manifestRouteSpecs(manifest));
+    extraRouteList.push(
+      ...buildAgentRoutes({
+        store: agentStore,
+        directory: agentDirectory,
+        adminRoles: new Set(options.agentAdminRoles),
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        manifest,
+        operations: agentOperations,
+        // Recorded before each change; `emit` throwing is the refusal the route turns into a 503.
+        audit: async (event): Promise<void> => {
+          await requireEmitter("--agent-admin-role").emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: event.tenantId,
+              occurredAt: event.at,
+              operation: event.operation,
+              entity: "Agent",
+              entityId: event.agentId,
+              actor: auditActor({ userId: event.principalId }),
+              after: { ...event.after, roles: event.roles },
+            }),
+          );
+        },
+      }),
+    );
+    console.info(formatAgentSurface({ adminRoles: options.agentAdminRoles, index: agentOperations }));
+  }
   // The platform user registry (ADR-0335). Neither `meta.users` nor `meta.user_tenant_membership`
   // had a writer, while 42 catalogued columns reference the former NOT NULL ON DELETE RESTRICT —
   // ten on tables with a live writer — and every notification audience resolved to the empty set.
@@ -6066,6 +6114,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     ...(jwt !== null ? { jwt } : {}),
     ...(onExecution !== undefined ? { onExecution } : {}),
     ...(tenantStatusGate !== undefined ? { tenantStatusGate } : {}),
+    ...(agentDirectory !== undefined ? { agents: agentDirectory } : {}),
     ...(rateLimitChecker !== undefined ? { rateLimitChecker } : {}),
     ...(idempotencyStore !== undefined ? { idempotencyStore } : {}),
   });
@@ -7391,6 +7440,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // per-tenant gateway too — one directory instance, so the cache is shared rather than
           // re-read per compiled tenant.
           ...(tenantStatusGate !== undefined ? { tenantStatusGate } : {}),
+          ...(agentDirectory !== undefined ? { agents: agentDirectory } : {}),
           // The deployment's replay guard and rate-limit window, which this literal did not pass —
           // so a tenant serving its own activated manifest fell back to the per-process
           // `InMemoryIdempotencyStore` and `InMemoryRateLimitChecker` that `buildOperateGateway`
