@@ -849,4 +849,11 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Try a clearer image of the bill, or enter the bill by hand.",
   ),
 
+  // ---- design summary (ADR-0494) ----------------------------------------------------------------
+  "ai_audit_unavailable": notServed("This deployment keeps no audit trail, so AI calls, which must be recorded, are not made."),
+  "narrative_empty": aiRefusal(
+    "The AI returned no paragraph, so only the plain-language facts are shown.",
+    "The facts above are complete without it; ask again later if you want the paragraph.",
+  ),
+
 };

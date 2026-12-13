@@ -438,9 +438,31 @@ export interface DesignReviewContext {
   readonly diffLineage?: DiffLineageLike;
   /** Whether a design's requester may approve it. Required: see `SelfApprovalPolicy`. */
   readonly selfApproval: SelfApprovalPolicy;
+  /**
+   * Optional: with the differ wired, the detail response also carries the diff said in plain
+   * language (ADR-0494). Injected like `assessRisk`, so this layer stays free of the summary's
+   * vocabulary; `node.ts` passes `summarizeDesignChanges` over this route's own risk and schema.
+   */
+  readonly summarizeChanges?: ChangeSummarizer;
   /** Optional: when wired, an approve/reject also tells the owning tenant about the decision. */
   readonly notifyDecision?: DesignDecisionNotifier;
   readonly onNotifyError?: (err: unknown, proposalId: string) => void;
+}
+
+/** Says a diff in plain language, given the proposal it was computed for (ADR-0494). */
+export type ChangeSummarizer = (diff: ManifestDiffViewLike, manifest: Record<string, unknown>) => unknown;
+
+/**
+ * Spreads to nothing unless a summarizer is wired AND a diff was computed: the summary is said
+ * *from* the diff, so with no diff there is nothing for it to say and the key is absent rather than
+ * a summary of nothing.
+ */
+export function changeSummaryFragment(
+  summarize: ChangeSummarizer | undefined,
+  diff: { diff?: ManifestDiffViewLike },
+  manifest: Record<string, unknown>,
+): { changeSummary?: unknown } {
+  return summarize === undefined || diff.diff === undefined ? {} : { changeSummary: summarize(diff.diff, manifest) };
 }
 
 /** Spreads to nothing when no projector is wired, so the key is absent rather than undefined. */
@@ -659,6 +681,7 @@ function buildGetHandler(ctx: DesignReviewContext): Handler {
       ...schemaFragment(ctx.projectSchema, review.manifest),
       ...diff,
       ...(await reviewRevisionFragment(ctx, review)),
+      ...changeSummaryFragment(ctx.summarizeChanges, diff, review.manifest),
     });
   };
 }

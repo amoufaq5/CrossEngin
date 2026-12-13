@@ -9,6 +9,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { REVISE_ROUTE_REFUSALS } from "./ai-design-routes.js";
 import { OPERATOR_CREDENTIAL_TAKEOVER_REFUSALS } from "./credential-routes.js";
+import { DESIGN_NARRATIVE_REFUSALS } from "./design-change-narrative.js";
 import { RECORD_QUERY_ROUTE_REFUSALS } from "./record-query-routes.js";
 
 // The API description has one component per refusal code, so two routes declaring one code with two
@@ -26,6 +27,7 @@ const DECLARATIONS: Readonly<Record<string, readonly OpenApiRouteRefusal[]>> = {
   unusualEntries: UNUSUAL_ENTRIES_REFUSALS,
   unusualEntriesNarrative: UNUSUAL_ENTRIES_NARRATIVE_REFUSALS,
   billExtraction: BILL_EXTRACTION_REFUSALS,
+  designNarrative: DESIGN_NARRATIVE_REFUSALS,
 };
 
 describe("route-level refusal declarations agree", () => {

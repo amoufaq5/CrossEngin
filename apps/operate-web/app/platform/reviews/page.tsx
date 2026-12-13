@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 
 import { Badge } from "@/components/Badge";
+import { DesignSummaryPanel } from "@/components/DesignSummary";
 import { DiffView } from "@/components/DiffView";
 import { RevisionNotice } from "@/components/RevisionNotice";
 import { SchemaView } from "@/components/SchemaView";
@@ -434,6 +435,13 @@ function DetailPanel({
         <div>
           <div className="label">Revision</div>
           <RevisionNotice revision={revision} />
+        </div>
+      )}
+
+      {detail.changeSummary !== undefined && (
+        <div>
+          <div className="label">In plain language</div>
+          <DesignSummaryPanel summary={detail.changeSummary} audience="reviewer" proposalId={review.id} />
         </div>
       )}
 

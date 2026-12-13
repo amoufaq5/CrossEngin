@@ -597,7 +597,7 @@ function grantMap(permissions: EntityPermissionSet | undefined): ReadonlyMap<str
 // rather than an omission: a principal supplying a value already knows it, so widening who may set
 // a field discloses nothing, while widening who may *change* one lets a value be destroyed by
 // someone who cannot read it. A narrowing is breaking either way — it arrives as `revoked`.
-function isDestructiveOperation(operation: string): boolean {
+export function isDestructiveOperation(operation: string): boolean {
   const segments = operation.split(".");
   const terminal = segments[segments.length - 1] ?? operation;
   return terminal === "update" || terminal === "delete";

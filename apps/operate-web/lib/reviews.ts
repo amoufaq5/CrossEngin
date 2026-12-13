@@ -4,6 +4,7 @@
 // there are no CORS concerns. All paths hit /api/v1/platform/design-reviews...
 
 import type { ManifestDiffView } from "@/components/DiffView";
+import type { ChangeSummary } from "@/lib/change-summary";
 import type { ManifestView } from "@/components/SchemaView";
 import type { RevisionFragment } from "@/lib/revision";
 import { handleUnauthorized } from "@/lib/unauthorized";
@@ -96,6 +97,8 @@ export interface ReviewDetail {
    * the tenant is served, which for a revision of a draft is not what it was revised from.
    */
   readonly revision?: RevisionFragment;
+  /** The diff in plain language (ADR-0494); absent with the diff, or from an older server. */
+  readonly changeSummary?: ChangeSummary;
 }
 
 export interface ReviewCounts {
