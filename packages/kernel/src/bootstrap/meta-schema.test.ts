@@ -326,8 +326,8 @@ describe("no table carries the permissive platform arm any more", () => {
 });
 
 describe("META_TABLES", () => {
-  it("contains 150 tables", () => {
-    expect(META_TABLES).toHaveLength(150);
+  it("contains 152 tables", () => {
+    expect(META_TABLES).toHaveLength(152);
   });
 
   it("each table is in the meta schema with a unique name", () => {
@@ -351,6 +351,8 @@ describe("META_TABLES", () => {
       "access_review_exceptions",
       "access_review_items",
       "access_review_templates",
+      "agent_proposals",
+      "agent_runs",
       "agents",
       "ai_conversations",
       "ai_provider_calls",
@@ -3298,6 +3300,9 @@ describe("the platform's record of a tenant outlives the tenant", () => {
  * sides together, which is correct because the helper *is* the definition.
  */
 const INSTANT_RANGE_CHECKED_COLUMNS: readonly string[] = [
+  "agent_proposals.expires_at",
+  "agent_proposals.decided_at",
+  "agent_runs.finished_at",
   "notification_templates.created_at",
   "notification_templates.approved_at",
   "notification_templates.deprecated_at",

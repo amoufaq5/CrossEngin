@@ -685,6 +685,14 @@ services:
       # agents. Remove this line and no agent can be created and no agent token is accepted.
       - --agent-admin-role
       - erp_admin
+      # Agent tasks and the approval inbox (ADR-0502). A write an agent may not make alone is filed
+      # as a request at Agent requests, where a person whose own roles allow it approves (it then
+      # runs as that person, with every check their own request meets) or rejects. With this flag an
+      # agent given instructions and a schedule at Settings -> Agents also runs on its own, once a
+      # minute at most checking which are due: it uses the AI model configured above, stops at its
+      # step limit and its monthly budget, and a suspended agent stops at its next step. Nothing runs
+      # until a person writes an agent's instructions; without the flag, only "Run now" starts a run.
+      - --agent-runs
       # Nothing in this binary delivers a notification except the drain, `in_app` included -- so
       # without this flag the review decision this file turns on above is written to
       # `meta.notification_dispatches` and never reaches the tenant, and the inbox is permanently

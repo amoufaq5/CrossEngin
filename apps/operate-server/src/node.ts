@@ -94,6 +94,18 @@ import {
 import { agentOperationIndex, formatAgentSurface } from "./agent-autonomy.js";
 import { AgentDirectory, PostgresAgentStore } from "./agent-identity.js";
 import { buildAgentRoutes } from "./agent-routes.js";
+import {
+  PostgresAgentProposalStore,
+  type AgentProposalGatewayFacts,
+  type AgentProposalWiring,
+} from "./agent-proposals.js";
+import {
+  AGENT_RUN_TICK_MS,
+  AgentRunScheduler,
+  buildAgentRunRoutes,
+  PostgresAgentRunStore,
+  type AgentRunnerDeps,
+} from "./agent-runs.js";
 import type {
   ColumnSchemaOptions,
   DocumentIndexesOptions,
@@ -4122,6 +4134,121 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     );
     console.info(formatAgentSurface({ adminRoles: options.agentAdminRoles, index: agentOperations }));
   }
+  // The approval inbox and the run loop (ADR-0502). The inbox is built per gateway by
+  // `buildOperateHttpServer` from this wiring; the runner reaches the AI guard and the boot gateway's
+  // facts through holders filled further down, because both exist only after this point.
+  const agentRunAssist: { value: AiAssist | null } = { value: null };
+  const agentBootFacts: { value: AgentProposalGatewayFacts | null } = { value: null };
+  let agentProposals: AgentProposalWiring | undefined;
+  let agentRunner: AgentRunnerDeps | undefined;
+  if (agentStore !== undefined && agentDirectory !== undefined && conn !== undefined) {
+    const proposalStore = new PostgresAgentProposalStore(conn, {
+      ...schemaOpt,
+      onUnreadable: (row) =>
+        console.error(`[agents] meta.agent_proposals row ${row.identity ?? "(no id)"} is unreadable: ${row.detail}`),
+    });
+    const runStore = new PostgresAgentRunStore(conn, {
+      ...schemaOpt,
+      onUnreadable: (row) =>
+        console.error(`[agents] meta.agent_runs row ${row.identity ?? "(no id)"} is unreadable: ${row.detail}`),
+    });
+    // An act a person took is filed under them; one the agent took is filed as `system` with the
+    // agent named in the reason, the shape ADR-0501 gave an agent's entity writes.
+    const agentAuditEntry = (input: {
+      readonly tenantId: string;
+      readonly operation: string;
+      readonly entity: string;
+      readonly entityId: string | null;
+      readonly agentId: string;
+      readonly personId: string | null;
+      readonly after: Readonly<Record<string, unknown>>;
+      readonly at: string;
+    }): Promise<void> =>
+      requireEmitter("--agent-admin-role").emit(
+        auditEntry({
+          id: randomUUID(),
+          tenantId: input.tenantId,
+          occurredAt: input.at,
+          operation: input.operation,
+          entity: input.entity,
+          entityId: input.entityId,
+          actor: input.personId !== null ? auditActor({ userId: input.personId }) : auditActor({ kind: "system" }),
+          after: { ...input.after, agentId: input.agentId },
+          ...(input.personId === null ? { reason: `agent:${input.agentId}` } : {}),
+        }),
+      ).then(() => undefined);
+    const wiringRoles = buildPrincipalWiring(apiKeys).principalRoles;
+    agentProposals = {
+      store: proposalStore,
+      directory: agentDirectory,
+      agentNames: async (tenantId) => new Map((await agentStore.list(tenantId)).map((a) => [a.id, a.name] as const)),
+      principalRoles: wiringRoles,
+      adminRoles: new Set(options.agentAdminRoles),
+      ttlHours: options.agentProposalTtlHours,
+      audit: (e) =>
+        agentAuditEntry({
+          tenantId: e.tenantId,
+          operation: e.operation,
+          entity: "AgentProposal",
+          entityId: e.proposalId,
+          agentId: e.agentId,
+          personId: e.personId,
+          after: e.after,
+          at: e.at,
+        }),
+    };
+    const proposalWiring = agentProposals;
+    agentRunner = {
+      agents: agentStore,
+      directory: agentDirectory,
+      runs: runStore,
+      get assist() {
+        return agentRunAssist.value;
+      },
+      // A tenant serving its own activated manifest is worked on through its own gateway — the job
+      // runner's reason (`resolveTenantServing` below).
+      surfaceFor: async (tenantId) => {
+        const cache = gatewayCache;
+        const boot = agentBootFacts.value;
+        if (cache !== null) {
+          const served = await cache.serverFor(tenantId);
+          if (served.kind === "server") {
+            const facts = served.server.agentFacts;
+            return facts === null ? { kind: "unavailable", reason: "no agent facts" } : { kind: "facts", facts };
+          }
+          if (served.kind !== "none") {
+            return { kind: "unavailable", reason: `this tenant's own activated manifest cannot be served (${served.reason})` };
+          }
+        }
+        return boot === null ? { kind: "unavailable", reason: "the gateway is not built yet" } : { kind: "facts", facts: boot };
+      },
+      proposals: proposalWiring,
+      audit: (e) =>
+        agentAuditEntry({
+          tenantId: e.tenantId,
+          operation: e.operation,
+          entity: "Agent",
+          entityId: e.agentId,
+          agentId: e.agentId,
+          personId: e.personId,
+          after: { ...e.after, ...(e.runId !== null ? { runId: e.runId } : {}) },
+          at: e.at,
+        }),
+      onError: (err, where) =>
+        console.error(`[agents] run ${where.runId} of agent ${where.agentId} in tenant ${where.tenantId} failed`, err),
+    };
+    extraRouteList.push(
+      ...buildAgentRunRoutes({
+        runner: agentRunner,
+        store: agentStore,
+        directory: agentDirectory,
+        adminRoles: new Set(options.agentAdminRoles),
+        principalRoles: wiringRoles,
+        schedulerRunning: options.agentRuns,
+        onRunError: (err) => console.error("[agents] a manual run failed", err),
+      }),
+    );
+  }
   // The platform user registry (ADR-0335). Neither `meta.users` nor `meta.user_tenant_membership`
   // had a writer, while 42 catalogued columns reference the former NOT NULL ON DELETE RESTRICT —
   // ten on tables with a live writer — and every notification audience resolved to the empty set.
@@ -5029,6 +5156,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           })
         : null;
     if (aiAssist !== null) console.log(`[ai-design] ${formatAiAssist(aiAssist)}`);
+    agentRunAssist.value = aiAssist;
     // Plain-English record questions (ADR-0496). Mounted with the designer whether or not a provider
     // is configured, so the route answers 503 by name rather than 404. The surface is resolved per
     // request because a tenant serving its own activated manifest is asked about its own entities —
@@ -6115,9 +6243,45 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     ...(onExecution !== undefined ? { onExecution } : {}),
     ...(tenantStatusGate !== undefined ? { tenantStatusGate } : {}),
     ...(agentDirectory !== undefined ? { agents: agentDirectory } : {}),
+    ...(agentProposals !== undefined ? { agentProposals } : {}),
     ...(rateLimitChecker !== undefined ? { rateLimitChecker } : {}),
     ...(idempotencyStore !== undefined ? { idempotencyStore } : {}),
   });
+  agentBootFacts.value = httpServer.agentFacts;
+  // The run loop's scheduler (ADR-0502). Built only when asked for and when an agent can exist; a
+  // task still runs when a person presses Run without it. Said either way, so an operator who set a
+  // schedule on an agent can tell from the log whether anything will honour it.
+  let agentRunScheduler: AgentRunScheduler | null = null;
+  if (agentRunner !== undefined && agentStore !== undefined && conn !== undefined) {
+    const runner = agentRunner;
+    const store = agentStore;
+    if (options.agentRuns) {
+      agentRunScheduler = new AgentRunScheduler({
+        runner,
+        tenants: new PostgresTenantSource(conn, schemaOpt),
+        agentsOf: (tenantId) => store.list(tenantId),
+        onRun: (run) =>
+          console.log(
+            `[agents] run ${run.id} of agent ${run.agentId} (tenant ${run.tenantId}) ended ${run.status}` +
+              ` (${run.stopReason ?? "-"}): ${run.steps.toString()} step(s), ${run.writes.toString()} write(s),` +
+              ` ${run.proposals.toString()} proposal(s), $${run.costUsd.toFixed(4)}`,
+          ),
+        onSkip: (e) => {
+          if (e.refusal !== "agent_run_in_progress") {
+            console.warn(`[agents] scheduled run of agent ${e.agentId} (tenant ${e.tenantId}) not started: ${e.refusal}`);
+          }
+        },
+        onError: (err, where) =>
+          console.error(`[agents] scheduler pass failed${where.tenantId !== null ? ` for tenant ${where.tenantId}` : ""}`, err),
+      });
+    }
+    const model = agentRunAssist.value;
+    const line =
+      `[agents] approval inbox at /v1/approvals (proposals expire after ${options.agentProposalTtlHours.toString()}h);` +
+      ` runs: ${model === null ? "no AI model is configured, so no task can run" : options.agentRuns ? `on each agent's schedule (checked every ${(AGENT_RUN_TICK_MS / 1000).toString()}s) and on Run now` : "only when a person presses Run now (no --agent-runs)"}`;
+    if (model === null) console.warn(line);
+    else console.info(line);
+  }
   // ADR-0384. Read off the live runtime rather than from the flags, so the line and the request
   // path cannot disagree about which credentials this deployment accepts (ADR-0361). Said either
   // way, including when there is nothing to report: the thing to confirm here is a *refusal*, which
@@ -7441,6 +7605,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // re-read per compiled tenant.
           ...(tenantStatusGate !== undefined ? { tenantStatusGate } : {}),
           ...(agentDirectory !== undefined ? { agents: agentDirectory } : {}),
+          ...(agentProposals !== undefined ? { agentProposals } : {}),
           // The deployment's replay guard and rate-limit window, which this literal did not pass —
           // so a tenant serving its own activated manifest fell back to the per-process
           // `InMemoryIdempotencyStore` and `InMemoryRateLimitChecker` that `buildOperateGateway`
@@ -7968,6 +8133,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   workflowWorkers?.start();
   pruneScheduler?.start();
   automationNotices?.start();
+  agentRunScheduler?.start();
   idempotencyPrune?.start();
   operationalRetention?.start();
   deletionScheduler?.start();
@@ -8018,6 +8184,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         jobScheduler?.stop();
         pruneScheduler?.stop();
         automationNotices?.stop();
+        agentRunScheduler?.stop();
         idempotencyPrune?.stop();
         operationalRetention?.stop();
         // The aggregate, once, at the one moment it is actionable. Every swallowed write is already

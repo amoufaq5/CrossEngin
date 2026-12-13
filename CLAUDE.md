@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**88 packages + 3 apps, 150 meta-schema tables, 25,820 tests**, all green, no
+**88 packages + 3 apps, 152 meta-schema tables, 25,820 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (all 90 members
@@ -4088,7 +4088,7 @@ packages exist at only one layer, noted below where that is true.
 ### Substrate (the kernel itself)
 
 - **`kernel`** — the meta-schema and manifest compiler. Four areas: `bootstrap/`
-  (`META_TABLES`, the catalog of **150** platform Postgres tables, plus deterministic DDL
+  (`META_TABLES`, the catalog of **152** platform Postgres tables, plus deterministic DDL
   emit), `ddl/` (the DDL *vocabulary* — `resolvedFields`, field→Postgres types, built-in
   traits, column naming, default rendering, identifier quoting, structural entity diff;
   it does **not** emit entity tables, `operate-runtime-pg` does — ADR-0284),
@@ -8762,12 +8762,12 @@ Recurring patterns enforced by zod `superRefine`:
 
 ## Meta-schema
 
-`packages/kernel/src/bootstrap/meta-schema.ts` is the central catalog of **150**
+`packages/kernel/src/bootstrap/meta-schema.ts` is the central catalog of **152**
 platform-level Postgres tables. Each new package adds tables there and updates
 `meta-schema.test.ts` (count, sorted expected-names list, column assertions).
 
 **A fresh database holds one more table than the catalog does**, and it is not a stale count:
-`information_schema` reports 151 `meta` base tables against `META_TABLES`' 150, because
+`information_schema` reports 153 `meta` base tables against `META_TABLES`' 152, because
 `_meta_migrations` is created by `kernel-pg`'s applier for its own per-statement hash bookkeeping and
 is deliberately not emitted from the catalog. Verified. Count the catalog, not the database.
 
@@ -16407,6 +16407,40 @@ live as `crossengin_app`; the browser run found the role picker offering an unde
 Open: management checks the deployment's manifest, not a tenant's own; "needs a person" is a refusal
 until the approval inbox exists; no per-agent rate or spend limit.
 
+**Agents file requests a person approves, and run their own tasks (ADR-0502).** Step 3 of the
+automation plan. An agent refused `agent_approval_required` is told where to file:
+`POST /v1/agent/proposals` with the exact request (`operationId`, `params`, `body`) and a rationale,
+stored in `meta.agent_proposals` (151st table). Filing is refused when approval could not help
+(`proposal_not_needed`, `agent_person_only`, `proposal_not_permitted` when the agent's own roles do
+not allow the action, `proposal_params_mismatch`, `proposal_queue_full` at 50 waiting); an
+identical waiting request is answered rather than filed twice; requests expire after
+`--agent-proposal-ttl-hours` (default 168). **Approving runs the stored request as the approving
+person** through the gateway's own decorated handlers, so every gate, RBAC, the write mask,
+document locks and segregation of duties apply and the record and audit row name the person; a
+refused one is `failed` with its code. A person sees a request only when their roles pass
+`rbacCheck` for it, fields they may not read show `[withheld]`, `--agent-admin-role` may reject any,
+and a suspended or revoked agent's request can be rejected but not approved. Every decision is
+recorded before it is written (503 if it cannot be). The routes are built inside
+`buildOperateHttpServer` from a facts cell, so a per-tenant gateway dispatches into its own
+handlers; `OperateHttpServer.agentFacts` exposes them. **An agent's task runs here**:
+`instructions`, `runEveryMinutes` (15..10080 or none), `maxStepsPerRun` (1..40) and
+`monthlyBudgetUsd` on `meta.agents`; each step is one `agent_step` assist call (default ceiling
+$0.05) answering one JSON action, dispatched **as the agent**, so the autonomy gate decides it and a
+write it may not make alone becomes a request carrying the run id. Values the agent cannot read are
+withheld from the model, and every sensitive-classified one from a model that is not self-hosted. A
+run stops at its step limit, before a step that could pass the monthly budget, after three
+unreadable answers, at the next step after suspension (the policy is re-read each step), or when a
+step cannot be recorded; one running row per agent (`meta.agent_runs`, 152nd table), 96 a day,
+abandoned after an hour. Each model call writes an `ai.agent_step` audit row with the agent as
+actor and no prompt or answer — **missing on the first live pass**, because every other assist
+feature records through a recorder that needs a person. `--agent-runs` (compose: on) schedules
+runs; without it only Run now does. The console gains **Agent requests** (`/agent-requests`, a
+sidebar link shown only when the route answers, with a waiting count) and **Task and runs** on
+Settings → Agents. Verified live on PG 16 as `crossengin_app`: dedupe, approve-as-person, a refused
+approval, the controller seeing nothing, a run filing one request with four audited steps, the
+suspension refusals, a scheduled run and a 402 on a zero budget. Open: approving several at once,
+showing the current record beside a proposed update, notifying a person, event-triggered runs.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16430,7 +16464,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 495 records; 416 Accepted, 79 Proposed (the
+title or status change cannot drift. 496 records; 417 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

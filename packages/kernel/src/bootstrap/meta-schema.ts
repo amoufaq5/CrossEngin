@@ -13538,6 +13538,29 @@ export const META_AGENTS: TableDefinition = {
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_by", type: "TEXT", check: "char_length(updated_by) BETWEEN 1 AND 200" },
+    // The agent's task (ADR-0502): what the server-side run loop asks the model to do for it, how
+    // often, how many steps one run may take and what one calendar month of its runs may cost. A
+    // null task is an agent that only ever acts through its own token.
+    { name: "instructions", type: "TEXT", check: "char_length(instructions) BETWEEN 1 AND 8000" },
+    {
+      name: "run_every_minutes",
+      type: "INTEGER",
+      check: "run_every_minutes BETWEEN 15 AND 10080",
+    },
+    {
+      name: "max_steps_per_run",
+      type: "INTEGER",
+      notNull: true,
+      default: "12",
+      check: "max_steps_per_run BETWEEN 1 AND 40",
+    },
+    {
+      name: "monthly_budget_usd",
+      type: "NUMERIC(10,2)",
+      notNull: true,
+      default: "5",
+      check: "monthly_budget_usd BETWEEN 0 AND 10000",
+    },
   ],
   primaryKey: ["id"],
   uniqueConstraints: [
@@ -13547,6 +13570,166 @@ export const META_AGENTS: TableDefinition = {
   rls: {
     enabled: true,
     policies: [{ name: "agents_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * What an agent asked a person to do (ADR-0502). The exact request — operation, path parameters and
+ * body — is stored, so what a person approves is what runs; approving runs it **as that person**,
+ * through every check their own request would meet, and the row records the outcome.
+ *
+ * `agent_id` and `decided_by` carry no reference, by ADR-0335's actor rule: a record of who asked and
+ * who decided is a record of the past.
+ */
+export const META_AGENT_PROPOSALS: TableDefinition = {
+  schema: "meta",
+  name: "agent_proposals",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "agent_id", type: "UUID", notNull: true },
+    // The run that filed it, when the server's run loop did; null when the agent called the route itself.
+    { name: "run_id", type: "UUID" },
+    {
+      name: "operation_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(operation_id) BETWEEN 1 AND 200",
+    },
+    { name: "entity", type: "TEXT", notNull: true, check: "char_length(entity) BETWEEN 1 AND 200" },
+    {
+      name: "action",
+      type: "TEXT",
+      notNull: true,
+      check: "action IN ('create', 'update', 'delete', 'transition')",
+    },
+    { name: "transition", type: "TEXT", check: "char_length(transition) BETWEEN 1 AND 200" },
+    {
+      name: "params",
+      type: "JSONB",
+      notNull: true,
+      default: "'{}'::jsonb",
+      check: "jsonb_typeof(params) = 'object'",
+    },
+    { name: "body", type: "JSONB", check: "jsonb_typeof(body) = 'object'" },
+    {
+      name: "rationale",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(rationale) BETWEEN 1 AND 2000",
+    },
+    {
+      name: "request_sha256",
+      type: "TEXT",
+      notNull: true,
+      check: "request_sha256 ~ '^[0-9a-f]{64}$'",
+    },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      check: "status IN ('pending', 'approved', 'failed', 'rejected', 'withdrawn', 'expired')",
+    },
+    { name: "expires_at", type: "TIMESTAMPTZ", notNull: true, check: instantRangeCheck("expires_at") },
+    { name: "decided_by", type: "TEXT", check: "char_length(decided_by) BETWEEN 1 AND 200" },
+    { name: "decided_at", type: "TIMESTAMPTZ", check: instantRangeCheck("decided_at") },
+    { name: "decision_note", type: "TEXT", check: "char_length(decision_note) BETWEEN 1 AND 2000" },
+    { name: "result_status", type: "INTEGER", check: "result_status BETWEEN 100 AND 599" },
+    { name: "result_error", type: "TEXT", check: "char_length(result_error) BETWEEN 1 AND 200" },
+    { name: "result_record_id", type: "TEXT", check: "char_length(result_record_id) BETWEEN 1 AND 200" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["id"],
+  constraints: [
+    {
+      // A pending proposal has no decision, and every other status has one: who and when.
+      kind: "check",
+      name: "agent_proposals_decision_pair_check",
+      expression:
+        "(status = 'pending') = (decided_by IS NULL) AND (status = 'pending') = (decided_at IS NULL)",
+    },
+  ],
+  indexes: [
+    { name: "idx_agent_proposals_tenant_status", columns: ["tenant_id", "status", "created_at"] },
+    {
+      // One pending copy of one request per agent: a scheduled run that wants the same thing again
+      // finds the proposal it already filed rather than queueing a second.
+      name: "idx_agent_proposals_pending_request",
+      columns: ["tenant_id", "agent_id", "request_sha256"],
+      unique: true,
+      where: "status = 'pending'",
+    },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "agent_proposals_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * One run of an agent's task by the server's run loop (ADR-0502): what started it, how it ended, how
+ * many steps it took and what it cost. `actions` names each step's act and outcome and carries no
+ * field value, so the row says what the agent did without copying the tenant's data into it.
+ */
+export const META_AGENT_RUNS: TableDefinition = {
+  schema: "meta",
+  name: "agent_runs",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "agent_id", type: "UUID", notNull: true },
+    { name: "trigger", type: "TEXT", notNull: true, check: "trigger IN ('schedule', 'manual')" },
+    { name: "requested_by", type: "TEXT", check: "char_length(requested_by) BETWEEN 1 AND 200" },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      check: "status IN ('running', 'completed', 'stopped', 'failed')",
+    },
+    { name: "stop_reason", type: "TEXT", check: "char_length(stop_reason) BETWEEN 1 AND 200" },
+    { name: "started_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "finished_at", type: "TIMESTAMPTZ", check: instantRangeCheck("finished_at") },
+    { name: "steps", type: "INTEGER", notNull: true, default: "0", check: "steps BETWEEN 0 AND 100" },
+    { name: "writes", type: "INTEGER", notNull: true, default: "0", check: "writes >= 0" },
+    { name: "proposals", type: "INTEGER", notNull: true, default: "0", check: "proposals >= 0" },
+    {
+      name: "cost_usd",
+      type: "NUMERIC(12,6)",
+      notNull: true,
+      default: "0",
+      check: "cost_usd >= 0",
+    },
+    { name: "summary", type: "TEXT", check: "char_length(summary) BETWEEN 1 AND 4000" },
+    {
+      name: "actions",
+      type: "JSONB",
+      notNull: true,
+      default: "'[]'::jsonb",
+      check: "jsonb_typeof(actions) = 'array'",
+    },
+  ],
+  primaryKey: ["id"],
+  constraints: [
+    {
+      kind: "check",
+      name: "agent_runs_finished_pair_check",
+      expression: "(status = 'running') = (finished_at IS NULL)",
+    },
+  ],
+  indexes: [
+    { name: "idx_agent_runs_agent_started", columns: ["tenant_id", "agent_id", "started_at"] },
+    {
+      // One run of one agent at a time, held by the database rather than by each process's memory,
+      // so two replicas' schedulers cannot both start it.
+      name: "idx_agent_runs_one_running",
+      columns: ["tenant_id", "agent_id"],
+      unique: true,
+      where: "status = 'running'",
+    },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "agent_runs_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -13701,6 +13884,8 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_TENANT_OIDC_PROVIDERS,
   META_TENANT_OIDC_SUBJECTS,
   META_AGENTS,
+  META_AGENT_PROPOSALS,
+  META_AGENT_RUNS,
 ];
 
 /**

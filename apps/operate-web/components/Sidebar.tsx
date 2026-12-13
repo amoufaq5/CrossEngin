@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { fetchAccessRequestCounts } from "@/lib/access-requests";
+import { listAgentRequests } from "@/lib/agent-requests";
 import { FINANCE_ROLES } from "@/lib/aging";
 import { useInbox } from "@/lib/inbox";
 import {
@@ -143,6 +144,21 @@ export function Sidebar() {
     };
   }, []);
 
+  // Agent requests waiting for this person (ADR-0502). The link is shown only when the route answers:
+  // a deployment with no agents does not mount it (404) and a credential naming no person is refused
+  // (403), and neither should lead to an error page. The server decides which requests this person
+  // sees, so the count is theirs.
+  const [agentRequests, setAgentRequests] = useState<number | null>(null);
+  useEffect(() => {
+    let alive = true;
+    listAgentRequests("pending")
+      .then((r) => alive && setAgentRequests(r.length))
+      .catch(() => alive && setAgentRequests(null));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   return (
     <aside className="sticky top-14 flex h-[calc(100vh-3.5rem)] w-64 shrink-0 flex-col border-r border-line bg-white/60 backdrop-blur">
       {primaryRole ? (
@@ -215,6 +231,23 @@ export function Sidebar() {
             </span>
           )}
         </Link>
+        {agentRequests !== null && (
+          <Link
+            href="/agent-requests"
+            className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
+              pathname === "/agent-requests"
+                ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+            }`}
+          >
+            Agent requests
+            {agentRequests > 0 && (
+              <span className="ml-auto rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-semibold text-white">
+                {agentRequests}
+              </span>
+            )}
+          </Link>
+        )}
         {/* Spreadsheet import (ADR-0497): offered when the viewer may create some entity, since the
             rows are written by the viewer's own creates. A deployment without --record-import answers
             the page's first request with the route matcher's 404, which the page says in its words. */}

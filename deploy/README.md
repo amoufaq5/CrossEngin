@@ -908,11 +908,32 @@ What an agent may do is decided by the server for every request, not by the agen
 An agent can call `GET /v1/agent/self` to see this table for itself, and `GET /v1/meta/openapi` to
 see what it can call. Suspend, revoke or rotate a token from the same page: this server stops
 accepting the token at once, and other replicas within 30 seconds. A revoked agent stays listed,
-because its id is what the audit trail names. "Needs approval" is a refusal for now; an approval queue
-where a person accepts an agent's proposed action is the next step.
+because its id is what the audit trail names.
 
 To see what an agent did: its records carry its id in `created_by`, and each audit row's reason
 starts `agent:<id>`.
+
+### Agent requests and agent runs (ADR-0502)
+
+A refused `agent_approval_required` answer names where to file instead: `POST /v1/agent/proposals`
+with `{"operationId", "params", "body", "rationale"}`. The request waits at **Agent requests** in the
+console. A person sees it only if their own roles allow that action, with any field their role may
+not read shown as withheld. **Approve runs the request as that person**, through every check their own
+request would meet, and the record and the audit row name the person; if a check refuses it, the
+request is marked `failed` with the refusal. Requests expire after a week
+(`--agent-proposal-ttl-hours`), an agent may have 50 waiting at once, and a request from an agent
+that has since been suspended or revoked can be rejected but not approved.
+
+An agent can also run on this server. At **Settings → Agents → Task and runs**, write what it should
+do, how often (every 15 minutes at the least, or empty for "only when I press Run now"), how many
+steps one run may take (at most 40) and its monthly AI budget. A run uses the AI model configured
+for the deployment; each step is one model call, recorded as `ai.agent_step`, and reads or writes only
+what the agent's own token could. A write it may not make alone becomes an agent request. A run stops
+at its step limit, before a step that could pass the monthly budget, after three answers in a row the
+server cannot read, or at the next step after the agent is suspended. At most one run per agent at a
+time and 96 a day. The compose passes `--agent-runs`, so scheduled runs start; without it only Run now
+does. With a hosted model, field values classified as personal or sensitive are withheld from the
+model; a self-hosted one sees what the agent's roles allow.
 
 ## Answering a subject access request (GDPR Articles 15 and 20)
 

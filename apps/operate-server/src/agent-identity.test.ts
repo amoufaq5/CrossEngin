@@ -34,6 +34,7 @@ function record(over: Partial<AgentRecord> = {}): AgentRecord {
     createdAt: "2026-12-01T00:00:00.000Z",
     updatedAt: "2026-12-01T00:00:00.000Z",
     updatedBy: null,
+    task: { instructions: null, runEveryMinutes: null, maxStepsPerRun: 12, monthlyBudgetUsd: 5 },
     ...over,
   };
 }
@@ -206,6 +207,10 @@ describe("PostgresAgentStore", () => {
     created_at: new Date("2026-12-01T00:00:00Z"),
     updated_at: new Date("2026-12-01T00:00:00Z"),
     updated_by: null,
+    instructions: null,
+    run_every_minutes: null,
+    max_steps_per_run: 12,
+    monthly_budget_usd: "5.00",
   };
 
   it("reads under the tenant's own context", async () => {

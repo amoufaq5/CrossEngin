@@ -187,6 +187,35 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
       },
     ],
   },
+  [`${SERVER}/agent-proposals.ts::error`]: {
+    occurrences: 1,
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refuse",
+        argument: 1,
+        files: [`${SERVER}/agent-proposals.ts`],
+        forwarding: {
+          "outcome.error": "`fileAgentProposal`'s literal `error` fields, in this file",
+        },
+      },
+    ],
+  },
+  [`${SERVER}/agent-runs.ts::error`]: {
+    occurrences: 1,
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refuse",
+        argument: 1,
+        files: [`${SERVER}/agent-runs.ts`],
+        forwarding: {
+          "begun.refusal": "`AGENT_RUN_REFUSALS`, the run's refusal vocabulary, in this file",
+        },
+      },
+      { kind: "vocabulary", file: `${SERVER}/agent-runs.ts`, constant: "AGENT_RUN_REFUSALS", take: "members" },
+    ],
+  },
   [`${SERVER}/credential-routes.ts::refusal`]: {
     occurrences: 1,
     sources: [{ kind: "vocabulary", file: `${SERVER}/credential-routes.ts`, constant: "CREDENTIAL_REFUSALS", take: "members" }],

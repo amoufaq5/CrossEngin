@@ -12,8 +12,8 @@ import type { AgentPolicy } from "./agent-identity.js";
  * ## The three levels
  *
  *  - `automatic` — the agent acts and the write lands, attributed to the agent.
- *  - `approval` — refused today with `agent_approval_required`; a person must do it, or (once the
- *    approval inbox exists) approve the agent's proposal to do it.
+ *  - `approval` — refused with `agent_approval_required`; a person must do it, or approve the
+ *    agent's proposal to do it through the approval inbox (ADR-0502).
  *  - `person_only` — refused with `agent_person_only`, and no grant can change that.
  *
  * ## What decides the level
@@ -74,6 +74,18 @@ export const AGENT_READABLE_OPERATIONS: ReadonlySet<string> = new Set([
   "agent.self.read",
 ]);
 
+/**
+ * Non-entity operations about an agent's **own** requests for a person's approval (ADR-0502): filing
+ * one, listing its own, withdrawing one. Each acts only on rows the agent itself filed, and filing
+ * changes nothing a person has not approved — which is why these are the agent's to call alone while
+ * deciding a proposal is a person's.
+ */
+export const AGENT_SELF_SERVICE_OPERATIONS: ReadonlySet<string> = new Set([
+  "agent.proposals.file",
+  "agent.proposals.list",
+  "agent.proposals.withdraw",
+]);
+
 export const AGENT_REFUSAL_CODES = {
   approval: "agent_approval_required",
   personOnly: "agent_person_only",
@@ -113,6 +125,9 @@ export function decideAgentAutonomy(
 ): AgentAutonomyDecision {
   if (AGENT_READABLE_OPERATIONS.has(operationId)) {
     return { level: "automatic", reason: "an agent may read this deployment's own description" };
+  }
+  if (AGENT_SELF_SERVICE_OPERATIONS.has(operationId)) {
+    return { level: "automatic", reason: "an agent may file and manage its own proposals for a person" };
   }
   const op = index.get(operationId);
   if (op === undefined) {
@@ -179,9 +194,18 @@ export interface AgentAutonomyGateOptions {
   }) => void;
 }
 
-function refuse(status: number, error: string, detail: string, operationId: string): HandlerOutput {
-  return { kind: "json", status, body: { error, detail, operationId } };
+function refuse(
+  status: number,
+  error: string,
+  detail: string,
+  operationId: string,
+  extra: Readonly<Record<string, string>> = {},
+): HandlerOutput {
+  return { kind: "json", status, body: { error, detail, operationId, ...extra } };
 }
+
+/** Where an agent refused for approval files its request instead (ADR-0502). */
+export const AGENT_PROPOSAL_ROUTE = "POST /v1/agent/proposals";
 
 export function withAgentAutonomy(handler: Handler, operationId: string, opts: AgentAutonomyGateOptions): Handler {
   return async (input) => {
@@ -203,7 +227,15 @@ export function withAgentAutonomy(handler: Handler, operationId: string, opts: A
     if (decision.level === "automatic") return handler(input);
     const code = decision.level === "approval" ? AGENT_REFUSAL_CODES.approval : AGENT_REFUSAL_CODES.personOnly;
     report(code);
-    return refuse(403, code, decision.reason, operationId);
+    // An approval refusal says where the request goes instead, with the operation id it needs, so an
+    // agent can turn it into a proposal without being told how in its prompt.
+    return refuse(
+      403,
+      code,
+      decision.reason,
+      operationId,
+      decision.level === "approval" ? { propose: AGENT_PROPOSAL_ROUTE } : {},
+    );
   };
 }
 

@@ -536,6 +536,13 @@ export interface ServeOptions {
    * agent can be created, and no agent token is accepted.
    */
   readonly agentAdminRoles: readonly string[];
+  /**
+   * Run agents' tasks on their schedules (ADR-0502). Off ⇒ a task runs only when a person presses Run.
+   * Needs --agent-admin-role and an AI provider.
+   */
+  readonly agentRuns: boolean;
+  /** Hours an agent's proposal waits for a person before it expires (ADR-0502). */
+  readonly agentProposalTtlHours: number;
   /** Path to a marketplace pack-catalog JSON ({packs:[...]}) — enables the /v1/admin/packs routes (needs pg). */
   readonly packCatalogFile: string | null;
   /** Enable the third-party authoring routes (/v1/authoring/packs — submit/review/publish pack versions). Needs pg. */
@@ -1051,6 +1058,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const flagEvaluateRoles: string[] = [];
   const flagAdminRoles: string[] = [];
   const agentAdminRoles: string[] = [];
+  let agentRuns = false;
+  let agentProposalTtlHours = 168;
   let tenantStatusGateFlag: "on" | "off" | null = null;
   let tenantStatusTtlMs: number | null = null;
   let preAuthRateLimit: PreAuthLimitPolicy | null = null;
@@ -1691,6 +1700,16 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--agent-admin-role" || arg.startsWith("--agent-admin-role=")) {
       agentAdminRoles.push(takeValue(arg, next, "--agent-admin-role"));
+      i += consumed();
+    } else if (arg === "--agent-runs") {
+      agentRuns = true;
+    } else if (arg === "--agent-proposal-ttl-hours" || arg.startsWith("--agent-proposal-ttl-hours=")) {
+      const raw = takeValue(arg, next, "--agent-proposal-ttl-hours");
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1 || n > 720) {
+        throw new CliUsageError(`--agent-proposal-ttl-hours must be an integer between 1 and 720, got '${raw}'`);
+      }
+      agentProposalTtlHours = n;
       i += consumed();
     } else if (arg === "--tenant-status-gate" || arg === "--no-tenant-status-gate") {
       const wanted = arg === "--tenant-status-gate" ? "on" : "off";
@@ -2956,6 +2975,12 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
     }
   }
+  if (agentRuns && agentAdminRoles.length === 0) {
+    throw new CliUsageError(
+      "--agent-runs requires --agent-admin-role: with nobody able to create an agent or give it a task," +
+        " there is nothing for the scheduler to run",
+    );
+  }
   if (agentAdminRoles.length > 0 && store === "memory") {
     throw new CliUsageError(
       "--agent-admin-role requires a Postgres store (--store pg or pg-columns): agents live in" +
@@ -3331,6 +3356,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     flagEvaluateRoles,
     flagAdminRoles,
     agentAdminRoles,
+    agentRuns,
+    agentProposalTtlHours,
     tenantStatusGate,
     tenantStatusGateSource,
     tenantStatusTtlMs,
@@ -4243,7 +4270,15 @@ Options:
                        autonomy rule: reads run, creates and updates need a person's approval unless
                        granted per agent and per entity, deletes and transitions always need a person,
                        and every other route is person-only. Needs --store pg|pg-columns. Absent ⇒ no
-                       agent can be created and no agent token is accepted
+                       agent can be created and no agent token is accepted. Also mounts the approval
+                       inbox (/v1/approvals, ADR-0502): an agent files what it may not do alone, and a
+                       person whose own roles allow it approves (it then runs as that person) or rejects
+  --agent-runs         Run each agent's task on its schedule (ADR-0502): the server asks the AI model
+                       for one action at a time and carries it out as the agent, within the agent's
+                       step limit and monthly budget. Without it a task runs only when a person presses
+                       Run. Needs --agent-admin-role and an AI provider (--ai-design)
+  --agent-proposal-ttl-hours <n>  Hours an agent's proposal waits for a person before it expires
+                       (1-720; default 168)
   --tenant-status-gate  Enforce meta.tenants.status on EVERY request: a suspended, archived or
                        pending_deletion tenant is read-only and a deleted one is refused outright.
                        Without it the status is a column nothing on the request path reads, so a
@@ -4330,7 +4365,7 @@ Options:
                        prompt. Off by default
   --ai-feature-ceiling <feature>=<usd>  Per-request USD ceiling for one AI assist feature
                        (design_summary, refusal_explanation, record_query, import_mapping,
-                       document_extraction, anomaly_narrative); repeatable. Each has a built-in
+                       document_extraction, anomaly_narrative, agent_step); repeatable. Each has a built-in
                        default well below a design's; this overrides one
   --ai-provider-timeout-ms <n>  Abort a provider call that sends nothing for this long (ms,
                        1000-3600000; default 120000; or OPERATE_AI_PROVIDER_TIMEOUT_MS). An

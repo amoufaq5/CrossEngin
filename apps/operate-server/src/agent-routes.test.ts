@@ -56,6 +56,7 @@ function harness(opts: { readonly auditFails?: boolean } = {}) {
           createdAt: "2026-12-01T00:00:00.000Z",
           updatedAt: "2026-12-01T00:00:00.000Z",
           updatedBy: null,
+          task: { instructions: null, runEveryMinutes: null, maxStepsPerRun: 12, monthlyBudgetUsd: 5 },
         };
         agents.set(rec.id, rec);
         return rec;

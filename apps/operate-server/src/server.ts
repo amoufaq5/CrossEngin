@@ -24,6 +24,12 @@ import type {
 import { applyAgentAutonomyGate, agentOperationIndex } from "./agent-autonomy.js";
 import { withAgentCredentials, type AgentDirectory } from "./agent-identity.js";
 import {
+  buildAgentProposalRoutes,
+  type AgentProposalGatewayFacts,
+  type AgentProposalWiring,
+} from "./agent-proposals.js";
+import { buildOperationDispatcher } from "./operation-dispatch.js";
+import {
   decideCursorDisclosure,
   surveySortableClassifiedFields,
   type CursorDisclosureDecision,
@@ -208,6 +214,11 @@ export interface OperateHttpServerOptions {
    * Absent ⇒ no pre-auth bound, which is the default and is said at boot (see `pre-auth-limit.ts`).
    */
   readonly preAuthLimiter?: PreAuthLimiter;
+  /**
+   * What an agent's proposals and runs read about this gateway (ADR-0502): its own manifest, its
+   * operations and a dispatcher over its decorated handlers. Built by `buildOperateHttpServer`.
+   */
+  readonly agentFacts?: AgentProposalGatewayFacts;
 }
 
 // The registry's entry (ADR-0473's review): this spelled `/problems/method-not-allowed`, the one 405
@@ -237,6 +248,7 @@ export class OperateHttpServer {
 
   constructor(opts: OperateHttpServerOptions) {
     this.gateway = opts.gateway;
+    this.agentFactsValue = opts.agentFacts ?? null;
     this.webhookRoute = opts.webhookRoute ?? null;
     this.regionGuard = opts.regionGuard ?? null;
     this.scheme = opts.defaultScheme ?? "http";
@@ -256,6 +268,17 @@ export class OperateHttpServer {
    */
   get systemEntityAccess(): SystemEntityAccess {
     return this.gateway.systemEntityAccess;
+  }
+
+  private readonly agentFactsValue: AgentProposalGatewayFacts | null;
+
+  /**
+   * This gateway's facts for agent proposals and runs (ADR-0502), for the same reason as
+   * `systemEntityAccess`: an agent working for a tenant that serves its own activated manifest acts
+   * through that tenant's gateway, its grants and its schema.
+   */
+  get agentFacts(): AgentProposalGatewayFacts | null {
+    return this.agentFactsValue;
   }
 
   /** The tax-remittance wiring this server's manifest compiled to (ADR-0467), for the same reason. */
@@ -626,6 +649,11 @@ export interface BuildOperateHttpServerOptions {
    */
   readonly agents?: AgentDirectory;
   /**
+   * The approval inbox (ADR-0502). Its routes are built **per gateway**, because approving a proposal
+   * runs it through this gateway's own handlers and is checked against this gateway's own manifest.
+   */
+  readonly agentProposals?: AgentProposalWiring;
+  /**
    * The per-request rate-limit decision maker. Absent ⇒ `buildOperateGateway` installs
    * `InMemoryRateLimitChecker` at 10,000/window, which is today's behaviour and persists nothing:
    * `meta.rate_limit_decisions` had a store and no caller, so no deployment has ever written a row.
@@ -916,6 +944,18 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
   let residencyDeclaration: OpenApiResidencyDeclaration | null = null;
   // The tenant-status gate's counterpart (ADR-0471), filled from the set the gate returns.
   let tenantStatusDeclaration: OpenApiTenantStatusDeclaration | null = null;
+  // The proposal routes read this gateway's facts at request time, through a cell filled once the
+  // gateway exists: a route built from `options` alone would be shared by every gateway this function
+  // builds, and must not dispatch into whichever one was built last.
+  const agentFactsCell: { value: AgentProposalGatewayFacts | null } = { value: null };
+  const agentProposalRoutes =
+    options.agentProposals !== undefined
+      ? buildAgentProposalRoutes(options.agentProposals, () => agentFactsCell.value)
+      : [];
+  const extraRoutes =
+    options.extraRoutes !== undefined || agentProposalRoutes.length > 0
+      ? [...(options.extraRoutes ?? []), ...agentProposalRoutes]
+      : undefined;
   const gateway = buildOperateGateway(options.manifest, {
     store: options.store,
     openApiResidency: () => residencyDeclaration,
@@ -961,7 +1001,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     ...(options.jobInvoker !== undefined ? { jobInvoker: options.jobInvoker } : {}),
     ...(options.jobInvokeRoles !== undefined ? { jobInvokeRoles: options.jobInvokeRoles as never } : {}),
     ...(options.jobInvokeActionRoles !== undefined ? { jobInvokeActionRoles: options.jobInvokeActionRoles } : {}),
-    ...(options.extraRoutes !== undefined ? { extraRoutes: options.extraRoutes } : {}),
+    ...(extraRoutes !== undefined ? { extraRoutes } : {}),
     ...(options.rateLimitChecker !== undefined ? { rateLimitChecker: options.rateLimitChecker } : {}),
     ...(options.idempotencyStore !== undefined ? { idempotencyStore: options.idempotencyStore } : {}),
     // The gateway already reports a 5xx with the stage it ended at; this is the cause's stack,
@@ -1003,10 +1043,18 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
   // principal that is not an agent, and with no directory it refuses every agent, so a gateway built
   // without the option cannot serve an agent unrestricted. Applied first, so it is the innermost
   // wrapper and the tenant-status and residency refusals are answered before it is asked.
+  const agentOperations = agentOperationIndex(gateway.routeSpecs);
   applyAgentAutonomyGate(gateway.handlers, {
-    index: agentOperationIndex(gateway.routeSpecs),
+    index: agentOperations,
     policies: options.agents ?? null,
   });
+  const agentFacts: AgentProposalGatewayFacts = {
+    manifest: options.manifest,
+    operations: agentOperations,
+    dispatcher: buildOperationDispatcher({ handlers: gateway.handlers, routeSpecs: gateway.routeSpecs }),
+    ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
+  };
+  agentFactsCell.value = agentFacts;
   if (options.tenantStatusGate !== undefined) {
     tenantStatusDeclaration = tenantStatusOpenApiDeclaration(
       applyTenantStatusGate(gateway.handlers, options.tenantStatusGate),
@@ -1036,6 +1084,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     ...(options.now !== undefined ? { now: options.now } : {}),
     ...(options.onExecution !== undefined ? { onExecution: options.onExecution } : {}),
     ...(options.preAuthLimiter !== undefined ? { preAuthLimiter: options.preAuthLimiter } : {}),
+    agentFacts,
   });
   return { httpServer, gateway };
 }

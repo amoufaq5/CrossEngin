@@ -1,19 +1,25 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 
 import { Topbar } from "@/components/Topbar";
 import {
   AGENT_STATUS_TRANSITIONS,
+  AGENT_TASK_BOUNDS,
   createAgent,
   getAgent,
   grantKey,
+  listAgentRuns,
   listAgents,
   rotateAgentToken,
+  runAgent,
   setAgentStatus,
+  setAgentTask,
   summariseAutonomy,
   type Agent,
   type AgentAutonomyRow,
+  type AgentRun,
   type AgentStatus,
 } from "@/lib/agents";
 import { explainRefusal } from "@/lib/refusal-explain";
@@ -226,10 +232,234 @@ function NewAgentForm({
   );
 }
 
+const RUN_STYLE: Readonly<Record<AgentRun["status"], string>> = {
+  running: "bg-sky-50 text-sky-700",
+  completed: "bg-emerald-50 text-emerald-700",
+  stopped: "bg-amber-50 text-amber-700",
+  failed: "bg-red-50 text-red-700",
+};
+
+/** An integer in the field, or null for an empty one; NaN for anything else, which the form refuses. */
+function parseWhole(text: string): number | null {
+  const t = text.trim();
+  if (t === "") return null;
+  return /^\d+$/.test(t) ? Number(t) : Number.NaN;
+}
+
+// The task an agent runs (ADR-0502): its instructions, how often, and the two limits it cannot
+// pass. Runs are the server's: this panel starts one and reads the list, and every write a run asks
+// for that the agent may not make alone lands in Agent requests for a person.
+function TaskPanel({ agent, onChanged }: { agent: Agent; onChanged: () => void }) {
+  const t = agent.task;
+  const B = AGENT_TASK_BOUNDS;
+  const [instructions, setInstructions] = useState(t.instructions ?? "");
+  const [every, setEvery] = useState(t.runEveryMinutes === null ? "" : String(t.runEveryMinutes));
+  const [steps, setSteps] = useState(String(t.maxStepsPerRun));
+  const [budget, setBudget] = useState(String(t.monthlyBudgetUsd));
+  const [runs, setRuns] = useState<readonly AgentRun[] | null>(null);
+  const [schedulerRunning, setSchedulerRunning] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  const loadRuns = useCallback(() => {
+    listAgentRuns(agent.id)
+      .then((r) => {
+        setRuns(r.data);
+        setSchedulerRunning(r.schedulerRunning);
+      })
+      .catch((e: unknown) => setError(sentence(e)));
+  }, [agent.id]);
+  useEffect(loadRuns, [loadRuns]);
+  // While a run is in progress the list is polled, so a person watching sees it finish.
+  const running = runs?.some((r) => r.status === "running") ?? false;
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = setInterval(loadRuns, 3000);
+    return () => clearInterval(timer);
+  }, [running, loadRuns]);
+
+  const everyN = parseWhole(every);
+  const stepsN = parseWhole(steps);
+  const budgetN = budget.trim() === "" ? Number.NaN : Number(budget);
+  const invalid =
+    instructions.length > B.instructionsMaxChars ||
+    (everyN !== null &&
+      (!Number.isInteger(everyN) ||
+        everyN < B.runEveryMinutes.min ||
+        everyN > B.runEveryMinutes.max)) ||
+    stepsN === null ||
+    !Number.isInteger(stepsN) ||
+    stepsN < B.maxStepsPerRun.min ||
+    stepsN > B.maxStepsPerRun.max ||
+    !Number.isFinite(budgetN) ||
+    budgetN < B.monthlyBudgetUsd.min ||
+    budgetN > B.monthlyBudgetUsd.max ||
+    Math.round(budgetN * 100) !== budgetN * 100;
+
+  const save = () => {
+    setBusy(true);
+    setError(null);
+    setSaved(false);
+    setAgentTask(agent.id, {
+      instructions: instructions.trim() === "" ? null : instructions.trim(),
+      runEveryMinutes: everyN,
+      maxStepsPerRun: stepsN ?? t.maxStepsPerRun,
+      monthlyBudgetUsd: budgetN,
+    })
+      .then((r) => {
+        setSaved(true);
+        setSchedulerRunning(r.schedulerRunning);
+        onChanged();
+      })
+      .catch((e: unknown) => setError(sentence(e)))
+      .finally(() => setBusy(false));
+  };
+
+  const runNow = () => {
+    setBusy(true);
+    setError(null);
+    runAgent(agent.id)
+      .then(loadRuns)
+      .catch((e: unknown) => setError(sentence(e)))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <div className="space-y-4 bg-surface-soft px-4 py-4">
+      <div className="grid gap-3 md:grid-cols-[1fr_auto]">
+        <label className="block text-sm">
+          <span className="text-ink-muted">What it should do</span>
+          <textarea
+            className="mt-1 block w-full rounded-lg border border-line bg-white px-3 py-2 text-sm"
+            rows={4}
+            maxLength={B.instructionsMaxChars}
+            placeholder="For example: look at bills in draft and add the missing due dates from the vendor's payment terms."
+            value={instructions}
+            onChange={(e) => setInstructions(e.target.value)}
+          />
+        </label>
+        <div className="grid grid-cols-3 gap-3 md:grid-cols-1">
+          <label className="block text-sm">
+            <span className="text-ink-muted">Every (minutes)</span>
+            <input
+              className="mt-1 block w-full rounded-lg border border-line bg-white px-3 py-1.5 text-sm"
+              inputMode="numeric"
+              placeholder="Only when run"
+              value={every}
+              onChange={(e) => setEvery(e.target.value)}
+            />
+          </label>
+          <label className="block text-sm">
+            <span className="text-ink-muted">Steps per run</span>
+            <input
+              className="mt-1 block w-full rounded-lg border border-line bg-white px-3 py-1.5 text-sm"
+              inputMode="numeric"
+              value={steps}
+              onChange={(e) => setSteps(e.target.value)}
+            />
+          </label>
+          <label className="block text-sm">
+            <span className="text-ink-muted">Monthly AI budget (USD)</span>
+            <input
+              className="mt-1 block w-full rounded-lg border border-line bg-white px-3 py-1.5 text-sm"
+              inputMode="decimal"
+              value={budget}
+              onChange={(e) => setBudget(e.target.value)}
+            />
+          </label>
+        </div>
+      </div>
+      <div className="text-xs text-ink-muted">
+        The shortest schedule is every {B.runEveryMinutes.min} minutes; leave it empty to run only
+        when you press Run now. Steps are {B.maxStepsPerRun.min} to {B.maxStepsPerRun.max}. The
+        budget counts this agent&apos;s own model calls in the calendar month, and a run stops
+        before a step that could pass it.
+        {schedulerRunning === false && (
+          <span className="text-amber-700">
+            {" "}
+            This deployment does not run agents on a schedule, so a schedule is saved but only Run
+            now starts a run.
+          </span>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={busy || invalid}
+          onClick={save}
+          className="rounded-lg bg-brand px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+        >
+          Save
+        </button>
+        {agent.status === "active" && (
+          <button
+            type="button"
+            disabled={busy || running || t.instructions === null}
+            onClick={runNow}
+            className="rounded-lg border border-line bg-white px-4 py-1.5 text-sm font-medium text-ink disabled:opacity-50"
+          >
+            Run now
+          </button>
+        )}
+        {saved && <span className="text-sm text-emerald-700">Saved.</span>}
+        {invalid && (
+          <span className="text-sm text-amber-700">
+            Check the numbers: they are outside the limits above.
+          </span>
+        )}
+        {error !== null && <span className="text-sm text-red-600">{error}</span>}
+      </div>
+      {runs !== null && (
+        <div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-ink-faint">
+            Recent runs
+          </div>
+          {runs.length === 0 ? (
+            <div className="mt-1 text-sm text-ink-muted">No runs yet.</div>
+          ) : (
+            <ul className="mt-1 space-y-2">
+              {runs.map((r) => (
+                <li key={r.id} className="rounded-lg border border-line bg-white px-3 py-2 text-sm">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs font-medium ${RUN_STYLE[r.status]}`}
+                    >
+                      {r.status}
+                    </span>
+                    <span className="text-ink-muted">
+                      {r.trigger === "schedule" ? "Scheduled" : "Run now"} ·{" "}
+                      {new Date(r.startedAt).toLocaleString()} · {r.steps} steps · {r.writes}{" "}
+                      written · {r.proposals} sent for approval · ${r.costUsd.toFixed(4)}
+                    </span>
+                    {r.stopReason !== null && (
+                      <span className="text-xs text-ink-faint">({r.stopReason})</span>
+                    )}
+                    {r.proposals > 0 && (
+                      <Link
+                        href="/agent-requests"
+                        className="text-xs text-brand-700 hover:underline"
+                      >
+                        Review requests
+                      </Link>
+                    )}
+                  </div>
+                  {r.summary !== null && <div className="mt-1 text-ink">{r.summary}</div>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AgentRow({ agent, onChanged, onToken }: { agent: Agent; onChanged: () => void; onToken: (t: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [table, setTable] = useState<readonly AgentAutonomyRow[] | null>(null);
+  const [open, setOpen] = useState(false);
 
   const run = (p: Promise<unknown>) => {
     setBusy(true);
@@ -241,6 +471,7 @@ function AgentRow({ agent, onChanged, onToken }: { agent: Agent; onChanged: () =
 
   const summary = table === null ? null : summariseAutonomy(table);
   return (
+    <Fragment>
     <tr className="border-t border-line align-top">
       <td className="px-4 py-3">
         <div className="font-medium text-ink">{agent.name}</div>
@@ -279,6 +510,11 @@ function AgentRow({ agent, onChanged, onToken }: { agent: Agent; onChanged: () =
             What it may do
           </button>
         )}
+        {agent.status !== "revoked" && (
+          <button type="button" className="text-brand-700 hover:underline" onClick={() => setOpen((o) => !o)}>
+            {open ? "Hide task" : "Task and runs"}
+          </button>
+        )}
         {AGENT_STATUS_TRANSITIONS[agent.status].map((to) => (
           <button
             key={to}
@@ -311,6 +547,14 @@ function AgentRow({ agent, onChanged, onToken }: { agent: Agent; onChanged: () =
         )}
       </td>
     </tr>
+    {open && (
+      <tr className="border-t border-line">
+        <td colSpan={5} className="p-0">
+          <TaskPanel agent={agent} onChanged={onChanged} />
+        </td>
+      </tr>
+    )}
+    </Fragment>
   );
 }
 

@@ -99,7 +99,31 @@ export interface AgentRecord {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly updatedBy: string | null;
+  /** The task the server's run loop works on for this agent (ADR-0502). */
+  readonly task: AgentTask;
 }
+
+/**
+ * What an agent's server-side runs do and what bounds them (ADR-0502). `instructions` null is an
+ * agent that acts only through its own token; `runEveryMinutes` null is one that runs only when a
+ * person presses Run.
+ */
+export interface AgentTask {
+  readonly instructions: string | null;
+  readonly runEveryMinutes: number | null;
+  readonly maxStepsPerRun: number;
+  readonly monthlyBudgetUsd: number;
+}
+
+/** The task fields a person may change; the run loop reads them and nothing else writes them. */
+export type AgentTaskWrite = AgentTask;
+
+export const AGENT_TASK_BOUNDS = {
+  instructionsMaxChars: 8000,
+  runEveryMinutes: { min: 15, max: 10_080 },
+  maxStepsPerRun: { min: 1, max: 40 },
+  monthlyBudgetUsd: { min: 0, max: 10_000 },
+} as const;
 
 /** A row plus its stored digest, which only the authentication path reads. */
 interface AgentRecordWithDigest {
@@ -140,11 +164,16 @@ interface AgentRow {
   readonly created_at: unknown;
   readonly updated_at: unknown;
   readonly updated_by: unknown;
+  readonly instructions: unknown;
+  readonly run_every_minutes: unknown;
+  readonly max_steps_per_run: unknown;
+  readonly monthly_budget_usd: unknown;
 }
 
 const AGENT_COLUMNS =
   "id, tenant_id, name, description, primary_role, secondary_roles, automatic_writes, status," +
-  " token_sha256, token_issued_at, created_by, created_at, updated_at, updated_by";
+  " token_sha256, token_issued_at, created_by, created_at, updated_at, updated_by," +
+  " instructions, run_every_minutes, max_steps_per_run, monthly_budget_usd";
 
 function isAgentStatus(value: unknown): value is AgentStatus {
   return typeof value === "string" && (AGENT_STATUSES as readonly string[]).includes(value);
@@ -164,6 +193,11 @@ function rowToAgent(row: AgentRow): AgentRecordWithDigest {
   const issued = isoInstant(row.token_issued_at);
   const created = isoInstant(row.created_at);
   const updated = isoInstant(row.updated_at);
+  // NUMERIC arrives as a string from node-postgres; an unparseable one fails the shape check below.
+  const budget =
+    typeof row.monthly_budget_usd === "string" || typeof row.monthly_budget_usd === "number"
+      ? Number(row.monthly_budget_usd)
+      : Number.NaN;
   if (
     typeof row.id !== "string" ||
     typeof row.tenant_id !== "string" ||
@@ -178,7 +212,11 @@ function rowToAgent(row: AgentRow): AgentRecordWithDigest {
     (row.updated_by !== null && typeof row.updated_by !== "string") ||
     issued === null ||
     created === null ||
-    updated === null
+    updated === null ||
+    (row.instructions !== null && typeof row.instructions !== "string") ||
+    (row.run_every_minutes !== null && typeof row.run_every_minutes !== "number") ||
+    typeof row.max_steps_per_run !== "number" ||
+    !Number.isFinite(budget)
   ) {
     throw new Error("meta.agents row does not have the declared shape");
   }
@@ -198,6 +236,12 @@ function rowToAgent(row: AgentRow): AgentRecordWithDigest {
       createdAt: created,
       updatedAt: updated,
       updatedBy: row.updated_by,
+      task: {
+        instructions: row.instructions,
+        runEveryMinutes: row.run_every_minutes,
+        maxStepsPerRun: row.max_steps_per_run,
+        monthlyBudgetUsd: budget,
+      },
     },
   };
 }
@@ -348,6 +392,20 @@ export class PostgresAgentStore {
           " WHERE tenant_id = $1::uuid AND id = $2::uuid AND status <> 'revoked'" +
           ` RETURNING ${AGENT_COLUMNS}`,
         [tenantId, id, policy.primaryRole, policy.secondaryRoles, policy.automaticWrites, updatedBy],
+      );
+      const row = result.rows[0];
+      return row === undefined ? null : rowToAgent(row).record;
+    });
+  }
+
+  async updateTask(tenantId: string, id: string, task: AgentTaskWrite, updatedBy: string): Promise<AgentRecord | null> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const result = await tx.query<AgentRow>(
+        `UPDATE ${this.table} SET instructions = $3, run_every_minutes = $4, max_steps_per_run = $5,` +
+          " monthly_budget_usd = $6, updated_by = $7, updated_at = now()" +
+          " WHERE tenant_id = $1::uuid AND id = $2::uuid AND status <> 'revoked'" +
+          ` RETURNING ${AGENT_COLUMNS}`,
+        [tenantId, id, task.instructions, task.runEveryMinutes, task.maxStepsPerRun, task.monthlyBudgetUsd, updatedBy],
       );
       const row = result.rows[0];
       return row === undefined ? null : rowToAgent(row).record;

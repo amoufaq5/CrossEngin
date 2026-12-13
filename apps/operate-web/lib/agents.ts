@@ -31,6 +31,49 @@ export interface Agent {
   readonly tokenIssuedAt: string;
   readonly createdBy: string;
   readonly createdAt: string;
+  readonly task: AgentTask;
+}
+
+/** What the agent is asked to do on its own, and the limits it runs inside (ADR-0502). */
+export interface AgentTask {
+  readonly instructions: string | null;
+  readonly runEveryMinutes: number | null;
+  readonly maxStepsPerRun: number;
+  readonly monthlyBudgetUsd: number;
+}
+
+/** A mirror of the server's bounds, so the form refuses before the request does. */
+export const AGENT_TASK_BOUNDS = {
+  instructionsMaxChars: 8000,
+  runEveryMinutes: { min: 15, max: 10_080 },
+  maxStepsPerRun: { min: 1, max: 40 },
+  monthlyBudgetUsd: { min: 0, max: 10_000 },
+} as const;
+
+export interface AgentRunAction {
+  readonly step: number;
+  readonly action: string;
+  readonly entity: string | null;
+  readonly recordId: string | null;
+  readonly outcome: "done" | "proposed" | "refused" | "invalid";
+  readonly code: string | null;
+}
+
+export interface AgentRun {
+  readonly id: string;
+  readonly agentId: string;
+  readonly trigger: "schedule" | "manual";
+  readonly requestedBy: string | null;
+  readonly status: "running" | "completed" | "stopped" | "failed";
+  readonly stopReason: string | null;
+  readonly startedAt: string;
+  readonly finishedAt: string | null;
+  readonly steps: number;
+  readonly writes: number;
+  readonly proposals: number;
+  readonly costUsd: number;
+  readonly summary: string | null;
+  readonly actions: readonly AgentRunAction[];
 }
 
 export type AgentAutonomyLevel = "automatic" | "approval" | "person_only";
@@ -91,6 +134,24 @@ export function setAgentPolicy(id: string, body: AgentPolicyInput): Promise<{ ag
 
 export function rotateAgentToken(id: string): Promise<{ agent: Agent; token: string }> {
   return call("POST", `${BASE}/${encodeURIComponent(id)}/rotate-token`, {});
+}
+
+export function setAgentTask(
+  id: string,
+  task: AgentTask,
+): Promise<{ agent: Agent; schedulerRunning: boolean }> {
+  return call("POST", `${BASE}/${encodeURIComponent(id)}/task`, task);
+}
+
+/** Starts a run and answers at once; the run list shows it finish. */
+export function runAgent(id: string): Promise<{ run: AgentRun }> {
+  return call("POST", `${BASE}/${encodeURIComponent(id)}/run`, {});
+}
+
+export function listAgentRuns(
+  id: string,
+): Promise<{ data: readonly AgentRun[]; schedulerRunning: boolean }> {
+  return call("GET", `${BASE}/${encodeURIComponent(id)}/runs`);
 }
 
 /** `Entity.create` / `Entity.update`, the only grants an agent may hold. */

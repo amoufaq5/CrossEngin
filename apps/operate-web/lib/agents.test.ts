@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { AGENT_STATUS_TRANSITIONS, AGENT_STATUSES, grantKey, summariseAutonomy } from "./agents";
+import { AGENT_STATUS_TRANSITIONS, AGENT_STATUSES, AGENT_TASK_BOUNDS, grantKey, summariseAutonomy } from "./agents";
 
 const SERVER = fileURLToPath(new URL("../../operate-server/src/agent-identity.ts", import.meta.url));
 
@@ -24,6 +24,16 @@ describe("the agents console's mirrors", () => {
       const server = [...(m?.[1] ?? "").matchAll(/"([a-z_]+)"/g)].map((x) => x[1]);
       expect([...AGENT_STATUS_TRANSITIONS[status]], status).toEqual(server);
     }
+  });
+
+  it("holds the server's task bounds", () => {
+    const m = /export const AGENT_TASK_BOUNDS = (\{[\s\S]*?\n\}) as const;/.exec(source);
+    expect(m).not.toBeNull();
+    const literal = (m?.[1] ?? "")
+      .replace(/_/g, "")
+      .replace(/(\w+):/g, '"$1":')
+      .replace(/,(\s*[}\]])/g, "$1");
+    expect(JSON.parse(literal)).toEqual(AGENT_TASK_BOUNDS);
   });
 });
 

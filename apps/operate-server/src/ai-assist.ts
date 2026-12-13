@@ -47,6 +47,9 @@ export const AI_ASSIST_FEATURES = [
   "import_mapping",
   "document_extraction",
   "anomaly_narrative",
+  // One step of an agent's run (ADR-0502): the model reads the transcript so far and answers the
+  // next action. Bounded per step here and per run by the agent's own step limit and monthly budget.
+  "agent_step",
 ] as const;
 export type AiAssistFeature = (typeof AI_ASSIST_FEATURES)[number];
 
@@ -67,6 +70,7 @@ export const AI_ASSIST_DEFAULT_MAX_REQUEST_DOLLARS: Readonly<Record<AiAssistFeat
   import_mapping: 0.25,
   document_extraction: 0.5,
   anomaly_narrative: 0.1,
+  agent_step: 0.05,
 };
 
 /** The audit operation each feature's calls are recorded under. One spelling per feature. */
@@ -77,6 +81,7 @@ export const AI_ASSIST_AUDIT_OPERATION: Readonly<Record<AiAssistFeature, string>
   import_mapping: "ai.import_mapping",
   document_extraction: "ai.document_extraction",
   anomaly_narrative: "ai.anomaly_narrative",
+  agent_step: "ai.agent_step",
 };
 
 export const AI_FEATURE_CEILING_FLAG = "--ai-feature-ceiling";

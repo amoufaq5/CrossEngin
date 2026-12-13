@@ -860,7 +860,65 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   // ---- agents and the autonomy rule (ADR-0501) -------------------------------------------------
   "agent_approval_required": e(
     "An agent asked to do something that needs a person's approval, so it was not done.",
-    "A person with the right role has to do it, or grant this agent that write under Settings → Agents.",
+    "The agent can file it under Agent requests for a person to approve, or you can grant this agent that write under Settings → Agents.",
+  ),
+  "proposal_not_needed": e(
+    "This agent may already do that on its own, so there is nothing to approve.",
+    "The agent should make the request directly.",
+  ),
+  "proposal_not_permitted": e(
+    "This agent's roles do not allow that action, so it may not ask a person to do it either.",
+    "Give the agent a role that allows it under Settings → Agents, or have a person do it.",
+  ),
+  "proposal_operation_unknown": e(
+    "The action the agent asked for does not exist on this deployment.",
+    "Check the operation name against the API description at /v1/meta/openapi.",
+  ),
+  "proposal_params_mismatch": e(
+    "The request names the wrong record parameters for that action.",
+    "Send exactly the path parameters the action takes, such as the record's id.",
+  ),
+  "proposal_queue_full": e(
+    "This agent already has the maximum number of requests waiting for a person.",
+    "Approve, reject or withdraw some of its waiting requests under Agent requests.",
+  ),
+  "agent_proposal_not_found": e("That agent request no longer exists.", "Reload Agent requests."),
+  "proposal_already_decided": e(
+    "Someone already decided this request, or it expired.",
+    "Reload Agent requests to see its outcome.",
+  ),
+  "proposal_agent_inactive": e(
+    "The agent that asked for this has been suspended or revoked, so its request is not run.",
+    "Reject it, or do the work yourself if it is still needed.",
+  ),
+  "proposal_operation_not_served": e(
+    "This deployment no longer offers the action the agent asked for.",
+    "Reject the request.",
+  ),
+  "proposal_not_yours": e(
+    "An agent may withdraw only its own requests.",
+    "Use the agent that filed it, or have a person reject it.",
+  ),
+  "proposals_unavailable": e(
+    "Agent requests are not ready on this server yet.",
+    "Try again in a moment.",
+  ),
+  "agent_has_no_task": e(
+    "This agent has no task for the server to run.",
+    "Write its task under Settings → Agents first.",
+  ),
+  "agent_runs_unavailable": e(
+    "This deployment has no AI model configured, so an agent's task cannot run.",
+    "An operator has to configure an AI provider for the server.",
+  ),
+  "agent_run_in_progress": e("This agent is already running.", "Wait for the current run to finish."),
+  "agent_run_daily_limit": e(
+    "This agent has reached its limit of runs for the last day.",
+    "Wait, or lengthen its schedule.",
+  ),
+  "agent_budget_exhausted": e(
+    "This agent has spent its monthly AI budget.",
+    "Raise its monthly budget under Settings → Agents, or wait for next month.",
   ),
   "agent_person_only": e(
     "An agent asked to do something only a person may do, so it was not done.",

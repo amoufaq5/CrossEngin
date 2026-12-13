@@ -2666,6 +2666,14 @@ describe("rotation, the subscription gate and backups are documented where an op
     expect([...grant.roles].sort()).toEqual([...readState].sort());
   });
 
+  it("runs agents with the identity surface that admits them (ADR-0502)", () => {
+    // --agent-runs is refused without --agent-admin-role, so the pair has to travel together: a
+    // compose passing the first alone would not boot.
+    const args = apiCommandArgs();
+    expect(args).toContain("--agent-runs");
+    expect(valuesAfter(args, "--agent-admin-role").length).toBeGreaterThan(0);
+  });
+
   it("documents --jwt-optional-claim in --help with every claim it can relax", () => {
     const entry = helpText.slice(helpText.indexOf("  --jwt-optional-claim <claim>"));
     expect(helpText).toContain("  --jwt-optional-claim <claim>");
