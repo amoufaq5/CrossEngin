@@ -216,6 +216,9 @@ importers:
       '@crossengin/marketplace-runtime-pg':
         specifier: workspace:*
         version: link:../../packages/marketplace-runtime-pg
+      '@crossengin/migration':
+        specifier: workspace:*
+        version: link:../../packages/migration
       '@crossengin/notification-providers':
         specifier: workspace:*
         version: link:../../packages/notification-providers

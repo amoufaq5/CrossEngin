@@ -128,6 +128,31 @@ export const PAYMENT_ACCOUNT_RELATION: Relation = {
   onDelete: "set_null",
 };
 
+export const BANK_ACCOUNT_LEDGER_RELATION: Relation = {
+  kind: "many_to_one",
+  from: "BankAccount",
+  field: "ledger_account_id",
+  to: "LedgerAccount",
+  onDelete: "restrict",
+};
+
+export const BANK_STATEMENT_LINE_ACCOUNT_RELATION: Relation = {
+  kind: "many_to_one",
+  from: "BankStatementLine",
+  field: "bank_account_id",
+  to: "BankAccount",
+  onDelete: "restrict",
+};
+
+/** A line a payment records cannot be deleted out from under it. */
+export const PAYMENT_BANK_LINE_RELATION: Relation = {
+  kind: "many_to_one",
+  from: "Payment",
+  field: "bank_statement_line_id",
+  to: "BankStatementLine",
+  onDelete: "restrict",
+};
+
 export const BILL_VENDOR_RELATION: Relation = {
   kind: "many_to_one",
   from: "Bill",
@@ -214,6 +239,9 @@ export const ERP_CORE_RELATIONS: readonly Relation[] = [
   JOURNAL_LINE_ENTRY_RELATION,
   JOURNAL_LINE_ACCOUNT_RELATION,
   PAYMENT_ACCOUNT_RELATION,
+  BANK_ACCOUNT_LEDGER_RELATION,
+  BANK_STATEMENT_LINE_ACCOUNT_RELATION,
+  PAYMENT_BANK_LINE_RELATION,
   BILL_VENDOR_RELATION,
   BILL_PO_RELATION,
   BILL_LINES_RELATION,

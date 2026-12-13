@@ -19,6 +19,7 @@ export * from "./sequences.js";
 export * from "./tax-determination.js";
 export * from "./defaults.js";
 export * from "./settings.js";
+export * from "./bank-line-match.js";
 export * from "./settings-snapshot.js";
 export * from "./settings-defaults.js";
 export * from "./write-guards.js";

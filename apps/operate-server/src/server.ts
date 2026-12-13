@@ -28,7 +28,8 @@ import {
   type AgentProposalGatewayFacts,
   type AgentProposalWiring,
 } from "./agent-proposals.js";
-import { buildOperationDispatcher } from "./operation-dispatch.js";
+import { buildBankStatementRoutes } from "./bank-statement-routes.js";
+import { buildOperationDispatcher, type OperationDispatcher } from "./operation-dispatch.js";
 import {
   decideCursorDisclosure,
   surveySortableClassifiedFields,
@@ -63,6 +64,7 @@ import {
   type RecordQuerySurface,
   type WriteEffect,
   type WriteMaskMode,
+  bankLineMatchWired,
 } from "@crossengin/operate-runtime";
 
 import type { EdgeTrust } from "@crossengin/api-gateway-runtime";
@@ -952,9 +954,16 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     options.agentProposals !== undefined
       ? buildAgentProposalRoutes(options.agentProposals, () => agentFactsCell.value)
       : [];
+  // Bank statement import and matching (ADR-0504), on every gateway whose manifest declares the
+  // entities and the payment's line reference. Read through a cell for the proposal routes' reason:
+  // the routes dispatch as the caller into *this* gateway's handlers.
+  const bankDispatcherCell: { value: OperationDispatcher | null } = { value: null };
+  const bankStatementRoutes = bankLineMatchWired(options.manifest)
+    ? buildBankStatementRoutes(options.now !== undefined ? { now: options.now } : {}, () => bankDispatcherCell.value)
+    : [];
   const extraRoutes =
-    options.extraRoutes !== undefined || agentProposalRoutes.length > 0
-      ? [...(options.extraRoutes ?? []), ...agentProposalRoutes]
+    options.extraRoutes !== undefined || agentProposalRoutes.length > 0 || bankStatementRoutes.length > 0
+      ? [...(options.extraRoutes ?? []), ...agentProposalRoutes, ...bankStatementRoutes]
       : undefined;
   const gateway = buildOperateGateway(options.manifest, {
     store: options.store,
@@ -1055,6 +1064,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
   };
   agentFactsCell.value = agentFacts;
+  bankDispatcherCell.value = agentFacts.dispatcher;
   if (options.tenantStatusGate !== undefined) {
     tenantStatusDeclaration = tenantStatusOpenApiDeclaration(
       applyTenantStatusGate(gateway.handlers, options.tenantStatusGate),

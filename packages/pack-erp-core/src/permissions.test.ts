@@ -54,9 +54,11 @@ describe("INVOICE_PERMISSIONS", () => {
 });
 
 describe("ERP_CORE_PERMISSIONS", () => {
-  it("covers all 23 entities", () => {
+  it("covers all 25 entities", () => {
     expect(Object.keys(ERP_CORE_PERMISSIONS).sort()).toEqual([
       "Account",
+      "BankAccount",
+      "BankStatementLine",
       "Bill",
       "BillLine",
       "Contact",
@@ -150,7 +152,7 @@ describe("sensitive-classified field grants", () => {
   it("finds the pack's classified fields", () => {
     // Vacuity guard: every assertion below iterates this set, so an empty or shrunken census
     // would make them all pass having checked nothing.
-    expect(SENSITIVE.length).toBe(28);
+    expect(SENSITIVE.length).toBe(30);
     expect(SENSITIVE.filter((s) => s.required).map((s) => `${s.entity}.${s.field}`).sort()).toEqual([
       "Account.billing_email",
       "Contact.email",

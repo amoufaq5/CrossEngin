@@ -78,6 +78,7 @@ import {
   type WriteGuard,
 } from "./write-guards.js";
 import { paymentAllocationGuard, paymentAllocationShape } from "./payment-allocation.js";
+import { bankLineMatchGuard, bankLineMatchWired, bankStatementLineFixedGuard } from "./bank-line-match.js";
 import { correctionHints, lockedDocumentGuardsFor, STATE_LOCKED_ENTITIES } from "./locked-documents.js";
 import { periodClosedAtStampEffect, periodClosedAtWiring } from "./period-stamps.js";
 import {
@@ -593,6 +594,10 @@ function defaultWriteGuards(
   // settle documents with no GL wired, and one payment naming two documents would settle both.
   const allocation = paymentAllocationShape(manifest);
   if (allocation !== null) guards.push(paymentAllocationGuard(allocation));
+  // A payment recording a bank statement line moves the line's money, and an imported line holds
+  // still (ADR-0504). After the allocation guard, so a payment both mis-allocated and mismatched
+  // answers the allocation first, which names the document it was about.
+  if (bankLineMatchWired(manifest)) guards.push(bankLineMatchGuard(), bankStatementLineFixedGuard());
   guards.push(...lockedDocumentGuardsFor(manifest, names, "WhtCertificate"));
   guards.push(...lockedDocumentGuardsFor(manifest, names, "FiscalPeriod"));
   // A document may not enter its settled state while completed payments do not cover its total.

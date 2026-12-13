@@ -878,6 +878,43 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The request names the wrong record parameters for that action.",
     "Send exactly the path parameters the action takes, such as the record's id.",
   ),
+  // Bank statements (ADR-0504).
+  "bank_statements_unavailable": e(
+    "Bank statements are not available on this server right now.",
+    "Try again in a minute; if it continues, ask your administrator.",
+  ),
+  "bank_statement_unreadable": e(
+    "The statement file could not be read, so nothing was imported.",
+    "Check the format you chose. For CSV, dates must be YYYY-MM-DD and amounts use a dot for decimals.",
+  ),
+  "bank_account_unknown": e("That bank account does not exist or you cannot see it.", "Choose a bank account from the list."),
+  "bank_account_mismatch": e(
+    "The statement is for a different bank account from the one you chose.",
+    "Choose the account the statement belongs to.",
+  ),
+  "bank_statement_currency_mismatch": e(
+    "The statement has lines in a different currency from the bank account.",
+    "Import it into the account held in that currency.",
+  ),
+  "bank_line_not_found": e("That bank statement line does not exist or you cannot see it.", "Reload the bank page."),
+  "bank_line_already_matched": e(
+    "This bank line is already recorded by a payment.",
+    "Open that payment if it is wrong; refund it to undo the match.",
+  ),
+  "bank_match_document_unknown": e("That invoice or bill does not exist or you cannot see it.", "Pick one of the suggestions."),
+  "bank_match_amount_differs": e(
+    "That document does not owe exactly this line's amount in its currency, or the line's direction does not fit it.",
+    "Pick one of the suggestions, or record a part payment by hand from the payment screen.",
+  ),
+  "bank_line_mismatch": e(
+    "A payment recording a bank line must move the same amount, currency and direction as the line.",
+    "Correct the payment so it matches the bank line, or remove the line from it.",
+  ),
+  "bank_line_unknown": e("The bank line this payment names does not exist.", "Choose the line again from the bank page."),
+  "bank_line_fixed": e(
+    "The date, amount, currency and bank id of an imported line are what the bank reported and cannot be edited.",
+    "Delete the line and import the statement again if the import was wrong.",
+  ),
   "proposal_queue_full": e(
     "This agent already has the maximum number of requests waiting for a person.",
     "Approve, reject or withdraw some of its waiting requests under Agent requests.",

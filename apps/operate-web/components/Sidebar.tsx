@@ -248,6 +248,21 @@ export function Sidebar() {
             )}
           </Link>
         )}
+        {/* Bank statements (ADR-0504): offered when this workspace's manifest has statement lines
+            and the viewer may list them. */}
+        {schema !== null &&
+          schema.entities.some((e) => e.name === "BankStatementLine" && canAccess(schema, e, "list")) && (
+            <Link
+              href="/bank"
+              className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
+                pathname === "/bank"
+                  ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                  : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+              }`}
+            >
+              Bank statements
+            </Link>
+          )}
         {/* Spreadsheet import (ADR-0497): offered when the viewer may create some entity, since the
             rows are written by the viewer's own creates. A deployment without --record-import answers
             the page's first request with the route matcher's 404, which the page says in its words. */}

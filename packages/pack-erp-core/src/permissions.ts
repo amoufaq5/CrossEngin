@@ -217,6 +217,38 @@ export const PAYMENT_PERMISSIONS: EntityPermissions = {
   },
 };
 
+// Bank accounts are set up by the people who own the chart of accounts; statement lines are
+// imported by whoever records payments, and an imported line is a fact from the bank, so nobody
+// edits one but an administrator correcting a bad import (ADR-0504).
+export const BANK_ACCOUNT_PERMISSIONS: EntityPermissions = {
+  list: { roles: FIN_READERS },
+  read: { roles: FIN_READERS },
+  create: { roles: GL_WRITERS },
+  update: { roles: GL_WRITERS },
+  delete: { roles: ADMIN_ONLY },
+  fields: {
+    account_identifier: {
+      read: { roles: ["erp_admin", "controller", "erp_accountant", "ap_clerk"] },
+      update: { roles: GL_WRITERS },
+    },
+  },
+};
+
+export const BANK_STATEMENT_LINE_PERMISSIONS: EntityPermissions = {
+  list: { roles: FIN_READERS },
+  read: { roles: FIN_READERS },
+  create: { roles: PAY_WRITERS },
+  update: { roles: ADMIN_ONLY },
+  delete: { roles: ADMIN_ONLY },
+  fields: {
+    counterparty: {
+      read: { roles: ["erp_admin", "controller", "erp_accountant", "ap_clerk"] },
+      create: { roles: PAY_WRITERS },
+      update: { roles: ADMIN_ONLY },
+    },
+  },
+};
+
 export const EXPENSE_PERMISSIONS: EntityPermissions = {
   list: { roles: ["erp_admin", "erp_viewer", "erp_accountant", "hr_manager", "ap_clerk"] },
   read: { roles: ["erp_admin", "erp_viewer", "erp_accountant", "hr_manager", "ap_clerk"] },
@@ -339,6 +371,8 @@ export const ERP_CORE_PERMISSIONS: Readonly<Record<string, EntityPermissions>> =
   JournalEntry: JOURNAL_ENTRY_PERMISSIONS,
   JournalLine: JOURNAL_LINE_PERMISSIONS,
   Payment: PAYMENT_PERMISSIONS,
+  BankAccount: BANK_ACCOUNT_PERMISSIONS,
+  BankStatementLine: BANK_STATEMENT_LINE_PERMISSIONS,
   Expense: EXPENSE_PERMISSIONS,
   Bill: BILL_PERMISSIONS,
   BillLine: BILL_LINE_PERMISSIONS,

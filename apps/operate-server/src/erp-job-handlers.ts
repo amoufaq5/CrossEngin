@@ -55,7 +55,7 @@ export const ERP_JOB_ABSENCES: Readonly<Record<string, string>> = Object.freeze(
   "erp-core-payment-gateway-sync":
     "polls a payment gateway (Stripe/Adyen) for settled transactions; no gateway reconciliation client exists in this repository",
   "erp-core-bank-statement-import":
-    "imports bank statement lines from a banking integration (Plaid/MT940); no banking client exists in this repository",
+    "pulls bank statement lines from a bank on a schedule; no banking client exists in this repository — a person imports the bank's CAMT.053, MT940 or CSV export through POST /v1/bank-statements/import (ADR-0504) instead",
   "erp-core-shipment-tracking-sync":
     "polls carrier APIs (FedEx/DHL/UPS); no carrier client exists in this repository",
   "erp-core-tax-calculation":

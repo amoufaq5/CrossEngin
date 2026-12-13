@@ -214,12 +214,13 @@ describe("entitySchemas over the real erp-core pack", () => {
   };
 
   it("describes the RESOLVED field set, which is a third wider than the entity's own", () => {
-    // ADR-0361's class, and the whole correctness question for this module. Measured: 51 of 51
-    // entities differ, 433 own fields against 637 resolved (426 and 630 until
+    // ADR-0361's class, and the whole correctness question for this module. Measured: 53 of 53
+    // entities differ, 448 own fields against 660 resolved (433 and 637 until ADR-0504's two bank
+    // entities and Payment's line reference; 426 and 630 until
     // `BillLine.purchase_order_line_id`, 427 and 631 until `Bill.withholding_total` and
     // `Bill.paid_at`, 429 and 633 until TaxReturn's `credit_disposition` and its three remittance
-    // stamps) — 204 outside the narrow aperture,
-    // exactly 51 x 4 because every entity is `auditable`. The sibling artifact `ui-schema.ts` reads
+    // stamps) — 212 outside the narrow aperture,
+    // exactly 53 x 4 because every entity is `auditable`. The sibling artifact `ui-schema.ts` reads
     // the narrow set, which is why `created_at`/`updated_at` appear in no view; measured through the
     // real create handler they ARE in the response body.
     let own = 0;
@@ -232,8 +233,8 @@ describe("entitySchemas over the real erp-core pack", () => {
         entitySchemas(e, traits, null, surfaceOf(e)).response.properties ?? {},
       ).length;
     }
-    expect(own).toBe(433);
-    expect(resolved).toBe(637);
+    expect(own).toBe(448);
+    expect(resolved).toBe(660);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });
@@ -247,7 +248,7 @@ describe("entitySchemas over the real erp-core pack", () => {
     expect(names).toContain("id");
   });
 
-  it("requires exactly the 139 required fields that carry no default, of 395 declared", () => {
+  it("requires exactly the 146 required fields that carry no default, of 407 declared", () => {
     // The figure that separates a usable create schema from an unusable one: a naive
     // `field.required === true` read overstates a client's obligations by 2.84x, because
     // `validateBody` runs AFTER defaults are applied.
@@ -260,7 +261,7 @@ describe("entitySchemas over the real erp-core pack", () => {
     // ADR-0372's class — and the honest property is that there is no spread at all.
     //
     // Derived rather than hardcoded on the right-hand side: the assertion is that the document's
-    // required set IS "required and carrying no default", which a reader can check, with 139 beside
+    // required set IS "required and carrying no default", which a reader can check, with 146 beside
     // it only so a change in the pack moves a named number rather than silently agreeing.
     let declared = 0;
     let noDefault = 0;
@@ -271,9 +272,10 @@ describe("entitySchemas over the real erp-core pack", () => {
       noDefault += fields.filter((f) => f.required === true && f.default === undefined).length;
       required += entitySchemas(e, traits, null, surfaceOf(e)).create.required?.length ?? 0;
     }
-    expect(declared).toBe(395);
+    // 395 and 139 until ADR-0504 added BankAccount and BankStatementLine.
+    expect(declared).toBe(407);
     expect(required).toBe(noDefault);
-    expect(required).toBe(139);
+    expect(required).toBe(146);
   });
 
   it("names currency and due_date as required, which is the understating defect's exact members", () => {

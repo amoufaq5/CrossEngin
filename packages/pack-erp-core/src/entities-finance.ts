@@ -77,6 +77,53 @@ export const JOURNAL_LINE_ENTITY: Entity = {
   indexes: [{ fields: ["journal_entry_id"] }, { fields: ["cost_center_id"] }],
 };
 
+// ---- Bank accounts and their statements (ADR-0504) --------------------------------------------
+
+/** A bank account the business holds, whose statements are imported as `BankStatementLine`s. */
+export const BANK_ACCOUNT_ENTITY: Entity = {
+  name: "BankAccount",
+  traits: [...AUDITABLE],
+  fields: [
+    { name: "name", type: { kind: "text", maxLength: 80 }, required: true, unique: true, indexed: true },
+    { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
+    // The IBAN or account number a statement file names, compared on import so a statement for one
+    // account cannot be loaded into another. A bank handle, not a person's data.
+    { name: "account_identifier", type: { kind: "text", maxLength: 34 }, classification: "commercial_sensitive" },
+    { name: "ledger_account_id", type: { kind: "reference", target: "LedgerAccount" }, indexed: true },
+    { name: "is_active", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: true } },
+  ],
+};
+
+/**
+ * One booked line from a bank statement, as the bank reported it: positive is money in, negative is
+ * money out. Imported, never typed: `external_id` is the bank's own id for the line (or a fingerprint
+ * of it), unique within its account, which is what makes importing one file twice write nothing the
+ * second time. A line is matched by the `Payment` that names it.
+ */
+export const BANK_STATEMENT_LINE_ENTITY: Entity = {
+  name: "BankStatementLine",
+  traits: [...AUDITABLE],
+  fields: [
+    { name: "bank_account_id", type: { kind: "reference", target: "BankAccount" }, required: true, indexed: true },
+    {
+      name: "external_id",
+      type: { kind: "text", maxLength: 120 },
+      required: true,
+      unique: { scope: ["bank_account_id"] },
+    },
+    { name: "booking_date", type: { kind: "date" }, required: true, indexed: true },
+    { name: "value_date", type: { kind: "date" } },
+    { name: "amount", type: { kind: "decimal", precision: 16, scale: 2 }, required: true },
+    { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
+    { name: "description", type: { kind: "text", maxLength: 500 } },
+    // Who paid or was paid. Often a company, and sometimes a person, so it is read by the roles
+    // that reconcile and not by every viewer.
+    { name: "counterparty", type: { kind: "text", maxLength: 200 }, classification: "pii" },
+    { name: "reference", type: { kind: "text", maxLength: 140 }, indexed: true },
+  ],
+  indexes: [{ fields: ["bank_account_id", "booking_date"] }],
+};
+
 export const PAYMENT_ENTITY: Entity = {
   name: "Payment",
   traits: [...AUDITABLE],
@@ -122,6 +169,14 @@ export const PAYMENT_ENTITY: Entity = {
     { name: "paid_at", type: { kind: "datetime" } },
     { name: "reference", type: { kind: "text", maxLength: 120 } },
     { name: "bank_reference", type: { kind: "text", maxLength: 120 }, classification: "commercial_sensitive" },
+    // The bank statement line this payment records (ADR-0504). At most one payment per line, and
+    // `bankLineMatchGuard` holds the payment's amount, currency and direction to the line's.
+    {
+      name: "bank_statement_line_id",
+      type: { kind: "reference", target: "BankStatementLine" },
+      unique: true,
+      indexed: true,
+    },
   ],
   indexes: [{ fields: ["direction", "state"] }, { fields: ["account_id"] }],
 };
@@ -256,6 +311,8 @@ export const ERP_CORE_FINANCE_ENTITIES: readonly Entity[] = [
   LEDGER_ACCOUNT_ENTITY,
   JOURNAL_ENTRY_ENTITY,
   JOURNAL_LINE_ENTITY,
+  BANK_ACCOUNT_ENTITY,
+  BANK_STATEMENT_LINE_ENTITY,
   PAYMENT_ENTITY,
   EXPENSE_ENTITY,
   BILL_ENTITY,

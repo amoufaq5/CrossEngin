@@ -99,14 +99,15 @@ describe("listQueryParameters — every emitted parameter is one the parser serv
     expect(offenders).toEqual([]);
     // A floor first, because an empty emission would satisfy the assertion above vacuously.
     expect(examined).toBeGreaterThan(1500);
-    // Then the measured figure: 51 core entities, 1,792 parameters (235 fixed + 1,557 filter, at
-    // 1 + FILTER_OPS.length per filterable field over the 45 entities that declare one). It is the
-    // same 1,792 the assembled document carries on its list operations, counted independently — so
+    // Then the measured figure: 53 core entities, 1,874 parameters (245 fixed + 1,629 filter, at
+    // 1 + FILTER_OPS.length per filterable field over the 47 entities that declare one). It is the
+    // same 1,874 the assembled document carries on its list operations, counted independently — so
     // a pack edit fails here and the figure gets re-derived rather than carried forward stale. It
     // was 1,774 until `BillLine.purchase_order_line_id` (indexed, so filterable) added nine, and
-    // 1,783 until `FiscalPeriod` gained a lifecycle, whose state field is filterable, adding nine more.
-    expect(examined).toBe(1792);
-    expect(CONFIGS.length).toBe(51);
+    // 1,783 until `FiscalPeriod` gained a lifecycle, whose state field is filterable, adding nine more,
+    // and 1,792 until ADR-0504's BankAccount and BankStatementLine and Payment's line reference.
+    expect(examined).toBe(1874);
+    expect(CONFIGS.length).toBe(53);
   });
 
   it("round-trips every filter parameter to exactly one filter on that field and operator", () => {
@@ -128,9 +129,9 @@ describe("listQueryParameters — every emitted parameter is one the parser serv
       }
     }
     expect(offenders).toEqual([]);
-    // Measured: 45 of core's 51 entities declare a filterable field, giving 1,557 filter
-    // parameters at nine apiece.
-    expect(examined).toBe(1557);
+    // Measured: 47 of core's 53 entities declare a filterable field, giving 1,629 filter
+    // parameters at nine apiece (1,557 before ADR-0504).
+    expect(examined).toBe(1629);
   });
 
   it("emits only field names `FILTER_KEY_RE` can parse, so no listed filter is inert", () => {
@@ -249,10 +250,11 @@ describe("sort/order and q are omitted where the config has no field for them", 
     // The doc comment's figure is 243 of 375 with no sortable field and 23 with no searchable one,
     // across the seven resolved packs. Re-derived independently over all seven: **exactly 243 of
     // 375 and 23**, so the claim reproduces. Only core and retail are dependencies of this
-    // package, so what is asserted here is core's share — 34 of 51 and 3 of 51 — plus the floor
-    // that both states have a real member, which is the property the omission below rests on.
-    expect(CONFIGS.length).toBe(51);
-    expect(noSortable.length).toBe(34);
+    // package, so what is asserted here is core's share — 35 of 53 and 3 of 53 (34 of 51 before
+    // ADR-0504's two entities, one with a view) — plus the floor that both states have a real member,
+    // which is the property the omission below rests on.
+    expect(CONFIGS.length).toBe(53);
+    expect(noSortable.length).toBe(35);
     expect(noSearchable.length).toBe(3);
     expect(noSortable.length).toBeGreaterThan(0);
     expect(noSearchable.length).toBeGreaterThan(0);
@@ -377,7 +379,7 @@ describe("a filter parameter's schema is a string and never the field's declared
         expect(p.schema, `${entity}.${p.name}`).toEqual({ type: "string" });
       }
     }
-    expect(examined).toBe(1557);
+    expect(examined).toBe(1629);
   });
 
   it("gives a numeric field's filter a string schema, with the type in the description only", () => {

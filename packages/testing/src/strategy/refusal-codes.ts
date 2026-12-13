@@ -201,6 +201,10 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
       },
     ],
   },
+  [`${SERVER}/bank-statement-routes.ts::error`]: {
+    occurrences: 1,
+    sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/bank-statement-routes.ts`] }],
+  },
   [`${SERVER}/agent-runs.ts::error`]: {
     occurrences: 1,
     sources: [
