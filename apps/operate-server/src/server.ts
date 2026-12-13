@@ -48,6 +48,7 @@ import {
   type SettingsStore,
   type SystemEntityAccess,
   type TaxRemittanceWiring,
+  type RecordQuerySurface,
   type WriteEffect,
   type WriteMaskMode,
 } from "@crossengin/operate-runtime";
@@ -254,6 +255,11 @@ export class OperateHttpServer {
   /** The tax-remittance wiring this server's manifest compiled to (ADR-0467), for the same reason. */
   get taxRemittance(): TaxRemittanceWiring | null {
     return this.gateway.taxRemittance;
+  }
+
+  /** What the plain-English record query may offer on this server's manifest (ADR-0496), for the same reason. */
+  get recordQuery(): RecordQuerySurface {
+    return this.gateway.recordQuery;
   }
 
   /**

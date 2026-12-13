@@ -12,6 +12,7 @@ import { createRecord, deleteRecord, listRecords, runTransition, type ListResult
 import { toCsv } from "@/lib/csv";
 import { formatCell, isMoneyField, moneyFieldCurrency } from "@/lib/format";
 import { invalidateReferenceCache } from "@/lib/reference-cache";
+import { describeListFilter, listFilterField } from "@/lib/record-query";
 import {
   canAccess,
   entityBySlug,
@@ -160,8 +161,12 @@ function readInitialListState(entity: UiEntitySchema): ListUrlState {
       ? { field: sortField, order: p.get("order") === "desc" ? "desc" : "asc" }
       : null;
   const filters: Record<string, string> = {};
+  // `fl_<field>` is an equality filter and `fl_<field>[op]` one of the API's operators — what a
+  // record question opens (ADR-0496). Forwarded only for a filterable field and a served operator.
   for (const [k, v] of p.entries()) {
-    if (k.startsWith("fl_") && entity.filterableFields.includes(k.slice(3)) && v !== "") filters[k.slice(3)] = v;
+    if (k.startsWith("fl_") && v !== "" && listFilterField(k.slice(3), entity.filterableFields) !== null) {
+      filters[k.slice(3)] = v;
+    }
   }
   return { q: p.get("q") ?? "", sort, filters };
 }
@@ -222,7 +227,10 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
   const [visibleColumns, setVisibleColumns] = useState<readonly string[]>(() => {
     const validNames = entity.fields.map((f) => f.name);
     const stored = loadStoredColumns(entity.slug, validNames, entity.listColumns);
-    const wanted = new Set([...stored, ...Object.keys(initialState.filters)]);
+    const wanted = new Set([
+      ...stored,
+      ...Object.keys(initialState.filters).map((k) => listFilterField(k, entity.filterableFields) ?? k),
+    ]);
     return entity.fields.filter((f) => wanted.has(f.name)).map((f) => f.name);
   });
   useEffect(() => {
@@ -550,6 +558,33 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
         )}
         {error && (
           <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{error}</div>
+        )}
+        {/* An operator filter has no header input to show it, so it is listed here and removable —
+            a narrowing the page applies and does not show would read as every record. */}
+        {Object.keys(filters).some((k) => k.includes("[")) && (
+          <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-semibold text-ink-muted">Filtered by:</span>
+            {Object.entries(filters)
+              .filter(([k]) => k.includes("["))
+              .map(([k, v]) => (
+                <span key={k} className="inline-flex items-center gap-1 rounded-full bg-surface-sunken px-2.5 py-1 text-ink">
+                  {describeListFilter(k, v, (f) => fieldByName.get(f)?.label ?? f)}
+                  <button
+                    onClick={() =>
+                      setFilters((prev) => {
+                        const next = { ...prev };
+                        delete next[k];
+                        return next;
+                      })
+                    }
+                    aria-label={`Remove filter ${k}`}
+                    className="font-bold text-ink-faint hover:text-ink"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+          </div>
         )}
 
         <div className="overflow-hidden rounded-xl border border-line bg-white">
