@@ -9198,9 +9198,11 @@ typechecks *something*, which is the dangerous outcome) and runs the one script.
 (`packages/config`, which is JSON only, and `apps/operate-web`, a Next app that already includes every
 `.ts`/`.tsx`) are spelled out as lines, so adding a third is visible in a diff.
 
-**`packages/testing/src/strategy/` holds the workspace-level rules**, and there are **fifteen** now
-(the thirteenth, `test-runner-config.ts`, the fourteenth, `webhook-event-producers.ts`, and the
-fifteenth, `secret-values.ts` (ADR-0420), are described after the twelve):
+**`packages/testing/src/strategy/` holds the workspace-level rules**, and there are **sixteen** now
+(the thirteenth, `test-runner-config.ts`, the fourteenth, `webhook-event-producers.ts`, the
+fifteenth, `secret-values.ts` (ADR-0420), and the sixteenth, `refusal-codes.ts` (ADR-0495: every refusal
+code the request path can answer has an entry in `apps/operate-web/lib/refusal-catalog.ts`, compared
+both ways), are described after the twelve):
 `typecheck-config.ts` (ADR-0307), `pg-column-coverage.ts` (ADR-0333), which reads `META_TABLES`
 and every store's SQL *as text* and asserts the two things a fake `PgConnection` structurally
 cannot — that every column a statement names exists, and that every `notNull`-with-no-default
@@ -14190,7 +14192,10 @@ three make the rest honest, cheap or verifiable.
     six of seven packs. And the `meta.report_runs` declaration's *"the seven report kinds are
     rendered on request"* is false: none is rendered by anything, and no pack declares a report.
     All three lines are boot-only; a tenant's own manifest would need them on `onSurvey`.
-13. **Data onboarding is contracts-only** — `@crossengin/migration`, zero importers, 18 callerless
+13. **Data onboarding is contracts-only** — **partly closed by ADR-0497**: CSV import exists behind
+    `--record-import` (a mapping, a per-row dry run, then the person's own creates), and
+    `@crossengin/migration` has its first importer (`csv.ts`). The rest of this entry predates it:
+    `@crossengin/migration`, zero importers, 18 callerless
     exports, no parser for any of its 12 declared source kinds. In practice this decides whether
     the product can be sold to anyone who is not greenfield.
     **ADR-0417 says so where an operator reads it, and records what a loading script meets.** The
@@ -14318,7 +14323,8 @@ three make the rest honest, cheap or verifiable.
     `--ai-design-role`, so by the refuter's count 14 of 15 `erp-core` roles get *insufficient role*
     on it. Not verified
     live: both operate-servers were down during the slice.
-17. **14 packages, 15,855 source lines (15,006 as first recorded), zero importers**: `active-active`, `compliance`,
+17. **14 packages, 15,855 source lines (15,006 as first recorded), zero importers** (13 since
+    ADR-0497 gave `migration` an importer): `active-active`, `compliance`,
     `data-lineage`, `deploy`, `edge`, `finops`, `migration`, `ml-training`, `pwa`, `rate-limiting`,
     `sdk-clients`, `security`, `sso`, `workflow-signal-bridge` — ~17% of the package count, built,
     typechecked and tested on every sweep for code no deployment reaches. **The figure is 15,855,
@@ -16314,6 +16320,56 @@ All five items batch B left open are closed by batch C below (ADR-0485 and ADR-0
 Merging found one defect no slice had: two parse arms in `cli.ts` merged with a lost `i += consumed()`,
 which made `--incident-role <role>` answer `unknown argument` — caught by the CLI tests, not by any type.
 
+**AI assist features: one shared guard and seven slices (ADR-0492 – ADR-0499).** The owner asked
+for the AI to do more than design. Every model call outside the designer now goes through
+`apps/operate-server/src/ai-assist.ts` (ADR-0492): the tenant's residency profile first, a
+per-feature per-request ceiling (`AI_ASSIST_DEFAULT_MAX_REQUEST_DOLLARS`, overridden by
+`--ai-feature-ceiling <feature>=<usd>`), the shared monthly budget reserved and settled, the stream cut
+at a size cap, the tenant pseudonym, and `buildAiActionRecorder` filing each call in the tenant's
+audit scope without its prompt or answer. `mayReceiveClassifiedValues` is true only for a
+self-hosted model, so a vendor model gets field names and never a classified value. Four rules hold
+for every feature: it acts as a signed-in person (a bare api-key is refused), it proposes and the
+person commits, every call is audited, and classified values stay home unless the model does.
+
+- **ADR-0493, revise a design.** `POST /v1/ai/manifests/{id}/revise` runs the designer with the base
+  manifest and an instruction and stores a new draft recording what it revises; removals are refused
+  unless the person ticks `allowRemovals`, and are shown to the tenant and the reviewer. Designs now
+  declare list views, and **the console honours a declared view's columns** (16 of `erp-core`'s 51
+  entities change default columns on upgrade). `meta.operate_tenant_manifests.revises_id` (+1 column).
+- **ADR-0494, the design in plain language.** A deterministic summary from the diff view, total over
+  every diff fact kind, leads with removals and narrowed grants; an optional AI paragraph is written
+  from those facts only, on request.
+- **ADR-0495, refusals explained.** `apps/operate-web/lib/refusal-catalog.ts` gives every refusal code
+  the server can answer a plain sentence and a remedy, and **`packages/testing/src/strategy/refusal-codes.ts`
+  is the sixteenth workspace rule**: it reads the request-path code as text and fails both ways — a
+  new code with no catalog entry, or an entry for a code no longer answered. An AI explanation is
+  offered only for a code the catalog lacks.
+- **ADR-0496, plain-English record questions.** The model translates a question into the list-query
+  grammar and never sees a record; the server validates every key itself (the list parser silently
+  ignores a key naming no field, which widens an answer), and the person runs the list with their own
+  credential. A cross-entity condition is reported "not applied" rather than dropped.
+- **ADR-0497, CSV import** behind `--record-import`: a dependency-free CSV parser in `migration`, a
+  deterministic mapping with an optional AI suggestion for unmapped columns (classified sample values
+  withheld from a vendor model), a dry run through the create handler's own checks, and rows written
+  by the person's browser with per-row idempotency keys derived from the row's content.
+- **ADR-0498, reading a supplier bill** into a proposal the person submits as a draft. `ai-providers`
+  messages carry PNG/JPEG/PDF attachments with a per-provider media-type and token bound; **PDF is
+  refused on every provider in practice** (the ceiling or an unverified request shape), so photos and
+  scans work today. A vendor model is refused unless `--ai-document-extraction-vendor` is passed.
+- **ADR-0499, unusual entries** behind `--unusual-entries-role`: six fixed read-only rules (likely
+  duplicate bills, off-hours or large round manual journals, overpaid invoices and bills, over-credited
+  invoices), each skipped and named when the person cannot read its inputs, with an optional AI summary.
+
+**Merging found what no slice could**: four AI routes declared `ai_unavailable` and
+`principal_names_no_person` with their own sentences, and the OpenAPI document allows one body per
+code, so a deployment mounting two of them would have refused to build its API description.
+`SHARED_AI_ROUTE_REFUSALS` in `openapi.ts` is the one declaration, and
+`apps/operate-server/src/route-refusal-agreement.test.ts` reads every route-level declaration together.
+Three conflicts started mid-JSDoc and lost their `/**` openers, caught by the typechecker. None of the
+new flags is on the shipped compose. Open (in the ADRs): a per-feature monthly budget, 400/402/422/502
+refusals undeclarable in the API description, PDF extraction, cross-entity record questions, and
+import idempotency lasting only the gateway's 24 hours.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16337,7 +16393,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 485 records; 406 Accepted, 79 Proposed (the
+title or status change cannot drift. 493 records; 414 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

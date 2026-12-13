@@ -1,10 +1,10 @@
 # ADR index
 
-485 records. Generated from the ADR files themselves — regenerate rather than
+493 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 406  **Proposed:** 79
+- **Accepted:** 414  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -497,3 +497,11 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0489](0489-feature-flags-evaluate-and-a-kill-switch-changes-an-answer.md) | Feature flags evaluate, and a recorded kill switch changes an answer | — | Accepted | 2026-12-12 |
 | [0490](0490-single-sign-on-is-an-oidc-sign-in-exchanged-for-this-deployments-own-session.md) | Single sign-on is an OIDC sign-in exchanged for this deployment's own session | — | Accepted | 2026-12-12 |
 | [0491](0491-a-destroyed-scope-is-a-finding-per-tenant-schemas-have-a-narrow-owner-and-batch-b-is-verified-live.md) | A destroyed scope is a finding, per-tenant schemas have a narrow owner, and batch B is verified live | — | Accepted | 2026-12-12 |
+| [0492](0492-one-guarded-model-call-for-every-ai-assist-feature.md) | One guarded model call for every AI assist feature | — | Accepted | 2026-12-13 |
+| [0493](0493-revise-a-design-and-design-its-list-views.md) | Revise a design instead of starting over, and design its list views | — | Accepted | 2026-12-13 |
+| [0494](0494-a-design-is-said-in-plain-language-from-its-diff-and-the-ai-only-restates-it.md) | A design is said in plain language from its diff, and the AI only restates it | — | Accepted | 2026-12-13 |
+| [0495](0495-a-refusal-is-explained-to-the-person-who-met-it.md) | A refusal is explained to the person who met it | — | Accepted | 2026-12-13 |
+| [0496](0496-a-record-question-is-translated-into-the-persons-own-list-query.md) | A record question is translated into the person's own list query | — | Accepted | 2026-12-13 |
+| [0497](0497-a-spreadsheet-import-is-a-preview-and-the-persons-own-creates.md) | A spreadsheet import is a preview and the person's own creates | — | Accepted | 2026-12-13 |
+| [0498](0498-a-supplier-bill-is-read-into-a-proposal-the-person-submits.md) | A supplier bill is read into a proposal the person submits | — | Accepted | 2026-12-13 |
+| [0499](0499-unusual-entries-are-flagged-for-review-by-fixed-rules-read-as-the-person.md) | Unusual entries are flagged for review by fixed rules, read as the person | — | Accepted | 2026-12-13 |
