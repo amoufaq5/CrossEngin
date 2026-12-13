@@ -647,6 +647,31 @@ describe("the AI assist features (ADR-0492 – ADR-0499)", () => {
   });
 });
 
+describe("background jobs (ADR-0430, ADR-0440; on by the owner's decision)", () => {
+  const args = apiCommandArgs();
+
+  it("runs the job worker, the scheduler and the event producer together", () => {
+    // Each alone is a half: a worker with no producer claims from a queue nothing fills, a producer
+    // with no worker fills a queue nothing drains, and the two event-triggered jobs need the event
+    // producer. They were off until the owner decided the books may change unattended, because the
+    // served jobs post depreciation, mark invoices overdue, draft purchase orders and raise invoices.
+    expect(args).toContain("--workflow-workers");
+    expect(args).toContain("--emit-entity-events");
+    expect(Number(valueAfter(args, "--schedule-ms"))).toBe(60000);
+  });
+
+  it("names which tenants the scheduler writes into, which the binary refuses to default", () => {
+    // `--schedule-ms` alone is a parse error: the tenant set is a decision. Every active tenant is
+    // the deployment's answer, and a tenant whose state blocks writes is refused per run (ADR-0469).
+    expect(args).toContain("--schedule-all-tenants");
+    expect(args).not.toContain("--schedule-tenant");
+  });
+
+  it("states the role jobs write as, because it decides what an unattended process may change", () => {
+    expect(valuesAfter(args, "--job-actor-role")).toEqual(["erp_admin"]);
+  });
+});
+
 describe("what the command must not carry", () => {
   const args = apiCommandArgs();
 
@@ -2277,23 +2302,8 @@ describe("the five flags that stay off, each with the clause it fails", () => {
     expect(args).not.toContain("--classified-write-mask");
   });
 
-  it("passes no --schedule-ms: turning it on starts writing to the ledger on a deployment that works", () => {
-    // Clause 6: the served erp-core jobs post depreciation, mark invoices overdue and raise invoices
-    // from sales orders (ADR-0430), so the flag changes what a working deployment's books say. It is
-    // also refused at parse without --schedule-tenant or --schedule-all-tenants, and which tenants a
-    // scheduler writes into is a decision for the operator rather than a default.
-    expect(args).not.toContain("--schedule-ms");
-  });
-
-  it("passes no --workflow-workers: with no producer mounted it has nothing to execute", () => {
-    // Clause 1: no producer is on this command (--schedule-ms, --enable-job-invoke and
-    // --emit-entity-events are all absent), so the job worker claims from a queue nothing fills, and
-    // the timer and activity workers refuse no_definitions because nothing publishes a workflow
-    // definition. A worker fleet that serves nothing reads, in the process list, as one that works.
-    for (const producer of ["--schedule-ms", "--enable-job-invoke", "--emit-entity-events"]) {
-      expect(args).not.toContain(producer);
-    }
-    expect(args).not.toContain("--workflow-workers");
+  it("passes --enable-job-invoke nowhere: no erp-core job is userInvoked, so the route would serve nothing", () => {
+    expect(args).not.toContain("--enable-job-invoke");
   });
 
   it("declares no deletion capabilities: they mount nothing alone, and the surface they enable destroys data", () => {

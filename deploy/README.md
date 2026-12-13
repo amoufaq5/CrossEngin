@@ -344,13 +344,14 @@ RLS-bypassing role is one of its refusals above.
   with `lastAttemptRefusalWithheld: true`. A refusal raised after the
   erasure has begun deleting is rejected, as before, because retrying it would repeat a full erasure
   and rollback on every runner tick. None of the deletion flags is on the shipped command.
-- **The workflow engine and the job fleet** (`--workflow-workers`, `--workflow-cancel-role`) do
-  not either, and neither is on the shipped command. The fleet's claims are deliberately
-  cross-tenant, so one fleet serves every tenant, and `meta.job_runs`, `meta.workflow_timers` and
-  `meta.workflow_activities` carry only a tenant-isolation policy: on a confined session a claim
-  matches nothing and every poll reports an empty queue, and the definition load sees only
-  platform-wide rows. The API says so at boot (`job queue not visible to this connection`,
-  `no workflow definitions loaded`). Mounting either means connecting the API as the owner.
+- **The job fleet is on and needs no owner connection** (`--workflow-workers`, `--schedule-ms`,
+  `--emit-entity-events`, all on the shipped command). The worker claims one tenant at a time under
+  that tenant's own context (ADR-0440), so the confined `crossengin_app` role runs jobs; the boot
+  line says so. Five of `erp-core`'s fourteen jobs run (overdue invoices, inventory reorder,
+  depreciation, sales order → invoice, work order completion) and every write they make goes through
+  the same grants, guards, ledger effects and audit row a person's does, as `--job-actor-role`
+  (`erp_admin`). The timer and activity workers still print `no_definitions` and stay off, because
+  no workflow definition is authored on a stock deployment, and `--workflow-cancel-role` is not on.
 - **The `rekey` and `replay --all-tenants` subcommands** run as the owner by design — the first
   refuses a confined session, because a confined session would count zero rows to re-encrypt beside
   a key generation it is about to destroy, and the second is an owner-only diagnostic. Pass the

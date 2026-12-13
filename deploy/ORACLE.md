@@ -675,14 +675,19 @@ purpose: with a vendor model, reading a supplier bill sends the whole document t
 `--ai-document-extraction-vendor` is a commented-out line for you to uncomment once you have decided
 that is acceptable for your suppliers' data. With the self-hosted model it needs no flag.
 
-What is still off is the rest of what **recurs**: no job fires and no timer fires until you say so.
-(Audit rows *are* anchored and verified by default once `AUDIT_CHAIN_SIGNING_KEY` is set.)
+Background jobs are on too: `--workflow-workers`, `--schedule-ms 60000 --schedule-all-tenants`,
+`--emit-entity-events` and `--job-actor-role erp_admin`, which run the five `erp-core` jobs that
+have handlers (see below). **They change what the books say** — depreciation posts journal entries,
+past-due invoices move to `overdue`, the reorder job drafts purchase orders and a fulfilled sales
+order raises an invoice — so read the paragraph below before the first month-end. What is still
+off is the rest of the table. (Audit rows *are* anchored and verified by default once
+`AUDIT_CHAIN_SIGNING_KEY` is set.)
 
 | Flag | What it turns on | Needs |
 |---|---|---|
 | `--rate-limit-policy …` | your own post-authentication limit, every decision written to `meta.rate_limit_decisions` — counted per process, so not cross-replica | a `command:` line |
-| `--workflow-workers` | the timer, activity and job workers — without this a due timer never fires | a `command:` line, **and a job handler** (see below) |
-| `--schedule-ms 60000` | the manifest's scheduled jobs | `--workflow-workers`, **and a job handler** |
+| `--workflow-workers` | the timer, activity and job workers — without this a due timer never fires | **passed already** — five jobs have handlers (see below) |
+| `--schedule-ms 60000` | the manifest's scheduled jobs | **passed already**, with `--schedule-all-tenants` |
 | `--checkpoints` | the periodic chain checkpoints the truncation check needs | **passed already** — ADR-0406 |
 | `--integrity-proof` | the periodic audit-integrity verification | **passed already** — ADR-0406 |
 | `--deletion-capability k=v` ×6 | GDPR Article 17 — `--tenant-deletion-routes` and the `--deletion-runner-ms` runner each refuse to mount without it (the other two deletion surfaces do not gate on it) | six `command:` lines, and six decisions (below) |
@@ -931,15 +936,30 @@ is not: a request handle with an Article 12(3) clock (the `data-lineage` package
 nothing in the binary imports it), a per-subject *erasure* (Article 17 here is still whole-tenant),
 or a search across identifiers it was not given.
 
-**`--workflow-workers` and `--schedule-ms` run five of `erp-core`'s fourteen jobs.** Since ADR-0430
-the job worker has real handlers for overdue invoices, reorder points, depreciation, sales-order →
-invoice and one event job, written through the same guards and GL effects an HTTP request goes
-through; the other nine (the third-party integrations among them) are declined by name at boot, and
-the producers enqueue only served jobs. Two things to know before turning them on. `--schedule-ms`
-needs `--schedule-all-tenants` (or `--schedule-tenant <uuid>`) beside it, or the boot refuses. And
-sales-order → invoice fails 422 on any tenant that has not set **Settings → Finance → default
-payment terms**, which nothing reports in advance — set it before a customer places orders. The
-timer and activity workers still refuse `no_definitions`, because no workflow definition is
+**`--workflow-workers` and `--schedule-ms` run five of `erp-core`'s fourteen jobs, and both are on.**
+The job worker has real handlers for overdue invoices (daily 06:00 UTC), reorder points (daily
+02:00 UTC), depreciation (the 1st, 01:00 UTC), sales order → invoice and work order completion (both
+on the event, which is what `--emit-entity-events` is for), written through the same guards and GL
+effects an HTTP request goes through and recorded in the audit log as the `system` actor. The other
+nine (the third-party integrations among them) are declined by name at boot, and the producers
+enqueue only the five that can run. Four things to know:
+
+- **Set Settings → Finance → default payment terms before a customer's order is fulfilled.** An
+  account carries no payment terms, so that setting is the only due date an automatic invoice can
+  have; without it the job writes nothing, the order stays `fulfilled`, and the only record is a
+  `payment_terms_unconfigured` failure in `meta.job_runs`, which no page shows. The starter chart
+  does not set it, because payment terms are your decision rather than something the chart can
+  derive.
+- **An order needs a delivered quantity.** A line's `fulfilled_quantity` is what is invoiced, and a
+  line is locked once the order is confirmed, so record it before confirming (or through a
+  shipment). An order fulfilled with none recorded fails `nothing_fulfilled` and invoices nothing.
+- **Depreciation starts at the first run.** An asset gets a charge for the month before the run and
+  catches up only after its latest posted charge, so an asset acquired before you deployed has its
+  earlier months unposted — post those by hand once.
+- **The overdue job moves the invoice and sends no email**: an account's billing address is not a
+  notification recipient.
+
+The timer and activity workers still refuse `no_definitions`, because no workflow definition is
 authored on a stock deployment; that is harmless and printed. Read the boot log after each
 `docker compose up -d`: every one of these names what is missing.
 

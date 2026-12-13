@@ -634,6 +634,42 @@ services:
       # everything printed on it goes too: tax ids and bank details. That is a decision
       # about your suppliers' data, not a default, so it is left for you to uncomment.
       # - --ai-document-extraction-vendor
+      # Background jobs. Five of erp-core's fourteen declared jobs have handlers in this binary:
+      #
+      #   - erp-core-overdue-invoice-reminder  daily 06:00 UTC  moves past-due invoices to `overdue`
+      #   - erp-core-inventory-reorder         daily 02:00 UTC  drafts purchase orders below reorder point
+      #   - erp-core-depreciation-run          1st 01:00 UTC    posts straight-line depreciation
+      #   - erp-core-sales-order-to-invoice    on fulfilment    raises the invoice from fulfilled lines
+      #   - erp-core-work-order-completion     on completion    writes the stock movements
+      #
+      # The other nine need an outside service (bank, payment gateway, rates, carriers, tax engine,
+      # e-invoicing, enrichment, payroll) or would repeat work already done, and the boot `[jobs]`
+      # line names each with its reason. Producers enqueue only the five that can run.
+      #
+      # THIS CHANGES WHAT THE BOOKS SAY, which is why it was off until the owner decided otherwise:
+      # depreciation posts journal entries, the overdue job moves invoices, the reorder job creates
+      # draft purchase orders and a fulfilled sales order raises an invoice. Every one of those writes
+      # goes through the same grants, write guards, ledger effects, period locks and audit row a
+      # person's request does, and the audit row names the job run rather than a person.
+      #
+      # The worker: claims each run per tenant, under that tenant's context. Its timer and activity
+      # workers print `no_definitions` and stay off, because no workflow definition is authored on a
+      # stock deployment; that is expected.
+      - --workflow-workers
+      # The scheduler, once a minute, for every active tenant. A suspended, archived or deleted
+      # tenant's runs are refused before they write.
+      - --schedule-ms
+      - "60000"
+      - --schedule-all-tenants
+      # The event producer: a domain event per entity write, which is what starts the two
+      # event-triggered jobs. Only events a served job listens for are enqueued.
+      - --emit-entity-events
+      # The role jobs write as. Stated rather than defaulted, because it decides what an unattended
+      # process may change: erp_admin reaches 250 of erp-core's 255 (entity, operation) pairs. It is
+      # also the role the starter chart is written as. A role the pack does not declare registers no
+      # handler at all, and the boot line says so.
+      - --job-actor-role
+      - erp_admin
       # Nothing in this binary delivers a notification except the drain, `in_app` included -- so
       # without this flag the review decision this file turns on above is written to
       # `meta.notification_dispatches` and never reaches the tenant, and the inbox is permanently

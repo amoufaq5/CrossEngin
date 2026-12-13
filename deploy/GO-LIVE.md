@@ -278,9 +278,9 @@ that fits: `erp_admin`, `erp_accountant`, `controller`, `ap_clerk`, `sales_manag
 **The customer's first hour**, as their `erp_admin`:
 
 1. **Admin → Settings**: company profile, default currency, timezone, fiscal year start,
-   **payment terms (days)**. (Automatic jobs — overdue marking, depreciation, sales order →
-   invoice — are off on this stack, see *What is not there yet*; payment terms still prefill each
-   invoice's due date.)
+   **payment terms (days)**. Set the payment terms before the first sales order is fulfilled: the
+   automatic sales order → invoice job takes the due date from it, and without it the order is left
+   uninvoiced with nothing on any page saying so (ORACLE.md section 14 lists what each job does).
 2. Check the **chart of accounts**. A workspace approved with the default, or onboarded by the
    script, already has the starter chart (ADR-0465) and its finance account-code settings point at
    it. The admin can rename accounts and add more in the ledger accounts list. **Settings → Finance &
@@ -481,15 +481,17 @@ So you can answer customers honestly:
   stack. Until you turn them on ([`ORACLE.md`](./ORACLE.md) has the flags and the eraser role),
   offboarding a customer means **suspending or archiving** the tenant, which cuts access and erases
   nothing.
-- **Data export and subject-access requests** (GDPR Art. 15/20) — not built.
-- **Automatic background jobs** — off: invoices are not marked overdue on their own (the aging
-  report still ages by due date), depreciation is not posted, sales orders are not invoiced
-  automatically.
+- **Subject-access requests** (GDPR Art. 15/20) — an export exists behind `--subject-access-role`
+  (ADR-0488), off on this stack; there is no request handle with a deadline.
+- **Most background jobs** — five run (overdue marking, inventory reorder, depreciation, sales order
+  → invoice, work order completion); the nine that need an outside service do not (bank statements,
+  payment gateway, exchange rates, carrier tracking, tax engine, e-invoicing, lead enrichment,
+  payroll). A job that fails is recorded in `meta.job_runs` and shown on no page.
 - **Financial statements** — trial balance, P&L and balance sheet are not built; the reports are
   AR/AP aging, withholding tax and period close.
-- **Printable invoices, data import, customer-managed staff, billing** — none built: invoices are
-  not rendered or emailed, data is entered by hand or through the API, you add every user, and every
-  tenant gets the whole product.
+- **Printable invoices, customer-managed staff, billing** — none built: invoices are not rendered
+  or emailed, you add every user, and every tenant gets the whole product. Data comes in by hand,
+  through the API, or as CSV through the console's **Import** page (ADR-0497).
 - **Single sign-on** — OIDC is built but off by default (README "Single sign-on (OIDC)": one secret, three
   flags and a per-tenant provider); SAML and SCIM are not built, and a sign-in never creates an account.
 - **File attachments** — no object storage is configured.
