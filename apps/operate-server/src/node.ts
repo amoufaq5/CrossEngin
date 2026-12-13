@@ -587,7 +587,15 @@ import {
   tenantPseudonymForOf,
 } from "./ai-tenant-pseudonym.js";
 import { buildAiDesignRoutes } from "./ai-design-routes.js";
-import { buildAiAssist, formatAiAssist, parseAiFeatureCeilings, type AiAssist } from "./ai-assist.js";
+import {
+  buildAiActionRecorder,
+  buildAiAssist,
+  formatAiAssist,
+  parseAiFeatureCeilings,
+  type AiAssist,
+} from "./ai-assist.js";
+import { buildDesignNarrativeRoutes, formatDesignNarrative } from "./design-change-narrative.js";
+import { reviewerChangeSummary, tenantChangeSummary } from "./design-change-summary.js";
 import {
   TenantGatewayCache,
   bearerTenantVerifier,
@@ -605,7 +613,7 @@ import { AiModelPriceInvalid, decideAiDesignPricing, parseDeclaredModelPrice } f
 import { buildAiProviderResidencyGate, formatAiProviderResidency } from "./ai-provider-residency.js";
 import { PostgresDesignJobStore } from "./design-jobs.js";
 import { PostgresDesignReviewStore } from "./design-review-store.js";
-import { buildDesignReviewRoutes, formatFourEyesLine } from "./design-review-routes.js";
+import { buildDesignReviewRoutes, diffFragment, formatFourEyesLine } from "./design-review-routes.js";
 import { buildIntegrityVerdictRoutes } from "./integrity-verdict-routes.js";
 import { buildJobCancelRoutes } from "./job-cancel-routes.js";
 import {
@@ -4588,6 +4596,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               diffManifests,
               activeManifests: manifestStore,
               diffLineage: buildDiffLineage(manifest, tenantLineage.registry),
+              // The diff in plain language, said from the diff above (ADR-0494).
+              summarizeChanges: reviewerChangeSummary,
             }
           : {}),
         // A decision the tenant never hears about is not a decision they can act on. The notice
@@ -4943,6 +4953,35 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           })
         : null;
     if (aiAssist !== null) console.log(`[ai-design] ${formatAiAssist(aiAssist)}`);
+    // The AI paragraph beside a design's plain-language summary (ADR-0494): written from the
+    // summary's facts on a person's request, recorded before it is served. Mounted whether or not
+    // there is a provider, so an ask on a deployment without one is a named 503 rather than a 404.
+    {
+      const narrativeLineage = buildDiffLineage(manifest, tenantLineage.registry);
+      const proposals = manifestStore;
+      const reviews = reviewStore;
+      const narrativeContext = {
+        assist: aiAssist,
+        record: auditEmitter !== null ? buildAiActionRecorder(auditEmitter, randomUUID, () => new Date()) : null,
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        summaryFor: async (proposal: { tenantId: string; manifest: Record<string, unknown> }, audience: "reviewer" | "tenant") => {
+          const fragment = await diffFragment(diffManifests, proposals, proposal.tenantId, proposal.manifest, narrativeLineage);
+          const diff = fragment.diff ?? diffManifests(null, proposal.manifest);
+          return audience === "reviewer"
+            ? reviewerChangeSummary(diff, proposal.manifest)
+            : tenantChangeSummary(diff, proposal.manifest);
+        },
+        tenant: {
+          roles: new Set(options.aiDesignRoles),
+          getById: (tenantId: string, id: string) => proposals.getById(tenantId, id),
+        },
+        ...(reviews !== null
+          ? { reviewer: { roles: new Set(options.designReviewRoles), getById: (id: string) => reviews.getById(id) } }
+          : {}),
+      };
+      extraRouteList.push(...buildDesignNarrativeRoutes(narrativeContext));
+      console.log(formatDesignNarrative(narrativeContext));
+    }
     // With review required, a new proposal must enter the queue as `pending` — otherwise it
     // keeps the default `not_required`, the activation gate denies it forever, and it never
     // appears for a reviewer. Enrolment is best-effort: a failure never loses the proposal.
@@ -4980,6 +5019,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         diffManifests,
         activeManifests: manifestStore,
         diffLineage: buildDiffLineage(manifest, tenantLineage.registry),
+        summarizeChanges: tenantChangeSummary,
         ...(budget !== undefined ? { budget } : {}),
         ...(providerAdmission !== undefined ? { providerAdmission } : {}),
         ...(options.requireDesignReview && reviewStore !== null ? { reviewGate: reviewStore } : {}),

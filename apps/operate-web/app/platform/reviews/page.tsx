@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 
 import { Badge } from "@/components/Badge";
+import { DesignSummaryPanel } from "@/components/DesignSummary";
 import { DiffView } from "@/components/DiffView";
 import { SchemaView } from "@/components/SchemaView";
 import { Topbar } from "@/components/Topbar";
@@ -428,6 +429,13 @@ function DetailPanel({
         <CountPill label="Relations" value={risk.counts.relations} />
         <CountPill label="Sensitive fields" value={risk.counts.sensitiveFields} accent={risk.counts.sensitiveFields > 0} />
       </div>
+
+      {detail.changeSummary !== undefined && (
+        <div>
+          <div className="label">In plain language</div>
+          <DesignSummaryPanel summary={detail.changeSummary} audience="reviewer" proposalId={review.id} />
+        </div>
+      )}
 
       {diff !== undefined && (
         <div>

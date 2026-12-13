@@ -1672,3 +1672,31 @@ describe("ai-design-routes — activation diff", () => {
     expect(out.body["diff"]).toBe(STUB_DIFF);
   });
 });
+
+describe("ai-design-routes — plain-language change summary (ADR-0494)", () => {
+  it("says the proposal's diff on get, from the diff it computed", async () => {
+    const differ = recordingDiffer();
+    const active = recordingActiveSource();
+    const said: unknown[] = [];
+    const ctx = {
+      ...makeCtx(),
+      diffManifests: differ.diff,
+      activeManifests: active.source,
+      summarizeChanges: (diff: unknown, manifest: unknown) => {
+        said.push({ diff, manifest });
+        return { headline: "said" };
+      },
+    };
+    const id = await draftId(ctx);
+    const out = (await findHandler(ctx, "ai.manifests.get")(input("tenant_admin", { params: { id } }))) as JsonOut;
+    expect(out.body["changeSummary"]).toEqual({ headline: "said" });
+    expect(said).toEqual([{ diff: STUB_DIFF, manifest: OK_MANIFEST }]);
+  });
+
+  it("omits it when no differ is wired", async () => {
+    const ctx = { ...makeCtx(), summarizeChanges: () => ({ headline: "never" }) };
+    const id = await draftId(ctx);
+    const out = (await findHandler(ctx, "ai.manifests.get")(input("tenant_admin", { params: { id } }))) as JsonOut;
+    expect("changeSummary" in out.body).toBe(false);
+  });
+});

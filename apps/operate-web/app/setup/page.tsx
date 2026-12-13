@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { ProposalDesignSummary } from "@/components/DesignSummary";
 import { DiffView } from "@/components/DiffView";
 import { SchemaView } from "@/components/SchemaView";
 import { Topbar } from "@/components/Topbar";
@@ -454,6 +455,9 @@ export default function SetupPage() {
                   </div>
                 ))}
               </div>
+
+              {/* The change in plain language (ADR-0494); loads its own field. */}
+              <ProposalDesignSummary proposalId={result.proposal.id} />
 
               {result.diff !== undefined && (
                 <div className="mt-6 border-t border-line pt-5">

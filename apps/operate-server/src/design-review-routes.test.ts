@@ -1542,3 +1542,42 @@ describe("diffFragment — lineage", () => {
     expect((out.body["diff"] as ManifestDiffViewLike).baseline).toBe("deployment_manifest");
   });
 });
+
+describe("design-review-routes — plain-language change summary (ADR-0494)", () => {
+  it("says the diff it computed, given the review's own manifest", async () => {
+    const { ctx, store } = makeCtx();
+    const differ = recordingDiffer();
+    const active = recordingActiveSource();
+    const seen: { diff: unknown; manifest: unknown }[] = [];
+    const withSummary: DesignReviewContext = {
+      ...ctx,
+      diffManifests: differ.diff,
+      activeManifests: active.source,
+      summarizeChanges: (diff, manifest) => {
+        seen.push({ diff, manifest });
+        return { headline: "said" };
+      },
+    };
+    const seeded = store.seed();
+    const out = await call(withSummary, "platform.designReviews.get", { params: { id: seeded.id } });
+    expect(out.status).toBe(200);
+    expect(out.body["changeSummary"]).toEqual({ headline: "said" });
+    expect(seen).toEqual([{ diff: STUB_DIFF, manifest: MANIFEST }]);
+  });
+
+  it("omits the summary when there is no diff to say it from", async () => {
+    const { ctx, store } = makeCtx();
+    let asked = 0;
+    const withSummary: DesignReviewContext = {
+      ...ctx,
+      summarizeChanges: () => {
+        asked += 1;
+        return {};
+      },
+    };
+    const seeded = store.seed();
+    const out = await call(withSummary, "platform.designReviews.get", { params: { id: seeded.id } });
+    expect("changeSummary" in out.body).toBe(false);
+    expect(asked).toBe(0);
+  });
+});

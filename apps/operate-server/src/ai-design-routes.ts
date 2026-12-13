@@ -11,8 +11,10 @@ import { z } from "zod";
 
 import type { ActivationCheck } from "./activation-check.js";
 import {
+  changeSummaryFragment,
   diffFragment,
   schemaFragment,
+  type ChangeSummarizer,
   type ActiveManifestSourceLike,
   type DiffLineageLike,
   type ManifestDiffer,
@@ -161,6 +163,8 @@ export interface AiDesignContext {
   readonly activeManifests?: ActiveManifestSourceLike;
   /** Optional: with the two above, the diff compares what the tenant is served, lineage composed. */
   readonly diffLineage?: DiffLineageLike;
+  /** Optional: with the differ wired, detail responses also say the diff in plain language (ADR-0494). */
+  readonly summarizeChanges?: ChangeSummarizer;
   /** Async design mode. Both must be wired or the job routes self-503. */
   readonly jobs?: DesignJobStoreLike;
   readonly startJob?: (tenantId: string, jobId: string, input: DesignRunnerInput) => void;
@@ -390,6 +394,7 @@ function buildDesignJobGetHandler(ctx: AiDesignContext): Handler {
       summary: proposal === null ? null : ctx.summarize(proposal.manifest),
       ...(proposal === null ? {} : schemaFragment(ctx.projectSchema, proposal.manifest)),
       ...diff,
+      ...(proposal === null ? {} : changeSummaryFragment(ctx.summarizeChanges, diff, proposal.manifest)),
     });
   };
 }
@@ -436,6 +441,7 @@ function buildGetHandler(ctx: AiDesignContext): Handler {
       summary: ctx.summarize(proposal.manifest),
       ...schemaFragment(ctx.projectSchema, proposal.manifest),
       ...diff,
+      ...changeSummaryFragment(ctx.summarizeChanges, diff, proposal.manifest),
     });
   };
 }

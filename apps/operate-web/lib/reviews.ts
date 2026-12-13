@@ -4,6 +4,7 @@
 // there are no CORS concerns. All paths hit /api/v1/platform/design-reviews...
 
 import type { ManifestDiffView } from "@/components/DiffView";
+import type { ChangeSummary } from "@/lib/change-summary";
 import type { ManifestView } from "@/components/SchemaView";
 import { handleUnauthorized } from "@/lib/unauthorized";
 
@@ -90,6 +91,8 @@ export interface ReviewDetail {
   readonly schema?: ManifestView;
   /** Absent when the server has no differ wired — render nothing. */
   readonly diff?: ManifestDiffView;
+  /** The diff in plain language (ADR-0494); absent with the diff, or from an older server. */
+  readonly changeSummary?: ChangeSummary;
 }
 
 export interface ReviewCounts {
