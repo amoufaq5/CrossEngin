@@ -33,6 +33,7 @@ import {
   type ReviewStatusLike,
   type RiskReportLike,
 } from "./design-review-routes.js";
+import { DESIGN_EXAMPLE_MANIFEST } from "./ai-design.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const OTHER_TENANT = "00000000-0000-4000-8000-000000000002";
@@ -71,6 +72,7 @@ class FakeReviewStore implements DesignReviewStoreLike {
       designedBy: DESIGNER,
       createdAt: at,
       updatedAt: at,
+      revisesId: null,
       ...overrides,
     };
     this.records.set(record.id, record);
@@ -756,6 +758,28 @@ describe("design-review-routes — schema projection", () => {
     expect(review.manifest).toEqual(MANIFEST);
     expect((out.body["risk"] as RiskReportLike).counts.entities).toBe(2);
     expect(Object.keys(out.body).sort()).toEqual(["review", "risk", "schema"]);
+  });
+
+  it("shows the reviewer what a revision dropped from the proposal it revises (ADR-0493)", async () => {
+    const { ctx, store } = makeCtx();
+    const base = store.seed({ manifest: DESIGN_EXAMPLE_MANIFEST, status: "active" });
+    const dropped = JSON.parse(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)) as { entities: { name: string }[] };
+    dropped.entities = dropped.entities.filter((e) => e.name !== "ServiceVisit");
+    const revised = store.seed({ manifest: dropped as unknown as Record<string, unknown>, revisesId: base.id });
+    const out = await call(ctx, "platform.designReviews.get", { params: { id: revised.id } });
+    expect(out.body["revision"]).toEqual({
+      revisesId: base.id,
+      base: { id: base.id, name: "Plumber CRM", status: "active" },
+      removed: [{ kind: "entity", name: "ServiceVisit" }],
+    });
+  });
+
+  it("does not compare a revision against another tenant's proposal of the same id", async () => {
+    const { ctx, store } = makeCtx();
+    const foreign = store.seed({ tenantId: OTHER_TENANT, manifest: DESIGN_EXAMPLE_MANIFEST });
+    const revised = store.seed({ manifest: DESIGN_EXAMPLE_MANIFEST, revisesId: foreign.id });
+    const out = await call(ctx, "platform.designReviews.get", { params: { id: revised.id } });
+    expect(out.body["revision"]).toEqual({ revisesId: foreign.id, base: null, removed: null });
   });
 
   it("omits the schema key entirely when no projector is configured", async () => {

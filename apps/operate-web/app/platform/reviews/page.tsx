@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useState } from "react";
 
 import { Badge } from "@/components/Badge";
 import { DiffView } from "@/components/DiffView";
+import { RevisionNotice } from "@/components/RevisionNotice";
 import { SchemaView } from "@/components/SchemaView";
 import { Topbar } from "@/components/Topbar";
 import { requestFailureSentence } from "@/lib/request-failure";
@@ -380,7 +381,7 @@ function DetailPanel({
   acting: ReviewDecision | null;
   onDecide: (d: ReviewDecision) => void;
 }) {
-  const { review, risk, schema, diff } = detail;
+  const { review, risk, schema, diff, revision } = detail;
   const decided = review.reviewStatus === "approved" || review.reviewStatus === "rejected";
   const high = risk.level === "high";
 
@@ -428,6 +429,13 @@ function DetailPanel({
         <CountPill label="Relations" value={risk.counts.relations} />
         <CountPill label="Sensitive fields" value={risk.counts.sensitiveFields} accent={risk.counts.sensitiveFields > 0} />
       </div>
+
+      {revision !== undefined && (
+        <div>
+          <div className="label">Revision</div>
+          <RevisionNotice revision={revision} />
+        </div>
+      )}
 
       {diff !== undefined && (
         <div>

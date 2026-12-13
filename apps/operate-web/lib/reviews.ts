@@ -5,6 +5,7 @@
 
 import type { ManifestDiffView } from "@/components/DiffView";
 import type { ManifestView } from "@/components/SchemaView";
+import type { RevisionFragment } from "@/lib/revision";
 import { handleUnauthorized } from "@/lib/unauthorized";
 
 export type { ManifestDiffView, ManifestView };
@@ -90,6 +91,11 @@ export interface ReviewDetail {
   readonly schema?: ManifestView;
   /** Absent when the server has no differ wired — render nothing. */
   readonly diff?: ManifestDiffView;
+  /**
+   * Present only when the proposal revises another (ADR-0493). The diff above compares it with what
+   * the tenant is served, which for a revision of a draft is not what it was revised from.
+   */
+  readonly revision?: RevisionFragment;
 }
 
 export interface ReviewCounts {

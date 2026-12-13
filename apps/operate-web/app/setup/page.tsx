@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { DiffView } from "@/components/DiffView";
+import { RevisionNotice } from "@/components/RevisionNotice";
 import { SchemaView } from "@/components/SchemaView";
 import { Topbar } from "@/components/Topbar";
 import {
@@ -11,6 +12,7 @@ import {
   DesignError,
   getDesignJob,
   listProposals,
+  reviseProposal,
   startDesignJob,
   type DesignJob,
   type DesignResult,
@@ -52,6 +54,12 @@ export default function SetupPage() {
   const [result, setResult] = useState<DesignResult | null>(null);
   const [activating, setActivating] = useState(false);
   const [activateError, setActivateError] = useState<string | null>(null);
+
+  // A revision (ADR-0493): the proposal being revised, the person's instruction, and whether they
+  // said it removes or renames something — which is theirs to say, so it starts unchecked.
+  const [revising, setRevising] = useState<Proposal | null>(null);
+  const [instruction, setInstruction] = useState("");
+  const [allowRemovals, setAllowRemovals] = useState(false);
 
   const [proposals, setProposals] = useState<ReadonlyArray<Proposal>>([]);
   const [listBusy, setListBusy] = useState(true);
@@ -135,7 +143,9 @@ export default function SetupPage() {
               summary: poll.summary,
               schema: poll.schema ?? undefined,
               diff: poll.diff ?? undefined,
+              revision: poll.revision,
             });
+            setRevising(null);
             setActivateError(null);
             setStep("review");
             refreshList();
@@ -185,6 +195,32 @@ export default function SetupPage() {
       }
     };
   }, [jobId, refreshList]);
+
+  function startRevise(p: Proposal) {
+    setRevising(p);
+    setInstruction("");
+    setAllowRemovals(false);
+    setDesignError(null);
+    setResult(null);
+    setStep("describe");
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function revise() {
+    if (revising === null || instruction.trim() === "" || inFlight) return;
+    setSubmitting(true);
+    setDesignError(null);
+    setJob(null);
+    try {
+      const started = await reviseProposal(revising.id, { instruction: instruction.trim(), allowRemovals });
+      setJob(started);
+      setJobId(started.id);
+    } catch (e) {
+      setDesignError(toDesignError(e));
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   function cancelJob() {
     // Client-side only: this abandons this browser's view of the job. The
@@ -262,7 +298,78 @@ export default function SetupPage() {
           <DesignProgress job={job} onCancel={cancelJob} />
         )}
 
-        {step === "describe" && !inFlight && (
+        {step === "describe" && !inFlight && revising !== null && (
+          <section className="tile mt-6 p-8">
+            <h2 className="text-2xl font-black tracking-tight text-ink">Revise {revising.name}</h2>
+            <p className="mt-1 max-w-2xl text-sm text-ink-muted">
+              Say what to change. The AI rewrites this design with your change and saves the result
+              as a new draft — {revising.status === "active" ? "your live system" : "this draft"} is
+              not changed. You review the new draft before activating it, as with any design.
+            </p>
+            <div className="mt-6">
+              <label htmlFor="revision-instruction" className="label">
+                What should change?
+              </label>
+              <textarea
+                id="revision-instruction"
+                className="field resize-y"
+                rows={4}
+                maxLength={MAX_DESCRIPTION}
+                placeholder="Add a due date to rentals, and let staff record the deposit paid."
+                value={instruction}
+                onChange={(e) => setInstruction(e.target.value)}
+                disabled={submitting}
+              />
+              <p className="mt-1 text-right text-xs text-ink-faint">
+                {instruction.length.toLocaleString()} / {MAX_DESCRIPTION.toLocaleString()}
+              </p>
+            </div>
+            <label className="mt-2 flex max-w-2xl items-start gap-2 text-sm text-ink">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={allowRemovals}
+                onChange={(e) => setAllowRemovals(e.target.checked)}
+                disabled={submitting}
+              />
+              <span>
+                This change removes or renames something.{" "}
+                <span className="text-ink-muted">
+                  Leave it unticked and a revision that drops an entity, field, role, workflow or
+                  view is refused rather than saved.
+                </span>
+              </span>
+            </label>
+
+            {designError !== null && (
+              <div className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+                <p className="font-semibold">{designError.message}</p>
+                {designError.issues.length > 0 && (
+                  <ul className="mt-2 list-disc space-y-1 pl-5">
+                    {designError.issues.map((issue, i) => (
+                      <li key={i}>{issue}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            <div className="mt-6 flex items-center gap-3">
+              <button
+                onClick={() => void revise()}
+                disabled={inFlight || instruction.trim() === ""}
+                className="btn-primary"
+              >
+                Revise design
+              </button>
+              <button onClick={() => setRevising(null)} disabled={submitting} className="btn-ghost">
+                Cancel
+              </button>
+            </div>
+          </section>
+        )}
+
+        {step === "describe" && !inFlight && revising === null && (
           <section className="tile mt-6 p-8">
             <h2 className="text-2xl font-black tracking-tight text-ink">
               Describe your company — AI builds your system
@@ -433,6 +540,11 @@ export default function SetupPage() {
               <p className="mt-1 text-sm text-ink-muted">
                 Review what the AI designed. Nothing is live until you activate it.
               </p>
+              {result.revision !== undefined && (
+                <div className="mt-3">
+                  <RevisionNotice revision={result.revision} />
+                </div>
+              )}
 
               <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
                 <Stat label="Entities" value={result.summary.entityCount} accent />
@@ -608,6 +720,7 @@ export default function SetupPage() {
                   <tr key={p.id}>
                     <td>
                       <span className="font-semibold text-ink">{p.name}</span>
+                      {typeof p.revisesId === "string" && <span className="chip ml-2">revision</span>}
                       {p.description.trim() !== "" && (
                         <span className="mt-0.5 block max-w-md truncate text-xs text-ink-faint">
                           {p.description}
@@ -628,6 +741,15 @@ export default function SetupPage() {
                             className="text-sm font-medium text-brand-600 hover:text-brand-700 disabled:opacity-50"
                           >
                             {rowBusy === p.id ? "Working…" : "Activate"}
+                          </button>
+                        )}
+                        {(p.status === "draft" || p.status === "active") && (
+                          <button
+                            onClick={() => startRevise(p)}
+                            disabled={rowBusy !== null || inFlight}
+                            className="text-sm font-medium text-brand-600 hover:text-brand-700 disabled:opacity-50"
+                          >
+                            Revise
                           </button>
                         )}
                         {(p.status === "draft" || p.status === "active") && (

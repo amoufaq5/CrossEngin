@@ -12412,6 +12412,12 @@ export const META_OPERATE_TENANT_MANIFESTS: TableDefinition = {
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "activated_at", type: "TIMESTAMPTZ", notNull: false },
+    // The proposal this one revises (ADR-0493), or NULL for a design from a description — and for
+    // every proposal stored before the column existed. Unreferenced: it is a provenance note, nothing
+    // deletes a proposal but the Article 17 erasure (which takes both rows, being one tenant's), and
+    // the read path answers `base: null` for an id that names nothing rather than treating it as a
+    // fault — a reference would add a constraint protecting no read.
+    { name: "revises_id", type: "UUID", notNull: false },
   ],
   primaryKey: ["id"],
   indexes: [

@@ -61,6 +61,7 @@ function fakeManifestDb(): { conn: PgConnection; captured: Captured[] } {
         source: p[5],
         provider_label: p[6] ?? null,
         designed_by: p[7] ?? null,
+        revises_id: p[8] ?? null,
         created_at: at,
         updated_at: at,
         activated_at: null,
@@ -179,6 +180,7 @@ function proposalInput(overrides: Record<string, unknown> = {}): CreateManifestP
     source: "ai",
     providerLabel: "anthropic/claude-sonnet-4-6",
     designedBy: "00000000-0000-4000-8000-0000000000d1",
+    revisesId: null,
     ...overrides,
   });
 }
@@ -201,6 +203,7 @@ function validRecord(): Record<string, unknown> {
     reviewStatus: "not_required",
     reviewNotes: null,
     reviewedAt: null,
+    revisesId: null,
   };
 }
 
@@ -226,6 +229,7 @@ describe("tenant-manifests — schemas", () => {
       manifestHash: "h",
       source: "manual",
       designedBy: null,
+      revisesId: null,
     });
     expect(parsed.description).toBe("");
     expect(parsed.providerLabel).toBeUndefined();
@@ -234,7 +238,7 @@ describe("tenant-manifests — schemas", () => {
   it("requires designedBy to be stated, null being the claim that nobody was recorded", () => {
     // Required rather than optional (H-28): an optional field defaulting to "no designer" would let
     // a writer that forgot it produce a proposal the four-eyes check can never refuse.
-    const base = { name: "n", manifest: {}, manifestHash: "h", source: "ai" };
+    const base = { name: "n", manifest: {}, manifestHash: "h", source: "ai", revisesId: null };
     expect(CreateManifestProposalInputSchema.safeParse(base).success).toBe(false);
     expect(CreateManifestProposalInputSchema.safeParse({ ...base, designedBy: "" }).success).toBe(false);
     expect(CreateManifestProposalInputSchema.safeParse({ ...base, designedBy: null }).success).toBe(true);
@@ -397,6 +401,26 @@ describe("tenant-manifests — store create", () => {
     expect(insert?.params[7]).toBe("00000000-0000-4000-8000-0000000000d1");
     const unrecorded = await store.create(TENANT_A, proposalInput({ designedBy: null }));
     expect(unrecorded.designedBy).toBeNull();
+  });
+
+  it("binds the revised proposal as $9 and reads it back; a fresh design states null (ADR-0493)", async () => {
+    const { conn, captured } = fakeManifestDb();
+    const store = new PostgresTenantManifestStore(conn);
+    const base = await store.create(TENANT_A, proposalInput());
+    expect(base.revisesId).toBeNull();
+    const revised = await store.create(TENANT_A, proposalInput({ revisesId: base.id }));
+    expect(revised.revisesId).toBe(base.id);
+    const inserts = captured.filter((c) => c.sql.startsWith("INSERT INTO"));
+    expect(inserts[1]?.sql).toContain("revises_id");
+    expect(inserts[1]?.params[8]).toBe(base.id);
+    expect(inserts[1]?.params).toHaveLength(9);
+  });
+
+  it("requires revisesId to be stated, and a uuid when it is not null", () => {
+    const base = { name: "n", manifest: {}, manifestHash: "h", source: "ai", designedBy: null };
+    expect(CreateManifestProposalInputSchema.safeParse(base).success).toBe(false);
+    expect(CreateManifestProposalInputSchema.safeParse({ ...base, revisesId: "nope" }).success).toBe(false);
+    expect(CreateManifestProposalInputSchema.safeParse({ ...base, revisesId: randomUUID() }).success).toBe(true);
   });
 });
 

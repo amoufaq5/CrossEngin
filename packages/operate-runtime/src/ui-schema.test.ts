@@ -94,6 +94,39 @@ describe("buildUiSchema", () => {
     }
   });
 
+  it("draws a list view's visible columns, in declared order, rather than the name heuristic", () => {
+    const m = {
+      entities: [
+        {
+          name: "Rental",
+          fields: [
+            { name: "title", type: { kind: "text" } },
+            { name: "status", type: { kind: "text" } },
+            { name: "customer", type: { kind: "text" } },
+            { name: "notes", type: { kind: "text" } },
+          ],
+        },
+        { name: "Bike", fields: [{ name: "title", type: { kind: "text" } }, { name: "notes", type: { kind: "text" } }] },
+      ],
+      views: {
+        "rental.list": {
+          kind: "list",
+          entity: "Rental",
+          columns: [
+            { field: "customer" },
+            { field: "notes", hidden: true, sortable: false, filterable: false },
+            { field: "title" },
+          ],
+        },
+      },
+    } as unknown as Manifest;
+    const s = buildUiSchema(m, new Date("2026-06-20T00:00:00Z"));
+    // `customer` matches no heuristic pattern, so only the view can put it first; the hidden one stays out.
+    expect(s.entities.find((e) => e.name === "Rental")?.listColumns).toEqual(["customer", "title"]);
+    // No view: the heuristic still answers.
+    expect(s.entities.find((e) => e.name === "Bike")?.listColumns).toEqual(["title"]);
+  });
+
   it("exposes per-entity access roles from manifest permissions", () => {
     const inv = entity("Invoice");
     expect(inv.access.read).toContain("erp_admin");

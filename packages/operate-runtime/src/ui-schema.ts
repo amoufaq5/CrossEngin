@@ -3,7 +3,7 @@ import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gat
 import type { Manifest } from "@crossengin/kernel/manifest";
 import type { Entity, Field } from "@crossengin/types/meta-schema";
 
-import { listConfigForEntity } from "./list-query.js";
+import { listConfigForEntity, listViewVisibleColumns } from "./list-query.js";
 import { manifestAssociationRoutes } from "./association.js";
 import type { SettingsStore, TenantSettings } from "./settings.js";
 import { entityCamel, resourceSlug } from "./slugs.js";
@@ -333,7 +333,7 @@ export function buildUiSchema(
           ? { ...uiField(f), readOnly: true }
           : uiField(f),
       ),
-      listColumns: pickListColumns(entity, []),
+      listColumns: pickListColumns(entity, listViewVisibleColumns(manifest, entity.name) ?? []),
       sortableFields: [...config.sortableFields],
       filterableFields: [...config.filterableFields],
       searchableFields: [...config.searchableFields],

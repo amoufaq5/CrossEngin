@@ -30,6 +30,7 @@ const DesignReviewRecordSchema = z
     designedBy: z.string().min(1).nullable(),
     createdAt: z.string().datetime({ offset: true }),
     updatedAt: z.string().datetime({ offset: true }),
+    revisesId: z.string().uuid().nullable(),
   })
   .strict();
 
@@ -49,6 +50,8 @@ export interface DesignReviewRecord {
   readonly designedBy: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** The proposal this one revises (ADR-0493), or `null`. */
+  readonly revisesId: string | null;
 }
 
 export interface DesignReviewListQuery {
@@ -73,7 +76,7 @@ export interface DesignReviewCounts {
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
 const SELECT_COLUMNS =
-  "id, tenant_id, name, description, manifest, manifest_hash, status, review_status, reviewed_by, reviewed_at, review_notes, provider_label, designed_by, created_at, updated_at";
+  "id, tenant_id, name, description, manifest, manifest_hash, status, review_status, reviewed_by, reviewed_at, review_notes, provider_label, designed_by, created_at, updated_at, revises_id";
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
@@ -225,6 +228,9 @@ export class PostgresDesignReviewStore {
       designedBy: row["designed_by"] == null ? null : String(row["designed_by"]),
       createdAt: isoOf(row["created_at"]),
       updatedAt: isoOf(row["updated_at"]),
+      // Handed to the strict parse as read: a UUID column arrives as a string, and anything else is
+      // refused by the schema rather than stringified into a value it never held.
+      revisesId: row["revises_id"] ?? null,
     });
   }
 

@@ -350,9 +350,12 @@ describe("buildDesignSystemPrompt", () => {
     // 9668 was twice the 4,834-character spec ADR-0368 measured. P2.2's field-grant syntax and its
     // worked instance in the example cost 1,223 more (8,749 → 9,972 with a 51-name parent), about
     // 350 input tokens per attempt at the estimator's 3.5 chars/token — the price of a design whose
-    // classified fields someone can read.
-    expect(buildDesignSystemPrompt({ parentPack: null }).length).toBeLessThan(10_500);
-    expect(withParent.length).toBeLessThan(10_500);
+    // classified fields someone can read. ADR-0493's list views — three spec lines and one view per
+    // example entity — cost 1,566 more (10,021 at the commit before it, measured on the built prompt,
+    // → 11,587), about 447 tokens per attempt: the price of a design whose list screens show the
+    // columns it chose rather than a name heuristic's.
+    expect(buildDesignSystemPrompt({ parentPack: null }).length).toBeLessThan(12_000);
+    expect(withParent.length).toBeLessThan(12_000);
     expect(withParent.length).toBeGreaterThan(buildDesignSystemPrompt({ parentPack: null }).length);
   });
 });
@@ -1950,5 +1953,194 @@ describe("a design on a deployment that serves a pack must extend that pack", ()
     expect(result.ok).toBe(false);
     expect(result.manifest).toBeNull();
     expect(result.attempts).toBe(MAX_DESIGN_ATTEMPTS);
+  });
+});
+
+describe("the design spec's list views (ADR-0493)", () => {
+  const example = ManifestSchema.parse(DESIGN_EXAMPLE_MANIFEST);
+
+  it("gives every example entity exactly one list view naming its own fields", () => {
+    const views = Object.values(example.views ?? {});
+    for (const entity of example.entities ?? []) {
+      const mine = views.filter((v) => v.kind === "list" && v.entity === entity.name);
+      expect(mine, entity.name).toHaveLength(1);
+      const own = new Set(entity.fields.map((f) => f.name));
+      const view = mine[0];
+      if (view?.kind !== "list") throw new Error("not a list view");
+      for (const c of view.columns) expect(own.has(c.field), `${entity.name}.${c.field}`).toBe(true);
+    }
+  });
+
+  it("keeps every classified column unsortable and unfilterable, and out of the default sort", () => {
+    // Non-vacuity: the example must carry classified columns for this to assert anything.
+    let classifiedColumns = 0;
+    for (const view of Object.values(example.views ?? {})) {
+      if (view.kind !== "list") continue;
+      const entity = (example.entities ?? []).find((e) => e.name === view.entity);
+      const classified = new Set(
+        (entity?.fields ?? []).filter((f) => f.classification !== undefined).map((f) => f.name),
+      );
+      for (const c of view.columns) {
+        if (!classified.has(c.field)) continue;
+        classifiedColumns += 1;
+        expect(c.sortable).toBe(false);
+        expect(c.filterable).toBe(false);
+      }
+      for (const s of view.sort) expect(classified.has(s.field)).toBe(false);
+    }
+    expect(classifiedColumns).toBeGreaterThanOrEqual(2);
+  });
+
+  it("states the view shape and the classified-column rule in the spec", () => {
+    const prompt = buildDesignSystemPrompt({ parentPack: null });
+    expect(prompt).toContain('Give EVERY entity exactly one list view: { kind: "list", entity: EntityName');
+    expect(prompt).toContain("must carry sortable: false and filterable: false and never appear in sort");
+  });
+});
+
+describe("designManifest — revising an existing proposal (ADR-0493)", () => {
+  const base = DESIGN_EXAMPLE_MANIFEST;
+
+  /** The example with a field added to ServiceVisit — what "add a due date" should produce. */
+  function withDueDate(): Record<string, unknown> {
+    const clone = JSON.parse(VALID_JSON) as { entities: { name: string; fields: unknown[] }[] };
+    const visit = clone.entities.find((e) => e.name === "ServiceVisit");
+    if (visit === undefined) throw new Error("example lost ServiceVisit");
+    visit.fields.push({ name: "due_date", type: { kind: "date" } });
+    return clone as unknown as Record<string, unknown>;
+  }
+
+  /** The example with ServiceVisit.quoted_price gone, and its grant and column with it. */
+  function withoutQuotedPrice(): Record<string, unknown> {
+    const clone = JSON.parse(VALID_JSON) as {
+      entities: { name: string; fields: { name: string }[] }[];
+      permissions: Record<string, { fields?: Record<string, unknown> }>;
+      views: Record<string, { columns: { field: string }[] }>;
+    };
+    const visit = clone.entities.find((e) => e.name === "ServiceVisit");
+    if (visit === undefined) throw new Error("example lost ServiceVisit");
+    visit.fields = visit.fields.filter((f) => f.name !== "quoted_price");
+    delete clone.permissions["ServiceVisit"]?.fields?.["quoted_price"];
+    const view = clone.views["service_visit.list"];
+    if (view !== undefined) view.columns = view.columns.filter((c) => c.field !== "quoted_price");
+    return clone as unknown as Record<string, unknown>;
+  }
+
+  it("shows the model the base and the instruction, and returns the full revised manifest", async () => {
+    const { provider, requests } = scriptedProvider([textTurn(JSON.stringify(withDueDate()))]);
+    const result = await designManifest({
+      provider,
+      description: "add a due date to service visits",
+      tenantId: DESIGN_TENANT,
+      parentPack: null,
+      revision: { previous: base, allowRemovals: false },
+    });
+    expect(result.ok).toBe(true);
+    const fields = (result.manifest?.["entities"] as { name: string; fields: { name: string }[] }[])
+      .find((e) => e.name === "ServiceVisit")
+      ?.fields.map((f) => f.name);
+    expect(fields).toContain("due_date");
+    expect(fields).toContain("quoted_price");
+    const user = requests[0]?.messages.find((m) => m.role === "user")?.content ?? "";
+    expect(user).toContain(VALID_JSON);
+    expect(user).toContain("add a due date to service visits");
+    expect(user).toContain("Do NOT remove or rename any entity, field, role, workflow or view");
+  });
+
+  it("corrects a revision that drops a field the person did not allow removing, then accepts the fix", async () => {
+    const { provider, requests } = scriptedProvider([
+      textTurn(JSON.stringify(withoutQuotedPrice())),
+      textTurn(JSON.stringify(withDueDate())),
+    ]);
+    const result = await designManifest({
+      provider,
+      description: "add a due date to service visits",
+      tenantId: DESIGN_TENANT,
+      parentPack: null,
+      revision: { previous: base, allowRemovals: false },
+    });
+    expect(result.ok).toBe(true);
+    expect(result.attempts).toBe(2);
+    expect(result.diagnosis[0]?.failure).toBe("revision_removed_content");
+    expect(result.diagnosis[0]?.issues).toEqual(["revision removed field ServiceVisit.quoted_price"]);
+    const corrective = requests[1]?.messages.at(-1)?.content ?? "";
+    expect(corrective).toContain("- field ServiceVisit.quoted_price");
+  });
+
+  it("fails as revision_removed_content when the model keeps dropping it", async () => {
+    const { provider } = scriptedProvider([textTurn(JSON.stringify(withoutQuotedPrice()))]);
+    const result = await designManifest({
+      provider,
+      description: "add a due date to service visits",
+      tenantId: DESIGN_TENANT,
+      parentPack: null,
+      revision: { previous: base, allowRemovals: false },
+    });
+    expect(result.ok).toBe(false);
+    expect(result.failure).toBe("revision_removed_content");
+    expect(result.fault).toBe("manifest_content");
+    expect(result.attempts).toBe(MAX_DESIGN_ATTEMPTS);
+  });
+
+  it("accepts the removal when the person allowed it", async () => {
+    const { provider, requests } = scriptedProvider([textTurn(JSON.stringify(withoutQuotedPrice()))]);
+    const result = await designManifest({
+      provider,
+      description: "remove the quoted price",
+      tenantId: DESIGN_TENANT,
+      parentPack: null,
+      revision: { previous: base, allowRemovals: true },
+    });
+    expect(result.ok).toBe(true);
+    expect(requests[0]?.messages.find((m) => m.role === "user")?.content).toContain(
+      "The change may remove or rename",
+    );
+  });
+
+  it("refuses a base the kernel no longer reads without calling the provider", async () => {
+    const { provider, requests } = scriptedProvider([textTurn(VALID_JSON)]);
+    const result = await designManifest({
+      provider,
+      description: "add a due date",
+      tenantId: DESIGN_TENANT,
+      parentPack: null,
+      revision: { previous: { manifestVersion: "9.9" }, allowRemovals: false },
+    });
+    expect(result.failure).toBe("revision_base_unreadable");
+    expect(result.attempts).toBe(0);
+    expect(requests).toHaveLength(0);
+  });
+
+  it("refuses a base too large to come back whole within the output budget, without calling the provider", async () => {
+    const { provider, requests } = scriptedProvider([textTurn(VALID_JSON)]);
+    // The example's compact JSON is a few thousand characters; 200 output tokens cannot return it.
+    const result = await designManifest({
+      provider,
+      description: "add a due date",
+      tenantId: DESIGN_TENANT,
+      parentPack: null,
+      maxTokens: 200,
+      revision: { previous: base, allowRemovals: false },
+    });
+    expect(result.failure).toBe("revision_base_too_large");
+    expect(result.fault).toBe("request");
+    expect(requests).toHaveLength(0);
+  });
+
+  it("still holds a revision to the parent lineage", async () => {
+    const child = exampleExtending("operate-erp/core") as unknown as Record<string, unknown>;
+    const lost = { ...withDueDate() };
+    const { provider } = scriptedProvider([textTurn(JSON.stringify(lost))]);
+    const result = await designManifest({
+      provider,
+      description: "add a due date",
+      tenantId: DESIGN_TENANT,
+      parentPack: { slug: "operate-erp/core", entityNames: ["Account"] },
+      revision: { previous: child, allowRemovals: false },
+      maxAttempts: 1,
+    });
+    // The revised manifest dropped meta.extends, so it would replace the ERP on activation.
+    expect(result.failure).toBe("cross_validation_failed");
+    expect(result.issues.join(" ")).toContain("meta.extends must be exactly");
   });
 });

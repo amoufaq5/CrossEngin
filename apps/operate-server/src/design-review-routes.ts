@@ -8,6 +8,7 @@ import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gat
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 import { z } from "zod";
 
+import { revisionFragmentFor, type RevisionFragment } from "./design-revision.js";
 import {
   LINEAGE_UNRESOLVED_WARNING_CODE,
   type DiffBaseline,
@@ -69,6 +70,8 @@ export interface DesignReviewRecordLike {
   readonly designedBy: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** The proposal this one revises (ADR-0493), or `null`. */
+  readonly revisesId: string | null;
 }
 
 export interface DesignReviewListQueryLike {
@@ -655,8 +658,26 @@ function buildGetHandler(ctx: DesignReviewContext): Handler {
       risk: ctx.assessRisk(review.manifest),
       ...schemaFragment(ctx.projectSchema, review.manifest),
       ...diff,
+      ...(await reviewRevisionFragment(ctx, review)),
     });
   };
+}
+
+/**
+ * What a revision dropped from the proposal it revises (ADR-0493), for the reviewer. The diff above
+ * compares the proposal with what the tenant is **served**, which for a revision of a draft is not
+ * the manifest it was revised from — so a removal relative to the base would otherwise be visible to
+ * nobody who approves it. The base is read through the same cross-tenant review scope and admitted
+ * only when it belongs to the proposal's own tenant: an id from another tenant names nothing here.
+ */
+async function reviewRevisionFragment(
+  ctx: DesignReviewContext,
+  review: DesignReviewRecordLike,
+): Promise<{ readonly revision?: RevisionFragment }> {
+  if (review.revisesId === null) return {};
+  const found = await ctx.store.getById(review.revisesId);
+  const base = found !== null && found.tenantId === review.tenantId ? found : null;
+  return { revision: revisionFragmentFor(review.revisesId, base, review.manifest) };
 }
 
 /**

@@ -4,9 +4,10 @@
 
 import type { ManifestDiffView } from "@/components/DiffView";
 import type { ManifestView } from "@/components/SchemaView";
+import type { RevisionFragment } from "@/lib/revision";
 import { handleUnauthorized } from "@/lib/unauthorized";
 
-export type { ManifestDiffView, ManifestView };
+export type { ManifestDiffView, ManifestView, RevisionFragment };
 
 export type ProposalStatus = "draft" | "active" | "archived";
 
@@ -21,6 +22,8 @@ export interface Proposal {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly activatedAt: string | null;
+  /** The proposal this one revises (ADR-0493); absent from a server older than revisions. */
+  readonly revisesId?: string | null;
 }
 
 export interface ProposalEntitySummary {
@@ -46,6 +49,8 @@ export interface DesignResult {
   readonly schema?: ManifestView;
   /** Absent when the server has no differ wired — render nothing. */
   readonly diff?: ManifestDiffView;
+  /** Present only on a revision (ADR-0493). */
+  readonly revision?: RevisionFragment;
 }
 
 export type DesignJobStatus = "queued" | "running" | "succeeded" | "failed";
@@ -81,6 +86,7 @@ export interface DesignJobPoll {
   readonly summary?: DesignSummary | null;
   readonly schema?: ManifestView | null;
   readonly diff?: ManifestDiffView | null;
+  readonly revision?: RevisionFragment;
 }
 
 export interface DesignInput {
@@ -251,6 +257,33 @@ export async function startDesignJob(input: DesignInput): Promise<DesignJob> {
   const body: { description: string; name?: string } = { description: input.description };
   if (input.name !== undefined && input.name.trim() !== "") body.name = input.name.trim();
   const res = await fetch(apiPath("/design/jobs"), {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) await throwDesignError(res);
+  const json = (await res.json()) as { job: DesignJob };
+  return json.job;
+}
+
+export interface RevisionInput {
+  readonly instruction: string;
+  readonly name?: string;
+  /** The person's statement that the instruction removes or renames something. */
+  readonly allowRemovals: boolean;
+}
+
+/**
+ * Starts a revision of an existing proposal (ADR-0493). It answers a design job polled exactly as a
+ * design's is, and finishes as a NEW draft: the proposal revised is never changed.
+ */
+export async function reviseProposal(id: string, input: RevisionInput): Promise<DesignJob> {
+  const body: { instruction: string; name?: string; allowRemovals: boolean } = {
+    instruction: input.instruction,
+    allowRemovals: input.allowRemovals,
+  };
+  if (input.name !== undefined && input.name.trim() !== "") body.name = input.name.trim();
+  const res = await fetch(apiPath(`/manifests/${encodeURIComponent(id)}/revise`), {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify(body),

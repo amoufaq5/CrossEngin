@@ -11,6 +11,7 @@
  */
 
 import type { AiManifestCreateInput, DesignResultLike } from "./ai-design-routes.js";
+import type { DesignRevision } from "./design-revision.js";
 
 export const DESIGN_JOB_MAX_ATTEMPTS = 3;
 
@@ -82,6 +83,7 @@ export type ProgressingDesignerLike = (input: {
   tenantId: string;
   description: string;
   name?: string;
+  revision?: DesignRevision;
   onProgress?: (progress: DesignProgressLike) => void;
 }) => Promise<DesignResultLike>;
 
@@ -102,6 +104,12 @@ export interface DesignRunnerInput {
   readonly name: string;
   /** The principal that requested the job, carried to the proposal it creates (H-28). */
   readonly designedBy: string | null;
+  /**
+   * The proposal this job revises and what the model is shown of it (ADR-0493), or `null` for a
+   * design from a description. Required and nullable, so a caller cannot start a revision job that
+   * forgets to record what it revises.
+   */
+  readonly revision: (DesignRevision & { readonly revisesId: string }) | null;
 }
 
 const MAX_ERROR_CHARS = 500;
@@ -116,6 +124,9 @@ function failureMessage(result: DesignResultLike): string {
   if (result.failure === "monthly_budget_exhausted") {
     return result.issues[0] ?? "the monthly AI design budget cannot absorb this design";
   }
+  // Refused before any call (a revision base that cannot be read or cannot come back whole):
+  // "failed after 0 attempts" names no cause, and the issue does.
+  if (result.attempts === 0 && result.issues[0] !== undefined) return result.issues[0];
   const plural = result.attempts === 1 ? "attempt" : "attempts";
   return `design failed after ${String(result.attempts)} ${plural}`;
 }
@@ -169,10 +180,14 @@ export async function runDesignJob(
   enqueue(async () => jobs.updateProgress(tenantId, jobId, { status: "running", phase: "generating" }));
 
   try {
+    const revision = input.revision;
     const result = await designer({
       tenantId,
       description: input.description,
       name: input.name,
+      ...(revision !== null
+        ? { revision: { previous: revision.previous, allowRemovals: revision.allowRemovals } }
+        : {}),
       onProgress: (progress: DesignProgressLike): void => {
         enqueue(async () =>
           jobs.updateProgress(tenantId, jobId, {
@@ -208,6 +223,7 @@ export async function runDesignJob(
       source: "ai",
       providerLabel: result.providerLabel,
       designedBy: input.designedBy,
+      revisesId: revision?.revisesId ?? null,
     });
     await settle(async () =>
       jobs.succeed(tenantId, jobId, { proposalId: proposal.id, providerLabel: result.providerLabel }),

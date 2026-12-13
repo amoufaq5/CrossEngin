@@ -222,6 +222,29 @@ function withReferenceFilters(
   return [...set];
 }
 
+/** The first list view targeting the entity: the one spelling of "which view governs this list". */
+function listViewFor(manifest: Manifest, entity: string): ListViewLike | undefined {
+  const views = Object.values(manifest.views ?? {}) as ReadonlyArray<ListViewLike>;
+  return views.find((v) => v.kind === "list" && v.entity === entity);
+}
+
+/**
+ * The columns the entity's list view declares visible, in declared order, or `null` when no list
+ * view targets it (ADR-0493).
+ *
+ * `buildUiSchema` used to pass `[]` to its column picker for every entity, so a declared view's
+ * columns reached the sort, filter and search surfaces through `listConfigForEntity` and never the
+ * columns the console draws — measured on a design declaring `title, status, customer`, the served
+ * list showed `title, status` from a name heuristic. Exported beside the config rather than folded
+ * into `ListConfig`, because the config is constructed by hand in many places and only the UI
+ * schema asks this.
+ */
+export function listViewVisibleColumns(manifest: Manifest, entity: string): readonly string[] | null {
+  const view = listViewFor(manifest, entity);
+  if (view === undefined) return null;
+  return (view.columns ?? []).filter((c) => c.hidden !== true).map((c) => c.field);
+}
+
 /**
  * Derives the `ListConfig` for an entity from the first `ListView` in the
  * manifest that targets it: default page size + default sort + the set of
@@ -232,8 +255,7 @@ function withReferenceFilters(
  */
 export function listConfigForEntity(manifest: Manifest, entity: string): ListConfig {
   const fields = entityFieldNames(manifest, entity);
-  const views = Object.values(manifest.views ?? {}) as ReadonlyArray<ListViewLike>;
-  const view = views.find((v) => v.kind === "list" && v.entity === entity);
+  const view = listViewFor(manifest, entity);
   if (view === undefined) {
     return {
       defaultLimit: DEFAULT_PAGE_SIZE,

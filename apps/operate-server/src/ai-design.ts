@@ -39,6 +39,15 @@ import {
   tryValidateManifest,
   type Manifest,
 } from "@crossengin/kernel/manifest";
+import {
+  buildRevisionUserPrompt,
+  formatRevisionRemoval,
+  parseRevisionBase,
+  removalCorrectiveMessage,
+  revisionBaseLimitChars,
+  revisionRemovals,
+  type DesignRevision,
+} from "./design-revision.js";
 
 export interface DesignCompletionProvider {
   complete(req: CompletionRequest): AsyncIterable<CompletionChunk>;
@@ -75,6 +84,9 @@ export const DESIGN_FAILURE_KINDS = [
   "not_a_manifest",
   "schema_invalid",
   "cross_validation_failed",
+  "revision_base_unreadable",
+  "revision_base_too_large",
+  "revision_removed_content",
 ] as const;
 export type DesignFailureKind = (typeof DESIGN_FAILURE_KINDS)[number];
 
@@ -97,6 +109,12 @@ export const DESIGN_FAILURE_FAULT: Readonly<Record<DesignFailureKind, DesignFaul
   not_a_manifest: "model_output",
   schema_invalid: "manifest_content",
   cross_validation_failed: "manifest_content",
+  // A stored base the kernel no longer reads, or one too large to come back whole in one reply, is a
+  // property of what the person asked to revise: nothing is sent.
+  revision_base_unreadable: "request",
+  revision_base_too_large: "request",
+  // A revision that dropped what the base declared, when the person said it removes nothing.
+  revision_removed_content: "manifest_content",
 };
 
 const SHAPE_FAILURE: Readonly<Record<DesignOutputShape, DesignFailureKind | null>> = {
@@ -161,8 +179,11 @@ export type DesignProgressListener = (progress: DesignProgress) => void;
 export type ManifestDesigner = (input: {
   /** The tenant the design is for: carried to the provider request and charged the spend. */
   tenantId: string;
+  /** The business description, or for a revision the person's instruction. */
   description: string;
   name?: string;
+  /** Present when this design revises an existing proposal (ADR-0493); absent is a design from nothing. */
+  revision?: DesignRevision;
   onProgress?: DesignProgressListener;
 }) => Promise<DesignResult>;
 
@@ -330,6 +351,35 @@ export const DESIGN_EXAMPLE_MANIFEST: Record<string, unknown> = {
       ],
     },
   },
+  // One list view per entity (ADR-0493): its columns are what the console draws, its sort and page
+  // size what the list route defaults to, and a column is the only way a field becomes sortable —
+  // and, but for the lifecycle state field and reference fields, which `listConfigForEntity` always
+  // makes filterable, the only way it becomes filterable. A classified field is shown and is
+  // neither, so its value does not ride in a paging cursor or answer a filter probe (ADR-0357).
+  views: {
+    "customer.list": {
+      kind: "list",
+      entity: "Customer",
+      columns: [
+        { field: "display_name" },
+        { field: "contact_email", sortable: false, filterable: false },
+      ],
+      sort: [{ field: "display_name", direction: "asc" }],
+      pageSize: 25,
+    },
+    "service_visit.list": {
+      kind: "list",
+      entity: "ServiceVisit",
+      columns: [
+        { field: "title" },
+        { field: "status" },
+        { field: "customer" },
+        { field: "quoted_price", sortable: false, filterable: false },
+      ],
+      sort: [{ field: "title", direction: "asc" }],
+      pageSize: 25,
+    },
+  },
 };
 
 /**
@@ -401,7 +451,10 @@ export function buildDesignSystemPrompt(opts: {
     '- Each state: { name (snake_case), label: { en: string }, category: "active"|"terminal" }. initialState must be one of them; every state must be reachable from initialState by following transitions; no transition may lead out of a "terminal" state.',
     '- Each transition: { name (snake_case), from: state_name | [state_names], to: state_name, trigger: { kind: "userAction" } }. Every from and every to MUST be the name of a declared state.',
     "- Say who may fire each transition: permissions.<Entity>.transitions = { <transition_name>: { roles: [...] } }. A name used there must be a transition declared in that entity's workflow, and the roles must be declared in roles.",
-    "- Every reference target, relation endpoint, permission entity, workflow entity, and granted role must resolve to something declared in the same manifest.",
+    '- views: record keyed by view id like "customer.list". Give EVERY entity exactly one list view: { kind: "list", entity: EntityName, columns: [{ field: field_name, sortable?: boolean, filterable?: boolean }], sort: [{ field: field_name, direction: "asc"|"desc" }], pageSize: 25 }.',
+    "- A view's columns are what the list screen shows, in order: name 3 to 6 of that entity's own declared fields. Only a column can be sorted on, and sort must name a column.",
+    "- A classified field may be a column but must carry sortable: false and filterable: false and never appear in sort, so its value is not exposed through sorting or filtering.",
+    "- Every reference target, relation endpoint, permission entity, workflow entity, view entity, and granted role must resolve to something declared in the same manifest.",
     "",
     parent !== null
       ? `Example of a complete valid manifest extending "${parent.slug}". Its entity names are outside the parent's list; yours must be too:`
@@ -712,6 +765,12 @@ export async function designManifest(opts: {
    * activation replaces the tenant's ERP — so the compiler asks rather than defaulting.
    */
   parentPack: DesignParentPack | null;
+  /**
+   * The proposal this design revises (ADR-0493). `description` is then the instruction, the model
+   * is shown the base manifest, and an attempt that drops something the base declared is a
+   * `revision_removed_content` failure unless the person allowed removals.
+   */
+  revision?: DesignRevision;
   name?: string;
   model?: string;
   maxTokens?: number;
@@ -794,12 +853,48 @@ export async function designManifest(opts: {
     );
   }
 
-  const userPrompt = [
-    "Design a CrossEngin manifest for this business:",
-    "",
-    opts.description,
-    ...(opts.name !== undefined ? ["", `Application name: ${opts.name}`] : []),
-  ].join("\n");
+  // Read before any call: a base the kernel cannot read, or one that cannot come back whole within
+  // the output budget, is refused here and costs nothing.
+  const revision = opts.revision;
+  let revisionBase: Manifest | null = null;
+  let previousJson = "";
+  if (revision !== undefined) {
+    revisionBase = parseRevisionBase(revision.previous);
+    if (revisionBase === null) {
+      return fail(
+        "revision_base_unreadable",
+        ["the proposal being revised no longer parses as a manifest, so it cannot be shown to the model"],
+        0,
+        null,
+      );
+    }
+    previousJson = JSON.stringify(revision.previous);
+    const limit = revisionBaseLimitChars(maxTokens, MAX_DESIGN_RESPONSE_CHARS);
+    if (previousJson.length > limit) {
+      return fail(
+        "revision_base_too_large",
+        [
+          `the proposal being revised is ${previousJson.length.toString()} characters of JSON; a revision answers with the whole manifest, and ${limit.toString()} is the most this deployment's output budget can return`,
+        ],
+        0,
+        null,
+      );
+    }
+  }
+
+  const userPrompt =
+    revision !== undefined
+      ? buildRevisionUserPrompt({
+          instruction: opts.description,
+          previousJson,
+          allowRemovals: revision.allowRemovals,
+        })
+      : [
+          "Design a CrossEngin manifest for this business:",
+          "",
+          opts.description,
+          ...(opts.name !== undefined ? ["", `Application name: ${opts.name}`] : []),
+        ].join("\n");
   const messages: LlmMessage[] = [
     { role: "system", content: buildDesignSystemPrompt({ parentPack: opts.parentPack }) },
     { role: "user", content: userPrompt },
@@ -1132,6 +1227,24 @@ export async function designManifest(opts: {
     let crossIssues: readonly string[];
     try {
       const result = tryValidateManifest(manifest);
+      // After validation, so the removal check runs on a manifest the platform accepts and a
+      // corrective message about removals is never mixed with one about broken references.
+      const removals =
+        result.ok && revision !== undefined && revisionBase !== null && !revision.allowRemovals
+          ? revisionRemovals(revisionBase, manifest)
+          : [];
+      if (removals.length > 0) {
+        record(
+          "revision_removed_content",
+          removals.slice(0, MAX_FEEDBACK_ISSUES).map((r) => `revision removed ${formatRevisionRemoval(r)}`),
+          text.length,
+          classified.shape,
+          classified.wrapper,
+        );
+        messages.push({ role: "assistant", content: truncate(text, MAX_ASSISTANT_ECHO_CHARS) });
+        messages.push({ role: "user", content: removalCorrectiveMessage(removals) });
+        continue;
+      }
       if (result.ok) {
         diagnosis.push({
           attempt: attemptNumber,
@@ -1204,6 +1317,7 @@ export function buildDesignDesigner(opts: {
     tenantId: string;
     description: string;
     name?: string;
+    revision?: DesignRevision;
     onProgress?: DesignProgressListener;
   }): Promise<DesignResult> => {
     // A per-call listener replaces the builder-level one rather than composing with it,
@@ -1231,6 +1345,7 @@ export function buildDesignDesigner(opts: {
           }
         : {}),
       ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.revision !== undefined ? { revision: input.revision } : {}),
       ...(opts.model !== undefined ? { model: opts.model } : {}),
       ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
       ...(opts.providerLabel !== undefined ? { providerLabel: opts.providerLabel } : {}),

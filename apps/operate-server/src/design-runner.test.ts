@@ -179,7 +179,7 @@ function harness(designer: ProgressingDesignerLike): Harness {
   };
 }
 
-const INPUT = { description: "A CRM for plumbers", name: "Plumber CRM", designedBy: "u_designer" };
+const INPUT = { description: "A CRM for plumbers", name: "Plumber CRM", designedBy: "u_designer", revision: null };
 
 describe("design-runner — constants", () => {
   it("caps design retries at three attempts", () => {
@@ -219,12 +219,41 @@ describe("design-runner — happy path", () => {
           // The principal that requested the job, carried across the async boundary so a review of
           // the resulting proposal can refuse that principal's own approval.
           designedBy: "u_designer",
+          revisesId: null,
         },
       },
     ]);
     expect(h.jobs.succeedCalls).toEqual([
       { tenantId: TENANT, id: JOB_ID, proposalId: "aim_0001", providerLabel: "anthropic/claude-sonnet-4-6" },
     ]);
+  });
+
+  it("hands a revision's base to the designer and records what the new proposal revises (ADR-0493)", async () => {
+    const seen: unknown[] = [];
+    const h = harness(async (input) => {
+      seen.push(input.revision);
+      return okResult();
+    });
+    const previous = { manifestVersion: "1.0", entities: [{ name: "Rental" }] };
+    await runDesignJob(h.opts, TENANT, JOB_ID, {
+      ...INPUT,
+      description: "add a due date to Rentals",
+      revision: { revisesId: "00000000-0000-4000-8000-0000000000b1", previous, allowRemovals: false },
+    });
+    // The id is the runner's to record, not the designer's to see.
+    expect(seen).toEqual([{ previous, allowRemovals: false }]);
+    expect(h.manifests.createCalls[0]?.input.revisesId).toBe("00000000-0000-4000-8000-0000000000b1");
+    expect(h.manifests.createCalls[0]?.input.description).toBe("add a due date to Rentals");
+  });
+
+  it("passes no revision to the designer for a design from a description", async () => {
+    const seen: unknown[] = [];
+    const h = harness(async (input) => {
+      seen.push("revision" in input);
+      return okResult();
+    });
+    await runDesignJob(h.opts, TENANT, JOB_ID, INPUT);
+    expect(seen).toEqual([false]);
   });
 
   it("forwards retry progress with the attempt number and interim issues", async () => {
@@ -259,6 +288,24 @@ describe("design-runner — failure paths", () => {
         providerLabel: "anthropic/claude-sonnet-4-6",
       },
     ]);
+  });
+
+  it("names the cause, not an attempt count, when the design was refused before any call", async () => {
+    const h = harness(
+      designerEmitting(
+        [],
+        okResult({
+          ok: false,
+          manifest: null,
+          manifestHash: null,
+          attempts: 0,
+          failure: "revision_base_too_large",
+          issues: ["the proposal being revised is 40000 characters of JSON"],
+        }),
+      ),
+    );
+    await runDesignJob(h.opts, TENANT, JOB_ID, INPUT);
+    expect(h.jobs.failCalls[0]?.error).toBe("the proposal being revised is 40000 characters of JSON");
   });
 
   it("fails an ok result whose manifest is missing", async () => {

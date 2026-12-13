@@ -2215,6 +2215,14 @@ describe("table column shapes", () => {
     );
   });
 
+  it("META_OPERATE_TENANT_MANIFESTS records which proposal a revision revises, nullable and unreferenced (ADR-0493)", () => {
+    const col = META_OPERATE_TENANT_MANIFESTS.columns.find((c) => c.name === "revises_id");
+    expect(col?.type).toBe("UUID");
+    expect(col?.notNull).toBe(false);
+    expect(col?.references).toBeUndefined();
+    expect(col?.default).toBeUndefined();
+  });
+
   it("META_OPERATE_TENANT_MANIFESTS carries the platform review columns", () => {
     const byName = (n: string) => META_OPERATE_TENANT_MANIFESTS.columns.find((c) => c.name === n);
     const review = byName("review_status");

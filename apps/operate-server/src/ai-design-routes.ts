@@ -6,7 +6,7 @@ import {
   type HandlerOutput,
   type PrincipalRoles,
 } from "@crossengin/api-gateway-runtime";
-import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
+import type { ExtraGatewayRoute, OpenApiRouteRefusal } from "@crossengin/operate-runtime";
 import { z } from "zod";
 
 import type { ActivationCheck } from "./activation-check.js";
@@ -19,6 +19,12 @@ import {
   type ManifestProjector,
   type ReviewStatusLike,
 } from "./design-review-routes.js";
+import {
+  parseRevisionBase,
+  revisionFragmentFor,
+  type DesignRevision,
+  type RevisionFragment,
+} from "./design-revision.js";
 import {
   DESIGN_JOB_MAX_ATTEMPTS,
   type DesignJobStoreLike,
@@ -54,6 +60,8 @@ export interface AiManifestRecordLike {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly activatedAt: string | null;
+  /** The proposal this one revises (ADR-0493), or `null` for a design from a description. */
+  readonly revisesId: string | null;
 }
 
 export interface AiManifestCreateInput {
@@ -65,6 +73,11 @@ export interface AiManifestCreateInput {
   readonly providerLabel?: string | null;
   /** The requesting principal, which the review route refuses as the approver (H-28). */
   readonly designedBy: string | null;
+  /**
+   * The proposal this one revises, or `null`. Required and nullable, like `designedBy`: an omitted
+   * key would let a writer forget the one fact that tells a revision from a fresh design.
+   */
+  readonly revisesId: string | null;
 }
 
 export interface AiManifestListQuery {
@@ -102,6 +115,7 @@ export type ManifestDesignerLike = (input: {
   tenantId: string;
   description: string;
   name?: string;
+  revision?: DesignRevision;
 }) => Promise<DesignResultLike>;
 
 /**
@@ -196,6 +210,34 @@ export const DesignRequestSchema = z.object({
 export type DesignRequest = z.infer<typeof DesignRequestSchema>;
 
 export const DEFAULT_PROPOSAL_NAME = "Untitled system";
+
+/**
+ * A revision request (ADR-0493). `allowRemovals` defaults to false at this boundary, which is the
+ * refusing direction: a revision the person did not say removes anything is held to removing
+ * nothing, and a model that drops an entity anyway is corrected and, failing that, refused.
+ */
+export const RevisionRequestSchema = z
+  .object({
+    instruction: z.string().trim().min(1).max(4000),
+    name: z.string().min(1).max(200).optional(),
+    allowRemovals: z.boolean().default(false),
+  })
+  .strict();
+export type RevisionRequest = z.infer<typeof RevisionRequestSchema>;
+
+/**
+ * The revision fragment for a proposal in this tenant: the base is read through the tenant's own
+ * store, so an id naming another tenant's proposal reads as gone (ADR-0493).
+ */
+export async function revisionFragment(
+  store: Pick<AiManifestStore, "getById">,
+  tenantId: string,
+  proposal: AiManifestRecordLike,
+): Promise<{ readonly revision?: RevisionFragment }> {
+  if (proposal.revisesId === null) return {};
+  const base = await store.getById(tenantId, proposal.revisesId);
+  return { revision: revisionFragmentFor(proposal.revisesId, base, proposal.manifest) };
+}
 
 function json(status: number, body: unknown): HandlerOutput {
   return { kind: "json", status, body };
@@ -320,6 +362,7 @@ function buildDesignHandler(ctx: AiDesignContext): Handler {
       source: "ai",
       providerLabel: result.providerLabel,
       designedBy: designerOf(principal),
+      revisesId: null,
     });
     return json(201, { proposal, summary: ctx.summarize(proposal.manifest) });
   };
@@ -353,10 +396,91 @@ function buildDesignJobCreateHandler(ctx: AiDesignContext): Handler {
       description: parsed.data.description,
       name,
       designedBy: designerOf(principal),
+      revision: null,
     });
     return json(202, { job });
   };
 }
+
+/**
+ * `POST /v1/ai/manifests/{id}/revise` (ADR-0493): a design whose input is an existing proposal and an
+ * instruction. It is a design and not an assist call — the same designer loop, the same gates, the
+ * same job — and its result is a NEW draft proposal: the base is read and never written, so revising
+ * the active manifest leaves the tenant served exactly what it was until the new draft goes through
+ * review and activation like any other.
+ */
+function buildReviseHandler(ctx: AiDesignContext): Handler {
+  return async ({ principal, params, parsedBody }) => {
+    const denial = guard(ctx, principal);
+    if (denial !== null) return denial;
+    const tenant = tenantOf(principal);
+    if (tenant === null) return json(400, { error: "tenant_required" });
+    if (ctx.designer === null) {
+      return json(503, { error: "ai_unavailable", detail: "no AI provider configured" });
+    }
+    const { jobs, startJob } = ctx;
+    if (jobs === undefined || startJob === undefined) {
+      return json(503, { error: "async_unavailable", detail: "no design job store configured" });
+    }
+    const parsed = RevisionRequestSchema.safeParse(parsedBody ?? {});
+    if (!parsed.success) return json(400, { error: "invalid_request", detail: parsed.error.issues });
+    const id = params["id"] ?? "";
+    const base = await ctx.store.getById(tenant, id);
+    if (base === null) return json(404, { error: "proposal_not_found", detail: id });
+    if (base.status === "archived") {
+      return json(409, {
+        error: "revision_base_archived",
+        detail: "an archived proposal is not revised; activate it, or revise a draft or the active proposal",
+      });
+    }
+    // Before the gates and the job: a base the kernel no longer reads cannot be shown to the model,
+    // and saying so costs the tenant nothing.
+    if (parseRevisionBase(base.manifest) === null) {
+      return json(422, {
+        error: "revision_base_unreadable",
+        detail: "that proposal no longer parses as a manifest, so it cannot be revised",
+      });
+    }
+    const admitted = await admitDesign(ctx, tenant);
+    if (admitted !== null) return admitted;
+    const name = parsed.data.name ?? base.name;
+    const job = await jobs.create(tenant, {
+      name,
+      description: parsed.data.instruction,
+      maxAttempts: DESIGN_JOB_MAX_ATTEMPTS,
+    });
+    startJob(tenant, job.id, {
+      description: parsed.data.instruction,
+      name,
+      designedBy: designerOf(principal),
+      revision: {
+        revisesId: base.id,
+        previous: base.manifest,
+        allowRemovals: parsed.data.allowRemovals,
+      },
+    });
+    return json(202, { job, revisesId: base.id });
+  };
+}
+
+/** The 503s the revise route answers itself, for the API description (ADR-0485). */
+export const REVISE_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  {
+    status: "503",
+    code: "ai_unavailable",
+    sentence: "No AI provider is configured on this deployment, so nothing can be revised.",
+  },
+  {
+    status: "503",
+    code: "async_unavailable",
+    sentence: "No design job store is configured, so a revision cannot be queued.",
+  },
+  {
+    status: "503",
+    code: "ai_budget_unavailable",
+    sentence: "The tenant's AI budget ledger could not be read, so no revision was started. Retryable.",
+  },
+];
 
 function buildDesignJobGetHandler(ctx: AiDesignContext): Handler {
   return async ({ principal, params }) => {
@@ -390,6 +514,7 @@ function buildDesignJobGetHandler(ctx: AiDesignContext): Handler {
       summary: proposal === null ? null : ctx.summarize(proposal.manifest),
       ...(proposal === null ? {} : schemaFragment(ctx.projectSchema, proposal.manifest)),
       ...diff,
+      ...(proposal === null ? {} : await revisionFragment(ctx.store, tenant, proposal)),
     });
   };
 }
@@ -436,6 +561,7 @@ function buildGetHandler(ctx: AiDesignContext): Handler {
       summary: ctx.summarize(proposal.manifest),
       ...schemaFragment(ctx.projectSchema, proposal.manifest),
       ...diff,
+      ...(await revisionFragment(ctx.store, tenant, proposal)),
     });
   };
 }
@@ -518,8 +644,8 @@ function buildArchiveHandler(ctx: AiDesignContext): Handler {
 
 /**
  * The in-product AI Architect routes to inject via the gateway's `extraRoutes` hook.
- * The table is fixed at seven routes whether or not async mode is wired — the job
- * handlers self-503 — so the route table never varies with deployment config.
+ * The table is fixed at eight routes whether or not async mode is wired — the job
+ * handlers and the revise route self-503 — so the route table never varies with deployment config.
  */
 export function buildAiDesignRoutes(ctx: AiDesignContext): readonly ExtraGatewayRoute[] {
   const v = (
@@ -551,6 +677,11 @@ export function buildAiDesignRoutes(ctx: AiDesignContext): readonly ExtraGateway
       ["v1", "ai", "manifests", { param: "id" }, "archive"],
       buildArchiveHandler(ctx),
     ),
+    {
+      route: route("ai.manifests.revise", "POST", ["v1", "ai", "manifests", { param: "id" }, "revise"]),
+      handler: buildReviseHandler(ctx),
+      refusals: REVISE_ROUTE_REFUSALS,
+    },
   ];
 }
 

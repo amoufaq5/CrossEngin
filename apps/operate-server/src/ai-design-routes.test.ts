@@ -17,6 +17,8 @@ import {
   type ManifestDesignerLike,
 } from "./ai-design-routes.js";
 import type { ActivationCheck, ActivationRefusal } from "./activation-check.js";
+import { DESIGN_EXAMPLE_MANIFEST } from "./ai-design.js";
+import type { DesignRunnerInput } from "./design-runner.js";
 import type { ManifestProposalStatus } from "./tenant-manifests.js";
 import type {
   ActiveManifestSourceLike,
@@ -61,6 +63,7 @@ class FakeStore implements AiManifestStore {
       createdAt: at,
       updatedAt: at,
       activatedAt: null,
+      revisesId: input.revisesId,
     };
     this.records.set(record.id, record);
     return record;
@@ -308,6 +311,7 @@ const ALL_OPS = [
   "ai.manifests.get",
   "ai.manifests.activate",
   "ai.manifests.archive",
+  "ai.manifests.revise",
 ] as const;
 
 interface StartedJob {
@@ -342,9 +346,9 @@ function pathOf(route: { pathSegments: readonly unknown[] }): string {
 }
 
 describe("ai-design-routes — route table", () => {
-  it("builds exactly the seven AI Architect routes with exact ids, methods, and paths", () => {
+  it("builds exactly the eight AI Architect routes with exact ids, methods, and paths", () => {
     const routes = buildAiDesignRoutes(makeCtx());
-    expect(routes).toHaveLength(7);
+    expect(routes).toHaveLength(8);
     const table = routes.map((r) => [r.route.operationId, r.route.method, pathOf(r.route)]);
     expect(table).toEqual([
       ["ai.design", "POST", "v1/ai/design"],
@@ -354,12 +358,13 @@ describe("ai-design-routes — route table", () => {
       ["ai.manifests.get", "GET", "v1/ai/manifests/:id"],
       ["ai.manifests.activate", "POST", "v1/ai/manifests/:id/activate"],
       ["ai.manifests.archive", "POST", "v1/ai/manifests/:id/archive"],
+      ["ai.manifests.revise", "POST", "v1/ai/manifests/:id/revise"],
     ]);
   });
 
   it("keeps the route table stable when async mode is not wired", () => {
-    expect(buildAiDesignRoutes(makeCtx())).toHaveLength(7);
-    expect(buildAiDesignRoutes(makeJobCtx().ctx)).toHaveLength(7);
+    expect(buildAiDesignRoutes(makeCtx())).toHaveLength(8);
+    expect(buildAiDesignRoutes(makeJobCtx().ctx)).toHaveLength(8);
   });
 });
 
@@ -400,6 +405,7 @@ describe("ai-design-routes — auth gating", () => {
       "ai.manifests.archive",
       "ai.design.jobs.create",
       "ai.design.jobs.get",
+      "ai.manifests.revise",
     ]) {
       const out = (await findHandler(ctx, op)(
         input("tenant_admin", { params: { id: "aim_0001" }, tenantId: null }),
@@ -461,6 +467,7 @@ describe("ai-design-routes — design", () => {
       source: "ai",
       providerLabel: "anthropic/claude-sonnet-4-6",
       designedBy: USER,
+      revisesId: null,
     });
     const proposal = out.body["proposal"] as AiManifestRecordLike;
     // The requesting principal is recorded, so a review can refuse that principal's approval.
@@ -483,7 +490,7 @@ describe("ai-design-routes — list", () => {
     const ctx = makeCtx();
     await draftId(ctx);
     await ctx.store.create(OTHER_TENANT, {
-      name: "Other", description: "x", manifest: {}, manifestHash: "sha256:z", source: "manual", designedBy: null,
+      name: "Other", description: "x", manifest: {}, manifestHash: "sha256:z", source: "manual", designedBy: null, revisesId: null,
     });
     const out = (await findHandler(ctx, "ai.manifests.list")(input("tenant_admin"))) as JsonOut;
     expect(out.status).toBe(200);
@@ -576,7 +583,7 @@ describe("ai-design-routes — get", () => {
   it("404s another tenant's proposal", async () => {
     const ctx = makeCtx();
     const other = await ctx.store.create(OTHER_TENANT, {
-      name: "Other", description: "x", manifest: {}, manifestHash: "sha256:z", source: "manual", designedBy: null,
+      name: "Other", description: "x", manifest: {}, manifestHash: "sha256:z", source: "manual", designedBy: null, revisesId: null,
     });
     const out = (await findHandler(ctx, "ai.manifests.get")(
       input("tenant_admin", { params: { id: other.id } }),
@@ -623,7 +630,7 @@ describe("ai-design-routes — activate", () => {
   it("404s activating another tenant's proposal", async () => {
     const ctx = makeCtx();
     const other = await ctx.store.create(OTHER_TENANT, {
-      name: "Other", description: "x", manifest: {}, manifestHash: "sha256:z", source: "manual", designedBy: null,
+      name: "Other", description: "x", manifest: {}, manifestHash: "sha256:z", source: "manual", designedBy: null, revisesId: null,
     });
     const out = (await findHandler(ctx, "ai.manifests.activate")(
       input("tenant_admin", { params: { id: other.id } }),
@@ -1040,7 +1047,7 @@ describe("ai-design-routes — async job create", () => {
       {
         tenantId: TENANT,
         jobId: job.id,
-        input: { description: "A CRM for plumbers", name: "Plumber CRM", designedBy: USER },
+        input: { description: "A CRM for plumbers", name: "Plumber CRM", designedBy: USER, revision: null },
       },
     ]);
   });
@@ -1486,7 +1493,7 @@ describe("ai-design-routes — activation diff", () => {
     const base = makeCtx();
     const ctx = { ...base, diffManifests: differ.diff, activeManifests: active.source };
     const created = await base.store.create(OTHER_TENANT, {
-      name: "Other", description: "x", manifest: OK_MANIFEST, manifestHash: "sha256:z", source: "manual", designedBy: null,
+      name: "Other", description: "x", manifest: OK_MANIFEST, manifestHash: "sha256:z", source: "manual", designedBy: null, revisesId: null,
     });
     const out = (await findHandler(ctx, "ai.manifests.get")(
       input("tenant_admin", { params: { id: created.id }, tenantId: OTHER_TENANT }),
@@ -1670,5 +1677,199 @@ describe("ai-design-routes — activation diff", () => {
     expect(Object.keys(out.body).sort()).toEqual(["diff", "proposal", "schema", "summary"]);
     expect(out.body["schema"]).toBe(STUB_VIEW);
     expect(out.body["diff"]).toBe(STUB_DIFF);
+  });
+});
+
+describe("ai-design-routes — revise (ADR-0493)", () => {
+  interface RevisingCtx {
+    readonly ctx: AiDesignContext & { store: FakeStore; jobs: FakeJobStore };
+    readonly jobs: FakeJobStore;
+    readonly started: Array<{ tenantId: string; jobId: string; input: DesignRunnerInput }>;
+  }
+
+  function revisingCtx(overrides: CtxOverrides = {}): RevisingCtx {
+    const jobs = new FakeJobStore();
+    const started: Array<{ tenantId: string; jobId: string; input: DesignRunnerInput }> = [];
+    const ctx = {
+      ...makeCtx(overrides),
+      jobs,
+      startJob: (tenantId: string, jobId: string, input: DesignRunnerInput): void => {
+        started.push({ tenantId, jobId, input });
+      },
+    };
+    return { ctx, jobs, started };
+  }
+
+  async function seedBase(store: FakeStore, tenantId = TENANT): Promise<AiManifestRecordLike> {
+    return store.create(tenantId, {
+      name: "Field Service",
+      description: "service visits",
+      manifest: DESIGN_EXAMPLE_MANIFEST,
+      manifestHash: "sha256:base",
+      source: "ai",
+      providerLabel: null,
+      designedBy: USER,
+      revisesId: null,
+    });
+  }
+
+  async function revise(
+    ctx: AiDesignContext,
+    id: string,
+    body: Record<string, unknown>,
+    role: string | null = "tenant_admin",
+  ): Promise<JsonOut> {
+    return (await findHandler(ctx, "ai.manifests.revise")(input(role, { params: { id }, body }))) as JsonOut;
+  }
+
+  it("202s, queues a job named after the base, and hands the runner the base and the instruction", async () => {
+    const { ctx, jobs, started } = revisingCtx();
+    const base = await seedBase(ctx.store);
+    const out = await revise(ctx, base.id, { instruction: "  add a due date to service visits  " });
+    expect(out.status).toBe(202);
+    expect(out.body["revisesId"]).toBe(base.id);
+    const job = out.body["job"] as DesignJobRecordLike;
+    expect(job.name).toBe("Field Service");
+    expect(job.description).toBe("add a due date to service visits");
+    expect(jobs.records.size).toBe(1);
+    expect(started).toEqual([
+      {
+        tenantId: TENANT,
+        jobId: job.id,
+        input: {
+          description: "add a due date to service visits",
+          name: "Field Service",
+          designedBy: USER,
+          revision: { revisesId: base.id, previous: DESIGN_EXAMPLE_MANIFEST, allowRemovals: false },
+        },
+      },
+    ]);
+  });
+
+  it("carries the person's allowRemovals and a new name through", async () => {
+    const { ctx, started } = revisingCtx();
+    const base = await seedBase(ctx.store);
+    const out = await revise(ctx, base.id, { instruction: "drop quoted price", name: "Field v2", allowRemovals: true });
+    expect(out.status).toBe(202);
+    expect(started[0]?.input.name).toBe("Field v2");
+    expect(started[0]?.input.revision?.allowRemovals).toBe(true);
+  });
+
+  it("revises the active proposal without touching it", async () => {
+    const { ctx } = revisingCtx();
+    const base = await seedBase(ctx.store);
+    await ctx.store.activate(TENANT, base.id);
+    const before = JSON.stringify(await ctx.store.getById(TENANT, base.id));
+    const out = await revise(ctx, base.id, { instruction: "add a due date" });
+    expect(out.status).toBe(202);
+    expect(JSON.stringify(await ctx.store.getById(TENANT, base.id))).toBe(before);
+    expect(ctx.store.createCalls).toHaveLength(1);
+  });
+
+  it("404s an unknown proposal and another tenant's proposal alike", async () => {
+    const { ctx, started } = revisingCtx();
+    const theirs = await seedBase(ctx.store, OTHER_TENANT);
+    for (const id of ["aim_9999", theirs.id]) {
+      const out = await revise(ctx, id, { instruction: "add a due date" });
+      expect(out.status).toBe(404);
+      expect(out.body["error"]).toBe("proposal_not_found");
+    }
+    expect(started).toHaveLength(0);
+  });
+
+  it("409s an archived base", async () => {
+    const { ctx, started } = revisingCtx();
+    const base = await seedBase(ctx.store);
+    await ctx.store.setStatus(TENANT, base.id, "archived");
+    const out = await revise(ctx, base.id, { instruction: "add a due date" });
+    expect(out.status).toBe(409);
+    expect(out.body["error"]).toBe("revision_base_archived");
+    expect(started).toHaveLength(0);
+  });
+
+  it("422s a base the kernel no longer reads, before any gate or job", async () => {
+    let checked = 0;
+    const { ctx, started } = revisingCtx();
+    const withBudget = { ...ctx, budget: { check: async () => ((checked += 1), budgetOk(1)) } };
+    const base = await ctx.store.create(TENANT, {
+      name: "Old",
+      description: "",
+      manifest: OK_MANIFEST,
+      manifestHash: "h",
+      source: "ai",
+      providerLabel: null,
+      designedBy: USER,
+      revisesId: null,
+    });
+    const out = await revise(withBudget, base.id, { instruction: "add a due date" });
+    expect(out.status).toBe(422);
+    expect(out.body["error"]).toBe("revision_base_unreadable");
+    expect(checked).toBe(0);
+    expect(started).toHaveLength(0);
+  });
+
+  it("400s an empty instruction and an unknown key", async () => {
+    const { ctx } = revisingCtx();
+    const base = await seedBase(ctx.store);
+    expect((await revise(ctx, base.id, { instruction: "   " })).status).toBe(400);
+    expect((await revise(ctx, base.id, {})).status).toBe(400);
+    expect((await revise(ctx, base.id, { instruction: "x", manifest: {} })).status).toBe(400);
+    expect((await revise(ctx, base.id, { instruction: "x".repeat(4001) })).status).toBe(400);
+  });
+
+  it("503s with no designer and with no job store, naming which", async () => {
+    const noDesigner = revisingCtx({ designer: null });
+    const b1 = await seedBase(noDesigner.ctx.store);
+    expect((await revise(noDesigner.ctx, b1.id, { instruction: "x" })).body["error"]).toBe("ai_unavailable");
+    const sync = makeCtx();
+    const b2 = await seedBase(sync.store);
+    const out = await revise(sync, b2.id, { instruction: "x" });
+    expect(out.status).toBe(503);
+    expect(out.body["error"]).toBe("async_unavailable");
+  });
+
+  it("is held to the same budget gate as a design", async () => {
+    const { ctx, started } = revisingCtx();
+    const base = await seedBase(ctx.store);
+    const out = await revise({ ...ctx, budget: { check: async () => budgetSpent(30) } }, base.id, {
+      instruction: "add a due date",
+    });
+    expect(out.status).toBe(402);
+    expect(started).toHaveLength(0);
+  });
+
+  it("declares the 503s it answers for the API description", () => {
+    const route = buildAiDesignRoutes(makeCtx()).find((r) => r.route.operationId === "ai.manifests.revise");
+    expect(route?.refusals?.map((r) => r.code)).toEqual(["ai_unavailable", "async_unavailable", "ai_budget_unavailable"]);
+  });
+
+  it("tells the person on GET what a revision revises and what it removed", async () => {
+    const ctx = makeCtx();
+    const base = await seedBase(ctx.store);
+    const dropped = JSON.parse(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)) as { views: Record<string, unknown> };
+    delete dropped.views["customer.list"];
+    const revised = await ctx.store.create(TENANT, {
+      name: "Field Service",
+      description: "tidy up",
+      manifest: dropped as unknown as Record<string, unknown>,
+      manifestHash: "sha256:rev",
+      source: "ai",
+      providerLabel: null,
+      designedBy: USER,
+      revisesId: base.id,
+    });
+    const out = (await findHandler(ctx, "ai.manifests.get")(
+      input("tenant_admin", { params: { id: revised.id } }),
+    )) as JsonOut;
+    expect(out.body["revision"]).toEqual({
+      revisesId: base.id,
+      base: { id: base.id, name: "Field Service", status: "draft" },
+      removed: [{ kind: "view", name: "customer.list" }],
+    });
+    // A fresh design carries no revision key at all.
+    const plain = (await findHandler(ctx, "ai.manifests.get")(
+      input("tenant_admin", { params: { id: base.id } }),
+    )) as JsonOut;
+    expect("revision" in plain.body).toBe(false);
   });
 });
