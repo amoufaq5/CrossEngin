@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { AccountCodePicker } from "@/components/AccountCodePicker";
+import { RefusalNotice } from "@/components/RefusalNotice";
 import { ACCOUNT_CODE_FIELDS, buildFinance, unmanagedFinance } from "@/lib/finance-settings";
 import { getSettings, putSettings } from "@/lib/api";
 
@@ -76,7 +77,10 @@ export default function SettingsPage() {
   const [features, setFeatures] = useState<FeatureRow[]>([]);
   const [newFeature, setNewFeature] = useState("");
   const [rows, setRows] = useState<NumberingRow[]>([]);
-  const [status, setStatus] = useState<{ kind: "idle" | "saving" | "ok" | "error"; msg?: string }>({ kind: "idle" });
+  // `err` is the caught refusal, explained by the catalog rather than printed raw (ADR-0495).
+  const [status, setStatus] = useState<{ kind: "idle" | "saving" | "ok" | "error"; msg?: string; err?: unknown; op?: string }>({
+    kind: "idle",
+  });
   const [loading, setLoading] = useState(true);
   // The settings document as loaded. PUT /v1/admin/settings replaces the whole document, and this
   // form edits only part of it, so a save starts from what was loaded: sections and finance keys
@@ -117,7 +121,7 @@ export default function SettingsPage() {
           })),
         );
       } catch (err) {
-        setStatus({ kind: "error", msg: String(err instanceof Error ? err.message : err) });
+        setStatus({ kind: "error", msg: String(err instanceof Error ? err.message : err), err, op: "GET /v1/admin/settings" });
       } finally {
         setLoading(false);
       }
@@ -172,7 +176,7 @@ export default function SettingsPage() {
       await putSettings(payload);
       setStatus({ kind: "ok", msg: "Settings saved." });
     } catch (err) {
-      setStatus({ kind: "error", msg: String(err instanceof Error ? err.message : err) });
+      setStatus({ kind: "error", msg: String(err instanceof Error ? err.message : err), err, op: "PUT /v1/admin/settings" });
     }
   }
 
@@ -378,7 +382,11 @@ export default function SettingsPage() {
               {status.kind === "saving" ? "Saving…" : "Save settings"}
             </button>
             {status.kind === "ok" && <span className="text-sm font-medium text-green-600">{status.msg}</span>}
-            {status.kind === "error" && <span className="text-sm font-medium text-brand-600">{status.msg}</span>}
+            {status.kind === "error" && (
+              <div className="text-sm font-medium text-brand-600">
+                {status.err !== undefined ? <RefusalNotice error={status.err} operation={status.op} /> : status.msg}
+              </div>
+            )}
           </div>
         </div>
       )}

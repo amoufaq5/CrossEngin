@@ -2320,6 +2320,7 @@ describe("operate handlers — a reference the store refuses", () => {
     expect(String(body["detail"])).toMatch(/'ledger_account_id' must name an existing 'LedgerAccount'/);
     expect(String(body["detail"])).toContain("PUT /v1/admin/settings");
     expect(body["field"]).toBeUndefined();
+    expect(body["reference"]).toEqual({ entity: "JournalLine", field: "ledger_account_id", target: "LedgerAccount" });
   });
 
   it("names no settings remedy for a server-written reference to anything but a ledger account", async () => {

@@ -588,6 +588,8 @@ import {
 } from "./ai-tenant-pseudonym.js";
 import { buildAiDesignRoutes } from "./ai-design-routes.js";
 import { buildAiAssist, formatAiAssist, parseAiFeatureCeilings, type AiAssist } from "./ai-assist.js";
+import { buildAiActionRecorder as buildRefusalExplanationRecorder } from "./ai-assist.js";
+import { buildRefusalExplanationRoutes } from "./refusal-explanation-route.js";
 import {
   TenantGatewayCache,
   bearerTenantVerifier,
@@ -4943,6 +4945,14 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           })
         : null;
     if (aiAssist !== null) console.log(`[ai-design] ${formatAiAssist(aiAssist)}`);
+    // ADR-0495: the model's reading of a refusal the console's catalog cannot explain. Mounted with
+    // the designer so it answers 503 `ai_unavailable` with no provider, as the design routes do.
+    extraRouteList.push(
+      ...buildRefusalExplanationRoutes({
+        aiAssist,
+        record: auditEmitter !== null ? buildRefusalExplanationRecorder(auditEmitter, randomUUID, () => new Date()) : null,
+      }),
+    );
     // With review required, a new proposal must enter the queue as `pending` — otherwise it
     // keeps the default `not_required`, the activation gate denies it forever, and it never
     // appears for a reviewer. Enrolment is best-effort: a failure never loses the proposal.

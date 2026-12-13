@@ -1,0 +1,763 @@
+// What every refusal the API can answer means, in plain words, and what the person who met it can
+// do about it (ADR-0495).
+//
+// Keyed by the refusal's code — the `error` of an `{error, detail}` body, or a gateway problem's
+// `extensions.error` — and, for a problem that carries no code, by its `type` URI. The census of
+// what the server emits is `packages/testing/src/strategy/refusal-codes.ts`, which reads this file
+// as text and fails in both directions: a code the server can answer with no entry here, and an
+// entry here the server no longer answers. So a new refusal cannot reach a person as a bare token.
+//
+// An entry that depends on which field or which setting reads the **structured** fields the body
+// already carries (`field`, `target`, `referencedBy`, …) and never the prose `detail`, which is
+// written for a developer and may be reworded.
+
+export type RefusalFields = Readonly<Record<string, unknown>>;
+type Text = string | ((fields: RefusalFields) => string);
+
+export interface RefusalEntry {
+  /** What happened, for the person who met it. */
+  readonly what: Text;
+  /** What they can do about it, naming the page or the role who can. */
+  readonly fix: Text;
+}
+
+const ADMIN = "a workspace administrator";
+const OPERATOR = "a platform operator";
+const SETTINGS_FINANCE = "Administration → Settings → Finance & tax";
+const RETRY = "Wait a moment and try again. If it keeps happening, tell a platform operator.";
+const RELOAD = "Reload the page to see the current version, then make your change again.";
+const REPAIR = `Tell ${OPERATOR}: stored data needs repairing. Retrying will not help.`;
+const FIX_INPUT = "Check what you entered against the message below and submit it again.";
+const ASK_ROLE = `Ask ${ADMIN} for a role that allows it.`;
+const DEPLOYMENT = `This is decided by how the deployment is configured; tell ${OPERATOR}.`;
+
+function str(fields: RefusalFields, key: string): string | null {
+  const v = fields[key];
+  return typeof v === "string" && v.trim() !== "" ? v : null;
+}
+
+/** The `reference` object a `server_reference_unresolved` body carries: which record, field and target. */
+function referenceTarget(fields: RefusalFields): string | null {
+  const ref = fields["reference"];
+  if (typeof ref !== "object" || ref === null || !("target" in ref)) return null;
+  const target = (ref as { readonly target: unknown }).target;
+  return typeof target === "string" && target !== "" ? target : null;
+}
+
+function fieldName(fields: RefusalFields, fallback = "a field"): string {
+  const f = str(fields, "field");
+  return f === null ? fallback : `“${f}”`;
+}
+
+function e(what: Text, fix: Text): RefusalEntry {
+  return { what, fix };
+}
+
+const unreadable = (thing: string): RefusalEntry =>
+  e(`A stored ${thing} could not be read, so nothing was shown rather than an incomplete answer.`, REPAIR);
+const unavailable = (thing: string): RefusalEntry => e(`${thing} could not be reached just now; nothing was changed.`, RETRY);
+const notFound = (thing: string): RefusalEntry =>
+  e(`That ${thing} does not exist, or it is not visible to you.`, "Check the link, then go back to the list and open it from there.");
+const unrecorded = (act: string): RefusalEntry =>
+  e(
+    `${act} could not be written to the audit trail, so it was not done — every such action must leave a record.`,
+    RETRY,
+  );
+const locked = (noun: string, correction: string): RefusalEntry =>
+  e(`This ${noun} can no longer be edited or deleted: it has already been recorded in the books.`, correction);
+const lockedLines = (noun: string, correction: string): RefusalEntry =>
+  e(`The lines of this ${noun} can no longer be added, changed or removed: the ${noun} has already been recorded.`, correction);
+const operatorOnly = (what: string, fix = `Tell ${OPERATOR}.`): RefusalEntry => e(what, fix);
+const notServed = (what: string): RefusalEntry => e(what, DEPLOYMENT);
+const conflict = (what: string): RefusalEntry => e(what, RELOAD);
+const fourEyes = (what: string): RefusalEntry =>
+  e(what, "A second person has to do this step. Ask a colleague with the same role to do it.");
+const badInput = (what: string): RefusalEntry => e(what, FIX_INPUT);
+const aiRefusal = (what: string, fix: string): RefusalEntry => e(what, fix);
+const taxReturn = (what: string, fix: string): RefusalEntry => e(what, fix);
+
+export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
+  // ---- records: reading, writing, lifecycle --------------------------------------------------
+  "not_found": notFound("record"),
+  "conflict": conflict("Someone else changed this record after you opened it, so your change was not saved."),
+  "state_changed": conflict("Someone else moved this record to a different status while you were saving it; nothing was saved."),
+  "transition_conflict": conflict("Someone else moved this record on while your action was running; nothing was saved."),
+  "invalid_transition": e(
+    (f) => {
+      const from = Array.isArray(f["allowedFrom"]) ? (f["allowedFrom"] as unknown[]).filter((s) => typeof s === "string") : [];
+      return from.length > 0
+        ? `That action is not available from the record's current status. It can be taken from: ${from.join(", ")}.`
+        : "That action is not available from the record's current status.";
+    },
+    "Reload the record to see its current status and the actions it offers now.",
+  ),
+  "missing_transition_spec": operatorOnly("This action is declared but the server has no definition for it; it is a configuration fault."),
+  "lifecycle_state_not_initial": e(
+    "A new record always starts in its first status; you cannot create one directly in a later status.",
+    "Create the record without choosing a status, then use its actions (for example Submit or Approve) to move it on.",
+  ),
+  "lifecycle_state_not_writable": e(
+    "A record's status cannot be edited directly; it only moves through its actions, which apply the checks and postings that go with each step.",
+    "Use the action buttons on the record (for example Send, Approve or Void) instead of editing the status.",
+  ),
+  "validation_failed": e(
+    "Some fields are missing or not in the expected form, so nothing was saved.",
+    "Correct the highlighted fields and save again.",
+  ),
+  "field_not_declared": e(
+    (f) => `${fieldName(f)} is not a field of this kind of record, so the change was refused.`,
+    "Remove that field from what you are saving. If it should exist, a workspace designer has to add it to the system.",
+  ),
+  "field_server_owned": e(
+    (f) => `${fieldName(f)} is filled in by the system and cannot be set by hand.`,
+    "Leave that field out; it is set automatically when the record is saved or moves on.",
+  ),
+  "id_conflict": e(
+    "A record with that id already exists, and creating a new one cannot replace it.",
+    "Leave the id empty so one is assigned, or open the existing record and edit it instead.",
+  ),
+  "record_id_malformed": badInput(
+    "The record id you supplied is not in the allowed form (1–200 letters, digits, '_' or '-').",
+  ),
+  "unique_violation": e(
+    (f) => `${fieldName(f, "A value")} must be unique, and another record already uses that value.`,
+    (f) => `Choose a different value for ${fieldName(f, "that field")}, or open the record that already has it.`,
+  ),
+  "reference_not_found": e(
+    (f) => `${fieldName(f)} points to a record that does not exist in this workspace.`,
+    "Pick an existing record for that field, or create the record it should point to first.",
+  ),
+  "server_reference_unresolved": e(
+    (f) => {
+      const target = referenceTarget(f);
+      return target === "LedgerAccount"
+        ? "This action posts to the general ledger, and one of the ledger accounts it needs is not set up in your settings, or names an account that does not exist."
+        : `This action creates a record that must point to an existing ${target ?? "record"}, and none was found; nothing was saved.`;
+    },
+    (f) =>
+      referenceTarget(f) === "LedgerAccount"
+        ? `Ask ${ADMIN} to set the account codes in ${SETTINGS_FINANCE} to accounts in your chart of accounts. A workspace with no chart can ask ${OPERATOR} for the starter chart of accounts.`
+        : `Ask ${ADMIN} to check the related settings, or create the ${referenceTarget(f) ?? "missing record"} first.`,
+  ),
+  "record_referenced": e(
+    (f) => {
+      const by = str(f, "referencedBy");
+      return `This record cannot be deleted because ${by === null ? "other records" : `${by} records`} still refer to it.`;
+    },
+    "Remove or change those records first, then delete this one.",
+  ),
+  "write_failed": e("The change could not be saved because of a server error; nothing was saved.", RETRY),
+  "page_unreadable": unreadable("record on this page"),
+  "read_ceiling_exceeded": e(
+    "This action needs to read more records than the system reads at once, so it was refused rather than computed from part of them.",
+    `Tell ${OPERATOR}; the action cannot be completed for a set this large yet.`,
+  ),
+  "method_not_allowed": operatorOnly("That kind of request is not accepted here."),
+  "operation_not_served": notServed("This deployment does not offer that action."),
+  "not_implemented": notServed("This action is listed but not implemented on this deployment."),
+  "associations_unsupported": notServed("This deployment's storage does not support linked records."),
+  "credential_required": e("You need to be signed in to do this.", "Sign in again and retry."),
+  "tenant_required": e("This request was not made on behalf of a workspace.", "Sign in again and retry."),
+  "forbidden": e("Your role does not allow this action.", ASK_ROLE),
+  "authentication_required": e("You need to be signed in to do this.", "Sign in again and retry."),
+  "unauthenticated": e("Your session has ended.", "Sign in again."),
+  "unauthorized": e("The request did not carry valid credentials.", "Sign in again and retry."),
+  "invalid_signature": e("The request's signature did not verify.", "Sign in again and retry."),
+  "timestamp_outside_tolerance": e("The request was signed too long ago to be accepted.", "Check the clock on the sending system and retry."),
+  "maker_cannot_approve": fourEyes("You prepared or last changed this record, so you cannot also approve it."),
+  "maker_checker_unverifiable": e(
+    "Who prepared this record cannot be established, so it cannot be shown that the approver is a different person.",
+    "Sign in as a person (not a shared key) and retry, or ask a colleague to approve it.",
+  ),
+
+  // ---- list queries ---------------------------------------------------------------------------
+  "filter_not_served": e(
+    (f) => `This list cannot be filtered on ${fieldName(f, "that field")}.`,
+    "Remove that filter, or ask a workspace designer to make the field filterable.",
+  ),
+  "filter_operator_not_served": badInput("That kind of filter comparison is not supported."),
+  "filter_not_served_by_store": notServed("This deployment's storage cannot filter on that field, so the filter was refused rather than ignored."),
+  "search_not_served": e(
+    "This list has no text fields to search.",
+    "Use a filter on a specific field instead of the search box.",
+  ),
+  "search_not_served_by_store": notServed("This deployment's storage cannot search that field, so the search was refused rather than ignored."),
+  "query_not_served": notServed("This deployment's storage cannot answer that query."),
+  "filter_addresses_withheld_field": e(
+    (f) => `You cannot filter on ${fieldName(f, "that field")} because some of the rows in this list are hidden from you, and the filter would reveal their contents.`,
+    "Remove that filter.",
+  ),
+  "search_addresses_withheld_field": e(
+    "Searching this list would reveal the contents of rows hidden from you, so search is unavailable here.",
+    "Use a filter on a field you can read instead.",
+  ),
+  "sort_addresses_withheld_field": e(
+    (f) => `You cannot sort on ${fieldName(f, "that field")} because some of the rows in this list are hidden from you.`,
+    "Sort on a different column.",
+  ),
+  "cursor_not_for_this_request": e(
+    "The list's page position no longer matches the list you are viewing.",
+    "Go back to the first page of the list.",
+  ),
+  "cursor_unreadable": e("The list's page position could not be read.", "Go back to the first page of the list."),
+  "limit_not_an_integer": badInput("The page size must be a whole number."),
+  "status_not_a_declared_value": badInput("That status filter is not one of the allowed values."),
+  "severity_not_a_declared_value": badInput("That severity filter is not one of the allowed values."),
+  "invalid_query": badInput("The list's filter options are not valid."),
+
+  // ---- money and the general ledger ------------------------------------------------------------
+  "period_locked": e(
+    "The date of this entry falls in an accounting period that is closed or locked, so nothing can be posted into it.",
+    `Use a date in an open period, or ask your finance lead to reopen the period (Reports → Period close).`,
+  ),
+  "period_unresolvable": e(
+    "More accounting periods cover this date than the system could check, so it could not tell whether the period is open.",
+    `Ask your finance lead to check the fiscal periods for overlaps (Reports → Period close).`,
+  ),
+  "exchange_rate_unresolved": e(
+    "This document is in a foreign currency and there is no exchange rate to your home currency dated on or before it.",
+    "Add an exchange rate for that currency pair (the Exchange Rates list), dated on or before the document, then retry.",
+  ),
+  "currency_invalid": badInput("A currency must be a three-letter code such as USD or EUR."),
+  "currency_precision_unsupported": e(
+    "That currency uses more decimal places than the ledger can hold.",
+    "Currencies with more than two decimal places are not supported yet; use a supported currency.",
+  ),
+  "functional_amount_mismatch": badInput("A line's home-currency amount does not match its amount at its exchange rate."),
+  "functional_currency_undeclared": e(
+    "Your workspace's home currency is not set.",
+    `Ask ${ADMIN} to set it in ${SETTINGS_FINANCE}.`,
+  ),
+  "unbalanced_journal_entry": e("The debits and credits of this journal entry do not add up to the same total.", "Correct the line amounts so the entry balances, then post it."),
+  "empty_journal_entry": e("A journal entry needs at least two lines before it can be posted.", "Add the lines, then post it."),
+  "single_line_journal_entry": e("A journal entry needs at least two lines before it can be posted.", "Add the balancing line, then post it."),
+  "unverifiable_journal_entry": e(
+    "This journal entry has more lines than the system can check at once, so its balance could not be confirmed.",
+    "Split it into smaller entries.",
+  ),
+  "entry_number_reserved": badInput("That entry number pattern is reserved for entries the system creates."),
+  "posted_entry_immutable": locked("journal entry", "To correct it, reverse it and post a new entry."),
+  "posted_entry_locked_lines": lockedLines("journal entry", "To correct it, reverse it and post a new entry."),
+  "reversal_source_already_reversed": e(
+    "The entry this one reverses has already been reversed.",
+    "Nothing more to undo; if the figures are still wrong, post a correcting entry.",
+  ),
+  "invoice_locked": locked("invoice", "To correct it, void it or issue a credit note."),
+  "invoice_locked_lines": lockedLines("invoice", "To correct it, void it or issue a credit note."),
+  "bill_locked": locked("bill", "To correct it, void it, which reverses its posting."),
+  "bill_locked_lines": lockedLines("bill", "To correct it, void it, which reverses its posting."),
+  "payment_locked": locked("payment", "If the money was returned, refund the payment, which reverses its settlement."),
+  "tax_return_locked": locked("tax return", "Amend it instead, or reverse its payment."),
+  "sales_order_locked": locked("sales order", "Cancel it instead."),
+  "sales_order_locked_lines": lockedLines("sales order", "Cancel it instead and create a new order."),
+  "purchase_order_locked": locked("purchase order", "Cancel it instead and raise a new order."),
+  "purchase_order_locked_lines": lockedLines("purchase order", "Cancel it instead and raise a new order."),
+  "goods_receipt_locked": locked("goods receipt", "Cancel it instead, which takes back what it received."),
+  "wht_certificate_locked": locked("withholding tax certificate", "Void it instead, which reverses its clearing."),
+  "fiscal_period_locked": e("This accounting period is closed or locked, so it cannot be edited.", "Reopen it first if a change is really needed."),
+  "document_locked": locked("document", "Use its actions (for example Void or Cancel) to correct it."),
+  "document_locked_lines": lockedLines("document", "Use its actions (for example Void or Cancel) to correct it."),
+  "document_partly_settled": e(
+    "Payments have already been applied to this document, so it cannot be moved back without undoing them.",
+    "Refund the payments first, then retry.",
+  ),
+  "credit_note_issued_by_void": e(
+    "This credit note was created by voiding an invoice, and voiding it would leave that invoice in an impossible state.",
+    "Issue a new invoice for the amount instead.",
+  ),
+  "uncovered_settlement": e(
+    "This document cannot be marked paid while part of it is still owed.",
+    "Record the remaining payment, or issue a credit note or write-off for the balance.",
+  ),
+  "settlement_coverage_unverifiable": e(
+    "This document's total is not a readable number, so what is owed on it could not be worked out.",
+    "Correct the document's total, then retry.",
+  ),
+  "posting_ambiguous": e(
+    "More than one tax return names this journal entry as its payment, so the system cannot tell which return it pays.",
+    "Correct the tax returns so only one names it.",
+  ),
+  "payment_names_several_documents": e(
+    "A payment can settle one invoice or one bill, not both.",
+    "Record a separate payment for each document.",
+  ),
+  "payment_direction_mismatch": e(
+    "This payment's direction does not match the document: money received settles an invoice and money paid out settles a bill.",
+    "Change the payment's direction, or point it at the right kind of document.",
+  ),
+  "payment_amount_negative": badInput("A payment amount cannot be negative; refund a payment to return money."),
+  "payment_currency_mismatch": e(
+    "This payment is in a different currency from the document it settles.",
+    "Record the payment in the document's currency.",
+  ),
+  "withholding_unrecorded": notServed("This document carries withholding tax, but this system has nowhere to record it on the document."),
+  "tax_total_disagrees": e(
+    "The document's total is not its lines' net amount plus the tax worked out for them.",
+    "Correct the total, or the lines or tax codes, so they agree.",
+  ),
+  "tax_code_not_applicable": e(
+    "A tax code on this document has no rule in your tax jurisdiction for the document's date.",
+    `Pick a different tax code, or ask ${ADMIN} to add a tax rule for it.`,
+  ),
+  "tax_jurisdiction_unresolved": e(
+    "Your default tax jurisdiction does not match exactly one active jurisdiction, so the tax could not be worked out.",
+    `Ask ${ADMIN} to correct the default tax jurisdiction in ${SETTINGS_FINANCE}.`,
+  ),
+  "tax_rule_ambiguous": e(
+    "A line names no tax code, and more than one standard tax rule could apply to it.",
+    "Choose a tax code on each line.",
+  ),
+  "tax_rule_reverse_charge_withholding": e(
+    "A withholding tax code is set up as reverse-charge, which is not a valid combination.",
+    `Ask ${ADMIN} to correct that tax rule.`,
+  ),
+  "tax_rule_unreadable": e(
+    "Some tax rules for your jurisdiction are incomplete, and one of them might be the rule that applies.",
+    `Ask ${ADMIN} to complete or remove those tax rules.`,
+  ),
+  "tax_reverse_charge_unposted": e(
+    "A line carries reverse-charge tax and there is no account to post it to.",
+    `Ask ${ADMIN} to set the tax accounts in ${SETTINGS_FINANCE}.`,
+  ),
+  "tax_ledger_unconverted": taxReturn(
+    "Part of the tax account's balance is in another currency and was never converted, so the remittance cannot be worked out.",
+    "Ask your finance lead to review the tax account's entries.",
+  ),
+  "tax_remittance_account_unresolved": taxReturn(
+    "A tax account this tax return pays from is not set up.",
+    `Ask ${ADMIN} to set the tax and cash accounts in ${SETTINGS_FINANCE}.`,
+  ),
+  "tax_remittance_already_reversed": taxReturn("This tax payment has already been reversed.", "Nothing more to undo."),
+  "tax_remittance_exceeds_ledger": taxReturn(
+    "This tax return pays more than the tax account holds.",
+    "Check the return's figures against the tax account.",
+  ),
+  "tax_remittance_number_taken": taxReturn("The entry number for this tax payment is already used.", "Ask your finance lead to check for a duplicate entry."),
+  "tax_remittance_paid_outside_posting": taxReturn(
+    "This tax return was marked paid without posting the payment, so there is no posting to reverse.",
+    "Record the correction with a manual journal entry.",
+  ),
+  "tax_remittance_reinstate_via_return": taxReturn("A tax payment is reinstated from its tax return, not from the journal entry.", "Open the tax return and use its actions."),
+  "tax_remittance_reverse_via_return": taxReturn("A tax payment is reversed from its tax return, not from the journal entry.", "Open the tax return and use Reverse payment."),
+  "tax_remittance_routing_unsupported": taxReturn(
+    "This kind of tax cannot be paid through automatic posting.",
+    "Record the payment with a manual journal entry.",
+  ),
+  "tax_return_credit_disposition_required": taxReturn(
+    "This tax return ends in a credit, so you must say whether the credit is refunded or carried forward.",
+    "Choose how the credit is handled on the return.",
+  ),
+  "tax_return_credit_disposition_unexpected": taxReturn(
+    "A credit choice was given for a return that does not end in a credit.",
+    "Clear the credit choice on the return.",
+  ),
+  "tax_return_currency_not_functional": taxReturn("A tax return is filed in your home currency.", "Change the return's currency to your home currency."),
+  "tax_return_figures_disagree": taxReturn("The tax return's figures do not add up.", "Correct the return's figures so the totals agree."),
+  "tax_return_figures_invalid": taxReturn("Some of the tax return's figures are missing or not numbers.", "Fill in every figure on the return."),
+  "tax_return_period_invalid": taxReturn("The tax return's period is not valid (its end is before its start, or a date is missing).", "Correct the period dates."),
+  "tax_return_period_overlaps": taxReturn("Another tax return of the same kind already covers part of this period.", "Correct the period so returns do not overlap."),
+  "tax_return_type_unsupported": taxReturn("This kind of tax return cannot be paid through automatic posting.", "Record the payment with a manual journal entry."),
+  "tax_return_withholding_negative": taxReturn("Withholding on a tax return cannot be negative.", "Correct the withholding figure."),
+
+  // ---- inventory and purchasing -------------------------------------------------------------------
+  "stock_insufficient": e(
+    "There is not enough stock in that warehouse to ship or issue this quantity.",
+    "Receive more stock first, or ship a smaller quantity.",
+  ),
+  "stock_item_missing": e("A line names an item that does not exist.", "Pick an existing item on each line."),
+  "stock_level_ambiguous": e(
+    "More than one stock level exists for this item in this warehouse, so the stock cannot be updated safely.",
+    `Tell ${ADMIN}: the duplicate stock levels need merging.`,
+  ),
+  "stock_level_contended": e("Other changes to this item's stock kept arriving while this one was saving.", "Try again."),
+  "stock_level_exists": e(
+    "This item already has a stock level in this warehouse.",
+    "Open that stock level and adjust it instead of creating another.",
+  ),
+  "stock_level_key_immutable": e(
+    "A stock level's item and warehouse cannot be changed after it is created.",
+    "Record a stock transfer or adjustment instead.",
+  ),
+  "stock_movement_immutable": e(
+    "A recorded stock movement cannot be edited or deleted.",
+    "Record a compensating adjustment instead.",
+  ),
+  "stock_movement_quantity_invalid": badInput(
+    "A receipt, issue, transfer or return needs a positive quantity; only an adjustment may be negative.",
+  ),
+  "inventory_state_changed": e("A line changed while this action was running.", "Try again."),
+  "order_line_unpriced": e("A purchase order line being received has no unit price.", "Set the line's unit price, then receive it."),
+  "standard_cost_unset": e("A stocked item being received has no standard cost.", "Set the item's standard cost, then retry."),
+  "receipt_currency_mismatch": e(
+    "A stocked item's standard cost is in a different currency from the purchase order.",
+    "Set the item's standard cost in the order's currency, or order in the item's currency.",
+  ),
+  "shipment_warehouse_unset": e("A shipment of stocked items must say which warehouse it ships from.", "Choose a warehouse on the shipment."),
+  "goods_receipt_order_not_open": e(
+    "Goods can only be received against a purchase order that is approved or already receiving.",
+    "Approve the purchase order first.",
+  ),
+  "goods_receipt_billed": e(
+    "A line this receipt received has already been billed, so the receipt cannot be reduced.",
+    "Void the bill first.",
+  ),
+  "match_order_line_unset": e(
+    "A bill line bills goods that were received, but does not name the purchase order line it pays for.",
+    "Choose the purchase order line on each bill line.",
+  ),
+  "match_order_line_missing": e("A bill line names a purchase order line that does not exist.", "Choose an existing purchase order line."),
+  "match_order_mismatch": e(
+    "A bill line names a line from a different purchase order than the bill's.",
+    "Choose a line from the bill's own purchase order.",
+  ),
+  "match_currency_mismatch": e("A bill line is matched to a purchase order in another currency.", "Bill in the order's currency."),
+  "match_item_mismatch": e("A bill line names a different item from its purchase order line.", "Correct the item on the bill line."),
+  "match_price_variance": e(
+    "A bill line's unit price differs from the purchase order's by more than your price tolerance.",
+    "Correct the price, or ask your finance lead to approve the difference.",
+  ),
+  "match_quantity_exceeds_received": e(
+    "This bill charges for more than has been received so far.",
+    "Receive the goods first, or bill a smaller quantity.",
+  ),
+  "match_quantity_exceeds_ordered": e("This bill charges for more of a service than was ordered.", "Bill a smaller quantity, or amend the order."),
+
+  // ---- reports and settings ---------------------------------------------------------------------
+  "as_of_malformed": badInput("The report date must be in the form YYYY-MM-DD."),
+  "as_of_not_served": e(
+    "This report can only show today or later; it cannot reconstruct what was open on a past date.",
+    "Clear the date to see today's report.",
+  ),
+  "invalid_settings": badInput("Some settings are not valid, so none were saved."),
+  "invalid_request": badInput("The request was not in the expected form."),
+  "billing_portal_unavailable": unavailable("The billing provider"),
+  "no_billing_customer": e("This workspace has no billing account yet.", `Ask ${OPERATOR} to set up billing.`),
+
+  // ---- files ----------------------------------------------------------------------------------------
+  "file_storage_unavailable": notServed("This deployment has no file storage, so files cannot be attached."),
+  "file_reference_invalid": e(
+    "A file field can only hold a file uploaded to this record's field and finished uploading.",
+    "Upload the file again from this field.",
+  ),
+  "file_referenced": e("A record still uses this file.", "Clear that record's file field first, then delete the file."),
+  "file_too_large": e("That file is larger than this deployment accepts.", "Upload a smaller file."),
+  "file_classification_unsupported": e(
+    "This field holds sensitive data that is encrypted, and uploaded files cannot be encrypted the same way, so it takes no uploads.",
+    "Store the information in the record's fields instead.",
+  ),
+  "content_type_not_allowed": e("This deployment does not accept files of that type.", "Upload a file in an accepted format."),
+  "not_a_file_field": badInput("That field does not hold files."),
+  "not_available": e("The file is not available yet, or has been removed.", "Wait for the upload to finish, or upload it again."),
+  "not_uploading": e("That upload has already finished or was abandoned.", "Start a new upload."),
+  "object_missing": e("The upload did not arrive in storage.", "Upload the file again."),
+  "object_store_unavailable": unavailable("File storage"),
+  "size_mismatch": e("The uploaded file's size is not the size that was announced.", "Upload the file again."),
+  "checksum_mismatch": e("The uploaded file was changed or corrupted on the way.", "Upload the file again."),
+  "reference_scan_incomplete": e(
+    "There are too many records to check whether this file is still in use, so it was not deleted.",
+    `Tell ${OPERATOR}.`,
+  ),
+  "unrecordable": unrecorded("This action"),
+
+  // ---- jobs ------------------------------------------------------------------------------------------
+  "no_job_for_action": notServed("No background job runs for that action."),
+  "job_not_served": notServed("That background job is declared but nothing on this deployment runs it, so it was not started."),
+  "job_queue_unavailable": unavailable("The background job queue"),
+
+  // ---- audit, deletion, erasure, integrity -------------------------------------------------------
+  "audit_unavailable": e(
+    "The change could not be written to the audit trail, so it was not made.",
+    RETRY,
+  ),
+  "audit_unrecordable": unrecorded("This read"),
+  "audit_entry_not_found": notFound("audit entry"),
+  "audit_entry_unreadable": unreadable("audit entry"),
+  "audit_page_unreadable": unreadable("audit entry on this page"),
+  "verdict_not_found": notFound("integrity verdict"),
+  "stored_verdict_invalid": unreadable("integrity verdict"),
+  "evidence_unreadable": unreadable("deletion evidence record"),
+  "deletion_request_not_found": notFound("deletion request"),
+  "deletion_request_for_another_tenant": badInput("That deletion request is for a different workspace."),
+  "deletion_request_not_verified": e("Only a verified deletion request can be carried out.", "Verify the request first."),
+  "deletion_request_unreadable": unreadable("deletion request"),
+  "request_unreadable": unreadable("deletion request"),
+  "requests_unreadable": unreadable("deletion request"),
+  "tombstones_unreadable": unreadable("deletion record"),
+  "deletion_refused": e("The deletion was refused and nothing was deleted.", `Tell ${OPERATOR}; the reasons are listed below.`),
+  "deletion_rolled_back": e("The deletion was refused and undone; the workspace is unchanged.", `Tell ${OPERATOR}; the reasons are listed below.`),
+  "deletion_outcome_unknown": operatorOnly(
+    "The deletion failed and it is not known whether it took effect.",
+    `Do not retry. Tell ${OPERATOR}, who will reconcile it.`,
+  ),
+  "concurrent_modification": conflict("The deletion request changed while this was running; nothing was deleted."),
+  "four_eyes_required": fourEyes("You verified this request, so a second person has to carry it out."),
+  "approver_is_the_verifier": badInput("The approver is recorded automatically as the person who verified the request."),
+  "submitter_is_the_credential": badInput("The submitter is recorded automatically as you; describe how the request arrived in the notes."),
+  "invalid_verification_method": badInput("That verification method is not one of the allowed options."),
+  "grace_period_running": e(
+    "The waiting period after verification has not ended yet.",
+    "Wait until the period ends, or reject the request to cancel it.",
+  ),
+  "extension_refused": e("The deadline extension was refused.", "See the reason below."),
+  "illegal_transition": e("That status change is not allowed from the current status.", "Reload to see the current status and the moves it allows."),
+  "pending_list_unavailable": notServed("This deployment cannot list pending deletion requests."),
+  "reconciliation_unavailable": notServed("This deployment cannot reconcile deletion requests."),
+  "erasure_failed": e("The workspace's data was not erased; nothing changed.", RETRY),
+  "erasure_refused": e("The erasure was refused; nothing changed.", `Tell ${OPERATOR}; the reasons are listed below.`),
+  "erasure_unrecorded": operatorOnly(
+    "The data was erased but the erasure could not be recorded.",
+    `Tell ${OPERATOR}, and do not issue a deletion certificate from this response.`,
+  ),
+  "schema_not_droppable": notServed("The deletion account cannot remove this workspace's tables."),
+  "survey_unavailable": unavailable("The workspace's data survey"),
+
+  // ---- people, access and sessions ---------------------------------------------------------------
+  "user_not_found": notFound("user"),
+  "user_unknown": notFound("user"),
+  "user_exists": e("A user with that email address already exists.", "Use the existing user, or a different address."),
+  "user_not_active": e("That user is suspended or retired.", "Reactivate the user first."),
+  "user_page_unreadable": unreadable("user on this page"),
+  "membership_exists": e("That user already belongs to this workspace.", "Edit their existing membership instead."),
+  "membership_not_found": notFound("membership"),
+  "membership_page_unreadable": unreadable("membership on this page"),
+  "not_a_person": badInput("Passwords are set for people, not for shared service credentials."),
+  "self_not_permitted": e("You cannot reset your own password from the administration page.", "Use Account → Change password instead."),
+  "confirm_mismatch": badInput("The confirmation does not match the user you are changing."),
+  "current_password_wrong": e("Your current password was not correct.", "Enter your current password again."),
+  "no_current_credential": e("You have no password set yet.", `Ask ${ADMIN} to set your first password.`),
+  "account_locked": e("This account is temporarily locked after too many wrong passwords.", "Wait a few minutes and try again."),
+  "account_busy": e("Too many sign-in attempts for this account are running at once.", "Wait a moment and try again."),
+  "saturated": unavailable("Sign-in"),
+  "password_too_short": badInput("That password is too short."),
+  "password_invalid": badInput("A new user's first password is required and must be within the allowed length."),
+  "password_not_applicable": badInput("An existing user's password is never replaced by an approval."),
+  "password_work_unavailable": e("Too many passwords are being checked right now.", "Wait a moment and try again."),
+  "role_escalation": e(
+    "You cannot grant a platform role you do not hold yourself.",
+    `Ask ${OPERATOR} who holds that role to do it.`,
+  ),
+  "role_not_declared": badInput("That role is not one this workspace's system declares."),
+  "subject_roles_unresolved": unavailable("That user's current roles"),
+  "principal_required": e("This needs a signed-in person, not a shared key.", "Sign in as yourself and retry."),
+  "principal_names_no_person": e("This needs a signed-in person, not a shared key.", "Sign in as yourself and retry."),
+  "principal_not_recordable": e("Your sign-in does not identify a person this action can be recorded against.", "Sign in as yourself and retry."),
+  "principal_directory_unavailable": unavailable("Whether your account may act"),
+  "context_from_credential": badInput("That value comes from your sign-in and cannot be supplied."),
+  "unknown_principal": notFound("user"),
+
+  // ---- access requests --------------------------------------------------------------------------
+  "access_request_not_found": notFound("access request"),
+  "not_pending": e("This access request has already been decided.", "Reload the list."),
+  "expired": e("This access request has expired.", "Ask the requester to submit a new request."),
+  "existing_owner_unconfirmed": e(
+    "Attaching an existing user needs you to confirm that the requester controls that account.",
+    "Confirm it with the requester, tick the confirmation, and approve again.",
+  ),
+  "slug_required": badInput("The workspace needs a short name (slug)."),
+  "slug_reserved": badInput("That short name is reserved; choose another."),
+  "tenant_exists": e("A workspace with that short name already exists.", "Choose a different short name."),
+  "intake_closed": notServed("Requests for access are not being accepted on this deployment."),
+  "intake_unavailable": unavailable("The access request form"),
+  "queue_full": e("Too many access requests are waiting to be reviewed.", "Try again later."),
+  "terms_changed": e("The terms changed while you were filling in the form.", "Reload the page, read the current terms and submit again."),
+  "too_many_requests": e("Too many requests were sent in a short time.", "Wait a little and try again."),
+  "starter_chart_failed": e(
+    "The starter chart of accounts was only partly created.",
+    "Run it again once the cause is fixed; accounts already created are kept.",
+  ),
+  "tenant_not_active": e("That workspace is not active.", "Reactivate it first."),
+  "tenant_not_found": notFound("workspace"),
+  "tenant_page_unreadable": unreadable("workspace on this page"),
+  "tenant_unknown": notFound("workspace"),
+  "concurrent_transition": conflict("The workspace changed status while this was running; nothing was changed."),
+  "status_changed": conflict("This review was decided by someone else while you were looking at it."),
+
+  // ---- the platform console: design reviews, AI, marketplace, flags, incidents -------------------
+  "proposal_not_found": notFound("design proposal"),
+  "review_not_found": notFound("design review"),
+  "review_required": e("This design has to be approved by a reviewer before it can be activated.", "Wait for the review, or ask a reviewer."),
+  "designer_cannot_approve": fourEyes("You created this design, so you cannot also approve it."),
+  "four_eyes_unverifiable": e(
+    "Who created this design cannot be established, so it cannot be shown that you are a different person.",
+    "Ask a reviewer who signs in as themselves to decide it.",
+  ),
+  "manifest_active": e("This design is already live, so it cannot be rejected.", "Activate a different design instead."),
+  "manifest_page_unreadable": unreadable("design proposal on this page"),
+  "design_review_page_unreadable": unreadable("design review on this page"),
+  "activation_unservable": e(
+    "This design cannot be served by this deployment, so it was not activated.",
+    "Ask the designer to revise it; the reasons are listed below.",
+  ),
+  "activation_check_unavailable": unavailable("The check that a design can be served"),
+  "design_failed": e("The AI could not produce a valid design.", "Rephrase the description and try again."),
+  "job_not_found": notFound("design job"),
+  "async_unavailable": notServed("Background design jobs are not available on this deployment."),
+  "ai_unavailable": notServed("No AI service is configured on this deployment."),
+  "ai_budget_exceeded": aiRefusal("This workspace's monthly AI budget is used up.", `Wait for next month, or ask ${OPERATOR} to raise the budget.`),
+  "ai_budget_unavailable": unavailable("The AI budget record"),
+  "ai_provider_residency_forbidden": aiRefusal(
+    "Your workspace's data-residency rules do not allow this AI service to receive your data.",
+    `Ask ${OPERATOR} about an AI service in an allowed region.`,
+  ),
+  "ai_provider_residency_undeclared": aiRefusal(
+    "Where this AI service runs is not declared, so your data-residency rules cannot allow it.",
+    `Ask ${OPERATOR} to declare where the AI service runs.`,
+  ),
+  "ai_residency_unresolved": unavailable("Your workspace's data-residency rules"),
+  "residency_refused": aiRefusal(
+    "Your workspace's data-residency rules do not allow this AI service to receive your data.",
+    `Ask ${OPERATOR} about an AI service in an allowed region.`,
+  ),
+  "provider_unpriced": notServed("The AI service has no published price, so no spending limit can be enforced and it was not used."),
+  "request_cost_ceiling": aiRefusal("This AI request would cost more than the limit for one request.", "Shorten what you are asking about."),
+  "monthly_budget_exhausted": aiRefusal("This workspace's monthly AI budget is used up.", `Wait for next month, or ask ${OPERATOR} to raise the budget.`),
+  "provider_error": unavailable("The AI service"),
+  "explanation_unusable": aiRefusal("The AI service answered with nothing that could be shown.", "Try again, or show the error code to your administrator."),
+  "response_too_long": aiRefusal("The AI's answer was too long and was discarded.", "Try again."),
+  "response_cost_ceiling": aiRefusal("The AI's answer was stopped because it went over the cost limit for one request.", "Try again with a shorter request."),
+  "pack_not_found": notFound("extension pack"),
+  "installation_not_found": notFound("installation"),
+  "version_not_found": notFound("pack version"),
+  "submission_rejected": e("The pack submission was refused.", "See the reason below."),
+  "transition_rejected": e("The pack could not be moved to that status.", "See the reason below."),
+  "flag_not_found": notFound("feature flag"),
+  "flag_unreadable": unreadable("feature flag"),
+  "flags_unavailable": unavailable("Feature flags"),
+  "flag_archived": e("An archived feature flag cannot be edited.", "Create a new flag instead."),
+  "flag_conflict": conflict("The feature flag was changed by someone else."),
+  "flag_key_taken": badInput("A feature flag with that key already exists."),
+  "invalid_flag": badInput("The feature flag's settings are not valid."),
+  "four_eyes_ratchet": e("Once a flag needs two people to toggle, that cannot be switched off.", "Create a new flag if the rule must change."),
+  "four_eyes_same_principal": fourEyes("You armed this switch, so you cannot also confirm it."),
+  "transition_not_allowed": e("The flag cannot move to that status from its current one.", "Reload to see which moves are allowed."),
+  "condition_unevaluable": notServed("That kind of targeting condition cannot be evaluated on this deployment."),
+  "rule_not_attached": notFound("targeting rule on this flag"),
+  "invalid_kill_switch": badInput("The kill switch's settings are not valid."),
+  "kill_switch_not_found": notFound("kill switch"),
+  "kill_switch_not_armed": e("The kill switch is not armed.", "Arm it first."),
+  "kill_switch_not_active": e("The kill switch is not active.", "Nothing to release."),
+  "incident_not_found": notFound("incident"),
+  "incident_unreadable": unreadable("incident"),
+  "revision_conflict": conflict("The incident was changed by someone else."),
+  "transition_blocked": e("The incident cannot move to that status yet.", "Clear each listed blocker, then retry."),
+  "role_not_assigned": e("That incident role is not assigned.", "Assign the role first."),
+  "already_attested": e("Customer communication is already attested for this incident.", "Add a note for later updates instead."),
+  "contract_refused": badInput("The change would leave the incident in an invalid state."),
+  "postmortem_not_found": notFound("postmortem"),
+  "postmortem_not_drafting": e("This postmortem is not a draft, so it cannot be edited.", "Move it back to drafting first."),
+  "postmortem_not_in_review": e("This postmortem is not in review.", "Submit it for review first."),
+  "postmortem_of_another_incident": badInput("That postmortem belongs to a different incident."),
+  "postmortem_unpublished": e("This incident can only close once its postmortem is published.", "Publish the postmortem first."),
+  "author_cannot_review": fourEyes("You wrote this postmortem, so you cannot also review it."),
+  "already_reviewed": e("You have already reviewed this postmortem.", "Nothing more to do."),
+  "openapi_declared_refusal_conflict": operatorOnly("The API description could not be built because of a configuration fault."),
+  "openapi_method_not_describable": operatorOnly("The API description could not be built because of a configuration fault."),
+  "openapi_path_collision": operatorOnly("The API description could not be built because of a configuration fault."),
+  "openapi_wildcard_path": operatorOnly("The API description could not be built because of a configuration fault."),
+  "openapi_write_surface_absent": operatorOnly("The API description could not be built because of a configuration fault."),
+
+  // ---- notifications ----------------------------------------------------------------------------
+  "inbox_unavailable": unavailable("Your notifications"),
+  "inbox_page_unreadable": unreadable("notification on this page"),
+  "read_state_unavailable": unavailable("Saving that the notice was read"),
+  "self_scope_unavailable": notServed("Your own notifications cannot be listed on this deployment."),
+  "preferences_unavailable": unavailable("Your notification preferences"),
+  "preferences_unreadable": unreadable("notification preference"),
+  "template_not_found": notFound("notification template"),
+  "template_page_unreadable": unreadable("notification template on this page"),
+  "template_version_exists": badInput("That template version already exists."),
+  "template_content_rejected": badInput("The template's content was refused; see the reasons below."),
+  "template_changed": conflict("The template was changed by someone else."),
+  "four_eyes_violation": fourEyes("You wrote this template, so you cannot also approve it."),
+  "body_unparseable": operatorOnly("A delivery provider's message could not be read."),
+  "payload_unrecognized": operatorOnly("A delivery provider's message was not recognised."),
+  "signature_malformed": operatorOnly("A delivery provider's message carried a malformed signature."),
+  "signature_invalid": operatorOnly("A delivery provider's message carried a signature that did not verify."),
+  "event_not_suppressible": operatorOnly("A delivery provider reported an event that does not stop delivery."),
+  "recipient_missing": operatorOnly("A delivery provider's message named no recipient."),
+  "invalid_suppression": operatorOnly("A delivery provider's message could not be turned into a delivery block."),
+  "fax_observation_write_failed": unavailable("Recording the delivery outcome"),
+  "suppression_write_conflict": unavailable("Recording the delivery block"),
+  "suppression_write_failed": unavailable("Recording the delivery block"),
+
+  // ---- data subject access, workflow, single sign-on --------------------------------------------
+  "subject_access_role_required": e("Exporting a person's data needs a dedicated role.", `Ask ${OPERATOR} for the subject-access role.`),
+  "subject_access_request_invalid": badInput("The export request is not valid."),
+  "subject_identifier_unknown": badInput("That field is not part of this workspace's system."),
+  "field_not_a_subject_identifier": badInput("That field is not marked as identifying a person, so it cannot be used to find their data."),
+  "subject_access_grant_insufficient": e(
+    "The export would include records or fields your roles cannot read, and an export never hides parts.",
+    ASK_ROLE,
+  ),
+  "subject_access_unrecordable": unrecorded("The export"),
+  "cancellation_unavailable": unavailable("The workflow"),
+  "cancellation_incomplete": operatorOnly(
+    "The cancellation may be only partly applied.",
+    `Do not retry; tell ${OPERATOR}, who will check the workflow's history.`,
+  ),
+  "provider_absent": notFound("sign-in provider for this workspace"),
+  "issuer_not_acceptable": badInput("That sign-in provider address is not acceptable (it must be an https address)."),
+  "discovery_failed": badInput("The sign-in provider's settings could not be fetched from that address."),
+  "client_secret_required": badInput("Changing the provider or client needs the client secret again."),
+
+  // ---- the console's own proxy ----------------------------------------------------------------
+  "upstream_unreachable": unavailable("The server"),
+  "upstream_timeout": e("The server took too long to answer.", RETRY),
+  "request_body_too_large": e("What you are sending is too large.", "Send less at once."),
+  "cross_site_request": e("The request did not come from this site, so it was refused.", "Reload the page and try again from it."),
+  "origin_absent": e("The request did not say which site it came from, so it was refused.", "Reload the page and try again from it."),
+  "origin_mismatch": e("The request came from a different site, so it was refused.", "Reload the page and try again from it."),
+
+  // ---- gateway problems with no code of their own, by type ----------------------------------------
+  "https://crossengin.io/errors/authentication-required": e("You need to be signed in to do this.", "Sign in again and retry."),
+  "https://crossengin.io/errors/insufficient-scope": e("Your sign-in does not cover this action.", ASK_ROLE),
+  "https://crossengin.io/errors/forbidden": e("Your role does not allow this action.", ASK_ROLE),
+  "https://crossengin.io/errors/not-found": e("That page or record does not exist here.", "Check the link."),
+  "https://crossengin.io/errors/method-not-allowed": operatorOnly("That kind of request is not accepted here."),
+  "https://crossengin.io/errors/idempotency-mismatch": conflict("This request repeats an earlier one that is still running or was different."),
+  "https://crossengin.io/errors/unsupported-media-type": operatorOnly("The request was sent in a format this server does not accept."),
+  "https://crossengin.io/errors/unprocessable-entity": badInput("The request could not be processed as sent."),
+  "https://crossengin.io/errors/too-many-requests": e("Too many requests were sent in a short time.", "Wait a little and try again."),
+  "https://crossengin.io/errors/quota-exceeded": e("This workspace has used its allowance for this action.", `Ask ${ADMIN} about the plan's limits.`),
+  "https://crossengin.io/errors/internal-server-error": e("The server failed while handling this request.", RETRY),
+  "https://crossengin.io/errors/service-unavailable": unavailable("The service"),
+  "https://crossengin.io/errors/gateway-timeout": e("The server took too long to answer.", RETRY),
+  "https://crossengin.io/errors/sunset-endpoint": operatorOnly("This part of the API has been retired."),
+  "https://crossengin.io/errors/weak-tls-rejected": operatorOnly("The connection used an encryption setting that is too weak."),
+  "https://crossengin.io/errors/residency-misdirected": e(
+    "Your workspace is served from a different region than this address.",
+    "Use your workspace's own address.",
+  ),
+  "https://crossengin.io/errors/residency-violation": e("Your workspace's data-residency rules do not allow it to be served here.", `Tell ${OPERATOR}.`),
+  "https://crossengin.io/errors/residency-unresolved": unavailable("Your workspace's data-residency rules"),
+  "https://crossengin.io/errors/ai-provider-residency-forbidden": aiRefusal(
+    "Your workspace's data-residency rules do not allow this AI service to receive your data.",
+    `Ask ${OPERATOR} about an AI service in an allowed region.`,
+  ),
+  "https://crossengin.io/errors/ai-provider-residency-undeclared": aiRefusal(
+    "Where this AI service runs is not declared, so your data-residency rules cannot allow it.",
+    `Ask ${OPERATOR} to declare where the AI service runs.`,
+  ),
+  "https://crossengin.io/errors/ai-provider-residency-unresolved": unavailable("Your workspace's data-residency rules"),
+  "https://crossengin.io/errors/invalid-credentials": e("The email or password was not correct.", "Check them and sign in again."),
+  "https://crossengin.io/errors/login-unavailable": unavailable("Sign-in"),
+  "https://crossengin.io/errors/too-many-sign-ins": e("Too many sign-in attempts were made.", "Wait a few minutes and try again."),
+  "https://crossengin.io/errors/malformed-request": badInput("The sign-in request was not in the expected form."),
+  "https://crossengin.io/errors/sso-unavailable": unavailable("Single sign-on"),
+  "https://crossengin.io/errors/sso-busy": e("Too many single sign-on attempts are running.", "Wait a moment and try again."),
+  "https://crossengin.io/errors/sso-refused": e("Your identity provider's sign-in was not accepted.", `Ask ${ADMIN} to check your account is a member of this workspace.`),
+  "https://crossengin.io/errors/sso-not-available": notServed("Single sign-on is not set up for this workspace."),
+  "https://crossengin.io/problems/handler-error": e("The server failed while handling this request.", RETRY),
+  "https://crossengin.io/problems/pre-auth-rate-limited": e("Too many requests were sent before signing in.", "Wait a little and try again."),
+  "https://crossengin.io/problems/tenant-gateway-unavailable": e(
+    "Your workspace's own system could not be loaded, so nothing was served.",
+    `Tell ${OPERATOR}; the workspace's design may need to be corrected.`,
+  ),
+  "https://crossengin.dev/problems/tenant-lifecycle-state": e(
+    "This workspace is suspended, archived or being deleted, so it cannot be changed (and may not be readable).",
+    `Ask ${OPERATOR} about the workspace's status.`,
+  ),
+  "https://crossengin.dev/problems/tenant-status-unavailable": unavailable("The workspace's status"),
+  "https://crossengin.dev/problems/subscription-required": e("This workspace's subscription is not active.", "Open Administration → Billing to renew it."),
+  "https://crossengin.dev/problems/plan-limit-reached": e("This workspace has reached its plan's limit for this.", "Open Administration → Billing to change the plan."),
+};

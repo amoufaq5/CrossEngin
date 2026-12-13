@@ -4,6 +4,7 @@ import Link from "next/link";
 import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Badge } from "@/components/Badge";
+import { RefusalNotice, type RefusalFailure } from "@/components/RefusalNotice";
 import { ColumnChooser } from "@/components/ColumnChooser";
 import { FieldInput } from "@/components/FieldInput";
 import { ReferenceLabel } from "@/components/ReferenceLabel";
@@ -201,6 +202,14 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
   const [data, setData] = useState<ReadonlyArray<Record<string, unknown>>>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The caught refusal behind `error`, explained rather than printed while `error` is still its
+  // message (ADR-0495); a sentence the page wrote itself leaves it unmatched and is shown as written.
+  const [failure, setFailure] = useState<RefusalFailure | null>(null);
+  const fail = useCallback((e: unknown, operation: string): void => {
+    const message = e instanceof Error ? e.message : String(e);
+    setError(message);
+    setFailure({ err: e, operation, message });
+  }, []);
   const [busy, setBusy] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [q, setQ] = useState(initialState.q);
@@ -319,9 +328,9 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
         setNextCursor(r.nextCursor);
         setError(null);
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => fail(e, `GET /v1/${entity.slug}`))
       .finally(() => setBusy(false));
-  }, [entity.slug, query]);
+  }, [entity.slug, query, fail]);
 
   useEffect(() => load(), [load]);
 
@@ -335,9 +344,9 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
         setNextCursor(r.nextCursor);
         setError(null);
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => fail(e, `GET /v1/${entity.slug}`))
       .finally(() => setLoadingMore(false));
-  }, [entity.slug, query, nextCursor]);
+  }, [entity.slug, query, nextCursor, fail]);
 
   const rows = useMemo(() => {
     if (serverSearch) return data; // the server already applied ?q across searchable fields
@@ -407,7 +416,7 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
       triggerDownload(filename, toCsv(exportRows, columns));
       if (truncated) setExportTruncated({ rows: exportRows.length, filename });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e, `GET /v1/${entity.slug}`);
     } finally {
       setExporting(false);
     }
@@ -426,7 +435,7 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
       setSelected(new Set());
       load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e, `DELETE /v1/${entity.slug}/{id}`);
     } finally {
       setBulkBusy(false);
     }
@@ -458,7 +467,7 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
       const skipped = ids.length - eligible.length;
       setNotice(`Applied “${name}” to ${eligible.length}${skipped > 0 ? ` (skipped ${skipped} not in a valid state)` : ""}.`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e, `POST /v1/${entity.slug}/{id}/${name}`);
     } finally {
       setTransitionBusy(null);
     }
@@ -549,7 +558,13 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
           </div>
         )}
         {error && (
-          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{error}</div>
+          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            {failure !== null && failure.message === error ? (
+              <RefusalNotice error={failure.err} operation={failure.operation} />
+            ) : (
+              error
+            )}
+          </div>
         )}
 
         <div className="overflow-hidden rounded-xl border border-line bg-white">
@@ -748,6 +763,7 @@ function CreateForm({
   const [values, setValues] = useState<Record<string, string | boolean>>(() => ({ ...initialValues }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<RefusalFailure | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const fieldsRef = useRef<HTMLDivElement>(null);
   const errId = (name: string) => `create-${entity.slug}-err-${name}`;
@@ -796,6 +812,7 @@ function CreateForm({
         focusFirstInvalid(fieldsRef.current);
       } else {
         setError(msg);
+        setFailure({ err: e, operation: `POST /v1/${entity.slug}`, message: msg });
       }
     } finally {
       setBusy(false);
@@ -834,7 +851,15 @@ function CreateForm({
           </label>
         ))}
       </div>
-      {error && <p className="mt-3 text-sm text-brand-600">{error}</p>}
+      {error && (
+        <div className="mt-3 text-sm text-brand-600">
+          {failure !== null && failure.message === error ? (
+            <RefusalNotice error={failure.err} operation={failure.operation} />
+          ) : (
+            error
+          )}
+        </div>
+      )}
       <div className="mt-4 flex gap-3">
         <button onClick={() => void submit()} disabled={busy} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-60">
           {busy ? "Creating…" : "Create"}
