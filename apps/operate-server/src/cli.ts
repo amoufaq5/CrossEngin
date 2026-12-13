@@ -116,6 +116,7 @@ import { parseRequestBodyLimit, parseRouteBodyLimits } from "./request-body-limi
 import type { RekeyOptions } from "./rekey.js";
 import type { BillWithholdingBackfillOptions } from "./bill-withholding-backfill.js";
 import { REPLAY_SUBSYSTEMS, type ReplaySubsystem } from "./replay.js";
+import { FX_RATES_SOURCES, type FxRatesSourceName, validateFxRatesUrl } from "./fx-rates.js";
 import {
   parseFileContentType,
   parseFileMaxBytes,
@@ -625,6 +626,13 @@ export interface ServeOptions {
    * `erp_admin`, which every shipped pack declares and grants the writes the shipped handlers make.
    */
   readonly jobActorRoles: readonly string[];
+  /**
+   * The outside source `erp-core-fx-rate-refresh` reads its daily rates from (ADR-0503), or null for
+   * none — in which case that job is declined by name and never enqueued.
+   */
+  readonly fxRatesSource: FxRatesSourceName | null;
+  /** Override of the rates document's URL (https, or http to a loopback host). Null ⇒ the source's own. */
+  readonly fxRatesUrl: string | null;
   /** Expose the in-product AI Architect routes under /v1/ai — describe a business, get a validated manifest proposal, activate it (over meta.operate_tenant_manifests; needs --store pg|pg-columns; the designer needs ANTHROPIC_API_KEY or OPENAI_API_KEY [+ optional OPENAI_BASE_URL]). Implies per-tenant manifest serving. */
   readonly aiDesign: boolean;
   /** Roles allowed to call the AI-design routes (repeatable; default erp_admin + platform_admin). */
@@ -1090,6 +1098,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const platformAdminRoles: string[] = [];
   const adminRoles: string[] = [];
   const jobActorRoles: string[] = [];
+  let fxRatesSource: FxRatesSourceName | null = null;
+  let fxRatesUrl: string | null = null;
   let aiDesign = false;
   const aiDesignRoles: string[] = [];
   let perTenantManifests = false;
@@ -1839,6 +1849,22 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--job-actor-role" || arg.startsWith("--job-actor-role=")) {
       jobActorRoles.push(takeValue(arg, next, "--job-actor-role"));
+      i += consumed();
+    } else if (arg === "--fx-rates-source" || arg.startsWith("--fx-rates-source=")) {
+      const raw = takeValue(arg, next, "--fx-rates-source");
+      if (!(FX_RATES_SOURCES as readonly string[]).includes(raw)) {
+        throw new CliUsageError(`--fx-rates-source must be one of ${FX_RATES_SOURCES.join(", ")}, got '${raw}'`);
+      }
+      fxRatesSource = raw as FxRatesSourceName;
+      i += consumed();
+    } else if (arg === "--fx-rates-url" || arg.startsWith("--fx-rates-url=")) {
+      const raw = takeValue(arg, next, "--fx-rates-url");
+      try {
+        validateFxRatesUrl(raw);
+      } catch (err) {
+        throw new CliUsageError((err as Error).message);
+      }
+      fxRatesUrl = raw;
       i += consumed();
     } else if (arg === "--ai-design") {
       aiDesign = true;
@@ -2975,6 +3001,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
     }
   }
+  if (fxRatesUrl !== null && fxRatesSource === null) {
+    throw new CliUsageError("--fx-rates-url requires --fx-rates-source: with no source the URL is never read");
+  }
   if (agentRuns && agentAdminRoles.length === 0) {
     throw new CliUsageError(
       "--agent-runs requires --agent-admin-role: with nobody able to create an agent or give it a task," +
@@ -3393,6 +3422,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     // rather than a default.
     adminRoles: adminRoles.length > 0 ? adminRoles : ["erp_admin"],
     jobActorRoles: jobActorRoles.length > 0 ? jobActorRoles : ["erp_admin"],
+    fxRatesSource,
+    fxRatesUrl,
     aiDesign,
     aiDesignRoles: aiDesignRoles.length > 0 ? aiDesignRoles : ["erp_admin", "platform_admin"],
     perTenantManifests: perTenantManifests || aiDesign,
@@ -4341,6 +4372,14 @@ Options:
                        (an approved access request, or POST
                        /v1/platform/tenants/{id}/starter-chart), so it needs LedgerAccount create:
                        erp_admin or controller in the shipped packs
+  --fx-rates-source ecb  Record daily exchange rates for erp-core-fx-rate-refresh (ADR-0503): the
+                       European Central Bank's reference rates, from each active currency into the
+                       tenant's functional currency (defaults.currency), as spot rates dated the
+                       ECB's own date. A date that already has a rate for the pair is left alone,
+                       and a currency the ECB does not quote is reported, never derived. Absent ⇒
+                       that job has no handler and is never enqueued
+  --fx-rates-url <url>  Read the rates document from this URL instead (https, or http to a loopback
+                       host). Needs --fx-rates-source
   --ai-design          Expose the in-product AI Architect under /v1/ai — POST a business description,
                        get a validated manifest proposal, activate it as the tenant's live system
                        (needs --store pg|pg-columns and a provider, tried in this order:

@@ -2674,6 +2674,15 @@ describe("rotation, the subscription gate and backups are documented where an op
     expect(valuesAfter(args, "--agent-admin-role").length).toBeGreaterThan(0);
   });
 
+  it("records daily exchange rates where the jobs that need them run (ADR-0503)", () => {
+    // The refresh is a job: it is enqueued only by the scheduler and run only by the worker, so the
+    // source flag is inert without both.
+    const args = apiCommandArgs();
+    expect(valuesAfter(args, "--fx-rates-source")).toEqual(["ecb"]);
+    expect(args).toContain("--workflow-workers");
+    expect(args).toContain("--schedule-ms");
+  });
+
   it("documents --jwt-optional-claim in --help with every claim it can relax", () => {
     const entry = helpText.slice(helpText.indexOf("  --jwt-optional-claim <claim>"));
     expect(helpText).toContain("  --jwt-optional-claim <claim>");

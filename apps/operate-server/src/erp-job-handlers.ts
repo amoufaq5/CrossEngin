@@ -2,6 +2,7 @@ import { resolvedFieldNames } from "@crossengin/kernel/ddl";
 import type { Manifest } from "@crossengin/kernel";
 import {
   approveClassTransitions,
+  functionalCurrencyOf,
   isApproveClassTransition,
   parseDecimal,
   ReadCeilingExceeded,
@@ -16,6 +17,8 @@ import {
   type TenantStandingReader,
 } from "@crossengin/operate-runtime";
 import type { JobHandlerContext, JobHandlerProvider, JobHandlerResult } from "@crossengin/workflow-runtime-pg";
+
+import { crossRate, FxRatesUnavailable, type FxRatesSource, type FxRatesSourceName } from "./fx-rates.js";
 
 /**
  * Real handlers for the `erp-core` job declarations whose work the shipped entities can express,
@@ -53,8 +56,6 @@ export const ERP_JOB_ABSENCES: Readonly<Record<string, string>> = Object.freeze(
     "polls a payment gateway (Stripe/Adyen) for settled transactions; no gateway reconciliation client exists in this repository",
   "erp-core-bank-statement-import":
     "imports bank statement lines from a banking integration (Plaid/MT940); no banking client exists in this repository",
-  "erp-core-fx-rate-refresh":
-    "pulls rates from an external rates provider; no rates client exists in this repository",
   "erp-core-shipment-tracking-sync":
     "polls carrier APIs (FedEx/DHL/UPS); no carrier client exists in this repository",
   "erp-core-tax-calculation":
@@ -80,6 +81,16 @@ interface HandlerRequirements {
   readonly creates: readonly string[];
 }
 
+/**
+ * Declarations served only when the deployment names the outside source their work reads, with the
+ * sentence that says so when it does not (ADR-0503). Kept apart from {@link ERP_JOB_ABSENCES}
+ * because the remedy is a flag rather than code.
+ */
+export const ERP_JOB_SOURCE_ABSENCES: Readonly<Record<string, string>> = Object.freeze({
+  "erp-core-fx-rate-refresh":
+    "pulls daily rates from an outside source and none is configured; pass --fx-rates-source ecb to record the European Central Bank's reference rates",
+});
+
 /** What a handler in this module actually performs, where its declaration promises more. */
 const PARTIAL_COVERAGE: Readonly<Record<string, string>> = Object.freeze({
   "erp-core-overdue-invoice-reminder":
@@ -93,6 +104,14 @@ const PARTIAL_COVERAGE: Readonly<Record<string, string>> = Object.freeze({
 });
 
 const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freeze({
+  "erp-core-fx-rate-refresh": {
+    fields: {
+      Currency: ["code", "is_active"],
+      ExchangeRate: ["from_currency_id", "to_currency_id", "rate_type", "rate_date", "rate", "source"],
+    },
+    transitions: [],
+    creates: ["ExchangeRate"],
+  },
   "erp-core-overdue-invoice-reminder": {
     fields: { Invoice: ["state", "due_date"] },
     transitions: [{ entity: "Invoice", transition: "mark_overdue" }],
@@ -164,6 +183,11 @@ export interface ErpJobCoverageOptions {
    * the job, and every person after it. A draft left "for a person to post" could never be posted.
    */
   readonly segregationOfDuties: boolean;
+  /**
+   * `--fx-rates-source`: which outside source the rate refresh reads, or null for none. Required, so
+   * a caller cannot serve the refresh without saying where its rates come from.
+   */
+  readonly fxRatesSource: FxRatesSourceName | null;
 }
 
 /**
@@ -191,6 +215,11 @@ export function erpJobCoverage(
     const absence = ERP_JOB_ABSENCES[jobId];
     if (absence !== undefined) {
       declined.push({ jobId, reason: absence });
+      continue;
+    }
+    const sourceAbsence = ERP_JOB_SOURCE_ABSENCES[jobId];
+    if (sourceAbsence !== undefined && options.fxRatesSource === null) {
+      declined.push({ jobId, reason: sourceAbsence });
       continue;
     }
     const requirements = REQUIREMENTS[jobId];
@@ -280,6 +309,8 @@ export interface ErpJobProvidersInput {
    */
   readonly tenantStanding: TenantStandingReader;
   readonly settings: SettingsStore;
+  /** The rates source the refresh reads; null when `--fx-rates-source` names none. */
+  readonly fxRates: FxRatesSource | null;
   readonly now?: () => Date;
 }
 
@@ -288,6 +319,7 @@ interface Run {
   readonly access: TenantEntityAccess;
   readonly at: Date;
   readonly settings: SettingsStore;
+  readonly fxRates: FxRatesSource | null;
   readonly tally: Tally;
 }
 
@@ -313,6 +345,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, Impl>> = Object.freeze({
   "erp-core-inventory-reorder": inventoryReorder,
   "erp-core-sales-order-to-invoice": salesOrderToInvoice,
   "erp-core-work-order-completion": workOrderCompletion,
+  "erp-core-fx-rate-refresh": fxRateRefresh,
 });
 
 /** The job ids this module has an implementation for — the domain `erpJobCoverage` decides over. */
@@ -346,7 +379,14 @@ export function buildErpJobProviders(input: ErpJobProvidersInput): readonly JobH
           // Asked once up front so a blocked tenant's run reads nothing; every write asks again, so a
           // tenant whose state changes while the run is under way stops being written at that write.
           await access.assertWritable();
-          const early = await impl({ ctx, access, at: fireTime(ctx, now), settings: input.settings, tally });
+          const early = await impl({
+            ctx,
+            access,
+            at: fireTime(ctx, now),
+            settings: input.settings,
+            fxRates: input.fxRates,
+            tally,
+          });
           return early ?? conclude(tally);
         } catch (err) {
           if (err instanceof TenantNotWritable) {
@@ -457,6 +497,102 @@ function aborted(run: Run): JobHandlerResult | null {
 
 async function readAll(run: Run, entity: string, filters: readonly ListFilter[], computing: string) {
   return run.access.readAll(entity, { filters }, { ceiling: JOB_READ_CEILING, computing });
+}
+
+// ---- exchange rates (ADR-0503) -------------------------------------------------------------------
+
+/**
+ * Records the source's latest rate from each of the tenant's active currencies into its functional
+ * currency (`defaults.currency`), as a `spot` `ExchangeRate` dated the **source's** date — the row
+ * shape `resolvePostingRate` and the FX revaluation read (document currency → functional, latest
+ * `rate_date` on or before). Only a date with no rate for that pair is written: a rate a person
+ * entered for the day wins, and a re-run writes nothing twice, which is the marker this handler is
+ * idempotent by. A currency the source does not quote is listed in the output and never derived.
+ */
+async function fxRateRefresh(run: Run): Promise<JobHandlerResult | null> {
+  if (run.fxRates === null) return failed("rates_source_unconfigured", "no --fx-rates-source is configured", false);
+  const currencies = (await readAll(run, "Currency", [], "the currencies")).filter((c) => c["is_active"] !== false);
+  const codes = new Map<string, string>();
+  for (const c of currencies) {
+    const code = str(c, "code")?.toUpperCase();
+    const id = str(c, "id");
+    if (code !== undefined && id !== null && !codes.has(code)) codes.set(code, id);
+  }
+  const functional = functionalCurrencyOf(await run.settings.get(run.access.tenantId));
+  if (functional === null) {
+    if (codes.size <= 1) return { status: "completed", output: { nothing_to_rate: 1 } };
+    return failed(
+      "functional_currency_unset",
+      "this tenant records more than one currency and has no functional currency; set defaults.currency in its settings so rates know what they convert into",
+      false,
+    );
+  }
+  const functionalId = codes.get(functional);
+  if (functionalId === undefined) {
+    if (codes.size === 0) return { status: "completed", output: { nothing_to_rate: 1 } };
+    return failed(
+      "functional_currency_unrecorded",
+      `the functional currency ${functional} has no active Currency record, so no rate into it can name one`,
+      false,
+    );
+  }
+  const foreign = [...codes.entries()].filter(([code]) => code !== functional).sort(([a], [b]) => a.localeCompare(b));
+  if (foreign.length === 0) return { status: "completed", output: { nothing_to_rate: 1 } };
+
+  let snapshot;
+  try {
+    snapshot = await run.fxRates.latest();
+  } catch (err) {
+    if (err instanceof FxRatesUnavailable) return failed("rates_unavailable", err.message, err.retryable);
+    throw err;
+  }
+  if (crossRate(snapshot, functional, functional) === null) {
+    return failed(
+      "functional_currency_unquoted",
+      `the ${snapshot.source} rates do not quote ${functional}, this tenant's functional currency, so no rate into it can be recorded; record rates by hand`,
+      false,
+    );
+  }
+  const unquoted: string[] = [];
+  for (const [code, fromId] of foreign) {
+    const stop = aborted(run);
+    if (stop !== null) return stop;
+    const rate = crossRate(snapshot, code, functional);
+    if (rate === null) {
+      unquoted.push(code);
+      continue;
+    }
+    const existing = await readAll(
+      run,
+      "ExchangeRate",
+      [
+        { field: "from_currency_id", value: fromId },
+        { field: "to_currency_id", value: functionalId },
+        { field: "rate_date", value: snapshot.date },
+      ],
+      `the ${code} rates dated ${snapshot.date}`,
+    );
+    if (existing.length > 0) {
+      run.tally.count("already_recorded");
+      continue;
+    }
+    const r = await run.access.create("ExchangeRate", {
+      from_currency_id: fromId,
+      to_currency_id: functionalId,
+      rate_type: "spot",
+      rate_date: snapshot.date,
+      rate,
+      source: snapshot.source,
+    });
+    if (r.kind === "written") run.tally.count("recorded");
+    else run.tally.refuse(`ExchangeRate ${code}->${functional}`, r);
+  }
+  const done = conclude(run.tally);
+  if (done.status !== "completed") return done;
+  return {
+    status: "completed",
+    output: { ...run.tally.counts, source: snapshot.source, rateDate: snapshot.date, functional, unquoted },
+  };
 }
 
 // ---- overdue invoices ---------------------------------------------------------------------------

@@ -670,6 +670,14 @@ services:
       # handler at all, and the boot line says so.
       - --job-actor-role
       - erp_admin
+      # Daily exchange rates (ADR-0503): at 04:00 UTC the rate refresh records the European Central
+      # Bank's reference rates from each active currency into the workspace's functional currency
+      # (Settings → defaults.currency), so a foreign-currency invoice or bill posts at the day's rate
+      # instead of being refused exchange_rate_unresolved. It reads one public document over HTTPS
+      # (www.ecb.europa.eu, no key). A rate entered by hand for a day is never replaced, and a
+      # currency the ECB does not quote (AED, SAR and EGP among them) is reported, never derived.
+      - --fx-rates-source
+      - ecb
       # A failed job run tells the workspace's administrators in their inbox, naming the remedy
       # (no default payment terms, no depreciation accounts, nothing delivered...). That needs no
       # flag: it follows from the worker above and the drain below. This one runs the unusual-entries

@@ -854,6 +854,7 @@ import {
 } from "./stripe-usage-sync.js";
 import { PostgresJobInvoker, buildActionRoleMap, mergeActionRoleMaps } from "./job-invoke.js";
 import { buildErpJobProviders, erpJobCoverage, type JobAccessResolver } from "./erp-job-handlers.js";
+import { buildEcbRatesSource, type FxRatesSource } from "./fx-rates.js";
 import { tenantStandingFromDirectory } from "./job-tenant-standing.js";
 import {
   entitlementGateSourceOf,
@@ -2335,6 +2336,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // measured 148 such rows per tenant per day from `--schedule-ms` alone on `erp-core`).
   const erpJobs = erpJobCoverage(manifest, options.jobActorRoles, {
     segregationOfDuties: options.segregationOfDuties,
+    fxRatesSource: options.fxRatesSource,
   });
   const jobsThisBinaryServes = Object.values(manifest.jobs ?? {}).filter((j) => erpJobs.handled.includes(j.id));
   if (options.emitEntityEvents && conn !== undefined) {
@@ -6396,11 +6398,26 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             }),
           )
         : NO_TENANT_REGISTRY_STANDING;
+  // The one outside rates source (ADR-0503), built only when a flag names it; it is read once per
+  // hour at most, whichever tenants' runs ask, and nothing reads it at boot.
+  const fxRates: FxRatesSource | null =
+    options.fxRatesSource === "ecb"
+      ? buildEcbRatesSource(options.fxRatesUrl !== null ? { url: options.fxRatesUrl } : {})
+      : null;
+  if (fxRates !== null) {
+    console.info(
+      `[fx-rates] daily rates from ${fxRates.name} (${fxRates.url}) into each tenant's functional currency` +
+        (erpJobs.handled.includes("erp-core-fx-rate-refresh")
+          ? ", by erp-core-fx-rate-refresh"
+          : "; erp-core-fx-rate-refresh is not served by this manifest, so nothing reads them"),
+    );
+  }
   const JOB_HANDLER_PROVIDERS: readonly JobHandlerProvider[] = buildErpJobProviders({
     coverage: erpJobs,
     resolveAccess: resolveJobAccess,
     settings: settingsStore,
     tenantStanding: systemWriteStanding,
+    fxRates,
   });
   // The names this deployment's emitter can actually produce, for `event_unproducible` (ADR-0362).
   // Computed from the same `--event-prefix` `entityEventEffect` is given above, because a prefix on

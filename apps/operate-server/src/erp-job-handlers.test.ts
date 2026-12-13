@@ -24,12 +24,14 @@ import {
   JOB_READ_CEILING,
   ERP_JOB_ABSENCES,
   ERP_JOB_HANDLER_IDS,
+  ERP_JOB_SOURCE_ABSENCES,
   erpJobCoverage,
   renderUnits,
   straightLineCharge,
   units,
   type JobAccessResolver,
 } from "./erp-job-handlers.js";
+import { FxRatesUnavailable, parseEcbDaily, type FxRatesSource } from "./fx-rates.js";
 import { loadBuiltinPack } from "./manifest-source.js";
 
 const TENANT = "11111111-1111-4111-8111-111111111111";
@@ -41,6 +43,7 @@ function harness(
     manifest?: Manifest;
     segregationOfDuties?: boolean;
     tenantStanding?: TenantStandingReader;
+    fxRates?: FxRatesSource | null;
   } = {},
 ) {
   const manifest = opts.manifest ?? buildErpCorePack();
@@ -58,8 +61,10 @@ function harness(
     clock: { now: () => new Date(FIRE) },
     segregationOfDuties: opts.segregationOfDuties ?? false,
   });
+  const fxRates = opts.fxRates === undefined ? null : opts.fxRates;
   const coverage = erpJobCoverage(manifest, opts.roles ?? ["erp_admin"], {
     segregationOfDuties: opts.segregationOfDuties ?? false,
+    fxRatesSource: fxRates === null ? null : fxRates.name,
   });
   const resolveAccess: JobAccessResolver = async () => ({ kind: "access", access: compiled.systemEntityAccess });
   const providers = buildErpJobProviders({
@@ -67,6 +72,7 @@ function harness(
     resolveAccess,
     tenantStanding: opts.tenantStanding ?? NO_TENANT_REGISTRY_STANDING,
     settings,
+    fxRates,
     now: () => new Date(FIRE),
   });
   const seed = (entity: string, record: EntityRecord): Promise<EntityRecord> =>
@@ -92,10 +98,15 @@ function harness(
 describe("erpJobCoverage", () => {
   it("serves the five erp-core jobs whose work the shipped entities express, and names why for the other nine", () => {
     const { coverage } = harness();
-    expect([...coverage.handled].sort()).toEqual([...ERP_JOB_HANDLER_IDS]);
+    expect([...coverage.handled].sort()).toEqual(
+      ERP_JOB_HANDLER_IDS.filter((id) => ERP_JOB_SOURCE_ABSENCES[id] === undefined),
+    );
     expect(coverage.handled).toHaveLength(5);
-    expect(coverage.declined.map((d) => d.jobId).sort()).toEqual(Object.keys(ERP_JOB_ABSENCES).sort());
+    expect(coverage.declined.map((d) => d.jobId).sort()).toEqual(
+      [...Object.keys(ERP_JOB_ABSENCES), ...Object.keys(ERP_JOB_SOURCE_ABSENCES)].sort(),
+    );
     expect(coverage.declined).toHaveLength(9);
+    expect(coverage.declined.find((d) => d.jobId === "erp-core-fx-rate-refresh")?.reason).toMatch(/--fx-rates-source ecb/);
     for (const d of coverage.declined) expect(d.reason.length).toBeGreaterThan(20);
   });
 
@@ -123,7 +134,7 @@ describe("erpJobCoverage", () => {
 
   it("declines a handler by name when a pack replaces the entity it needs", async () => {
     const construction = await loadBuiltinPack("erp-construction");
-    const coverage = erpJobCoverage(construction, ["erp_admin"], { segregationOfDuties: false });
+    const coverage = erpJobCoverage(construction, ["erp_admin"], { segregationOfDuties: false, fxRatesSource: null });
     const wo = coverage.declined.find((d) => d.jobId === "erp-core-work-order-completion");
     expect(wo?.reason).toMatch(/WorkOrder\.(completed_quantity|bom_id)/);
     expect(coverage.handled).not.toContain("erp-core-work-order-completion");
@@ -638,6 +649,7 @@ describe("access resolution", () => {
       resolveAccess: async () => ({ kind: "unavailable", reason: "tenant gateway refused: lineage_cycle", retryable: false }),
       settings: h.settings,
       tenantStanding: NO_TENANT_REGISTRY_STANDING,
+      fxRates: null,
     });
     const p = providers.find((x) => x.serves === "job" && x.jobId === "erp-core-overdue-invoice-reminder");
     const r = await (p as Extract<JobHandlerProvider, { serves: "job" }>).handler({
@@ -656,6 +668,7 @@ describe("access resolution", () => {
       resolveAccess: async () => ({ kind: "unavailable", reason: "tenant gateway refused: unknown", retryable: true }),
       settings: h.settings,
       tenantStanding: NO_TENANT_REGISTRY_STANDING,
+      fxRates: null,
     }).find((x) => x.serves === "job" && x.jobId === "erp-core-overdue-invoice-reminder") as Extract<JobHandlerProvider, { serves: "job" }>;
     const r2 = await transient.handler({
       runId: "r",
@@ -668,5 +681,135 @@ describe("access resolution", () => {
       signal: new AbortController().signal,
     });
     expect(r2).toMatchObject({ status: "failed", retryable: true, error: { code: "tenant_gateway_unavailable" } });
+  });
+});
+
+// ---- exchange rates (ADR-0503) ------------------------------------------------------------------
+
+const ECB_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01" xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref">
+  <Cube>
+    <Cube time='2026-02-27'>
+      <Cube currency='USD' rate='1.0820'/>
+      <Cube currency='GBP' rate='0.83505'/>
+      <Cube currency='JPY' rate='174.42'/>
+    </Cube>
+  </Cube>
+</gesmes:Envelope>`;
+
+function staticSource(xml = ECB_XML): FxRatesSource & { reads: number } {
+  const src = {
+    name: "ecb" as const,
+    url: "https://rates.test/daily.xml",
+    reads: 0,
+    latest: async () => {
+      src.reads += 1;
+      return parseEcbDaily(xml);
+    },
+  };
+  return src;
+}
+
+async function fxTenant(h: ReturnType<typeof harness>, codes: readonly string[], functional: string | null) {
+  const ids: Record<string, string> = {};
+  for (const code of codes) {
+    const c = await h.seed("Currency", { code, name: code, decimal_places: 2, is_active: true });
+    ids[code] = String(c["id"]);
+  }
+  if (functional !== null) await h.settings.put(TENANT, { defaults: { currency: functional } });
+  return ids;
+}
+
+describe("erp-core-fx-rate-refresh", () => {
+  it("is served only when a rates source is configured", () => {
+    expect(harness().coverage.handled).not.toContain("erp-core-fx-rate-refresh");
+    expect(harness({ fxRates: staticSource() }).coverage.handled).toContain("erp-core-fx-rate-refresh");
+  });
+
+  it("records each active currency into the functional one at the source's date, through the gateway", async () => {
+    const h = harness({ fxRates: staticSource() });
+    const ids = await fxTenant(h, ["USD", "EUR", "GBP"], "USD");
+    const r = await h.run("erp-core-fx-rate-refresh");
+    expect(r).toMatchObject({
+      status: "completed",
+      output: { recorded: 2, source: "ecb", rateDate: "2026-02-27", functional: "USD", unquoted: [] },
+    });
+    const rates = (await h.store.listPage(TENANT, "ExchangeRate", { limit: 50, cursor: null, sort: [], filters: [] })).records;
+    const byFrom = new Map(rates.map((x) => [String(x["from_currency_id"]), x]));
+    // 1 EUR = 1.0820 USD; 1 GBP = 1.0820 / 0.83505 USD = 1.29573079456320... at scale 10.
+    expect(String(byFrom.get(ids["EUR"] ?? "")?.["rate"])).toMatch(/^1\.082(0+)?$/);
+    expect(String(byFrom.get(ids["GBP"] ?? "")?.["rate"])).toMatch(/^1\.2957307946$/);
+    for (const x of rates) {
+      expect(x).toMatchObject({ to_currency_id: ids["USD"], rate_type: "spot", rate_date: "2026-02-27", source: "ecb" });
+    }
+    expect(h.audited.filter((e) => e.entity === "ExchangeRate")).toHaveLength(2);
+  });
+
+  it("writes nothing twice, and leaves a rate a person already entered for the day alone", async () => {
+    const h = harness({ fxRates: staticSource() });
+    const ids = await fxTenant(h, ["USD", "EUR", "GBP"], "USD");
+    await h.seed("ExchangeRate", {
+      from_currency_id: ids["GBP"],
+      to_currency_id: ids["USD"],
+      rate_type: "spot",
+      rate_date: "2026-02-27",
+      rate: "1.3",
+      source: "manual",
+    });
+    expect(await h.run("erp-core-fx-rate-refresh")).toMatchObject({ output: { recorded: 1, already_recorded: 1 } });
+    expect(await h.run("erp-core-fx-rate-refresh")).toMatchObject({ output: { already_recorded: 2 } });
+    const rates = (await h.store.listPage(TENANT, "ExchangeRate", { limit: 50, cursor: null, sort: [], filters: [] })).records;
+    expect(rates).toHaveLength(2);
+    expect(rates.find((x) => x["from_currency_id"] === ids["GBP"])?.["source"]).toBe("manual");
+  });
+
+  it("reports a currency the source does not quote rather than deriving one", async () => {
+    const h = harness({ fxRates: staticSource() });
+    await fxTenant(h, ["USD", "AED", "EUR"], "USD");
+    expect(await h.run("erp-core-fx-rate-refresh")).toMatchObject({
+      status: "completed",
+      output: { recorded: 1, unquoted: ["AED"] },
+    });
+  });
+
+  it("refuses by name when the functional currency is unquoted, unset with several currencies, or has no record", async () => {
+    const unquoted = harness({ fxRates: staticSource() });
+    await fxTenant(unquoted, ["AED", "EUR"], "AED");
+    expect(await unquoted.run("erp-core-fx-rate-refresh")).toMatchObject({
+      status: "failed",
+      retryable: false,
+      error: { code: "functional_currency_unquoted" },
+    });
+    const unset = harness({ fxRates: staticSource() });
+    await fxTenant(unset, ["USD", "EUR"], null);
+    expect(await unset.run("erp-core-fx-rate-refresh")).toMatchObject({ error: { code: "functional_currency_unset" } });
+    const unrecorded = harness({ fxRates: staticSource() });
+    await fxTenant(unrecorded, ["EUR", "GBP"], "USD");
+    expect(await unrecorded.run("erp-core-fx-rate-refresh")).toMatchObject({ error: { code: "functional_currency_unrecorded" } });
+  });
+
+  it("does nothing, and reads no rates, for a tenant with one currency", async () => {
+    const src = staticSource();
+    const h = harness({ fxRates: src });
+    await fxTenant(h, ["USD"], "USD");
+    expect(await h.run("erp-core-fx-rate-refresh")).toMatchObject({ status: "completed", output: { nothing_to_rate: 1 } });
+    expect(src.reads).toBe(0);
+  });
+
+  it("fails carrying the source's retryability when the rates cannot be read", async () => {
+    const down: FxRatesSource = {
+      name: "ecb",
+      url: "https://rates.test/daily.xml",
+      latest: async () => {
+        throw new FxRatesUnavailable("the ECB rates document answered HTTP 503", true);
+      },
+    };
+    const h = harness({ fxRates: down });
+    await fxTenant(h, ["USD", "EUR"], "USD");
+    expect(await h.run("erp-core-fx-rate-refresh")).toMatchObject({
+      status: "failed",
+      retryable: true,
+      error: { code: "rates_unavailable" },
+    });
   });
 });

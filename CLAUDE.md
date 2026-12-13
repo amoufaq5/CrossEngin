@@ -16441,6 +16441,24 @@ approval, the controller seeing nothing, a run filing one request with four audi
 suspension refusals, a scheduled run and a 402 on a zero budget. Open: approving several at once,
 showing the current record beside a proposed update, notifying a person, event-triggered runs.
 
+**Exchange rates come from the European Central Bank (ADR-0503).** Step 4 of the automation plan
+(outside connections), first source. `--fx-rates-source ecb` (compose: on) serves
+`erp-core-fx-rate-refresh`, which was declined for want of a client: at 04:00 UTC each tenant gets a
+`spot` `ExchangeRate` from every active currency into its functional currency (`defaults.currency`),
+dated the **ECB's** date, written through the gateway as `--job-actor-role` and audited under the job
+run. `apps/operate-server/src/fx-rates.ts` parses the daily document strictly (one dated set, refused
+whole if any line is unreadable), crosses rates through the euro in integer arithmetic at the 10 places
+the field stores, reads the document at most hourly for all tenants, and accepts `--fx-rates-url` only
+over https or loopback http. A pair that already has any rate for the date is left alone, so a typed-in
+rate wins and a re-run writes nothing; a currency the ECB does not quote (AED, SAR, EGP) is listed in
+the run's output and never derived; an unquoted, unset or unrecorded functional currency fails the run
+by name, and ADR-0500's notice tells the administrators. Without the flag the job is declined by name
+(`ERP_JOB_SOURCE_ABSENCES`). Verified live as `crossengin_app` against the real document: EUR→USD
+1.0820000000 and GBP→USD 1.2957307946 recorded, AED reported, a second run wrote nothing, and a EUR
+invoice of 100.00 posted at 108.20 USD where it was refused `exchange_rate_unresolved` before. Open: a
+second source for unquoted currencies, the posting lookup still not preferring `spot` or manual rows,
+and no backfill of earlier dates.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16464,7 +16482,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 496 records; 417 Accepted, 79 Proposed (the
+title or status change cannot drift. 497 records; 418 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

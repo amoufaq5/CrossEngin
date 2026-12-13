@@ -935,6 +935,32 @@ time and 96 a day. The compose passes `--agent-runs`, so scheduled runs start; w
 does. With a hosted model, field values classified as personal or sensitive are withheld from the
 model; a self-hosted one sees what the agent's roles allow.
 
+## Daily exchange rates (ADR-0503)
+
+The compose passes `--fx-rates-source ecb`. Every day at 04:00 UTC the `erp-core-fx-rate-refresh`
+job reads the European Central Bank's reference rates (one public HTTPS document, no key) and records,
+for each workspace, a `spot` rate from each active currency into the workspace's functional currency,
+dated the ECB's own date. A foreign-currency invoice or bill then posts at the day's rate instead of
+being refused `exchange_rate_unresolved`.
+
+What a workspace needs:
+
+- **A functional currency.** Set `defaults.currency` in Settings. With several currencies and none
+  set, the run fails `functional_currency_unset` and the administrators get a notice.
+- **A `Currency` record for each currency it uses**, active.
+
+What the run will not do:
+
+- Replace a rate someone already entered for that pair and date. Enter your own rate first and it
+  wins.
+- Derive a rate the ECB does not publish. AED, SAR and EGP are among the currencies it does not quote;
+  the run lists them in its output, and their rates must be entered by hand. If the functional
+  currency itself is unquoted, the run fails `functional_currency_unquoted`.
+- Fill in earlier dates. It records the latest published day only.
+
+To read the document through a proxy or a mirror, add `--fx-rates-url <https url>`. To turn the
+feed off, remove `--fx-rates-source ecb`; the job is then declined by name at boot and never enqueued.
+
 ## Answering a subject access request (GDPR Articles 15 and 20)
 
 Erasure is not the only data-subject right with a route. `--subject-access-role <role>` mounts

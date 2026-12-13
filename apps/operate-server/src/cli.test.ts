@@ -2626,6 +2626,25 @@ describe("--job-actor-role", () => {
   });
 });
 
+describe("--fx-rates-source (ADR-0503)", () => {
+  it("is off unless named, and takes only a source this binary has a client for", () => {
+    expect(parseServeArgs(["--pack", "erp-core"]).fxRatesSource).toBeNull();
+    expect(parseServeArgs(["--pack", "erp-core", "--fx-rates-source", "ecb"]).fxRatesSource).toBe("ecb");
+    expect(() => parseServeArgs(["--pack", "erp-core", "--fx-rates-source", "oanda"])).toThrow(/one of ecb/);
+  });
+
+  it("takes a URL override only beside a source, and only https or loopback http", () => {
+    const ok = parseServeArgs(["--pack", "erp-core", "--fx-rates-source", "ecb", "--fx-rates-url", "http://127.0.0.1:8099/x.xml"]);
+    expect(ok.fxRatesUrl).toBe("http://127.0.0.1:8099/x.xml");
+    expect(() => parseServeArgs(["--pack", "erp-core", "--fx-rates-url", "https://rates.test/x.xml"])).toThrow(
+      /requires --fx-rates-source/,
+    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--fx-rates-source", "ecb", "--fx-rates-url", "http://rates.test/x.xml"]),
+    ).toThrow(/https/);
+  });
+});
+
 describe("--admin-role", () => {
   it("defaults to erp_admin, so declaring nothing changes nothing", () => {
     // `compileOperateServer`'s own `?? DEFAULT_ADMIN_ROLES` has always been `["erp_admin"]`, and
