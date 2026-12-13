@@ -5,7 +5,13 @@ import {
   reconcileRequestCost,
   type PerRequestCostCeiling,
 } from "@crossengin/ai-architect-runtime";
-import type { CompletionRequest, LlmMessage } from "@crossengin/ai-providers";
+import {
+  attachmentInputTokenBound,
+  attachmentRefusal,
+  type CompletionRequest,
+  type LlmAttachment,
+  type LlmMessage,
+} from "@crossengin/ai-providers";
 import {
   aiProviderResidencyRefusal,
   type AiProviderResidencyRefusalInput,
@@ -126,6 +132,7 @@ export const AI_ASSIST_REFUSALS = [
   "provider_error",
   "response_too_long",
   "response_cost_ceiling",
+  "attachment_unsupported",
 ] as const;
 export type AiAssistRefusal = (typeof AI_ASSIST_REFUSALS)[number];
 
@@ -142,6 +149,9 @@ export const AI_ASSIST_REFUSAL_STATUS: Readonly<Record<AiAssistRefusal, number>>
   provider_error: 502,
   response_too_long: 502,
   response_cost_ceiling: 502,
+  // The deployment's provider cannot take this media type (ADR-0498): the content is fine and this
+  // provider is not, so retrying the same document is pointless and another format may work.
+  attachment_unsupported: 415,
 };
 
 export interface AiAssistRequest {
@@ -154,6 +164,12 @@ export interface AiAssistRequest {
   /** The answer is cut here and refused, so a runaway model cannot fill memory or a response body. */
   readonly maxResponseChars: number;
   readonly jsonMode: boolean;
+  /**
+   * Documents or pictures sent beside `user` (ADR-0498). Each must be a media type the provider
+   * declares; one it does not is `attachment_unsupported` before anything is sent, and each adds its
+   * declared bound to the estimate, so a document cannot slip under a ceiling its text alone fits.
+   */
+  readonly attachments?: readonly LlmAttachment[];
 }
 
 export interface AiAssistUsage {
@@ -265,9 +281,33 @@ export function buildAiAssist(opts: AiAssistOptions): AiAssist {
       return refuse("provider_unpriced", "the AI provider publishes no price, so no request ceiling can be enforced", null);
     }
     const ceiling: PerRequestCostCeiling = { maxDollars: ceilingFor(req.feature) };
+    const attachments = req.attachments ?? [];
+    let attachmentTokens = 0;
+    let attachmentWindowed = false;
+    if (attachments.length > 0) {
+      const support = opts.provider.attachmentSupport;
+      if (support === undefined) {
+        return refuse("attachment_unsupported", `${opts.providerLabel} takes no attachment; nothing was sent`, null);
+      }
+      const refused = attachmentRefusal(support, attachments);
+      if (refused !== null) {
+        return refuse(
+          "attachment_unsupported",
+          `${opts.providerLabel} does not take ${refused.mediaType} (${refused.reason}); nothing was sent`,
+          null,
+        );
+      }
+      const bound = attachmentInputTokenBound(support, attachments, opts.provider.capabilities?.maxContextTokens);
+      if (bound.kind === "unbounded") {
+        // Fail closed, as an unpriced provider does: an input that cannot be bounded is not estimated low.
+        return refuse("request_cost_ceiling", `${bound.reason}; nothing was sent`, null);
+      }
+      attachmentTokens = bound.tokens;
+      attachmentWindowed = bound.contextWindowBound;
+    }
     const messages: LlmMessage[] = [
       { role: "system", content: req.system },
-      { role: "user", content: req.user },
+      { role: "user", content: req.user, ...(attachments.length > 0 ? { attachments: [...attachments] } : {}) },
     ];
     const inflation = Math.max(1, (await opts.budget?.inflationFor?.(req.tenantId).catch(() => 1)) ?? 1);
     const estimateInput = {
@@ -275,11 +315,18 @@ export function buildAiAssist(opts: AiAssistOptions): AiAssist {
       promptChars: req.system.length + req.user.length,
       promptText: [req.system, req.user],
       maxOutputTokens: req.maxOutputTokens,
+      attachmentInputTokens: attachmentTokens,
       inflation,
     };
     const admitted = admitRequestCost(ceiling, estimateInput);
     if (admitted.outcome === "refuse") {
-      return refuse("request_cost_ceiling", admitted.reason, null);
+      return refuse(
+        "request_cost_ceiling",
+        attachmentWindowed
+          ? `${admitted.reason}; an attachment of this type can be bounded only by the model's whole context window`
+          : admitted.reason,
+        null,
+      );
     }
     const estimate = admitted.estimate;
     const estimatedDollars = estimate.kind === "bounded" ? estimate.dollars : ceiling.maxDollars;

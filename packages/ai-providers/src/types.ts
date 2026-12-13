@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { LlmAttachmentSchema, MAX_ATTACHMENTS_PER_MESSAGE } from "./attachments.js";
 import { TenantPseudonymSchema } from "./tenant-pseudonym.js";
 
 export const RegionSchema = z.enum(["eu", "us", "me", "ap", "sa"]);
@@ -62,6 +63,12 @@ export type CacheControl = z.infer<typeof CacheControlSchema>;
 export const LlmMessageSchema = z.object({
   role: z.enum(["system", "user", "assistant", "tool"]),
   content: z.string(),
+  /**
+   * Documents and pictures sent beside `content` (ADR-0498). Only a `user` message may carry one,
+   * and only of a media type the provider declares in its `attachmentSupport`; each builder refuses
+   * anything else before sending rather than dropping it.
+   */
+  attachments: z.array(LlmAttachmentSchema).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
   name: z.string().optional(),
   toolCallId: z.string().optional(),
   toolUses: z

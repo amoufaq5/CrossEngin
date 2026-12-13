@@ -18,6 +18,7 @@ import type {
 } from "@crossengin/ai-providers";
 
 import {
+  OPENAI_ATTACHMENT_SUPPORT,
   buildOpenAiRequest,
   endUserFieldOf,
   extractText,
@@ -163,6 +164,7 @@ export class OpenAiProvider implements LlmProvider {
   };
   readonly residency: readonly Region[];
   readonly pricing: ProviderPricing;
+  readonly attachmentSupport = OPENAI_ATTACHMENT_SUPPORT;
 
   private readonly apiKey: string;
   private readonly defaultModel: string;

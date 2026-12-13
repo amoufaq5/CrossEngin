@@ -16,6 +16,7 @@ import type {
 
 import { AnthropicError, fromHttpResponse, fromNetworkError } from "./errors.js";
 import {
+  ANTHROPIC_ATTACHMENT_SUPPORT,
   buildAnthropicRequest,
   type AnthropicResponse,
   extractText,
@@ -76,6 +77,7 @@ export class AnthropicProvider implements LlmProvider {
   };
   readonly residency: readonly Region[];
   readonly pricing: ProviderPricing;
+  readonly attachmentSupport = ANTHROPIC_ATTACHMENT_SUPPORT;
 
   private readonly apiKey: string;
   private readonly defaultModel: AnthropicModel;

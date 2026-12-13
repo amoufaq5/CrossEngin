@@ -1,5 +1,8 @@
 import {
+  assertAttachmentsAccepted,
+  attachmentDataUri,
   tenantPseudonymForWire,
+  type AttachmentSupport,
   type CompletionRequest,
   type LlmMessage,
   type LlmTool,
@@ -43,9 +46,14 @@ export interface OpenAiToolCall {
   readonly function: { readonly name: string; readonly arguments: string };
 }
 
+/** A user message's content when it carries an attachment (ADR-0498). */
+export type OpenAiContentPart =
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "image_url"; readonly image_url: { readonly url: string; readonly detail: "high" } };
+
 export interface OpenAiMessage {
   readonly role: "system" | "user" | "assistant" | "tool";
-  readonly content: string | null;
+  readonly content: string | null | readonly OpenAiContentPart[];
   readonly name?: string;
   readonly tool_call_id?: string;
   readonly tool_calls?: readonly OpenAiToolCall[];
@@ -83,6 +91,41 @@ export interface OpenAiResponse {
   }[];
   readonly usage: OpenAiUsage;
 }
+
+/**
+ * What Chat Completions takes beside text (ADR-0498): PNG and JPEG as an `image_url` part carrying a
+ * data URI, at `detail: "high"` so a supplier's small print is legible and the token count is the
+ * documented high-detail one rather than whatever `auto` picks.
+ *
+ * The bound is the largest per-image count documented for any catalogued chat model at high detail:
+ * an image is scaled to fit 2048 × 2048 and then to 768 on its short side, so at most 2 × 4 = 8
+ * tiles of 512 pixels, and the most expensive documented per-tile multiplier (a smaller model's
+ * 5,667 tokens per tile over a 2,833 base) gives 48,169 — rounded up to 50,000. The mainstream
+ * models document under 1,500 for the same image, so this over-counts them thirty-fold; that is a
+ * cost of a few cents per image against a ceiling, which is the safe direction.
+ *
+ * A PDF is **not** offered. OpenAI documents a `file` content part for Chat Completions, and this
+ * client has not been run against it, so declaring it would be a claim nothing here has checked —
+ * and a custom base URL (an OpenAI-compatible server) has no such part at all.
+ */
+export const OPENAI_ATTACHMENT_SUPPORT: AttachmentSupport = {
+  "image/png": {
+    accepted: true,
+    inputTokenBound: 50_000,
+    basis: "the largest documented high-detail per-image count among catalogued chat models (48,169), rounded up",
+  },
+  "image/jpeg": {
+    accepted: true,
+    inputTokenBound: 50_000,
+    basis: "the largest documented high-detail per-image count among catalogued chat models (48,169), rounded up",
+  },
+  "application/pdf": {
+    accepted: false,
+    reason: "this client sends no PDF part: the Chat Completions file part has not been verified against the API",
+  },
+};
+
+const PROVIDER_LABEL = "openai";
 
 export const DEFAULT_MAX_TOKENS = 4_096;
 
@@ -144,6 +187,7 @@ export function endUserFieldOf(
 }
 
 function toOpenAiMessage(m: LlmMessage): OpenAiMessage {
+  assertAttachmentsAccepted(PROVIDER_LABEL, OPENAI_ATTACHMENT_SUPPORT, m.role, m.attachments);
   if (m.role === "tool") {
     return {
       role: "tool",
@@ -173,9 +217,17 @@ function toOpenAiMessage(m: LlmMessage): OpenAiMessage {
   if (m.role === "system") {
     return { role: "system", content: m.content };
   }
+  const attachments = m.attachments ?? [];
+  const content: string | readonly OpenAiContentPart[] =
+    attachments.length === 0
+      ? m.content
+      : [
+          ...(m.content.length > 0 ? [{ type: "text" as const, text: m.content }] : []),
+          ...attachments.map((att): OpenAiContentPart => ({ type: "image_url", image_url: { url: attachmentDataUri(att), detail: "high" } })),
+        ];
   return {
     role: "user",
-    content: m.content,
+    content,
     ...(m.name !== undefined ? { name: m.name } : {}),
   };
 }

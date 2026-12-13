@@ -1,6 +1,7 @@
 import type { CompletionRequest } from "@crossengin/ai-providers";
 import { describe, expect, it } from "vitest";
 import {
+  OPENAI_ATTACHMENT_SUPPORT,
   buildOpenAiRequest,
   extractText,
   extractToolCalls,
@@ -155,5 +156,48 @@ describe("extractText / extractToolCalls", () => {
       ],
     });
     expect(calls[0]?.input).toBe("{bad");
+  });
+});
+
+describe("attachments (ADR-0498)", () => {
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  const PDF = "JVBERi0xLjcKJeLj";
+
+  it("sends an image as an image_url part carrying a data uri at high detail, after the text", () => {
+    const built = buildOpenAiRequest(
+      req({ messages: [{ role: "user", content: "Read this bill", attachments: [{ mediaType: "image/png", dataBase64: PNG }] }] }),
+      { defaultModel: "fixture-model", endUserField: "user" },
+    );
+    expect(built.messages[0]).toEqual({
+      role: "user",
+      content: [
+        { type: "text", text: "Read this bill" },
+        { type: "image_url", image_url: { url: `data:image/png;base64,${PNG}`, detail: "high" } },
+      ],
+    });
+  });
+
+  it("keeps a message with no attachment as a plain string", () => {
+    const built = buildOpenAiRequest(req(), { defaultModel: "fixture-model", endUserField: "user" });
+    expect(typeof built.messages[1]?.content).toBe("string");
+  });
+
+  it("refuses a PDF before building the body, naming why", () => {
+    expect(() =>
+      buildOpenAiRequest(
+        req({ messages: [{ role: "user", content: "x", attachments: [{ mediaType: "application/pdf", dataBase64: PDF }] }] }),
+        { defaultModel: "fixture-model", endUserField: "user" },
+      ),
+    ).toThrow(/application\/pdf is not accepted/);
+    expect(OPENAI_ATTACHMENT_SUPPORT["application/pdf"].accepted).toBe(false);
+  });
+
+  it("refuses an attachment on a non-user message", () => {
+    expect(() =>
+      buildOpenAiRequest(
+        req({ messages: [{ role: "assistant", content: "x", attachments: [{ mediaType: "image/png", dataBase64: PNG }] }] }),
+        { defaultModel: "fixture-model", endUserField: "user" },
+      ),
+    ).toThrow(/user message/);
   });
 });

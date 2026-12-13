@@ -11,6 +11,7 @@ import type {
   CursorSealer,
   EntityWriteAuditor,
   SubjectAccessOptions,
+  BillExtractionOptions,
   OpenApiCoverageGap,
   OpenApiResidencyDeclaration,
   OpenApiTenantStatusDeclaration,
@@ -531,6 +532,11 @@ export interface BuildOperateHttpServerOptions {
    */
   readonly subjectAccess?: SubjectAccessOptions;
   /**
+   * Reading a supplier bill into a proposed Bill (ADR-0498). Passed at both gateway sites, like
+   * `subjectAccess`, so a tenant's own activated manifest decides which fields are proposed.
+   */
+  readonly billExtraction?: BillExtractionOptions;
+  /**
    * File storage (ADR-0487): present, `/v1/files` is mounted on this server and a `file` field may
    * name a completed upload; absent, a file value is refused. One service serves every tenant's
    * gateway — the authorisation is the compiled manifest's, the storage the deployment's.
@@ -935,6 +941,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
       : {}),
     ...(options.entityAudit !== undefined ? { entityAudit: options.entityAudit } : {}),
     ...(options.subjectAccess !== undefined ? { subjectAccess: options.subjectAccess } : {}),
+    ...(options.billExtraction !== undefined ? { billExtraction: options.billExtraction } : {}),
     ...(options.files !== undefined ? { files: options.files } : {}),
     ...(options.abac !== undefined ? { abacEvaluator: options.abac.evaluator } : {}),
     ...(options.abac?.evaluateBatch !== undefined

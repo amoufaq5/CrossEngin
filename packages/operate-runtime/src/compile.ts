@@ -153,6 +153,14 @@ import { buildClassifiedFieldIndex, type WriteMaskMode } from "./write-mask.js";
 import type { EntityWriteAuditor } from "./entity-audit.js";
 import { buildWriteSurfaces, type EffectStamp, type WriteSurface } from "./write-surface.js";
 import {
+  BILL_EXTRACTION_OPERATION_ID,
+  BILL_EXTRACTION_PATH_SEGMENTS,
+  BILL_EXTRACTION_REFUSALS,
+  buildBillExtractionHandler,
+  manifestServesBillExtraction,
+  type BillExtractionOptions,
+} from "./bill-extraction.js";
+import {
   buildSubjectAccessHandler,
   SUBJECT_ACCESS_OPERATION_ID,
   SUBJECT_ACCESS_PATH_SEGMENTS,
@@ -349,6 +357,12 @@ export interface OperateRuntimeOptions {
    * serving its own activated manifest is answered from that manifest's identifiers.
    */
   readonly subjectAccess?: SubjectAccessOptions;
+  /**
+   * Reading a supplier bill into a proposed Bill (ADR-0498): when set, and when the manifest declares
+   * a Bill and a BillLine, registers `POST /v1/ai/document-extraction/bill` over this compile's own
+   * manifest, store and grants — so a tenant serving its own activated manifest is answered from it.
+   */
+  readonly billExtraction?: BillExtractionOptions;
   /**
    * Roles permitted to call `POST /v1/meta/jobs/invoke`. When set, the endpoint is role-gated
    * (fail-closed); omit to leave it open to any authenticated tenant principal.
@@ -1436,6 +1450,9 @@ export function compileOperateServer(
       ? { effects: options.writeEffects, stamps: [] as readonly EffectStamp[] }
       : defaultWriteEffectsWithStamps(manifest, options.clock, settingsScope?.store);
   const writeSurfaces = buildWriteSurfaces(manifest, effectWiring.stamps);
+  // Decided here rather than at registration so the API description below can declare the route's
+  // refusals exactly when it is mounted (ADR-0498).
+  const billExtractionMounted = options.billExtraction !== undefined && manifestServesBillExtraction(manifest);
   const ctx: HandlerContext = {
     store,
     permissions: manifest.permissions ?? {},
@@ -1569,13 +1586,14 @@ export function compileOperateServer(
           options.entityAudit !== undefined
             ? { associationWriteOperationIds: new Set(associationWriteSpecs.map((s) => s.operationId)) }
             : null,
-        routeRefusals: new Map(
-          (options.extraRoutes ?? []).flatMap((extra) =>
+        routeRefusals: new Map([
+          ...(options.extraRoutes ?? []).flatMap((extra) =>
             extra.refusals !== undefined && extra.refusals.length > 0
               ? [[extra.route.operationId, extra.refusals] as const]
               : [],
           ),
-        ),
+          ...(billExtractionMounted ? [[BILL_EXTRACTION_OPERATION_ID, BILL_EXTRACTION_REFUSALS] as const] : []),
+        ]),
         writeRefusals: {
           checks:
             (ctx.writeGuards?.length ?? 0) > 0 ||
@@ -1694,6 +1712,31 @@ export function compileOperateServer(
         ...(options.clock !== undefined ? { clock: options.clock } : {}),
         manifest,
         options: options.subjectAccess,
+      }),
+    );
+  }
+
+  // A supplier bill read into a proposed Bill (ADR-0498). Proposes and never writes: the person's own
+  // create commits, so the bill lands in its initial state with every guard a typed bill gets.
+  if (billExtractionMounted && options.billExtraction !== undefined) {
+    routes.register(literalRoute(BILL_EXTRACTION_OPERATION_ID, "POST", [...BILL_EXTRACTION_PATH_SEGMENTS]));
+    handlers.register(
+      BILL_EXTRACTION_OPERATION_ID,
+      buildBillExtractionHandler({
+        store,
+        permissions: ctx.permissions,
+        roles,
+        principalRoles: options.principalRoles,
+        classifiedFields: classifiedFieldIndex,
+        writeMaskMode: ctx.writeMaskMode ?? "explicit_only",
+        writeSurfaces,
+        ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
+        ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
+        ...(options.abacBatchEvaluator !== undefined
+          ? { abacBatchEvaluator: options.abacBatchEvaluator }
+          : {}),
+        manifest,
+        options: options.billExtraction,
       }),
     );
   }

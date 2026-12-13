@@ -254,3 +254,101 @@ describe("buildAiActionRecorder", () => {
     expect(JSON.stringify(entries[0])).not.toContain("question");
   });
 });
+
+describe("attachments (ADR-0498)", () => {
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  const PDF = "JVBERi0xLjcKJeLj";
+  const SUPPORT = {
+    "image/png": { accepted: true as const, inputTokenBound: 5_000, basis: "test" },
+    "image/jpeg": { accepted: true as const, inputTokenBound: 5_000, basis: "test" },
+    "application/pdf": { accepted: false as const, reason: "no pdf here" },
+  };
+  const EXTRACT = { ...REQ, feature: "document_extraction" as const };
+
+  function withSupport(seen: CompletionRequest[], over: Partial<DesignCompletionProvider> = {}): DesignCompletionProvider {
+    return { ...provider([text("{}"), usageFinal(0.001)], { seen }), attachmentSupport: SUPPORT, ...over };
+  }
+
+  it("sends an accepted attachment on the user message", async () => {
+    const seen: CompletionRequest[] = [];
+    const r = await assist({ provider: withSupport(seen) }).complete({
+      ...EXTRACT,
+      attachments: [{ mediaType: "image/png", dataBase64: PNG }],
+    });
+    expect(r.ok).toBe(true);
+    expect(seen[0]?.messages[1]?.attachments).toEqual([{ mediaType: "image/png", dataBase64: PNG }]);
+    expect(seen[0]?.messages[0]?.attachments).toBeUndefined();
+  });
+
+  it("refuses a media type the provider does not take, before sending or charging", async () => {
+    const seen: CompletionRequest[] = [];
+    const b = budget();
+    const r = await assist({ provider: withSupport(seen), budget: b }).complete({
+      ...EXTRACT,
+      attachments: [{ mediaType: "application/pdf", dataBase64: PDF }],
+    });
+    expect(r).toMatchObject({ ok: false, refusal: "attachment_unsupported" });
+    if (!r.ok) {
+      expect(r.detail).toContain("no pdf here");
+      expect(aiAssistRefusalOutput(r).status).toBe(415);
+    }
+    expect(seen).toHaveLength(0);
+    expect(b.reserved).toHaveLength(0);
+  });
+
+  it("refuses any attachment to a provider that declares no support", async () => {
+    const seen: CompletionRequest[] = [];
+    const r = await assist({ provider: provider([text("{}")], { seen }) }).complete({
+      ...EXTRACT,
+      attachments: [{ mediaType: "image/png", dataBase64: PNG }],
+    });
+    expect(r).toMatchObject({ ok: false, refusal: "attachment_unsupported" });
+    expect(seen).toHaveLength(0);
+  });
+
+  it("charges the attachment's bound into the estimate", async () => {
+    const b = budget();
+    const priced = { inputPerMillionTokens: 10, outputPerMillionTokens: 0 };
+    const r = await assist({ provider: withSupport([], { pricing: priced }), budget: b }).complete({
+      ...EXTRACT,
+      maxOutputTokens: 1,
+      attachments: [{ mediaType: "image/png", dataBase64: PNG }],
+    });
+    expect(r.ok).toBe(true);
+    // 5,000 image tokens at $10 per million is $0.05; the text adds a few tokens on top.
+    expect(b.reserved[0]).toBeGreaterThanOrEqual(0.05);
+    expect(b.reserved[0]).toBeLessThan(0.051);
+  });
+
+  it("refuses an attachment over the feature's ceiling with no window, and one bounded only by the window", async () => {
+    const pricey = { inputPerMillionTokens: 1_000, outputPerMillionTokens: 0 };
+    const over = await assist({ provider: withSupport([], { pricing: pricey }) }).complete({
+      ...EXTRACT,
+      attachments: [{ mediaType: "image/png", dataBase64: PNG }],
+    });
+    expect(over).toMatchObject({ ok: false, refusal: "request_cost_ceiling" });
+
+    const windowed = {
+      ...SUPPORT,
+      "application/pdf": { accepted: true as const, inputTokenBound: "context_window" as const, basis: "test" },
+    };
+    const seen: CompletionRequest[] = [];
+    const noWindow = await assist({ provider: withSupport(seen, { attachmentSupport: windowed }) }).complete({
+      ...EXTRACT,
+      attachments: [{ mediaType: "application/pdf", dataBase64: PDF }],
+    });
+    expect(noWindow).toMatchObject({ ok: false, refusal: "request_cost_ceiling" });
+    if (!noWindow.ok) expect(noWindow.detail).toContain("context window");
+    expect(seen).toHaveLength(0);
+
+    const wide = await assist({
+      provider: withSupport([], {
+        attachmentSupport: windowed,
+        capabilities: { maxContextTokens: 1_000_000 },
+        pricing: { inputPerMillionTokens: 3, outputPerMillionTokens: 0 },
+      }),
+    }).complete({ ...EXTRACT, attachments: [{ mediaType: "application/pdf", dataBase64: PDF }] });
+    expect(wide).toMatchObject({ ok: false, refusal: "request_cost_ceiling" });
+    if (!wide.ok) expect(wide.detail).toContain("whole context window");
+  });
+});

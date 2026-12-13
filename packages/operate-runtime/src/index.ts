@@ -55,3 +55,4 @@ export * from "./wht-reconciliation.js";
 export * from "./wht-reconciliation-handler.js";
 export * from "./subject-access.js";
 export * from "./files.js";
+export * from "./bill-extraction.js";
