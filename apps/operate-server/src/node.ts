@@ -587,6 +587,7 @@ import {
   tenantPseudonymForOf,
 } from "./ai-tenant-pseudonym.js";
 import { buildAiDesignRoutes } from "./ai-design-routes.js";
+import { buildAiAssist, formatAiAssist, parseAiFeatureCeilings, type AiAssist } from "./ai-assist.js";
 import {
   TenantGatewayCache,
   bearerTenantVerifier,
@@ -4923,6 +4924,25 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     };
     console.log(`[ai-design] ${formatAiProviderResidency(residencyGateInput)}`);
     const providerAdmission = buildAiProviderResidencyGate(residencyGateInput);
+    // One guarded call to the model for every AI feature that is not the designer (ADR-0492): the
+    // same provider, budget, residency gate and pseudonym, each feature under its own per-request
+    // ceiling. Built only when there is a provider; a feature reading `aiAssist === null` answers
+    // 503 the way the design routes do.
+    const aiAssist: AiAssist | null =
+      providerBuild !== null
+        ? buildAiAssist({
+            provider: providerBuild.provider,
+            providerLabel: providerBuild.providerLabel,
+            model: providerBuild.model,
+            endpoint: providerBuild.endpoint,
+            tenantPseudonymFor: tenantPseudonymForOf(aiTenantPseudonym),
+            ceilings: parseAiFeatureCeilings(options.aiFeatureCeilings),
+            ...(budget !== undefined ? { budget } : {}),
+            ...(providerAdmission !== undefined ? { providerAdmission } : {}),
+            onSettleError: (err) => console.warn("[ai-assist] could not settle the monthly charge; the reservation stands", err),
+          })
+        : null;
+    if (aiAssist !== null) console.log(`[ai-design] ${formatAiAssist(aiAssist)}`);
     // With review required, a new proposal must enter the queue as `pending` — otherwise it
     // keeps the default `not_required`, the activation gate denies it forever, and it never
     // appears for a reviewer. Enrolment is best-effort: a failure never loses the proposal.

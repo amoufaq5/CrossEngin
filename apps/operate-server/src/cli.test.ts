@@ -3480,3 +3480,25 @@ describe("--file-routes (ADR-0487)", () => {
     ).toThrow(/--file-content-type/);
   });
 });
+
+describe("--ai-feature-ceiling (ADR-0492)", () => {
+  it("collects repeated feature ceilings and defaults to none", () => {
+    expect(parseServeArgs(["--pack", "erp-core"]).aiFeatureCeilings).toEqual([]);
+    expect(
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--ai-feature-ceiling",
+        "record_query=0.2",
+        "--ai-feature-ceiling=import_mapping=1",
+      ]).aiFeatureCeilings,
+    ).toEqual(["record_query=0.2", "import_mapping=1"]);
+  });
+
+  it("refuses an unknown feature, a bad amount and a repeated feature as usage errors", () => {
+    for (const bad of [["nope=1"], ["record_query=x"], ["record_query=1", "record_query=2"]]) {
+      const argv = ["--pack", "erp-core", ...bad.flatMap((b) => ["--ai-feature-ceiling", b])];
+      expect(() => parseServeArgs(argv)).toThrow(CliUsageError);
+    }
+  });
+});

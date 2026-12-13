@@ -1,4 +1,5 @@
 import { FLAG_ENVIRONMENTS, type FlagEnvironment } from "@crossengin/feature-flags";
+import { AiFeatureCeilingInvalid, parseAiFeatureCeilings } from "./ai-assist.js";
 import {
   RateLimitPolicyDeclarationError,
   declareRateLimitPolicies,
@@ -630,6 +631,8 @@ export interface ServeOptions {
   readonly stripeUsageSyncConfig: string | null;
   /** Per-request USD ceiling on AI design spend; null leaves the per-request gate off (the monthly one still applies). */
   readonly aiMaxRequestDollars: number | null;
+  /** Raw `<feature>=<usd>` per-request ceilings for the AI assist features (ADR-0492); parsed in `node.ts` by `parseAiFeatureCeilings`. */
+  readonly aiFeatureCeilings: readonly string[];
   /** How long a provider call may go without sending a byte before it is aborted; null is the provider default. */
   readonly aiProviderTimeoutMs: number | null;
   /** `--ai-max-output-tokens`: each design attempt's output budget, or null for the default 8192. */
@@ -1053,6 +1056,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let meteringConfig: string | null = null;
   let stripeUsageSyncConfig: string | null = null;
   let aiMaxRequestDollars: number | null = null;
+  const aiFeatureCeilings: string[] = [];
   let aiProviderTimeoutMs: number | null = null;
   let aiMaxOutputTokens: number | null = null;
   let aiModelPrice: DeclaredModelPrice | null = null;
@@ -1823,6 +1827,17 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         throw new CliUsageError(`invalid --ai-max-request-dollars: ${raw} (> 0)`);
       }
       aiMaxRequestDollars = n;
+      i += consumed();
+    } else if (arg === "--ai-feature-ceiling" || arg.startsWith("--ai-feature-ceiling=")) {
+      aiFeatureCeilings.push(takeValue(arg, next, "--ai-feature-ceiling"));
+      // Validated as the list grows, so a malformed or repeated feature is a usage error naming the
+      // flag rather than a boot failure later; `node.ts` parses the same list again to use it.
+      try {
+        parseAiFeatureCeilings(aiFeatureCeilings);
+      } catch (err) {
+        if (err instanceof AiFeatureCeilingInvalid) throw new CliUsageError(err.message);
+        throw err;
+      }
       i += consumed();
     } else if (arg === "--ai-provider-timeout-ms" || arg.startsWith("--ai-provider-timeout-ms=")) {
       const raw = takeValue(arg, next, "--ai-provider-timeout-ms");
@@ -3259,6 +3274,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     meteringConfig,
     stripeUsageSyncConfig,
     aiMaxRequestDollars,
+    aiFeatureCeilings,
     aiProviderTimeoutMs,
     aiMaxOutputTokens,
     aiModelPrice,
@@ -4192,6 +4208,10 @@ Options:
   --ai-max-request-dollars <n>  Per-REQUEST USD ceiling, refused before the call rather than
                        discovered after it. The monthly ceiling still applies; this bounds one
                        prompt. Off by default
+  --ai-feature-ceiling <feature>=<usd>  Per-request USD ceiling for one AI assist feature
+                       (design_summary, refusal_explanation, record_query, import_mapping,
+                       document_extraction, anomaly_narrative); repeatable. Each has a built-in
+                       default well below a design's; this overrides one
   --ai-provider-timeout-ms <n>  Abort a provider call that sends nothing for this long (ms,
                        1000-3600000; default 120000; or OPERATE_AI_PROVIDER_TIMEOUT_MS). An
                        inactivity deadline, so a slow stream that keeps sending is never cut off
