@@ -601,6 +601,39 @@ services:
       - "50"
       - --ai-max-request-dollars
       - "2"
+      # The AI assist features (ADR-0492 – ADR-0499). Four need no flag and are on with
+      # --ai-design above: revising a design, the plain-language design summary, plain-English
+      # record questions and explaining a refusal the console has no sentence for. Each acts as the
+      # signed-in person, is recorded in meta.audit_log before it answers, and draws on the SAME
+      # monthly ceiling as design — so a tenant that spends its $50 on designs has none left here.
+      #
+      # Each feature has its own per-request ceiling, built in and well below the $2 above, and
+      # printed by the `[ai-assist]` boot line. `--ai-feature-ceiling <feature>=<usd>` overrides
+      # one; it is not passed here because the built-in values are the ones the features were
+      # sized against, and restating them would only be a second copy to keep in step.
+      #
+      # CSV import: the console's Import page reads a file, proposes a column-to-field mapping and
+      # previews every row through the create route's own checks. The routes write NOTHING — the
+      # rows are the signed-in person's own creates, under their own grants — so mounting it
+      # widens no one's access. With no AI provider the mapping suggestion answers 503 and the
+      # deterministic mapping still works.
+      - --record-import
+      # Unusual entries for review: fixed read-only rules (likely duplicate bills, manual journals
+      # posted off-hours or for large round amounts, overpaid invoices and bills, over-credited
+      # invoices) plus an optional AI summary. Every row is read through the CALLER's own grants,
+      # so the role decides who may run the scan and never what it may see. The two roles are the
+      # ones erp-core lets write the general ledger; `platform_admin` is deliberately not here, because
+      # it reaches none of erp-core's entities, so every rule would be skipped for it.
+      - --unusual-entries-role
+      - erp_admin
+      - --unusual-entries-role
+      - controller
+      # Reading a supplier bill is on with --ai-design when the model is SELF-HOSTED (the Ollama
+      # overlay). With a vendor model (ANTHROPIC_API_KEY / OPENAI_API_KEY) it is refused until
+      # the operator declares the flag below, because the whole document goes to the vendor and
+      # everything printed on it goes too: tax ids and bank details. That is a decision
+      # about your suppliers' data, not a default, so it is left for you to uncomment.
+      # - --ai-document-extraction-vendor
       # Nothing in this binary delivers a notification except the drain, `in_app` included -- so
       # without this flag the review decision this file turns on above is written to
       # `meta.notification_dispatches` and never reaches the tenant, and the inbox is permanently

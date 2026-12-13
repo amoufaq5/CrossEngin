@@ -791,8 +791,8 @@ last two because the surface is unbuilt:
   compiled gateway, under that tenant's field grants, classification and redaction. A
   platform-level reader would be a second path to the same rows with none of that applied.
 - **Spreadsheet import is CSV only, and there is still no bulk write route.** With
-  `--record-import` the console's **Import** page reads a comma-separated file (up to 1 MiB and
-  2,000 rows; an `.xlsx` workbook is refused — export the sheet as CSV), proposes which column goes
+  `--record-import` (passed by the shipped compose) the console's **Import** page reads a
+  comma-separated file (up to 1 MiB and 2,000 rows; an `.xlsx` workbook is refused — export the sheet as CSV), proposes which column goes
   to which field, and previews every row through the create route's own checks before anything is
   written (ADR-0497). The rows are then written by **your own** `POST` per record, from the browser,
   each with an `Idempotency-Key` derived from the file and the row — so the hazards in

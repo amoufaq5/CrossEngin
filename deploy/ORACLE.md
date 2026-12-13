@@ -665,6 +665,16 @@ The read-state grant is per role and the boot line names the roles it was given 
 carrying a role that is not on that line falls back to the approximation silently, so add another
 `--read-state-role` line for each role your people actually hold.
 
+The AI assist features are on as well (ADR-0492 – ADR-0499): `--record-import` (the console's
+**Import** page, which writes nothing itself) and `--unusual-entries-role erp_admin
+--unusual-entries-role controller` (the read-only **Review** page), plus four that need nothing
+beyond `--ai-design`: revising a design, the plain-language design summary, plain-English record
+questions and explaining a refusal. With no AI provider configured they answer 503 and the
+deterministic halves still work. All of them share the design's monthly ceiling. One is left off on
+purpose: with a vendor model, reading a supplier bill sends the whole document to that vendor, so
+`--ai-document-extraction-vendor` is a commented-out line for you to uncomment once you have decided
+that is acceptable for your suppliers' data. With the self-hosted model it needs no flag.
+
 What is still off is the rest of what **recurs**: no job fires and no timer fires until you say so.
 (Audit rows *are* anchored and verified by default once `AUDIT_CHAIN_SIGNING_KEY` is set.)
 

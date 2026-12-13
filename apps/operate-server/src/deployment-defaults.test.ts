@@ -620,6 +620,33 @@ describe("the incident lifecycle grant (ADR-0486)", () => {
   });
 });
 
+describe("the AI assist features (ADR-0492 – ADR-0499)", () => {
+  const args = apiCommandArgs();
+
+  it("mounts CSV import, whose routes write nothing and so widen no one's access", () => {
+    expect(args).toContain("--record-import");
+  });
+
+  it("grants the unusual-entries review to roles that can read the ledger it scans", () => {
+    // Every rule reads through the caller's own grants, so a role that reaches no entity sees a
+    // page of skipped rules. platform_admin is that role on erp-core (0 of 255 pairs, ADR-0365).
+    const roles = valuesAfter(args, "--unusual-entries-role");
+    expect(roles).toEqual(["erp_admin", "controller"]);
+    expect(roles).not.toContain("platform_admin");
+  });
+
+  it("leaves vendor document extraction off, because it is a decision about suppliers' data", () => {
+    // With a vendor model the flag sends a whole bill to that vendor, tax ids and bank details
+    // included. The compose carries it as a commented-out line for the operator to uncomment.
+    expect(args).not.toContain("--ai-document-extraction-vendor");
+    expect(readFileSync(COMPOSE, "utf8")).toContain("# - --ai-document-extraction-vendor");
+  });
+
+  it("restates no per-feature ceiling, so the built-in values stay the only copy", () => {
+    expect(args).not.toContain("--ai-feature-ceiling");
+  });
+});
+
 describe("what the command must not carry", () => {
   const args = apiCommandArgs();
 
