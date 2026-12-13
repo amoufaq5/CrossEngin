@@ -20,6 +20,8 @@ import {
   updateRecord,
 } from "@/lib/api";
 import { ReferencePicker } from "@/components/ReferencePicker";
+import { RefusalNotice, type RefusalFailure } from "@/components/RefusalNotice";
+import { ApiError } from "@/lib/request-failure";
 import { formatCell } from "@/lib/format";
 import { invalidateReferenceCache } from "@/lib/reference-cache";
 import {
@@ -79,6 +81,14 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
   const router = useRouter();
   const [record, setRecord] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The caught error behind `error`, when it is a refusal the page should explain rather than print
+  // (ADR-0495). Null when `error` is a sentence the page wrote itself.
+  const [failure, setFailure] = useState<RefusalFailure | null>(null);
+  const fail = (e: unknown, operation: string): void => {
+    const message = e instanceof Error ? e.message : String(e);
+    setError(message);
+    setFailure({ err: e, operation, message });
+  };
   const [busy, setBusy] = useState(true);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Record<string, string | boolean>>({});
@@ -93,8 +103,13 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
       .then((r) => {
         setRecord(r);
         setError(null);
+        setFailure(null);
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => {
+        const message = e instanceof Error ? e.message : String(e);
+        setError(message);
+        setFailure({ err: e, operation: `GET /v1/${entity.slug}/${id}`, message });
+      })
       .finally(() => setBusy(false));
   }, [entity.slug, id]);
 
@@ -115,6 +130,7 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
     if (record === null) return;
     setBusy(true);
     setError(null);
+    setFailure(null);
     setFieldErrors({});
     try {
       const patch: Record<string, unknown> = {};
@@ -147,14 +163,16 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
         setError("Please fix the highlighted fields.");
         setFieldErrors(fieldErrorMap(fields));
         focusFirstInvalid(fieldsRef.current);
-      } else if (msg.startsWith("409")) {
+      } else if (e instanceof ApiError && (e.code === "conflict" || e.code === "state_changed")) {
         // Someone else changed this record since we loaded it — reload the latest so the
-        // user re-applies their edits against current data rather than clobbering it.
+        // user re-applies their edits against current data rather than clobbering it. Keyed on the
+        // code and not on the status: a 409 is also a duplicate unique value or an unresolved
+        // reference, and telling that person someone else edited the record would be false.
         setError("This record was changed by someone else. Reloaded the latest — please re-apply your edits.");
         setEditing(false);
         load();
       } else {
-        setError(msg);
+        fail(e, `PATCH /v1/${entity.slug}/${id}`);
       }
     } finally {
       setBusy(false);
@@ -169,7 +187,7 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
       invalidateReferenceCache(entity.slug);
       router.push(`/e/${entity.slug}`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e, `DELETE /v1/${entity.slug}/${id}`);
       setBusy(false);
     }
   }
@@ -177,13 +195,14 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
   async function transition(name: string) {
     setBusy(true);
     setError(null);
+    setFailure(null);
     try {
       const updated = await runTransition(entity.slug, id, name);
       setRecord(updated);
       invalidateReferenceCache(entity.slug);
       setNotice(`Transition "${name}" applied.`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e, `POST /v1/${entity.slug}/${id}/${name}`);
     } finally {
       setBusy(false);
     }
@@ -243,7 +262,15 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
         </div>
 
         {notice && <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">{notice}</div>}
-        {error && <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{error}</div>}
+        {error && (
+          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            {failure !== null && failure.message === error ? (
+              <RefusalNotice error={failure.err} operation={failure.operation} />
+            ) : (
+              error
+            )}
+          </div>
+        )}
 
         {available.length > 0 && !editing && (
           <div className="mb-5 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white p-4">

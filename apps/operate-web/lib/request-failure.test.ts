@@ -84,10 +84,14 @@ describe("requestFailureSentence", () => {
     expect(sentence).toContain("Reload the page");
   });
 
-  it("names the role and keeps a non-role refusal's own detail", () => {
+  it("explains a catalogued refusal in plain words and keeps an uncatalogued one's own detail", () => {
+    // ADR-0495: a code the catalog knows is told with its remedy, the code and the server's
+    // sentence trailing for a developer; one it does not know falls back to the detail as before.
     expect(
       requestFailureSentence(new ApiError(403, JSON.stringify({ error: "forbidden", detail: "finance role required." }))),
-    ).toBe("your role does not grant this (finance role required).");
+    ).toBe(
+      "Your role does not allow this action. Ask a workspace administrator for a role that allows it. (forbidden: finance role required.)",
+    );
     expect(
       requestFailureSentence(new ApiError(403, JSON.stringify({ error: "tenant_unavailable", detail: "Workspace unavailable" }))),
     ).toBe("Workspace unavailable.");
@@ -103,6 +107,48 @@ describe("requestFailureSentence", () => {
     for (const err of [new TypeError("fetch failed"), malformedBody(), statusError(409, "conflict!!")]) {
       expect(requestFailureSentence(err)).toMatch(/[.?]$/);
     }
+  });
+});
+
+describe("requestFailureSentence with the refusal catalog", () => {
+  it("names the settings remedy from the structured reference, not the prose", () => {
+    const body = {
+      error: "server_reference_unresolved",
+      detail: "this write creates a 'JournalLine' whose 'ledger_account_id' must name an existing 'LedgerAccount'",
+      reference: { entity: "JournalLine", field: "ledger_account_id", target: "LedgerAccount" },
+    };
+    const sentence = requestFailureSentence(new ApiError(409, JSON.stringify(body)));
+    expect(sentence).toContain("Settings → Finance & tax");
+    expect(sentence).toContain("(server_reference_unresolved: ");
+    // The same code with another target names no settings page: the remedy follows the field.
+    const other = requestFailureSentence(
+      new ApiError(409, JSON.stringify({ ...body, reference: { entity: "OrderLine", field: "product_id", target: "Product" } })),
+    );
+    expect(other).not.toContain("Finance & tax");
+    expect(other).toContain("Product");
+  });
+
+  it("finds a gateway problem's code in extensions.error, and a code-less problem by its type", () => {
+    const residency = new ApiError(
+      403,
+      JSON.stringify({
+        type: "https://crossengin.io/errors/ai-provider-residency-forbidden",
+        title: "AI provider not permitted by residency",
+        detail: "x",
+        extensions: { error: "ai_provider_residency_forbidden" },
+      }),
+    );
+    expect(residency.code).toBe("ai_provider_residency_forbidden");
+    expect(requestFailureSentence(residency)).toContain("data-residency rules");
+    const quota = new ApiError(429, JSON.stringify({ type: "https://crossengin.io/errors/too-many-requests", title: "Too many requests", detail: "rate" }));
+    expect(quota.code).toBeNull();
+    expect(quota.problemType).toBe("https://crossengin.io/errors/too-many-requests");
+    expect(requestFailureSentence(quota)).toMatch(/^Too many requests were sent/);
+  });
+
+  it("keeps the outage hint for an unreachable API even though the code is catalogued", () => {
+    const err = new ApiError(502, JSON.stringify({ error: UPSTREAM_UNREACHABLE, detail: "the API could not be reached" }));
+    expect(requestFailureSentence(err)).toMatch(/Is operate-server running\?$/);
   });
 });
 

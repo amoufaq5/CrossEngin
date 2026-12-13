@@ -1508,6 +1508,10 @@ async function writeTxn(
               "ledger accounts that exist; a workspace with no chart of its own can ask a platform operator " +
               "for the starter chart of accounts (POST /v1/platform/tenants/{id}/starter-chart)"
             : ""),
+        // Structured, so a client can name the remedy without parsing the sentence above (ADR-0495).
+        // Nested rather than a top-level `field`: that key means "the caller's input is wrong", and
+        // this reference is one the server wrote, which no input on the caller's form can fix.
+        reference: { entity: err.entity, field: err.field, target: err.target },
       });
     }
     // A delete names its record, so the caller can act on this whatever the body held: remove or

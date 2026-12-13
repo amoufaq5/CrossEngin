@@ -6,6 +6,8 @@
 // fetch to operate-server threw — so this reads the status and the error code each `lib/` module
 // already carries, and gives the outage hint only where there is no answer from the API at all.
 
+import { explainRefusal } from "@/lib/refusal-explain";
+
 /** The code `app/api/[...path]/route.ts` answers with its 502 when operate-server could not be reached. */
 export const UPSTREAM_UNREACHABLE = "upstream_unreachable";
 
@@ -28,6 +30,10 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: string | null;
   readonly detail: string;
+  /** A gateway problem's `type` URI, which names the refusal when the body carries no code. */
+  readonly problemType: string | null;
+  /** The body's structured fields (`field`, `reference`, …), for an explanation that names them (ADR-0495). */
+  readonly fields: Readonly<Record<string, unknown>>;
   constructor(status: number, body: string, message: string = `${status}: ${body}`) {
     super(message);
     this.name = "ApiError";
@@ -35,19 +41,44 @@ export class ApiError extends Error {
     const problem = problemOf(body);
     this.code = problem.code;
     this.detail = problem.detail ?? (body.trim() !== "" ? body : `Request failed (${status})`);
+    this.problemType = problem.problemType;
+    this.fields = problem.fields;
   }
 }
 
-/** The `{error}` code and the best human message of an RFC 9457 / `{error, detail}` body, if it is one. */
-function problemOf(text: string): { readonly code: string | null; readonly detail: string | null } {
+interface ParsedProblem {
+  readonly code: string | null;
+  readonly detail: string | null;
+  readonly problemType: string | null;
+  readonly fields: Readonly<Record<string, unknown>>;
+}
+
+const NO_FIELDS: Readonly<Record<string, unknown>> = Object.freeze({});
+
+/**
+ * The code and the best human message of an RFC 9457 / `{error, detail}` body, if it is one. The
+ * code is the top-level `error`, or — for a gateway problem that keeps its code there (ADR-0462) —
+ * `extensions.error`.
+ */
+function problemOf(text: string): ParsedProblem {
   let doc: unknown;
   try {
     doc = JSON.parse(text);
   } catch {
-    return { code: null, detail: null };
+    return { code: null, detail: null, problemType: null, fields: NO_FIELDS };
   }
-  if (typeof doc !== "object" || doc === null) return { code: null, detail: null };
-  const code = "error" in doc && typeof doc.error === "string" && doc.error.trim() !== "" ? doc.error : null;
+  if (typeof doc !== "object" || doc === null || Array.isArray(doc)) {
+    return { code: null, detail: null, problemType: null, fields: NO_FIELDS };
+  }
+  const extensions = "extensions" in doc && typeof doc.extensions === "object" && doc.extensions !== null ? doc.extensions : null;
+  const extensionCode =
+    extensions !== null && "error" in extensions && typeof extensions.error === "string" && extensions.error.trim() !== ""
+      ? extensions.error
+      : null;
+  const code =
+    "error" in doc && typeof doc.error === "string" && doc.error.trim() !== "" ? doc.error : extensionCode;
+  const problemType = "type" in doc && typeof doc.type === "string" && doc.type.trim() !== "" ? doc.type : null;
+  const fields: Readonly<Record<string, unknown>> = { ...(extensions as Record<string, unknown> | null), ...(doc as Record<string, unknown>) };
   const detail =
     "detail" in doc && typeof doc.detail === "string" && doc.detail.trim() !== ""
       ? doc.detail
@@ -56,7 +87,7 @@ function problemOf(text: string): { readonly code: string | null; readonly detai
         : "message" in doc && typeof doc.message === "string" && doc.message.trim() !== ""
           ? doc.message
           : code;
-  return { code, detail };
+  return { code, detail, problemType, fields };
 }
 
 export const REQUEST_FAILURE_KINDS = [
@@ -129,6 +160,15 @@ const SENTENCE: Readonly<Record<RequestFailureKind, (detail: string) => string>>
  */
 export function requestFailureSentence(err: unknown): string {
   const failure = classifyRequestFailure(err);
+  // A refusal the catalog explains is told in plain words, with the code and the server's own
+  // sentence after it for whoever has to look further (ADR-0495). The outage and malformed-body
+  // kinds keep their sentences: they are about the connection, not about a refusal.
+  if (failure.kind === "refused" || failure.kind === "role_refused") {
+    const explained = explainRefusal(err);
+    if (explained !== null) {
+      return `${trimEnd(explained.what)}. ${trimEnd(explained.fix)}. (${explained.code}: ${trimEnd(failure.detail)}.)`;
+    }
+  }
   return SENTENCE[failure.kind](failure.detail);
 }
 

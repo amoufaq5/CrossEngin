@@ -592,6 +592,7 @@ import { buildRecordQueryRoutes } from "./record-query-routes.js";
 import { buildAiActionRecorder } from "./ai-assist.js";
 import { buildAnomalyNarrator } from "./anomaly-narrative.js";
 import { DEFAULT_UNUSUAL_ENTRIES_CEILING, type UnusualEntriesNarrator, type UnusualEntriesOptions } from "@crossengin/operate-runtime";
+import { buildRefusalExplanationRoutes } from "./refusal-explanation-route.js";
 import {
   TenantGatewayCache,
   bearerTenantVerifier,
@@ -4990,6 +4991,14 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         record: buildAiActionRecorder(auditEmitter, randomUUID, () => new Date()),
       });
     }
+    // ADR-0495: the model's reading of a refusal the console's catalog cannot explain. Mounted with
+    // the designer so it answers 503 `ai_unavailable` with no provider, as the design routes do.
+    extraRouteList.push(
+      ...buildRefusalExplanationRoutes({
+        aiAssist,
+        record: auditEmitter !== null ? buildAiActionRecorder(auditEmitter, randomUUID, () => new Date()) : null,
+      }),
+    );
     // With review required, a new proposal must enter the queue as `pending` — otherwise it
     // keeps the default `not_required`, the activation gate denies it forever, and it never
     // appears for a reviewer. Enrolment is best-effort: a failure never loses the proposal.
