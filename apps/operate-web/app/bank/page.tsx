@@ -13,6 +13,7 @@ import {
   fromCents,
   linkPayment,
   spreadPayment,
+  combinePayments,
   listBankLines,
   matchLine,
   matchOptions,
@@ -29,6 +30,7 @@ import {
   type PreviewLine,
   type SplitAllocation,
   type SpreadSuggestion,
+  type CombineSuggestion,
 } from "@/lib/bank-statements";
 import { explainRefusal } from "@/lib/refusal-explain";
 import { classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
@@ -265,6 +267,26 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
       .catch((e: unknown) => setError(sentence(e)))
       .finally(() => setBusy(false));
   };
+  const combine = (s: CombineSuggestion) => {
+    setBusy(true);
+    setError(null);
+    combinePayments(
+      line.id,
+      s.payments.map((p) => p.paymentId),
+    )
+      .then((r) => {
+        const refused = r.payments.find((p) => (p.refusal ?? null) !== null);
+        setNote(
+          refused === undefined
+            ? null
+            : `${r.recorded} was recorded before ${refused.paymentNumber ?? "a payment"} was refused (${refused.refusal?.detail ?? refused.refusal?.code ?? "refused"}); what was recorded stands.`,
+        );
+        setOptions(null);
+        onMatched();
+      })
+      .catch((e: unknown) => setError(sentence(e)))
+      .finally(() => setBusy(false));
+  };
   const split = (allocations: readonly SplitAllocation[], fee: string) => {
     setBusy(true);
     setError(null);
@@ -278,6 +300,12 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
       .finally(() => setBusy(false));
   };
 
+  // A set of payments the line names outranks spreads it does not: the bank's own text is the
+  // strongest evidence there is of what the line is (ADR-0510).
+  const combineFirst =
+    options !== null &&
+    (options.combineSuggestions ?? []).some((s) => s.namedCount > 0) &&
+    !(options.spreadSuggestions ?? []).some((s) => s.namedByLine);
   return (
     <>
       <tr className="border-t border-line align-top">
@@ -328,65 +356,122 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
           <td colSpan={4} className="pb-3">
             {options !== null && (
               <div className="text-sm">
-                {(options.spreadSuggestions ?? []).length > 0 && (
-                  <div className="mb-2">
-                    <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
-                      One payment over several lines
-                    </div>
-                    {(options.spreadSuggestions ?? []).map((s) => (
-                      <div
-                        key={`${s.paymentId}:${s.lines.map((l) => l.lineId).join(",")}`}
-                        className="mt-1 flex items-start gap-3"
-                      >
-                        <div>
-                          <Link
-                            href={`/e/payments/${s.paymentId}`}
-                            className="font-medium text-brand-700 hover:underline"
-                          >
-                            {s.paymentNumber ?? "Payment"}
-                          </Link>
-                          <span className="ml-2 text-ink-muted">
-                            {s.unrecorded} {line.currency} not yet on a line
-                          </span>
-                          {s.namedByLine && (
-                            <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">
-                              named in a bank line
-                            </span>
-                          )}
-                          <ul className="mt-0.5 text-xs text-ink-muted">
-                            {s.lines.map((l) => (
-                              <li key={l.lineId}>
-                                {l.thisLine ? "this line" : `line of ${l.bookingDate ?? "?"}`}
-                                {l.reference !== null && !l.thisLine ? ` (ref ${l.reference})` : ""}
-                                : {l.amount}
-                                {!s.sameBankAccount &&
-                                l.bankAccountId !==
-                                  (s.lines.find((x) => x.thisLine)?.bankAccountId ?? null)
-                                  ? " · another bank account"
-                                  : ""}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => spread(s)}
-                          className="ml-auto rounded-lg border border-line px-3 py-1 text-ink disabled:opacity-50"
+                <div className="flex flex-col">
+                  {(options.spreadSuggestions ?? []).length > 0 && (
+                    <div className="mb-2">
+                      <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+                        One payment over several lines
+                      </div>
+                      {(options.spreadSuggestions ?? []).map((s) => (
+                        <div
+                          key={`${s.paymentId}:${s.lines.map((l) => l.lineId).join(",")}`}
+                          className="mt-1 flex items-start gap-3"
                         >
-                          Spread over {s.lines.length} lines
-                        </button>
+                          <div>
+                            <Link
+                              href={`/e/payments/${s.paymentId}`}
+                              className="font-medium text-brand-700 hover:underline"
+                            >
+                              {s.paymentNumber ?? "Payment"}
+                            </Link>
+                            <span className="ml-2 text-ink-muted">
+                              {s.unrecorded} {line.currency} not yet on a line
+                            </span>
+                            {s.namedByLine && (
+                              <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">
+                                named in a bank line
+                              </span>
+                            )}
+                            <ul className="mt-0.5 text-xs text-ink-muted">
+                              {s.lines.map((l) => (
+                                <li key={l.lineId}>
+                                  {l.thisLine ? "this line" : `line of ${l.bookingDate ?? "?"}`}
+                                  {l.reference !== null && !l.thisLine
+                                    ? ` (ref ${l.reference})`
+                                    : ""}
+                                  : {l.amount}
+                                  {!s.sameBankAccount &&
+                                  l.bankAccountId !==
+                                    (s.lines.find((x) => x.thisLine)?.bankAccountId ?? null)
+                                    ? " · another bank account"
+                                    : ""}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => spread(s)}
+                            className="ml-auto rounded-lg border border-line px-3 py-1 text-ink disabled:opacity-50"
+                          >
+                            Spread over {s.lines.length} lines
+                          </button>
+                        </div>
+                      ))}
+                      {(options.spreadSearchExhausted === true ||
+                        options.spreadLinesTruncated === true) && (
+                        <div className="mt-1 text-xs text-ink-faint">
+                          Not every combination of lines was searched; a spread not shown can be
+                          recorded by linking the payment to each line in turn.
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {(options.combineSuggestions ?? []).length > 0 && (
+                    <div className={combineFirst ? "order-first mb-2" : "mb-2"}>
+                      <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+                        Several payments making up this line
                       </div>
-                    ))}
-                    {(options.spreadSearchExhausted === true ||
-                      options.spreadLinesTruncated === true) && (
-                      <div className="mt-1 text-xs text-ink-faint">
-                        Not every combination of lines was searched; a spread not shown can be
-                        recorded by linking the payment to each line in turn.
-                      </div>
-                    )}
-                  </div>
-                )}
+                      {(options.combineSuggestions ?? []).map((s) => (
+                        <div
+                          key={s.payments.map((p) => p.paymentId).join(",")}
+                          className="mt-1 flex items-start gap-3"
+                        >
+                          <div>
+                            <span className="text-ink-muted">
+                              {s.payments.length} payments, {s.total} {line.currency} together
+                            </span>
+                            {!s.sameParty && (
+                              <span className="ml-2 text-xs text-amber-700">
+                                more than one customer or supplier
+                              </span>
+                            )}
+                            <ul className="mt-0.5 text-xs text-ink-muted">
+                              {s.payments.map((p) => (
+                                <li key={p.paymentId}>
+                                  <Link
+                                    href={`/e/payments/${p.paymentId}`}
+                                    className="text-brand-700 hover:underline"
+                                  >
+                                    {p.paymentNumber ?? "Payment"}
+                                  </Link>
+                                  : {p.unrecorded}
+                                  {p.paidAt !== null ? ` · paid ${p.paidAt.slice(0, 10)}` : ""}
+                                  {p.namedByLine ? " · named in the bank line" : ""}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => combine(s)}
+                            className="ml-auto rounded-lg border border-line px-3 py-1 text-ink disabled:opacity-50"
+                          >
+                            Record all {s.payments.length}
+                          </button>
+                        </div>
+                      ))}
+                      {options.combineSearchExhausted === true && (
+                        <div className="mt-1 text-xs text-ink-faint">
+                          Not every combination of payments was searched; a set not shown can be
+                          recorded by linking each payment in turn.
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
                 {(options.existingPayments ?? []).length > 0 && (
                   <div className="mb-2">
                     <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
@@ -448,7 +533,8 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                 {options.candidates.length === 0 &&
                   options.suggestions.length === 0 &&
                   (options.existingPayments ?? []).length === 0 &&
-                  (options.spreadSuggestions ?? []).length === 0 && (
+                  (options.spreadSuggestions ?? []).length === 0 &&
+                  (options.combineSuggestions ?? []).length === 0 && (
                     <div className="text-ink-muted">
                       No open {inbound ? "invoice" : "bill"} owes exactly the {options.remaining}{" "}
                       {line.currency} left on this line, and no split or fee explains it. Split it

@@ -958,6 +958,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The lines in the spread add up to more than the payment's cash not yet on a line.",
     "Record smaller amounts, or leave a line out and match it separately.",
   ),
+  "bank_combine_invalid": e(
+    "Those payments cannot be recorded together on this line as given.",
+    "Name each payment once, each in the line's currency and direction (received payments for money in, sent ones for money out).",
+  ),
   "bank_link_payment_released": e(
     "That payment failed or was refunded, so no money moved for a bank line to record.",
     "Link a draft, pending or completed payment, or record a new one from this line.",

@@ -16564,7 +16564,23 @@ visible, named once, in the right direction and currency, not already recorded, 
 left of its line, and a total within the payment's unrecorded cash. A share refused part-way is a
 207. There are two new codes, `bank_spread_invalid` and `bank_spread_exceeds_payment`. `/bank` lists
 the suggestions with **Spread over N lines**. Open: a spread is not one transaction, the window is
-fixed at 14 days, and several payments making up one line are not suggested together.
+fixed at 14 days, and several payments making up one line are not suggested together (closed by
+ADR-0510).
+
+**Match suggestions propose several recorded payments making up one line (ADR-0510).** The reverse
+of ADR-0509: the candidates route answers `combineSuggestions`, two to four of the payments offered
+under *Already recorded by hand*, each with less cash not yet on a line than what is left of the
+line, dated within 14 days of it (an undated draft is kept), whose cash adds up to the line
+**exactly** (`bank-combine-suggestions.ts`, pure; 30 payments, 50,000 combinations,
+`combineSearchExhausted`, 5 suggestions). Each payment's party is its account, or its bill's supplier
+on money out. A set across several parties is offered only when no one-party set adds up, so a card
+batch deposit is still found. Ranked by how many payments the line names, then one party, then fewer
+payments. `POST /v1/bank-statements/lines/{id}/combine` `{paymentIds}` (2..20) records each payment's
+whole unrecorded cash on the line as the caller: its own reference when it is not spread, a share
+when it is. Everything is checked before the first write (new code `bank_combine_invalid`), and a
+refusal part-way is a 207. `/bank` shows **Several payments making up this line** with **Record all
+N**, ahead of the spreads when the line names a set and no spread. Open: not one transaction, a fixed
+window, and a line made of whole payments plus part of another is not suggested.
 
 ### Demoted, with the measurement that demoted them
 
@@ -16589,7 +16605,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 503 records; 424 Accepted, 79 Proposed (the
+title or status change cannot drift. 504 records; 425 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

@@ -1001,6 +1001,12 @@ extending it do.
    booked within 14 days of each other, in the same currency and direction, that add up to what is
    not yet on a line to the cent. **Spread over N lines** records all of them in one step, checked
    before anything is written.
+9. The reverse: when a customer paid two invoices with one transfer and a payment was recorded for
+   each by hand, opening the line lists them under **Several payments making up this line**
+   (ADR-0510): two to four payments, dated within 14 days of the line, in its currency and
+   direction, whose cash not yet on a line adds up to what is left of it to the cent. One
+   customer's or supplier's payments are offered before a mix of several. **Record all N** records
+   every payment on the line in one step, checked before anything is written.
 
 Who can do it: `erp_admin`, `ap_clerk` and `erp_accountant` import and match; finance readers see the
 lines. An agent cannot use these routes. It can read lines and file a payment request naming a line,

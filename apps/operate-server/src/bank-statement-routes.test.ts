@@ -605,3 +605,99 @@ describe("suggesting and recording a spread (ADR-0509)", () => {
     })).toMatchObject({ status: 404, json: { error: "bank_link_payment_unknown" } });
   });
 });
+
+describe("several recorded payments making up one line (ADR-0510)", () => {
+  // One 500.00 credit for two invoices the clerk recorded a payment each for; a 50.00 credit and a
+  // debit beside it.
+  const ONE =
+    "date,description,amount,reference,id\n" +
+    "2026-12-10,Acme Ltd PAY-A PAY-B,500.00,,C1\n" +
+    "2026-12-11,Other Co,50.00,,C2\n" +
+    "2026-12-12,Supplier,-400.00,,C3\n";
+
+  async function seeded() {
+    const h = await harness();
+    const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR" });
+    await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: ONE });
+    const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
+    const lineOf = (a: string) => String(lines.find((l) => l["amount"] === a)?.["id"]);
+    const account = await h.seed("Account", { name: "Acme Ltd" });
+    const invA = await h.seed("Invoice", { invoice_number: "INV-A", account_id: account["id"], currency: "EUR", total: "300.00", state: "sent" });
+    const invB = await h.seed("Invoice", { invoice_number: "INV-B", account_id: account["id"], currency: "EUR", total: "200.00", state: "sent" });
+    const pay = async (inv: Record<string, unknown>, amount: string, reference: string, currency = "EUR") =>
+      String(
+        (
+          await send(h.server, "POST", "/v1/payments", "key-admin", {
+            direction: "inbound", amount, currency, invoice_id: inv["id"], account_id: account["id"], reference,
+          })
+        ).json["id"],
+      );
+    return {
+      ...h,
+      c1: lineOf("500.00"),
+      c2: lineOf("50.00"),
+      out: lineOf("-400.00"),
+      a: await pay(invA, "300.00", "PAY-A"),
+      b: await pay(invB, "200.00", "PAY-B"),
+    };
+  }
+
+  it("suggests the payments that add up to the line, and records them together", async () => {
+    const h = await seeded();
+    const c = await send(h.server, "GET", `/v1/bank-statements/lines/${h.c1}/candidates`, "key-admin");
+    expect(c.status).toBe(200);
+    const sets = c.json["combineSuggestions"] as { payments: { paymentId: string; unrecorded: string }[]; namedCount: number; sameParty: boolean; total: string }[];
+    expect(sets).toHaveLength(1);
+    expect(sets[0]).toMatchObject({ namedCount: 2, sameParty: true, total: "500.00" });
+    expect(sets[0]!.payments.map((p) => p.paymentId).sort()).toEqual([h.a, h.b].sort());
+    expect(c.json["combineSearchExhausted"]).toBe(false);
+
+    const r = await send(h.server, "POST", `/v1/bank-statements/lines/${h.c1}/combine`, "key-admin", {
+      paymentIds: sets[0]!.payments.map((p) => p.paymentId),
+    });
+    expect(r.status).toBe(201);
+    expect(r.json).toMatchObject({ recorded: "500.00", remaining: "0.00", matchStatus: "matched" });
+    expect((r.json["payments"] as { recordedAs: string }[]).map((p) => p.recordedAs)).toEqual(["reference", "reference"]);
+    const linked = (await h.store.listPage(TENANT, "Payment", { limit: 10, cursor: null, sort: [], filters: [] })).records;
+    expect(linked.map((p) => p["bank_statement_line_id"])).toEqual([h.c1, h.c1]);
+    // The 50.00 line is offered no set: neither payment is less than it.
+    const other = await send(h.server, "GET", `/v1/bank-statements/lines/${h.c2}/candidates`, "key-admin");
+    expect(other.json["combineSuggestions"]).toEqual([]);
+  });
+
+  it("checks every payment before writing any, and refuses more than the line", async () => {
+    const h = await seeded();
+    const combineOf = (paymentIds: string[], line = h.c1) =>
+      send(h.server, "POST", `/v1/bank-statements/lines/${line}/combine`, "key-admin", { paymentIds });
+    const linkedCount = async () =>
+      (await h.store.listPage(TENANT, "Payment", { limit: 10, cursor: null, sort: [], filters: [] })).records.filter(
+        (p) => p["bank_statement_line_id"] !== undefined && p["bank_statement_line_id"] !== null,
+      ).length;
+    expect(await combineOf([h.a])).toMatchObject({ status: 400 });
+    expect(await combineOf([h.a, h.a])).toMatchObject({ status: 422, json: { error: "bank_combine_invalid" } });
+    expect(await combineOf([h.a, h.b], h.out)).toMatchObject({ status: 422, json: { error: "bank_combine_invalid" } });
+    expect(await combineOf([h.a, h.b], h.c2)).toMatchObject({ status: 422, json: { error: "bank_allocation_exceeds_line" } });
+    expect(await combineOf([h.a, "nope"])).toMatchObject({ status: 404, json: { error: "bank_link_payment_unknown" } });
+    expect(await combineOf([h.a, h.b], "nope")).toMatchObject({ status: 404, json: { error: "bank_line_not_found" } });
+    expect(await linkedCount()).toBe(0);
+    // A viewer may read candidates but not record; their refusal is the payment route's own.
+    expect((await send(h.server, "POST", `/v1/bank-statements/lines/${h.c1}/combine`, "key-viewer", { paymentIds: [h.a, h.b] })).status).toBe(403);
+    expect(await linkedCount()).toBe(0);
+    // Recorded once, the same payments cannot be combined again.
+    expect(await combineOf([h.a, h.b])).toMatchObject({ status: 201 });
+    expect(await combineOf([h.a, h.b])).toMatchObject({ status: 409, json: { error: "bank_line_already_matched" } });
+  });
+
+  it("records a payment already part on another line as a share of what it has left", async () => {
+    const h = await seeded();
+    const part = await send(h.server, "POST", `/v1/bank-statements/lines/${h.c2}/link`, "key-admin", { paymentId: h.a, amount: "50.00" });
+    expect(part.status).toBe(200);
+    const r = await send(h.server, "POST", `/v1/bank-statements/lines/${h.c1}/combine`, "key-admin", { paymentIds: [h.a, h.b] });
+    expect(r.status).toBe(201);
+    expect(r.json["payments"]).toEqual([
+      expect.objectContaining({ paymentId: h.a, amount: "250.00", recordedAs: "share", recorded: true }),
+      expect.objectContaining({ paymentId: h.b, amount: "200.00", recordedAs: "reference", recorded: true }),
+    ]);
+    expect(r.json).toMatchObject({ recorded: "450.00", remaining: "50.00", matchStatus: "partial" });
+  });
+});

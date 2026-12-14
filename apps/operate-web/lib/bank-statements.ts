@@ -122,6 +122,41 @@ export interface LineMatchOptions {
   readonly spreadSuggestions?: readonly SpreadSuggestion[];
   readonly spreadSearchExhausted?: boolean;
   readonly spreadLinesTruncated?: boolean;
+  /** Several recorded payments that together come to what is left of this line (ADR-0510). Absent from an older server. */
+  readonly combineSuggestions?: readonly CombineSuggestion[];
+  readonly combineSearchExhausted?: boolean;
+}
+
+export interface CombineSuggestionPayment {
+  readonly paymentId: string;
+  readonly paymentNumber: string | null;
+  readonly paidAt: string | null;
+  readonly unrecorded: string;
+  readonly namedByLine: boolean;
+}
+
+export interface CombineSuggestion {
+  readonly payments: readonly CombineSuggestionPayment[];
+  readonly total: string;
+  readonly namedCount: number;
+  readonly sameParty: boolean;
+  readonly reason: string;
+}
+
+export interface CombineResultPayment {
+  readonly paymentId: string;
+  readonly paymentNumber: string | null;
+  readonly amount: string;
+  readonly recordedAs: "reference" | "share";
+  readonly recorded: boolean;
+  readonly refusal?: { readonly code: string; readonly detail: string | null } | null;
+}
+
+export interface CombineResult {
+  readonly payments: readonly CombineResultPayment[];
+  readonly recorded: string;
+  readonly remaining: string;
+  readonly matchStatus: LineMatchStatus;
 }
 
 export interface SpreadSuggestionLine {
@@ -284,6 +319,20 @@ export function spreadPayment(
 ): Promise<SpreadResult> {
   return call("POST", `/api/v1/bank-statements/payments/${encodeURIComponent(paymentId)}/spread`, {
     lines: lines.map((l) => ({ lineId: l.lineId, amount: l.amount })),
+  });
+}
+
+/**
+ * Records several payments on one line at once, as the signed-in person (ADR-0510), each with all of
+ * its cash not yet on a line. The server checks every payment before writing any; a 207 means one was
+ * refused part-way and what was recorded stands.
+ */
+export function combinePayments(
+  lineId: string,
+  paymentIds: readonly string[],
+): Promise<CombineResult> {
+  return call("POST", `/api/v1/bank-statements/lines/${encodeURIComponent(lineId)}/combine`, {
+    paymentIds: [...paymentIds],
   });
 }
 

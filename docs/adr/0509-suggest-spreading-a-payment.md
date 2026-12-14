@@ -152,5 +152,5 @@ person to approve.
    the rest.
 2. The window is 14 days and fixed. A payment booked in parts further apart is linked line by line.
 3. Suggestions look for one payment over several lines. Several recorded payments together making
-   up one line (the reverse) are offered one at a time.
+   up one line (the reverse) are offered one at a time. Closed by ADR-0510.
 4. `--store pg-columns` is not verified.
