@@ -922,6 +922,22 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The split records more cash than is left of the bank line.",
     "Lower the amounts, or add the bank's fee if the transfer arrived short.",
   ),
+  "settlement_cash_unidentified": e(
+    "The payment's settlement entry does not have exactly one cash line, so its cash could not be moved to the bank account's ledger account.",
+    "Check the payment's settlement journal entry; if it was edited or posted by hand, correct it, then link the payment again.",
+  ),
+  "bank_link_payment_unknown": e(
+    "No payment with that id is visible to you.",
+    "Pick a payment from the list offered for this bank line, or check that you may read payments.",
+  ),
+  "bank_payment_already_linked": e(
+    "That payment already records a bank statement line.",
+    "A payment records one line. If it is on the wrong line and not yet completed, clear it on the payment first; a completed payment's line cannot be changed.",
+  ),
+  "bank_link_payment_released": e(
+    "That payment failed or was refunded, so no money moved for a bank line to record.",
+    "Link a draft, pending or completed payment, or record a new one from this line.",
+  ),
   "bank_account_ledger_unusable": e(
     "This bank account's cash goes to its own ledger account, and that account cannot hold cash: it must be an active, postable asset account.",
     "Point the bank account at another asset account, or reactivate the one it names; clearing it posts the cash to the default cash account.",

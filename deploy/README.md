@@ -984,6 +984,13 @@ extending it do.
    **part payment** of documents the line's reference names. **Record** applies one as you;
    **Edit** loads it into **Split by hand**, where you choose any open documents, an amount each,
    and the fee. A line can be recorded in part and finished later; it shows what is left.
+6. A payment someone already entered by hand is listed under **Already recorded by hand** (ADR-0507):
+   draft, pending or completed payments naming no line, in the line's direction and currency, worth
+   no more than what is left of it. **Link** records that the payment is this line, instead of
+   recording the money a second time. Linking a completed payment moves its cash from the default
+   cash account to the bank account's ledger account when it has one (a `-BANK` journal entry), and a
+   refund later takes it back out of that account. A completed payment's line cannot be changed or
+   cleared once set (`payment_locked`); a failed or refunded payment cannot be linked.
 
 Who can do it: `erp_admin`, `ap_clerk` and `erp_accountant` import and match; finance readers see the
 lines. An agent cannot use these routes. It can read lines and file a payment request naming a line,
@@ -1002,7 +1009,8 @@ from one of its statement lines posts its cash there instead of the default cash
 Leave it empty and nothing changes. Choosing a non-asset, archived or non-postable account is refused
 (`bank_account_ledger_unusable`); if the account is archived later, matching a line leaves the payment
 pending with that refusal until the account is fixed. Payments matched before you set it are not
-moved: move their balance with a journal entry.
+moved: move their balance with a journal entry. A payment entered by hand and linked to a line later
+is moved for you when it is linked.
 
 The starter chart now includes **6100 Bank charges**. An existing workspace gets it, and the setting
 pointed at it, by running the starter chart again (Platform → tenant → **Starter chart**), which adds

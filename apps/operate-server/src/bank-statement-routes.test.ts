@@ -353,3 +353,86 @@ describe("each bank account's own ledger account (ADR-0506)", () => {
     expect(jl.find((l) => Number(l["debit"]) > 0)?.["ledger_account_id"]).toBe(cashAcct.json["id"]);
   });
 });
+
+describe("linking a payment already recorded by hand (ADR-0507)", () => {
+  it("offers the payment, links it, moves its cash to the bank's ledger account, and holds the link", async () => {
+    const h = await harness();
+    const ledger = await send(h.server, "POST", "/v1/ledger-accounts", "key-admin", { account_code: "1010", name: "Main EUR", account_type: "asset" });
+    const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR", ledger_account_id: ledger.json["id"] });
+    await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: CSV });
+    const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
+    const lineId = String(lines.find((l) => l["amount"] === "1250.00")?.["id"]);
+    const account = await h.seed("Account", { name: "Acme Ltd" });
+    const inv = await h.seed("Invoice", { invoice_number: "INV-2026-00042", account_id: account["id"], currency: "EUR", total: "1250.00", state: "sent" });
+    // Entered by hand before the statement arrived, and completed: its cash went to the default account.
+    const pay = await send(h.server, "POST", "/v1/payments", "key-admin", {
+      direction: "inbound", amount: "1250.00", currency: "EUR", invoice_id: inv["id"], account_id: account["id"], reference: "INV-2026-00042",
+    });
+    const payId = String(pay.json["id"]);
+    for (const step of ["submit", "complete"]) {
+      expect((await send(h.server, "POST", `/v1/payments/${payId}/${step}`, "key-admin", {})).status).toBe(200);
+    }
+    const offered = await send(h.server, "GET", `/v1/bank-statements/lines/${lineId}/candidates`, "key-admin");
+    expect(offered.status).toBe(200);
+    expect(offered.json["existingPayments"]).toEqual([
+      expect.objectContaining({ id: payId, state: "completed", net: "1250.00", fillsLine: true, referenceMatches: true }),
+    ]);
+
+    const linked = await send(h.server, "POST", `/v1/bank-statements/lines/${lineId}/link`, "key-admin", { paymentId: payId });
+    expect(linked).toMatchObject({ status: 200, json: { matchStatus: "matched", remaining: "0.00" } });
+    const entries = (await h.store.listPage(TENANT, "JournalEntry", { limit: 50, cursor: null, sort: [], filters: [] })).records;
+    const payment = await h.store.get(TENANT, "Payment", payId);
+    const number = String(payment?.["payment_number"] ?? payId);
+    const moved = entries.find((e) => e["entry_number"] === `${number}-BANK`);
+    const jl = (await h.store.listPage(TENANT, "JournalLine", { limit: 50, cursor: null, sort: [], filters: [] })).records.filter(
+      (l) => l["journal_entry_id"] === moved?.["id"],
+    );
+    expect(jl.map((l) => [l["ledger_account_id"], l["debit"], l["credit"]])).toEqual([
+      [ledger.json["id"], "1250.00", "0.00"],
+      ["cash", "0.00", "1250.00"],
+    ]);
+
+    // Linked once: not again, not elsewhere, and not cleared.
+    expect(await send(h.server, "POST", `/v1/bank-statements/lines/${lineId}/link`, "key-admin", { paymentId: payId })).toMatchObject({
+      status: 409, json: { error: "bank_payment_already_linked" },
+    });
+    expect(await send(h.server, "PATCH", `/v1/payments/${payId}`, "key-admin", { bank_statement_line_id: null })).toMatchObject({
+      status: 422, json: { error: "payment_locked" },
+    });
+    // A refund returns the money from the bank account it was moved to.
+    expect((await send(h.server, "POST", `/v1/payments/${payId}/refund`, "key-admin", {})).status).toBe(200);
+    const after = (await h.store.listPage(TENANT, "JournalEntry", { limit: 50, cursor: null, sort: [], filters: [] })).records;
+    expect(after.map((e) => e["entry_number"])).toEqual(expect.arrayContaining([`${number}-BANK-REFUND`, `${number}-REFUND`]));
+  });
+
+  it("refuses a payment that does not fit the line, one that moved no money, and one nobody can see", async () => {
+    const h = await withAccount();
+    await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: h.accountId, format: "csv", content: CSV });
+    const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
+    const lineId = String(lines.find((l) => l["amount"] === "1250.00")?.["id"]);
+    const over = await send(h.server, "POST", "/v1/payments", "key-admin", { direction: "inbound", amount: "1300.00", currency: "EUR" });
+    expect(await send(h.server, "POST", `/v1/bank-statements/lines/${lineId}/link`, "key-admin", { paymentId: over.json["id"] })).toMatchObject({
+      status: 422, json: { error: "bank_line_overallocated" },
+    });
+    const out = await send(h.server, "POST", "/v1/payments", "key-admin", { direction: "outbound", amount: "10.00", currency: "EUR" });
+    expect(await send(h.server, "POST", `/v1/bank-statements/lines/${lineId}/link`, "key-admin", { paymentId: out.json["id"] })).toMatchObject({
+      status: 422, json: { error: "bank_line_mismatch" },
+    });
+    const failed = await send(h.server, "POST", "/v1/payments", "key-admin", { direction: "inbound", amount: "10.00", currency: "EUR" });
+    await send(h.server, "POST", `/v1/payments/${String(failed.json["id"])}/submit`, "key-admin", {});
+    expect((await send(h.server, "POST", `/v1/payments/${String(failed.json["id"])}/fail`, "key-admin", {})).status).toBe(200);
+    expect(await send(h.server, "POST", `/v1/bank-statements/lines/${lineId}/link`, "key-admin", { paymentId: failed.json["id"] })).toMatchObject({
+      status: 422, json: { error: "bank_link_payment_released" },
+    });
+    expect(await send(h.server, "POST", `/v1/bank-statements/lines/${lineId}/link`, "key-admin", { paymentId: "pay_nope" })).toMatchObject({
+      status: 404, json: { error: "bank_link_payment_unknown" },
+    });
+    // A viewer may read but not update a payment: the link is refused as their own update is.
+    const ok = await send(h.server, "POST", "/v1/payments", "key-admin", { direction: "inbound", amount: "100.00", currency: "EUR" });
+    expect((await send(h.server, "POST", `/v1/bank-statements/lines/${lineId}/link`, "key-viewer", { paymentId: ok.json["id"] })).status).toBe(403);
+    // A draft one fits, and links.
+    expect(await send(h.server, "POST", `/v1/bank-statements/lines/${lineId}/link`, "key-admin", { paymentId: ok.json["id"] })).toMatchObject({
+      status: 200, json: { matchStatus: "partial", remaining: "1150.00" },
+    });
+  });
+});

@@ -128,3 +128,28 @@ describe("each spec's guards on resolved packs", () => {
     expect(lockedDocumentGuardsFor(bare, namesOf(bare), "Bill")).toEqual([]);
   });
 });
+
+describe("a completed payment may be linked to its bank statement line once (ADR-0507)", () => {
+  const [guard] = lockedDocumentGuardsFor(CORE, namesOf(CORE), "Payment");
+  const store = new InMemoryEntityStore();
+  const paid = { id: "p1", state: "completed", amount: "100.00", bank_statement_line_id: null, updated_by: "a" };
+  const update = (before: Record<string, unknown>, patch: Record<string, unknown>) =>
+    guard!({ operation: "update", entity: "Payment", tenantId: TENANT, id: "p1", before, after: { ...before, ...patch }, store } as WriteGuardInput);
+
+  it("fills the line from empty, with the server's stamps beside it", async () => {
+    expect(await update(paid, { bank_statement_line_id: "l1", updated_by: "b", updated_at: "now" })).toBeNull();
+  });
+
+  it("refuses changing or clearing a line once set, and anything else beside the fill", async () => {
+    const linked = { ...paid, bank_statement_line_id: "l1" };
+    expect(await update(linked, { bank_statement_line_id: "l2" })).toMatchObject({ status: 422, error: "payment_locked", detail: expect.stringMatching(/already names its bank_statement_line_id/) });
+    expect(await update(linked, { bank_statement_line_id: null })).toMatchObject({ error: "payment_locked" });
+    expect(await update(paid, { bank_statement_line_id: "l1", amount: "90.00" })).toMatchObject({ error: "payment_locked", detail: expect.stringMatching(/cannot be edited/) });
+    expect(await update(paid, { bank_statement_line_id: "" })).toMatchObject({ error: "payment_locked" });
+  });
+
+  it("does not let a refunded payment be linked", async () => {
+    expect(await update({ ...paid, state: "refunded" }, { bank_statement_line_id: "l1" })).toMatchObject({ error: "payment_locked" });
+  });
+});
+

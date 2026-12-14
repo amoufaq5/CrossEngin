@@ -826,6 +826,20 @@ export interface LockedDocumentConfig {
    * `void it instead` to a paid invoice, `amend it instead` to a paid tax return.
    */
   readonly hintByState?: Readonly<Record<string, string>>;
+  /**
+   * Fields a plain update may still **fill** while the document is locked, per locked state: set
+   * from empty to a value, with nothing else changing but the server's own stamps. Once set, they
+   * are locked like every other field. A completed payment gains the bank statement line it turned
+   * out to be (ADR-0507): that records where the money already went and changes nothing it posted.
+   */
+  readonly fillableWhileLocked?: Readonly<Record<string, readonly string[]>>;
+}
+
+/** The stamps a write carries that are the server's and not the caller's edit. */
+const SERVER_STAMPED_ON_UPDATE: readonly string[] = ["updated_by"];
+
+function isEmptyValue(v: unknown): boolean {
+  return v === undefined || v === null || v === "";
 }
 
 /**
@@ -921,6 +935,26 @@ export function lockedDocumentGuard(config: LockedDocumentConfig): WriteGuard {
         onlyChange(input.before ?? {}, input.after, new Set([stateField, ...(config.ignoredFields ?? [])]))
       ) {
         return null;
+      }
+      const fillable = config.fillableWhileLocked?.[beforeState] ?? [];
+      if (fillable.length > 0) {
+        const before = input.before ?? {};
+        const touched = fillable.filter((f) => before[f] !== input.after[f]);
+        if (
+          touched.length > 0 &&
+          onlyChange(before, input.after, new Set([...fillable, ...SERVER_STAMPED_ON_UPDATE]))
+        ) {
+          const refilled = touched.filter((f) => !isEmptyValue(before[f]));
+          if (refilled.length === 0 && touched.every((f) => !isEmptyValue(input.after[f]))) return null;
+          return {
+            status: 422,
+            error: lockedError,
+            detail:
+              refilled.length > 0
+                ? `${nounFor(beforeState)} already names its ${refilled.join(", ")}, which cannot be changed or cleared once set${hintFor(beforeState)}`
+                : `${nounFor(beforeState)} may have its ${touched.join(", ")} filled in, but not cleared${hintFor(beforeState)}`,
+          };
+        }
       }
       return { status: 422, error: lockedError, detail: `${nounFor(beforeState)} cannot be edited${hintFor(beforeState)}` };
     }

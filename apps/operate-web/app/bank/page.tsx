@@ -11,11 +11,13 @@ import {
   importStatement,
   listBankAccounts,
   fromCents,
+  linkPayment,
   listBankLines,
   matchLine,
   matchOptions,
   recordSplit,
   splitArithmetic,
+  toCents,
   SUGGESTION_KIND_LABEL,
   type BankAccount,
   type BankLine,
@@ -61,7 +63,9 @@ function SplitEditor({
   onRecord: (allocations: readonly SplitAllocation[], fee: string) => void;
 }) {
   const inbound = !line.amount.startsWith("-");
-  const [rows, setRows] = useState<readonly DraftRow[]>(initial?.rows ?? [{ documentId: "", amount: "" }]);
+  const [rows, setRows] = useState<readonly DraftRow[]>(
+    initial?.rows ?? [{ documentId: "", amount: "" }],
+  );
   const [fee, setFee] = useState(initial?.fee ?? "");
   useEffect(() => {
     if (initial !== null) {
@@ -98,7 +102,10 @@ function SplitEditor({
                 value={r.documentId}
                 onChange={(e) => {
                   const d = byId.get(e.target.value);
-                  set(i, { documentId: e.target.value, amount: r.amount === "" && d ? d.outstanding : r.amount });
+                  set(i, {
+                    documentId: e.target.value,
+                    amount: r.amount === "" && d ? d.outstanding : r.amount,
+                  });
                 }}
               >
                 <option value="">Choose {inbound ? "an invoice" : "a bill"}…</option>
@@ -203,7 +210,12 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
       .catch((e: unknown) => setError(sentence(e)))
       .finally(() => setBusy(false));
   };
-  const stoppedNote = (stopped: readonly { stoppedAt?: string; refusal?: { code: string; detail: string | null } | null }[]) => {
+  const stoppedNote = (
+    stopped: readonly {
+      stoppedAt?: string;
+      refusal?: { code: string; detail: string | null } | null;
+    }[],
+  ) => {
     const s = stopped.find((p) => p.stoppedAt !== undefined || (p.refusal ?? null) !== null);
     if (s === undefined) return null;
     const why = s.refusal?.detail ?? s.refusal?.code ?? "refused";
@@ -217,6 +229,18 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
     matchLine(line.id, c)
       .then((r) => {
         setNote(stoppedNote([r]));
+        onMatched();
+      })
+      .catch((e: unknown) => setError(sentence(e)))
+      .finally(() => setBusy(false));
+  };
+  const link = (paymentId: string) => {
+    setBusy(true);
+    setError(null);
+    linkPayment(line.id, paymentId)
+      .then(() => {
+        setNote(null);
+        setOptions(null);
         onMatched();
       })
       .catch((e: unknown) => setError(sentence(e)))
@@ -282,13 +306,63 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
           <td colSpan={4} className="pb-3">
             {options !== null && (
               <div className="text-sm">
-                {options.candidates.length === 0 && options.suggestions.length === 0 && (
-                  <div className="text-ink-muted">
-                    No open {inbound ? "invoice" : "bill"} owes exactly the {options.remaining}{" "}
-                    {line.currency} left on this line, and no split or fee explains it. Split it
-                    by hand below.
+                {(options.existingPayments ?? []).length > 0 && (
+                  <div className="mb-2">
+                    <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+                      Already recorded by hand
+                    </div>
+                    {(options.existingPayments ?? []).map((p) => (
+                      <div key={p.id} className="mt-1 flex items-center gap-3">
+                        <Link
+                          href={`/e/payments/${p.id}`}
+                          className="font-medium text-brand-700 hover:underline"
+                        >
+                          {p.paymentNumber ?? "Payment"}
+                        </Link>
+                        <span className="text-ink-muted">
+                          {p.net} {line.currency} · {p.state}
+                          {p.paidAt !== null ? ` · paid ${p.paidAt.slice(0, 10)}` : ""}
+                          {p.fillsLine
+                            ? ""
+                            : ` · leaves ${fromCents((toCents(options.remaining) ?? 0) - (toCents(p.net) ?? 0))} of the line`}
+                        </span>
+                        {p.referenceMatches && (
+                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">
+                            named in the bank line
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => link(p.id)}
+                          className="ml-auto rounded-lg border border-line px-3 py-1 text-ink disabled:opacity-50"
+                        >
+                          Link
+                        </button>
+                      </div>
+                    ))}
+                    {options.existingPaymentsTruncated === true && (
+                      <div className="mt-1 text-xs text-ink-faint">
+                        Only the most recent payments were searched; an older one can be linked by
+                        setting its bank statement line on the payment.
+                      </div>
+                    )}
+                    <div className="mt-1 text-xs text-ink-faint">
+                      Linking a completed payment moves its cash to this bank account&apos;s ledger
+                      account when it has one. A completed payment&apos;s line cannot be changed
+                      after.
+                    </div>
                   </div>
                 )}
+                {options.candidates.length === 0 &&
+                  options.suggestions.length === 0 &&
+                  (options.existingPayments ?? []).length === 0 && (
+                    <div className="text-ink-muted">
+                      No open {inbound ? "invoice" : "bill"} owes exactly the {options.remaining}{" "}
+                      {line.currency} left on this line, and no split or fee explains it. Split it
+                      by hand below.
+                    </div>
+                  )}
                 {options.candidates.map((c) => (
                   <div key={c.documentId} className="mt-1 flex items-center gap-3">
                     <span className="font-medium">{c.number ?? c.documentId}</span>
@@ -329,7 +403,10 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                           disabled={busy}
                           onClick={() =>
                             setDraft({
-                              rows: sg.allocations.map((a) => ({ documentId: a.documentId, amount: a.amount })),
+                              rows: sg.allocations.map((a) => ({
+                                documentId: a.documentId,
+                                amount: a.amount,
+                              })),
                               fee: sg.fee === "0.00" ? "" : sg.fee,
                             })
                           }
@@ -363,11 +440,7 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                           {a.amount !== a.outstanding ? ` of ${a.outstanding} owed` : ""}
                         </li>
                       ))}
-                      {sg.fee !== "0.00" && (
-                        <li>
-                          Bank fee {sg.fee}, posted to bank charges
-                        </li>
-                      )}
+                      {sg.fee !== "0.00" && <li>Bank fee {sg.fee}, posted to bank charges</li>}
                       {sg.leftOver !== "0.00" && <li>{sg.leftOver} of the line left for later</li>}
                     </ul>
                   </div>
@@ -401,7 +474,9 @@ export default function BankPage() {
   const [accountId, setAccountId] = useState<string>("");
   const [status, setStatus] = useState<"unmatched" | "matched" | "all">("unmatched");
   const [lines, setLines] = useState<readonly BankLine[] | null>(null);
-  const [totals, setTotals] = useState<{ lines: number; matched: number; partial: number } | null>(null);
+  const [totals, setTotals] = useState<{ lines: number; matched: number; partial: number } | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [file, setFile] = useState<{ name: string; content: string } | null>(null);
   const [format, setFormat] = useState<BankStatementFormat>("csv");
@@ -503,7 +578,10 @@ export default function BankPage() {
                     {current.ledger_account_id
                       ? "Cash matched here posts to this account's own ledger account."
                       : "Cash matched here posts to the default cash account."}{" "}
-                    <Link href={`/e/bank-accounts/${current.id}`} className="text-brand-700 hover:underline">
+                    <Link
+                      href={`/e/bank-accounts/${current.id}`}
+                      className="text-brand-700 hover:underline"
+                    >
                       {current.ledger_account_id ? "Change" : "Give it its own ledger account"}
                     </Link>
                   </span>

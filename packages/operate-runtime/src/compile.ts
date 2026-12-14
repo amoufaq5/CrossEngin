@@ -79,6 +79,8 @@ import {
 } from "./write-guards.js";
 import { paymentAllocationGuard, paymentAllocationShape } from "./payment-allocation.js";
 import {
+  BANK_ACCOUNT_ENTITY,
+  BANK_LINE_ENTITY,
   bankAccountLedgerGuard,
   bankLineMatchGuard,
   bankLineMatchWired,
@@ -96,6 +98,9 @@ import {
   paymentApplicationEffect,
   postingReversalEffect,
   paymentSettlementGlPostingEffect,
+  bankLinkCashReclassEffect,
+  BANK_LINK_ENTRY_SUFFIX,
+  BANK_LINK_REVERSAL_SUFFIX,
   recognitionGlPostingEffect,
   taxRemittanceGlPostingEffect,
   taxRemittanceReversalCheckEffect,
@@ -1130,6 +1135,25 @@ function defaultWriteEffectsWithStamps(
         ...periodsOpt,
       }),
     );
+    // A completed payment linked afterwards to the bank statement line it was moves its cash to that
+    // bank account's ledger account (ADR-0507), and a refund reverses that move too, so the money
+    // leaves the account it is in.
+    if (names.has(BANK_LINE_ENTITY) && names.has(BANK_ACCOUNT_ENTITY)) {
+      effects.push(
+        bankLinkCashReclassEffect({ ...clockOpt, ...periodsOpt }),
+        postingReversalEffect({
+          entity: "Payment",
+          fromStates: ["completed"],
+          toState: "refunded",
+          numberField: "payment_number",
+          sourceSuffix: BANK_LINK_ENTRY_SUFFIX,
+          reversalSuffix: BANK_LINK_REVERSAL_SUFFIX,
+          sourceLabel: "payment",
+          ...clockOpt,
+          ...periodsOpt,
+        }),
+      );
+    }
   }
   // Per-document application: a completed payment linked to an invoice/bill
   // accumulates and auto-settles the document once fully covered. One per declared document, in

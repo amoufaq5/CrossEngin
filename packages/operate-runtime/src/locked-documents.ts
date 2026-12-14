@@ -63,6 +63,8 @@ export interface LockedDocumentSpec {
    * For `lifecycle_or_state` with no lifecycle: the plain-update moves still allowed while locked,
    * the fields ignored when deciding "only the state changed", and the fixed remedies.
    */
+  /** Fields a plain update may fill from empty while locked, per locked state (ADR-0507). */
+  readonly fillableWhileLocked?: Readonly<Record<string, readonly string[]>>;
   readonly withoutLifecycle?: {
     readonly allowedUpdateTransitions: Readonly<Record<string, readonly string[]>>;
     readonly ignoredFields: readonly string[];
@@ -148,6 +150,10 @@ export const LOCKED_DOCUMENT_SPECS: readonly LockedDocumentSpec[] = [
     noun: "completed payment",
     nounByState: { refunded: "refunded payment" },
     corrections: { refund: "refund it if the money was returned, which reverses its settlement" },
+    // A completed payment may be linked to the bank statement line it turned out to be (ADR-0507):
+    // that says where its money already went. Its line cannot change or be cleared once set, and a
+    // refunded payment cannot be linked at all.
+    fillableWhileLocked: { completed: ["bank_statement_line_id"] },
   },
   // No lifecycle in any shipped pack, so its state moves by a plain update: `confirmed → draft →
   // confirmed` posted the clearing entry once per arrival. The one move left open is
@@ -253,6 +259,7 @@ export function lockedDocumentConfigs(
     noun: spec.noun,
     ...(spec.nounByState !== undefined ? { nounByState: spec.nounByState } : {}),
     hintByState: plain !== undefined ? plain.hintByState : correctionHints(manifest, spec.entity, spec.lockedStates, spec.corrections),
+    ...(spec.fillableWhileLocked !== undefined ? { fillableWhileLocked: spec.fillableWhileLocked } : {}),
   };
   const present = spec.children.filter((c) => entityNames.has(c.entity));
   if (present.length === 0) return [base];

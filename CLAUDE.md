@@ -16514,6 +16514,21 @@ says where matched cash goes. Verified live as `crossengin_app`. Open: hand paym
 post to the default cash account, old postings are not moved, and nothing reconciles a bank account's
 ledger balance against its statement.
 
+**A statement line can be matched to a payment already recorded (ADR-0507).**
+`POST /v1/bank-statements/lines/{id}/link` `{paymentId}` is the caller's own `payment.update` setting
+`bank_statement_line_id`, so `bankLineMatchGuard` decides the fit; it refuses an invisible payment
+(404 `bank_link_payment_unknown`), one already naming a line (409 `bank_payment_already_linked`), a
+failed or refunded one (422 `bank_link_payment_released`) and a full line. The candidates response
+gains `existingPayments` (two bounded pages: amount exactly what is left, and the 200 most recent;
+`existingPaymentsTruncated`). `LockedDocumentSpec.fillableWhileLocked` lets a plain update set a field
+**from empty** on a locked document with only the server's stamps beside it; Payment declares
+`{completed: ["bank_statement_line_id"]}`, so the line is set once and never changed or cleared.
+`bankLinkCashReclassEffect` then posts `<payment>-BANK`, copying the settlement's cash line (found by
+`SETTLEMENT_CASH_DESCRIPTION`) as posted onto the bank account's ledger account, and a second
+`postingReversalEffect` reverses it as `-BANK-REFUND`. The bank page lists these under **Already
+recorded by hand** with **Link**. Open: one payment cannot record several lines, a wrongly linked
+completed payment can only be refunded, and `--store pg-columns` is not verified.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16537,7 +16552,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 500 records; 421 Accepted, 79 Proposed (the
+title or status change cannot drift. 501 records; 422 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

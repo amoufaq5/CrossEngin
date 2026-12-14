@@ -25,14 +25,15 @@ import {
 import { refusalOf, writtenRecordId, type OperationDispatcher } from "./operation-dispatch.js";
 
 /**
- * Bank statement import and matching (ADR-0504).
+ * Bank statement import and matching (ADR-0504), splits and fees (ADR-0505), and linking a payment
+ * already recorded by hand (ADR-0507).
  *
- * Four routes, every one of which reads and writes **as the caller**, through the gateway's own
+ * Five routes, every one of which reads and writes **as the caller**, through the gateway's own
  * handlers: an import is that person's `bankStatementLine.create` per line, a match is their
- * `payment.create` then `submit` then `complete`. So the grants, the write guards (a payment that
+ * `payment.create` then `submit` then `complete`, and a link is their `payment.update`. So the grants, the write guards (a payment that
  * does not move the line's money is refused by `bankLineMatchGuard`), segregation of duties and the
  * audit rows are the ones a person meets doing the same by hand, and nothing here can do what the
- * caller could not. None of the four is an entity route, so an agent is refused them by the autonomy
+ * caller could not. None of the five is an entity route, so an agent is refused them by the autonomy
  * rule (ADR-0501); an agent reconciles by reading lines and filing `payment.create` requests that
  * name a line, which a person approves.
  */
@@ -42,6 +43,7 @@ export const BANK_STATEMENT_OPERATIONS = {
   reconciliation: "bankStatements.reconciliation",
   candidates: "bankStatements.candidates",
   match: "bankStatements.match",
+  link: "bankStatements.link",
 } as const;
 
 export const BANK_STATEMENT_REFUSAL_CODES = [
@@ -56,6 +58,9 @@ export const BANK_STATEMENT_REFUSAL_CODES = [
   "bank_match_amount_differs",
   "bank_allocation_invalid",
   "bank_allocation_exceeds_line",
+  "bank_link_payment_unknown",
+  "bank_payment_already_linked",
+  "bank_link_payment_released",
 ] as const;
 
 /** Most rows a route reads of one entity before refusing rather than answering from a prefix. */
@@ -66,6 +71,9 @@ export const BANK_CANDIDATE_LIMIT = 20;
 export const BANK_OPEN_DOCUMENT_LIMIT = 100;
 /** Most documents one split records. */
 export const BANK_ALLOCATION_LIMIT = 20;
+/** Most recorded payments a line is offered to link, and the most recent ones read to find them. */
+export const BANK_EXISTING_PAYMENT_LIMIT = 20;
+export const BANK_EXISTING_PAYMENT_SCAN = 200;
 
 type Rec = Readonly<Record<string, unknown>>;
 
@@ -574,6 +582,65 @@ export function buildBankStatementRoutes(
       .slice(0, BANK_CANDIDATE_LIMIT);
   };
 
+  /** One page of a list the caller may see, with whether there was more. */
+  const listPage = async (c: Caller, entity: string, query: Record<string, string>) => {
+    const out = await call(c, `${entity}.list`, {}, null, query);
+    if (out.kind !== "json" || out.status >= 400) throw new Answered(out);
+    const body = out.body as { data?: Rec[]; page?: { nextCursor?: string | null } };
+    return { rows: body.data ?? [], more: (body.page?.nextCursor ?? null) !== null };
+  };
+
+  /**
+   * Payments already recorded by hand that this line could be (ADR-0507): draft, pending or
+   * completed, naming no line, in the line's direction and currency, moving no more cash than is
+   * left of it. Read as two bounded pages rather than every payment the tenant ever made — the ones
+   * whose amount is exactly what is left, and the most recent — because this is an offer and not a
+   * decision; `existingPaymentsTruncated` says when the recent page was not the whole set.
+   */
+  const existingPaymentsFor = async (c: Caller, line: Rec, st: LineStanding) => {
+    const base = {
+      direction: st.inbound ? "inbound" : "outbound",
+      currency: String(line["currency"] ?? ""),
+      "state[in]": HOLDING.join(","),
+    };
+    const exact = await listPage(c, "payment", { ...base, amount: renderCents(st.remaining), limit: "50" });
+    const recent = await listPage(c, "payment", { ...base, limit: String(BANK_EXISTING_PAYMENT_SCAN) });
+    const narrative = narrativeOf(line).toUpperCase();
+    const named = (p: Rec) =>
+      [str(p, "reference"), str(p, "payment_number")].some(
+        (v) => v !== null && v.length >= 3 && narrative.includes(v.toUpperCase()),
+      );
+    const seen = new Set<string>();
+    const offered: { readonly p: Rec; readonly net: bigint; readonly named: boolean }[] = [];
+    for (const p of [...exact.rows, ...recent.rows]) {
+      const id = str(p, "id");
+      if (id === null || seen.has(id)) continue;
+      seen.add(id);
+      if (!holds(p) || str(p, "bank_statement_line_id") !== null) continue;
+      const net = paymentNetCents(p);
+      if (net === null || net > st.remaining) continue;
+      offered.push({ p, net, named: named(p) });
+    }
+    offered.sort(
+      (a, b) =>
+        Number(b.net === st.remaining) - Number(a.net === st.remaining) ||
+        Number(b.named) - Number(a.named) ||
+        String(b.p["paid_at"] ?? "").localeCompare(String(a.p["paid_at"] ?? "")),
+    );
+    return {
+      payments: offered.slice(0, BANK_EXISTING_PAYMENT_LIMIT).map(({ p, net, named: n }) => ({
+        ...paymentSummary(p),
+        currency: p["currency"] ?? null,
+        paidAt: p["paid_at"] ?? null,
+        reference: p["reference"] ?? null,
+        net: renderCents(net),
+        fillsLine: net === st.remaining,
+        referenceMatches: n,
+      })),
+      truncated: recent.more || offered.length > BANK_EXISTING_PAYMENT_LIMIT,
+    };
+  };
+
   const lineFor = async (c: Caller, lineId: string | undefined): Promise<Rec> => {
     const line = lineId === undefined ? null : await read(c, "bankStatementLine", lineId);
     if (line === null) {
@@ -597,8 +664,17 @@ export function buildBankStatementRoutes(
       matchedPayments: st.payments.map(paymentSummary),
     };
     if (st.remaining === 0n) {
-      return json(200, { ...base, candidates: [], suggestions: [], openDocuments: [], searchExhausted: false });
+      return json(200, {
+        ...base,
+        candidates: [],
+        suggestions: [],
+        openDocuments: [],
+        searchExhausted: false,
+        existingPayments: [],
+        existingPaymentsTruncated: false,
+      });
     }
+    const existing = await existingPaymentsFor(c, l, st);
     const docs = await openDocumentsFor(c, l);
     const suggested = suggestBankMatches({
       inbound: st.inbound,
@@ -622,6 +698,8 @@ export function buildBankStatementRoutes(
         referenceMatches: documentNamedBy(narrativeOf(l), d),
       })),
       openDocumentsTruncated: docs.length > BANK_OPEN_DOCUMENT_LIMIT,
+      existingPayments: existing.payments,
+      existingPaymentsTruncated: existing.truncated,
     });
   });
 
@@ -841,6 +919,60 @@ export function buildBankStatementRoutes(
     });
   });
 
+  // ---- link an existing payment ---------------------------------------------------------------
+
+  const LinkBody = z.object({ paymentId: z.string().min(1).max(64) }).strict();
+
+  /**
+   * Records that a payment already entered by hand is this statement line (ADR-0507): the caller's
+   * own `payment.update` naming the line. `bankLineMatchGuard` decides whether it fits — direction,
+   * currency, and no more cash than is left of the line — and a completed payment's lock lets the
+   * line be filled once and never changed. When the bank account keeps its cash in its own ledger
+   * account, linking a completed payment moves its cash there (`bankLinkCashReclassEffect`).
+   */
+  const link: Handler = guarded(async ({ principal, params, parsedBody, request }) => {
+    const c = callerOf(principal, request.id);
+    if ("kind" in c) return c;
+    const body = LinkBody.safeParse(parsedBody ?? {});
+    if (!body.success)
+      return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
+    const l = await lineFor(c, params["lineId"]);
+    const lineId = String(l["id"]);
+    const payment = await read(c, "payment", body.data.paymentId);
+    if (payment === null)
+      return refuse(404, "bank_link_payment_unknown", "no payment with that id is visible to you");
+    const named = str(payment, "bank_statement_line_id");
+    if (named !== null) {
+      return refuse(
+        409,
+        "bank_payment_already_linked",
+        named === lineId
+          ? "this payment already records this line"
+          : "this payment already records another bank statement line; a payment records one line",
+      );
+    }
+    if (!holds(payment)) {
+      return refuse(
+        422,
+        "bank_link_payment_released",
+        `a ${String(payment["state"] ?? "")} payment moved no money, so it cannot record a bank statement line`,
+      );
+    }
+    const st = standingOf(l, await paymentsNaming(c, lineId));
+    if (st.magnitude > 0n && st.remaining === 0n) {
+      return refuse(409, "bank_line_already_matched", "this line is already recorded in full");
+    }
+    const out = await call(c, "payment.update", { id: body.data.paymentId }, { bank_statement_line_id: lineId });
+    if (refusalOf(out) !== null) return out;
+    const after = standingOf(l, await paymentsNaming(c, lineId));
+    return json(200, {
+      payment: paymentSummary(out.kind === "json" ? (out.body as Rec) : payment),
+      allocated: renderCents(after.allocated),
+      remaining: renderCents(after.remaining),
+      matchStatus: statusOf(after),
+    });
+  });
+
   const O = BANK_STATEMENT_OPERATIONS;
   const lineParam = { param: "lineId" } as const;
   return [
@@ -865,6 +997,10 @@ export function buildBankStatementRoutes(
     {
       route: route(O.match, "POST", ["v1", "bank-statements", "lines", lineParam, "match"]),
       handler: match,
+    },
+    {
+      route: route(O.link, "POST", ["v1", "bank-statements", "lines", lineParam, "link"]),
+      handler: link,
     },
   ];
 }

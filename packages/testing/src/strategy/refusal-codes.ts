@@ -342,7 +342,8 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     ],
   },
   [`${RUNTIME}/write-guards.ts::lockedError`]: {
-    occurrences: 2,
+    // A locked document's edit, its delete, and a field filled or changed while locked (ADR-0507).
+    occurrences: 3,
     sources: [
       { kind: "property_values", property: "lockedError" },
       { kind: "enumerated", codes: ["document_locked"], reason: "the default when a spec names none" },

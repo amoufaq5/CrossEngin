@@ -7,7 +7,9 @@ import type { FinanceSettings, TenantSettings } from "./settings.js";
 import type { TaxRemittanceWiring } from "./tax-remittance.js";
 import { InMemoryEntityStore, ReferenceNotFound, type EntityRecord, type EntityStore } from "./store.js";
 import {
+  bankLinkCashReclassEffect,
   bookingRateStampEffect,
+  postingReversalEffect,
   computeLineTaxBreakdown,
   creditNoteGlPostingEffect,
   invoiceVoidCreditNoteEffect,
@@ -921,6 +923,94 @@ describe("paymentSettlementGlPostingEffect (partial + FX)", () => {
     const pay = await store.create(TENANT, "Payment", { state: "completed", direction: "inbound", amount: 10 });
     await complete(store, String(pay.id), pay);
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(0);
+  });
+});
+
+describe("bankLinkCashReclassEffect (ADR-0507)", () => {
+  const settle = paymentSettlementGlPostingEffect({ clock });
+  const reclass = bankLinkCashReclassEffect({ clock });
+  const refundBank = postingReversalEffect({
+    entity: "Payment", fromStates: ["completed"], toState: "refunded", numberField: "payment_number",
+    sourceSuffix: "-BANK", reversalSuffix: "-BANK-REFUND", sourceLabel: "payment", clock,
+  });
+  const refundSettle = postingReversalEffect({
+    entity: "Payment", fromStates: ["completed"], toState: "refunded", numberField: "payment_number",
+    sourceSuffix: "-SETTLE", reversalSuffix: "-REFUND", sourceLabel: "payment", clock,
+  });
+
+  async function setup(direction: "inbound" | "outbound", ledgerOnBank = true) {
+    const store = new InMemoryEntityStore();
+    const ledger = await store.create(TENANT, "LedgerAccount", { account_code: "1015", account_type: "asset", status: "active", is_postable: true });
+    const bank = await store.create(TENANT, "BankAccount", { name: "EUR ops", currency: "EUR", ...(ledgerOnBank ? { ledger_account_id: ledger.id } : {}) });
+    const line = await store.create(TENANT, "BankStatementLine", { bank_account_id: bank.id, amount: direction === "inbound" ? "98.00" : "-102.00", currency: "EUR" });
+    const pending = await store.create(TENANT, "Payment", { payment_number: "PAY-L", state: "pending", direction, amount: "100.00", fee_amount: "2.00", currency: "EUR", cash_amount: direction === "inbound" ? "107.80" : "112.20" });
+    const completed = { ...pending, state: "completed" };
+    await settle({ operation: "transition", entity: "Payment", tenantId: TENANT, id: String(pending.id), before: pending, after: completed, store });
+    await store.update(TENANT, "Payment", String(pending.id), { state: "completed" });
+    const link = async () => {
+      const after = { ...completed, bank_statement_line_id: line.id, updated_by: "u-1" };
+      await reclass({ operation: "update", entity: "Payment", tenantId: TENANT, id: String(pending.id), before: completed, after, store });
+      return after;
+    };
+    return { store, ledger, line, id: String(pending.id), completed, link };
+  }
+  const balances = async (store: InMemoryEntityStore) => {
+    const by = new Map<string, number>();
+    for (const l of await store.list(TENANT, "JournalLine")) {
+      const k = String(l.ledger_account_id);
+      by.set(k, Math.round(((by.get(k) ?? 0) + Number(l.functional_debit) - Number(l.functional_credit)) * 100) / 100);
+    }
+    return by;
+  };
+
+  it("moves the settlement's cash line, as posted, to the bank account's ledger account", async () => {
+    const { store, ledger, link } = await setup("inbound");
+    await link();
+    const entry = (await store.list(TENANT, "JournalEntry")).find((e) => e.entry_number === "PAY-L-BANK")!;
+    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    expect(lines.map((l) => [l.ledger_account_id, l.debit, l.credit, l.functional_debit, l.functional_credit, l.fx_rate])).toEqual([
+      [ledger.id, 98, 0, 107.8, 0, "1.1000000000"],
+      ["cash", 0, 98, 0, 107.8, "1.1000000000"],
+    ]);
+    expect(entry.created_by).toBe("u-1");
+    const b = await balances(store);
+    expect([b.get("cash"), b.get(String(ledger.id))]).toEqual([0, 107.8]);
+  });
+
+  it("moves money out the other way round", async () => {
+    const { store, ledger, link } = await setup("outbound");
+    await link();
+    const b = await balances(store);
+    expect([b.get("cash"), b.get(String(ledger.id))]).toEqual([0, -112.2]);
+  });
+
+  it("posts nothing when the bank account names no ledger account, or the cash is already there", async () => {
+    const plain = await setup("inbound", false);
+    await plain.link();
+    expect((await plain.store.list(TENANT, "JournalEntry")).map((e) => e.entry_number)).toEqual(["PAY-L-SETTLE"]);
+  });
+
+  it("does nothing for a payment not yet posted, or one already naming a line", async () => {
+    const { store, line, completed, id } = await setup("inbound");
+    const pending = { ...completed, state: "pending" };
+    await reclass({ operation: "update", entity: "Payment", tenantId: TENANT, id, before: pending, after: { ...pending, bank_statement_line_id: line.id }, store });
+    const named = { ...completed, bank_statement_line_id: "other" };
+    await reclass({ operation: "update", entity: "Payment", tenantId: TENANT, id, before: named, after: { ...named, bank_statement_line_id: line.id }, store });
+    expect((await store.list(TENANT, "JournalEntry")).length).toBe(1);
+  });
+
+  it("returns a refund from the bank account the money was moved to", async () => {
+    const { store, ledger, link, id } = await setup("inbound");
+    const linked = await link();
+    const refunded = { ...linked, state: "refunded" };
+    for (const e of [refundSettle, refundBank]) {
+      await e({ operation: "transition", entity: "Payment", tenantId: TENANT, id, before: linked, after: refunded, store });
+    }
+    const b = await balances(store);
+    expect([b.get("cash"), b.get(String(ledger.id)), b.get("accounts_receivable"), b.get("bank_charges")]).toEqual([0, 0, 0, 0]);
+    expect((await store.list(TENANT, "JournalEntry")).map((e) => e.entry_number).sort()).toEqual(
+      ["PAY-L-BANK", "PAY-L-BANK-REFUND", "PAY-L-REFUND", "PAY-L-SETTLE"],
+    );
   });
 });
 

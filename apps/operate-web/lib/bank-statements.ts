@@ -111,6 +111,31 @@ export interface LineMatchOptions {
   /** Every open document the line could be split across, earliest due first. */
   readonly openDocuments: readonly MatchCandidate[];
   readonly openDocumentsTruncated?: boolean;
+  /** Payments already recorded by hand that could be this line (ADR-0507). Absent from an older server. */
+  readonly existingPayments?: readonly ExistingPayment[];
+  readonly existingPaymentsTruncated?: boolean;
+}
+
+export interface ExistingPayment {
+  readonly id: string;
+  readonly paymentNumber: string | null;
+  readonly state: string | null;
+  readonly amount: string | null;
+  readonly fee: string | null;
+  readonly invoiceId: string | null;
+  readonly billId: string | null;
+  readonly paidAt: string | null;
+  readonly reference: string | null;
+  /** The cash it moved: amount less the fee on money in, plus it on money out. */
+  readonly net: string;
+  readonly fillsLine: boolean;
+  readonly referenceMatches: boolean;
+}
+
+export interface LinkResult {
+  readonly allocated: string;
+  readonly remaining: string;
+  readonly matchStatus: LineMatchStatus;
 }
 
 export interface MatchResult {
@@ -184,6 +209,11 @@ export async function listBankLines(
 
 export function matchOptions(lineId: string): Promise<LineMatchOptions> {
   return call("GET", `/api/v1/bank-statements/lines/${encodeURIComponent(lineId)}/candidates`);
+}
+
+/** Records that a payment already entered by hand is this line, as the signed-in person (ADR-0507). */
+export function linkPayment(lineId: string, paymentId: string): Promise<LinkResult> {
+  return call("POST", `/api/v1/bank-statements/lines/${encodeURIComponent(lineId)}/link`, { paymentId });
 }
 
 /** Records a split of the line as the signed-in person: one payment per allocation, the fee on one. */
