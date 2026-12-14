@@ -16501,7 +16501,18 @@ caller (fee on the largest), and answers 207 when one is refused part-way; recon
 `matched` / `partial` / `unmatched`. `/bank` shows the suggestions and a split-by-hand editor. Upgrade:
 ADR-0504's unique index must be dropped by hand (statements in `deploy/README.md`). Open: a split is
 not one transaction, the 3% bound is a constant, no cross-party splits, and the line's own ledger
-account is still not read.
+account was not read (closed by ADR-0506).
+
+**Each bank account's cash goes to its own ledger account (ADR-0506).** The settlement posting follows
+payment → statement line → bank account → `ledger_account_id`, and uses it as the cash account when
+set; otherwise the tenant's cash account, as before. `cashLedgerAccountUnusable` (asset, not archived,
+postable) is read by `bankAccountLedgerGuard` (422 on a bank account naming such an account) and by
+the posting, which refuses `409 bank_account_ledger_unusable` rather than falling back when the
+account became unusable later — through the match route that leaves the payment `pending`, finishable
+once fixed. The refund reversal mirrors the entry, so it returns to the same account. The bank page
+says where matched cash goes. Verified live as `crossengin_app`. Open: hand payments (no line) still
+post to the default cash account, old postings are not moved, and nothing reconciles a bank account's
+ledger balance against its statement.
 
 ### Demoted, with the measurement that demoted them
 
@@ -16526,7 +16537,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 499 records; 420 Accepted, 79 Proposed (the
+title or status change cannot drift. 500 records; 421 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

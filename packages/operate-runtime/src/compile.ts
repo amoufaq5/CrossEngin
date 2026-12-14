@@ -79,6 +79,7 @@ import {
 } from "./write-guards.js";
 import { paymentAllocationGuard, paymentAllocationShape } from "./payment-allocation.js";
 import {
+  bankAccountLedgerGuard,
   bankLineMatchGuard,
   bankLineMatchWired,
   bankStatementLineFixedGuard,
@@ -603,7 +604,9 @@ function defaultWriteGuards(
   // A payment recording a bank statement line moves the line's money, and an imported line holds
   // still (ADR-0504). After the allocation guard, so a payment both mis-allocated and mismatched
   // answers the allocation first, which names the document it was about.
-  if (bankLineMatchWired(manifest)) guards.push(bankLineMatchGuard(), bankStatementLineFixedGuard());
+  if (bankLineMatchWired(manifest)) {
+    guards.push(bankLineMatchGuard(), bankStatementLineFixedGuard(), bankAccountLedgerGuard());
+  }
   if (paymentFeeWired(manifest)) guards.push(paymentFeeGuard());
   guards.push(...lockedDocumentGuardsFor(manifest, names, "WhtCertificate"));
   guards.push(...lockedDocumentGuardsFor(manifest, names, "FiscalPeriod"));

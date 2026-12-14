@@ -320,3 +320,36 @@ describe("splitting a line (ADR-0505)", () => {
     ).toMatchObject({ status: 403 });
   });
 });
+
+describe("each bank account's own ledger account (ADR-0506)", () => {
+  it("posts a matched line's cash to the bank account's ledger account, and refuses one that cannot hold cash", async () => {
+    const h = await harness();
+    const cashAcct = await send(h.server, "POST", "/v1/ledger-accounts", "key-admin", { account_code: "1010", name: "Main EUR", account_type: "asset" });
+    expect(cashAcct.status).toBe(201);
+    const income = await send(h.server, "POST", "/v1/ledger-accounts", "key-admin", { account_code: "4000", name: "Sales", account_type: "revenue" });
+    expect(
+      await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Wrong", currency: "EUR", ledger_account_id: income.json["id"] }),
+    ).toMatchObject({ status: 422, json: { error: "bank_account_ledger_unusable" } });
+    const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR", ledger_account_id: cashAcct.json["id"] });
+    expect(bank.status).toBe(201);
+    await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: CSV });
+    const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
+    const inLine = lines.find((l) => l["amount"] === "1250.00");
+    const account = await h.seed("Account", { name: "Acme Ltd" });
+    const inv = await h.seed("Invoice", { invoice_number: "INV-2026-00042", account_id: account["id"], currency: "EUR", total: "1250.00", state: "sent" });
+    const matched = await send(h.server, "POST", `/v1/bank-statements/lines/${String(inLine?.["id"])}/match`, "key-admin", {
+      documentType: "invoice",
+      documentId: inv["id"],
+    });
+    expect(matched).toMatchObject({ status: 201, json: { state: "completed" } });
+    const payment = await h.store.get(TENANT, "Payment", String(matched.json["paymentId"]));
+    const entry = (await h.store.listPage(TENANT, "JournalEntry", { limit: 50, cursor: null, sort: [], filters: [] })).records.find(
+      // The in-memory harness has no sequence allocator, so the entry is numbered by the payment's id.
+      (e) => e["entry_number"] === `${String(payment?.["payment_number"] ?? payment?.["id"])}-SETTLE`,
+    );
+    const jl = (await h.store.listPage(TENANT, "JournalLine", { limit: 50, cursor: null, sort: [], filters: [] })).records.filter(
+      (l) => l["journal_entry_id"] === entry?.["id"],
+    );
+    expect(jl.find((l) => Number(l["debit"]) > 0)?.["ledger_account_id"]).toBe(cashAcct.json["id"]);
+  });
+});

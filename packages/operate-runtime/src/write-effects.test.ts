@@ -878,6 +878,37 @@ describe("paymentSettlementGlPostingEffect (partial + FX)", () => {
     expect(sum("functional_debit")).toBeCloseTo(sum("functional_credit"), 6);
   });
 
+  it("posts a bank line's cash to its bank account's own ledger account (ADR-0506)", async () => {
+    const store = new InMemoryEntityStore();
+    const ledger = await store.create(TENANT, "LedgerAccount", { account_code: "1010", account_type: "asset", status: "active", is_postable: true });
+    const bank = await store.create(TENANT, "BankAccount", { name: "EUR ops", currency: "EUR", ledger_account_id: ledger.id });
+    const plain = await store.create(TENANT, "BankAccount", { name: "Other", currency: "EUR" });
+    const line = await store.create(TENANT, "BankStatementLine", { bank_account_id: bank.id, amount: "100.00", currency: "EUR" });
+    const otherLine = await store.create(TENANT, "BankStatementLine", { bank_account_id: plain.id, amount: "100.00", currency: "EUR" });
+    const p1 = await store.create(TENANT, "Payment", { payment_number: "PAY-B1", state: "pending", direction: "inbound", amount: "100.00", bank_statement_line_id: line.id });
+    await complete(store, String(p1.id), p1);
+    const p2 = await store.create(TENANT, "Payment", { payment_number: "PAY-B2", state: "pending", direction: "inbound", amount: "100.00", bank_statement_line_id: otherLine.id });
+    await complete(store, String(p2.id), p2);
+    const entries = await store.list(TENANT, "JournalEntry");
+    const debitOf = async (n: string) => {
+      const e = entries.find((x) => x.entry_number === `${n}-SETTLE`)!;
+      return (await store.list(TENANT, "JournalLine")).find((l) => l.journal_entry_id === e.id && Number(l.debit) > 0)!.ledger_account_id;
+    };
+    expect(await debitOf("PAY-B1")).toBe(ledger.id);
+    // A bank account naming no ledger account posts to the tenant's cash account, as before.
+    expect(await debitOf("PAY-B2")).toBe("cash");
+  });
+
+  it("refuses rather than posting elsewhere when the bank account's ledger account can no longer hold cash", async () => {
+    const store = new InMemoryEntityStore();
+    const ledger = await store.create(TENANT, "LedgerAccount", { account_code: "1010", account_type: "asset", status: "archived", is_postable: true });
+    const bank = await store.create(TENANT, "BankAccount", { name: "EUR ops", currency: "EUR", ledger_account_id: ledger.id });
+    const line = await store.create(TENANT, "BankStatementLine", { bank_account_id: bank.id, amount: "100.00", currency: "EUR" });
+    const p = await store.create(TENANT, "Payment", { state: "pending", direction: "inbound", amount: "100.00", bank_statement_line_id: line.id });
+    await expect(complete(store, String(p.id), p)).rejects.toMatchObject({ status: 409, error: "bank_account_ledger_unusable" });
+    expect((await store.list(TENANT, "JournalEntry")).length).toBe(0);
+  });
+
   it("refuses to post a fee that is not less than an inbound amount", async () => {
     const store = new InMemoryEntityStore();
     const pay = await store.create(TENANT, "Payment", { state: "pending", direction: "inbound", amount: "10.00", fee_amount: "10.00" });

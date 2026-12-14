@@ -18,6 +18,8 @@ export interface BankAccount {
   readonly id: string;
   readonly name: string;
   readonly currency: string;
+  /** The asset account this bank's cash is posted to (ADR-0506); absent, the default cash account. */
+  readonly ledger_account_id?: string | null;
 }
 
 /** A payment recording (part of) a line. */

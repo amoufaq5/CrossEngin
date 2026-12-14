@@ -922,6 +922,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The split records more cash than is left of the bank line.",
     "Lower the amounts, or add the bank's fee if the transfer arrived short.",
   ),
+  "bank_account_ledger_unusable": e(
+    "This bank account's cash goes to its own ledger account, and that account cannot hold cash: it must be an active, postable asset account.",
+    "Point the bank account at another asset account, or reactivate the one it names; clearing it posts the cash to the default cash account.",
+  ),
   "payment_fee_invalid": e(
     "A payment's bank fee must be zero or more, and on money in less than the amount.",
     "Correct the fee.",

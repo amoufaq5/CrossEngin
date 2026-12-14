@@ -495,6 +495,20 @@ export default function BankPage() {
                   </option>
                 ))}
               </select>
+              {(() => {
+                const current = accounts.find((a) => a.id === accountId);
+                if (current === undefined) return null;
+                return (
+                  <span className="text-sm text-ink-muted">
+                    {current.ledger_account_id
+                      ? "Cash matched here posts to this account's own ledger account."
+                      : "Cash matched here posts to the default cash account."}{" "}
+                    <Link href={`/e/bank-accounts/${current.id}`} className="text-brand-700 hover:underline">
+                      {current.ledger_account_id ? "Change" : "Give it its own ledger account"}
+                    </Link>
+                  </span>
+                );
+              })()}
             </div>
 
             <div className="rounded-xl border border-line bg-white p-5">

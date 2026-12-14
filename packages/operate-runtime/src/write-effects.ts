@@ -12,6 +12,14 @@ import {
   unitsToNumber,
 } from "./money.js";
 import { postingPeriodFor, PostingRefused, type PostingPeriodConfig } from "./posting-period.js";
+import {
+  BANK_ACCOUNT_ENTITY,
+  BANK_ACCOUNT_LEDGER_FIELD,
+  BANK_LINE_ACCOUNT_FIELD,
+  BANK_LINE_ENTITY,
+  BANK_LINE_REF_FIELD,
+  cashLedgerAccountUnusable,
+} from "./bank-line-match.js";
 import { functionalCurrencyOf, taxRemittancePostingMode, type SettingsStore, type TenantSettings } from "./settings.js";
 import { determineDocumentTax, type DocumentTaxDetermination, type TaxDeterminationConfig } from "./tax-determination.js";
 import {
@@ -1938,6 +1946,16 @@ export interface PaymentSettlementGlConfig {
   readonly feeAmountField?: string;
   readonly bankChargesAccountRef?: string;
   /**
+   * How a payment recording a bank statement line finds the bank account's own ledger account
+   * (ADR-0506): payment → line → bank account → ledger account. A payment naming no line, or a bank
+   * account naming no ledger account, posts its cash to the tenant's cash account as before.
+   */
+  readonly paymentBankLineField?: string;
+  readonly bankLineEntity?: string;
+  readonly bankLineAccountField?: string;
+  readonly bankAccountEntity?: string;
+  readonly bankAccountLedgerField?: string;
+  /**
    * How the payment's rate is found. With it, the control account is cleared at the rate the
    * settled document was booked at and the cash at the rate the money moved at, and the difference is
    * the realized exchange gain or loss, posted in the base currency only. Absent, everything is rate 1.
@@ -1960,6 +1978,11 @@ const SETTLEMENT_FALLBACKS = {
   amountField: "amount",
   cashAmountField: "cash_amount",
   feeAmountField: "fee_amount",
+  paymentBankLineField: BANK_LINE_REF_FIELD,
+  bankLineEntity: BANK_LINE_ENTITY,
+  bankLineAccountField: BANK_LINE_ACCOUNT_FIELD,
+  bankAccountEntity: BANK_ACCOUNT_ENTITY,
+  bankAccountLedgerField: BANK_ACCOUNT_LEDGER_FIELD,
   numberField: "payment_number",
   currencyField: "currency",
   entrySuffix: "-SETTLE",
@@ -2060,8 +2083,10 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
     const feeRaw = pay[c.feeAmountField];
     const feeUnits = feeRaw === undefined || feeRaw === null || feeRaw === "" ? 0n : moneyUnits(feeRaw);
     if (feeUnits === null || feeUnits < 0n || (inbound && feeUnits >= amountUnits)) {
-      throw new Error(
-        "payment fee_amount is unreadable, negative, or not less than an inbound amount; the settlement cannot be posted",
+      throw new PostingRefused(
+        422,
+        "payment_fee_invalid",
+        "the payment's fee_amount is unreadable, negative, or not less than an inbound amount, so its settlement cannot be posted",
       );
     }
     const cashUnits = inbound ? amountUnits - feeUnits : amountUnits + feeUnits;
@@ -2102,7 +2127,10 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
       settled !== null ? await clearedAtBookingRate(input, settled, amountUnits) : convertUnits(amountUnits, controlRate);
 
     const codes = config.resolveAccountCodes ? await config.resolveAccountCodes(input.tenantId) : {};
-    const cashAccount = (await resolveAccountId(input, c, codes.cash)) ?? c.cashAccountRef;
+    const cashAccount =
+      (await bankLedgerAccountOf(input, c, pay)) ??
+      (await resolveAccountId(input, c, codes.cash)) ??
+      c.cashAccountRef;
     const arAccount = (await resolveAccountId(input, c, codes.ar)) ?? c.arAccountRef;
     const apAccount = (await resolveAccountId(input, c, codes.ap)) ?? c.apAccountRef;
     const fxAccount = (await resolveAccountId(input, c, codes.fx)) ?? c.fxAccountRef;
@@ -2163,6 +2191,45 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
     }
     for (const l of lines) await input.store.create(input.tenantId, c.lineEntity, l);
   };
+}
+
+/**
+ * The ledger account a payment's cash goes to when it records a bank statement line whose bank
+ * account names one (ADR-0506), or null to use the tenant's cash account. Refused, rather than
+ * quietly posted to the default, when the bank account names an account that cannot hold cash any
+ * more (archived, made non-postable or retyped after it was chosen): the person set that account so
+ * this bank's cash would be kept apart, and posting it elsewhere would mix it back in unseen.
+ */
+async function bankLedgerAccountOf(
+  input: WriteEffectInput,
+  c: Required<
+    Pick<
+      PaymentSettlementGlConfig,
+      "paymentBankLineField" | "bankLineEntity" | "bankLineAccountField" | "bankAccountEntity" | "bankAccountLedgerField"
+    >
+  > & { readonly ledgerAccountEntity: string },
+  pay: EntityRecord,
+): Promise<string | null> {
+  const lineId = pay[c.paymentBankLineField];
+  if (typeof lineId !== "string" || lineId.length === 0) return null;
+  const line = await input.store.get(input.tenantId, c.bankLineEntity, lineId);
+  const bankAccountId = line?.[c.bankLineAccountField];
+  if (typeof bankAccountId !== "string" || bankAccountId.length === 0) return null;
+  const bank = await input.store.get(input.tenantId, c.bankAccountEntity, bankAccountId);
+  const ledgerId = bank?.[c.bankAccountLedgerField];
+  if (typeof ledgerId !== "string" || ledgerId.length === 0) return null;
+  const account = await input.store.get(input.tenantId, c.ledgerAccountEntity, ledgerId);
+  const why =
+    account === null ? `the ledger account the bank account names does not exist` : cashLedgerAccountUnusable(account);
+  if (why !== null) {
+    throw new PostingRefused(
+      409,
+      "bank_account_ledger_unusable",
+      `this payment records a line of a bank account whose cash goes to its own ledger account, and ${why}; ` +
+        "point the bank account at an active, postable asset account, or clear it to post to the default cash account",
+    );
+  }
+  return ledgerId;
 }
 
 /** `functional / amount` as a rate, to the ten places an `fx_rate` column holds. */

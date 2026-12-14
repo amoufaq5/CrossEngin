@@ -996,6 +996,14 @@ is posted to the **bank charges** account (`finance.bankChargesAccountCode`; uns
 expense account) and the net to cash. A line's amount, dates and currency cannot be edited after
 import (`bank_line_fixed`).
 
+**Each bank account can keep its own cash** (ADR-0506). Set a bank account's **Ledger account** to an
+active, postable asset account (for example a new 1010 "Operating EUR"), and every payment recorded
+from one of its statement lines posts its cash there instead of the default cash account (1000).
+Leave it empty and nothing changes. Choosing a non-asset, archived or non-postable account is refused
+(`bank_account_ledger_unusable`); if the account is archived later, matching a line leaves the payment
+pending with that refusal until the account is fixed. Payments matched before you set it are not
+moved: move their balance with a journal entry.
+
 The starter chart now includes **6100 Bank charges**. An existing workspace gets it, and the setting
 pointed at it, by running the starter chart again (Platform → tenant → **Starter chart**), which adds
 only what is missing; or set `bankChargesAccountCode` under Settings → Finance.

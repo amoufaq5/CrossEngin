@@ -280,3 +280,50 @@ export function bankStatementLineFixedGuard(): WriteGuard {
     };
   };
 }
+
+// ---- the bank account's own ledger account (ADR-0506) -------------------------------------------
+
+export const BANK_ACCOUNT_ENTITY = "BankAccount";
+/** The `BankAccount` field naming the `LedgerAccount` its cash is posted to. */
+export const BANK_ACCOUNT_LEDGER_FIELD = "ledger_account_id";
+/** The `BankStatementLine` field naming the bank account it was imported into. */
+export const BANK_LINE_ACCOUNT_FIELD = "bank_account_id";
+const LEDGER_ACCOUNT_ENTITY = "LedgerAccount";
+
+/**
+ * Why a ledger account cannot hold a bank account's cash, or null when it can: it must be an asset,
+ * active, and postable. Cash posted to a revenue account would read as income, to an archived one
+ * as a balance nobody looks at, and to a header account as a posting the chart says cannot exist.
+ * One predicate for the bank account's write guard and the settlement posting, so the account a
+ * person was allowed to choose is the account the posting accepts.
+ */
+export function cashLedgerAccountUnusable(account: Readonly<Record<string, unknown>>): string | null {
+  const code = String(account["account_code"] ?? account["id"] ?? "");
+  if (account["account_type"] !== "asset") {
+    return `ledger account ${code} is ${String(account["account_type"] ?? "untyped")}, and a bank account's cash is an asset`;
+  }
+  if (account["status"] === "archived") return `ledger account ${code} is archived`;
+  if (account["is_postable"] === false) return `ledger account ${code} is not postable`;
+  return null;
+}
+
+/** A bank account may name a ledger account only one its cash can be posted to. */
+export function bankAccountLedgerGuard(): WriteGuard {
+  return async (input) => {
+    if (input.entity !== BANK_ACCOUNT_ENTITY) return null;
+    if (input.operation !== "create" && input.operation !== "update") return null;
+    const ledgerId = input.after[BANK_ACCOUNT_LEDGER_FIELD];
+    if (typeof ledgerId !== "string" || ledgerId.length === 0) return null;
+    if (input.operation === "update" && !changed(input, [BANK_ACCOUNT_LEDGER_FIELD])) return null;
+    const account = await input.store.get(input.tenantId, LEDGER_ACCOUNT_ENTITY, ledgerId);
+    // A ledger account that does not exist is the reference check's to refuse, by name.
+    if (account === null) return null;
+    const why = cashLedgerAccountUnusable(account);
+    if (why === null) return null;
+    return {
+      status: 422,
+      error: "bank_account_ledger_unusable",
+      detail: `${why}; choose an active, postable asset account for this bank account's cash`,
+    };
+  };
+}

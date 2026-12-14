@@ -89,6 +89,9 @@ export const BANK_ACCOUNT_ENTITY: Entity = {
     // The IBAN or account number a statement file names, compared on import so a statement for one
     // account cannot be loaded into another. A bank handle, not a person's data.
     { name: "account_identifier", type: { kind: "text", maxLength: 34 }, classification: "commercial_sensitive" },
+    // The asset account this bank's cash is posted to when a payment records one of its lines
+    // (ADR-0506); unset, it goes to the tenant's cash account. `bankAccountLedgerGuard` refuses an
+    // account that is not an active, postable asset.
     { name: "ledger_account_id", type: { kind: "reference", target: "LedgerAccount" }, indexed: true },
     { name: "is_active", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: true } },
   ],

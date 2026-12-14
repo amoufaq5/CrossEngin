@@ -166,5 +166,4 @@ Not run on `--store pg-columns`, where an upgrade needs `column-schema` and the 
    bills in one transfer is split by hand.
 5. **The ADR-0504 unique index is not dropped automatically**; `deploy/README.md` gives the
    statement for each store.
-6. **`BankAccount.ledger_account_id` is still not read** by the settlement posting (ADR-0504 open
-   question 4): every line's cash goes to the workspace's one cash account.
+6. ~~**`BankAccount.ledger_account_id` is still not read**~~ — closed by ADR-0506.

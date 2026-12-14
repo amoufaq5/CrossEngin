@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  bankAccountLedgerGuard,
   bankLineMatchGuard,
   bankStatementLineFixedGuard,
   paymentFeeGuard,
@@ -174,5 +175,31 @@ describe("paymentFeeGuard", () => {
     expect(await guard(write({ direction: "outbound", amount: "100", fee_amount: "100" }))).toBeNull();
     expect(await guard(write({ direction: "inbound", amount: "100", fee_amount: "2" }))).toBeNull();
     expect(await guard(write({ direction: "inbound", amount: "100" }))).toBeNull();
+  });
+});
+
+describe("bankAccountLedgerGuard", () => {
+  const guard = bankAccountLedgerGuard();
+  it("admits an active postable asset, and refuses any other account a bank's cash could go to", async () => {
+    const store = new InMemoryEntityStore();
+    const mk = (r: Record<string, unknown>) => store.create(T, "LedgerAccount", { account_code: "X", status: "active", is_postable: true, ...r });
+    const write = (ledger: unknown, before: Record<string, unknown> | null = null): WriteGuardInput => ({
+      operation: before === null ? "create" : "update",
+      entity: "BankAccount",
+      tenantId: T,
+      id: before === null ? null : "b1",
+      before,
+      after: { ...(before ?? {}), name: "Ops", ledger_account_id: ledger },
+      store,
+    });
+    const asset = await mk({ account_type: "asset" });
+    expect(await guard(write(asset.id))).toBeNull();
+    for (const bad of [{ account_type: "revenue" }, { account_type: "asset", status: "archived" }, { account_type: "asset", is_postable: false }]) {
+      expect(await guard(write((await mk(bad)).id))).toMatchObject({ status: 422, error: "bank_account_ledger_unusable" });
+    }
+    // An unchanged reference is not re-judged, and a missing one is the reference check's.
+    const revenue = await mk({ account_type: "revenue" });
+    expect(await guard(write(revenue.id, { ledger_account_id: revenue.id }))).toBeNull();
+    expect(await guard(write("nope"))).toBeNull();
   });
 });

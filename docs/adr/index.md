@@ -1,10 +1,10 @@
 # ADR index
 
-499 records. Generated from the ADR files themselves — regenerate rather than
+500 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 420  **Proposed:** 79
+- **Accepted:** 421  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -511,3 +511,4 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0503](0503-exchange-rates-from-the-european-central-bank.md) | Exchange rates from the European Central Bank | — | Accepted | 2026-12-13 |
 | [0504](0504-bank-statement-import-and-matching.md) | Bank statement import and matching | — | Accepted | 2026-12-13 |
 | [0505](0505-bank-line-splits-and-fees.md) | Bank line splits, part payments and fee-netted transfers | — | Accepted | 2026-12-14 |
+| [0506](0506-bank-account-ledger-accounts.md) | Each bank account's cash goes to its own ledger account | — | Accepted | 2026-12-14 |
