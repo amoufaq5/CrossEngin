@@ -16545,7 +16545,26 @@ and where its lines say as `-BANK`, `-BANK-2`, …, carried at the posted rate;
 manifest without the entity); candidates offer payments worth more than the line with `unrecorded`,
 `wouldRecord`, `spreads`; reconciliation counts shares (`recorded`, `shareId` on `matchedPayments`).
 Open: a completed payment spread wrongly can only be refunded, the console links the default amount
-only, suggestions do not propose spreading, and `--store pg-columns` is not verified.
+only, and `--store pg-columns` is not verified. (ADR-0509 closed "suggestions do not propose spreading".)
+
+**Match suggestions propose spreading a recorded payment over several lines (ADR-0509).** The
+candidates route answers `spreadSuggestions`. Each names a payment already offered under *Already
+recorded by hand* whose unrecorded cash is more than what is left of this line, together with other
+open lines that bring it to that cash **exactly**. Those lines are in the same currency and
+direction, booked within 14 days, and not already recorded by the payment
+(`bank-spread-suggestions.ts`, pure). The search is bounded: at most 4 lines, 30 per payment,
+50,000 combinations (`spreadSearchExhausted`), 5 suggestions, and a 1,000-row line window
+(`spreadLinesTruncated`). It ranks a payment the lines name first, then one bank account over
+several, then fewer lines. A cross-account spread is offered for a payment only when it has no
+same-account one: the live run showed leftover open lines on other accounts making coincidental
+sums. `POST /v1/bank-statements/payments/{id}/spread` `{lines:[{lineId,
+amount}]}` records one as the caller, one `paymentBankLine.create` per line. Everything checkable is
+checked before the first write, so a refusal on those grounds writes nothing: lines that are
+visible, named once, in the right direction and currency, not already recorded, each within what is
+left of its line, and a total within the payment's unrecorded cash. A share refused part-way is a
+207. There are two new codes, `bank_spread_invalid` and `bank_spread_exceeds_payment`. `/bank` lists
+the suggestions with **Spread over N lines**. Open: a spread is not one transaction, the window is
+fixed at 14 days, and several payments making up one line are not suggested together.
 
 ### Demoted, with the measurement that demoted them
 
@@ -16570,7 +16589,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 502 records; 423 Accepted, 79 Proposed (the
+title or status change cannot drift. 503 records; 424 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

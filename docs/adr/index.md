@@ -1,10 +1,10 @@
 # ADR index
 
-502 records. Generated from the ADR files themselves — regenerate rather than
+503 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 423  **Proposed:** 79
+- **Accepted:** 424  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -514,3 +514,4 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0506](0506-bank-account-ledger-accounts.md) | Each bank account's cash goes to its own ledger account | — | Accepted | 2026-12-14 |
 | [0507](0507-link-statement-line-to-existing-payment.md) | A bank statement line can be matched to a payment already recorded | — | Accepted | 2026-12-14 |
 | [0508](0508-one-payment-several-bank-lines.md) | One payment can be matched to several bank statement lines | — | Accepted | 2026-12-14 |
+| [0509](0509-suggest-spreading-a-payment.md) | Match suggestions propose spreading a recorded payment over several lines | — | Accepted | 2026-12-14 |

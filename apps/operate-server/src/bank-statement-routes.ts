@@ -22,18 +22,26 @@ import {
   type BankDocumentType,
   type OpenDocument,
 } from "./bank-match-suggestions.js";
+import {
+  BANK_SPREAD_LINE_WINDOW_DAYS,
+  suggestPaymentSpreads,
+  type SpreadLine,
+  type SpreadPayment,
+} from "./bank-spread-suggestions.js";
 import { refusalOf, writtenRecordId, type OperationDispatcher } from "./operation-dispatch.js";
 
 /**
  * Bank statement import and matching (ADR-0504), splits and fees (ADR-0505), linking a payment
- * already recorded by hand (ADR-0507), and one payment spread over several lines (ADR-0508).
+ * already recorded by hand (ADR-0507), one payment spread over several lines (ADR-0508), and
+ * suggesting and recording such a spread in one go (ADR-0509).
  *
- * Five routes, every one of which reads and writes **as the caller**, through the gateway's own
+ * Six routes, every one of which reads and writes **as the caller**, through the gateway's own
  * handlers: an import is that person's `bankStatementLine.create` per line, a match is their
- * `payment.create` then `submit` then `complete`, and a link is their `payment.update`. So the grants, the write guards (a payment that
+ * `payment.create` then `submit` then `complete`, and a link is their `payment.update` or `paymentBankLine.create`, and a spread is one
+ * `paymentBankLine.create` per line. So the grants, the write guards (a payment that
  * does not move the line's money is refused by `bankLineMatchGuard`), segregation of duties and the
  * audit rows are the ones a person meets doing the same by hand, and nothing here can do what the
- * caller could not. None of the five is an entity route, so an agent is refused them by the autonomy
+ * caller could not. None of the six is an entity route, so an agent is refused them by the autonomy
  * rule (ADR-0501); an agent reconciles by reading lines and filing `payment.create` requests that
  * name a line, which a person approves.
  */
@@ -44,6 +52,7 @@ export const BANK_STATEMENT_OPERATIONS = {
   candidates: "bankStatements.candidates",
   match: "bankStatements.match",
   link: "bankStatements.link",
+  spread: "bankStatements.spread",
 } as const;
 
 export const BANK_STATEMENT_REFUSAL_CODES = [
@@ -62,6 +71,8 @@ export const BANK_STATEMENT_REFUSAL_CODES = [
   "bank_payment_already_linked",
   "bank_link_payment_released",
   "bank_shares_not_served",
+  "bank_spread_invalid",
+  "bank_spread_exceeds_payment",
 ] as const;
 
 /** Most rows a route reads of one entity before refusing rather than answering from a prefix. */
@@ -75,6 +86,10 @@ export const BANK_ALLOCATION_LIMIT = 20;
 /** Most recorded payments a line is offered to link, and the most recent ones read to find them. */
 export const BANK_EXISTING_PAYMENT_LIMIT = 20;
 export const BANK_EXISTING_PAYMENT_SCAN = 200;
+/** Most other lines read around a line's booking date to look for a spread (ADR-0509). */
+export const BANK_SPREAD_LINE_SCAN = 1_000;
+/** Most lines one spread records. */
+export const BANK_SPREAD_LINE_LIMIT = 20;
 
 type Rec = Readonly<Record<string, unknown>>;
 
@@ -295,7 +310,7 @@ export function buildBankStatementRoutes(
         return refuse(422, "bank_statement_unreadable", err.message);
       throw err;
     }
-    const accountCurrency = String(account["currency"] ?? "").toUpperCase();
+    const accountCurrency = (str(account, "currency") ?? "").toUpperCase();
     const known = str(account, "account_identifier");
     if (
       parsed.accountIdentifier !== null &&
@@ -400,7 +415,7 @@ export function buildBankStatementRoutes(
   // ---- what a line already holds ---------------------------------------------------------------
 
   const HOLDING = BANK_LINE_HOLDING_STATES as readonly string[];
-  const holds = (p: Rec) => HOLDING.includes(String(p["state"] ?? ""));
+  const holds = (p: Rec) => HOLDING.includes((str(p, "state") ?? ""));
 
   /**
    * One thing holding part of a line: a payment naming it by its own reference, which holds the
@@ -566,7 +581,7 @@ export function buildBankStatementRoutes(
     const rows = all
       .filter((r) => status === "all" || (status === "matched") === (r.matchStatus === "matched"))
       .sort((a, b) =>
-        String(b["booking_date"] ?? "").localeCompare(String(a["booking_date"] ?? "")),
+        (str(b, "booking_date") ?? "").localeCompare((str(a, "booking_date") ?? "")),
       );
     return json(200, {
       data: rows,
@@ -606,7 +621,7 @@ export function buildBankStatementRoutes(
     const amount = cents(line["amount"]);
     if (amount === null || amount === 0n) return [];
     const documentType: BankDocumentType = amount > 0n ? "invoice" : "bill";
-    const currency = String(line["currency"] ?? "").toUpperCase();
+    const currency = (str(line, "currency") ?? "").toUpperCase();
     const docs = (
       await listAll(
         c,
@@ -616,7 +631,7 @@ export function buildBankStatementRoutes(
       )
     ).filter(
       (d) =>
-        String(d["currency"] ?? "").toUpperCase() === currency &&
+        (str(d, "currency") ?? "").toUpperCase() === currency &&
         (documentType === "bill" || (d["document_type"] ?? "invoice") !== "credit_note"),
     );
     if (docs.length === 0) return [];
@@ -666,7 +681,7 @@ export function buildBankStatementRoutes(
     return out.sort((a, b) => String(a.dueDate ?? "9999").localeCompare(String(b.dueDate ?? "9999")));
   };
 
-  const narrativeOf = (line: Rec) => `${String(line["reference"] ?? "")} ${String(line["description"] ?? "")}`;
+  const narrativeOf = (line: Rec) => `${(str(line, "reference") ?? "")} ${(str(line, "description") ?? "")}`;
 
   /** Single documents owing exactly what is left of the line: the one-click matches. */
   const exactCandidates = (line: Rec, docs: readonly OpenDocumentRow[], remaining: bigint): Candidate[] => {
@@ -710,7 +725,7 @@ export function buildBankStatementRoutes(
     const lineId = String(line["id"]);
     const base = {
       direction: st.inbound ? "inbound" : "outbound",
-      currency: String(line["currency"] ?? ""),
+      currency: (str(line, "currency") ?? ""),
       "state[in]": HOLDING.join(","),
     };
     const exact = await listPage(c, "payment", { ...base, amount: renderCents(st.remaining), limit: "50" });
@@ -729,21 +744,27 @@ export function buildBankStatementRoutes(
       if (holds(p) && str(p, "bank_statement_line_id") === null) unlinked.push(p);
     }
     const totals = await shareTotalsOf(c, unlinked.map((p) => String(p["id"])));
-    const offered: { readonly p: Rec; readonly net: bigint; readonly open: bigint; readonly named: boolean }[] = [];
+    const offered: {
+      readonly p: Rec;
+      readonly net: bigint;
+      readonly open: bigint;
+      readonly named: boolean;
+      readonly lines: ReadonlySet<string>;
+    }[] = [];
     for (const p of unlinked) {
       const net = paymentNetCents(p);
       const share = totals.get(String(p["id"]));
       if (net === null || share?.lines.has(lineId) === true) continue;
       const open = net - (share?.total ?? 0n);
       if (open <= 0n) continue;
-      offered.push({ p, net, open, named: named(p) });
+      offered.push({ p, net, open, named: named(p), lines: share?.lines ?? new Set<string>() });
     }
     offered.sort(
       (a, b) =>
         Number(b.open === st.remaining) - Number(a.open === st.remaining) ||
         Number(b.named) - Number(a.named) ||
         Number(b.open <= st.remaining) - Number(a.open <= st.remaining) ||
-        String(b.p["paid_at"] ?? "").localeCompare(String(a.p["paid_at"] ?? "")),
+        (str(b.p, "paid_at") ?? "").localeCompare((str(a.p, "paid_at") ?? "")),
     );
     return {
       payments: offered.slice(0, BANK_EXISTING_PAYMENT_LIMIT).map(({ p, net, open, named: n }) => {
@@ -763,7 +784,81 @@ export function buildBankStatementRoutes(
         };
       }),
       truncated: recent.more || offered.length > BANK_EXISTING_PAYMENT_LIMIT,
+      // Every payment read, not only the ones offered, for the spread search (ADR-0509).
+      pool: offered.map(
+        ({ p, open, lines }): SpreadPayment => ({
+          paymentId: String(p["id"]),
+          paymentNumber: str(p, "payment_number"),
+          reference: str(p, "reference"),
+          unrecordedCents: open,
+          recordsLines: lines,
+        }),
+      ),
     };
+  };
+
+  /** Up to `max` records of a list the caller may see, and whether there were more. */
+  const listBounded = async (c: Caller, entity: string, query: Record<string, string>, max: number) => {
+    const records: Rec[] = [];
+    let cursor: string | null = null;
+    for (;;) {
+      const page = await call(c, `${entity}.list`, {}, null, {
+        ...query,
+        limit: "500",
+        ...(cursor !== null ? { cursor } : {}),
+      });
+      if (page.kind !== "json" || page.status >= 400) throw new Answered(page);
+      const body = page.body as { data?: Rec[]; page?: { nextCursor?: string | null } };
+      records.push(...(body.data ?? []));
+      cursor = body.page?.nextCursor ?? null;
+      if (cursor === null) return { records: records.slice(0, max), more: records.length > max };
+      if (records.length >= max) return { records: records.slice(0, max), more: true };
+    }
+  };
+
+  const shiftDate = (date: string, days: number): string | null => {
+    const t = Date.parse(`${date.slice(0, 10)}T00:00:00Z`);
+    return Number.isNaN(t) ? null : new Date(t + days * 86_400_000).toISOString().slice(0, 10);
+  };
+
+  const spreadLineOf = (line: Rec, remaining: bigint): SpreadLine => ({
+    lineId: String(line["id"]),
+    reference: str(line, "reference"),
+    bookingDate: str(line, "booking_date"),
+    bankAccountId: str(line, "bank_account_id"),
+    remainingCents: remaining,
+    narrative: narrativeOf(line),
+  });
+
+  /**
+   * The other open lines a payment could be spread over with this one (ADR-0509): booked within
+   * {@link BANK_SPREAD_LINE_WINDOW_DAYS} days of it, in its currency and direction, with something
+   * left to record. Read as a bounded window rather than every line the tenant holds, because this is
+   * an offer; `truncated` says when the window held more than was read.
+   */
+  const spreadLinesNear = async (c: Caller, line: Rec, st: LineStanding) => {
+    const date = str(line, "booking_date");
+    const from = date === null ? null : shiftDate(date, -BANK_SPREAD_LINE_WINDOW_DAYS);
+    const to = date === null ? null : shiftDate(date, BANK_SPREAD_LINE_WINDOW_DAYS);
+    if (from === null || to === null) return { lines: [] as SpreadLine[], truncated: false };
+    const nearby = await listBounded(
+      c,
+      "bankStatementLine",
+      { currency: (str(line, "currency") ?? ""), "booking_date[gte]": from, "booking_date[lte]": to },
+      BANK_SPREAD_LINE_SCAN,
+    );
+    const lineId = String(line["id"]);
+    const sameWay = nearby.records.filter((r) => {
+      const a = cents(r["amount"]);
+      return str(r, "id") !== lineId && a !== null && a !== 0n && a > 0n === st.inbound;
+    });
+    const byLine = await holdersOf(c, sameWay.map((r) => String(r["id"])));
+    const lines: SpreadLine[] = [];
+    for (const r of sameWay) {
+      const rs = standingOf(r, byLine.get(String(r["id"])) ?? []);
+      if (rs.remaining > 0n) lines.push(spreadLineOf(r, rs.remaining));
+    }
+    return { lines, truncated: nearby.more };
   };
 
   const lineFor = async (c: Caller, lineId: string | undefined): Promise<Rec> => {
@@ -797,9 +892,20 @@ export function buildBankStatementRoutes(
         searchExhausted: false,
         existingPayments: [],
         existingPaymentsTruncated: false,
+        spreadSuggestions: [],
+        spreadSearchExhausted: false,
+        spreadLinesTruncated: false,
       });
     }
     const existing = await existingPaymentsFor(c, l, st);
+    const near = existing.pool.some((p) => p.unrecordedCents > st.remaining)
+      ? await spreadLinesNear(c, l, st)
+      : { lines: [] as SpreadLine[], truncated: false };
+    const spreads = suggestPaymentSpreads({
+      line: spreadLineOf(l, st.remaining),
+      otherLines: near.lines,
+      payments: existing.pool,
+    });
     const docs = await openDocumentsFor(c, l);
     const suggested = suggestBankMatches({
       inbound: st.inbound,
@@ -825,6 +931,10 @@ export function buildBankStatementRoutes(
       openDocumentsTruncated: docs.length > BANK_OPEN_DOCUMENT_LIMIT,
       existingPayments: existing.payments,
       existingPaymentsTruncated: existing.truncated,
+      // One recorded payment over this line and others that together come to its cash (ADR-0509).
+      spreadSuggestions: spreads.suggestions,
+      spreadSearchExhausted: spreads.searchExhausted,
+      spreadLinesTruncated: near.truncated,
     });
   });
 
@@ -874,7 +984,7 @@ export function buildBankStatementRoutes(
     fee: bigint,
   ) => {
     const lineId = String(line["id"]);
-    const currency = String(line["currency"] ?? "").toUpperCase();
+    const currency = (str(line, "currency") ?? "").toUpperCase();
     // The fee rides on the largest allocation: on money in it must be less than that payment's
     // amount, and the largest is where it most certainly is.
     let feeIndex = 0;
@@ -1075,7 +1185,7 @@ export function buildBankStatementRoutes(
       return refuse(
         422,
         "bank_link_payment_released",
-        `a ${String(payment["state"] ?? "")} payment moved no money, so it cannot record a bank statement line`,
+        `a ${(str(payment, "state") ?? "")} payment moved no money, so it cannot record a bank statement line`,
       );
     }
     const shares = await listAllIfServed(c, "paymentBankLine", { payment_id: paymentId }, "the payment's bank line shares");
@@ -1129,6 +1239,142 @@ export function buildBankStatementRoutes(
     });
   });
 
+  // ---- spread an existing payment over several lines ----------------------------------------
+
+  const SpreadBody = z
+    .object({
+      lines: z
+        .array(z.object({ lineId: z.string().min(1).max(64), amount: Money }).strict())
+        .min(2, "a spread records at least two lines; link one line from the line itself")
+        .max(BANK_SPREAD_LINE_LIMIT),
+    })
+    .strict();
+
+  const spreadInvalid = (detail: string) => refuse(422, "bank_spread_invalid", detail);
+
+  /**
+   * Records one payment already entered by hand against several statement lines at once (ADR-0509),
+   * as one `paymentBankLine.create` per line in the order given. Everything that can be checked is
+   * checked before the first share is written — every line visible, in the payment's direction and
+   * currency, not already recorded by it, each amount no more than what is left of its line, and the
+   * total no more than the payment's unrecorded cash — so a refusal on those grounds records nothing.
+   * The guards decide again as each share is written; a share refused there (another person took the
+   * line in between) stops the spread, and what was recorded stands and is reported with a 207.
+   */
+  const spread: Handler = guarded(async ({ principal, params, parsedBody, request }) => {
+    const c = callerOf(principal, request.id);
+    if ("kind" in c) return c;
+    const body = SpreadBody.safeParse(parsedBody ?? {});
+    if (!body.success)
+      return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
+    const paymentId = params["paymentId"] ?? "";
+    const payment = paymentId === "" ? null : await read(c, "payment", paymentId);
+    if (payment === null)
+      return refuse(404, "bank_link_payment_unknown", "no payment with that id is visible to you");
+    if (!holds(payment)) {
+      return refuse(
+        422,
+        "bank_link_payment_released",
+        `a ${(str(payment, "state") ?? "")} payment moved no money, so it cannot record a bank statement line`,
+      );
+    }
+    if (str(payment, "bank_statement_line_id") !== null) {
+      return refuse(
+        409,
+        "bank_payment_already_linked",
+        "this payment already records a bank statement line as its own, which holds what its shares leave; it cannot be spread further",
+      );
+    }
+    const shares = await listAllIfServed(c, "paymentBankLine", { payment_id: paymentId }, "the payment's bank line shares");
+    if (shares === null) {
+      return refuse(
+        422,
+        "bank_shares_not_served",
+        "this deployment's manifest declares no PaymentBankLine, so a payment cannot be spread over several lines",
+      );
+    }
+    const already = new Set(shares.map((sh) => str(sh, "bank_statement_line_id")).filter((x): x is string => x !== null));
+    const open =
+      (paymentNetCents(payment) ?? 0n) - shares.reduce((sum, sh) => sum + (cents(sh["amount"]) ?? 0n), 0n);
+    const inbound = (str(payment, "direction") ?? "") === "inbound";
+    const currency = (str(payment, "currency") ?? "").toUpperCase();
+
+    const asked: { readonly line: Rec; readonly amount: bigint }[] = [];
+    const ids = new Set<string>();
+    for (const item of body.data.lines) {
+      if (ids.has(item.lineId)) return spreadInvalid("a line appears twice in the spread; give it one amount");
+      ids.add(item.lineId);
+      const line = await lineFor(c, item.lineId);
+      if (already.has(item.lineId))
+        return refuse(409, "bank_payment_already_linked", `this payment already records line ${item.lineId}`);
+      const amount = cents(line["amount"]) ?? 0n;
+      if (amount === 0n || amount > 0n !== inbound) {
+        return spreadInvalid(
+          inbound
+            ? `line ${item.lineId} is money out and this payment is money in`
+            : `line ${item.lineId} is money in and this payment is money out`,
+        );
+      }
+      if ((str(line, "currency") ?? "").toUpperCase() !== currency) {
+        return spreadInvalid(`line ${item.lineId} is in ${(str(line, "currency") ?? "")} and this payment is in ${currency}`);
+      }
+      const share = cents(item.amount);
+      if (share === null || share <= 0n) return spreadInvalid("every line's amount is positive");
+      asked.push({ line, amount: share });
+    }
+    const byLine = await holdersOf(c, [...ids]);
+    for (const a of asked) {
+      const st = standingOf(a.line, byLine.get(String(a.line["id"])) ?? []);
+      if (a.amount > st.remaining) {
+        return refuse(
+          422,
+          "bank_allocation_exceeds_line",
+          `line ${String(a.line["id"])} has ${renderCents(st.remaining)} left and the spread records ${renderCents(a.amount)} of it`,
+        );
+      }
+    }
+    const total = asked.reduce((sum, a) => sum + a.amount, 0n);
+    if (total > open) {
+      return refuse(
+        422,
+        "bank_spread_exceeds_payment",
+        `the spread records ${renderCents(total)} and ${renderCents(open > 0n ? open : 0n)} of the payment's cash is not yet on a line`,
+      );
+    }
+
+    const results: Record<string, unknown>[] = [];
+    let firstRefused: HandlerOutput | null = null;
+    for (const a of asked) {
+      const lineId = String(a.line["id"]);
+      const out = await call(
+        c,
+        "paymentBankLine.create",
+        {},
+        { payment_id: paymentId, bank_statement_line_id: lineId, amount: renderCents(a.amount) },
+      );
+      const refusal = refusalOf(out);
+      if (refusal !== null) {
+        results.push({ lineId, shareId: null, amount: renderCents(a.amount), refusal });
+        firstRefused = out;
+        break;
+      }
+      results.push({ lineId, shareId: writtenRecordId(out), amount: renderCents(a.amount) });
+    }
+    if (firstRefused !== null && results.length === 1) return firstRefused;
+    const recorded = results.filter((r) => r["shareId"] !== null && r["shareId"] !== undefined);
+    const after = await holdersOf(c, [...ids]);
+    return json(firstRefused === null ? 201 : 207, {
+      payment: paymentSummary((await read(c, "payment", paymentId)) ?? payment),
+      lines: results.map((r) => {
+        const line = asked.find((a) => String(a.line["id"]) === r["lineId"])!.line;
+        const st = standingOf(line, after.get(String(r["lineId"])) ?? []);
+        return { ...r, remaining: renderCents(st.remaining), matchStatus: statusOf(st) };
+      }),
+      recorded: renderCents(recorded.reduce((sum, r) => sum + (cents(r["amount"]) ?? 0n), 0n)),
+      unrecorded: renderCents(open - recorded.reduce((sum, r) => sum + (cents(r["amount"]) ?? 0n), 0n)),
+    });
+  });
+
   const O = BANK_STATEMENT_OPERATIONS;
   const lineParam = { param: "lineId" } as const;
   return [
@@ -1157,6 +1403,16 @@ export function buildBankStatementRoutes(
     {
       route: route(O.link, "POST", ["v1", "bank-statements", "lines", lineParam, "link"]),
       handler: link,
+    },
+    {
+      route: route(O.spread, "POST", [
+        "v1",
+        "bank-statements",
+        "payments",
+        { param: "paymentId" },
+        "spread",
+      ]),
+      handler: spread,
     },
   ];
 }

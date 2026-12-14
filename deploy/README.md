@@ -996,6 +996,11 @@ extending it do.
    default as much as both have left, and the offer says how much of the payment is still not on a
    line. A completed payment's shares cannot be changed or removed afterwards; refund it if it was
    spread wrongly.
+8. When the other lines that make up such a payment are already imported, opening one of them lists
+   the payment under **One payment over several lines** with every line it covers (ADR-0509): lines
+   booked within 14 days of each other, in the same currency and direction, that add up to what is
+   not yet on a line to the cent. **Spread over N lines** records all of them in one step, checked
+   before anything is written.
 
 Who can do it: `erp_admin`, `ap_clerk` and `erp_accountant` import and match; finance readers see the
 lines. An agent cannot use these routes. It can read lines and file a payment request naming a line,

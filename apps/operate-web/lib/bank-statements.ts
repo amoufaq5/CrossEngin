@@ -118,6 +118,45 @@ export interface LineMatchOptions {
   /** Payments already recorded by hand that could be this line (ADR-0507). Absent from an older server. */
   readonly existingPayments?: readonly ExistingPayment[];
   readonly existingPaymentsTruncated?: boolean;
+  /** A recorded payment over this line and others that add up to its cash (ADR-0509). Absent from an older server. */
+  readonly spreadSuggestions?: readonly SpreadSuggestion[];
+  readonly spreadSearchExhausted?: boolean;
+  readonly spreadLinesTruncated?: boolean;
+}
+
+export interface SpreadSuggestionLine {
+  readonly lineId: string;
+  readonly reference: string | null;
+  readonly bookingDate: string | null;
+  readonly bankAccountId: string | null;
+  readonly remaining: string;
+  readonly amount: string;
+  readonly thisLine: boolean;
+}
+
+export interface SpreadSuggestion {
+  readonly paymentId: string;
+  readonly paymentNumber: string | null;
+  readonly unrecorded: string;
+  readonly lines: readonly SpreadSuggestionLine[];
+  readonly namedByLine: boolean;
+  readonly sameBankAccount: boolean;
+  readonly reason: string;
+}
+
+export interface SpreadResultLine {
+  readonly lineId: string;
+  readonly shareId: string | null;
+  readonly amount: string;
+  readonly remaining: string;
+  readonly matchStatus: LineMatchStatus;
+  readonly refusal?: { readonly code: string; readonly detail: string | null } | null;
+}
+
+export interface SpreadResult {
+  readonly lines: readonly SpreadResultLine[];
+  readonly recorded: string;
+  readonly unrecorded: string;
 }
 
 export interface ExistingPayment {
@@ -231,6 +270,20 @@ export function linkPayment(
   return call("POST", `/api/v1/bank-statements/lines/${encodeURIComponent(lineId)}/link`, {
     paymentId,
     ...(amount !== undefined && amount !== "" ? { amount } : {}),
+  });
+}
+
+/**
+ * Records one payment over several lines at once, as the signed-in person (ADR-0509). The server
+ * checks every line before writing any; a 207 means one was refused part-way and what was recorded
+ * stands.
+ */
+export function spreadPayment(
+  paymentId: string,
+  lines: readonly { readonly lineId: string; readonly amount: string }[],
+): Promise<SpreadResult> {
+  return call("POST", `/api/v1/bank-statements/payments/${encodeURIComponent(paymentId)}/spread`, {
+    lines: lines.map((l) => ({ lineId: l.lineId, amount: l.amount })),
   });
 }
 

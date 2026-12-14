@@ -947,8 +947,16 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Pick a payment from the list offered for this bank line, or check that you may read payments.",
   ),
   "bank_payment_already_linked": e(
-    "That payment already records a bank statement line.",
-    "A payment records one line. If it is on the wrong line and not yet completed, clear it on the payment first; a completed payment's line cannot be changed.",
+    "That payment already records this line, or all of its cash is already on other lines.",
+    "Pick a payment with cash not yet on a line. If a draft or pending payment is on the wrong line, remove that share or clear the line on the payment first; a completed payment's lines cannot be changed.",
+  ),
+  "bank_spread_invalid": e(
+    "That spread cannot be recorded as given.",
+    "Name each line once, each in the payment's currency and direction (money in for a received payment, money out for a sent one), with a positive amount.",
+  ),
+  "bank_spread_exceeds_payment": e(
+    "The lines in the spread add up to more than the payment's cash not yet on a line.",
+    "Record smaller amounts, or leave a line out and match it separately.",
   ),
   "bank_link_payment_released": e(
     "That payment failed or was refunded, so no money moved for a bank line to record.",

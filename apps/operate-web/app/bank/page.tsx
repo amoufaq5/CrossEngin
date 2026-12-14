@@ -12,6 +12,7 @@ import {
   listBankAccounts,
   fromCents,
   linkPayment,
+  spreadPayment,
   listBankLines,
   matchLine,
   matchOptions,
@@ -27,6 +28,7 @@ import {
   type MatchCandidate,
   type PreviewLine,
   type SplitAllocation,
+  type SpreadSuggestion,
 } from "@/lib/bank-statements";
 import { explainRefusal } from "@/lib/refusal-explain";
 import { classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
@@ -246,6 +248,23 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
       .catch((e: unknown) => setError(sentence(e)))
       .finally(() => setBusy(false));
   };
+  const spread = (s: SpreadSuggestion) => {
+    setBusy(true);
+    setError(null);
+    spreadPayment(s.paymentId, s.lines)
+      .then((r) => {
+        const refused = r.lines.find((l) => (l.refusal ?? null) !== null);
+        setNote(
+          refused === undefined
+            ? null
+            : `${r.recorded} was recorded before a line was refused (${refused.refusal?.detail ?? refused.refusal?.code ?? "refused"}); what was recorded stands.`,
+        );
+        setOptions(null);
+        onMatched();
+      })
+      .catch((e: unknown) => setError(sentence(e)))
+      .finally(() => setBusy(false));
+  };
   const split = (allocations: readonly SplitAllocation[], fee: string) => {
     setBusy(true);
     setError(null);
@@ -309,6 +328,65 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
           <td colSpan={4} className="pb-3">
             {options !== null && (
               <div className="text-sm">
+                {(options.spreadSuggestions ?? []).length > 0 && (
+                  <div className="mb-2">
+                    <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+                      One payment over several lines
+                    </div>
+                    {(options.spreadSuggestions ?? []).map((s) => (
+                      <div
+                        key={`${s.paymentId}:${s.lines.map((l) => l.lineId).join(",")}`}
+                        className="mt-1 flex items-start gap-3"
+                      >
+                        <div>
+                          <Link
+                            href={`/e/payments/${s.paymentId}`}
+                            className="font-medium text-brand-700 hover:underline"
+                          >
+                            {s.paymentNumber ?? "Payment"}
+                          </Link>
+                          <span className="ml-2 text-ink-muted">
+                            {s.unrecorded} {line.currency} not yet on a line
+                          </span>
+                          {s.namedByLine && (
+                            <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">
+                              named in a bank line
+                            </span>
+                          )}
+                          <ul className="mt-0.5 text-xs text-ink-muted">
+                            {s.lines.map((l) => (
+                              <li key={l.lineId}>
+                                {l.thisLine ? "this line" : `line of ${l.bookingDate ?? "?"}`}
+                                {l.reference !== null && !l.thisLine ? ` (ref ${l.reference})` : ""}
+                                : {l.amount}
+                                {!s.sameBankAccount &&
+                                l.bankAccountId !==
+                                  (s.lines.find((x) => x.thisLine)?.bankAccountId ?? null)
+                                  ? " · another bank account"
+                                  : ""}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => spread(s)}
+                          className="ml-auto rounded-lg border border-line px-3 py-1 text-ink disabled:opacity-50"
+                        >
+                          Spread over {s.lines.length} lines
+                        </button>
+                      </div>
+                    ))}
+                    {(options.spreadSearchExhausted === true ||
+                      options.spreadLinesTruncated === true) && (
+                      <div className="mt-1 text-xs text-ink-faint">
+                        Not every combination of lines was searched; a spread not shown can be
+                        recorded by linking the payment to each line in turn.
+                      </div>
+                    )}
+                  </div>
+                )}
                 {(options.existingPayments ?? []).length > 0 && (
                   <div className="mb-2">
                     <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
@@ -369,7 +447,8 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                 )}
                 {options.candidates.length === 0 &&
                   options.suggestions.length === 0 &&
-                  (options.existingPayments ?? []).length === 0 && (
+                  (options.existingPayments ?? []).length === 0 &&
+                  (options.spreadSuggestions ?? []).length === 0 && (
                     <div className="text-ink-muted">
                       No open {inbound ? "invoice" : "bill"} owes exactly the {options.remaining}{" "}
                       {line.currency} left on this line, and no split or fee explains it. Split it

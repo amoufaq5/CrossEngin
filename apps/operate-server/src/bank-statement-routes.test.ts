@@ -510,3 +510,98 @@ describe("one payment over several lines (ADR-0508)", () => {
   });
 });
 
+
+describe("suggesting and recording a spread (ADR-0509)", () => {
+  // A 1000.00 payment the bank booked as three credits; the 50.00 line is unrelated.
+  const THREE =
+    "date,description,amount,reference,id\n" +
+    "2026-12-10,Acme Ltd,600.00,PAY-SPREAD,S1\n" +
+    "2026-12-11,Acme Ltd,250.00,,S2\n" +
+    "2026-12-12,Acme Ltd,150.00,,S3\n" +
+    "2026-12-12,Other Co,50.00,,S4\n" +
+    "2026-12-13,Supplier,-400.00,,S5\n";
+
+  async function seeded() {
+    const h = await harness();
+    const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR" });
+    await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: THREE });
+    const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
+    const lineOf = (a: string) => String(lines.find((l) => l["amount"] === a)?.["id"]);
+    const account = await h.seed("Account", { name: "Acme Ltd" });
+    const inv = await h.seed("Invoice", { invoice_number: "INV-77", account_id: account["id"], currency: "EUR", total: "1000.00", state: "sent" });
+    const pay = await send(h.server, "POST", "/v1/payments", "key-admin", {
+      direction: "inbound", amount: "1000.00", currency: "EUR", invoice_id: inv["id"], account_id: account["id"], reference: "PAY-SPREAD",
+    });
+    return { ...h, s1: lineOf("600.00"), s2: lineOf("250.00"), s3: lineOf("150.00"), s4: lineOf("50.00"), out: lineOf("-400.00"), payId: String(pay.json["id"]) };
+  }
+
+  it("suggests the payment over the lines that add up to it, and records the spread", async () => {
+    const h = await seeded();
+    const c = await send(h.server, "GET", `/v1/bank-statements/lines/${h.s1}/candidates`, "key-admin");
+    expect(c.status).toBe(200);
+    const spreads = c.json["spreadSuggestions"] as { paymentId: string; lines: { lineId: string; amount: string; thisLine: boolean }[]; namedByLine: boolean }[];
+    expect(spreads).toHaveLength(1);
+    expect(spreads[0]).toMatchObject({ paymentId: h.payId, namedByLine: true, unrecorded: "1000.00" });
+    expect(spreads[0]!.lines.map((l) => [l.lineId, l.amount, l.thisLine])).toEqual([
+      [h.s1, "600.00", true],
+      [h.s2, "250.00", false],
+      [h.s3, "150.00", false],
+    ]);
+    expect(c.json["spreadSearchExhausted"]).toBe(false);
+
+    const r = await send(h.server, "POST", `/v1/bank-statements/payments/${h.payId}/spread`, "key-admin", {
+      lines: spreads[0]!.lines.map((l) => ({ lineId: l.lineId, amount: l.amount })),
+    });
+    expect(r.status).toBe(201);
+    expect(r.json).toMatchObject({ recorded: "1000.00", unrecorded: "0.00" });
+    expect((r.json["lines"] as { matchStatus: string }[]).map((l) => l.matchStatus)).toEqual(["matched", "matched", "matched"]);
+    const shares = (await h.store.listPage(TENANT, "PaymentBankLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
+    expect(shares).toHaveLength(3);
+    // Nothing left to suggest on a recorded line, and the unrelated line is offered no spread.
+    const after = await send(h.server, "GET", `/v1/bank-statements/lines/${h.s4}/candidates`, "key-admin");
+    expect(after.json["spreadSuggestions"]).toEqual([]);
+  });
+
+  it("checks every line before writing any, and refuses more than the payment", async () => {
+    const h = await seeded();
+    const spreadOf = (lines: { lineId: string; amount: string }[]) =>
+      send(h.server, "POST", `/v1/bank-statements/payments/${h.payId}/spread`, "key-admin", { lines });
+    const none = async () =>
+      (await h.store.listPage(TENANT, "PaymentBankLine", { limit: 10, cursor: null, sort: [], filters: [] })).records.length;
+    expect(await spreadOf([{ lineId: h.s1, amount: "600.00" }])).toMatchObject({ status: 400 });
+    expect(await spreadOf([{ lineId: h.s1, amount: "600.00" }, { lineId: h.s1, amount: "1.00" }])).toMatchObject({
+      status: 422, json: { error: "bank_spread_invalid" },
+    });
+    expect(await spreadOf([{ lineId: h.s1, amount: "600.00" }, { lineId: h.out, amount: "400.00" }])).toMatchObject({
+      status: 422, json: { error: "bank_spread_invalid" },
+    });
+    expect(await spreadOf([{ lineId: h.s1, amount: "600.00" }, { lineId: h.s2, amount: "250.01" }])).toMatchObject({
+      status: 422, json: { error: "bank_allocation_exceeds_line" },
+    });
+    expect(await spreadOf([
+      { lineId: h.s1, amount: "600.00" }, { lineId: h.s2, amount: "250.00" }, { lineId: h.s3, amount: "150.00" }, { lineId: h.s4, amount: "0.01" },
+    ])).toMatchObject({ status: 422, json: { error: "bank_spread_exceeds_payment" } });
+    expect(await spreadOf([{ lineId: h.s1, amount: "600.00" }, { lineId: "nope", amount: "1.00" }])).toMatchObject({
+      status: 404, json: { error: "bank_line_not_found" },
+    });
+    expect(await none()).toBe(0);
+    // Part of the payment, then a spread naming a line it already records.
+    expect(await spreadOf([{ lineId: h.s1, amount: "600.00" }, { lineId: h.s2, amount: "250.00" }])).toMatchObject({
+      status: 201, json: { unrecorded: "150.00" },
+    });
+    expect(await spreadOf([{ lineId: h.s2, amount: "1.00" }, { lineId: h.s3, amount: "150.00" }])).toMatchObject({
+      status: 409, json: { error: "bank_payment_already_linked" },
+    });
+    // The rest of it is offered on the third line as an ordinary link, not a spread.
+    const c = await send(h.server, "GET", `/v1/bank-statements/lines/${h.s3}/candidates`, "key-admin");
+    expect(c.json["existingPayments"]).toEqual([expect.objectContaining({ id: h.payId, unrecorded: "150.00", fillsLine: true })]);
+    expect(c.json["spreadSuggestions"]).toEqual([]);
+    // A viewer may read candidates but not record a spread; an unknown payment is 404.
+    expect((await send(h.server, "POST", `/v1/bank-statements/payments/${h.payId}/spread`, "key-viewer", {
+      lines: [{ lineId: h.s3, amount: "75.00" }, { lineId: h.s4, amount: "50.00" }],
+    })).status).toBe(403);
+    expect(await send(h.server, "POST", "/v1/bank-statements/payments/nope/spread", "key-admin", {
+      lines: [{ lineId: h.s3, amount: "75.00" }, { lineId: h.s4, amount: "50.00" }],
+    })).toMatchObject({ status: 404, json: { error: "bank_link_payment_unknown" } });
+  });
+});
