@@ -233,8 +233,8 @@ describe("entitySchemas over the real erp-core pack", () => {
         entitySchemas(e, traits, null, surfaceOf(e)).response.properties ?? {},
       ).length;
     }
-    expect(own).toBe(449);
-    expect(resolved).toBe(661);
+    expect(own).toBe(452);
+    expect(resolved).toBe(668);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });
@@ -248,7 +248,7 @@ describe("entitySchemas over the real erp-core pack", () => {
     expect(names).toContain("id");
   });
 
-  it("requires exactly the 146 required fields that carry no default, of 407 declared", () => {
+  it("requires exactly the 149 required fields that carry no default, of 412 declared", () => {
     // The figure that separates a usable create schema from an unusable one: a naive
     // `field.required === true` read overstates a client's obligations by 2.84x, because
     // `validateBody` runs AFTER defaults are applied.
@@ -261,7 +261,7 @@ describe("entitySchemas over the real erp-core pack", () => {
     // ADR-0372's class — and the honest property is that there is no spread at all.
     //
     // Derived rather than hardcoded on the right-hand side: the assertion is that the document's
-    // required set IS "required and carrying no default", which a reader can check, with 146 beside
+    // required set IS "required and carrying no default", which a reader can check, with 149 beside
     // it only so a change in the pack moves a named number rather than silently agreeing.
     let declared = 0;
     let noDefault = 0;
@@ -273,9 +273,9 @@ describe("entitySchemas over the real erp-core pack", () => {
       required += entitySchemas(e, traits, null, surfaceOf(e)).create.required?.length ?? 0;
     }
     // 395 and 139 until ADR-0504 added BankAccount and BankStatementLine.
-    expect(declared).toBe(407);
+    expect(declared).toBe(412);
     expect(required).toBe(noDefault);
-    expect(required).toBe(146);
+    expect(required).toBe(149);
   });
 
   it("names currency and due_date as required, which is the understating defect's exact members", () => {

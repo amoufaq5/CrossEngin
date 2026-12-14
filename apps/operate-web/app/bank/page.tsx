@@ -281,6 +281,9 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
               <span className="ml-1 text-xs text-ink-faint">
                 {p.amount}
                 {p.fee !== null && p.fee !== "" && Number(p.fee) !== 0 ? `, fee ${p.fee}` : ""}
+                {p.shareId !== undefined && p.shareId !== null && p.recorded !== undefined
+                  ? ` · ${p.recorded} of it on this line`
+                  : ""}
               </span>
             </div>
           ))}
@@ -322,9 +325,19 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                         <span className="text-ink-muted">
                           {p.net} {line.currency} · {p.state}
                           {p.paidAt !== null ? ` · paid ${p.paidAt.slice(0, 10)}` : ""}
+                          {p.unrecorded !== undefined && p.unrecorded !== p.net
+                            ? ` · ${p.unrecorded} not yet on a line`
+                            : ""}
+                          {p.wouldRecord !== undefined ? ` · links ${p.wouldRecord} here` : ""}
                           {p.fillsLine
                             ? ""
-                            : ` · leaves ${fromCents((toCents(options.remaining) ?? 0) - (toCents(p.net) ?? 0))} of the line`}
+                            : ` · leaves ${fromCents((toCents(options.remaining) ?? 0) - (toCents(p.wouldRecord ?? p.net) ?? 0))} of the line`}
+                          {p.spreads === true &&
+                          p.unrecorded !== undefined &&
+                          p.wouldRecord !== undefined &&
+                          p.unrecorded !== p.wouldRecord
+                            ? ` · ${fromCents((toCents(p.unrecorded) ?? 0) - (toCents(p.wouldRecord) ?? 0))} of the payment left for another line`
+                            : ""}
                         </span>
                         {p.referenceMatches && (
                           <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">
@@ -348,9 +361,9 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                       </div>
                     )}
                     <div className="mt-1 text-xs text-ink-faint">
-                      Linking a completed payment moves its cash to this bank account&apos;s ledger
-                      account when it has one. A completed payment&apos;s line cannot be changed
-                      after.
+                      A payment the bank booked as several lines is linked to each in turn. Linking
+                      a completed payment moves its cash to this bank account&apos;s ledger account
+                      when it has one, and its lines cannot be changed after.
                     </div>
                   </div>
                 )}

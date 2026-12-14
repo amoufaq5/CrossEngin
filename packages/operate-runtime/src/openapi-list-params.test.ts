@@ -106,8 +106,8 @@ describe("listQueryParameters — every emitted parameter is one the parser serv
     // was 1,774 until `BillLine.purchase_order_line_id` (indexed, so filterable) added nine, and
     // 1,783 until `FiscalPeriod` gained a lifecycle, whose state field is filterable, adding nine more,
     // and 1,792 until ADR-0504's BankAccount and BankStatementLine and Payment's line reference.
-    expect(examined).toBe(1874);
-    expect(CONFIGS.length).toBe(53);
+    expect(examined).toBe(1895);
+    expect(CONFIGS.length).toBe(54);
   });
 
   it("round-trips every filter parameter to exactly one filter on that field and operator", () => {
@@ -129,9 +129,9 @@ describe("listQueryParameters — every emitted parameter is one the parser serv
       }
     }
     expect(offenders).toEqual([]);
-    // Measured: 47 of core's 53 entities declare a filterable field, giving 1,629 filter
+    // Measured: 48 of core's 54 entities declare a filterable field, giving 1,647 filter
     // parameters at nine apiece (1,557 before ADR-0504).
-    expect(examined).toBe(1629);
+    expect(examined).toBe(1647);
   });
 
   it("emits only field names `FILTER_KEY_RE` can parse, so no listed filter is inert", () => {
@@ -249,13 +249,16 @@ describe("sort/order and q are omitted where the config has no field for them", 
   it("reproduces the doc comment's measurement on the packs available here", () => {
     // The doc comment's figure is 243 of 375 with no sortable field and 23 with no searchable one,
     // across the seven resolved packs. Re-derived independently over all seven: **exactly 243 of
-    // 375 and 23**, so the claim reproduces. Only core and retail are dependencies of this
-    // package, so what is asserted here is core's share — 35 of 53 and 3 of 53 (34 of 51 before
+    // 375 and 23**, so the claim reproduced then (each new core entity reaches all seven packs, so ADR-0508's entity,
+    // with no view and no text field, adds one to each figure per pack — 250 of 382 and 30, by
+    // construction rather than re-measured). Only core and retail are dependencies of this
+    // package, so what is asserted here is core's share — 36 of 54 and 4 of 54 (35 of 53 and 3 of 53 before
+    // ADR-0508's share entity, which has no view and no text field; 34 of 51 before
     // ADR-0504's two entities, one with a view) — plus the floor that both states have a real member,
     // which is the property the omission below rests on.
-    expect(CONFIGS.length).toBe(53);
-    expect(noSortable.length).toBe(35);
-    expect(noSearchable.length).toBe(3);
+    expect(CONFIGS.length).toBe(54);
+    expect(noSortable.length).toBe(36);
+    expect(noSearchable.length).toBe(4);
     expect(noSortable.length).toBeGreaterThan(0);
     expect(noSearchable.length).toBeGreaterThan(0);
   });
@@ -379,7 +382,7 @@ describe("a filter parameter's schema is a string and never the field's declared
         expect(p.schema, `${entity}.${p.name}`).toEqual({ type: "string" });
       }
     }
-    expect(examined).toBe(1629);
+    expect(examined).toBe(1647);
   });
 
   it("gives a numeric field's filter a string schema, with the type in the description only", () => {

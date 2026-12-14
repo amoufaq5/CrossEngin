@@ -4,6 +4,7 @@ import {
   bankAccountLedgerGuard,
   bankLineMatchGuard,
   bankStatementLineFixedGuard,
+  paymentBankLineGuard,
   paymentFeeGuard,
   paymentNetCents,
 } from "./bank-line-match.js";
@@ -203,3 +204,80 @@ describe("bankAccountLedgerGuard", () => {
     expect(await guard(write("nope"))).toBeNull();
   });
 });
+
+describe("shares of one payment across several lines (ADR-0508)", () => {
+  const shareGuard = paymentBankLineGuard();
+  const payGuard = bankLineMatchGuard({ sharesWired: true });
+
+  async function twoLines() {
+    const store = new InMemoryEntityStore();
+    const mk = (amount: string, id: string) =>
+      store.create(T, "BankStatementLine", { bank_account_id: "ba1", external_id: id, booking_date: "2026-12-10", amount, currency: "EUR" });
+    const a = await mk("600.00", "A");
+    const b = await mk("400.00", "B");
+    const pay = await store.create(T, "Payment", { state: "completed", direction: "inbound", amount: "1000.00", currency: "EUR" });
+    const shareWrite = (after: Record<string, unknown>, before: Record<string, unknown> | null = null, op?: "delete"): WriteGuardInput => ({
+      operation: op ?? (before === null ? "create" : "update"),
+      entity: "PaymentBankLine",
+      tenantId: T,
+      id: (before?.["id"] as string | undefined) ?? null,
+      before,
+      after,
+      store,
+    });
+    return { store, a: String(a.id), b: String(b.id), pay, payId: String(pay.id), shareWrite };
+  }
+
+  it("records one payment across two lines, and never more than either line or the payment", async () => {
+    const { store, a, b, payId, shareWrite } = await twoLines();
+    expect(await shareGuard(shareWrite({ payment_id: payId, bank_statement_line_id: a, amount: "600.00" }))).toBeNull();
+    await store.create(T, "PaymentBankLine", { payment_id: payId, bank_statement_line_id: a, amount: "600.00" });
+    expect(await shareGuard(shareWrite({ payment_id: payId, bank_statement_line_id: b, amount: "400.01" }))).toMatchObject({
+      error: "payment_bank_lines_exceed_payment",
+    });
+    expect(await shareGuard(shareWrite({ payment_id: payId, bank_statement_line_id: b, amount: "400.00" }))).toBeNull();
+    // Another payment cannot take line A, which the share already holds in full.
+    const other = await store.create(T, "Payment", { state: "draft", direction: "inbound", amount: "50.00", currency: "EUR" });
+    expect(await shareGuard(shareWrite({ payment_id: other.id, bank_statement_line_id: a, amount: "1.00" }))).toMatchObject({
+      error: "bank_line_overallocated",
+    });
+    expect(await payGuard({ operation: "create", entity: "Payment", tenantId: T, id: null, before: null, after: { state: "draft", direction: "inbound", amount: "1.00", currency: "EUR", bank_statement_line_id: a }, store })).toMatchObject({
+      error: "bank_line_overallocated",
+    });
+  });
+
+  it("refuses a share of the wrong direction, of the payment's own line, of a released payment, and zero", async () => {
+    const { store, a, payId, shareWrite } = await twoLines();
+    const out = await store.create(T, "Payment", { state: "draft", direction: "outbound", amount: "10.00", currency: "EUR" });
+    expect(await shareGuard(shareWrite({ payment_id: out.id, bank_statement_line_id: a, amount: "10.00" }))).toMatchObject({ error: "bank_line_mismatch" });
+    const own = await store.create(T, "Payment", { state: "draft", direction: "inbound", amount: "10.00", currency: "EUR", bank_statement_line_id: a });
+    expect(await shareGuard(shareWrite({ payment_id: own.id, bank_statement_line_id: a, amount: "5.00" }))).toMatchObject({ error: "payment_bank_line_invalid" });
+    const failed = await store.create(T, "Payment", { state: "failed", direction: "inbound", amount: "10.00", currency: "EUR" });
+    expect(await shareGuard(shareWrite({ payment_id: failed.id, bank_statement_line_id: a, amount: "5.00" }))).toMatchObject({ error: "payment_bank_line_invalid" });
+    expect(await shareGuard(shareWrite({ payment_id: payId, bank_statement_line_id: a, amount: "0.00" }))).toMatchObject({ error: "payment_bank_line_invalid" });
+  });
+
+  it("holds a completed payment's shares still, and lets a draft one's go", async () => {
+    const { store, a, payId, shareWrite } = await twoLines();
+    const sh = await store.create(T, "PaymentBankLine", { payment_id: payId, bank_statement_line_id: a, amount: "600.00" });
+    expect(await shareGuard(shareWrite({ ...sh, amount: "500.00" }, sh))).toMatchObject({ error: "payment_bank_line_fixed" });
+    expect(await shareGuard(shareWrite(sh, sh, "delete"))).toMatchObject({ error: "payment_bank_line_fixed" });
+    await store.update(T, "Payment", payId, { state: "pending" });
+    expect(await shareGuard(shareWrite(sh, sh, "delete"))).toBeNull();
+  });
+
+  it("gives a payment's own line what its shares leave, and refuses lowering it below its shares", async () => {
+    const { store, a, b, pay, payId } = await twoLines();
+    await store.create(T, "PaymentBankLine", { payment_id: payId, bank_statement_line_id: a, amount: "600.00" });
+    const draft = { ...pay, state: "pending" };
+    // Its own line b holds the 400.00 the share leaves: admitted.
+    expect(await payGuard({ operation: "update", entity: "Payment", tenantId: T, id: payId, before: draft, after: { ...draft, bank_statement_line_id: b }, store })).toBeNull();
+    expect(await payGuard({ operation: "update", entity: "Payment", tenantId: T, id: payId, before: draft, after: { ...draft, amount: "500.00" }, store })).toMatchObject({
+      error: "payment_bank_lines_exceed_payment",
+    });
+    expect(await payGuard({ operation: "update", entity: "Payment", tenantId: T, id: payId, before: draft, after: { ...draft, amount: "600.00", bank_statement_line_id: b }, store })).toMatchObject({
+      error: "payment_bank_lines_exceed_payment",
+    });
+  });
+});
+

@@ -7,7 +7,8 @@ import type { FinanceSettings, TenantSettings } from "./settings.js";
 import type { TaxRemittanceWiring } from "./tax-remittance.js";
 import { InMemoryEntityStore, ReferenceNotFound, type EntityRecord, type EntityStore } from "./store.js";
 import {
-  bankLinkCashReclassEffect,
+  bankCashPlacementEffect,
+  bankCashPlacementReversalEffect,
   bookingRateStampEffect,
   postingReversalEffect,
   computeLineTaxBreakdown,
@@ -926,13 +927,10 @@ describe("paymentSettlementGlPostingEffect (partial + FX)", () => {
   });
 });
 
-describe("bankLinkCashReclassEffect (ADR-0507)", () => {
+describe("bankCashPlacementEffect (ADR-0507, ADR-0508)", () => {
   const settle = paymentSettlementGlPostingEffect({ clock });
-  const reclass = bankLinkCashReclassEffect({ clock });
-  const refundBank = postingReversalEffect({
-    entity: "Payment", fromStates: ["completed"], toState: "refunded", numberField: "payment_number",
-    sourceSuffix: "-BANK", reversalSuffix: "-BANK-REFUND", sourceLabel: "payment", clock,
-  });
+  const reclass = bankCashPlacementEffect({ clock, shareEntity: "PaymentBankLine" });
+  const refundBank = bankCashPlacementReversalEffect({ clock });
   const refundSettle = postingReversalEffect({
     entity: "Payment", fromStates: ["completed"], toState: "refunded", numberField: "payment_number",
     sourceSuffix: "-SETTLE", reversalSuffix: "-REFUND", sourceLabel: "payment", clock,
@@ -1010,6 +1008,52 @@ describe("bankLinkCashReclassEffect (ADR-0507)", () => {
     expect([b.get("cash"), b.get(String(ledger.id)), b.get("accounts_receivable"), b.get("bank_charges")]).toEqual([0, 0, 0, 0]);
     expect((await store.list(TENANT, "JournalEntry")).map((e) => e.entry_number).sort()).toEqual(
       ["PAY-L-BANK", "PAY-L-BANK-REFUND", "PAY-L-REFUND", "PAY-L-SETTLE"],
+    );
+  });
+
+  it("splits a payment's cash across the bank accounts its shares name, at settlement (ADR-0508)", async () => {
+    const store = new InMemoryEntityStore();
+    const settleShared = paymentSettlementGlPostingEffect({ clock, shareEntity: "PaymentBankLine" });
+    const ledgerA = await store.create(TENANT, "LedgerAccount", { account_code: "1010", account_type: "asset", status: "active", is_postable: true });
+    const bankA = await store.create(TENANT, "BankAccount", { name: "A", currency: "EUR", ledger_account_id: ledgerA.id });
+    const bankB = await store.create(TENANT, "BankAccount", { name: "B", currency: "EUR" });
+    const lineA = await store.create(TENANT, "BankStatementLine", { bank_account_id: bankA.id, amount: "70.00", currency: "EUR" });
+    const lineB = await store.create(TENANT, "BankStatementLine", { bank_account_id: bankB.id, amount: "30.00", currency: "EUR" });
+    const pay = await store.create(TENANT, "Payment", { payment_number: "PAY-S", state: "pending", direction: "inbound", amount: "100.00", currency: "EUR", cash_amount: "110.01" });
+    await store.create(TENANT, "PaymentBankLine", { payment_id: pay.id, bank_statement_line_id: lineA.id, amount: "70.00" });
+    await store.create(TENANT, "PaymentBankLine", { payment_id: pay.id, bank_statement_line_id: lineB.id, amount: "30.00" });
+    await settleShared({ operation: "transition", entity: "Payment", tenantId: TENANT, id: String(pay.id), before: pay, after: { ...pay, state: "completed" }, store });
+    const cash = (await store.list(TENANT, "JournalLine")).filter((l) => l.description === "Settlement — cash");
+    expect(cash.map((l) => [l.ledger_account_id, l.debit, l.functional_debit])).toEqual([
+      [ledgerA.id, 70, 77.01],
+      ["cash", 30, 33],
+    ]);
+  });
+
+  it("moves cash for each share added after completion, and a refund reverses every move (ADR-0508)", async () => {
+    const { store, ledger, line, id, completed } = await setup("inbound");
+    const other = await store.create(TENANT, "LedgerAccount", { account_code: "1020", account_type: "asset", status: "active", is_postable: true });
+    const otherBank = await store.create(TENANT, "BankAccount", { name: "Other", currency: "EUR", ledger_account_id: other.id });
+    const otherLine = await store.create(TENANT, "BankStatementLine", { bank_account_id: otherBank.id, amount: "40.00", currency: "EUR" });
+    const share = async (lineId: unknown, amount: string) => {
+      const sh = await store.create(TENANT, "PaymentBankLine", { payment_id: id, bank_statement_line_id: lineId, amount, created_by: "u-2" });
+      await reclass({ operation: "create", entity: "PaymentBankLine", tenantId: TENANT, id: String(sh.id), before: null, after: sh, store });
+    };
+    await share(line.id, "58.00");
+    await share(otherLine.id, "40.00");
+    const b = await balances(store);
+    // 98.00 of cash at 1.10: 58.00 → 63.80 and 40.00 → 44.00, nothing left in the default account.
+    expect([b.get("cash"), b.get(String(ledger.id)), b.get(String(other.id))]).toEqual([0, 63.8, 44]);
+    const numbers = (await store.list(TENANT, "JournalEntry")).map((e) => e.entry_number);
+    expect(numbers).toEqual(expect.arrayContaining(["PAY-L-BANK", "PAY-L-BANK-2"]));
+    const refunded = { ...completed, state: "refunded" };
+    for (const e of [refundSettle, refundBank]) {
+      await e({ operation: "transition", entity: "Payment", tenantId: TENANT, id, before: completed, after: refunded, store });
+    }
+    const after = await balances(store);
+    expect([after.get("cash"), after.get(String(ledger.id)), after.get(String(other.id)), after.get("accounts_receivable")]).toEqual([0, 0, 0, 0]);
+    expect((await store.list(TENANT, "JournalEntry")).map((e) => e.entry_number)).toEqual(
+      expect.arrayContaining(["PAY-L-BANK-REFUND", "PAY-L-BANK-2-REFUND"]),
     );
   });
 });

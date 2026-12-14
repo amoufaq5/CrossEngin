@@ -158,10 +158,10 @@ describe("entityEventEffect ↔ producibleEntityEventNames", () => {
     );
   });
 
-  it("is 240 names for erp-core = 53 entities × 3 verbs + 81 distinct transition targets", async () => {
+  it("is 243 names for erp-core = 54 entities × 3 verbs + 81 distinct transition targets", async () => {
     const emitted = await namesEmittedFor(resolvedCore);
-    expect(resolvedCore.entities).toHaveLength(53);
-    expect(emitted.size).toBe(240);
+    expect(resolvedCore.entities).toHaveLength(54);
+    expect(emitted.size).toBe(243);
     expect(emitted.size - (resolvedCore.entities ?? []).length * 3).toBe(81);
   });
 

@@ -926,6 +926,22 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The payment's settlement entry does not have exactly one cash line, so its cash could not be moved to the bank account's ledger account.",
     "Check the payment's settlement journal entry; if it was edited or posted by hand, correct it, then link the payment again.",
   ),
+  "payment_bank_line_invalid": e(
+    "That share of a payment cannot be recorded as given.",
+    "A share names a draft, pending or completed payment, a different bank line from the one the payment names itself, and a positive amount.",
+  ),
+  "payment_bank_line_fixed": e(
+    "The payment is completed or refunded, so the bank lines recording it cannot be changed or removed.",
+    "If the money was returned, refund the payment. Otherwise record the rest of it on another line.",
+  ),
+  "payment_bank_lines_exceed_payment": e(
+    "The bank lines recording this payment would add up to more cash than the payment moved.",
+    "Record a smaller share on this line, or correct the payment's amount or fee first.",
+  ),
+  "bank_shares_not_served": e(
+    "This payment does not fit the line whole, and this workspace has no way to record part of a payment on a line.",
+    "Ask an administrator to update the workspace's design, or record the payment on a line it fits.",
+  ),
   "bank_link_payment_unknown": e(
     "No payment with that id is visible to you.",
     "Pick a payment from the list offered for this bank line, or check that you may read payments.",

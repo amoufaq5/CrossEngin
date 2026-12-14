@@ -211,18 +211,18 @@ describe("scanPackEventFacts — the walk", () => {
     for (const defect of scan.defects) expect(SCAN_DEFECT_KINDS).toContain(defect.kind);
   });
 
-  it("agrees with resolveManifest on erp-core: 53 entities, 20 lifecycles, 240 producible names", () => {
+  it("agrees with resolveManifest on erp-core: 54 entities, 20 lifecycles, 243 producible names", () => {
     // Measured against the real async `resolveManifest` over the seven built packs, with the
     // grammar re-implemented in a throwaway oracle so a wrong scan could not confirm itself. Exact
     // rather than a floor: a dead `: Entity = {` const would add three names nothing can emit, and
     // over-reporting the producible set is the direction that *under*-reports findings.
     const core = pack("operate-erp/core");
-    expect(core.entities.length).toBe(53);
+    expect(core.entities.length).toBe(54);
     expect(core.lifecycles.length).toBe(20);
-    expect(core.producibleEventNames.length).toBe(240);
+    expect(core.producibleEventNames.length).toBe(243);
   });
 
-  it("decomposes core's 240 as 53 entities x 3 verbs plus 81 transition targets, with no collision", () => {
+  it("decomposes core's 243 as 54 entities x 3 verbs plus 81 transition targets, with no collision", () => {
     const core = pack("operate-erp/core");
     const pairs = new Set(
       core.lifecycles.flatMap((l) => l.targets.map((t) => `${l.entity}|${t}`)),
@@ -246,19 +246,19 @@ describe("scanPackEventFacts — the walk", () => {
     expect(
       Object.fromEntries(scan.packs.map((p) => [p.pack, p.producibleEventNames.length])),
     ).toEqual({
-      "operate-erp/construction": 243,
-      "operate-erp/core": 240,
-      "operate-erp/education": 253,
-      "operate-erp/government": 253,
-      "operate-erp/grocery": 257,
-      "operate-erp/healthcare": 253,
-      "operate-erp/retail": 248,
+      "operate-erp/construction": 246,
+      "operate-erp/core": 243,
+      "operate-erp/education": 256,
+      "operate-erp/government": 256,
+      "operate-erp/grocery": 260,
+      "operate-erp/healthcare": 256,
+      "operate-erp/retail": 251,
     });
   });
 
-  it("unions to 304 names across the seven packs", () => {
+  it("unions to 307 names across the seven packs", () => {
     const union = new Set(scan.packs.flatMap((p) => p.producibleEventNames));
-    expect(union.size).toBe(304);
+    expect(union.size).toBe(307);
   });
 
   it("merges workflows by key, so an overlay that re-keys a lifecycle takes its targets away", () => {

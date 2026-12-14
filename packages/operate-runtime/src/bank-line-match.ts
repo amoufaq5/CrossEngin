@@ -137,94 +137,328 @@ function holds(payment: Readonly<Record<string, unknown>>): boolean {
   );
 }
 
+// ---- shares of one payment across several lines (ADR-0508) ---------------------------------------
+
+export const PAYMENT_BANK_LINE_ENTITY = "PaymentBankLine";
+/** The share's reference to its payment. Its line is `BANK_LINE_REF_FIELD`, as on a payment. */
+export const PAYMENT_BANK_LINE_PAYMENT_FIELD = "payment_id";
+
+type Rec = Readonly<Record<string, unknown>>;
+
+/** Whether the manifest declares `PaymentBankLine` with the two references and the amount the guards read. */
+export function paymentBankLinesWired(manifest: Manifest): boolean {
+  const share = (manifest.entities ?? []).find((e) => e.name === PAYMENT_BANK_LINE_ENTITY);
+  if (share === undefined) return false;
+  const names = new Set(resolvedFields(share, manifest.traits ?? []).map((f) => f.name));
+  return names.has(PAYMENT_BANK_LINE_PAYMENT_FIELD) && names.has(BANK_LINE_REF_FIELD) && names.has("amount");
+}
+
+/** A share's cash in 1/100, or null when its amount is unreadable or not positive. */
+export function shareCents(share: Rec): bigint | null {
+  const c = cents(share["amount"]);
+  return c === null || c <= 0n ? null : c;
+}
+
 /**
- * The payment side: a write that names a line and holds part of it, when it is new or moves the line,
- * the money, the direction or the state (a failed payment brought back would claim its share again).
+ * The cash a payment's own `bank_statement_line_id` holds: its net less what its shares hold. A
+ * payment spread over several lines names them by shares; its reference, when set as well, holds the
+ * rest. Null when the payment moves no readable cash.
  */
-export function bankLineMatchGuard(): WriteGuard {
+export function primaryShareCents(payment: Rec, sharesTotal: bigint): bigint | null {
+  const net = paymentNetCents(payment);
+  return net === null ? null : net - sharesTotal;
+}
+
+type Block = { readonly status: number; readonly error: string; readonly detail: string };
+
+function ceiling(what: string): Block {
+  return {
+    status: 422,
+    error: "read_ceiling_exceeded",
+    detail: `more than ${BANK_LINE_PAYMENT_CEILING.toString()} ${what}; it cannot be decided from part of them`,
+  };
+}
+
+/** Every share of one payment, or a refusal past the ceiling. */
+export async function sharesOfPayment(
+  store: WriteGuardInput["store"],
+  tenantId: string,
+  paymentId: string,
+): Promise<Rec[] | Block> {
+  const rows: Rec[] = [];
+  const outcome = await drainList(
+    store,
+    tenantId,
+    PAYMENT_BANK_LINE_ENTITY,
+    { sort: [], filters: [{ field: PAYMENT_BANK_LINE_PAYMENT_FIELD, op: "eq", value: paymentId }] },
+    { ceiling: BANK_LINE_PAYMENT_CEILING },
+    (page) => {
+      for (const r of page) if (r[PAYMENT_BANK_LINE_PAYMENT_FIELD] === paymentId) rows.push(r);
+    },
+  );
+  return outcome.complete ? rows : ceiling("bank line shares belong to this payment");
+}
+
+function totalOf(shares: readonly Rec[]): bigint {
+  return shares.reduce((sum, s) => sum + (shareCents(s) ?? 0n), 0n);
+}
+
+/**
+ * What everything but the write being decided holds of a line: each holding payment naming it by
+ * reference holds its net less its shares, and each share naming it whose payment holds holds its
+ * amount. `exclude` leaves out the payment or the share being written, whose new figure the caller adds.
+ */
+async function lineHeldByOthers(
+  input: WriteGuardInput,
+  lineId: string,
+  exclude: { readonly paymentId: string | null; readonly shareId: string | null },
+  sharesWired: boolean,
+): Promise<bigint | Block> {
+  let held = 0n;
+  const primaries: Rec[] = [];
+  const byRef = await drainList(
+    input.store,
+    input.tenantId,
+    PAYMENT_ENTITY,
+    { sort: [], filters: [{ field: BANK_LINE_REF_FIELD, op: "eq", value: lineId }] },
+    { ceiling: BANK_LINE_PAYMENT_CEILING },
+    (page) => {
+      for (const p of page) {
+        if (p[BANK_LINE_REF_FIELD] !== lineId) continue;
+        if (exclude.paymentId !== null && p["id"] === exclude.paymentId) continue;
+        if (holds(p)) primaries.push(p);
+      }
+    },
+  );
+  if (!byRef.complete) return ceiling("payments name this bank statement line");
+  for (const p of primaries) {
+    let shares: readonly Rec[] = [];
+    if (sharesWired) {
+      const read = await sharesOfPayment(input.store, input.tenantId, String(p["id"]));
+      if (!Array.isArray(read)) return read as Block;
+      shares = read;
+    }
+    const own = primaryShareCents(p, totalOf(shares));
+    if (own !== null && own > 0n) held += own;
+  }
+  if (!sharesWired) return held;
+  const shares: Rec[] = [];
+  const byShare = await drainList(
+    input.store,
+    input.tenantId,
+    PAYMENT_BANK_LINE_ENTITY,
+    { sort: [], filters: [{ field: BANK_LINE_REF_FIELD, op: "eq", value: lineId }] },
+    { ceiling: BANK_LINE_PAYMENT_CEILING },
+    (page) => {
+      for (const s of page) {
+        if (s[BANK_LINE_REF_FIELD] !== lineId) continue;
+        if (exclude.shareId !== null && s["id"] === exclude.shareId) continue;
+        if (exclude.paymentId !== null && s[PAYMENT_BANK_LINE_PAYMENT_FIELD] === exclude.paymentId) continue;
+        shares.push(s);
+      }
+    },
+  );
+  if (!byShare.complete) return ceiling("bank line shares name this bank statement line");
+  for (const s of shares) {
+    const payment = await input.store.get(input.tenantId, PAYMENT_ENTITY, String(s[PAYMENT_BANK_LINE_PAYMENT_FIELD]));
+    if (payment !== null && holds(payment)) held += shareCents(s) ?? 0n;
+  }
+  return held;
+}
+
+/**
+ * Whether a line can record `want` more of a payment's cash: it exists, it is in the payment's
+ * currency and direction, and what everything else holds of it plus `want` is no more than it.
+ * Locks the line first, so two writes claiming one line are decided one after the other (ADR-0505).
+ */
+async function lineAdmits(
+  input: WriteGuardInput,
+  lineId: string,
+  payment: Rec,
+  want: bigint,
+  exclude: { readonly paymentId: string | null; readonly shareId: string | null },
+  sharesWired: boolean,
+): Promise<Block | null> {
+  const line = await input.store.getLocked(input.tenantId, BANK_LINE_ENTITY, lineId, "exclusive");
+  if (line === null) {
+    return { status: 422, error: "bank_line_unknown", detail: "the bank statement line named does not exist" };
+  }
+  const lineCents = cents(line["amount"]);
+  if (lineCents === null || lineCents === 0n) {
+    return mismatch("the bank statement line has no amount a payment can record");
+  }
+  const lineCurrency = String(line["currency"] ?? "").toUpperCase();
+  const paymentCurrency = String(payment["currency"] ?? "").toUpperCase();
+  if (lineCurrency !== paymentCurrency) {
+    return mismatch(
+      `the bank statement line is in ${lineCurrency} and the payment in ${paymentCurrency}; a payment recording a line moves the line's currency`,
+    );
+  }
+  const inbound = lineCents > 0n;
+  if ((paymentDirectionOf(payment, PAYMENT_DIRECTION) === "inbound") !== inbound) {
+    return mismatch(
+      `the bank statement line is money ${inbound ? "in" : "out"}, so a payment recording it is ${inbound ? "inbound" : "outbound"}`,
+    );
+  }
+  const magnitude = inbound ? lineCents : -lineCents;
+  const others = await lineHeldByOthers(input, lineId, exclude, sharesWired);
+  if (typeof others !== "bigint") return others;
+  if (others + want > magnitude) {
+    const free = magnitude - others;
+    return {
+      status: 422,
+      error: "bank_line_overallocated",
+      detail:
+        `the bank statement line is ${renderCents(magnitude)}, other payments already record ${renderCents(others)} of it, ` +
+        `and this one would record ${renderCents(want)}; at most ${renderCents(free < 0n ? 0n : free)} of the line is left`,
+    };
+  }
+  return null;
+}
+
+function exceeds(detail: string): Block {
+  return { status: 422, error: "payment_bank_lines_exceed_payment", detail };
+}
+
+export interface BankLineMatchOptions {
+  /** Whether `PaymentBankLine` is served, so shares are counted (ADR-0508). */
+  readonly sharesWired?: boolean;
+}
+
+/**
+ * The payment side: a write that names a line, or a payment that has shares, when it is new or moves
+ * the line, the money, the currency, the direction or the state (a failed payment brought back would
+ * claim its shares again).
+ */
+export function bankLineMatchGuard(options: BankLineMatchOptions = {}): WriteGuard {
+  const sharesWired = options.sharesWired === true;
   return async (input) => {
     if (input.entity !== PAYMENT_ENTITY) return null;
     if (input.operation === "delete") return null;
-    const lineId = input.after[BANK_LINE_REF_FIELD];
-    if (typeof lineId !== "string" || lineId.length === 0) return null;
     if (!holds(input.after)) return null;
-    if (
-      input.operation !== "create" &&
-      !changed(input, [BANK_LINE_REF_FIELD, "amount", PAYMENT_FEE_FIELD, "currency", "direction"]) &&
-      (input.before === null || holds(input.before))
-    ) {
-      return null;
+    const lineId = input.after[BANK_LINE_REF_FIELD];
+    const hasLine = typeof lineId === "string" && lineId.length > 0;
+    const revived = input.before !== null && !holds(input.before);
+    const moved = changed(input, [BANK_LINE_REF_FIELD, "amount", PAYMENT_FEE_FIELD, "currency", "direction"]);
+    if (input.operation !== "create" && !moved && !revived) return null;
+    let shares: Rec[] = [];
+    if (sharesWired && input.operation !== "create" && input.id !== null) {
+      // The payment before its lines: the share guard takes them in the same order.
+      await input.store.getLocked(input.tenantId, PAYMENT_ENTITY, input.id, "exclusive");
+      const read = await sharesOfPayment(input.store, input.tenantId, input.id);
+      if (!Array.isArray(read)) return read as Block;
+      shares = read;
     }
-    // Locked, so two payments splitting one line are decided one after the other: each sums the
-    // others' shares with the line held, and the second sees the first (ADR-0505). Outside a
-    // transaction there is nothing to hold the lock for, and the store takes none.
-    const line = await input.store.getLocked(input.tenantId, BANK_LINE_ENTITY, lineId, "exclusive");
-    if (line === null) {
-      return {
-        status: 422,
-        error: "bank_line_unknown",
-        detail: "the bank statement line this payment names does not exist",
-      };
-    }
-    const lineCents = cents(line["amount"]);
-    if (lineCents === null || lineCents === 0n) {
-      return mismatch("the bank statement line has no amount a payment can record");
-    }
-    const lineCurrency = String(line["currency"] ?? "").toUpperCase();
-    const paymentCurrency = String(input.after["currency"] ?? "").toUpperCase();
-    if (lineCurrency !== paymentCurrency) {
-      return mismatch(
-        `the bank statement line is in ${lineCurrency} and the payment in ${paymentCurrency}; a payment recording a line moves the line's currency`,
-      );
-    }
-    const inbound = lineCents > 0n;
-    const direction = paymentDirectionOf(input.after, PAYMENT_DIRECTION);
-    if ((direction === "inbound") !== inbound) {
-      return mismatch(
-        `the bank statement line is money ${inbound ? "in" : "out"}, so a payment recording it is ${inbound ? "inbound" : "outbound"}`,
-      );
-    }
+    if (!hasLine && shares.length === 0) return null;
     const net = paymentNetCents(input.after);
     if (net === null) {
       return mismatch(
         "the payment moves no cash a statement line could record: its amount must be positive, and a fee must be zero or more and, on money in, less than the amount",
       );
     }
-    const magnitude = inbound ? lineCents : -lineCents;
-    let others = 0n;
-    const outcome = await drainList(
-      input.store,
-      input.tenantId,
-      PAYMENT_ENTITY,
-      { sort: [], filters: [{ field: BANK_LINE_REF_FIELD, op: "eq", value: lineId }] },
-      { ceiling: BANK_LINE_PAYMENT_CEILING },
-      (rows) => {
-        for (const p of rows) {
-          if (p[BANK_LINE_REF_FIELD] !== lineId) continue;
-          if (input.id !== null && p["id"] === input.id) continue;
-          if (!holds(p)) continue;
-          others += paymentNetCents(p) ?? 0n;
-        }
-      },
-    );
-    if (!outcome.complete) {
-      return {
-        status: 422,
-        error: "read_ceiling_exceeded",
-        detail: `more than ${BANK_LINE_PAYMENT_CEILING.toString()} payments name this bank statement line; it cannot be decided from part of them`,
-      };
+    const sharesTotal = totalOf(shares);
+    if (sharesTotal > net) {
+      return exceeds(
+        `this payment's bank line shares record ${renderCents(sharesTotal)} and it moves ${renderCents(net)} of cash; remove a share or keep the amount`,
+      );
     }
-    if (others + net > magnitude) {
-      const free = magnitude - others;
-      return {
-        status: 422,
-        error: "bank_line_overallocated",
-        detail:
-          `the bank statement line is ${renderCents(magnitude)}, other payments already record ${renderCents(others)} of it, ` +
-          `and this one would record ${renderCents(net)}; at most ${renderCents(free < 0n ? 0n : free)} of the line is left`,
-      };
+    const checks: { lineId: string; want: bigint }[] = [];
+    if (hasLine) {
+      const own = net - sharesTotal;
+      if (own <= 0n) {
+        return exceeds(
+          "this payment's shares already record all of its cash, so the bank statement line it names would record nothing; clear that line or remove a share",
+        );
+      }
+      checks.push({ lineId: lineId as string, want: own });
+    }
+    const recheckShares =
+      revived || changed(input, ["currency", "direction"]) || input.operation === "create";
+    if (recheckShares) {
+      for (const sh of shares) checks.push({ lineId: String(sh[BANK_LINE_REF_FIELD]), want: shareCents(sh) ?? 0n });
+    }
+    checks.sort((a, b) => (a.lineId < b.lineId ? -1 : a.lineId > b.lineId ? 1 : 0));
+    for (const c of checks) {
+      const refused = await lineAdmits(input, c.lineId, input.after, c.want, { paymentId: input.id, shareId: null }, sharesWired);
+      if (refused !== null) return refused;
     }
     return null;
+  };
+}
+
+const PAYMENT_FIXED_STATES: readonly unknown[] = ["completed", "refunded"];
+
+/**
+ * The share side (ADR-0508): a payment's share of a line names a payment that holds cash, a line other
+ * than the one the payment names itself, and a positive amount; the payment's shares never record more
+ * cash than it moved (less than it, when it names a line of its own that holds the rest), and the line
+ * never records more than it is. A completed payment's shares may be added — that says where its money
+ * already went, and the placement effect moves the cash — but not changed or removed, as the payment
+ * itself cannot be.
+ */
+export function paymentBankLineGuard(): WriteGuard {
+  const invalid = (detail: string): Block => ({ status: 422, error: "payment_bank_line_invalid", detail });
+  const fixed = (state: unknown): Block => ({
+    status: 422,
+    error: "payment_bank_line_fixed",
+    detail: `a ${String(state)} payment's bank line shares cannot be changed or removed; refund the payment if the money was returned`,
+  });
+  return async (input) => {
+    if (input.entity !== PAYMENT_BANK_LINE_ENTITY) return null;
+    const subject = input.operation === "delete" ? input.before : input.after;
+    if (subject === null) return null;
+    const paymentId = subject[PAYMENT_BANK_LINE_PAYMENT_FIELD];
+    if (typeof paymentId !== "string" || paymentId.length === 0) return invalid("a share names the payment it is part of");
+    if (
+      input.operation === "update" &&
+      changed(input, [PAYMENT_BANK_LINE_PAYMENT_FIELD, BANK_LINE_REF_FIELD])
+    ) {
+      return invalid("a share's payment and line cannot be changed; record a new share instead");
+    }
+    const payment = await input.store.getLocked(input.tenantId, PAYMENT_ENTITY, paymentId, "exclusive");
+    if (payment === null) return invalid("the payment this share names does not exist");
+    const state = payment["state"];
+
+    if (input.operation === "delete") {
+      if (PAYMENT_FIXED_STATES.includes(state)) return fixed(state);
+      // Removing a share gives its cash back to the line the payment names itself, if any.
+      const primary = payment[BANK_LINE_REF_FIELD];
+      if (!holds(payment) || typeof primary !== "string" || primary.length === 0) return null;
+      const read = await sharesOfPayment(input.store, input.tenantId, paymentId);
+      if (!Array.isArray(read)) return read as Block;
+      const rest = read.filter((r) => r["id"] !== input.id);
+      const own = primaryShareCents(payment, totalOf(rest));
+      if (own === null) return null;
+      return lineAdmits(input, primary, payment, own, { paymentId, shareId: null }, true);
+    }
+
+    if (input.operation === "update" && PAYMENT_FIXED_STATES.includes(state)) return fixed(state);
+    if (!holds(payment)) {
+      return invalid(`a ${String(state)} payment moved no money, so it cannot record a bank statement line`);
+    }
+    const lineId = input.after[BANK_LINE_REF_FIELD];
+    if (typeof lineId !== "string" || lineId.length === 0) return invalid("a share names the bank statement line it records");
+    if (payment[BANK_LINE_REF_FIELD] === lineId) {
+      return invalid("the payment already names this line itself; a share records a different line");
+    }
+    const amount = shareCents(input.after);
+    if (amount === null) return invalid("a share's amount is the cash this line records of the payment: positive, to the cent");
+    const net = paymentNetCents(payment);
+    if (net === null) return mismatch("the payment moves no cash a statement line could record");
+    const read = await sharesOfPayment(input.store, input.tenantId, paymentId);
+    if (!Array.isArray(read)) return read as Block;
+    const others = totalOf(read.filter((r) => r["id"] !== input.id));
+    const primary = payment[BANK_LINE_REF_FIELD];
+    const hasPrimary = typeof primary === "string" && primary.length > 0;
+    if (others + amount > net || (hasPrimary && others + amount >= net)) {
+      const free = net - others - (hasPrimary ? 1n : 0n);
+      return exceeds(
+        `the payment moves ${renderCents(net)} of cash, its other shares record ${renderCents(others)}` +
+          (hasPrimary ? " and the line it names itself must keep some of it" : "") +
+          `; this share can record at most ${renderCents(free < 0n ? 0n : free)}`,
+      );
+    }
+    return lineAdmits(input, lineId, payment, amount, { paymentId: null, shareId: input.id }, true);
   };
 }
 

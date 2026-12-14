@@ -221,6 +221,7 @@ export const ERP_CORE_MODULE_BY_ENTITY: Readonly<Record<string, string>> = {
   Invoice: "Finance",
   InvoiceLine: "Finance",
   Payment: "Finance",
+  PaymentBankLine: "Finance",
   BankAccount: "Finance",
   BankStatementLine: "Finance",
   Bill: "Finance",

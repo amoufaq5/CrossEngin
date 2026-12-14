@@ -81,6 +81,9 @@ import { paymentAllocationGuard, paymentAllocationShape } from "./payment-alloca
 import {
   BANK_ACCOUNT_ENTITY,
   BANK_LINE_ENTITY,
+  PAYMENT_BANK_LINE_ENTITY,
+  paymentBankLineGuard,
+  paymentBankLinesWired,
   bankAccountLedgerGuard,
   bankLineMatchGuard,
   bankLineMatchWired,
@@ -98,9 +101,8 @@ import {
   paymentApplicationEffect,
   postingReversalEffect,
   paymentSettlementGlPostingEffect,
-  bankLinkCashReclassEffect,
-  BANK_LINK_ENTRY_SUFFIX,
-  BANK_LINK_REVERSAL_SUFFIX,
+  bankCashPlacementEffect,
+  bankCashPlacementReversalEffect,
   recognitionGlPostingEffect,
   taxRemittanceGlPostingEffect,
   taxRemittanceReversalCheckEffect,
@@ -610,7 +612,13 @@ function defaultWriteGuards(
   // still (ADR-0504). After the allocation guard, so a payment both mis-allocated and mismatched
   // answers the allocation first, which names the document it was about.
   if (bankLineMatchWired(manifest)) {
-    guards.push(bankLineMatchGuard(), bankStatementLineFixedGuard(), bankAccountLedgerGuard());
+    const sharesWired = paymentBankLinesWired(manifest);
+    guards.push(
+      bankLineMatchGuard({ sharesWired }),
+      bankStatementLineFixedGuard(),
+      bankAccountLedgerGuard(),
+      ...(sharesWired ? [paymentBankLineGuard()] : []),
+    );
   }
   if (paymentFeeWired(manifest)) guards.push(paymentFeeGuard());
   guards.push(...lockedDocumentGuardsFor(manifest, names, "WhtCertificate"));
@@ -1106,10 +1114,13 @@ function defaultWriteEffectsWithStamps(
     }
   }
   // Payment-driven settlement (supports partial payments + realized FX gain/loss).
+  const shareOpt = paymentBankLinesWired(manifest) ? { shareEntity: PAYMENT_BANK_LINE_ENTITY } : {};
+  const cashCodeResolver = codeResolver((f) => (f.cashAccountCode !== undefined ? { cash: f.cashAccountCode } : {}));
   if (names.has("Payment") && hasGl) {
     effects.push(
       paymentSettlementGlPostingEffect({
         ...postingFx("paid_at"),
+        ...shareOpt,
         settledDocuments: settlementDocuments.map((d) => ({ refField: d.refField, entity: d.entity, settledBy: d.settledBy })),
         ...clockOpt,
         ...periodsOpt,
@@ -1135,23 +1146,13 @@ function defaultWriteEffectsWithStamps(
         ...periodsOpt,
       }),
     );
-    // A completed payment linked afterwards to the bank statement line it was moves its cash to that
-    // bank account's ledger account (ADR-0507), and a refund reverses that move too, so the money
-    // leaves the account it is in.
+    // A completed payment linked afterwards to a bank statement line — its own reference filled in
+    // (ADR-0507), or a share of another line added (ADR-0508) — moves its cash to where its lines say,
+    // and a refund reverses every such move, so the money leaves the accounts it is in.
     if (names.has(BANK_LINE_ENTITY) && names.has(BANK_ACCOUNT_ENTITY)) {
       effects.push(
-        bankLinkCashReclassEffect({ ...clockOpt, ...periodsOpt }),
-        postingReversalEffect({
-          entity: "Payment",
-          fromStates: ["completed"],
-          toState: "refunded",
-          numberField: "payment_number",
-          sourceSuffix: BANK_LINK_ENTRY_SUFFIX,
-          reversalSuffix: BANK_LINK_REVERSAL_SUFFIX,
-          sourceLabel: "payment",
-          ...clockOpt,
-          ...periodsOpt,
-        }),
+        bankCashPlacementEffect({ ...clockOpt, ...periodsOpt, ...shareOpt, ...cashCodeResolver }),
+        bankCashPlacementReversalEffect({ ...clockOpt, ...periodsOpt }),
       );
     }
   }

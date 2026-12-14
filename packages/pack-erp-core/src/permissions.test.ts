@@ -54,7 +54,7 @@ describe("INVOICE_PERMISSIONS", () => {
 });
 
 describe("ERP_CORE_PERMISSIONS", () => {
-  it("covers all 25 entities", () => {
+  it("covers all 26 entities", () => {
     expect(Object.keys(ERP_CORE_PERMISSIONS).sort()).toEqual([
       "Account",
       "BankAccount",
@@ -74,6 +74,7 @@ describe("ERP_CORE_PERMISSIONS", () => {
       "LeaveRequest",
       "LedgerAccount",
       "Payment",
+      "PaymentBankLine",
       "Position",
       "PurchaseOrder",
       "PurchaseOrderLine",

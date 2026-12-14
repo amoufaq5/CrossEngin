@@ -101,7 +101,8 @@ export const BANK_ACCOUNT_ENTITY: Entity = {
  * One booked line from a bank statement, as the bank reported it: positive is money in, negative is
  * money out. Imported, never typed: `external_id` is the bank's own id for the line (or a fingerprint
  * of it), unique within its account, which is what makes importing one file twice write nothing the
- * second time. A line is matched by the `Payment`s that name it (ADR-0505: one or several).
+ * second time. A line is matched by the `Payment`s that name it (ADR-0505: one or several), and by the
+ * `PaymentBankLine` shares of payments spread over several lines (ADR-0508).
  */
 export const BANK_STATEMENT_LINE_ENTITY: Entity = {
   name: "BankStatementLine",
@@ -186,6 +187,29 @@ export const PAYMENT_ENTITY: Entity = {
     },
   ],
   indexes: [{ fields: ["direction", "state"] }, { fields: ["account_id"] }],
+};
+
+/**
+ * One payment's share of one bank statement line (ADR-0508): what a payment spread over several
+ * lines — one transfer the bank booked as two, a customer who paid one invoice in instalments the
+ * person recorded as one payment — says each line holds of its cash. `amount` is cash, like the
+ * line's own amount, so a line's payments and shares add up against it directly. A payment's
+ * `bank_statement_line_id`, when set, holds whatever cash its shares leave over.
+ */
+export const PAYMENT_BANK_LINE_ENTITY: Entity = {
+  name: "PaymentBankLine",
+  traits: [...AUDITABLE],
+  fields: [
+    { name: "payment_id", type: { kind: "reference", target: "Payment" }, required: true, indexed: true },
+    {
+      name: "bank_statement_line_id",
+      type: { kind: "reference", target: "BankStatementLine" },
+      required: true,
+      indexed: true,
+      unique: { scope: ["payment_id"] },
+    },
+    { name: "amount", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true },
+  ],
 };
 
 export const EXPENSE_ENTITY: Entity = {
@@ -321,6 +345,7 @@ export const ERP_CORE_FINANCE_ENTITIES: readonly Entity[] = [
   BANK_ACCOUNT_ENTITY,
   BANK_STATEMENT_LINE_ENTITY,
   PAYMENT_ENTITY,
+  PAYMENT_BANK_LINE_ENTITY,
   EXPENSE_ENTITY,
   BILL_ENTITY,
   BILL_LINE_ENTITY,

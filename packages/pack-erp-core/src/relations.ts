@@ -153,6 +153,23 @@ export const PAYMENT_BANK_LINE_RELATION: Relation = {
   onDelete: "restrict",
 };
 
+/** A share goes with its payment, and a line a share records cannot be deleted out from under it. */
+export const PAYMENT_BANK_LINE_PAYMENT_RELATION: Relation = {
+  kind: "many_to_one",
+  from: "PaymentBankLine",
+  field: "payment_id",
+  to: "Payment",
+  onDelete: "cascade",
+};
+
+export const PAYMENT_BANK_LINE_LINE_RELATION: Relation = {
+  kind: "many_to_one",
+  from: "PaymentBankLine",
+  field: "bank_statement_line_id",
+  to: "BankStatementLine",
+  onDelete: "restrict",
+};
+
 export const BILL_VENDOR_RELATION: Relation = {
   kind: "many_to_one",
   from: "Bill",
@@ -242,6 +259,8 @@ export const ERP_CORE_RELATIONS: readonly Relation[] = [
   BANK_ACCOUNT_LEDGER_RELATION,
   BANK_STATEMENT_LINE_ACCOUNT_RELATION,
   PAYMENT_BANK_LINE_RELATION,
+  PAYMENT_BANK_LINE_PAYMENT_RELATION,
+  PAYMENT_BANK_LINE_LINE_RELATION,
   BILL_VENDOR_RELATION,
   BILL_PO_RELATION,
   BILL_LINES_RELATION,

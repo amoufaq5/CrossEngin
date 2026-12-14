@@ -29,6 +29,10 @@ export interface LinePayment {
   readonly state: string | null;
   readonly amount: string | null;
   readonly fee: string | null;
+  /** The cash this line records of the payment; less than its amount when the payment spans lines (ADR-0508). */
+  readonly recorded?: string;
+  /** Set when the line records a share of the payment rather than being the payment's own line. */
+  readonly shareId?: string | null;
 }
 
 export type LineMatchStatus = "matched" | "partial" | "unmatched";
@@ -128,11 +132,18 @@ export interface ExistingPayment {
   readonly reference: string | null;
   /** The cash it moved: amount less the fee on money in, plus it on money out. */
   readonly net: string;
+  /** Cash no bank line records of it yet (ADR-0508). Absent from an older server. */
+  readonly unrecorded?: string;
+  /** What linking it to this line records by default: the smaller of that and what is left of the line. */
+  readonly wouldRecord?: string;
+  /** Whether linking it here leaves part of the payment, or part of the line, for another line. */
+  readonly spreads?: boolean;
   readonly fillsLine: boolean;
   readonly referenceMatches: boolean;
 }
 
 export interface LinkResult {
+  readonly recorded?: string;
   readonly allocated: string;
   readonly remaining: string;
   readonly matchStatus: LineMatchStatus;
@@ -212,8 +223,15 @@ export function matchOptions(lineId: string): Promise<LineMatchOptions> {
 }
 
 /** Records that a payment already entered by hand is this line, as the signed-in person (ADR-0507). */
-export function linkPayment(lineId: string, paymentId: string): Promise<LinkResult> {
-  return call("POST", `/api/v1/bank-statements/lines/${encodeURIComponent(lineId)}/link`, { paymentId });
+export function linkPayment(
+  lineId: string,
+  paymentId: string,
+  amount?: string,
+): Promise<LinkResult> {
+  return call("POST", `/api/v1/bank-statements/lines/${encodeURIComponent(lineId)}/link`, {
+    paymentId,
+    ...(amount !== undefined && amount !== "" ? { amount } : {}),
+  });
 }
 
 /** Records a split of the line as the signed-in person: one payment per allocation, the fee on one. */
@@ -255,7 +273,8 @@ export function splitArithmetic(
   const r = toCents(remaining) ?? 0;
   const parsed = amounts.map(toCents);
   const f = fee.trim() === "" ? 0 : toCents(fee);
-  if (f === null || parsed.some((a) => a === null || a <= 0)) return { valid: false, net: 0, left: r };
+  if (f === null || parsed.some((a) => a === null || a <= 0))
+    return { valid: false, net: 0, left: r };
   const gross = (parsed as number[]).reduce((s, a) => s + a, 0);
   const net = inbound ? gross - f : gross + f;
   return { valid: parsed.length > 0 && net > 0, net, left: r - net };

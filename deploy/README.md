@@ -991,6 +991,11 @@ extending it do.
    cash account to the bank account's ledger account when it has one (a `-BANK` journal entry), and a
    refund later takes it back out of that account. A completed payment's line cannot be changed or
    cleared once set (`payment_locked`); a failed or refunded payment cannot be linked.
+7. A payment the bank booked as **several lines** (two transfers for one invoice, one transfer split
+   by the bank) is linked to each line in turn (ADR-0508): each line records a share of it, by
+   default as much as both have left, and the offer says how much of the payment is still not on a
+   line. A completed payment's shares cannot be changed or removed afterwards; refund it if it was
+   spread wrongly.
 
 Who can do it: `erp_admin`, `ap_clerk` and `erp_accountant` import and match; finance readers see the
 lines. An agent cannot use these routes. It can read lines and file a payment request naming a line,
@@ -1020,7 +1025,10 @@ only what is missing; or set `bankChargesAccountCode` under Settings → Finance
 the new `Payment` columns (`bank_statement_line_id`, and `fee_amount` from ADR-0505), so run
 `column-schema` once as the database owner before the upgraded API boots, as for ADR-0466 below;
 otherwise the boot refuses, naming what is missing. `--store pg` needs nothing: the
-`document-indexes` step builds the unique index on statement lines on the next `up`.
+`document-indexes` step builds the unique index on statement lines on the next `up`. ADR-0508's
+`PaymentBankLine` table is a third new table and is created the same way, by the same
+`column-schema` run; on `--store pg` its one-share-per-line-per-payment index is built by
+`document-indexes`.
 
 **Upgrading a deployment that ran ADR-0504:** that increment declared `Payment.bank_statement_line_id`
 unique, and a line may now be recorded by several payments, so its unique index must go: until it

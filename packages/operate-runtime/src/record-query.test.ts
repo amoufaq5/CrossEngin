@@ -88,7 +88,7 @@ function refusalOf(answer: unknown, opts?: Parameters<typeof translate>[1]): str
 
 describe("recordQueryCatalog", () => {
   it("offers every erp-core entity with a list route, at the path its list route serves", () => {
-    expect(server.recordQuery.catalog.size).toBe(53);
+    expect(server.recordQuery.catalog.size).toBe(54);
     const invoice = server.recordQuery.catalog.get("Invoice")!;
     expect(invoice.path).toBe("/v1/invoices");
     expect(invoice.slug).toBe("invoices");

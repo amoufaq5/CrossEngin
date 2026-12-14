@@ -19,6 +19,8 @@ import {
   BANK_LINE_ENTITY,
   BANK_LINE_REF_FIELD,
   cashLedgerAccountUnusable,
+  PAYMENT_BANK_LINE_PAYMENT_FIELD,
+  shareCents,
 } from "./bank-line-match.js";
 import { functionalCurrencyOf, taxRemittancePostingMode, type SettingsStore, type TenantSettings } from "./settings.js";
 import { determineDocumentTax, type DocumentTaxDetermination, type TaxDeterminationConfig } from "./tax-determination.js";
@@ -1956,6 +1958,12 @@ export interface PaymentSettlementGlConfig {
   readonly bankAccountEntity?: string;
   readonly bankAccountLedgerField?: string;
   /**
+   * The payment's shares of bank lines (ADR-0508), when `PaymentBankLine` is served. Each share's
+   * cash goes to its own line's bank ledger account, and the payment's own line takes the rest.
+   * Absent, a payment's cash goes where its one line says, as before.
+   */
+  readonly shareEntity?: string;
+  /**
    * How the payment's rate is found. With it, the control account is cleared at the rate the
    * settled document was booked at and the cash at the rate the money moved at, and the difference is
    * the realized exchange gain or loss, posted in the base currency only. Absent, everything is rate 1.
@@ -2127,10 +2135,8 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
       settled !== null ? await clearedAtBookingRate(input, settled, amountUnits) : convertUnits(amountUnits, controlRate);
 
     const codes = config.resolveAccountCodes ? await config.resolveAccountCodes(input.tenantId) : {};
-    const cashAccount =
-      (await bankLedgerAccountOf(input, c, pay)) ??
-      (await resolveAccountId(input, c, codes.cash)) ??
-      c.cashAccountRef;
+    const defaultCash = (await resolveAccountId(input, c, codes.cash)) ?? c.cashAccountRef;
+    const placement = await desiredCashPlacement(input, c, pay, payId, cashUnits, defaultCash);
     const arAccount = (await resolveAccountId(input, c, codes.ar)) ?? c.arAccountRef;
     const apAccount = (await resolveAccountId(input, c, codes.ap)) ?? c.apAccountRef;
     const fxAccount = (await resolveAccountId(input, c, codes.fx)) ?? c.fxAccountRef;
@@ -2175,7 +2181,9 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
     if (inbound) {
       // Positive when more base currency arrived (with the bank's share) than AR carried.
       const fxDiff = cashFunctional + feeFunctional - controlFunctional;
-      lines.push(line(cashAccount, SETTLEMENT_CASH_DESCRIPTION, "debit", cashUnits, cashFunctional));
+      for (const p of splitPlacement(placement, cashFunctional)) {
+        lines.push(line(p.account, SETTLEMENT_CASH_DESCRIPTION, "debit", p.units, p.functional));
+      }
       if (feeAccount !== null) lines.push(line(feeAccount, "Settlement — bank charges", "debit", feeUnits, feeFunctional));
       lines.push(line(arAccount, "Settlement — accounts receivable", "credit", amountUnits, controlFunctional));
       // more received than AR carried → FX gain (credit); less → FX loss (debit)
@@ -2185,7 +2193,9 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
       const fxDiff = cashFunctional - controlFunctional - feeFunctional;
       lines.push(line(apAccount, "Settlement — accounts payable", "debit", amountUnits, controlFunctional));
       if (feeAccount !== null) lines.push(line(feeAccount, "Settlement — bank charges", "debit", feeUnits, feeFunctional));
-      lines.push(line(cashAccount, SETTLEMENT_CASH_DESCRIPTION, "credit", cashUnits, cashFunctional));
+      for (const p of splitPlacement(placement, cashFunctional)) {
+        lines.push(line(p.account, SETTLEMENT_CASH_DESCRIPTION, "credit", p.units, p.functional));
+      }
       // more paid than AP carried → FX loss (debit); less → FX gain (credit)
       if (fxDiff !== 0n) lines.push(functionalOnlyLine(base, fxAccount, "Realized FX gain/loss", fxDiff));
     }
@@ -2193,75 +2203,219 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
   };
 }
 
-/** The description of a settlement's cash line, which is how a later reclassification finds it. */
+/** The description of a settlement's cash line, which is how a later move of that cash finds it. */
 export const SETTLEMENT_CASH_DESCRIPTION = "Settlement — cash";
-/** Suffix of the entry that moves a linked payment's cash to its bank account's ledger account. */
+/** Suffix of the first entry moving a payment's cash to where its bank lines say it is (ADR-0507). */
 export const BANK_LINK_ENTRY_SUFFIX = "-BANK";
-/** Suffix of that entry's reversal when the payment is refunded. */
-export const BANK_LINK_REVERSAL_SUFFIX = "-BANK-REFUND";
+/** Suffix appended to each such entry's number for its reversal when the payment is refunded. */
+export const BANK_LINK_REVERSAL_SUFFIX = "-REFUND";
+/** Most cash moves one payment can carry before refusing to number another. */
+const BANK_LINK_ENTRY_LIMIT = 100;
 
-export interface BankLinkCashReclassConfig extends PaymentSettlementGlConfig {
-  readonly reclassSuffix?: string;
+/** The `n`th cash-move entry of a payment: `PAY-1-BANK`, then `PAY-1-BANK-2`, `PAY-1-BANK-3`. */
+export function bankLinkEntryNumber(payNumber: string, n: number): string {
+  return n === 1 ? `${payNumber}${BANK_LINK_ENTRY_SUFFIX}` : `${payNumber}${BANK_LINK_ENTRY_SUFFIX}-${n.toString()}`;
+}
+
+type PlacementConfig = Required<
+  Pick<
+    PaymentSettlementGlConfig,
+    "paymentBankLineField" | "bankLineEntity" | "bankLineAccountField" | "bankAccountEntity" | "bankAccountLedgerField"
+  >
+> & { readonly ledgerAccountEntity: string; readonly shareEntity?: string };
+
+interface CashPlacement {
+  readonly account: string;
+  readonly units: bigint;
 }
 
 /**
- * When a completed payment is linked to the bank statement line it turned out to be (ADR-0507),
- * moves its cash to that bank account's own ledger account. The settlement posted when there was no
- * line, so its cash went to the default cash account; the link says which bank the money is in,
- * and ADR-0506's rule is that a bank account naming a ledger account keeps its cash there.
- *
- * The amount moved is the settlement's own cash line, read from the posted entry rather than
- * recomputed: the same units, functional value and rate, so the two entries net to exactly the move
- * and no gain or loss can appear from re-deriving a rate today. Nothing is posted when the payment
- * never posted (no GL), when the bank account names no ledger account, or when its account is the
- * one the cash is already in. The lock lets the line be set once and never changed, so this runs at
- * most once per payment, and a refund reverses it beside the settlement's own reversal.
+ * Where a payment's cash belongs (ADR-0506, ADR-0508): each share's cash in its line's bank ledger
+ * account, and the rest in the ledger account of the line the payment names itself, each falling
+ * back to the tenant's cash account. Merged by account in first-seen order, so two lines of one
+ * bank account are one figure. The one answer the settlement posting and every later move read.
  */
-export function bankLinkCashReclassEffect(config: BankLinkCashReclassConfig = {}): WriteEffect {
-  const c = { ...SETTLEMENT_FALLBACKS, reclassSuffix: BANK_LINK_ENTRY_SUFFIX, ...config };
-  return async (input) => {
-    if (input.entity !== c.paymentEntity || input.operation !== "update") return;
-    const before = input.before;
-    if (before === null) return;
-    if (before[c.stateField] !== c.completedState || input.after[c.stateField] !== c.completedState) return;
-    const was = before[c.paymentBankLineField];
-    const now = input.after[c.paymentBankLineField];
-    if ((typeof was === "string" && was.length > 0) || typeof now !== "string" || now.length === 0) return;
-    const payId = input.id;
-    if (payId === null) return;
-    const pay = input.after;
-    const target = await bankLedgerAccountOf(input, c, pay);
-    if (target === null) return;
-    const payNumber = typeof pay[c.numberField] === "string" ? (pay[c.numberField] as string) : payId;
-    const source = await findEntryByNumber(input, c.entryEntity, `${payNumber}${c.entrySuffix}`);
-    if (source === null || source[DEFAULTS.stateField] !== DEFAULTS.postedState) return;
-    const lines = await readEntryLines(input, String(source["id"]), {
-      lineEntity: c.lineEntity,
-      lineEntryRefField: DEFAULTS.lineEntryRefField,
-      maxLines: DEFAULTS.maxLines,
+async function desiredCashPlacement(
+  input: WriteEffectInput,
+  c: PlacementConfig,
+  pay: EntityRecord,
+  payId: string,
+  cashUnits: bigint,
+  defaultCash: string,
+): Promise<CashPlacement[]> {
+  const parts: CashPlacement[] = [];
+  let shared = 0n;
+  if (c.shareEntity !== undefined) {
+    const shares: EntityRecord[] = [];
+    const outcome = await drainList(
+      input.store,
+      input.tenantId,
+      c.shareEntity,
+      { sort: [], filters: [{ field: PAYMENT_BANK_LINE_PAYMENT_FIELD, op: "eq", value: payId }] },
+      { ceiling: 1_000 },
+      (page) => {
+        for (const r of page) if (r[PAYMENT_BANK_LINE_PAYMENT_FIELD] === payId) shares.push(r);
+      },
+    );
+    if (!outcome.complete) throw new ReadCeilingExceeded(c.shareEntity, 1_000, "the bank line shares of a payment being posted");
+    shares.sort((a, b) => String(a["id"]).localeCompare(String(b["id"])));
+    for (const sh of shares) {
+      const units = shareCents(sh) ?? 0n;
+      if (units <= 0n) continue;
+      shared += units;
+      parts.push({ account: (await bankLedgerAccountOfLine(input, c, sh[c.paymentBankLineField])) ?? defaultCash, units });
+    }
+  }
+  if (shared > cashUnits) {
+    throw new PostingRefused(
+      409,
+      "payment_bank_lines_exceed_payment",
+      "this payment's bank line shares record more cash than it moved, so where its cash went cannot be posted",
+    );
+  }
+  if (cashUnits - shared > 0n) {
+    parts.push({
+      account: (await bankLedgerAccountOfLine(input, c, pay[c.paymentBankLineField])) ?? defaultCash,
+      units: cashUnits - shared,
     });
-    const cash = lines.filter((l) => l["description"] === SETTLEMENT_CASH_DESCRIPTION);
-    if (cash.length !== 1) {
+  }
+  const merged = new Map<string, bigint>();
+  for (const p of parts) merged.set(p.account, (merged.get(p.account) ?? 0n) + p.units);
+  return [...merged.entries()].map(([account, units]) => ({ account, units }));
+}
+
+/**
+ * The functional value of each part of a placement, proportional to its units and adding up to
+ * `functional` exactly: the rounding left over goes to the largest part.
+ */
+function splitPlacement(
+  placement: readonly CashPlacement[],
+  functional: bigint,
+): { account: string; units: bigint; functional: bigint }[] {
+  const total = placement.reduce((a, p) => a + p.units, 0n);
+  if (total === 0n) return [];
+  const out = placement.map((p) => ({ ...p, functional: (functional * p.units) / total }));
+  const residual = functional - out.reduce((a, p) => a + p.functional, 0n);
+  let largest = 0;
+  out.forEach((p, i) => {
+    if (p.units > (out[largest]?.units ?? 0n)) largest = i;
+  });
+  const target = out[largest];
+  if (target !== undefined) target.functional += residual;
+  return out;
+}
+
+export interface BankCashPlacementConfig extends PaymentSettlementGlConfig {
+  readonly sharePaymentField?: string;
+}
+
+/**
+ * Moves a completed payment's cash to where its bank lines now say it belongs (ADR-0507, ADR-0508).
+ * The settlement posted the cash where the payment's lines said when it completed; a line named
+ * afterwards — the payment's own reference filled in, or a share of another line added — changes that,
+ * and this posts the difference as the payment's next `-BANK` entry.
+ *
+ * What is moved is read, not recomputed: the cash each account holds of this payment is the sum of
+ * the settlement's cash lines and every earlier move, and the target is the same total split by the
+ * placement, carried at the rate the cash was posted at — so no gain or loss can appear from a move
+ * that is only a reclassification, and the entries add up to exactly where the money is. Nothing is
+ * posted when the payment never posted (no GL), or when the cash is already where it belongs.
+ */
+export function bankCashPlacementEffect(config: BankCashPlacementConfig = {}): WriteEffect {
+  const c = { ...SETTLEMENT_FALLBACKS, ...config };
+  return async (input) => {
+    let payId: string | null = null;
+    let actorSource: EntityRecord = input.after;
+    if (input.entity === c.paymentEntity && input.operation === "update") {
+      const before = input.before;
+      if (before === null) return;
+      if (before[c.stateField] !== c.completedState || input.after[c.stateField] !== c.completedState) return;
+      const was = before[c.paymentBankLineField];
+      const now = input.after[c.paymentBankLineField];
+      if ((typeof was === "string" && was.length > 0) || typeof now !== "string" || now.length === 0) return;
+      payId = input.id;
+    } else if (c.shareEntity !== undefined && input.entity === c.shareEntity && input.operation === "create") {
+      const ref = input.after[PAYMENT_BANK_LINE_PAYMENT_FIELD];
+      payId = typeof ref === "string" && ref.length > 0 ? ref : null;
+    } else {
+      return;
+    }
+    if (payId === null) return;
+    const pay = input.entity === c.paymentEntity ? input.after : await input.store.get(input.tenantId, c.paymentEntity, payId);
+    if (pay === null || pay[c.stateField] !== c.completedState) return;
+    if (input.entity !== c.paymentEntity) actorSource = { ...input.after, ...(input.after["updated_by"] === undefined ? { updated_by: input.after["created_by"] } : {}) };
+    const payNumber = typeof pay[c.numberField] === "string" ? (pay[c.numberField] as string) : payId;
+    const settlement = await findEntryByNumber(input, c.entryEntity, `${payNumber}${c.entrySuffix}`);
+    if (settlement === null || settlement[DEFAULTS.stateField] !== DEFAULTS.postedState) return;
+    const shape = { lineEntity: c.lineEntity, lineEntryRefField: DEFAULTS.lineEntryRefField, maxLines: DEFAULTS.maxLines };
+
+    // Where the cash is now: the settlement's cash lines and every earlier move, signed debit − credit.
+    const current = new Map<string, { units: bigint; functional: bigint }>();
+    const add = (l: EntityRecord) => {
+      const account = String(l["ledger_account_id"]);
+      const was = current.get(account) ?? { units: 0n, functional: 0n };
+      current.set(account, {
+        units: was.units + unitsOf(l["debit"]) - unitsOf(l["credit"]),
+        functional: was.functional + unitsOf(l["functional_debit"]) - unitsOf(l["functional_credit"]),
+      });
+    };
+    for (const l of await readEntryLines(input, String(settlement["id"]), shape)) {
+      if (l["description"] === SETTLEMENT_CASH_DESCRIPTION) add(l);
+    }
+    let next = 1;
+    for (; next <= BANK_LINK_ENTRY_LIMIT; next++) {
+      const moved = await findEntryByNumber(input, c.entryEntity, bankLinkEntryNumber(payNumber, next));
+      if (moved === null) break;
+      for (const l of await readEntryLines(input, String(moved["id"]), shape)) add(l);
+    }
+    if (next > BANK_LINK_ENTRY_LIMIT) {
+      throw new PostingRefused(409, "settlement_cash_unidentified", `payment ${payNumber} already carries ${BANK_LINK_ENTRY_LIMIT.toString()} cash moves`);
+    }
+    let units = 0n;
+    let functional = 0n;
+    for (const v of current.values()) {
+      units += v.units;
+      functional += v.functional;
+    }
+    const inbound = paymentDirectionOf(pay, PAYMENT_DIRECTION) === "inbound";
+    const cashUnits = inbound ? units : -units;
+    if (cashUnits <= 0n) {
       throw new PostingRefused(
         409,
         "settlement_cash_unidentified",
-        `the settlement entry ${payNumber}${c.entrySuffix} does not carry exactly one cash line, so where its cash went cannot be read and it cannot be moved to the bank account's ledger account`,
+        `the settlement entry ${payNumber}${c.entrySuffix} carries no cash this payment moved, so it cannot be moved to the bank account's ledger account`,
       );
     }
-    const from = cash[0] as EntityRecord;
-    const fromAccount = from["ledger_account_id"];
-    if (fromAccount === target) return;
+    // The same default the settlement resolved: the tenant's cash account.
+    const codes = config.resolveAccountCodes ? await config.resolveAccountCodes(input.tenantId) : {};
+    const defaultCash = (await resolveAccountId(input, c, codes.cash)) ?? c.cashAccountRef;
+    const placement = await desiredCashPlacement(input, c, pay, payId, cashUnits, defaultCash);
+    const desired = new Map<string, { units: bigint; functional: bigint }>();
+    for (const p of splitPlacement(placement, inbound ? functional : -functional)) {
+      desired.set(p.account, inbound ? { units: p.units, functional: p.functional } : { units: -p.units, functional: -p.functional });
+    }
+    const accounts = [...new Set([...current.keys(), ...desired.keys()])];
+    const diffs = accounts
+      .map((account) => {
+        const cur = current.get(account) ?? { units: 0n, functional: 0n };
+        const want = desired.get(account) ?? { units: 0n, functional: 0n };
+        return { account, units: want.units - cur.units, functional: want.functional - cur.functional };
+      })
+      .filter((d) => d.units !== 0n || d.functional !== 0n);
+    if (diffs.length === 0) return;
+    diffs.sort((a, b) => (b.units > a.units ? 1 : b.units < a.units ? -1 : 0));
+
     const nowIso = (c.clock?.now() ?? new Date()).toISOString();
-    const actor = attributedToTrigger(pay);
+    const actor = attributedToTrigger(actorSource);
     const entry = await createPostedEntry(
       input,
       c.entryEntity,
       {
-        entry_number: `${payNumber}${c.reclassSuffix}`,
+        entry_number: bankLinkEntryNumber(payNumber, next),
         entry_date: nowIso.slice(0, 10),
         source: "payment",
         state: "posted",
-        memo: `Cash of ${payNumber} moved to its bank account's ledger account`,
+        memo: `Cash of ${payNumber} moved to the ledger accounts of the bank lines it records`,
         posted_at: nowIso,
         created_at: nowIso,
         updated_at: nowIso,
@@ -2269,43 +2423,77 @@ export function bankLinkCashReclassEffect(config: BankLinkCashReclassConfig = {}
       },
       config.periods,
     );
-    const copy = (account: unknown, swap: boolean, description: string): EntityRecord => ({
-      journal_entry_id: String(entry["id"]),
-      ledger_account_id: account,
-      description,
-      currency: from["currency"],
-      fx_rate: from["fx_rate"],
-      debit: swap ? from["credit"] : from["debit"],
-      credit: swap ? from["debit"] : from["credit"],
-      functional_debit: swap ? from["functional_credit"] : from["functional_debit"],
-      functional_credit: swap ? from["functional_debit"] : from["functional_credit"],
-      created_at: nowIso,
-      updated_at: nowIso,
-      ...actor,
-    });
-    await input.store.create(input.tenantId, c.lineEntity, copy(target, false, "Bank link — cash in the bank's account"));
-    await input.store.create(input.tenantId, c.lineEntity, copy(fromAccount, true, "Bank link — cash moved out"));
+    const currency = pay[c.currencyField];
+    for (const d of diffs) {
+      const u = d.units < 0n ? -d.units : d.units;
+      const f = d.functional < 0n ? -d.functional : d.functional;
+      await input.store.create(input.tenantId, c.lineEntity, {
+        journal_entry_id: String(entry["id"]),
+        ledger_account_id: d.account,
+        description: d.units > 0n || (d.units === 0n && d.functional > 0n) ? "Bank link — cash in" : "Bank link — cash out",
+        currency,
+        fx_rate: u === 0n || f === u ? 1 : quotientRate(f, u),
+        debit: unitsToNumber(d.units > 0n ? d.units : 0n),
+        credit: unitsToNumber(d.units < 0n ? -d.units : 0n),
+        functional_debit: unitsToNumber(d.functional > 0n ? d.functional : 0n),
+        functional_credit: unitsToNumber(d.functional < 0n ? -d.functional : 0n),
+        created_at: nowIso,
+        updated_at: nowIso,
+        ...actor,
+      });
+    }
+  };
+}
+
+/** When a payment is refunded, reverses every cash move its bank lines caused, beside the settlement's own reversal. */
+export function bankCashPlacementReversalEffect(config: PaymentSettlementGlConfig = {}): WriteEffect {
+  const c = { ...SETTLEMENT_FALLBACKS, ...config };
+  return async (input) => {
+    if (input.entity !== c.paymentEntity) return;
+    if (input.operation !== "update" && input.operation !== "transition") return;
+    if (input.before?.[c.stateField] !== c.completedState || input.after[c.stateField] !== "refunded") return;
+    const payId = input.id;
+    if (payId === null) return;
+    const payNumber = typeof input.after[c.numberField] === "string" ? (input.after[c.numberField] as string) : payId;
+    const nowIso = (c.clock?.now() ?? new Date()).toISOString();
+    for (let n = 1; n <= BANK_LINK_ENTRY_LIMIT; n++) {
+      const number = bankLinkEntryNumber(payNumber, n);
+      const source = await findEntryByNumber(input, c.entryEntity, number);
+      if (source === null) return;
+      if (source[DEFAULTS.stateField] !== DEFAULTS.postedState) continue;
+      await reverseEntry(input, {
+        entryEntity: c.entryEntity,
+        lineEntity: c.lineEntity,
+        lineEntryRefField: DEFAULTS.lineEntryRefField,
+        maxLines: DEFAULTS.maxLines,
+        stateField: DEFAULTS.stateField,
+        postedState: DEFAULTS.postedState,
+        reversedState: DEFAULTS.reversedState,
+        source,
+        number: `${number}${BANK_LINK_REVERSAL_SUFFIX}`,
+        sourceLabel: "payment",
+        memo: `Reversal of ${number} (refunded)`,
+        partCents: null,
+        periods: config.periods,
+        nowIso,
+        actor: attributedToTrigger(input.after),
+      });
+    }
   };
 }
 
 /**
- * The ledger account a payment's cash goes to when it records a bank statement line whose bank
- * account names one (ADR-0506), or null to use the tenant's cash account. Refused, rather than
- * quietly posted to the default, when the bank account names an account that cannot hold cash any
- * more (archived, made non-postable or retyped after it was chosen): the person set that account so
- * this bank's cash would be kept apart, and posting it elsewhere would mix it back in unseen.
+ * The ledger account a bank statement line's cash goes to when its bank account names one
+ * (ADR-0506), or null to use the default. Refused, rather than quietly posted to the default, when the
+ * bank account names an account that cannot hold cash any more (archived, made non-postable or
+ * retyped after it was chosen): the person set that account so this bank's cash would be kept apart,
+ * and posting it elsewhere would mix it back in unseen.
  */
-async function bankLedgerAccountOf(
+async function bankLedgerAccountOfLine(
   input: WriteEffectInput,
-  c: Required<
-    Pick<
-      PaymentSettlementGlConfig,
-      "paymentBankLineField" | "bankLineEntity" | "bankLineAccountField" | "bankAccountEntity" | "bankAccountLedgerField"
-    >
-  > & { readonly ledgerAccountEntity: string },
-  pay: EntityRecord,
+  c: PlacementConfig,
+  lineId: unknown,
 ): Promise<string | null> {
-  const lineId = pay[c.paymentBankLineField];
   if (typeof lineId !== "string" || lineId.length === 0) return null;
   const line = await input.store.get(input.tenantId, c.bankLineEntity, lineId);
   const bankAccountId = line?.[c.bankLineAccountField];

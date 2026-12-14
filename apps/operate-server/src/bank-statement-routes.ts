@@ -25,8 +25,8 @@ import {
 import { refusalOf, writtenRecordId, type OperationDispatcher } from "./operation-dispatch.js";
 
 /**
- * Bank statement import and matching (ADR-0504), splits and fees (ADR-0505), and linking a payment
- * already recorded by hand (ADR-0507).
+ * Bank statement import and matching (ADR-0504), splits and fees (ADR-0505), linking a payment
+ * already recorded by hand (ADR-0507), and one payment spread over several lines (ADR-0508).
  *
  * Five routes, every one of which reads and writes **as the caller**, through the gateway's own
  * handlers: an import is that person's `bankStatementLine.create` per line, a match is their
@@ -61,6 +61,7 @@ export const BANK_STATEMENT_REFUSAL_CODES = [
   "bank_link_payment_unknown",
   "bank_payment_already_linked",
   "bank_link_payment_released",
+  "bank_shares_not_served",
 ] as const;
 
 /** Most rows a route reads of one entity before refusing rather than answering from a prefix. */
@@ -168,6 +169,23 @@ export function buildBankStatementRoutes(
     body: Rec | null,
     query?: Record<string, string>,
   ) => {
+    const out = await callIfServed(c, operationId, params, body, query);
+    if (out === null) {
+      throw new Answered(
+        refuse(503, "bank_statements_unavailable", `this deployment does not serve ${operationId}`),
+      );
+    }
+    return out;
+  };
+
+  /** A dispatch, or null when this deployment does not serve the operation at all. */
+  const callIfServed = async (
+    c: Caller,
+    operationId: string,
+    params: Record<string, string>,
+    body: Rec | null,
+    query?: Record<string, string>,
+  ): Promise<HandlerOutput | null> => {
     const r = await c.dispatcher.dispatch({
       operationId,
       principal: c.principal,
@@ -177,12 +195,7 @@ export function buildBankStatementRoutes(
       requestId: c.requestId,
       at: now(),
     });
-    if (r.kind === "not_served") {
-      throw new Answered(
-        refuse(503, "bank_statements_unavailable", `this deployment does not serve ${operationId}`),
-      );
-    }
-    return r.output;
+    return r.kind === "not_served" ? null : r.output;
   };
 
   const read = async (c: Caller, entity: string, id: string): Promise<Rec | null> => {
@@ -199,14 +212,31 @@ export function buildBankStatementRoutes(
     query: Record<string, string>,
     computing: string,
   ): Promise<Rec[]> => {
+    const rows = await listAllIfServed(c, entity, query, computing);
+    if (rows === null) {
+      throw new Answered(
+        refuse(503, "bank_statements_unavailable", `this deployment does not serve ${entity}.list`),
+      );
+    }
+    return rows;
+  };
+
+  /** `listAll`, or null when the entity is not served here (a manifest with no shares, ADR-0508). */
+  const listAllIfServed = async (
+    c: Caller,
+    entity: string,
+    query: Record<string, string>,
+    computing: string,
+  ): Promise<Rec[] | null> => {
     const rows: Rec[] = [];
     let cursor: string | null = null;
     for (;;) {
-      const out = await call(c, `${entity}.list`, {}, null, {
+      const out = await callIfServed(c, `${entity}.list`, {}, null, {
         ...query,
         limit: "500",
         ...(cursor !== null ? { cursor } : {}),
       });
+      if (out === null) return null;
       if (out.kind !== "json" || out.status >= 400) throw new Answered(out);
       const body = out.body as { data?: Rec[]; page?: { nextCursor?: string | null } };
       rows.push(...(body.data ?? []));
@@ -372,23 +402,34 @@ export function buildBankStatementRoutes(
   const HOLDING = BANK_LINE_HOLDING_STATES as readonly string[];
   const holds = (p: Rec) => HOLDING.includes(String(p["state"] ?? ""));
 
+  /**
+   * One thing holding part of a line: a payment naming it by its own reference, which holds the
+   * payment's net cash less what its shares hold elsewhere, or a payment's share of it (ADR-0508),
+   * which holds the share's amount.
+   */
+  interface Holder {
+    readonly payment: Rec;
+    readonly recorded: bigint;
+    readonly shareId: string | null;
+  }
+
   interface LineStanding {
     readonly magnitude: bigint;
     readonly inbound: boolean;
-    readonly payments: readonly Rec[];
+    readonly holders: readonly Holder[];
     readonly allocated: bigint;
     readonly remaining: bigint;
   }
 
-  const standingOf = (line: Rec, payments: readonly Rec[]): LineStanding => {
+  const standingOf = (line: Rec, holders: readonly Holder[]): LineStanding => {
     const amount = cents(line["amount"]) ?? 0n;
     const magnitude = amount < 0n ? -amount : amount;
-    const held = payments.filter(holds);
-    const allocated = held.reduce((s, p) => s + (paymentNetCents(p) ?? 0n), 0n);
+    const held = holders.filter((h) => holds(h.payment));
+    const allocated = held.reduce((s, h) => s + h.recorded, 0n);
     return {
       magnitude,
       inbound: amount > 0n,
-      payments: held,
+      holders: held,
       allocated,
       remaining: magnitude > allocated ? magnitude - allocated : 0n,
     };
@@ -407,8 +448,88 @@ export function buildBankStatementRoutes(
     billId: p["bill_id"] ?? null,
   });
 
-  const paymentsNaming = async (c: Caller, lineId: string): Promise<Rec[]> =>
-    listAll(c, "payment", { bank_statement_line_id: lineId }, "the payments recording this line");
+  const holderSummary = (h: Holder) => ({
+    ...paymentSummary(h.payment),
+    recorded: renderCents(h.recorded),
+    shareId: h.shareId,
+  });
+
+  /** A chunked `[in]` read: ids a hundred at a time, so a long statement does not build one huge URL. */
+  const listIn = async (
+    c: Caller,
+    entity: string,
+    field: string,
+    ids: readonly string[],
+    computing: string,
+  ): Promise<Rec[] | null> => {
+    const out: Rec[] = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      const rows = await listAllIfServed(c, entity, { [`${field}[in]`]: ids.slice(i, i + 100).join(",") }, computing);
+      if (rows === null) return null;
+      out.push(...rows);
+    }
+    return out;
+  };
+
+  /** What each payment's shares hold, summed by payment (ADR-0508). Empty where shares are not served. */
+  const shareTotalsOf = async (c: Caller, paymentIds: readonly string[]): Promise<Map<string, { total: bigint; lines: Set<string> }>> => {
+    const totals = new Map<string, { total: bigint; lines: Set<string> }>();
+    if (paymentIds.length === 0) return totals;
+    const shares = await listIn(c, "paymentBankLine", "payment_id", paymentIds, "the bank line shares of payments");
+    for (const sh of shares ?? []) {
+      const pid = str(sh, "payment_id");
+      const a = cents(sh["amount"]);
+      if (pid === null || a === null || a <= 0n) continue;
+      const was = totals.get(pid) ?? { total: 0n, lines: new Set<string>() };
+      was.total += a;
+      const l = str(sh, "bank_statement_line_id");
+      if (l !== null) was.lines.add(l);
+      totals.set(pid, was);
+    }
+    return totals;
+  };
+
+  /** Everything that holds part of each of these lines: payments naming them and payments' shares of them. */
+  const holdersOf = async (c: Caller, lineIds: readonly string[]): Promise<Map<string, Holder[]>> => {
+    const byLine = new Map<string, Holder[]>();
+    const push = (lineId: string, h: Holder) => byLine.set(lineId, [...(byLine.get(lineId) ?? []), h]);
+    if (lineIds.length === 0) return byLine;
+    const primaries =
+      (await listIn(c, "payment", "bank_statement_line_id", lineIds, "the payments recording statement lines")) ?? [];
+    const shares =
+      (await listIn(c, "paymentBankLine", "bank_statement_line_id", lineIds, "the bank line shares of statement lines")) ?? [];
+    const totals = await shareTotalsOf(
+      c,
+      primaries.map((p) => str(p, "id")).filter((x): x is string => x !== null),
+    );
+    for (const p of primaries) {
+      const lineId = str(p, "bank_statement_line_id");
+      const id = str(p, "id");
+      if (lineId === null || id === null) continue;
+      const net = paymentNetCents(p) ?? 0n;
+      const own = net - (totals.get(id)?.total ?? 0n);
+      push(lineId, { payment: p, recorded: own > 0n ? own : 0n, shareId: null });
+    }
+    const known = new Map(primaries.map((p) => [String(p["id"]), p] as const));
+    for (const sh of shares) {
+      const lineId = str(sh, "bank_statement_line_id");
+      const pid = str(sh, "payment_id");
+      const a = cents(sh["amount"]);
+      if (lineId === null || pid === null || a === null || a <= 0n) continue;
+      let payment = known.get(pid);
+      if (payment === undefined) {
+        const read1 = await read(c, "payment", pid);
+        if (read1 === null) continue;
+        payment = read1;
+        known.set(pid, read1);
+      }
+      push(lineId, { payment, recorded: a, shareId: str(sh, "id") });
+    }
+    return byLine;
+  };
+
+  const holdersOfLine = async (c: Caller, lineId: string): Promise<Holder[]> =>
+    (await holdersOf(c, [lineId])).get(lineId) ?? [];
 
   // ---- reconciliation view ---------------------------------------------------------------------
 
@@ -429,21 +550,8 @@ export function buildBankStatementRoutes(
       { bank_account_id: accountId },
       "the account's statement lines",
     );
-    const byLine = new Map<string, Rec[]>();
     const ids = lines.map((l) => str(l, "id")).filter((x): x is string => x !== null);
-    for (let i = 0; i < ids.length; i += 100) {
-      const chunk = ids.slice(i, i + 100);
-      const payments = await listAll(
-        c,
-        "payment",
-        { "bank_statement_line_id[in]": chunk.join(",") },
-        "the payments recording statement lines",
-      );
-      for (const p of payments) {
-        const lineId = str(p, "bank_statement_line_id");
-        if (lineId !== null) byLine.set(lineId, [...(byLine.get(lineId) ?? []), p]);
-      }
-    }
+    const byLine = await holdersOf(c, ids);
     const all = lines.map((l): Rec & { readonly matchStatus: string } => {
       const st = standingOf(l, byLine.get(String(l["id"])) ?? []);
       return {
@@ -451,7 +559,7 @@ export function buildBankStatementRoutes(
         matchStatus: statusOf(st),
         allocated: renderCents(st.allocated),
         remaining: renderCents(st.remaining),
-        matchedPayments: st.payments.map(paymentSummary),
+        matchedPayments: st.holders.map(holderSummary),
       };
     });
     // "unmatched" is every line with something left to record, partly matched ones included.
@@ -591,13 +699,15 @@ export function buildBankStatementRoutes(
   };
 
   /**
-   * Payments already recorded by hand that this line could be (ADR-0507): draft, pending or
-   * completed, naming no line, in the line's direction and currency, moving no more cash than is
-   * left of it. Read as two bounded pages rather than every payment the tenant ever made — the ones
-   * whose amount is exactly what is left, and the most recent — because this is an offer and not a
-   * decision; `existingPaymentsTruncated` says when the recent page was not the whole set.
+   * Payments already recorded by hand that this line could be (ADR-0507), or be part of (ADR-0508):
+   * draft, pending or completed, in the line's direction and currency, naming no line of their own and
+   * with cash their shares do not yet record. Read as two bounded pages rather than every payment the
+   * tenant ever made — the ones whose amount is exactly what is left, and the most recent — because
+   * this is an offer and not a decision; `existingPaymentsTruncated` says when the recent page was not
+   * the whole set.
    */
   const existingPaymentsFor = async (c: Caller, line: Rec, st: LineStanding) => {
+    const lineId = String(line["id"]);
     const base = {
       direction: st.inbound ? "inbound" : "outbound",
       currency: String(line["currency"] ?? ""),
@@ -611,32 +721,47 @@ export function buildBankStatementRoutes(
         (v) => v !== null && v.length >= 3 && narrative.includes(v.toUpperCase()),
       );
     const seen = new Set<string>();
-    const offered: { readonly p: Rec; readonly net: bigint; readonly named: boolean }[] = [];
+    const unlinked: Rec[] = [];
     for (const p of [...exact.rows, ...recent.rows]) {
       const id = str(p, "id");
       if (id === null || seen.has(id)) continue;
       seen.add(id);
-      if (!holds(p) || str(p, "bank_statement_line_id") !== null) continue;
+      if (holds(p) && str(p, "bank_statement_line_id") === null) unlinked.push(p);
+    }
+    const totals = await shareTotalsOf(c, unlinked.map((p) => String(p["id"])));
+    const offered: { readonly p: Rec; readonly net: bigint; readonly open: bigint; readonly named: boolean }[] = [];
+    for (const p of unlinked) {
       const net = paymentNetCents(p);
-      if (net === null || net > st.remaining) continue;
-      offered.push({ p, net, named: named(p) });
+      const share = totals.get(String(p["id"]));
+      if (net === null || share?.lines.has(lineId) === true) continue;
+      const open = net - (share?.total ?? 0n);
+      if (open <= 0n) continue;
+      offered.push({ p, net, open, named: named(p) });
     }
     offered.sort(
       (a, b) =>
-        Number(b.net === st.remaining) - Number(a.net === st.remaining) ||
+        Number(b.open === st.remaining) - Number(a.open === st.remaining) ||
         Number(b.named) - Number(a.named) ||
+        Number(b.open <= st.remaining) - Number(a.open <= st.remaining) ||
         String(b.p["paid_at"] ?? "").localeCompare(String(a.p["paid_at"] ?? "")),
     );
     return {
-      payments: offered.slice(0, BANK_EXISTING_PAYMENT_LIMIT).map(({ p, net, named: n }) => ({
-        ...paymentSummary(p),
-        currency: p["currency"] ?? null,
-        paidAt: p["paid_at"] ?? null,
-        reference: p["reference"] ?? null,
-        net: renderCents(net),
-        fillsLine: net === st.remaining,
-        referenceMatches: n,
-      })),
+      payments: offered.slice(0, BANK_EXISTING_PAYMENT_LIMIT).map(({ p, net, open, named: n }) => {
+        const records = open < st.remaining ? open : st.remaining;
+        return {
+          ...paymentSummary(p),
+          currency: p["currency"] ?? null,
+          paidAt: p["paid_at"] ?? null,
+          reference: p["reference"] ?? null,
+          net: renderCents(net),
+          // What no line records of it yet, and what linking it here would record by default.
+          unrecorded: renderCents(open),
+          wouldRecord: renderCents(records),
+          fillsLine: records === st.remaining,
+          spreads: open !== records || open !== net,
+          referenceMatches: n,
+        };
+      }),
       truncated: recent.more || offered.length > BANK_EXISTING_PAYMENT_LIMIT,
     };
   };
@@ -655,13 +780,13 @@ export function buildBankStatementRoutes(
     const c = callerOf(principal, request.id);
     if ("kind" in c) return c;
     const l = await lineFor(c, params["lineId"]);
-    const st = standingOf(l, await paymentsNaming(c, String(l["id"])));
+    const st = standingOf(l, await holdersOfLine(c, String(l["id"])));
     const base = {
       line: l,
       matchStatus: statusOf(st),
       allocated: renderCents(st.allocated),
       remaining: renderCents(st.remaining),
-      matchedPayments: st.payments.map(paymentSummary),
+      matchedPayments: st.holders.map(holderSummary),
     };
     if (st.remaining === 0n) {
       return json(200, {
@@ -819,11 +944,11 @@ export function buildBankStatementRoutes(
       return refuse(400, "invalid_request", issue?.message ?? "invalid body");
     }
     const l = await lineFor(c, params["lineId"]);
-    const st = standingOf(l, await paymentsNaming(c, String(l["id"])));
+    const st = standingOf(l, await holdersOfLine(c, String(l["id"])));
     if (st.magnitude === 0n)
       return refuse(422, "bank_match_amount_differs", "the line has no amount to match");
     if (st.remaining === 0n) {
-      const first = st.payments[0];
+      const first = st.holders[0]?.payment;
       return refuse(
         409,
         "bank_line_already_matched",
@@ -909,7 +1034,7 @@ export function buildBankStatementRoutes(
     }
     const { results, complete, firstRefused } = await recordAllocations(c, l, st, allocations, fee);
     if (firstRefused !== null && results.every((r) => r["paymentId"] === null)) return firstRefused;
-    const after = standingOf(l, await paymentsNaming(c, String(l["id"])));
+    const after = standingOf(l, await holdersOfLine(c, String(l["id"])));
     return json(complete ? 201 : 207, {
       payments: results,
       fee: renderCents(fee),
@@ -921,14 +1046,18 @@ export function buildBankStatementRoutes(
 
   // ---- link an existing payment ---------------------------------------------------------------
 
-  const LinkBody = z.object({ paymentId: z.string().min(1).max(64) }).strict();
+  const LinkBody = z
+    .object({ paymentId: z.string().min(1).max(64), amount: Money.optional() })
+    .strict();
 
   /**
-   * Records that a payment already entered by hand is this statement line (ADR-0507): the caller's
-   * own `payment.update` naming the line. `bankLineMatchGuard` decides whether it fits — direction,
-   * currency, and no more cash than is left of the line — and a completed payment's lock lets the
-   * line be filled once and never changed. When the bank account keeps its cash in its own ledger
-   * account, linking a completed payment moves its cash there (`bankLinkCashReclassEffect`).
+   * Records that a payment already entered by hand is this statement line (ADR-0507), or part of it,
+   * or that this line is part of the payment (ADR-0508). A payment whose whole cash fits what is left
+   * of the line, and that is not yet spread over other lines, gets the line as its own reference —
+   * the caller's `payment.update`. Otherwise the line records a share of the payment — the caller's
+   * `paymentBankLine.create` — of `amount`, or by default as much as both have left. The guards decide
+   * the fit (direction, currency, no more than the line, no more than the payment), and a completed
+   * payment's cash moves to the line's bank ledger account (`bankCashPlacementEffect`).
    */
   const link: Handler = guarded(async ({ principal, params, parsedBody, request }) => {
     const c = callerOf(principal, request.id);
@@ -938,19 +1067,10 @@ export function buildBankStatementRoutes(
       return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
     const l = await lineFor(c, params["lineId"]);
     const lineId = String(l["id"]);
-    const payment = await read(c, "payment", body.data.paymentId);
+    const paymentId = body.data.paymentId;
+    const payment = await read(c, "payment", paymentId);
     if (payment === null)
       return refuse(404, "bank_link_payment_unknown", "no payment with that id is visible to you");
-    const named = str(payment, "bank_statement_line_id");
-    if (named !== null) {
-      return refuse(
-        409,
-        "bank_payment_already_linked",
-        named === lineId
-          ? "this payment already records this line"
-          : "this payment already records another bank statement line; a payment records one line",
-      );
-    }
     if (!holds(payment)) {
       return refuse(
         422,
@@ -958,15 +1078,51 @@ export function buildBankStatementRoutes(
         `a ${String(payment["state"] ?? "")} payment moved no money, so it cannot record a bank statement line`,
       );
     }
-    const st = standingOf(l, await paymentsNaming(c, lineId));
+    const shares = await listAllIfServed(c, "paymentBankLine", { payment_id: paymentId }, "the payment's bank line shares");
+    const named = str(payment, "bank_statement_line_id");
+    if (named === lineId || (shares ?? []).some((sh) => str(sh, "bank_statement_line_id") === lineId)) {
+      return refuse(409, "bank_payment_already_linked", "this payment already records this line");
+    }
+    const st = standingOf(l, await holdersOfLine(c, lineId));
     if (st.magnitude > 0n && st.remaining === 0n) {
       return refuse(409, "bank_line_already_matched", "this line is already recorded in full");
     }
-    const out = await call(c, "payment.update", { id: body.data.paymentId }, { bank_statement_line_id: lineId });
+    const net = paymentNetCents(payment) ?? 0n;
+    const shared = (shares ?? []).reduce((sum, sh) => sum + (cents(sh["amount"]) ?? 0n), 0n);
+    const open = named === null ? net - shared : 0n;
+    if (open <= 0n) {
+      return refuse(
+        409,
+        "bank_payment_already_linked",
+        named !== null
+          ? "this payment already records another bank statement line, which holds what its shares leave; a payment's own line is set once"
+          : "every part of this payment's cash is already recorded by other bank statement lines",
+      );
+    }
+    const asked = body.data.amount === undefined ? null : cents(body.data.amount);
+    const records = asked ?? (open < st.remaining ? open : st.remaining);
+    let out: HandlerOutput;
+    if ((shares ?? []).length === 0 && records === net) {
+      out = await call(c, "payment.update", { id: paymentId }, { bank_statement_line_id: lineId });
+    } else if (shares === null) {
+      return refuse(
+        422,
+        "bank_shares_not_served",
+        "this payment does not fit the line whole, and this deployment's manifest declares no PaymentBankLine to record part of it",
+      );
+    } else {
+      out = await call(
+        c,
+        "paymentBankLine.create",
+        {},
+        { payment_id: paymentId, bank_statement_line_id: lineId, amount: renderCents(records) },
+      );
+    }
     if (refusalOf(out) !== null) return out;
-    const after = standingOf(l, await paymentsNaming(c, lineId));
+    const after = standingOf(l, await holdersOfLine(c, lineId));
     return json(200, {
-      payment: paymentSummary(out.kind === "json" ? (out.body as Rec) : payment),
+      payment: paymentSummary((await read(c, "payment", paymentId)) ?? payment),
+      recorded: renderCents(records),
       allocated: renderCents(after.allocated),
       remaining: renderCents(after.remaining),
       matchStatus: statusOf(after),

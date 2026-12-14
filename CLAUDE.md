@@ -16526,8 +16526,26 @@ gains `existingPayments` (two bounded pages: amount exactly what is left, and th
 `bankLinkCashReclassEffect` then posts `<payment>-BANK`, copying the settlement's cash line (found by
 `SETTLEMENT_CASH_DESCRIPTION`) as posted onto the bank account's ledger account, and a second
 `postingReversalEffect` reverses it as `-BANK-REFUND`. The bank page lists these under **Already
-recorded by hand** with **Link**. Open: one payment cannot record several lines, a wrongly linked
-completed payment can only be refunded, and `--store pg-columns` is not verified.
+recorded by hand** with **Link**. Open: a wrongly linked completed payment can only be refunded,
+and `--store pg-columns` is not verified. (ADR-0508 closed "one payment cannot record several lines".)
+
+**One payment can be matched to several bank lines (ADR-0508).** `PaymentBankLine` (new `erp-core`
+entity: `payment_id`, `bank_statement_line_id` unique per payment, cash `amount`) records a payment's
+share of a line; `Payment.bank_statement_line_id`, when set beside shares, holds the net cash the shares
+leave, so existing links mean what they did and nothing was migrated. `bankLineMatchGuard({sharesWired})`
+and `paymentBankLineGuard` hold one rule — a line never records more than it is (references count net
+less shares, shares their amount), a payment's shares never more than its cash — and lock the payment
+first, then lines in id order; a completed payment's shares may be added and not changed or removed
+(`payment_bank_line_fixed`). The settlement splits cash across each line's bank ledger account
+(`desiredCashPlacement`, functional by proportion, residual to the largest), and
+`bankCashPlacementEffect` (replacing ADR-0507's reclass) posts the difference between where the cash is
+and where its lines say as `-BANK`, `-BANK-2`, …, carried at the posted rate;
+`bankCashPlacementReversalEffect` reverses every move on refund. The link route takes an optional
+`amount` and records a share when the payment does not fit whole (`bank_shares_not_served` on a
+manifest without the entity); candidates offer payments worth more than the line with `unrecorded`,
+`wouldRecord`, `spreads`; reconciliation counts shares (`recorded`, `shareId` on `matchedPayments`).
+Open: a completed payment spread wrongly can only be refunded, the console links the default amount
+only, suggestions do not propose spreading, and `--store pg-columns` is not verified.
 
 ### Demoted, with the measurement that demoted them
 
@@ -16552,7 +16570,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 501 records; 422 Accepted, 79 Proposed (the
+title or status change cannot drift. 502 records; 423 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

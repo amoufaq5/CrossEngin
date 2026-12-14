@@ -65,13 +65,13 @@ describe("buildErpCorePack — full kernel cross-validation", () => {
 });
 
 describe("buildErpCorePack — counts", () => {
-  it("has 53 entities", () => {
+  it("has 54 entities", () => {
     // 51 until ADR-0504 added BankAccount and BankStatementLine.
-    expect(buildErpCorePack().entities).toHaveLength(53);
+    expect(buildErpCorePack().entities).toHaveLength(54);
   });
 
-  it("has 69 relations", () => {
-    expect(buildErpCorePack().relations).toHaveLength(69);
+  it("has 71 relations", () => {
+    expect(buildErpCorePack().relations).toHaveLength(71);
   });
 
   it("has 15 roles", () => {

@@ -217,6 +217,16 @@ export const PAYMENT_PERMISSIONS: EntityPermissions = {
   },
 };
 
+// A payment's share of a bank line is part of recording the payment, so it is written by whoever
+// records payments; `paymentBankLineGuard` refuses changing one once its payment is completed.
+export const PAYMENT_BANK_LINE_PERMISSIONS: EntityPermissions = {
+  list: { roles: FIN_READERS },
+  read: { roles: FIN_READERS },
+  create: { roles: PAY_WRITERS },
+  update: { roles: PAY_WRITERS },
+  delete: { roles: PAY_WRITERS },
+};
+
 // Bank accounts are set up by the people who own the chart of accounts; statement lines are
 // imported by whoever records payments, and an imported line is a fact from the bank, so nobody
 // edits one but an administrator correcting a bad import (ADR-0504).
@@ -371,6 +381,7 @@ export const ERP_CORE_PERMISSIONS: Readonly<Record<string, EntityPermissions>> =
   JournalEntry: JOURNAL_ENTRY_PERMISSIONS,
   JournalLine: JOURNAL_LINE_PERMISSIONS,
   Payment: PAYMENT_PERMISSIONS,
+  PaymentBankLine: PAYMENT_BANK_LINE_PERMISSIONS,
   BankAccount: BANK_ACCOUNT_PERMISSIONS,
   BankStatementLine: BANK_STATEMENT_LINE_PERMISSIONS,
   Expense: EXPENSE_PERMISSIONS,

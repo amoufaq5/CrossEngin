@@ -411,7 +411,8 @@ describe("linking a payment already recorded by hand (ADR-0507)", () => {
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
     const lineId = String(lines.find((l) => l["amount"] === "1250.00")?.["id"]);
     const over = await send(h.server, "POST", "/v1/payments", "key-admin", { direction: "inbound", amount: "1300.00", currency: "EUR" });
-    expect(await send(h.server, "POST", `/v1/bank-statements/lines/${lineId}/link`, "key-admin", { paymentId: over.json["id"] })).toMatchObject({
+    // Asking the line to record more than it is: refused by the guard that decides the fit.
+    expect(await send(h.server, "POST", `/v1/bank-statements/lines/${lineId}/link`, "key-admin", { paymentId: over.json["id"], amount: "1300.00" })).toMatchObject({
       status: 422, json: { error: "bank_line_overallocated" },
     });
     const out = await send(h.server, "POST", "/v1/payments", "key-admin", { direction: "outbound", amount: "10.00", currency: "EUR" });
@@ -436,3 +437,76 @@ describe("linking a payment already recorded by hand (ADR-0507)", () => {
     });
   });
 });
+
+describe("one payment over several lines (ADR-0508)", () => {
+  const TWO = "date,description,amount,reference,id\n2026-12-10,Acme Ltd,600.00,PAY-SPLIT,M1\n2026-12-11,Acme Ltd,400.00,PAY-SPLIT,M2\n";
+
+  async function spread() {
+    const h = await harness();
+    const l1010 = await send(h.server, "POST", "/v1/ledger-accounts", "key-admin", { account_code: "1010", name: "Main EUR", account_type: "asset" });
+    const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR", ledger_account_id: l1010.json["id"] });
+    await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: TWO });
+    const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
+    const lineOf = (a: string) => String(lines.find((l) => l["amount"] === a)?.["id"]);
+    const account = await h.seed("Account", { name: "Acme Ltd" });
+    const inv = await h.seed("Invoice", { invoice_number: "INV-9", account_id: account["id"], currency: "EUR", total: "1000.00", state: "sent" });
+    const pay = await send(h.server, "POST", "/v1/payments", "key-admin", {
+      direction: "inbound", amount: "1000.00", currency: "EUR", invoice_id: inv["id"], account_id: account["id"], reference: "PAY-SPLIT",
+    });
+    return { ...h, ledgerId: l1010.json["id"], a: lineOf("600.00"), b: lineOf("400.00"), payId: String(pay.json["id"]) };
+  }
+
+  it("records a completed payment across two lines and moves its cash as each is linked", async () => {
+    const h = await spread();
+    for (const step of ["submit", "complete"]) await send(h.server, "POST", `/v1/payments/${h.payId}/${step}`, "key-admin", {});
+    const offered = await send(h.server, "GET", `/v1/bank-statements/lines/${h.a}/candidates`, "key-admin");
+    expect(offered.json["existingPayments"]).toEqual([
+      expect.objectContaining({ id: h.payId, unrecorded: "1000.00", wouldRecord: "600.00", fillsLine: true, spreads: true }),
+    ]);
+    expect(await send(h.server, "POST", `/v1/bank-statements/lines/${h.a}/link`, "key-admin", { paymentId: h.payId })).toMatchObject({
+      status: 200, json: { recorded: "600.00", matchStatus: "matched" },
+    });
+    // The other line is offered the 400.00 the first left, and records it.
+    const next = await send(h.server, "GET", `/v1/bank-statements/lines/${h.b}/candidates`, "key-admin");
+    expect(next.json["existingPayments"]).toEqual([expect.objectContaining({ id: h.payId, unrecorded: "400.00", fillsLine: true })]);
+    expect(await send(h.server, "POST", `/v1/bank-statements/lines/${h.b}/link`, "key-admin", { paymentId: h.payId })).toMatchObject({
+      status: 200, json: { recorded: "400.00", matchStatus: "matched" },
+    });
+    const rec = await send(h.server, "GET", `/v1/bank-statements/reconciliation?bankAccountId=${String((await h.store.get(TENANT, "BankStatementLine", h.a))?.["bank_account_id"])}`, "key-admin");
+    expect(rec.json["totals"]).toMatchObject({ lines: 2, matched: 2 });
+    // All 1000.00 now sits in the bank's own ledger account, in two moves.
+    const lines = (await h.store.listPage(TENANT, "JournalLine", { limit: 100, cursor: null, sort: [], filters: [] })).records;
+    const held = lines
+      .filter((l) => l["ledger_account_id"] === h.ledgerId)
+      .reduce((sum, l) => sum + Number(l["debit"]) - Number(l["credit"]), 0);
+    expect(held).toBe(1000);
+    const numbers = (await h.store.listPage(TENANT, "JournalEntry", { limit: 50, cursor: null, sort: [], filters: [] })).records.map((e) => String(e["entry_number"]));
+    expect(numbers.filter((n) => /-BANK(-2)?$/.test(n))).toHaveLength(2);
+    // Fully recorded: a third link is refused, and a share of a completed payment cannot be removed.
+    expect(await send(h.server, "POST", `/v1/bank-statements/lines/${h.b}/link`, "key-admin", { paymentId: h.payId })).toMatchObject({
+      status: 409, json: { error: "bank_payment_already_linked" },
+    });
+    const share = (await h.store.listPage(TENANT, "PaymentBankLine", { limit: 10, cursor: null, sort: [], filters: [] })).records[0];
+    expect(await send(h.server, "DELETE", `/v1/payment-bank-lines/${String(share?.["id"])}`, "key-admin")).toMatchObject({
+      status: 422, json: { error: "payment_bank_line_fixed" },
+    });
+  });
+
+  it("settles a payment spread before it completes straight into the bank's account, and refuses more than the payment", async () => {
+    const h = await spread();
+    expect(await send(h.server, "POST", `/v1/bank-statements/lines/${h.a}/link`, "key-admin", { paymentId: h.payId, amount: "600.00" })).toMatchObject({ status: 200 });
+    expect(await send(h.server, "POST", "/v1/payment-bank-lines", "key-admin", { payment_id: h.payId, bank_statement_line_id: h.b, amount: "400.01" })).toMatchObject({
+      status: 422, json: { error: "payment_bank_lines_exceed_payment" },
+    });
+    expect(await send(h.server, "POST", `/v1/bank-statements/lines/${h.b}/link`, "key-admin", { paymentId: h.payId })).toMatchObject({ status: 200, json: { recorded: "400.00" } });
+    for (const step of ["submit", "complete"]) {
+      expect((await send(h.server, "POST", `/v1/payments/${h.payId}/${step}`, "key-admin", {})).status).toBe(200);
+    }
+    const lines = (await h.store.listPage(TENANT, "JournalLine", { limit: 100, cursor: null, sort: [], filters: [] })).records;
+    const cash = lines.filter((l) => l["description"] === "Settlement — cash");
+    expect(cash.map((l) => [l["ledger_account_id"], l["debit"]])).toEqual([[h.ledgerId, "1000.00"]]);
+    // A viewer reads the lines but may not record a share.
+    expect((await send(h.server, "POST", "/v1/payment-bank-lines", "key-viewer", { payment_id: h.payId, bank_statement_line_id: h.b, amount: "1.00" })).status).toBe(403);
+  });
+});
+
