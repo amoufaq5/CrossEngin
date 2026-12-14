@@ -115,7 +115,28 @@ left. **Edit** on a suggestion loads it into the editor.
 
 ## Verified live
 
-See the addendum below for the compose run as the confined `crossengin_app` role.
+On the compose stack (Postgres 16, `--store pg`, the API connecting as `crossengin_app`), through the
+API and the console:
+
+| Check | Result |
+|---|---|
+| ADR-0504's unique index still in place, a split of 100.00 into 40.00 + 60.00 | `207`: first payment completed, second `500 write_failed`, 60.00 left; `document-indexes` names the index and prints the `DROP` |
+| After the `DROP`, the rest of that line | `201`, matched |
+| 300.00 line, two invoices of one customer (100.00, 200.00), no reference | suggested `split`, recorded: two payments completed, both invoices `paid`, line matched |
+| Another 0.01 payment naming that line by hand | `422 bank_line_overallocated` |
+| 146.25 line naming a 150.00 invoice | suggested `fee_netted`, fee 3.75; recorded: invoice `paid`; entry cash 146.25, 6000 operating expenses 3.75 (setting unset), AR 150.00 |
+| 250.00 line naming a 400.00 invoice | suggested `part_payment`; recorded; invoice stays `sent` |
+| Starter chart run on the existing workspace | 6100 created, `finance.bankChargesAccountCode = 6100` |
+| −102.00 line naming a 100.00 bill | suggested `fee_netted`, fee 2.00; recorded: bill `paid`; entry AP 100.00, 6100 bank charges 2.00, cash 102.00 |
+| Two concurrent splits of one 70.00 line onto two 70.00 invoices | one `201`, one `422 bank_line_overallocated`; one payment names the line |
+| 100.00 of a 500.00 line, then 401.00 more | `201` partial (400.00 left), then `422 bank_allocation_exceeds_line` |
+| A sales rep records a split | `403 forbidden` (the payment route's own refusal, passed back) |
+| A hand payment with fee −1.00 | `422 payment_fee_invalid` |
+| Reconciliation totals | `{lines: 6, matched: 5, partial: 1}` |
+| Console, ops: **Find match** on a 300.00 line, **Edit**, change one amount, **Record split** | suggestion shown; running figure "Records 250.00 of the 300.00 left … 50.00 would still be left"; recorded; line shows "50.00 left" and **Match the rest**; no failed API call |
+
+Not run on `--store pg-columns`, where an upgrade needs `column-schema` and the index `DROP` named in
+`deploy/README.md`.
 
 ## Alternatives
 

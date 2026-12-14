@@ -1007,8 +1007,9 @@ otherwise the boot refuses, naming what is missing. `--store pg` needs nothing: 
 `document-indexes` step builds the unique index on statement lines on the next `up`.
 
 **Upgrading a deployment that ran ADR-0504:** that increment declared `Payment.bank_statement_line_id`
-unique, and a line may now be recorded by several payments, so its unique index must go or a second
-payment on one line is refused `unique_violation`. Nothing drops an index for you. On `--store pg`
+unique, and a line may now be recorded by several payments, so its unique index must go: until it
+does, the second payment of a split fails as a `500 write_failed` (the first one stands, and the line
+shows what is left). Nothing drops an index for you. On `--store pg`
 the `document-indexes` step names it as stale and prints the statement; it is, as the owner,
 `DROP INDEX "meta"."operate_entity_records_rt_uq_fdfea9c8c451971b";` (the schema is `--schema`'s,
 `meta` by default). On `--store pg-columns`, `DROP INDEX IF EXISTS "public"."payment_bank_statement_line_id_uniq";`.
