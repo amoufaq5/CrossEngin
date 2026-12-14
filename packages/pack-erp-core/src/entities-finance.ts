@@ -98,7 +98,7 @@ export const BANK_ACCOUNT_ENTITY: Entity = {
  * One booked line from a bank statement, as the bank reported it: positive is money in, negative is
  * money out. Imported, never typed: `external_id` is the bank's own id for the line (or a fingerprint
  * of it), unique within its account, which is what makes importing one file twice write nothing the
- * second time. A line is matched by the `Payment` that names it.
+ * second time. A line is matched by the `Payment`s that name it (ADR-0505: one or several).
  */
 export const BANK_STATEMENT_LINE_ENTITY: Entity = {
   name: "BankStatementLine",
@@ -158,6 +158,10 @@ export const PAYMENT_ENTITY: Entity = {
     // Cash actually moved (reporting currency). When it differs from `amount`, the
     // gap is booked as realized FX gain/loss on settlement.
     { name: "cash_amount", type: { kind: "decimal", precision: 16, scale: 2, min: 0 } },
+    // What the bank took (ADR-0505): kept from a receipt, or charged on top of a transfer out. The
+    // `amount` still settles the document; the settlement posts the fee to bank charges and the net
+    // to cash, so a fee-netted transfer clears its whole invoice and cash moves by what the bank says.
+    { name: "fee_amount", type: { kind: "decimal", precision: 16, scale: 2, min: 0 } },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
     {
       name: "state",
@@ -169,12 +173,12 @@ export const PAYMENT_ENTITY: Entity = {
     { name: "paid_at", type: { kind: "datetime" } },
     { name: "reference", type: { kind: "text", maxLength: 120 } },
     { name: "bank_reference", type: { kind: "text", maxLength: 120 }, classification: "commercial_sensitive" },
-    // The bank statement line this payment records (ADR-0504). At most one payment per line, and
-    // `bankLineMatchGuard` holds the payment's amount, currency and direction to the line's.
+    // The bank statement line this payment records (ADR-0504). Several payments may record one line
+    // when one transfer settled several documents (ADR-0505); `bankLineMatchGuard` holds them to the
+    // line's currency and direction, and their net cash between them to no more than its amount.
     {
       name: "bank_statement_line_id",
       type: { kind: "reference", target: "BankStatementLine" },
-      unique: true,
       indexed: true,
     },
   ],

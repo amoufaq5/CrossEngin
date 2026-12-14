@@ -1,6 +1,12 @@
 import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput } from "@crossengin/api-gateway-runtime";
-import { parseDecimal, type ExtraGatewayRoute } from "@crossengin/operate-runtime";
+import {
+  BANK_LINE_HOLDING_STATES,
+  PAYMENT_FEE_FIELD,
+  parseDecimal,
+  paymentNetCents,
+  type ExtraGatewayRoute,
+} from "@crossengin/operate-runtime";
 import { z } from "zod";
 
 import {
@@ -9,6 +15,13 @@ import {
   parseBankStatement,
   type ParsedBankLine,
 } from "./bank-statements.js";
+import {
+  documentNamedBy,
+  renderCents,
+  suggestBankMatches,
+  type BankDocumentType,
+  type OpenDocument,
+} from "./bank-match-suggestions.js";
 import { refusalOf, writtenRecordId, type OperationDispatcher } from "./operation-dispatch.js";
 
 /**
@@ -41,12 +54,18 @@ export const BANK_STATEMENT_REFUSAL_CODES = [
   "bank_line_already_matched",
   "bank_match_document_unknown",
   "bank_match_amount_differs",
+  "bank_allocation_invalid",
+  "bank_allocation_exceeds_line",
 ] as const;
 
 /** Most rows a route reads of one entity before refusing rather than answering from a prefix. */
 export const BANK_READ_CEILING = 5_000;
 /** Most candidates a line is answered with. */
 export const BANK_CANDIDATE_LIMIT = 20;
+/** Most open documents a line's split editor is offered, earliest due first. */
+export const BANK_OPEN_DOCUMENT_LIMIT = 100;
+/** Most documents one split records. */
+export const BANK_ALLOCATION_LIMIT = 20;
 
 type Rec = Readonly<Record<string, unknown>>;
 
@@ -92,12 +111,6 @@ function cents(value: unknown): bigint | null {
   if (d.scale < 2) u *= 10n ** BigInt(2 - d.scale);
   else if (d.scale > 2) u /= 10n ** BigInt(d.scale - 2);
   return d.negative ? -u : u;
-}
-
-function renderCents(c: bigint): string {
-  const neg = c < 0n;
-  const abs = neg ? -c : c;
-  return `${neg ? "-" : ""}${(abs / 100n).toString()}.${(abs % 100n).toString().padStart(2, "0")}`;
 }
 
 function str(r: Rec | null | undefined, field: string): string | null {
@@ -346,6 +359,49 @@ export function buildBankStatementRoutes(
     });
   });
 
+  // ---- what a line already holds ---------------------------------------------------------------
+
+  const HOLDING = BANK_LINE_HOLDING_STATES as readonly string[];
+  const holds = (p: Rec) => HOLDING.includes(String(p["state"] ?? ""));
+
+  interface LineStanding {
+    readonly magnitude: bigint;
+    readonly inbound: boolean;
+    readonly payments: readonly Rec[];
+    readonly allocated: bigint;
+    readonly remaining: bigint;
+  }
+
+  const standingOf = (line: Rec, payments: readonly Rec[]): LineStanding => {
+    const amount = cents(line["amount"]) ?? 0n;
+    const magnitude = amount < 0n ? -amount : amount;
+    const held = payments.filter(holds);
+    const allocated = held.reduce((s, p) => s + (paymentNetCents(p) ?? 0n), 0n);
+    return {
+      magnitude,
+      inbound: amount > 0n,
+      payments: held,
+      allocated,
+      remaining: magnitude > allocated ? magnitude - allocated : 0n,
+    };
+  };
+
+  const statusOf = (st: LineStanding): "matched" | "partial" | "unmatched" =>
+    st.magnitude > 0n && st.remaining === 0n ? "matched" : st.allocated > 0n ? "partial" : "unmatched";
+
+  const paymentSummary = (p: Rec) => ({
+    id: p["id"],
+    paymentNumber: p["payment_number"] ?? null,
+    state: p["state"] ?? null,
+    amount: p["amount"] ?? null,
+    fee: p[PAYMENT_FEE_FIELD] ?? null,
+    invoiceId: p["invoice_id"] ?? null,
+    billId: p["bill_id"] ?? null,
+  });
+
+  const paymentsNaming = async (c: Caller, lineId: string): Promise<Rec[]> =>
+    listAll(c, "payment", { bank_statement_line_id: lineId }, "the payments recording this line");
+
   // ---- reconciliation view ---------------------------------------------------------------------
 
   const reconciliation: Handler = guarded(async ({ principal, request }) => {
@@ -365,7 +421,7 @@ export function buildBankStatementRoutes(
       { bank_account_id: accountId },
       "the account's statement lines",
     );
-    const byLine = new Map<string, Rec>();
+    const byLine = new Map<string, Rec[]>();
     const ids = lines.map((l) => str(l, "id")).filter((x): x is string => x !== null);
     for (let i = 0; i < ids.length; i += 100) {
       const chunk = ids.slice(i, i + 100);
@@ -377,25 +433,22 @@ export function buildBankStatementRoutes(
       );
       for (const p of payments) {
         const lineId = str(p, "bank_statement_line_id");
-        if (lineId !== null) byLine.set(lineId, p);
+        if (lineId !== null) byLine.set(lineId, [...(byLine.get(lineId) ?? []), p]);
       }
     }
-    const rows = lines
-      .map((l): Rec & { readonly matchedPayment: Rec | null } => {
-        const p = byLine.get(String(l["id"]));
-        return {
-          ...l,
-          matchedPayment:
-            p === undefined
-              ? null
-              : {
-                  id: p["id"],
-                  paymentNumber: p["payment_number"] ?? null,
-                  state: p["state"] ?? null,
-                },
-        };
-      })
-      .filter((r) => status === "all" || (status === "matched") === (r.matchedPayment !== null))
+    const all = lines.map((l): Rec & { readonly matchStatus: string } => {
+      const st = standingOf(l, byLine.get(String(l["id"])) ?? []);
+      return {
+        ...l,
+        matchStatus: statusOf(st),
+        allocated: renderCents(st.allocated),
+        remaining: renderCents(st.remaining),
+        matchedPayments: st.payments.map(paymentSummary),
+      };
+    });
+    // "unmatched" is every line with something left to record, partly matched ones included.
+    const rows = all
+      .filter((r) => status === "all" || (status === "matched") === (r.matchStatus === "matched"))
       .sort((a, b) =>
         String(b["booking_date"] ?? "").localeCompare(String(a["booking_date"] ?? "")),
       );
@@ -403,15 +456,16 @@ export function buildBankStatementRoutes(
       data: rows,
       totals: {
         lines: lines.length,
-        matched: lines.filter((l) => byLine.has(String(l["id"]))).length,
+        matched: all.filter((r) => r.matchStatus === "matched").length,
+        partial: all.filter((r) => r.matchStatus === "partial").length,
       },
     });
   });
 
-  // ---- candidates ------------------------------------------------------------------------------
+  // ---- open documents, candidates and suggestions ----------------------------------------------
 
   interface Candidate {
-    readonly documentType: "invoice" | "bill";
+    readonly documentType: BankDocumentType;
     readonly documentId: string;
     readonly number: string | null;
     readonly outstanding: string;
@@ -422,17 +476,25 @@ export function buildBankStatementRoutes(
 
   const OPEN = { invoice: ["sent", "overdue"], bill: ["approved", "overdue"] } as const;
 
-  const candidatesFor = async (c: Caller, line: Rec): Promise<Candidate[]> => {
+  interface OpenDocumentRow extends OpenDocument {
+    readonly state: string | null;
+  }
+
+  /**
+   * The open documents of the type the line's direction settles, in its currency, each with what is
+   * owed and not yet claimed: total less withholding less every draft, pending or completed payment
+   * of the settling direction. Counting the unfinished ones is what stops two people splitting their
+   * lines onto the same invoice while one of them is still being approved.
+   */
+  const openDocumentsFor = async (c: Caller, line: Rec): Promise<OpenDocumentRow[]> => {
     const amount = cents(line["amount"]);
     if (amount === null || amount === 0n) return [];
-    const documentType = amount > 0n ? "invoice" : "bill";
-    const magnitude = amount > 0n ? amount : -amount;
+    const documentType: BankDocumentType = amount > 0n ? "invoice" : "bill";
     const currency = String(line["currency"] ?? "").toUpperCase();
-    const entity = documentType;
     const docs = (
       await listAll(
         c,
-        entity,
+        documentType,
         { "state[in]": OPEN[documentType].join(",") },
         `the open ${documentType}s`,
       )
@@ -443,46 +505,73 @@ export function buildBankStatementRoutes(
     );
     if (docs.length === 0) return [];
     const refField = documentType === "invoice" ? "invoice_id" : "bill_id";
-    const applied = new Map<string, bigint>();
-    const payments = await listAll(
-      c,
-      "payment",
-      { state: "completed", direction: documentType === "invoice" ? "inbound" : "outbound" },
-      "the completed payments",
-    );
-    for (const p of payments) {
-      const ref = str(p, refField);
-      const a = cents(p["amount"]);
-      if (ref !== null && a !== null && a > 0n) applied.set(ref, (applied.get(ref) ?? 0n) + a);
+    const claimed = new Map<string, bigint>();
+    // Only the payments naming these documents, a hundred ids at a time: reading every payment the
+    // tenant ever made would refuse past the ceiling on any tenant with a long history.
+    const docIds = docs.map((d) => str(d, "id")).filter((x): x is string => x !== null);
+    for (let i = 0; i < docIds.length; i += 100) {
+      const payments = await listAll(
+        c,
+        "payment",
+        {
+          [`${refField}[in]`]: docIds.slice(i, i + 100).join(","),
+          "state[in]": HOLDING.join(","),
+          direction: documentType === "invoice" ? "inbound" : "outbound",
+        },
+        "the payments applied to open documents",
+      );
+      for (const p of payments) {
+        if (!holds(p)) continue;
+        const ref = str(p, refField);
+        const a = cents(p["amount"]);
+        if (ref !== null && a !== null && a > 0n) claimed.set(ref, (claimed.get(ref) ?? 0n) + a);
+      }
     }
-    const haystack =
-      `${String(line["reference"] ?? "")} ${String(line["description"] ?? "")}`.toUpperCase();
     const numberField = documentType === "invoice" ? "invoice_number" : "bill_number";
-    const out: Candidate[] = [];
+    const partyField = documentType === "invoice" ? "account_id" : "vendor_id";
+    const out: OpenDocumentRow[] = [];
     for (const d of docs) {
       const id = str(d, "id");
       const total = cents(d["total"]);
       if (id === null || total === null) continue;
       const withholding = cents(d["withholding_total"]) ?? 0n;
-      const outstanding = total - withholding - (applied.get(id) ?? 0n);
-      if (outstanding !== magnitude) continue;
-      const number = str(d, numberField);
+      const outstanding = total - withholding - (claimed.get(id) ?? 0n);
+      if (outstanding <= 0n) continue;
       out.push({
         documentType,
         documentId: id,
-        number,
-        outstanding: renderCents(outstanding),
+        number: str(d, numberField),
+        outstandingCents: outstanding,
         dueDate: str(d, "due_date"),
+        partyId: str(d, partyField),
         state: str(d, "state"),
-        referenceMatches: number !== null && haystack.includes(number.toUpperCase()),
       });
     }
-    out.sort(
-      (a, b) =>
-        Number(b.referenceMatches) - Number(a.referenceMatches) ||
-        String(a.dueDate).localeCompare(String(b.dueDate)),
-    );
-    return out.slice(0, BANK_CANDIDATE_LIMIT);
+    return out.sort((a, b) => String(a.dueDate ?? "9999").localeCompare(String(b.dueDate ?? "9999")));
+  };
+
+  const narrativeOf = (line: Rec) => `${String(line["reference"] ?? "")} ${String(line["description"] ?? "")}`;
+
+  /** Single documents owing exactly what is left of the line: the one-click matches. */
+  const exactCandidates = (line: Rec, docs: readonly OpenDocumentRow[], remaining: bigint): Candidate[] => {
+    const narrative = narrativeOf(line);
+    return docs
+      .filter((d) => d.outstandingCents === remaining)
+      .map((d) => ({
+        documentType: d.documentType,
+        documentId: d.documentId,
+        number: d.number,
+        outstanding: renderCents(d.outstandingCents),
+        dueDate: d.dueDate,
+        state: d.state,
+        referenceMatches: documentNamedBy(narrative, d),
+      }))
+      .sort(
+        (a, b) =>
+          Number(b.referenceMatches) - Number(a.referenceMatches) ||
+          String(a.dueDate).localeCompare(String(b.dueDate)),
+      )
+      .slice(0, BANK_CANDIDATE_LIMIT);
   };
 
   const lineFor = async (c: Caller, lineId: string | undefined): Promise<Rec> => {
@@ -495,114 +584,261 @@ export function buildBankStatementRoutes(
     return line;
   };
 
-  const matchedPaymentOf = async (c: Caller, lineId: string): Promise<Rec | null> => {
-    const rows = await listAll(
-      c,
-      "payment",
-      { bank_statement_line_id: lineId },
-      "the payment recording this line",
-    );
-    return rows[0] ?? null;
-  };
-
   const candidates: Handler = guarded(async ({ principal, params, request }) => {
     const c = callerOf(principal, request.id);
     if ("kind" in c) return c;
     const l = await lineFor(c, params["lineId"]);
-    const existing = await matchedPaymentOf(c, String(l["id"]));
-    return json(200, {
+    const st = standingOf(l, await paymentsNaming(c, String(l["id"])));
+    const base = {
       line: l,
-      matchedPayment: existing,
-      candidates: existing === null ? await candidatesFor(c, l) : [],
+      matchStatus: statusOf(st),
+      allocated: renderCents(st.allocated),
+      remaining: renderCents(st.remaining),
+      matchedPayments: st.payments.map(paymentSummary),
+    };
+    if (st.remaining === 0n) {
+      return json(200, { ...base, candidates: [], suggestions: [], openDocuments: [], searchExhausted: false });
+    }
+    const docs = await openDocumentsFor(c, l);
+    const suggested = suggestBankMatches({
+      inbound: st.inbound,
+      remainingCents: st.remaining,
+      narrative: narrativeOf(l),
+      documents: docs,
+    });
+    return json(200, {
+      ...base,
+      candidates: exactCandidates(l, docs, st.remaining),
+      suggestions: suggested.suggestions,
+      searchExhausted: suggested.searchExhausted,
+      // What a person may split the line across by hand: the same open documents, earliest due first.
+      openDocuments: docs.slice(0, BANK_OPEN_DOCUMENT_LIMIT).map((d) => ({
+        documentType: d.documentType,
+        documentId: d.documentId,
+        number: d.number,
+        outstanding: renderCents(d.outstandingCents),
+        dueDate: d.dueDate,
+        state: d.state,
+        referenceMatches: documentNamedBy(narrativeOf(l), d),
+      })),
+      openDocumentsTruncated: docs.length > BANK_OPEN_DOCUMENT_LIMIT,
     });
   });
 
   // ---- match -----------------------------------------------------------------------------------
 
-  const MatchBody = z
+  const Money = z.string().regex(/^\d{1,14}(\.\d{1,2})?$/, "an amount is a positive decimal to the cent");
+
+  // The first form records the whole line against one document owing exactly it (ADR-0504); the
+  // second records any split of it, with the bank's fee (ADR-0505).
+  const ExactBody = z
     .object({
       documentType: z.enum(["invoice", "bill"]),
       documentId: z.string().min(1).max(64),
     })
     .strict();
+  const SplitBody = z
+    .object({
+      allocations: z
+        .array(
+          z
+            .object({
+              documentType: z.enum(["invoice", "bill"]),
+              documentId: z.string().min(1).max(64),
+              amount: Money,
+            })
+            .strict(),
+        )
+        .min(1)
+        .max(BANK_ALLOCATION_LIMIT),
+      fee: Money.optional(),
+    })
+    .strict();
+
+  interface Allocation {
+    readonly documentType: BankDocumentType;
+    readonly documentId: string;
+    readonly amount: bigint;
+  }
+
+  const invalid = (detail: string) => refuse(422, "bank_allocation_invalid", detail);
+
+  const recordAllocations = async (
+    c: Caller,
+    line: Rec,
+    st: LineStanding,
+    allocations: readonly Allocation[],
+    fee: bigint,
+  ) => {
+    const lineId = String(line["id"]);
+    const currency = String(line["currency"] ?? "").toUpperCase();
+    // The fee rides on the largest allocation: on money in it must be less than that payment's
+    // amount, and the largest is where it most certainly is.
+    let feeIndex = 0;
+    allocations.forEach((a, i) => {
+      if (a.amount > (allocations[feeIndex]?.amount ?? 0n)) feeIndex = i;
+    });
+    const results: Record<string, unknown>[] = [];
+    let complete = true;
+    let firstRefused: HandlerOutput | null = null;
+    for (const [i, a] of allocations.entries()) {
+      const doc = await read(c, a.documentType, a.documentId);
+      const created = await call(
+        c,
+        "payment.create",
+        {},
+        {
+          direction: st.inbound ? "inbound" : "outbound",
+          method: "bank_transfer",
+          amount: renderCents(a.amount),
+          ...(i === feeIndex && fee > 0n ? { [PAYMENT_FEE_FIELD]: renderCents(fee) } : {}),
+          currency,
+          [a.documentType === "invoice" ? "invoice_id" : "bill_id"]: a.documentId,
+          ...(a.documentType === "invoice" && str(doc, "account_id") !== null
+            ? { account_id: str(doc, "account_id") }
+            : {}),
+          bank_statement_line_id: lineId,
+          ...(str(line, "reference") !== null ? { reference: str(line, "reference") } : {}),
+        },
+      );
+      const paymentId = writtenRecordId(created);
+      if (paymentId === null) {
+        // Refused before it was written (another split took the line first, a document moved): what
+        // was recorded stands and says so; nothing after it is attempted.
+        results.push({ documentId: a.documentId, paymentId: null, refusal: refusalOf(created) });
+        firstRefused = created;
+        complete = false;
+        break;
+      }
+      // Submit and complete as the same person. A refusal at either step (segregation of duties, a
+      // closed period) leaves the payment where it stopped and says so: the line is still recorded
+      // by it, because the payment names it, and a person finishes it from the payment itself.
+      let state = "draft";
+      let stopped: Record<string, unknown> = {};
+      for (const step of ["submit", "complete"] as const) {
+        const out = await call(c, `payment.${step}`, { id: paymentId }, {});
+        const r = refusalOf(out);
+        if (r !== null) {
+          stopped = { stoppedAt: step, refusal: r };
+          complete = false;
+          break;
+        }
+        state = step === "submit" ? "pending" : "completed";
+      }
+      results.push({ documentId: a.documentId, paymentId, state, ...stopped });
+    }
+    return { results, complete, firstRefused };
+  };
 
   const match: Handler = guarded(async ({ principal, params, parsedBody, request }) => {
     const c = callerOf(principal, request.id);
     if ("kind" in c) return c;
-    const body = MatchBody.safeParse(parsedBody ?? {});
-    if (!body.success)
-      return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
+    const raw = parsedBody ?? {};
+    const exact = ExactBody.safeParse(raw);
+    const split = exact.success ? null : SplitBody.safeParse(raw);
+    if (!exact.success && (split === null || !split.success)) {
+      const issue = (split?.success === false ? split.error : exact.error).issues[0];
+      return refuse(400, "invalid_request", issue?.message ?? "invalid body");
+    }
     const l = await lineFor(c, params["lineId"]);
-    const lineId = String(l["id"]);
-    const existing = await matchedPaymentOf(c, lineId);
-    if (existing !== null) {
+    const st = standingOf(l, await paymentsNaming(c, String(l["id"])));
+    if (st.magnitude === 0n)
+      return refuse(422, "bank_match_amount_differs", "the line has no amount to match");
+    if (st.remaining === 0n) {
+      const first = st.payments[0];
       return refuse(
         409,
         "bank_line_already_matched",
-        `this line is already recorded by payment ${String(existing["payment_number"] ?? existing["id"])}`,
+        `this line is already recorded in full${first !== undefined ? ` (payment ${String(first["payment_number"] ?? first["id"])})` : ""}`,
       );
     }
-    const amount = cents(l["amount"]);
-    if (amount === null || amount === 0n)
-      return refuse(422, "bank_match_amount_differs", "the line has no amount to match");
-    const inbound = amount > 0n;
-    if ((body.data.documentType === "invoice") !== inbound) {
-      return refuse(
-        422,
-        "bank_match_amount_differs",
-        inbound
-          ? "money in settles an invoice, not a bill"
-          : "money out settles a bill, not an invoice",
-      );
-    }
-    const doc = await read(c, body.data.documentType, body.data.documentId);
-    if (doc === null)
-      return refuse(
-        404,
-        "bank_match_document_unknown",
-        `no ${body.data.documentType} with that id is visible to you`,
-      );
-    const owed = (await candidatesFor(c, l)).find((x) => x.documentId === body.data.documentId);
-    if (owed === undefined) {
-      return refuse(
-        422,
-        "bank_match_amount_differs",
-        `the ${body.data.documentType} is not open in the line's currency with exactly the line's amount outstanding; record a part payment by hand`,
-      );
-    }
-    const magnitude = renderCents(inbound ? amount : -amount);
-    const created = await call(
-      c,
-      "payment.create",
-      {},
-      {
-        direction: inbound ? "inbound" : "outbound",
-        method: "bank_transfer",
-        amount: magnitude,
-        currency: String(l["currency"] ?? "").toUpperCase(),
-        [body.data.documentType === "invoice" ? "invoice_id" : "bill_id"]: body.data.documentId,
-        ...(body.data.documentType === "invoice" && str(doc, "account_id") !== null
-          ? { account_id: str(doc, "account_id") }
-          : {}),
-        bank_statement_line_id: lineId,
-        ...(str(l, "reference") !== null ? { reference: str(l, "reference") } : {}),
-      },
-    );
-    const paymentId = writtenRecordId(created);
-    if (paymentId === null) return created;
-    // Submit and complete as the same person. A refusal at either step (segregation of duties, a
-    // closed period) leaves the payment where it stopped and says so: the line is still matched,
-    // because the payment names it, and a person finishes it from the payment itself.
-    let state = "draft";
-    for (const step of ["submit", "complete"] as const) {
-      const out = await call(c, `payment.${step}`, { id: paymentId }, {});
-      const r = refusalOf(out);
-      if (r !== null) {
-        return json(201, { paymentId, state, stoppedAt: step, refusal: r });
+    const settles: BankDocumentType = st.inbound ? "invoice" : "bill";
+
+    if (exact.success) {
+      if (exact.data.documentType !== settles) {
+        return refuse(
+          422,
+          "bank_match_amount_differs",
+          st.inbound ? "money in settles an invoice, not a bill" : "money out settles a bill, not an invoice",
+        );
       }
-      state = step === "submit" ? "pending" : "completed";
+      const doc = await read(c, exact.data.documentType, exact.data.documentId);
+      if (doc === null)
+        return refuse(404, "bank_match_document_unknown", `no ${exact.data.documentType} with that id is visible to you`);
+      const owed = (await openDocumentsFor(c, l)).find((d) => d.documentId === exact.data.documentId);
+      if (owed === undefined || owed.outstandingCents !== st.remaining) {
+        return refuse(
+          422,
+          "bank_match_amount_differs",
+          `the ${exact.data.documentType} is not open in the line's currency with exactly what is left of the line (${renderCents(st.remaining)}) outstanding; record a split instead`,
+        );
+      }
+      const { results, firstRefused } = await recordAllocations(
+        c,
+        l,
+        st,
+        [{ documentType: settles, documentId: exact.data.documentId, amount: st.remaining }],
+        0n,
+      );
+      // Refused before anything was written: the caller's own refusal, as the payment route gave it.
+      if (firstRefused !== null) return firstRefused;
+      const { documentId: _d, ...rest } = results[0] ?? {};
+      return json(201, rest);
     }
-    return json(201, { paymentId, state });
+
+    const body = split!.data!;
+    const fee = body.fee === undefined ? 0n : (cents(body.fee) ?? 0n);
+    const allocations: Allocation[] = [];
+    const ids = new Set<string>();
+    for (const a of body.allocations) {
+      if (a.documentType !== settles) {
+        return invalid(st.inbound ? "money in settles invoices, not bills" : "money out settles bills, not invoices");
+      }
+      if (ids.has(a.documentId)) return invalid("a document appears twice in the split; give it one amount");
+      ids.add(a.documentId);
+      const amount = cents(a.amount);
+      if (amount === null || amount <= 0n) return invalid("every allocation's amount is positive");
+      allocations.push({ documentType: a.documentType, documentId: a.documentId, amount });
+    }
+    const gross = allocations.reduce((s, a) => s + a.amount, 0n);
+    const largest = allocations.reduce((m, a) => (a.amount > m ? a.amount : m), 0n);
+    if (st.inbound && fee >= largest) {
+      return invalid("on money in the fee is what the bank kept from a payment, so it must be less than the largest allocation");
+    }
+    const net = st.inbound ? gross - fee : gross + fee;
+    if (net > st.remaining) {
+      return refuse(
+        422,
+        "bank_allocation_exceeds_line",
+        `the split records ${renderCents(net)} of cash and ${renderCents(st.remaining)} of the line is left`,
+      );
+    }
+    const open = new Map((await openDocumentsFor(c, l)).map((d) => [d.documentId, d] as const));
+    for (const a of allocations) {
+      const d = open.get(a.documentId);
+      if (d === undefined) {
+        return refuse(
+          404,
+          "bank_match_document_unknown",
+          `${a.documentId} is not an open ${a.documentType} in the line's currency visible to you`,
+        );
+      }
+      if (a.amount > d.outstandingCents) {
+        return invalid(
+          `${d.number ?? a.documentId} has ${renderCents(d.outstandingCents)} outstanding and the split applies ${renderCents(a.amount)}`,
+        );
+      }
+    }
+    const { results, complete, firstRefused } = await recordAllocations(c, l, st, allocations, fee);
+    if (firstRefused !== null && results.every((r) => r["paymentId"] === null)) return firstRefused;
+    const after = standingOf(l, await paymentsNaming(c, String(l["id"])));
+    return json(complete ? 201 : 207, {
+      payments: results,
+      fee: renderCents(fee),
+      allocated: renderCents(after.allocated),
+      remaining: renderCents(after.remaining),
+      matchStatus: statusOf(after),
+    });
   });
 
   const O = BANK_STATEMENT_OPERATIONS;

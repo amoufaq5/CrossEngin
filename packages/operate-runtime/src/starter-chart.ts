@@ -78,6 +78,7 @@ export const STARTER_ACCOUNTS_BY_SETTING: Readonly<Record<FinanceAccountCodeKey,
     accountType: "expense",
   },
   expenseAccountCode: { code: "6000", name: "Operating expenses", accountType: "expense" },
+  bankChargesAccountCode: { code: "6100", name: "Bank charges", accountType: "expense" },
   depreciationExpenseAccountCode: { code: "6500", name: "Depreciation expense", accountType: "expense" },
 };
 

@@ -84,6 +84,13 @@ export const FinanceSettingsSchema = z
     taxPayableAccountCode: z.string().max(32).optional(),
     /** LedgerAccount.account_code for input (purchase) tax — the tax line on bill recognition. */
     taxInputAccountCode: z.string().max(32).optional(),
+    /**
+     * LedgerAccount.account_code debited with a bank's fee on a payment (`Payment.fee_amount`, ADR-0505):
+     * what the bank kept from a receipt or charged on top of a transfer out. Unset, the fee is posted to
+     * `expenseAccountCode`, since a bank charge is an operating expense and a fee posted to an account
+     * nobody named would be a charge nobody can find.
+     */
+    bankChargesAccountCode: z.string().max(32).optional(),
     /** LedgerAccount.account_code for realized FX gain/loss on payment settlement. */
     fxGainLossAccountCode: z.string().max(32).optional(),
     /** LedgerAccount.account_code for unrealized FX gain/loss booked at period close (revaluation). */

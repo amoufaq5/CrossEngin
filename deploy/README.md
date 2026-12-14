@@ -978,20 +978,40 @@ extending it do.
 4. For each line under **To match**, **Find match** lists the open invoices (money in) or bills
    (money out) that owe exactly that amount in that currency. **Record payment** creates, submits and
    completes the payment as you, which settles the document and posts the settlement.
+5. When no single document owes the line, **Find match** also offers suggestions (ADR-0505): a
+   **split** across several documents of one customer or supplier that add up to the line, a match
+   **net of a bank fee** (the line is up to 3% short of a receipt, or over a payment out), or a
+   **part payment** of documents the line's reference names. **Record** applies one as you;
+   **Edit** loads it into **Split by hand**, where you choose any open documents, an amount each,
+   and the fee. A line can be recorded in part and finished later; it shows what is left.
 
 Who can do it: `erp_admin`, `ap_clerk` and `erp_accountant` import and match; finance readers see the
 lines. An agent cannot use these routes. It can read lines and file a payment request naming a line,
 which a person approves.
 
-A payment that names a line must move exactly that line's money (amount, currency and direction), or
-it is refused `bank_line_mismatch`. A line's amount, dates and currency cannot be edited after import
-(`bank_line_fixed`). A part payment, or a transfer net of bank fees, is recorded by hand from the
-payment screen.
+The payments naming a line must be in its currency and direction (`bank_line_mismatch`), and their
+cash between them may not exceed the line (`bank_line_overallocated`). A payment's cash is its amount
+less its `fee_amount` on money in, and plus it on money out: the amount settles the document, the fee
+is posted to the **bank charges** account (`finance.bankChargesAccountCode`; unset, the operating
+expense account) and the net to cash. A line's amount, dates and currency cannot be edited after
+import (`bank_line_fixed`).
+
+The starter chart now includes **6100 Bank charges**. An existing workspace gets it, and the setting
+pointed at it, by running the starter chart again (Platform → tenant → **Starter chart**), which adds
+only what is missing; or set `bankChargesAccountCode` under Settings → Finance.
 
 **Upgrading on `--store pg-columns`:** the compose has no step that creates the two new tables and
-the new `Payment` column, so run `column-schema` once as the database owner before the upgraded API
-boots, as for ADR-0466 below; otherwise the boot refuses, naming what is missing. `--store pg` needs
-nothing: the `document-indexes` step builds the two new unique indexes on the next `up`.
+the new `Payment` columns (`bank_statement_line_id`, and `fee_amount` from ADR-0505), so run
+`column-schema` once as the database owner before the upgraded API boots, as for ADR-0466 below;
+otherwise the boot refuses, naming what is missing. `--store pg` needs nothing: the
+`document-indexes` step builds the unique index on statement lines on the next `up`.
+
+**Upgrading a deployment that ran ADR-0504:** that increment declared `Payment.bank_statement_line_id`
+unique, and a line may now be recorded by several payments, so its unique index must go or a second
+payment on one line is refused `unique_violation`. Nothing drops an index for you. On `--store pg`
+the `document-indexes` step names it as stale and prints the statement; it is, as the owner,
+`DROP INDEX "meta"."operate_entity_records_rt_uq_fdfea9c8c451971b";` (the schema is `--schema`'s,
+`meta` by default). On `--store pg-columns`, `DROP INDEX IF EXISTS "public"."payment_bank_statement_line_id_uniq";`.
 
 ## Answering a subject access request (GDPR Articles 15 and 20)
 

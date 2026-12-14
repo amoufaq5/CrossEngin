@@ -16482,6 +16482,27 @@ ran package tests and not the full sweep. Open: a live feed, split or fee-netted
 refusal for a second payment on one line, and `BankAccount.ledger_account_id` not yet read by the
 settlement posting.
 
+**A bank line can be split, paid in part, or recorded net of the bank's fee (ADR-0505).**
+`Payment.fee_amount` is what the bank took and `Payment.bank_statement_line_id` is no longer unique:
+`bankLineMatchGuard` holds the payments naming a line to its currency and direction and their **net
+cash** (`amount − fee` in, `amount + fee` out) between them to no more than the line
+(`bank_line_overallocated`), locking the line row first so two splits are decided in turn; draft and
+pending payments hold their share, failed and refunded ones release it, and a line may be recorded in
+part. `paymentFeeGuard` refuses a negative fee or an inbound fee not below the amount. The settlement
+posting gains a fee leg (Dr cash net, Dr bank charges fee, Cr AR amount; outbound Dr AP, Dr fee,
+Cr cash gross), valued at the cash's rate, so the cash line equals the bank line and the whole
+document settles; `finance.bankChargesAccountCode` (starter chart **6100**, falling back to the
+operating expense code) is the account. `bank-match-suggestions.ts` offers **split** (one party's
+documents summing to what is left, ≤5 of 30 per party, 50,000-combination budget, `searchExhausted`),
+**fee_netted** (≤3% short or over) and **part_payment** (documents the line names), with open amounts
+net of draft and pending payments too. The match route takes ADR-0504's exact body or
+`{allocations, fee?}`, checks everything before writing, records one payment per allocation as the
+caller (fee on the largest), and answers 207 when one is refused part-way; reconciliation reports
+`matched` / `partial` / `unmatched`. `/bank` shows the suggestions and a split-by-hand editor. Upgrade:
+ADR-0504's unique index must be dropped by hand (statements in `deploy/README.md`). Open: a split is
+not one transaction, the 3% bound is a constant, no cross-party splits, and the line's own ledger
+account is still not read.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16505,7 +16526,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 498 records; 419 Accepted, 79 Proposed (the
+title or status change cannot drift. 499 records; 420 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

@@ -903,12 +903,28 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   ),
   "bank_match_document_unknown": e("That invoice or bill does not exist or you cannot see it.", "Pick one of the suggestions."),
   "bank_match_amount_differs": e(
-    "That document does not owe exactly this line's amount in its currency, or the line's direction does not fit it.",
-    "Pick one of the suggestions, or record a part payment by hand from the payment screen.",
+    "That document does not owe exactly what is left of this line in its currency, or the line's direction does not fit it.",
+    "Pick one of the suggestions, or split the line by hand.",
   ),
   "bank_line_mismatch": e(
-    "A payment recording a bank line must move the same amount, currency and direction as the line.",
-    "Correct the payment so it matches the bank line, or remove the line from it.",
+    "A payment recording a bank line must be in the line's currency and direction, and move some cash.",
+    "Correct the payment so it fits the bank line, or remove the line from it.",
+  ),
+  "bank_line_overallocated": e(
+    "The payments recording this bank line would add up to more cash than the line.",
+    "Lower this payment's amount, or record its fee, so the line's payments add up to no more than the line.",
+  ),
+  "bank_allocation_invalid": e(
+    "The split cannot be recorded as given: a document is the wrong kind, appears twice, or is given more than it owes.",
+    "Check each document and amount, and keep a fee below the largest amount on money in.",
+  ),
+  "bank_allocation_exceeds_line": e(
+    "The split records more cash than is left of the bank line.",
+    "Lower the amounts, or add the bank's fee if the transfer arrived short.",
+  ),
+  "payment_fee_invalid": e(
+    "A payment's bank fee must be zero or more, and on money in less than the amount.",
+    "Correct the fee.",
   ),
   "bank_line_unknown": e("The bank line this payment names does not exist.", "Choose the line again from the bank page."),
   "bank_line_fixed": e(

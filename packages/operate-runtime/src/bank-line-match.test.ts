@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { bankLineMatchGuard, bankStatementLineFixedGuard } from "./bank-line-match.js";
+import {
+  bankLineMatchGuard,
+  bankStatementLineFixedGuard,
+  paymentFeeGuard,
+  paymentNetCents,
+} from "./bank-line-match.js";
 import { InMemoryEntityStore } from "./store.js";
 import type { WriteGuardInput } from "./write-guards.js";
 
@@ -48,22 +53,68 @@ describe("bankLineMatchGuard", () => {
     ).toBeNull();
   });
 
-  it("refuses a different amount, currency or direction, and an unknown line", async () => {
+  it("refuses more than the line, a different currency or direction, and an unknown line", async () => {
     const { store, lineId } = await setup("1250.00");
     const base = { bank_statement_line_id: lineId, direction: "inbound", amount: "1250.00", currency: "EUR" };
-    expect(await guard(paymentWrite(store, { ...base, amount: "1249.99" }))).toMatchObject({ status: 422, error: "bank_line_mismatch" });
+    expect(await guard(paymentWrite(store, { ...base, amount: "1250.01" }))).toMatchObject({ status: 422, error: "bank_line_overallocated" });
     expect(await guard(paymentWrite(store, { ...base, currency: "USD" }))).toMatchObject({ error: "bank_line_mismatch" });
     expect(await guard(paymentWrite(store, { ...base, direction: "outbound" }))).toMatchObject({ error: "bank_line_mismatch" });
     expect(await guard(paymentWrite(store, { ...base, bank_statement_line_id: "nope" }))).toMatchObject({ error: "bank_line_unknown" });
   });
 
-  it("checks an update only when it moves what the match rests on", async () => {
+  it("admits part of a line, and several payments that between them record no more than it", async () => {
+    const { store, lineId } = await setup("300.00");
+    const base = { bank_statement_line_id: lineId, direction: "inbound", currency: "EUR" };
+    expect(await guard(paymentWrite(store, { ...base, amount: "100.00" }))).toBeNull();
+    await store.create(T, "Payment", { ...base, amount: "100.00", state: "completed" });
+    await store.create(T, "Payment", { ...base, amount: "150.00", state: "draft" });
+    expect(await guard(paymentWrite(store, { ...base, amount: "50.00" }))).toBeNull();
+    const over = await guard(paymentWrite(store, { ...base, amount: "50.01" }));
+    expect(over).toMatchObject({ error: "bank_line_overallocated" });
+    expect(over?.detail).toContain("at most 50.00 of the line is left");
+  });
+
+  it("releases the share of a failed or refunded payment, and does not count the payment against itself", async () => {
+    const { store, lineId } = await setup("100.00");
+    const base = { bank_statement_line_id: lineId, direction: "inbound", currency: "EUR", amount: "100.00" };
+    await store.create(T, "Payment", { ...base, state: "failed" });
+    await store.create(T, "Payment", { ...base, state: "refunded" });
+    expect(await guard(paymentWrite(store, base))).toBeNull();
+    const held = await store.create(T, "Payment", { ...base, state: "pending" });
+    expect(await guard(paymentWrite(store, base))).toMatchObject({ error: "bank_line_overallocated" });
+    // Moving the held payment's own reference is measured against everyone else.
+    expect(
+      await guard({ ...paymentWrite(store, { ...base, reference: "x", amount: "99.00" }, { ...held }), id: String(held["id"]) }),
+    ).toBeNull();
+  });
+
+  it("measures a fee-netted payment by the cash it moved, not its amount", async () => {
+    const inbound = await setup("98.00");
+    const base = { bank_statement_line_id: inbound.lineId, direction: "inbound", currency: "EUR" };
+    // The customer sent 100.00 and the bank kept 2.00: the payment settles 100 and moves 98.
+    expect(await guard(paymentWrite(inbound.store, { ...base, amount: "100.00", fee_amount: "2.00" }))).toBeNull();
+    expect(await guard(paymentWrite(inbound.store, { ...base, amount: "100.00", fee_amount: "1.99" }))).toMatchObject({
+      error: "bank_line_overallocated",
+    });
+    const outbound = await setup("-102.00");
+    // A supplier was paid 100.00 and the bank charged 2.00 on top: the line is 102 out.
+    expect(
+      await guard(paymentWrite(outbound.store, { bank_statement_line_id: outbound.lineId, direction: "outbound", currency: "EUR", amount: "100.00", fee_amount: "2.00" })),
+    ).toBeNull();
+    expect(await guard(paymentWrite(inbound.store, { ...base, amount: "2.00", fee_amount: "2.00" }))).toMatchObject({
+      error: "bank_line_mismatch",
+    });
+  });
+
+  it("checks an update only when it moves what the match rests on, or brings a released payment back", async () => {
     const { store, lineId } = await setup("10.00");
     const before = { bank_statement_line_id: lineId, direction: "inbound", amount: "99.00", currency: "EUR" };
-    // A stored mismatch (written before this guard) can still have its note edited...
+    // A stored overallocation (written before this guard) can still have its note edited...
     expect(await guard(paymentWrite(store, { ...before, reference: "x" }, before))).toBeNull();
     // ...but not have its amount moved to another wrong one.
-    expect(await guard(paymentWrite(store, { ...before, amount: "98.00" }, before))).toMatchObject({ error: "bank_line_mismatch" });
+    expect(await guard(paymentWrite(store, { ...before, amount: "98.00" }, before))).toMatchObject({ error: "bank_line_overallocated" });
+    const failed = { ...before, state: "failed" };
+    expect(await guard(paymentWrite(store, { ...failed, state: "pending" }, failed))).toMatchObject({ error: "bank_line_overallocated" });
   });
 
   it("ignores a payment that names no line, and every other entity", async () => {
@@ -91,5 +142,37 @@ describe("bankStatementLineFixedGuard", () => {
     expect(await guard(input({ ...before, amount: "11.00" }))).toMatchObject({ status: 409, error: "bank_line_fixed" });
     expect(await guard(input({ ...before, booking_date: "2026-12-11" }))).toMatchObject({ error: "bank_line_fixed" });
     expect(await guard(input({ ...before, description: "corrected" }))).toBeNull();
+  });
+});
+
+describe("paymentNetCents", () => {
+  it("is the amount less the fee on money in and plus it on money out", () => {
+    expect(paymentNetCents({ direction: "inbound", amount: "100.00", fee_amount: "2.50" })).toBe(9750n);
+    expect(paymentNetCents({ direction: "outbound", amount: "100.00", fee_amount: "2.50" })).toBe(10250n);
+    expect(paymentNetCents({ direction: "inbound", amount: "100.00" })).toBe(10000n);
+    expect(paymentNetCents({ direction: "inbound", amount: "100.00", fee_amount: "100.00" })).toBeNull();
+    expect(paymentNetCents({ direction: "outbound", amount: "100.00", fee_amount: "-1" })).toBeNull();
+  });
+});
+
+describe("paymentFeeGuard", () => {
+  const guard = paymentFeeGuard();
+  const store = new InMemoryEntityStore();
+  const write = (after: Record<string, unknown>): WriteGuardInput => ({
+    operation: "create",
+    entity: "Payment",
+    tenantId: T,
+    id: null,
+    before: null,
+    after,
+    store,
+  });
+
+  it("refuses a negative fee and an inbound fee not less than the amount", async () => {
+    expect(await guard(write({ direction: "inbound", amount: "100", fee_amount: "-1" }))).toMatchObject({ error: "payment_fee_invalid" });
+    expect(await guard(write({ direction: "inbound", amount: "100", fee_amount: "100" }))).toMatchObject({ error: "payment_fee_invalid" });
+    expect(await guard(write({ direction: "outbound", amount: "100", fee_amount: "100" }))).toBeNull();
+    expect(await guard(write({ direction: "inbound", amount: "100", fee_amount: "2" }))).toBeNull();
+    expect(await guard(write({ direction: "inbound", amount: "100" }))).toBeNull();
   });
 });

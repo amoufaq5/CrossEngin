@@ -78,7 +78,13 @@ import {
   type WriteGuard,
 } from "./write-guards.js";
 import { paymentAllocationGuard, paymentAllocationShape } from "./payment-allocation.js";
-import { bankLineMatchGuard, bankLineMatchWired, bankStatementLineFixedGuard } from "./bank-line-match.js";
+import {
+  bankLineMatchGuard,
+  bankLineMatchWired,
+  bankStatementLineFixedGuard,
+  paymentFeeGuard,
+  paymentFeeWired,
+} from "./bank-line-match.js";
 import { correctionHints, lockedDocumentGuardsFor, STATE_LOCKED_ENTITIES } from "./locked-documents.js";
 import { periodClosedAtStampEffect, periodClosedAtWiring } from "./period-stamps.js";
 import {
@@ -598,6 +604,7 @@ function defaultWriteGuards(
   // still (ADR-0504). After the allocation guard, so a payment both mis-allocated and mismatched
   // answers the allocation first, which names the document it was about.
   if (bankLineMatchWired(manifest)) guards.push(bankLineMatchGuard(), bankStatementLineFixedGuard());
+  if (paymentFeeWired(manifest)) guards.push(paymentFeeGuard());
   guards.push(...lockedDocumentGuardsFor(manifest, names, "WhtCertificate"));
   guards.push(...lockedDocumentGuardsFor(manifest, names, "FiscalPeriod"));
   // A document may not enter its settled state while completed payments do not cover its total.
@@ -1103,6 +1110,8 @@ function defaultWriteEffectsWithStamps(
           ...(f.arAccountCode !== undefined ? { ar: f.arAccountCode } : {}),
           ...(f.apAccountCode !== undefined ? { ap: f.apAccountCode } : {}),
           ...(f.fxGainLossAccountCode !== undefined ? { fx: f.fxGainLossAccountCode } : {}),
+          ...(f.bankChargesAccountCode !== undefined ? { bankCharges: f.bankChargesAccountCode } : {}),
+          ...(f.expenseAccountCode !== undefined ? { expense: f.expenseAccountCode } : {}),
         })),
       }),
       // A refund takes the money back, so it reverses the settlement the completion posted.

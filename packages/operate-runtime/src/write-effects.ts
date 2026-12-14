@@ -1927,11 +1927,16 @@ export interface PaymentSettlementGlConfig {
   readonly entrySuffix?: string;
   readonly ledgerAccountEntity?: string;
   readonly accountCodeField?: string;
-  readonly resolveAccountCodes?: (tenantId: string) => Promise<{ cash?: string; ar?: string; ap?: string; fx?: string }>;
+  readonly resolveAccountCodes?: (
+    tenantId: string,
+  ) => Promise<{ cash?: string; ar?: string; ap?: string; fx?: string; bankCharges?: string; expense?: string }>;
   readonly cashAccountRef?: string;
   readonly arAccountRef?: string;
   readonly apAccountRef?: string;
   readonly fxAccountRef?: string;
+  /** The payment's bank fee (ADR-0505); a payment that does not declare it posts no fee line. */
+  readonly feeAmountField?: string;
+  readonly bankChargesAccountRef?: string;
   /**
    * How the payment's rate is found. With it, the control account is cleared at the rate the
    * settled document was booked at and the cash at the rate the money moved at, and the difference is
@@ -1954,6 +1959,7 @@ const SETTLEMENT_FALLBACKS = {
   completedState: "completed",
   amountField: "amount",
   cashAmountField: "cash_amount",
+  feeAmountField: "fee_amount",
   numberField: "payment_number",
   currencyField: "currency",
   entrySuffix: "-SETTLE",
@@ -1963,6 +1969,7 @@ const SETTLEMENT_FALLBACKS = {
   arAccountRef: "accounts_receivable",
   apAccountRef: "accounts_payable",
   fxAccountRef: "fx_gain_loss",
+  bankChargesAccountRef: "bank_charges",
 } as const;
 
 /**
@@ -2044,6 +2051,20 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
     if (amountUnits <= 0n) return;
     const direction = paymentDirectionOf(pay, PAYMENT_DIRECTION);
     const inbound = direction === "inbound";
+    // The bank's fee (ADR-0505). The amount settles the document; the cash that moved is the amount
+    // less the fee on money in (the bank kept it) and plus it on money out (the bank charged it on
+    // top), and the fee is its own expense line, so the cash line equals the bank statement line.
+    // `paymentFeeGuard` refuses a negative fee and a fee not less than an inbound amount before the
+    // completion; a stored row that got past it is refused here rather than posted as a negative
+    // charge or a negative receipt.
+    const feeRaw = pay[c.feeAmountField];
+    const feeUnits = feeRaw === undefined || feeRaw === null || feeRaw === "" ? 0n : moneyUnits(feeRaw);
+    if (feeUnits === null || feeUnits < 0n || (inbound && feeUnits >= amountUnits)) {
+      throw new Error(
+        "payment fee_amount is unreadable, negative, or not less than an inbound amount; the settlement cannot be posted",
+      );
+    }
+    const cashUnits = inbound ? amountUnits - feeUnits : amountUnits + feeUnits;
 
     const now = c.clock?.now() ?? new Date();
     const nowIso = now.toISOString();
@@ -2069,7 +2090,14 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
         controlRate = await resolvePostingRate(input, config.fx, pay, currency, today, "this payment");
       }
     }
-    const cashFunctional = cashUnitsStated ?? convertUnits(amountUnits, cashRate ?? RATE_ONE);
+    const cashFunctional = cashUnitsStated ?? convertUnits(cashUnits, cashRate ?? RATE_ONE);
+    // The fee moved at the cash's rate: today's, or the one `cash_amount` implies for the net cash.
+    const feeFunctional =
+      feeUnits === 0n
+        ? 0n
+        : cashUnitsStated !== null
+          ? (cashUnitsStated * feeUnits * 2n + cashUnits) / (2n * cashUnits)
+          : convertUnits(feeUnits, cashRate ?? RATE_ONE);
     const controlFunctional =
       settled !== null ? await clearedAtBookingRate(input, settled, amountUnits) : convertUnits(amountUnits, controlRate);
 
@@ -2078,6 +2106,12 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
     const arAccount = (await resolveAccountId(input, c, codes.ar)) ?? c.arAccountRef;
     const apAccount = (await resolveAccountId(input, c, codes.ap)) ?? c.apAccountRef;
     const fxAccount = (await resolveAccountId(input, c, codes.fx)) ?? c.fxAccountRef;
+    const feeAccount =
+      feeUnits === 0n
+        ? null
+        : ((await resolveAccountId(input, c, codes.bankCharges)) ??
+          (await resolveAccountId(input, c, codes.expense)) ??
+          c.bankChargesAccountRef);
 
     const entry = await createPostedEntry(input, c.entryEntity, {
       entry_number: `${payNumber}${c.entrySuffix}`,
@@ -2091,29 +2125,39 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
     }, config.periods);
     const base = { journal_entry_id: String(entry["id"]), currency, created_at: nowIso, updated_at: nowIso };
     const money = unitsToNumber;
-    // One line of `amount` in the payment's currency, its functional value stated and its rate the
-    // exact quotient — so `functional = amount × rate` holds for it by construction.
-    const line = (account: string, description: string, side: GlSide, functional: bigint): Record<string, unknown> => ({
+    // One line of `units` in the payment's currency, its functional value stated and its rate the
+    // exact quotient — so `functional = units × rate` holds for it by construction.
+    const line = (
+      account: string,
+      description: string,
+      side: GlSide,
+      units: bigint,
+      functional: bigint,
+    ): Record<string, unknown> => ({
       ...base,
       ledger_account_id: account,
       description,
-      fx_rate: functional === amountUnits ? 1 : quotientRate(functional, amountUnits),
-      debit: side === "debit" ? money(amountUnits) : 0,
-      credit: side === "credit" ? money(amountUnits) : 0,
+      fx_rate: functional === units ? 1 : quotientRate(functional, units),
+      debit: side === "debit" ? money(units) : 0,
+      credit: side === "credit" ? money(units) : 0,
       functional_debit: side === "debit" ? money(functional) : 0,
       functional_credit: side === "credit" ? money(functional) : 0,
     });
     const lines: Record<string, unknown>[] = [];
-    // Positive when more base currency moved than the control account carried the balance at.
-    const fxDiff = cashFunctional - controlFunctional;
     if (inbound) {
-      lines.push(line(cashAccount, "Settlement — cash", "debit", cashFunctional));
-      lines.push(line(arAccount, "Settlement — accounts receivable", "credit", controlFunctional));
+      // Positive when more base currency arrived (with the bank's share) than AR carried.
+      const fxDiff = cashFunctional + feeFunctional - controlFunctional;
+      lines.push(line(cashAccount, "Settlement — cash", "debit", cashUnits, cashFunctional));
+      if (feeAccount !== null) lines.push(line(feeAccount, "Settlement — bank charges", "debit", feeUnits, feeFunctional));
+      lines.push(line(arAccount, "Settlement — accounts receivable", "credit", amountUnits, controlFunctional));
       // more received than AR carried → FX gain (credit); less → FX loss (debit)
       if (fxDiff !== 0n) lines.push(functionalOnlyLine(base, fxAccount, "Realized FX gain/loss", -fxDiff));
     } else {
-      lines.push(line(apAccount, "Settlement — accounts payable", "debit", controlFunctional));
-      lines.push(line(cashAccount, "Settlement — cash", "credit", cashFunctional));
+      // Positive when more base currency left than AP carried plus the bank's charge.
+      const fxDiff = cashFunctional - controlFunctional - feeFunctional;
+      lines.push(line(apAccount, "Settlement — accounts payable", "debit", amountUnits, controlFunctional));
+      if (feeAccount !== null) lines.push(line(feeAccount, "Settlement — bank charges", "debit", feeUnits, feeFunctional));
+      lines.push(line(cashAccount, "Settlement — cash", "credit", cashUnits, cashFunctional));
       // more paid than AP carried → FX loss (debit); less → FX gain (credit)
       if (fxDiff !== 0n) lines.push(functionalOnlyLine(base, fxAccount, "Realized FX gain/loss", fxDiff));
     }

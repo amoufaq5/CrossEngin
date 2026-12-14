@@ -837,6 +837,54 @@ describe("paymentSettlementGlPostingEffect (partial + FX)", () => {
     expect(lines.find((l) => l.ledger_account_id === "cash")!.credit).toBe(80);
   });
 
+  it("posts a bank's fee to bank charges and the net to cash, settling the whole amount (ADR-0505)", async () => {
+    const sum = (ls: readonly Record<string, unknown>[], k: string) => ls.reduce((s, l) => s + Number(l[k]), 0);
+    // Money in: the customer sent 100.00, the bank kept 2.00, 98.00 arrived.
+    const store = new InMemoryEntityStore();
+    const pay = await store.create(TENANT, "Payment", { payment_number: "PAY-F", state: "pending", direction: "inbound", amount: "100.00", fee_amount: "2.00" });
+    await complete(store, String(pay.id), pay);
+    const lines = await store.list(TENANT, "JournalLine");
+    expect(lines.map((l) => [l.ledger_account_id, l.debit, l.credit])).toEqual([
+      ["cash", 98, 0],
+      ["bank_charges", 2, 0],
+      ["accounts_receivable", 0, 100],
+    ]);
+    expect(sum(lines, "functional_debit")).toBe(sum(lines, "functional_credit"));
+    // Money out: a supplier was paid 100.00 and the bank charged 2.00 on top, so 102.00 left.
+    const out = new InMemoryEntityStore();
+    const o = await out.create(TENANT, "Payment", { payment_number: "PAY-G", state: "pending", direction: "outbound", amount: "100.00", fee_amount: "2.00" });
+    await complete(out, String(o.id), o);
+    const outLines = await out.list(TENANT, "JournalLine");
+    expect(outLines.map((l) => [l.ledger_account_id, l.debit, l.credit])).toEqual([
+      ["accounts_payable", 100, 0],
+      ["bank_charges", 2, 0],
+      ["cash", 0, 102],
+    ]);
+    expect(sum(outLines, "functional_debit")).toBe(sum(outLines, "functional_credit"));
+  });
+
+  it("values a fee at the rate the stated cash implies, so the entry balances in the base currency", async () => {
+    const store = new InMemoryEntityStore();
+    // EUR 100 settled, EUR 2 kept, EUR 98 arrived as 107.80 of base currency (1.10).
+    const pay = await store.create(TENANT, "Payment", { payment_number: "PAY-H", state: "pending", direction: "inbound", amount: "100.00", fee_amount: "2.00", cash_amount: "107.80" });
+    await complete(store, String(pay.id), pay);
+    const lines = await store.list(TENANT, "JournalLine");
+    const fee = lines.find((l) => l.ledger_account_id === "bank_charges")!;
+    expect([fee.debit, fee.functional_debit]).toEqual([2, 2.2]);
+    const fx = lines.find((l) => l.ledger_account_id === "fx_gain_loss")!;
+    expect(fx.functional_credit).toBe(10); // 107.80 + 2.20 against AR carried at 100
+    const sum = (k: string) => lines.reduce((s, l) => s + Number(l[k]), 0);
+    expect(sum("debit")).toBe(sum("credit"));
+    expect(sum("functional_debit")).toBeCloseTo(sum("functional_credit"), 6);
+  });
+
+  it("refuses to post a fee that is not less than an inbound amount", async () => {
+    const store = new InMemoryEntityStore();
+    const pay = await store.create(TENANT, "Payment", { state: "pending", direction: "inbound", amount: "10.00", fee_amount: "10.00" });
+    await expect(complete(store, String(pay.id), pay)).rejects.toThrow(/fee_amount/);
+    expect((await store.list(TENANT, "JournalEntry")).length).toBe(0);
+  });
+
   it("does nothing unless the payment moves into completed", async () => {
     const store = new InMemoryEntityStore();
     const pay = await store.create(TENANT, "Payment", { state: "completed", direction: "inbound", amount: 10 });

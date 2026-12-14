@@ -19,6 +19,7 @@ export const ACCOUNT_CODE_FIELDS: readonly AccountCodeField[] = Object.freeze([
   { key: "apAccountCode", label: "AP account code" },
   { key: "expenseAccountCode", label: "Expense account code" },
   { key: "cashAccountCode", label: "Cash / bank account code" },
+  { key: "bankChargesAccountCode", label: "Bank charges code" },
   { key: "taxPayableAccountCode", label: "Tax payable (output) code" },
   { key: "taxInputAccountCode", label: "Input tax code" },
   { key: "fxGainLossAccountCode", label: "FX gain/loss code" },

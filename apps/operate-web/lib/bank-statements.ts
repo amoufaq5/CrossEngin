@@ -20,6 +20,17 @@ export interface BankAccount {
   readonly currency: string;
 }
 
+/** A payment recording (part of) a line. */
+export interface LinePayment {
+  readonly id: string;
+  readonly paymentNumber: string | null;
+  readonly state: string | null;
+  readonly amount: string | null;
+  readonly fee: string | null;
+}
+
+export type LineMatchStatus = "matched" | "partial" | "unmatched";
+
 export interface BankLine {
   readonly id: string;
   readonly booking_date: string;
@@ -28,11 +39,11 @@ export interface BankLine {
   readonly description?: string | null;
   readonly reference?: string | null;
   readonly counterparty?: string | null;
-  readonly matchedPayment: {
-    readonly id: string;
-    readonly paymentNumber: string | null;
-    readonly state: string | null;
-  } | null;
+  readonly matchStatus: LineMatchStatus;
+  /** Cash the line's payments already record, and what is left, both unsigned. */
+  readonly allocated: string;
+  readonly remaining: string;
+  readonly matchedPayments: readonly LinePayment[];
 }
 
 /** One line of a dry run: what the file says, before anything is written. */
@@ -62,11 +73,71 @@ export interface MatchCandidate {
   readonly referenceMatches: boolean;
 }
 
+export type SuggestionKind = "split" | "fee_netted" | "part_payment";
+
+export interface SuggestedAllocation {
+  readonly documentType: "invoice" | "bill";
+  readonly documentId: string;
+  readonly number: string | null;
+  readonly outstanding: string;
+  readonly amount: string;
+}
+
+/** A way to record the line the server worked out; nothing is written until a person records it. */
+export interface MatchSuggestion {
+  readonly kind: SuggestionKind;
+  readonly allocations: readonly SuggestedAllocation[];
+  readonly fee: string;
+  readonly leftOver: string;
+  readonly namedByLine: boolean;
+  readonly reason: string;
+}
+
+export const SUGGESTION_KIND_LABEL: Readonly<Record<SuggestionKind, string>> = {
+  split: "Split",
+  fee_netted: "Net of a bank fee",
+  part_payment: "Part payment",
+};
+
+export interface LineMatchOptions {
+  readonly remaining: string;
+  readonly allocated: string;
+  readonly matchStatus: LineMatchStatus;
+  readonly candidates: readonly MatchCandidate[];
+  readonly suggestions: readonly MatchSuggestion[];
+  readonly searchExhausted: boolean;
+  /** Every open document the line could be split across, earliest due first. */
+  readonly openDocuments: readonly MatchCandidate[];
+  readonly openDocumentsTruncated?: boolean;
+}
+
 export interface MatchResult {
   readonly paymentId: string;
   readonly state: string;
   readonly stoppedAt?: string;
   readonly refusal?: { readonly code: string; readonly detail: string | null };
+}
+
+export interface SplitPaymentResult {
+  readonly documentId: string;
+  readonly paymentId: string | null;
+  readonly state?: string;
+  readonly stoppedAt?: string;
+  readonly refusal?: { readonly code: string; readonly detail: string | null } | null;
+}
+
+export interface SplitResult {
+  readonly payments: readonly SplitPaymentResult[];
+  readonly fee: string;
+  readonly allocated: string;
+  readonly remaining: string;
+  readonly matchStatus: LineMatchStatus;
+}
+
+export interface SplitAllocation {
+  readonly documentType: "invoice" | "bill";
+  readonly documentId: string;
+  readonly amount: string;
 }
 
 async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
@@ -103,19 +174,59 @@ export async function listBankLines(
   status: "all" | "matched" | "unmatched",
 ): Promise<{
   readonly data: readonly BankLine[];
-  readonly totals: { readonly lines: number; readonly matched: number };
+  readonly totals: { readonly lines: number; readonly matched: number; readonly partial: number };
 }> {
   const q = new URLSearchParams({ bankAccountId, status });
   return call("GET", `/api/v1/bank-statements/reconciliation?${q.toString()}`);
 }
 
-export async function matchCandidates(lineId: string): Promise<readonly MatchCandidate[]> {
-  return (
-    await call<{ candidates: MatchCandidate[] }>(
-      "GET",
-      `/api/v1/bank-statements/lines/${encodeURIComponent(lineId)}/candidates`,
-    )
-  ).candidates;
+export function matchOptions(lineId: string): Promise<LineMatchOptions> {
+  return call("GET", `/api/v1/bank-statements/lines/${encodeURIComponent(lineId)}/candidates`);
+}
+
+/** Records a split of the line as the signed-in person: one payment per allocation, the fee on one. */
+export function recordSplit(
+  lineId: string,
+  allocations: readonly SplitAllocation[],
+  fee: string,
+): Promise<SplitResult> {
+  return call("POST", `/api/v1/bank-statements/lines/${encodeURIComponent(lineId)}/match`, {
+    allocations,
+    ...(fee !== "" && toCents(fee) !== 0 ? { fee } : {}),
+  });
+}
+
+/** Hundredths from a "12.34"-style amount, or null when it is not one. */
+export function toCents(value: string): number | null {
+  const m = /^(\d{1,14})(?:\.(\d{1,2}))?$/.exec(value.trim());
+  if (m === null) return null;
+  return Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0"));
+}
+
+export function fromCents(c: number): string {
+  const neg = c < 0;
+  const abs = Math.abs(c);
+  return `${neg ? "-" : ""}${Math.floor(abs / 100).toString()}.${(abs % 100).toString().padStart(2, "0")}`;
+}
+
+/**
+ * What a split in progress records: the cash it accounts for (the amounts less the fee on money in,
+ * plus it on money out) and what of the line that leaves. The server decides; this is the running
+ * figure a person sees while typing, computed the same way.
+ */
+export function splitArithmetic(
+  inbound: boolean,
+  remaining: string,
+  amounts: readonly string[],
+  fee: string,
+): { readonly valid: boolean; readonly net: number; readonly left: number } {
+  const r = toCents(remaining) ?? 0;
+  const parsed = amounts.map(toCents);
+  const f = fee.trim() === "" ? 0 : toCents(fee);
+  if (f === null || parsed.some((a) => a === null || a <= 0)) return { valid: false, net: 0, left: r };
+  const gross = (parsed as number[]).reduce((s, a) => s + a, 0);
+  const net = inbound ? gross - f : gross + f;
+  return { valid: parsed.length > 0 && net > 0, net, left: r - net };
 }
 
 export function matchLine(

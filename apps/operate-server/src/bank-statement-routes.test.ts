@@ -165,7 +165,7 @@ describe("matching a line", () => {
     });
     expect(again).toMatchObject({ status: 409, json: { error: "bank_line_already_matched" } });
     const after = await send(h.server, "GET", `/v1/bank-statements/reconciliation?bankAccountId=${h.accountId}`, "key-admin");
-    expect(after.json["totals"]).toEqual({ lines: 2, matched: 1 });
+    expect(after.json["totals"]).toEqual({ lines: 2, matched: 1, partial: 0 });
   });
 
   it("refuses money in against a bill, and a document that does not owe the line's amount", async () => {
@@ -191,14 +191,132 @@ describe("matching a line", () => {
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: h.accountId, format: "csv", content: CSV });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
     const inLine = lines.find((l) => l["amount"] === "1250.00");
-    const r = await send(h.server, "POST", "/v1/payments", "key-admin", {
+    const over = await send(h.server, "POST", "/v1/payments", "key-admin", {
       direction: "inbound",
-      amount: "1000.00",
+      amount: "1250.01",
       currency: "EUR",
       bank_statement_line_id: inLine?.["id"],
     });
-    expect(r).toMatchObject({ status: 422, json: { error: "bank_line_mismatch" } });
+    expect(over).toMatchObject({ status: 422, json: { error: "bank_line_overallocated" } });
+    const wrongWay = await send(h.server, "POST", "/v1/payments", "key-admin", {
+      direction: "outbound",
+      amount: "10.00",
+      currency: "EUR",
+      bank_statement_line_id: inLine?.["id"],
+    });
+    expect(wrongWay).toMatchObject({ status: 422, json: { error: "bank_line_mismatch" } });
     const edit = await send(h.server, "PATCH", `/v1/bank-statement-lines/${String(inLine?.["id"])}`, "key-admin", { amount: "1.00" });
     expect(edit).toMatchObject({ status: 409, json: { error: "bank_line_fixed" } });
+  });
+});
+
+describe("splitting a line (ADR-0505)", () => {
+  const SPLIT_CSV =
+    "date,description,amount,reference,id\n" +
+    "2026-12-10,Acme Ltd,300.00,,S1\n" +
+    "2026-12-11,Acme Ltd,98.00,INV-F,S2\n" +
+    "2026-12-12,Acme Ltd,60.00,INV-P,S3\n";
+
+  async function seeded() {
+    const h = await withAccount();
+    await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: h.accountId, format: "csv", content: SPLIT_CSV });
+    const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
+    const lineOf = (amount: string) => String(lines.find((l) => l["amount"] === amount)?.["id"]);
+    const account = await h.seed("Account", { name: "Acme Ltd" });
+    const inv = (n: string, total: string, due = "2026-12-20") =>
+      h.seed("Invoice", { invoice_number: n, account_id: account["id"], currency: "EUR", due_date: due, total, state: "sent" });
+    return { ...h, lineOf, inv };
+  }
+
+  it("suggests and records one transfer settling two invoices", async () => {
+    const h = await seeded();
+    const a = await h.inv("INV-A", "100.00", "2026-12-01");
+    const b = await h.inv("INV-B", "200.00", "2026-12-05");
+    const line = h.lineOf("300.00");
+    const cand = await send(h.server, "GET", `/v1/bank-statements/lines/${line}/candidates`, "key-admin");
+    expect(cand.json["candidates"]).toEqual([]);
+    const suggestions = cand.json["suggestions"] as { kind: string; allocations: { documentId: string; amount: string }[] }[];
+    expect(suggestions[0]?.kind).toBe("split");
+    expect(suggestions[0]?.allocations.map((x) => [x.documentId, x.amount])).toEqual([
+      [a["id"], "100.00"],
+      [b["id"], "200.00"],
+    ]);
+    const rec = await send(h.server, "POST", `/v1/bank-statements/lines/${line}/match`, "key-admin", {
+      allocations: suggestions[0]?.allocations.map((x) => ({ documentType: "invoice", documentId: x.documentId, amount: x.amount })),
+    });
+    expect(rec).toMatchObject({ status: 201, json: { allocated: "300.00", remaining: "0.00", matchStatus: "matched" } });
+    expect((await h.store.get(TENANT, "Invoice", String(a["id"])))?.["state"]).toBe("paid");
+    expect((await h.store.get(TENANT, "Invoice", String(b["id"])))?.["state"]).toBe("paid");
+    const again = await send(h.server, "POST", `/v1/bank-statements/lines/${line}/match`, "key-admin", {
+      allocations: [{ documentType: "invoice", documentId: a["id"], amount: "1.00" }],
+    });
+    expect(again).toMatchObject({ status: 409, json: { error: "bank_line_already_matched" } });
+  });
+
+  it("settles a whole invoice from a receipt the bank took its fee from, posting the fee to bank charges", async () => {
+    const h = await seeded();
+    const f = await h.inv("INV-F", "100.00");
+    const line = h.lineOf("98.00");
+    const cand = await send(h.server, "GET", `/v1/bank-statements/lines/${line}/candidates`, "key-admin");
+    const s = (cand.json["suggestions"] as Record<string, unknown>[])[0];
+    expect(s).toMatchObject({ kind: "fee_netted", fee: "2.00", namedByLine: true });
+    const rec = await send(h.server, "POST", `/v1/bank-statements/lines/${line}/match`, "key-admin", {
+      allocations: [{ documentType: "invoice", documentId: f["id"], amount: "100.00" }],
+      fee: "2.00",
+    });
+    expect(rec).toMatchObject({ status: 201, json: { remaining: "0.00", matchStatus: "matched", fee: "2.00" } });
+    const payments = (rec.json["payments"] as { paymentId: string }[]).map((p) => p.paymentId);
+    expect(await h.store.get(TENANT, "Payment", payments[0]!)).toMatchObject({ amount: "100.00", fee_amount: "2.00" });
+    expect((await h.store.get(TENANT, "Invoice", String(f["id"])))?.["state"]).toBe("paid");
+  });
+
+  it("records part of an invoice and leaves the rest owed", async () => {
+    const h = await seeded();
+    const p = await h.inv("INV-P", "100.00");
+    const line = h.lineOf("60.00");
+    const cand = await send(h.server, "GET", `/v1/bank-statements/lines/${line}/candidates`, "key-admin");
+    expect((cand.json["suggestions"] as Record<string, unknown>[])[0]).toMatchObject({
+      kind: "part_payment",
+      allocations: [{ documentId: p["id"], amount: "60.00" }],
+    });
+    const rec = await send(h.server, "POST", `/v1/bank-statements/lines/${line}/match`, "key-admin", {
+      allocations: [{ documentType: "invoice", documentId: p["id"], amount: "60.00" }],
+    });
+    expect(rec).toMatchObject({ status: 201, json: { matchStatus: "matched" } });
+    expect((await h.store.get(TENANT, "Invoice", String(p["id"])))?.["state"]).toBe("sent");
+  });
+
+  it("records part of a line, says what is left, and refuses a split worth more than the line", async () => {
+    const h = await seeded();
+    const a = await h.inv("INV-A", "100.00");
+    await h.inv("INV-B", "500.00");
+    const line = h.lineOf("300.00");
+    const part = await send(h.server, "POST", `/v1/bank-statements/lines/${line}/match`, "key-admin", {
+      allocations: [{ documentType: "invoice", documentId: a["id"], amount: "100.00" }],
+    });
+    expect(part).toMatchObject({ status: 201, json: { allocated: "100.00", remaining: "200.00", matchStatus: "partial" } });
+    const rec = await send(h.server, "GET", `/v1/bank-statements/reconciliation?bankAccountId=${h.accountId}&status=unmatched`, "key-admin");
+    expect((rec.json["data"] as Record<string, unknown>[]).find((l) => l["id"] === line)).toMatchObject({ matchStatus: "partial", remaining: "200.00" });
+    const b = (await h.store.listPage(TENANT, "Invoice", { limit: 10, cursor: null, sort: [], filters: [] })).records.find((r) => r["invoice_number"] === "INV-B");
+    expect(
+      await send(h.server, "POST", `/v1/bank-statements/lines/${line}/match`, "key-admin", {
+        allocations: [{ documentType: "invoice", documentId: b?.["id"], amount: "200.01" }],
+      }),
+    ).toMatchObject({ status: 422, json: { error: "bank_allocation_exceeds_line" } });
+    expect(
+      await send(h.server, "POST", `/v1/bank-statements/lines/${line}/match`, "key-admin", {
+        allocations: [{ documentType: "invoice", documentId: a["id"], amount: "1.00" }],
+      }),
+    ).toMatchObject({ status: 404, json: { error: "bank_match_document_unknown" } });
+    expect(
+      await send(h.server, "POST", `/v1/bank-statements/lines/${line}/match`, "key-admin", {
+        allocations: [{ documentType: "bill", documentId: "x", amount: "1.00" }],
+      }),
+    ).toMatchObject({ status: 422, json: { error: "bank_allocation_invalid" } });
+    expect(
+      await send(h.server, "POST", `/v1/bank-statements/lines/${line}/match`, "key-viewer", {
+        allocations: [{ documentType: "invoice", documentId: b?.["id"], amount: "10.00" }],
+      }),
+    ).toMatchObject({ status: 403 });
   });
 });

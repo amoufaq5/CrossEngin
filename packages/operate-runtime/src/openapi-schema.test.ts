@@ -233,8 +233,8 @@ describe("entitySchemas over the real erp-core pack", () => {
         entitySchemas(e, traits, null, surfaceOf(e)).response.properties ?? {},
       ).length;
     }
-    expect(own).toBe(448);
-    expect(resolved).toBe(660);
+    expect(own).toBe(449);
+    expect(resolved).toBe(661);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });
