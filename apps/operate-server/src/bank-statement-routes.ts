@@ -156,6 +156,17 @@ class Answered extends Error {
   }
 }
 
+/** A combine's write refused inside its transaction; thrown so the transaction rolls back. */
+class CombineRefused extends Error {
+  constructor(
+    readonly payment: { readonly paymentId: string; readonly payment: Readonly<Record<string, unknown>> },
+    readonly output: HandlerOutput,
+    readonly refusal: { readonly code: string; readonly detail: string | null },
+  ) {
+    super("combine refused");
+  }
+}
+
 export interface BankStatementRoutesWiring {
   readonly now?: () => Date;
 }
@@ -1434,8 +1445,9 @@ export function buildBankStatementRoutes(
    * Everything that can be checked is checked before the first write — every payment visible, holding
    * money, in the line's direction and currency, not already recording this line or a line of its own,
    * and the total no more than what is left of the line — so a refusal on those grounds records
-   * nothing. The guards decide again as each is written; one refused there (another person took the
-   * line in between) stops the combine, and what was recorded stands and is reported with a 207.
+   * nothing. The guards decide again as each is written, and since ADR-0511 every write is inside one
+   * transaction: a payment refused there (another person took the line in between) rolls back the ones
+   * before it, and the answer is that payment's refusal with nothing recorded.
    */
   const combine: Handler = guarded(async ({ principal, params, parsedBody, request }) => {
     const c = callerOf(principal, request.id);
@@ -1520,38 +1532,54 @@ export function buildBankStatementRoutes(
       );
     }
 
-    const results: Record<string, unknown>[] = [];
-    let firstRefused: HandlerOutput | null = null;
-    for (const p of planned) {
-      const out = p.whole
-        ? await call(c, "payment.update", { id: p.paymentId }, { bank_statement_line_id: lineId })
-        : await call(
-            c,
-            "paymentBankLine.create",
-            {},
-            { payment_id: p.paymentId, bank_statement_line_id: lineId, amount: renderCents(p.amount) },
-          );
-      const refusal = refusalOf(out);
-      const entry = {
+    // One transaction for every write (ADR-0511): a refusal on any payment rolls back the ones
+    // before it, so the line is recorded by the whole set or not at all. A store with no
+    // transaction cannot promise that, so it is refused rather than written piecemeal.
+    const atomically = c.dispatcher.atomically;
+    if (atomically === null) {
+      return refuse(
+        503,
+        "bank_statements_unavailable",
+        "this deployment's store cannot record several payments in one transaction",
+      );
+    }
+    try {
+      await atomically(c.principal.tenantId!, async () => {
+        for (const p of planned) {
+          const out = p.whole
+            ? await call(c, "payment.update", { id: p.paymentId }, { bank_statement_line_id: lineId })
+            : await call(
+                c,
+                "paymentBankLine.create",
+                {},
+                { payment_id: p.paymentId, bank_statement_line_id: lineId, amount: renderCents(p.amount) },
+              );
+          const refusal = refusalOf(out);
+          if (refusal !== null) throw new CombineRefused(p, out, refusal);
+        }
+      });
+    } catch (err) {
+      if (!(err instanceof CombineRefused)) throw err;
+      const status = err.output.kind === "json" ? err.output.status : 500;
+      const number = str(err.payment.payment, "payment_number") ?? err.payment.paymentId;
+      return json(status, {
+        error: err.refusal.code,
+        detail:
+          `payment ${number} was refused${err.refusal.detail !== null ? `: ${err.refusal.detail}` : ""}` +
+          " — nothing in this combine was recorded",
+        paymentId: err.payment.paymentId,
+      });
+    }
+    const after = standingOf(l, await holdersOfLine(c, lineId));
+    return json(201, {
+      payments: planned.map((p) => ({
         paymentId: p.paymentId,
         paymentNumber: p.payment["payment_number"] ?? null,
         amount: renderCents(p.amount),
         recordedAs: p.whole ? "reference" : "share",
-      };
-      if (refusal !== null) {
-        results.push({ ...entry, recorded: false, refusal });
-        firstRefused = out;
-        break;
-      }
-      results.push({ ...entry, recorded: true });
-    }
-    if (firstRefused !== null && results.length === 1) return firstRefused;
-    const after = standingOf(l, await holdersOfLine(c, lineId));
-    return json(firstRefused === null ? 201 : 207, {
-      payments: results,
-      recorded: renderCents(
-        results.filter((r) => r["recorded"] === true).reduce((sum, r) => sum + (cents(r["amount"]) ?? 0n), 0n),
-      ),
+        recorded: true,
+      })),
+      recorded: renderCents(total),
       allocated: renderCents(after.allocated),
       remaining: renderCents(after.remaining),
       matchStatus: statusOf(after),

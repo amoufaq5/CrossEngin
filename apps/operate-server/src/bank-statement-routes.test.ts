@@ -11,9 +11,8 @@ const ADMIN = "00000000-0000-4000-8000-0000000000c1";
 const VIEWER = "00000000-0000-4000-8000-0000000000c2";
 const NOW = new Date("2026-12-13T10:00:00.000Z");
 
-async function harness() {
+async function harness(store: InMemoryEntityStore = new InMemoryEntityStore()) {
   const manifest = await loadBuiltinPack("erp-core");
-  const store = new InMemoryEntityStore();
   const { httpServer } = buildOperateHttpServer({
     edgeTrust: "untrusted",
     manifest,
@@ -615,8 +614,8 @@ describe("several recorded payments making up one line (ADR-0510)", () => {
     "2026-12-11,Other Co,50.00,,C2\n" +
     "2026-12-12,Supplier,-400.00,,C3\n";
 
-  async function seeded() {
-    const h = await harness();
+  async function seeded(store?: InMemoryEntityStore) {
+    const h = await harness(store);
     const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR" });
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: ONE });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
@@ -686,6 +685,78 @@ describe("several recorded payments making up one line (ADR-0510)", () => {
     // Recorded once, the same payments cannot be combined again.
     expect(await combineOf([h.a, h.b])).toMatchObject({ status: 201 });
     expect(await combineOf([h.a, h.b])).toMatchObject({ status: 409, json: { error: "bank_line_already_matched" } });
+  });
+
+  /** A store that runs a hook as a payment is updated, inside whatever transaction the update is in. */
+  class HookedStore extends InMemoryEntityStore {
+    onPaymentUpdate: ((id: string) => Promise<void>) | null = null;
+    override async update(tenantId: string, entity: string, id: string, patch: Record<string, unknown>) {
+      if (entity === "Payment" && this.onPaymentUpdate !== null) await this.onPaymentUpdate(id);
+      return super.update(tenantId, entity, id, patch);
+    }
+    override async updateIf(
+      tenantId: string,
+      entity: string,
+      id: string,
+      patch: Record<string, unknown>,
+      expected: Readonly<Record<string, unknown>>,
+    ) {
+      if (entity === "Payment" && this.onPaymentUpdate !== null) await this.onPaymentUpdate(id);
+      return super.updateIf(tenantId, entity, id, patch, expected);
+    }
+  }
+
+  const linkedTo = async (store: InMemoryEntityStore, line: string) =>
+    (await store.listPage(TENANT, "Payment", { limit: 20, cursor: null, sort: [], filters: [] })).records
+      .filter((p) => p["bank_statement_line_id"] === line)
+      .map((p) => String(p["id"]));
+
+  it("rolls back the payments already recorded when a later one is refused (ADR-0511)", async () => {
+    const store = new HookedStore();
+    const h = await seeded(store);
+    // Another clerk records 100.00 of the line while the first payment is written — after the
+    // combine's checks — so the guard refuses the second payment; the first must not stand.
+    let raced = false;
+    store.onPaymentUpdate = async (id) => {
+      if (id !== h.a || raced) return;
+      raced = true;
+      await InMemoryEntityStore.prototype.create.call(store, TENANT, "Payment", {
+        id: "pay-race", direction: "inbound", amount: "100.00", currency: "EUR", state: "draft",
+        bank_statement_line_id: h.c1, created_at: NOW.toISOString(), updated_at: NOW.toISOString(),
+      });
+    };
+    const r = await send(h.server, "POST", `/v1/bank-statements/lines/${h.c1}/combine`, "key-admin", {
+      paymentIds: [h.a, h.b],
+    });
+    expect(raced).toBe(true);
+    expect(r.status).toBe(422);
+    expect(r.json).toMatchObject({ error: "bank_line_overallocated", paymentId: h.b });
+    expect(String(r.json["detail"])).toContain("nothing in this combine was recorded");
+    const linked = await linkedTo(store, h.c1);
+    expect(linked).not.toContain(h.a);
+    expect(linked).not.toContain(h.b);
+  });
+
+  it("rolls back when a later write fails outright, and answers that payment's failure (ADR-0511)", async () => {
+    const store = new HookedStore();
+    const h = await seeded(store);
+    store.onPaymentUpdate = async (id) => {
+      if (id === h.b) throw new Error("disk on fire");
+    };
+    const r = await send(h.server, "POST", `/v1/bank-statements/lines/${h.c1}/combine`, "key-admin", {
+      paymentIds: [h.a, h.b],
+    });
+    expect(r.status).toBe(500);
+    expect(r.json).toMatchObject({ error: "write_failed", paymentId: h.b });
+    expect(String(r.json["detail"])).not.toContain("disk on fire");
+    expect(await linkedTo(store, h.c1)).toEqual([]);
+    // Once the fault is gone the same request records both.
+    store.onPaymentUpdate = null;
+    const again = await send(h.server, "POST", `/v1/bank-statements/lines/${h.c1}/combine`, "key-admin", {
+      paymentIds: [h.a, h.b],
+    });
+    expect(again.status).toBe(201);
+    expect((await linkedTo(store, h.c1)).sort()).toEqual([h.a, h.b].sort());
   });
 
   it("records a payment already part on another line as a share of what it has left", async () => {

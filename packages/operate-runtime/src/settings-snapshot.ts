@@ -46,6 +46,12 @@ export function transactionSettingsScope(inner: SettingsStore): TransactionSetti
       put: (tenantId, settings, updatedBy) => inner.put(tenantId, settings, updatedBy),
     },
     async run(tenantId, fn, prefetched) {
+      // A scope already held for this tenant is reused rather than read again: a unit of work
+      // (`unit-of-work.ts`) opens the scope before its transaction, and every write inside it calls
+      // `run` again — a second read there would borrow a pooled connection while the unit's
+      // transaction holds one, which is the deadlock this module exists to remove.
+      const held = scope.getStore();
+      if (prefetched === undefined && held !== undefined && held.tenantId === tenantId) return fn();
       const settings = prefetched ?? (await inner.get(tenantId));
       return scope.run({ tenantId, settings }, fn);
     },

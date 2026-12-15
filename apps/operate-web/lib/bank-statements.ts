@@ -148,8 +148,8 @@ export interface CombineResultPayment {
   readonly paymentNumber: string | null;
   readonly amount: string;
   readonly recordedAs: "reference" | "share";
+  /** Always true: since ADR-0511 a combine records every payment or answers a refusal. */
   readonly recorded: boolean;
-  readonly refusal?: { readonly code: string; readonly detail: string | null } | null;
 }
 
 export interface CombineResult {

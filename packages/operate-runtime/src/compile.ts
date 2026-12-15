@@ -152,7 +152,8 @@ import { buildWhtReconciliationHandler } from "./wht-reconciliation-handler.js";
 import { buildJobInvokeHandler, type JobInvoker } from "./job-invoke-handler.js";
 import { withEntitlement, withRecordLimit, type EntitlementResolver } from "./entitlement.js";
 import type { SettingsStore, TenantSettings } from "./settings.js";
-import { transactionSettingsScope } from "./settings-snapshot.js";
+import { transactionSettingsScope, type TransactionSettingsScope } from "./settings-snapshot.js";
+import { withEntityUnitOfWork, type EntityUnitOfWork } from "./unit-of-work.js";
 import type { TaxDeterminationConfig } from "./tax-determination.js";
 import { TAX_RETURN_REMITTANCE_FIELDS, taxRemittanceWiring, type TaxRemittanceWiring } from "./tax-remittance.js";
 import { operationId, type CrudOperation } from "./slugs.js";
@@ -1473,6 +1474,12 @@ export interface CompiledOperateServer {
    * not mounted. It reads through a `system` principal, so only a count may leave the process.
    */
   readonly unusualEntriesScan: UnusualEntriesScan | null;
+  /**
+   * Runs `fn` so every handler write it makes for the tenant commits together or not at all
+   * (ADR-0511), or `null` when the store cannot open a transaction. The tenant's settings are read
+   * once, before the transaction opens, for the reason `settings-snapshot.ts` gives.
+   */
+  readonly atomically: (<T>(tenantId: string, fn: () => Promise<T>) => Promise<T>) | null;
 }
 
 /** One mounted report route, as built. See {@link CompiledOperateServer.reportSurfaces}. */
@@ -1517,9 +1524,11 @@ export function compileOperateServer(
   // store any string and four spellings of one instant sorted into three positions. It goes
   // outside `withListValueTypes` and beside the decimal decorator because the two are independent:
   // no field is both a `decimal` and a `datetime`, so their record mappings cannot interact.
+  // Innermost, so a unit of work joins the store every other decorator reads through (ADR-0511).
+  const units = withEntityUnitOfWork(options.store);
   const store = withDatetimeWireType(
     withDecimalWireType(
-      withListValueTypes(options.store, listValueTypesForManifest(manifest)),
+      withListValueTypes(units.store, listValueTypesForManifest(manifest)),
       decimalFieldIndexFromManifest(manifest),
     ),
     temporalFieldIndexFromManifest(manifest),
@@ -2069,6 +2078,7 @@ export function compileOperateServer(
     }),
     taxRemittance: taxRemittanceWiring(manifest),
     unusualEntriesScan,
+    atomically: atomicallyOver(units.unit, settingsScope),
     // The same permission map, roles, principal-role reader and ABAC layer the list handler's
     // `rbacCheck` is built from, so an entity is offered exactly when its list would serve.
     recordQuery: buildRecordQuerySurface({
@@ -2080,6 +2090,17 @@ export function compileOperateServer(
       ...(options.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: options.abacBatchEvaluator } : {}),
     }),
   };
+}
+
+function atomicallyOver(
+  unit: EntityUnitOfWork | null,
+  settingsScope: TransactionSettingsScope | undefined,
+): (<T>(tenantId: string, fn: () => Promise<T>) => Promise<T>) | null {
+  if (unit === null) return null;
+  return <T>(tenantId: string, fn: () => Promise<T>): Promise<T> =>
+    settingsScope !== undefined
+      ? settingsScope.run(tenantId, () => unit.run(tenantId, fn))
+      : unit.run(tenantId, fn);
 }
 
 export interface OperateGatewayOptions extends OperateRuntimeOptions {

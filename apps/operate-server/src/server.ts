@@ -1060,7 +1060,11 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
   const agentFacts: AgentProposalGatewayFacts = {
     manifest: options.manifest,
     operations: agentOperations,
-    dispatcher: buildOperationDispatcher({ handlers: gateway.handlers, routeSpecs: gateway.routeSpecs }),
+    dispatcher: buildOperationDispatcher({
+      handlers: gateway.handlers,
+      routeSpecs: gateway.routeSpecs,
+      atomically: gateway.atomically,
+    }),
     ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
   };
   agentFactsCell.value = agentFacts;

@@ -33,7 +33,7 @@ import {
   type CombineSuggestion,
 } from "@/lib/bank-statements";
 import { explainRefusal } from "@/lib/refusal-explain";
-import { classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
+import { ApiError, classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
 
 // Bank statements (ADR-0504, ADR-0505): import a statement file into a bank account, see which lines
 // payments record, and record a line against the open invoice or bill that owes exactly its amount,
@@ -45,6 +45,20 @@ function sentence(err: unknown): string {
   const explained = explainRefusal(err);
   if (explained !== null) return `${explained.what} ${explained.fix}`;
   return requestFailureSentence(classifyRequestFailure(err));
+}
+
+/**
+ * A refused combine (ADR-0511): it records the whole set or nothing, so the sentence says nothing was
+ * recorded and gives the server's own detail, which names the payment refused.
+ */
+function combineSentence(err: unknown): string {
+  if (err instanceof ApiError && typeof err.fields["paymentId"] === "string") {
+    const explained = explainRefusal(err);
+    const detail = err.detail !== "" ? err.detail : (explained?.what ?? "a payment was refused");
+    const why = /[.!?]$/.test(detail) ? detail : `${detail}.`;
+    return explained !== null ? `${why} ${explained.fix}` : why;
+  }
+  return sentence(err);
 }
 
 interface DraftRow {
@@ -274,17 +288,12 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
       line.id,
       s.payments.map((p) => p.paymentId),
     )
-      .then((r) => {
-        const refused = r.payments.find((p) => (p.refusal ?? null) !== null);
-        setNote(
-          refused === undefined
-            ? null
-            : `${r.recorded} was recorded before ${refused.paymentNumber ?? "a payment"} was refused (${refused.refusal?.detail ?? refused.refusal?.code ?? "refused"}); what was recorded stands.`,
-        );
+      .then(() => {
+        setNote(null);
         setOptions(null);
         onMatched();
       })
-      .catch((e: unknown) => setError(sentence(e)))
+      .catch((e: unknown) => setError(combineSentence(e)))
       .finally(() => setBusy(false));
   };
   const split = (allocations: readonly SplitAllocation[], fee: string) => {

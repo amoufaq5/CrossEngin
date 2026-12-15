@@ -38,14 +38,23 @@ export interface OperationDispatcher {
   /** The route this server answers for an operation id, or `undefined`. */
   spec(operationId: string): RouteSpec | undefined;
   dispatch(request: OperationDispatchRequest): Promise<OperationDispatchResult>;
+  /**
+   * Runs `fn` so every dispatch it makes for the tenant commits together, rolled back when `fn`
+   * throws (ADR-0511) — or `null` when this server's store cannot open a transaction, in which case a
+   * caller that needs all-or-nothing must refuse rather than write piecemeal.
+   */
+  readonly atomically: (<T>(tenantId: string, fn: () => Promise<T>) => Promise<T>) | null;
 }
 
 export function buildOperationDispatcher(input: {
   readonly handlers: HandlerRegistry;
   readonly routeSpecs: readonly RouteSpec[];
+  /** `CompiledOperateServer.atomically`; omitted means no unit of work is available. */
+  readonly atomically?: (<T>(tenantId: string, fn: () => Promise<T>) => Promise<T>) | null;
 }): OperationDispatcher {
   const specs = new Map(input.routeSpecs.map((s) => [s.operationId, s] as const));
   return {
+    atomically: input.atomically ?? null,
     spec: (operationId) => specs.get(operationId),
     async dispatch(req) {
       const spec = specs.get(req.operationId);

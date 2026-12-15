@@ -16579,8 +16579,24 @@ payments. `POST /v1/bank-statements/lines/{id}/combine` `{paymentIds}` (2..20) r
 whole unrecorded cash on the line as the caller: its own reference when it is not spread, a share
 when it is. Everything is checked before the first write (new code `bank_combine_invalid`), and a
 refusal part-way is a 207. `/bank` shows **Several payments making up this line** with **Record all
-N**, ahead of the spreads when the line names a set and no spread. Open: not one transaction, a fixed
-window, and a line made of whole payments plus part of another is not suggested.
+N**, ahead of the spreads when the line names a set and no spread. Open: a fixed window, and a line
+made of whole payments plus part of another is not suggested. (Not one transaction: closed by ADR-0511.)
+
+**A combine is one transaction (ADR-0511).** `operate-runtime/src/unit-of-work.ts`:
+`withEntityUnitOfWork(store)` wraps the store `compileOperateServer` is given (innermost, under the
+list-value, decimal and datetime decorators), and while `unit.run(tenantId, fn)` runs, every operation
+for that tenant — each handler's `withTransaction`, and its plain reads and row locks — joins one
+transaction, committed when `fn` resolves and rolled back when it throws. Joining is not nesting: a
+joined `withTransaction` body that throws **poisons** the unit, which then rolls back
+(`EntityUnitAborted`) even if `fn` returned, because `writeTxn` turns a thrown write into a 500 answer
+and carries on. `CompiledOperateServer.atomically` opens the tenant's settings scope around the unit,
+and `transactionSettingsScope.run` reuses a snapshot already held for the tenant, so nothing inside a
+unit reads settings on a second connection (ADR-0422's deadlock). `OperationDispatcher.atomically` is
+the compiled server's unit or `null`. The combine route writes inside one: any refusal rolls back the
+payments before it and is answered as that payment's own status and code, with `paymentId` and
+"nothing in this combine was recorded"; no 207, and a store with no unit is refused 503. The unit holds
+the line lock taken by the first write's guard until commit, so a racing link waits and decides against
+what was committed. Open: the spread (ADR-0509) and split (ADR-0505) routes still commit per write.
 
 ### Demoted, with the measurement that demoted them
 
@@ -16605,7 +16621,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 504 records; 425 Accepted, 79 Proposed (the
+title or status change cannot drift. 505 records; 426 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 
