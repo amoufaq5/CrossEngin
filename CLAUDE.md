@@ -16500,7 +16500,7 @@ net of draft and pending payments too. The match route takes ADR-0504's exact bo
 caller (fee on the largest), and answers 207 when one is refused part-way; reconciliation reports
 `matched` / `partial` / `unmatched`. `/bank` shows the suggestions and a split-by-hand editor. Upgrade:
 ADR-0504's unique index must be dropped by hand (statements in `deploy/README.md`). Open: a split is
-not one transaction, the 3% bound is a constant, no cross-party splits, and the line's own ledger
+not one transaction (closed by ADR-0512), the 3% bound is a constant, no cross-party splits, and the line's own ledger
 account was not read (closed by ADR-0506).
 
 **Each bank account's cash goes to its own ledger account (ADR-0506).** The settlement posting follows
@@ -16561,9 +16561,9 @@ sums. `POST /v1/bank-statements/payments/{id}/spread` `{lines:[{lineId,
 amount}]}` records one as the caller, one `paymentBankLine.create` per line. Everything checkable is
 checked before the first write, so a refusal on those grounds writes nothing: lines that are
 visible, named once, in the right direction and currency, not already recorded, each within what is
-left of its line, and a total within the payment's unrecorded cash. A share refused part-way is a
-207. There are two new codes, `bank_spread_invalid` and `bank_spread_exceeds_payment`. `/bank` lists
-the suggestions with **Spread over N lines**. Open: a spread is not one transaction, the window is
+left of its line, and a total within the payment's unrecorded cash. A share refused part-way was a
+207 until ADR-0512 made a spread one transaction. There are two new codes, `bank_spread_invalid` and `bank_spread_exceeds_payment`. `/bank` lists
+the suggestions with **Spread over N lines**. Open: the window is
 fixed at 14 days, and several payments making up one line are not suggested together (closed by
 ADR-0510).
 
@@ -16596,7 +16596,25 @@ the compiled server's unit or `null`. The combine route writes inside one: any r
 payments before it and is answered as that payment's own status and code, with `paymentId` and
 "nothing in this combine was recorded"; no 207, and a store with no unit is refused 503. The unit holds
 the line lock taken by the first write's guard until commit, so a racing link waits and decides against
-what was committed. Open: the spread (ADR-0509) and split (ADR-0505) routes still commit per write.
+what was committed. (The spread and split routes followed in ADR-0512.)
+
+**Splits and spreads are one transaction too (ADR-0512).** `inOneTransaction` in
+`bank-statement-routes.ts` is the one helper for all three acts: it runs the writes in
+`dispatcher.atomically`, turns a thrown `UnitRefused` (which replaces `CombineRefused` and carries a
+label and a pointer, `paymentId` / `lineId` / `documentId`) into that write's own status and code with
+"nothing in this … was recorded", and answers 503 `bank_statements_unavailable` on a store with no unit.
+A spread writes every share in it. A split creates every payment in it, since a draft payment already
+holds its share of the line, and then submits and completes each **outside** the transaction:
+`Payment.complete` is approve-class, so under `--segregation-of-duties` every split stops at `pending`
+by design, and a step refusal leaves that payment there with `stoppedAt` on a 201. A single write (the
+exact match, a one-allocation split) needs no unit. The console's `allOrNothingSentence` reads any of
+the three pointers. **Found live and fixed with it**: `suggestPaymentSpreads` cut its 30-line pool by
+date across every bank account, so open lines elsewhere crowded out the payment's own and the
+cross-account fallback offered a coincidence while hiding the real spread; the pool now ranks the
+line's own account first. Verified live as `crossengin_app`: a database fault on the second write left
+nothing recorded for both routes, 8 of 8 races refused the late write with nothing left, and the console
+showed the refusal. Open: the spread pool's 30-line cut is still silent, and only the statement import
+still answers 207 (by design: it is idempotent per line).
 
 ### Demoted, with the measurement that demoted them
 
@@ -16621,7 +16639,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 505 records; 426 Accepted, 79 Proposed (the
+title or status change cannot drift. 506 records; 427 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

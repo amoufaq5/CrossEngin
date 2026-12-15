@@ -11,9 +11,13 @@ const ADMIN = "00000000-0000-4000-8000-0000000000c1";
 const VIEWER = "00000000-0000-4000-8000-0000000000c2";
 const NOW = new Date("2026-12-13T10:00:00.000Z");
 
-async function harness(store: InMemoryEntityStore = new InMemoryEntityStore()) {
+async function harness(
+  store: InMemoryEntityStore = new InMemoryEntityStore(),
+  options: { readonly segregationOfDuties?: boolean } = {},
+) {
   const manifest = await loadBuiltinPack("erp-core");
   const { httpServer } = buildOperateHttpServer({
+    ...options,
     edgeTrust: "untrusted",
     manifest,
     store,
@@ -40,6 +44,41 @@ function send(server: OperateHttpServer, method: string, url: string, key: strin
     json: res.body === null || res.body.length === 0 ? {} : (JSON.parse(new TextDecoder().decode(res.body)) as Record<string, unknown>),
   }));
 }
+
+/**
+ * A store that runs a hook as a payment is updated, or as a record is created, inside whatever
+ * transaction the write is in — after the write's guards have decided, so a hook can stand in for
+ * another person writing at the same moment.
+ */
+class HookedStore extends InMemoryEntityStore {
+  onPaymentUpdate: ((id: string) => Promise<void>) | null = null;
+  onCreate: ((entity: string, record: Record<string, unknown>) => Promise<void>) | null = null;
+  override async update(tenantId: string, entity: string, id: string, patch: Record<string, unknown>) {
+    if (entity === "Payment" && this.onPaymentUpdate !== null) await this.onPaymentUpdate(id);
+    return super.update(tenantId, entity, id, patch);
+  }
+  override async updateIf(
+    tenantId: string,
+    entity: string,
+    id: string,
+    patch: Record<string, unknown>,
+    expected: Readonly<Record<string, unknown>>,
+  ) {
+    if (entity === "Payment" && this.onPaymentUpdate !== null) await this.onPaymentUpdate(id);
+    return super.updateIf(tenantId, entity, id, patch, expected);
+  }
+  override async create(tenantId: string, entity: string, record: Record<string, unknown>) {
+    if (this.onCreate !== null) await this.onCreate(entity, record);
+    return super.create(tenantId, entity, record);
+  }
+}
+
+/** Writes a draft payment straight into the store, bypassing every hook: another person's write. */
+const otherPersonsPayment = (store: InMemoryEntityStore, id: string, line: string, amount: string) =>
+  InMemoryEntityStore.prototype.create.call(store, TENANT, "Payment", {
+    id, direction: "inbound", amount, currency: "EUR", state: "draft",
+    bank_statement_line_id: line, created_at: NOW.toISOString(), updated_at: NOW.toISOString(),
+  });
 
 const CSV = "date,description,amount,reference,id\n2026-12-10,Acme Ltd,1250.00,INV-2026-00042,T1\n2026-12-11,Office rent,-900.00,,T2\n";
 
@@ -216,8 +255,10 @@ describe("splitting a line (ADR-0505)", () => {
     "2026-12-11,Acme Ltd,98.00,INV-F,S2\n" +
     "2026-12-12,Acme Ltd,60.00,INV-P,S3\n";
 
-  async function seeded() {
-    const h = await withAccount();
+  async function seeded(store?: InMemoryEntityStore, options?: { readonly segregationOfDuties?: boolean }) {
+    const h0 = await harness(store, options);
+    const acct = await send(h0.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR" });
+    const h = { ...h0, accountId: String(acct.json["id"]) };
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: h.accountId, format: "csv", content: SPLIT_CSV });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
     const lineOf = (amount: string) => String(lines.find((l) => l["amount"] === amount)?.["id"]);
@@ -317,6 +358,62 @@ describe("splitting a line (ADR-0505)", () => {
         allocations: [{ documentType: "invoice", documentId: b?.["id"], amount: "10.00" }],
       }),
     ).toMatchObject({ status: 403 });
+  });
+  const paymentsFor = async (store: InMemoryEntityStore, documentId: unknown) =>
+    (await store.listPage(TENANT, "Payment", { limit: 20, cursor: null, sort: [], filters: [] })).records.filter(
+      (p) => p["invoice_id"] === documentId,
+    );
+
+  it("rolls back the payments already created when a later one is refused, and records none (ADR-0512)", async () => {
+    const store = new HookedStore();
+    const h = await seeded(store);
+    const a = await h.inv("INV-A", "100.00");
+    const b = await h.inv("INV-B", "200.00");
+    const line = h.lineOf("300.00");
+    // Another clerk records 100.00 of the line while the first payment is written — after the
+    // split's checks — so the guard refuses the second payment; the first must not stand.
+    let raced = false;
+    store.onCreate = async (entity, record) => {
+      if (entity !== "Payment" || record["invoice_id"] !== a["id"] || raced) return;
+      raced = true;
+      await otherPersonsPayment(store, "pay-race", line, "100.00");
+    };
+    const r = await send(h.server, "POST", `/v1/bank-statements/lines/${line}/match`, "key-admin", {
+      allocations: [
+        { documentType: "invoice", documentId: a["id"], amount: "100.00" },
+        { documentType: "invoice", documentId: b["id"], amount: "200.00" },
+      ],
+    });
+    expect(raced).toBe(true);
+    expect(r.status).toBe(422);
+    expect(r.json).toMatchObject({ error: "bank_line_overallocated", documentId: b["id"] });
+    expect(String(r.json["detail"])).toContain("the payment for invoice INV-B was refused");
+    expect(String(r.json["detail"])).toContain("nothing in this split was recorded");
+    expect(await paymentsFor(store, a["id"])).toEqual([]);
+    expect(await paymentsFor(store, b["id"])).toEqual([]);
+    expect((await store.get(TENANT, "Invoice", String(a["id"])))?.["state"]).toBe("sent");
+  });
+
+  it("keeps a payment its creator may not complete, still recording the line, under segregation of duties", async () => {
+    // Payment.complete is approve-class, so with segregation of duties the person recording the
+    // split cannot complete what they created: each payment stops at pending, the line is recorded,
+    // and another person completes them. Only the creates are one transaction (ADR-0512).
+    const h = await seeded(undefined, { segregationOfDuties: true });
+    const a = await h.inv("INV-A", "100.00");
+    const b = await h.inv("INV-B", "200.00");
+    const line = h.lineOf("300.00");
+    const r = await send(h.server, "POST", `/v1/bank-statements/lines/${line}/match`, "key-admin", {
+      allocations: [
+        { documentType: "invoice", documentId: a["id"], amount: "100.00" },
+        { documentType: "invoice", documentId: b["id"], amount: "200.00" },
+      ],
+    });
+    expect(r.status).toBe(201);
+    expect(r.json).toMatchObject({ allocated: "300.00", remaining: "0.00", matchStatus: "matched" });
+    expect((r.json["payments"] as { state: string; stoppedAt?: string }[]).map((p) => [p.state, p.stoppedAt])).toEqual([
+      ["pending", "complete"],
+      ["pending", "complete"],
+    ]);
   });
 });
 
@@ -520,8 +617,8 @@ describe("suggesting and recording a spread (ADR-0509)", () => {
     "2026-12-12,Other Co,50.00,,S4\n" +
     "2026-12-13,Supplier,-400.00,,S5\n";
 
-  async function seeded() {
-    const h = await harness();
+  async function seeded(store?: InMemoryEntityStore) {
+    const h = await harness(store);
     const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR" });
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: THREE });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
@@ -602,6 +699,33 @@ describe("suggesting and recording a spread (ADR-0509)", () => {
     expect(await send(h.server, "POST", "/v1/bank-statements/payments/nope/spread", "key-admin", {
       lines: [{ lineId: h.s3, amount: "75.00" }, { lineId: h.s4, amount: "50.00" }],
     })).toMatchObject({ status: 404, json: { error: "bank_link_payment_unknown" } });
+  });
+
+  it("rolls back the shares already recorded when a later line is refused, and records none (ADR-0512)", async () => {
+    const store = new HookedStore();
+    const h = await seeded(store);
+    // Another clerk records 100.00 of the second line while the first share is written — after the
+    // spread's checks — so the second share no longer fits; the first must not stand.
+    let raced = false;
+    store.onCreate = async (entity, record) => {
+      if (entity !== "PaymentBankLine" || record["bank_statement_line_id"] !== h.s1 || raced) return;
+      raced = true;
+      await otherPersonsPayment(store, "pay-race", h.s2, "100.00");
+    };
+    const r = await send(h.server, "POST", `/v1/bank-statements/payments/${h.payId}/spread`, "key-admin", {
+      lines: [
+        { lineId: h.s1, amount: "600.00" },
+        { lineId: h.s2, amount: "250.00" },
+        { lineId: h.s3, amount: "150.00" },
+      ],
+    });
+    expect(raced).toBe(true);
+    expect(r.status).toBe(422);
+    expect(r.json).toMatchObject({ error: "bank_line_overallocated", lineId: h.s2 });
+    expect(String(r.json["detail"])).toContain(`the share on line ${h.s2} was refused`);
+    expect(String(r.json["detail"])).toContain("nothing in this spread was recorded");
+    const shares = (await store.listPage(TENANT, "PaymentBankLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
+    expect(shares).toEqual([]);
   });
 });
 
@@ -686,25 +810,6 @@ describe("several recorded payments making up one line (ADR-0510)", () => {
     expect(await combineOf([h.a, h.b])).toMatchObject({ status: 201 });
     expect(await combineOf([h.a, h.b])).toMatchObject({ status: 409, json: { error: "bank_line_already_matched" } });
   });
-
-  /** A store that runs a hook as a payment is updated, inside whatever transaction the update is in. */
-  class HookedStore extends InMemoryEntityStore {
-    onPaymentUpdate: ((id: string) => Promise<void>) | null = null;
-    override async update(tenantId: string, entity: string, id: string, patch: Record<string, unknown>) {
-      if (entity === "Payment" && this.onPaymentUpdate !== null) await this.onPaymentUpdate(id);
-      return super.update(tenantId, entity, id, patch);
-    }
-    override async updateIf(
-      tenantId: string,
-      entity: string,
-      id: string,
-      patch: Record<string, unknown>,
-      expected: Readonly<Record<string, unknown>>,
-    ) {
-      if (entity === "Payment" && this.onPaymentUpdate !== null) await this.onPaymentUpdate(id);
-      return super.updateIf(tenantId, entity, id, patch, expected);
-    }
-  }
 
   const linkedTo = async (store: InMemoryEntityStore, line: string) =>
     (await store.listPage(TENANT, "Payment", { limit: 20, cursor: null, sort: [], filters: [] })).records

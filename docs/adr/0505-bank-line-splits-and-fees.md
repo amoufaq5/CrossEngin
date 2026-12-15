@@ -154,7 +154,7 @@ Not run on `--store pg-columns`, where an upgrade needs `column-schema` and the 
 
 ## Open questions
 
-1. **Recording a split is not atomic.** Each payment is its own write; a refusal part-way leaves the
+1. **Closed by ADR-0512** (the payments' creates are one transaction; submit and complete stay per payment). **Recording a split is not atomic.** Each payment is its own write; a refusal part-way leaves the
    earlier ones recorded and says so (`207`). One transaction across several dispatched handlers needs
    a dispatcher that shares a transaction, which ADR-0502's does not.
 2. **The 3% fee bound is a constant.** A deployment whose wires routinely cost more is offered no

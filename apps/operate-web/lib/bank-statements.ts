@@ -185,9 +185,9 @@ export interface SpreadResultLine {
   readonly amount: string;
   readonly remaining: string;
   readonly matchStatus: LineMatchStatus;
-  readonly refusal?: { readonly code: string; readonly detail: string | null } | null;
 }
 
+/** Since ADR-0512 a spread records every line or answers a refusal, so every line here was recorded. */
 export interface SpreadResult {
   readonly lines: readonly SpreadResultLine[];
   readonly recorded: string;
@@ -230,9 +230,13 @@ export interface MatchResult {
   readonly refusal?: { readonly code: string; readonly detail: string | null };
 }
 
+/**
+ * One payment of a split. Since ADR-0512 every payment was created (a split creates all of them or
+ * answers a refusal); `stoppedAt` says a later step was refused and the payment waits there.
+ */
 export interface SplitPaymentResult {
   readonly documentId: string;
-  readonly paymentId: string | null;
+  readonly paymentId: string;
   readonly state?: string;
   readonly stoppedAt?: string;
   readonly refusal?: { readonly code: string; readonly detail: string | null } | null;
@@ -309,9 +313,8 @@ export function linkPayment(
 }
 
 /**
- * Records one payment over several lines at once, as the signed-in person (ADR-0509). The server
- * checks every line before writing any; a 207 means one was refused part-way and what was recorded
- * stands.
+ * Records one payment over several lines at once, as the signed-in person (ADR-0509). Every share
+ * is written in one transaction (ADR-0512): a refusal records nothing and names the line refused.
  */
 export function spreadPayment(
   paymentId: string,
@@ -324,8 +327,8 @@ export function spreadPayment(
 
 /**
  * Records several payments on one line at once, as the signed-in person (ADR-0510), each with all of
- * its cash not yet on a line. The server checks every payment before writing any; a 207 means one was
- * refused part-way and what was recorded stands.
+ * its cash not yet on a line, in one transaction (ADR-0511): a refusal records nothing and names the
+ * payment refused.
  */
 export function combinePayments(
   lineId: string,
@@ -336,7 +339,10 @@ export function combinePayments(
   });
 }
 
-/** Records a split of the line as the signed-in person: one payment per allocation, the fee on one. */
+/**
+ * Records a split of the line as the signed-in person: one payment per allocation, the fee on one. The
+ * payments are created in one transaction (ADR-0512): a refusal creates none and names the document.
+ */
 export function recordSplit(
   lineId: string,
   allocations: readonly SplitAllocation[],

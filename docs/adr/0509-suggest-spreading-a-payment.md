@@ -147,7 +147,7 @@ person to approve.
 
 ## Open questions
 
-1. A spread is not one transaction (consequence 2). A refused share after the first leaves the
+1. **Closed by ADR-0512**, which makes a spread one transaction. A spread is not one transaction (consequence 2). A refused share after the first leaves the
    earlier ones. On a completed payment those cannot be removed, so the person finishes by linking
    the rest.
 2. The window is 14 days and fixed. A payment booked in parts further apart is linked line by line.

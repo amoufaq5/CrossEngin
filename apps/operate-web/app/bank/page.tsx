@@ -48,11 +48,16 @@ function sentence(err: unknown): string {
 }
 
 /**
- * A refused combine (ADR-0511): it records the whole set or nothing, so the sentence says nothing was
- * recorded and gives the server's own detail, which names the payment refused.
+ * A refused split, spread or combine (ADR-0511, ADR-0512): each records the whole set or nothing, so
+ * the sentence is the server's own detail — which names what was refused and says nothing was
+ * recorded — and the usual remedy. The server points at the refused write with `paymentId`,
+ * `lineId` or `documentId`.
  */
-function combineSentence(err: unknown): string {
-  if (err instanceof ApiError && typeof err.fields["paymentId"] === "string") {
+function allOrNothingSentence(err: unknown): string {
+  if (
+    err instanceof ApiError &&
+    ["paymentId", "lineId", "documentId"].some((k) => typeof err.fields[k] === "string")
+  ) {
     const explained = explainRefusal(err);
     const detail = err.detail !== "" ? err.detail : (explained?.what ?? "a payment was refused");
     const why = /[.!?]$/.test(detail) ? detail : `${detail}.`;
@@ -237,9 +242,7 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
     const s = stopped.find((p) => p.stoppedAt !== undefined || (p.refusal ?? null) !== null);
     if (s === undefined) return null;
     const why = s.refusal?.detail ?? s.refusal?.code ?? "refused";
-    return s.stoppedAt !== undefined
-      ? `A payment was created, but its ${s.stoppedAt} step was refused (${why}); finish it from the payment.`
-      : `Not every payment was recorded (${why}); what was recorded stands.`;
+    return `A payment was created, but its ${s.stoppedAt ?? "next"} step was refused (${why}); finish it from the payment.`;
   };
   const match = (c: MatchCandidate) => {
     setBusy(true);
@@ -268,17 +271,12 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
     setBusy(true);
     setError(null);
     spreadPayment(s.paymentId, s.lines)
-      .then((r) => {
-        const refused = r.lines.find((l) => (l.refusal ?? null) !== null);
-        setNote(
-          refused === undefined
-            ? null
-            : `${r.recorded} was recorded before a line was refused (${refused.refusal?.detail ?? refused.refusal?.code ?? "refused"}); what was recorded stands.`,
-        );
+      .then(() => {
+        setNote(null);
         setOptions(null);
         onMatched();
       })
-      .catch((e: unknown) => setError(sentence(e)))
+      .catch((e: unknown) => setError(allOrNothingSentence(e)))
       .finally(() => setBusy(false));
   };
   const combine = (s: CombineSuggestion) => {
@@ -293,7 +291,7 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
         setOptions(null);
         onMatched();
       })
-      .catch((e: unknown) => setError(combineSentence(e)))
+      .catch((e: unknown) => setError(allOrNothingSentence(e)))
       .finally(() => setBusy(false));
   };
   const split = (allocations: readonly SplitAllocation[], fee: string) => {
@@ -305,7 +303,7 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
         setOptions(null);
         onMatched();
       })
-      .catch((e: unknown) => setError(sentence(e)))
+      .catch((e: unknown) => setError(allOrNothingSentence(e)))
       .finally(() => setBusy(false));
   };
 

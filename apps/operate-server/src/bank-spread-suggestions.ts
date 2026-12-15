@@ -132,10 +132,15 @@ export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): Sugges
     const target = p.unrecordedCents - here.remainingCents;
     // A payment the line can hold whole is a link, not a spread.
     if (target <= 0n) continue;
+    // Lines on this line's own bank account come first, then by date: the pool is cut at
+    // BANK_SPREAD_LINE_POOL, and cutting by date alone let open lines on other accounts crowd out
+    // the payment's own ones, so the cross-account fallback below offered a coincidence and hid the
+    // real spread (found live in ADR-0512).
     const pool = near
       .filter((l) => !p.recordsLines.has(l.lineId) && l.remainingCents <= target)
       .sort(
         (a, b) =>
+          Number(b.bankAccountId === here.bankAccountId) - Number(a.bankAccountId === here.bankAccountId) ||
           (daysApart(here.bookingDate, a.bookingDate) ?? 0) - (daysApart(here.bookingDate, b.bookingDate) ?? 0) ||
           a.lineId.localeCompare(b.lineId),
       )

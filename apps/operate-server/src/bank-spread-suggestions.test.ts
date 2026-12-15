@@ -163,6 +163,20 @@ describe("suggestPaymentSpreads", () => {
     expect(both.suggestions.map((s) => [s.lines.map((l) => l.lineId), s.sameBankAccount])).toEqual([[["L1", "L3"], true]]);
   });
 
+  it("keeps the line's own account's lines in the pool however many other accounts' lines are nearer", () => {
+    // The live case of ADR-0512: dozens of open lines on other accounts booked the same day, sorted
+    // ahead of this account's by id, used to fill the pool and leave only a cross-account coincidence.
+    const crowd = Array.from({ length: 40 }, (_, i) =>
+      line(`A${String(i).padStart(2, "0")}`, 40_000n, "2026-03-10", { bankAccountId: "acct-2" }),
+    );
+    const r = suggestPaymentSpreads({
+      line: line("L1", 60_000n),
+      otherLines: [...crowd, line("Z2", 25_000n, "2026-03-12"), line("Z3", 15_000n, "2026-03-12")],
+      payments: [payment("P1", 100_000n)],
+    });
+    expect(r.suggestions.map((s) => [s.lines.map((l) => l.lineId), s.sameBankAccount])).toEqual([[["L1", "Z2", "Z3"], true]]);
+  });
+
   it("stops at its suggestion limit", () => {
     const others = Array.from({ length: 12 }, (_, i) => line(`L${(i + 2).toString()}`, 10_000n));
     const r = suggestPaymentSpreads({

@@ -132,8 +132,8 @@ Live on PG 16 with the shipped compose, the API connecting as `crossengin_app`, 
 
 ## Open questions
 
-1. ADR-0509's spread and ADR-0505's split match still commit per write. Both can use the same unit,
-   which would remove the last 207 answers in the bank routes.
+1. ~~ADR-0509's spread and ADR-0505's split match still commit per write.~~ **Closed by ADR-0512.**
+   Only the statement import still answers a 207, by design: it is idempotent per line.
 2. A unit is all-or-nothing. A caller wanting "keep what succeeded" would need savepoints.
 3. A unit cannot span two tenants, and refuses to.
 4. `--store pg-columns` is not verified live.

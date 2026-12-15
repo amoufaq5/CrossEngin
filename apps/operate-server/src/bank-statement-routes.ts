@@ -156,14 +156,19 @@ class Answered extends Error {
   }
 }
 
-/** A combine's write refused inside its transaction; thrown so the transaction rolls back. */
-class CombineRefused extends Error {
+/**
+ * One write of a several-write act (a split, a spread or a combine) refused inside the act's
+ * transaction; thrown so the transaction rolls back (ADR-0511, ADR-0512). `label` names what was
+ * refused in the answer's sentence and `pointer` is the field a client reads to find it.
+ */
+class UnitRefused extends Error {
   constructor(
-    readonly payment: { readonly paymentId: string; readonly payment: Readonly<Record<string, unknown>> },
+    readonly label: string,
+    readonly pointer: Readonly<Record<string, string>>,
     readonly output: HandlerOutput,
     readonly refusal: { readonly code: string; readonly detail: string | null },
   ) {
-    super("combine refused");
+    super("unit refused");
   }
 }
 
@@ -193,6 +198,40 @@ export function buildBankStatementRoutes(
     if (dispatcher === null)
       return refuse(503, "bank_statements_unavailable", "this gateway is not ready to answer");
     return { principal, dispatcher, requestId };
+  };
+
+  /**
+   * Runs several writes as one transaction (ADR-0511): `fn` throws a `UnitRefused` for the first write
+   * refused, which rolls back every write before it, and the answer is that write's own status and
+   * code, naming it, with nothing recorded. Returns `null` when every write landed. A store with no
+   * transaction cannot promise that, so the act is refused rather than written piecemeal.
+   */
+  const inOneTransaction = async (
+    c: Caller,
+    act: string,
+    fn: () => Promise<void>,
+  ): Promise<HandlerOutput | null> => {
+    const atomically = c.dispatcher.atomically;
+    if (atomically === null) {
+      return refuse(
+        503,
+        "bank_statements_unavailable",
+        `this deployment's store cannot record a ${act} in one transaction`,
+      );
+    }
+    try {
+      await atomically(c.principal.tenantId!, fn);
+      return null;
+    } catch (err) {
+      if (!(err instanceof UnitRefused)) throw err;
+      return json(err.output.kind === "json" ? err.output.status : 500, {
+        error: err.refusal.code,
+        detail:
+          `${err.label} was refused${err.refusal.detail !== null ? `: ${err.refusal.detail}` : ""}` +
+          ` — nothing in this ${act} was recorded`,
+        ...err.pointer,
+      });
+    }
   };
 
   const call = async (
@@ -1025,13 +1064,24 @@ export function buildBankStatementRoutes(
 
   const invalid = (detail: string) => refuse(422, "bank_allocation_invalid", detail);
 
+  /**
+   * Records a split's payments (ADR-0505) — one per allocation, the fee on the largest — and then takes
+   * each through submit and complete as the caller. The creates are what record the line (a draft
+   * payment already holds its share of it), and since ADR-0512 several of them are one transaction: a
+   * create refused part-way (another split took the line first, a document moved) rolls back the ones
+   * before it and the answer is that refusal, with nothing recorded. Submit and complete are each
+   * payment's own lifecycle and stay separate acts: a refusal there — segregation of duties, since
+   * `Payment.complete` is approve-class and its creator may not complete it, or a closed period —
+   * leaves that payment where it stopped, still recording its part of the line, and says so; a person
+   * finishes it from the payment. Answers the refusal itself when a create was refused.
+   */
   const recordAllocations = async (
     c: Caller,
     line: Rec,
     st: LineStanding,
     allocations: readonly Allocation[],
     fee: bigint,
-  ) => {
+  ): Promise<{ readonly results: readonly Record<string, unknown>[] } | HandlerOutput> => {
     const lineId = String(line["id"]);
     const currency = (str(line, "currency") ?? "").toUpperCase();
     // The fee rides on the largest allocation: on money in it must be less than that payment's
@@ -1040,41 +1090,51 @@ export function buildBankStatementRoutes(
     allocations.forEach((a, i) => {
       if (a.amount > (allocations[feeIndex]?.amount ?? 0n)) feeIndex = i;
     });
+    const docs: (Rec | null)[] = [];
+    for (const a of allocations) docs.push(await read(c, a.documentType, a.documentId));
+    const bodyFor = (a: Allocation, i: number) => ({
+      direction: st.inbound ? "inbound" : "outbound",
+      method: "bank_transfer",
+      amount: renderCents(a.amount),
+      ...(i === feeIndex && fee > 0n ? { [PAYMENT_FEE_FIELD]: renderCents(fee) } : {}),
+      currency,
+      [a.documentType === "invoice" ? "invoice_id" : "bill_id"]: a.documentId,
+      ...(a.documentType === "invoice" && str(docs[i], "account_id") !== null
+        ? { account_id: str(docs[i], "account_id") }
+        : {}),
+      bank_statement_line_id: lineId,
+      ...(str(line, "reference") !== null ? { reference: str(line, "reference") } : {}),
+    });
+
+    const created: string[] = [];
+    if (allocations.length === 1) {
+      // One write needs no transaction of its own: a refusal is the caller's, as the payment route gave it.
+      const out = await call(c, "payment.create", {}, bodyFor(allocations[0]!, 0));
+      if (refusalOf(out) !== null) return out;
+      const id = writtenRecordId(out);
+      if (id === null) throw new Error("payment.create answered with no record id");
+      created.push(id);
+    } else {
+      const refused = await inOneTransaction(c, "split", async () => {
+        for (const [i, a] of allocations.entries()) {
+          const out = await call(c, "payment.create", {}, bodyFor(a, i));
+          const refusal = refusalOf(out);
+          if (refusal !== null) {
+            const doc = docs[i];
+            const number =
+              str(doc, a.documentType === "invoice" ? "invoice_number" : "bill_number") ?? a.documentId;
+            throw new UnitRefused(`the payment for ${a.documentType} ${number}`, { documentId: a.documentId }, out, refusal);
+          }
+          const id = writtenRecordId(out);
+          if (id === null) throw new Error("payment.create answered with no record id");
+          created.push(id);
+        }
+      });
+      if (refused !== null) return refused;
+    }
+
     const results: Record<string, unknown>[] = [];
-    let complete = true;
-    let firstRefused: HandlerOutput | null = null;
-    for (const [i, a] of allocations.entries()) {
-      const doc = await read(c, a.documentType, a.documentId);
-      const created = await call(
-        c,
-        "payment.create",
-        {},
-        {
-          direction: st.inbound ? "inbound" : "outbound",
-          method: "bank_transfer",
-          amount: renderCents(a.amount),
-          ...(i === feeIndex && fee > 0n ? { [PAYMENT_FEE_FIELD]: renderCents(fee) } : {}),
-          currency,
-          [a.documentType === "invoice" ? "invoice_id" : "bill_id"]: a.documentId,
-          ...(a.documentType === "invoice" && str(doc, "account_id") !== null
-            ? { account_id: str(doc, "account_id") }
-            : {}),
-          bank_statement_line_id: lineId,
-          ...(str(line, "reference") !== null ? { reference: str(line, "reference") } : {}),
-        },
-      );
-      const paymentId = writtenRecordId(created);
-      if (paymentId === null) {
-        // Refused before it was written (another split took the line first, a document moved): what
-        // was recorded stands and says so; nothing after it is attempted.
-        results.push({ documentId: a.documentId, paymentId: null, refusal: refusalOf(created) });
-        firstRefused = created;
-        complete = false;
-        break;
-      }
-      // Submit and complete as the same person. A refusal at either step (segregation of duties, a
-      // closed period) leaves the payment where it stopped and says so: the line is still recorded
-      // by it, because the payment names it, and a person finishes it from the payment itself.
+    for (const [i, paymentId] of created.entries()) {
       let state = "draft";
       let stopped: Record<string, unknown> = {};
       for (const step of ["submit", "complete"] as const) {
@@ -1082,14 +1142,13 @@ export function buildBankStatementRoutes(
         const r = refusalOf(out);
         if (r !== null) {
           stopped = { stoppedAt: step, refusal: r };
-          complete = false;
           break;
         }
         state = step === "submit" ? "pending" : "completed";
       }
-      results.push({ documentId: a.documentId, paymentId, state, ...stopped });
+      results.push({ documentId: allocations[i]!.documentId, paymentId, state, ...stopped });
     }
-    return { results, complete, firstRefused };
+    return { results };
   };
 
   const match: Handler = guarded(async ({ principal, params, parsedBody, request }) => {
@@ -1135,16 +1194,15 @@ export function buildBankStatementRoutes(
           `the ${exact.data.documentType} is not open in the line's currency with exactly what is left of the line (${renderCents(st.remaining)}) outstanding; record a split instead`,
         );
       }
-      const { results, firstRefused } = await recordAllocations(
+      const recorded = await recordAllocations(
         c,
         l,
         st,
         [{ documentType: settles, documentId: exact.data.documentId, amount: st.remaining }],
         0n,
       );
-      // Refused before anything was written: the caller's own refusal, as the payment route gave it.
-      if (firstRefused !== null) return firstRefused;
-      const { documentId: _d, ...rest } = results[0] ?? {};
+      if ("kind" in recorded) return recorded;
+      const { documentId: _d, ...rest } = recorded.results[0] ?? {};
       return json(201, rest);
     }
 
@@ -1191,11 +1249,11 @@ export function buildBankStatementRoutes(
         );
       }
     }
-    const { results, complete, firstRefused } = await recordAllocations(c, l, st, allocations, fee);
-    if (firstRefused !== null && results.every((r) => r["paymentId"] === null)) return firstRefused;
+    const recorded = await recordAllocations(c, l, st, allocations, fee);
+    if ("kind" in recorded) return recorded;
     const after = standingOf(l, await holdersOfLine(c, String(l["id"])));
-    return json(complete ? 201 : 207, {
-      payments: results,
+    return json(201, {
+      payments: recorded.results,
       fee: renderCents(fee),
       allocated: renderCents(after.allocated),
       remaining: renderCents(after.remaining),
@@ -1307,8 +1365,9 @@ export function buildBankStatementRoutes(
    * checked before the first share is written — every line visible, in the payment's direction and
    * currency, not already recorded by it, each amount no more than what is left of its line, and the
    * total no more than the payment's unrecorded cash — so a refusal on those grounds records nothing.
-   * The guards decide again as each share is written; a share refused there (another person took the
-   * line in between) stops the spread, and what was recorded stands and is reported with a 207.
+   * The guards decide again as each share is written, and since ADR-0512 every share is inside one
+   * transaction: a share refused there (another person took the line in between) rolls back the ones
+   * before it, and the answer is that share's refusal with nothing recorded.
    */
   const spread: Handler = guarded(async ({ principal, params, parsedBody, request }) => {
     const c = callerOf(principal, request.id);
@@ -1391,36 +1450,38 @@ export function buildBankStatementRoutes(
       );
     }
 
-    const results: Record<string, unknown>[] = [];
-    let firstRefused: HandlerOutput | null = null;
-    for (const a of asked) {
-      const lineId = String(a.line["id"]);
-      const out = await call(
-        c,
-        "paymentBankLine.create",
-        {},
-        { payment_id: paymentId, bank_statement_line_id: lineId, amount: renderCents(a.amount) },
-      );
-      const refusal = refusalOf(out);
-      if (refusal !== null) {
-        results.push({ lineId, shareId: null, amount: renderCents(a.amount), refusal });
-        firstRefused = out;
-        break;
+    const written: { readonly line: Rec; readonly shareId: string | null; readonly amount: bigint }[] = [];
+    const refused = await inOneTransaction(c, "spread", async () => {
+      for (const a of asked) {
+        const lineId = String(a.line["id"]);
+        const out = await call(
+          c,
+          "paymentBankLine.create",
+          {},
+          { payment_id: paymentId, bank_statement_line_id: lineId, amount: renderCents(a.amount) },
+        );
+        const refusal = refusalOf(out);
+        if (refusal !== null) throw new UnitRefused(`the share on line ${lineId}`, { lineId }, out, refusal);
+        written.push({ line: a.line, shareId: writtenRecordId(out), amount: a.amount });
       }
-      results.push({ lineId, shareId: writtenRecordId(out), amount: renderCents(a.amount) });
-    }
-    if (firstRefused !== null && results.length === 1) return firstRefused;
-    const recorded = results.filter((r) => r["shareId"] !== null && r["shareId"] !== undefined);
+    });
+    if (refused !== null) return refused;
     const after = await holdersOf(c, [...ids]);
-    return json(firstRefused === null ? 201 : 207, {
+    return json(201, {
       payment: paymentSummary((await read(c, "payment", paymentId)) ?? payment),
-      lines: results.map((r) => {
-        const line = asked.find((a) => String(a.line["id"]) === r["lineId"])!.line;
-        const st = standingOf(line, after.get(String(r["lineId"])) ?? []);
-        return { ...r, remaining: renderCents(st.remaining), matchStatus: statusOf(st) };
+      lines: written.map((w) => {
+        const lineId = String(w.line["id"]);
+        const st = standingOf(w.line, after.get(lineId) ?? []);
+        return {
+          lineId,
+          shareId: w.shareId,
+          amount: renderCents(w.amount),
+          remaining: renderCents(st.remaining),
+          matchStatus: statusOf(st),
+        };
       }),
-      recorded: renderCents(recorded.reduce((sum, r) => sum + (cents(r["amount"]) ?? 0n), 0n)),
-      unrecorded: renderCents(open - recorded.reduce((sum, r) => sum + (cents(r["amount"]) ?? 0n), 0n)),
+      recorded: renderCents(total),
+      unrecorded: renderCents(open - total),
     });
   });
 
@@ -1533,43 +1594,25 @@ export function buildBankStatementRoutes(
     }
 
     // One transaction for every write (ADR-0511): a refusal on any payment rolls back the ones
-    // before it, so the line is recorded by the whole set or not at all. A store with no
-    // transaction cannot promise that, so it is refused rather than written piecemeal.
-    const atomically = c.dispatcher.atomically;
-    if (atomically === null) {
-      return refuse(
-        503,
-        "bank_statements_unavailable",
-        "this deployment's store cannot record several payments in one transaction",
-      );
-    }
-    try {
-      await atomically(c.principal.tenantId!, async () => {
-        for (const p of planned) {
-          const out = p.whole
-            ? await call(c, "payment.update", { id: p.paymentId }, { bank_statement_line_id: lineId })
-            : await call(
-                c,
-                "paymentBankLine.create",
-                {},
-                { payment_id: p.paymentId, bank_statement_line_id: lineId, amount: renderCents(p.amount) },
-              );
-          const refusal = refusalOf(out);
-          if (refusal !== null) throw new CombineRefused(p, out, refusal);
+    // before it, so the line is recorded by the whole set or not at all.
+    const refused = await inOneTransaction(c, "combine", async () => {
+      for (const p of planned) {
+        const out = p.whole
+          ? await call(c, "payment.update", { id: p.paymentId }, { bank_statement_line_id: lineId })
+          : await call(
+              c,
+              "paymentBankLine.create",
+              {},
+              { payment_id: p.paymentId, bank_statement_line_id: lineId, amount: renderCents(p.amount) },
+            );
+        const refusal = refusalOf(out);
+        if (refusal !== null) {
+          const number = str(p.payment, "payment_number") ?? p.paymentId;
+          throw new UnitRefused(`payment ${number}`, { paymentId: p.paymentId }, out, refusal);
         }
-      });
-    } catch (err) {
-      if (!(err instanceof CombineRefused)) throw err;
-      const status = err.output.kind === "json" ? err.output.status : 500;
-      const number = str(err.payment.payment, "payment_number") ?? err.payment.paymentId;
-      return json(status, {
-        error: err.refusal.code,
-        detail:
-          `payment ${number} was refused${err.refusal.detail !== null ? `: ${err.refusal.detail}` : ""}` +
-          " — nothing in this combine was recorded",
-        paymentId: err.payment.paymentId,
-      });
-    }
+      }
+    });
+    if (refused !== null) return refused;
     const after = standingOf(l, await holdersOfLine(c, lineId));
     return json(201, {
       payments: planned.map((p) => ({
