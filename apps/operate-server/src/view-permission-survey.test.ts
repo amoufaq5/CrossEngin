@@ -336,9 +336,9 @@ describe("the shipped packs", () => {
       totalViews += survey.viewCount;
     }
     expect(BUILTIN_PACK_NAMES).toHaveLength(7);
-    // 132 as measured on the resolved lineages, 139 since ADR-0504's bank statement line list. Pinned so a pack that starts declaring an override
+    // 132 as measured on the resolved lineages, 139 since ADR-0504's bank statement line list, 146 since ADR-0522's stock movement list. Pinned so a pack that starts declaring an override
     // moves this figure rather than slipping past the assertions above.
-    expect(totalViews).toBe(139);
+    expect(totalViews).toBe(146);
   });
 
   it("prints the affirmative line for the shipped compose default", async () => {

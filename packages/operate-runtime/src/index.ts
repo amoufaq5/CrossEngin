@@ -26,6 +26,7 @@ export * from "./settings-defaults.js";
 export * from "./write-guards.js";
 export * from "./write-effects.js";
 export * from "./inventory.js";
+export * from "./stock-trace.js";
 export * from "./posting-period.js";
 export * from "./entity-events.js";
 export * from "./job-invoke-handler.js";

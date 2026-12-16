@@ -129,6 +129,7 @@ import {
   threeWayMatchGuard,
   type InventoryConfig,
 } from "./inventory.js";
+import { custodyLocationGuard, stockMovementTraceGuard, stockTraceShape } from "./stock-trace.js";
 import {
   buildOpenApiHandler,
   OPENAPI_OPERATION_ID,
@@ -675,6 +676,13 @@ function defaultWriteGuards(
   // cannot recur), and a bill matched to order lines is checked against them on approval.
   const inventory = inventoryShape(manifest);
   if (inventory.ledger) guards.push(stockMovementLedgerGuard());
+  // What moved and who moved it (ADR-0522): lot, expiry and serials against the item's tracking, a
+  // transfer-in against the transfer-out it names, a disbursement's recipient and a destruction's
+  // witness; and one active custody location per employee. Each group only where the manifest has
+  // its fields, so a tenant's own manifest without them is not refused over them.
+  const trace = stockTraceShape(manifest);
+  if (inventory.ledger && (trace.tracking || trace.pairing || trace.samples)) guards.push(stockMovementTraceGuard(trace));
+  if (trace.custody) guards.push(custodyLocationGuard());
   if (inventory.goodsReceipt) {
     guards.push(
       lockedDocumentGuard({
@@ -710,6 +718,8 @@ function inventoryConfigFor(settingsStore: SettingsStore | undefined): Inventory
         ...(f.grniAccountCode !== undefined ? { grni: f.grniAccountCode } : {}),
         ...(f.inventoryVarianceAccountCode !== undefined ? { variance: f.inventoryVarianceAccountCode } : {}),
         ...(f.expenseAccountCode !== undefined ? { expense: f.expenseAccountCode } : {}),
+        ...(f.sampleDisbursementAccountCode !== undefined ? { sampleDisbursement: f.sampleDisbursementAccountCode } : {}),
+        ...(f.inventoryWriteOffAccountCode !== undefined ? { writeOff: f.inventoryWriteOffAccountCode } : {}),
       };
     },
     resolvePolicy: async (tenantId) => inventoryPolicyFrom((await settingsStore.get(tenantId)).inventory),

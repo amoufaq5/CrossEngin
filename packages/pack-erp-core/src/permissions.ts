@@ -101,6 +101,12 @@ export const STOCK_MOVEMENT_PERMISSIONS: EntityPermissions = {
   create: { roles: STOCK_WRITERS },
   update: { roles: STOCK_WRITERS },
   delete: { roles: ADMIN_ONLY },
+  fields: {
+    // Who a sample went to identifies a prescriber, so it is classified (its value stays out of the
+    // retained audit trail after an erasure, ADR-0428) and read by the people who move stock, not by
+    // the general observer or procurement (ADR-0522).
+    recipient_reference: { read: { roles: STOCK_WRITERS }, update: { roles: STOCK_WRITERS } },
+  },
 };
 
 // ---- Procurement -------------------------------------------------------------

@@ -132,6 +132,16 @@ export const FinanceSettingsSchema = z
     /** LedgerAccount.account_code for purchase price variance, stock adjustments and standard-cost revaluation. */
     inventoryVarianceAccountCode: z.string().max(32).optional(),
     /**
+     * LedgerAccount.account_code debited at standard cost when a sample is handed to a prescriber (a
+     * `sample_disbursement` movement); absent, the operating expense code (ADR-0522).
+     */
+    sampleDisbursementAccountCode: z.string().max(32).optional(),
+    /**
+     * LedgerAccount.account_code debited at standard cost when stock is destroyed (a `destruction`
+     * movement); absent, the inventory variance code (ADR-0522).
+     */
+    inventoryWriteOffAccountCode: z.string().max(32).optional(),
+    /**
      * Per-jurisdiction default tax GL accounts: maps a TaxCode's `jurisdiction` to a
      * LedgerAccount.account_code. Sits between the per-code `gl_account_code` (most
      * specific) and the document default tax account (least specific) in recognition.

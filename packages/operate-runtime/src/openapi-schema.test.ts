@@ -233,8 +233,9 @@ describe("entitySchemas over the real erp-core pack", () => {
         entitySchemas(e, traits, null, surfaceOf(e)).response.properties ?? {},
       ).length;
     }
-    expect(own).toBe(452);
-    expect(resolved).toBe(668);
+    // 452 and 668 until ADR-0522 added ten inventory fields.
+    expect(own).toBe(462);
+    expect(resolved).toBe(678);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });
@@ -273,7 +274,8 @@ describe("entitySchemas over the real erp-core pack", () => {
       required += entitySchemas(e, traits, null, surfaceOf(e)).create.required?.length ?? 0;
     }
     // 395 and 139 until ADR-0504 added BankAccount and BankStatementLine.
-    expect(declared).toBe(412);
+    // 412 until ADR-0522's Item.expiry_tracked, which carries a default.
+    expect(declared).toBe(413);
     expect(required).toBe(noDefault);
     expect(required).toBe(149);
   });

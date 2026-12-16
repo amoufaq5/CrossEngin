@@ -16687,6 +16687,37 @@ issuer is `https://<DOMAIN>/`), and the integrations to repoint. The redirect li
 
 **The starter chart gains sales and marketing expense accounts (ADR-0521).** Five expense accounts, 6210 Travel and accommodation, 6220 Meals and hospitality with healthcare professionals, 6230 Congresses and events, 6240 Promotional materials and 6250 Other sales and marketing expenses, join `STARTER_ACCOUNTS_WITHOUT_SETTING` (chart version `2026-12`, 27 accounts). No ERP posting reads them; the pharma CRM proposes them as its default category-to-account map and a company may repoint any category. Rerunning the starter chart on an existing workspace adds only the codes it lacks.
 
+**A stock movement says what moved, and whose custody it left (ADR-0522).** For the pharma CRM's
+samples. `StockMovement` gains `lot_number`, `expiry_date` and `serial_numbers`, and `Item` gains
+`expiry_tracked`. `stockMovementTraceGuard` (`operate-runtime/src/stock-trace.ts`) holds a directly
+written movement to its item's `tracking` (`stock_lot_required`, `stock_expiry_required`,
+`stock_serials_required`, `stock_serials_count_mismatch`, `stock_serials_duplicated`,
+`stock_tracking_not_declared`), and one lot to one expiry (`409 stock_lot_expiry_conflict`).
+**Per-lot balances are out of scope, by measurement**: the goods receipt, its cancellation, the
+shipment and a level edit move stock with no lot, so a per-lot balance would be partial. A
+`transfer_in` may name `transfer_out_movement_id`, and a `transfer_out` may name its
+`destination_warehouse_id`. The out's row is locked; an incoherent pair is
+`stock_transfer_pair_mismatch` (`mismatch` is type, item, quantity, lot, expiry, serials, warehouse
+or destination), and a second receipt is `409 stock_transfer_already_received`.
+`stock_movement.list` sorts by `created_at`, so a client polls
+`?warehouse_id=&created_at[gte]=<watermark − overlap>` and pages by cursor. `Warehouse` gains the
+`field_custody` type and `custodian_employee_id` (an `Employee`, not `meta.users`), with one active
+custody location per employee, decided under a lock on the employee's row
+(`409 custody_location_exists`). `stock_insufficient` now carries
+`shortfall {itemId, sku, warehouseId, warehouseCode, available, requested, lotNumber}` from all four
+raising sites, through a new `facts` field on `PostingRefused` and `WriteGuardBlock` that is spread
+before `error` and `detail`. `sample_disbursement` (requires `recipient_reference`, classified `pii`)
+and `destruction` (requires a responsible employee and a different, active witness) take stock out.
+`STOCK_MOVEMENT_TYPES`, with the total maps `MOVEMENT_TYPE_POSTING` and `MOVEMENT_TYPE_FIELDS`, is
+fenced against the pack's enum. The two post at standard cost: Dr `sampleDisbursementAccountCode`
+(6240, else the expense code) or Dr `inventoryWriteOffAccountCode` (the new 5200, else the variance
+code), Cr inventory. The chart is version `2026-12-2`, 28 accounts. **Found live**: the column store
+trigram-indexed an array of `VARCHAR`, whose `::text` cast is not IMMUTABLE, so `column-schema` failed
+on the first array field in any pack; arrays are excluded now. Verified live on PG 16 as
+`crossengin_app` on both stores: 25 of 25 checks each, two concurrency races, and a pg-columns
+upgrade. Open: per-lot balances, the work-order job on tracked items, and an agent that cannot be
+limited to some movement types.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16710,7 +16741,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 515 records; 436 Accepted, 79 Proposed (the
+title or status change cannot drift. 516 records; 437 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

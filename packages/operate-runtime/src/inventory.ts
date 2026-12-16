@@ -55,15 +55,51 @@ export function isStockedItem(item: EntityRecord): boolean {
   return !NON_STOCK_ITEM_TYPES.includes(String(item["item_type"] ?? "stock"));
 }
 
-/** The direction each `StockMovement.movement_type` moves on-hand quantity; `adjustment` is signed. */
-export const MOVEMENT_DIRECTION: Readonly<Record<string, 1 | -1 | 0>> = Object.freeze({
-  receipt: 1,
-  transfer_in: 1,
-  return: 1,
-  issue: -1,
-  transfer_out: -1,
-  adjustment: 0,
+/**
+ * Every `StockMovement.movement_type` this runtime knows, which is `erp-core`'s enum: a test holds the
+ * two equal, so a member added to the pack and not here (or the reverse) is a red test rather than a
+ * type the ledger silently moves nothing for.
+ */
+export const STOCK_MOVEMENT_TYPES = [
+  "receipt",
+  "issue",
+  "transfer_in",
+  "transfer_out",
+  "adjustment",
+  "return",
+  "sample_disbursement",
+  "destruction",
+] as const;
+export type StockMovementType = (typeof STOCK_MOVEMENT_TYPES)[number];
+
+/**
+ * Where a directly written movement's value goes, as a total map so a ninth type is a compile error
+ * until it says (ADR-0522). `variance` is the original rule — the inventory account against the
+ * variance account, which nets to nothing across a transfer's two halves. A sample handed to a
+ * prescriber is a promotional expense and stock destroyed is a write-off: both leave the business,
+ * so neither is a variance a later movement could reverse.
+ */
+export const MOVEMENT_TYPE_POSTING: Readonly<
+  Record<StockMovementType, { readonly direction: 1 | -1 | 0; readonly posting: "variance" | "promotional_expense" | "write_off" }>
+> = Object.freeze({
+  receipt: { direction: 1, posting: "variance" },
+  transfer_in: { direction: 1, posting: "variance" },
+  return: { direction: 1, posting: "variance" },
+  issue: { direction: -1, posting: "variance" },
+  transfer_out: { direction: -1, posting: "variance" },
+  adjustment: { direction: 0, posting: "variance" },
+  sample_disbursement: { direction: -1, posting: "promotional_expense" },
+  destruction: { direction: -1, posting: "write_off" },
 });
+
+/** The direction each `StockMovement.movement_type` moves on-hand quantity; `adjustment` is signed. */
+export const MOVEMENT_DIRECTION: Readonly<Record<string, 1 | -1 | 0>> = Object.freeze(
+  Object.fromEntries(STOCK_MOVEMENT_TYPES.map((t) => [t, MOVEMENT_TYPE_POSTING[t].direction])),
+);
+
+export function isStockMovementType(value: unknown): value is StockMovementType {
+  return typeof value === "string" && (STOCK_MOVEMENT_TYPES as readonly string[]).includes(value);
+}
 
 /** The tenant's stock policy, from settings. Absent → the strict default. */
 export interface InventoryPolicy {
@@ -185,6 +221,10 @@ export interface InventoryAccountCodes {
   readonly variance?: string;
   /** The bill recognition's own expense code, so the GRNI clearing credits the account it debited. */
   readonly expense?: string;
+  /** Where a sample handed to a prescriber is expensed; absent, the operating expense code (ADR-0522). */
+  readonly sampleDisbursement?: string;
+  /** Where stock destroyed is written off; absent, the inventory variance code (ADR-0522). */
+  readonly writeOff?: string;
 }
 
 /** The placeholder refs an unresolved account code falls back to — refused by a store that enforces references. */
@@ -194,6 +234,8 @@ export const INVENTORY_ACCOUNT_FALLBACKS = Object.freeze({
   grni: "goods_received_not_invoiced",
   variance: "inventory_variance",
   expense: "expense",
+  sampleDisbursement: "sample_disbursement_expense",
+  writeOff: "inventory_write_off",
 });
 
 export interface InventoryConfig {
@@ -306,9 +348,62 @@ async function readItem(input: { store: EntityStore; tenantId: string }, itemId:
 
 // ---- the stock level ----------------------------------------------------------------------------
 
-const NEGATIVE_STOCK_DETAIL =
-  "this write would take an item's on-hand quantity in a warehouse below zero; record the receipt first, " +
-  "or set the tenant's inventory.allowNegativeStock (PUT /v1/admin/settings) if negative stock is intended";
+/**
+ * What a `stock_insufficient` refusal says was short, as fields a client can act on (ADR-0522): the
+ * item and warehouse by id and by the codes a person knows them by, the quantity on hand and the
+ * quantity asked for (three decimals, as the ledger keeps them), and the lot the write named when it
+ * named one. Nothing here is classified: a SKU and a warehouse code are identifiers every reader of
+ * the item and the warehouse sees, and the standard cost is never read into it.
+ *
+ * The lot is the one the movement named, and the quantities are the item's in that warehouse across
+ * every lot — this ERP keeps no per-lot balance, so "lot L is short" is not a claim it can make.
+ */
+export interface StockShortfall {
+  readonly itemId: string;
+  readonly sku: string | null;
+  readonly warehouseId: string;
+  readonly warehouseCode: string | null;
+  readonly available: string;
+  readonly requested: string;
+  readonly lotNumber: string | null;
+}
+
+/**
+ * The one producer of `stock_insufficient`, so every site that refuses a write below zero says the
+ * same thing in the same shape. `available` and `requested` are thousandths, `requested` positive.
+ */
+async function stockInsufficient(
+  input: { store: EntityStore; tenantId: string },
+  itemId: string,
+  warehouseId: string,
+  available: bigint,
+  requested: bigint,
+  lotNumber: string | null,
+): Promise<PostingRefused> {
+  const item = await input.store.get(input.tenantId, "Item", itemId);
+  const warehouse = await input.store.get(input.tenantId, "Warehouse", warehouseId);
+  const shortfall: StockShortfall = {
+    itemId,
+    sku: str(item, "sku"),
+    warehouseId,
+    warehouseCode: str(warehouse, "code"),
+    available: renderUnits(available, QTY_SCALE),
+    requested: renderUnits(requested, QTY_SCALE),
+    lotNumber,
+  };
+  return new PostingRefused(422, "stock_insufficient", stockInsufficientDetail(shortfall), { shortfall });
+}
+
+/** The sentence, built from the shortfall's own fields so the prose and the facts cannot disagree. */
+export function stockInsufficientDetail(s: StockShortfall): string {
+  const item = s.sku !== null ? `item ${s.sku}` : `item ${s.itemId}`;
+  const where = s.warehouseCode !== null ? `warehouse ${s.warehouseCode}` : `warehouse ${s.warehouseId}`;
+  const lot = s.lotNumber !== null ? ` (lot ${s.lotNumber})` : "";
+  return (
+    `${item}${lot} has ${s.available} on hand in ${where} and this write takes ${s.requested}; record the receipt ` +
+    "first, or set the tenant's inventory.allowNegativeStock (PUT /v1/admin/settings) if negative stock is intended"
+  );
+}
 
 const AMBIGUOUS_LEVEL_DETAIL =
   "more than one stock level records this item in this warehouse, so which one to move is not established";
@@ -356,12 +451,15 @@ export async function applyStockDelta(
   delta: bigint,
   allowNegative: boolean,
   stamp: EntityRecord,
+  lotNumber: string | null = null,
 ): Promise<bigint> {
   for (let attempt = 0; attempt < LEVEL_ATTEMPTS; attempt++) {
     const level = await readLevel(input, itemId, warehouseId);
     const current = level === undefined ? 0n : (toUnits(level["quantity_on_hand"], QTY_SCALE) ?? 0n);
     const next = current + delta;
-    if (next < 0n && delta < 0n && !allowNegative) throw new PostingRefused(422, "stock_insufficient", NEGATIVE_STOCK_DETAIL);
+    if (next < 0n && delta < 0n && !allowNegative) {
+      throw await stockInsufficient(input, itemId, warehouseId, current, -delta, lotNumber);
+    }
     if (level === undefined) {
       await input.store.create(input.tenantId, "StockLevel", {
         item_id: itemId,
@@ -535,6 +633,33 @@ async function resolveAccounts(input: WriteEffectInput, c: InventoryConfig): Pro
   };
 }
 
+/**
+ * The account a disbursement or a destruction is debited to: its own setting, else the account the
+ * same value would have gone to before the setting existed — the operating expense account for a
+ * sample, the inventory variance account for a destruction — and only then a placeholder a
+ * reference-enforcing store refuses. The middle step is ADR-0505's bank-charges rule, so a tenant
+ * that upgraded without setting the new codes posts where it already looks rather than being refused.
+ */
+async function resolveOutflowAccount(
+  input: WriteEffectInput,
+  c: InventoryConfig,
+  posting: "promotional_expense" | "write_off",
+): Promise<string> {
+  const codes = c.resolveAccountCodes !== undefined ? await c.resolveAccountCodes(input.tenantId) : {};
+  if (posting === "promotional_expense") {
+    return (
+      (await resolveAccountId(input, LEDGER, codes.sampleDisbursement)) ??
+      (await resolveAccountId(input, LEDGER, codes.expense)) ??
+      INVENTORY_ACCOUNT_FALLBACKS.sampleDisbursement
+    );
+  }
+  return (
+    (await resolveAccountId(input, LEDGER, codes.writeOff)) ??
+    (await resolveAccountId(input, LEDGER, codes.variance)) ??
+    INVENTORY_ACCOUNT_FALLBACKS.writeOff
+  );
+}
+
 const STANDARD_COST_UNSET =
   "a stocked item this write moves carries no standard_cost, so the stock cannot be valued; set the item's standard_cost first";
 
@@ -571,10 +696,23 @@ async function postAdjustment(
   number: string,
   nowIso: string,
   actor: EntityRecord,
+  movementType: StockMovementType = "adjustment",
 ): Promise<void> {
   if (!item.stocked || item.std === null || item.std === 0n) return;
   const value = extendedCents(item.std, delta, STD_SCALE);
   const accounts = await resolveAccounts(input, c);
+  const posting = MOVEMENT_TYPE_POSTING[movementType].posting;
+  if (posting !== "variance") {
+    // Out of custody for good: Dr the expense or write-off at standard, Cr inventory. `delta` is
+    // negative by the type's direction, so `-value` is the positive amount that left.
+    const debit = await resolveOutflowAccount(input, c, posting);
+    const [memo, dr, cr] =
+      posting === "promotional_expense"
+        ? ["Sample disbursement at standard cost", "Sample disbursement — promotional expense", "Sample disbursement — inventory"]
+        : ["Stock destroyed at standard cost", "Stock destroyed — write-off", "Stock destroyed — inventory"];
+    await postEntry(input, c, number, memo, pair(debit, accounts.inventory, -value, item.currency, [dr, cr]), nowIso, actor);
+    return;
+  }
   await postEntry(
     input,
     c,
@@ -603,12 +741,17 @@ export function stockMovementEffect(config: InventoryConfig = {}): WriteEffect {
     const actor = attributedToTrigger(m);
     const item = await readItem(input, itemId);
     const policy = await policyOf(config, input.tenantId);
-    await applyStockDelta(input, itemId, warehouseId, delta, policy.allowNegativeStock, {
-      created_at: nowIso,
-      updated_at: nowIso,
-      ...actor,
-    });
-    await postAdjustment(input, config, item, delta, `SM-${input.id}`, nowIso, actor);
+    await applyStockDelta(
+      input,
+      itemId,
+      warehouseId,
+      delta,
+      policy.allowNegativeStock,
+      { created_at: nowIso, updated_at: nowIso, ...actor },
+      str(m, "lot_number"),
+    );
+    const type = m["movement_type"];
+    await postAdjustment(input, config, item, delta, `SM-${input.id}`, nowIso, actor, isStockMovementType(type) ? type : "adjustment");
   };
 }
 
@@ -630,7 +773,7 @@ export function stockLevelEditEffect(config: InventoryConfig = {}): WriteEffect 
     if (itemId === null || warehouseId === null) return;
     const policy = await policyOf(config, input.tenantId);
     if (afterQty < 0n && delta < 0n && !policy.allowNegativeStock) {
-      throw new PostingRefused(422, "stock_insufficient", NEGATIVE_STOCK_DETAIL);
+      throw await stockInsufficient(input, itemId, warehouseId, beforeQty, -delta, null);
     }
     const nowIso = nowOf(config);
     const actor = attributedToTrigger(source);
@@ -968,7 +1111,7 @@ export function shipmentIssueEffect(config: InventoryConfig = {}): WriteEffect {
       for (const [itemId, qty] of wanted) {
         const level = await readLevel(input, itemId, warehouseId);
         const onHand = level === undefined ? 0n : (toUnits(level["quantity_on_hand"], QTY_SCALE) ?? 0n);
-        if (onHand < qty) throw new PostingRefused(422, "stock_insufficient", NEGATIVE_STOCK_DETAIL);
+        if (onHand < qty) throw await stockInsufficient(input, itemId, warehouseId, onHand, qty, null);
       }
     }
     const nowIso = nowOf(config);

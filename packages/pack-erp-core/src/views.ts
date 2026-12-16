@@ -83,6 +83,7 @@ export const WAREHOUSE_LIST_VIEW: ListView = listView({
     { field: "code", label: "Code" },
     { field: "name", label: "Name" },
     { field: "warehouse_type", label: "Type" },
+    { field: "custodian_employee_id", label: "Custodian" },
     { field: "city", label: "City" },
     { field: "country", label: "Country" },
     { field: "status", label: "Status" },
@@ -101,6 +102,30 @@ export const STOCK_LEVEL_LIST_VIEW: ListView = listView({
     { field: "quantity_incoming", label: "Incoming" },
     { field: "bin_location", label: "Bin" },
   ],
+});
+
+// The movement ledger, oldest first by when the server recorded each one, which is the order a
+// client reading it incrementally pages in: `?warehouse_id=<id>&created_at[gte]=<last seen>` with the
+// cursor inside one poll (ADR-0522). `occurred_at` is the caller's own date and may be backdated, so
+// it is shown and filterable but is not the poll's key.
+export const STOCK_MOVEMENT_LIST_VIEW: ListView = listView({
+  entity: "StockMovement",
+  label: "Stock movements",
+  sortField: "created_at",
+  columns: [
+    { field: "created_at", label: "Recorded" },
+    { field: "occurred_at", label: "Occurred" },
+    { field: "movement_type", label: "Type" },
+    { field: "item_id", label: "Item" },
+    { field: "warehouse_id", label: "Warehouse" },
+    { field: "quantity", label: "Quantity" },
+    { field: "lot_number", label: "Lot" },
+    { field: "expiry_date", label: "Expiry" },
+    { field: "reference", label: "Reference" },
+    { field: "transfer_out_movement_id", label: "Transfer out" },
+    { field: "destination_warehouse_id", label: "Destination" },
+  ],
+  pageSize: 100,
 });
 
 // ---- Procurement -------------------------------------------------------------
@@ -299,6 +324,7 @@ export const ERP_CORE_VIEWS: Readonly<Record<string, ViewDeclaration>> = {
   "item.list": ITEM_LIST_VIEW,
   "warehouse.list": WAREHOUSE_LIST_VIEW,
   "stock_level.list": STOCK_LEVEL_LIST_VIEW,
+  "stock_movement.list": STOCK_MOVEMENT_LIST_VIEW,
   "vendor.list": VENDOR_LIST_VIEW,
   "purchase_order.list": PURCHASE_ORDER_LIST_VIEW,
   "goods_receipt.list": GOODS_RECEIPT_LIST_VIEW,

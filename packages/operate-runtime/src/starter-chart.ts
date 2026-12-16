@@ -36,7 +36,7 @@ export interface StarterAccount {
 }
 
 /** Recorded with each provisioning, so a later reader knows which chart a workspace was given. */
-export const STARTER_CHART_VERSION = "2026-12";
+export const STARTER_CHART_VERSION = "2026-12-2";
 
 export const STARTER_CHART_ENTITY = "LedgerAccount";
 
@@ -77,9 +77,13 @@ export const STARTER_ACCOUNTS_BY_SETTING: Readonly<Record<FinanceAccountCodeKey,
     name: "Inventory and purchase price variance",
     accountType: "expense",
   },
+  inventoryWriteOffAccountCode: { code: "5200", name: "Inventory write-offs", accountType: "expense" },
   expenseAccountCode: { code: "6000", name: "Operating expenses", accountType: "expense" },
   bankChargesAccountCode: { code: "6100", name: "Bank charges", accountType: "expense" },
   depreciationExpenseAccountCode: { code: "6500", name: "Depreciation expense", accountType: "expense" },
+  // A sample handed to a prescriber is a promotional material given away, so it posts to the account
+  // ADR-0521 added for that category (ADR-0522).
+  sampleDisbursementAccountCode: { code: "6240", name: "Promotional materials", accountType: "expense" },
 };
 
 /**
@@ -100,7 +104,6 @@ export const STARTER_ACCOUNTS_WITHOUT_SETTING: readonly StarterAccount[] = [
   { code: "6210", name: "Travel and accommodation", accountType: "expense" },
   { code: "6220", name: "Meals and hospitality with healthcare professionals", accountType: "expense" },
   { code: "6230", name: "Congresses and events", accountType: "expense" },
-  { code: "6240", name: "Promotional materials", accountType: "expense" },
   { code: "6250", name: "Other sales and marketing expenses", accountType: "expense" },
 ];
 

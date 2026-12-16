@@ -764,7 +764,7 @@ and what is not:
 | Where | What you can do |
 | --- | --- |
 | **Platform → Tenants** | List, filter by status, create. Open one to see its record and to suspend / archive / reactivate it — each needs a typed **reason**, which lands in the tenant's permanent lifecycle trail. |
-| **Platform → Tenants → one tenant** | Grant a membership (user id, primary role, optional secondary roles, and a status you must choose), activate or revoke one, and see every member of that tenant. The secondary roles are additive and take effect at that person's next login — they were accepted and inert before ADR-0369. **Create starter chart of accounts** gives an active tenant the ledger accounts of the 27-account chart it lacks (ADR-0521 added five sales and marketing expense accounts, 6210–6250; running it again on an older workspace adds just those) and points its unset finance account-code settings at them (ADR-0465). It never replaces an existing account or a chosen setting, and points a setting at an account the tenant already had only if that account has the chart's type and is active and postable; otherwise the report names the setting for the tenant's admin to choose. It is how a tenant created here or by `onboard-tenant.sh` with `NO_STARTER_CHART=1` gets a chart. It writes as `--job-actor-role`, which needs `LedgerAccount` create: a `403 forbidden` on every account means that flag, not your grant. |
+| **Platform → Tenants → one tenant** | Grant a membership (user id, primary role, optional secondary roles, and a status you must choose), activate or revoke one, and see every member of that tenant. The secondary roles are additive and take effect at that person's next login — they were accepted and inert before ADR-0369. **Create starter chart of accounts** gives an active tenant the ledger accounts of the 28-account chart it lacks (ADR-0521 added five sales and marketing expense accounts, 6210–6250, and ADR-0522 added 5200 Inventory write-offs; running it again on an older workspace adds just those) and points its unset finance account-code settings at them (ADR-0465). It never replaces an existing account or a chosen setting, and points a setting at an account the tenant already had only if that account has the chart's type and is active and postable; otherwise the report names the setting for the tenant's admin to choose. It is how a tenant created here or by `onboard-tenant.sh` with `NO_STARTER_CHART=1` gets a chart. It writes as `--job-actor-role`, which needs `LedgerAccount` create: a `403 forbidden` on every account means that flag, not your grant. |
 | **Platform → Users** | List every `meta.users` row with a per-status census, filter by status or by exact email address, provision a new one, and open one to suspend / reactivate / retire it. |
 | **Platform → Users → one user** | **Set their password.** This is the route that did not exist before ADR-0364 and the reason onboarding needed a shell. It cannot be aimed at yourself. |
 | **Platform → Design Reviews** | Approve or reject a manifest the Architect designed, with a field-level diff. This page used to 404: the routes behind it mount on `--design-review`, which the compose did not pass. It does now, via `--require-design-review`. Five of the manifest's **seventeen** sections get an itemised layer; the other twelve — `jobs` and `views` among them, and both *are* served — appear in the section census instead, which says *that* they changed and grades it, without saying what inside them changed. |
@@ -1652,6 +1652,31 @@ mounted. `--allow-uncovered-settlement` does not waive it.
          OR upper(coalesce(i.currency, b.currency)) <> upper(p.currency))
   ORDER BY 1, 3;
   ```
+
+### Upgrading to stock tracking and sample custody (ADR-0522)
+
+`StockMovement` gains `lot_number`, `expiry_date`, `serial_numbers`, `transfer_out_movement_id`,
+`destination_warehouse_id`, `recipient_reference`, `responsible_employee_id` and
+`witness_employee_id`, and two movement types, `sample_disbursement` and `destruction`. `Item` gains
+`expiry_tracked`, and `Warehouse` gains the `field_custody` type and `custodian_employee_id`.
+
+- **On `--store pg-columns`, run `column-schema` once as the database owner before the upgraded API
+  boots**, exactly as for ADR-0466 above: ten new columns, one of them `NOT NULL DEFAULT false`, which
+  existing items are filled with. Until then the boot refuses, naming each missing column.
+  `--store pg` needs nothing, and neither store needs anything for the new movement and warehouse
+  types (entity tables carry no enum CHECK).
+- **A movement of a lot- or serial-tracked item must now name its lot or serials**, and an
+  `expiry_tracked` item's must name its expiry. A client that wrote such movements without them is
+  refused by name (`stock_lot_required`, `stock_serials_required`, `stock_expiry_required`). The
+  work-order completion job writes no lot, so it now fails on a tracked item, and the failure notice
+  says so. Items with `tracking: none` are unaffected.
+- **Disbursements and destructions post when the item has a standard cost**: Dr
+  `sampleDisbursementAccountCode` (else the operating expense code) or Dr
+  `inventoryWriteOffAccountCode` (else the inventory variance code), Cr inventory. To give an existing
+  workspace the new 5200 Inventory write-offs account and point both settings, run the starter chart
+  again (Platform → tenant → **Starter chart**), or set the two codes under Settings → Finance.
+- **Before a rollback**, remove `sampleDisbursementAccountCode` and `inventoryWriteOffAccountCode` from
+  the tenant settings: the older binary's finance settings are strict and refuse the whole document.
 
 ### Before an upgrade that changes the schema
 

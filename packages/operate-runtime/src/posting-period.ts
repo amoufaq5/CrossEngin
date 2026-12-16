@@ -146,13 +146,20 @@ export class PostingRefused extends Error {
   readonly status: number;
   readonly error: string;
   readonly detail: string;
+  /**
+   * Machine-readable facts the refusal body carries beside `error` and `detail`, so a client can act
+   * on what was refused without parsing the sentence (ADR-0522's `stock_insufficient.shortfall`).
+   * The rule for `detail` applies: nothing classified, nothing the caller could not already read.
+   */
+  readonly facts: Readonly<Record<string, unknown>> | undefined;
 
-  constructor(status: number, error: string, detail: string) {
+  constructor(status: number, error: string, detail: string, facts?: Readonly<Record<string, unknown>>) {
     super(`${error}: ${detail}`);
     this.name = "PostingRefused";
     this.status = status;
     this.error = error;
     this.detail = detail;
+    this.facts = facts;
   }
 }
 

@@ -153,7 +153,7 @@ describe("sensitive-classified field grants", () => {
   it("finds the pack's classified fields", () => {
     // Vacuity guard: every assertion below iterates this set, so an empty or shrunken census
     // would make them all pass having checked nothing.
-    expect(SENSITIVE.length).toBe(30);
+    expect(SENSITIVE.length).toBe(31);
     expect(SENSITIVE.filter((s) => s.required).map((s) => `${s.entity}.${s.field}`).sort()).toEqual([
       "Account.billing_email",
       "Contact.email",

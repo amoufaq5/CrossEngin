@@ -43,6 +43,8 @@ export interface WriteGuardBlock {
   readonly status: number;
   readonly error: string;
   readonly detail?: string;
+  /** Machine-readable facts the refusal body carries beside `error` and `detail` (ADR-0522). */
+  readonly facts?: Readonly<Record<string, unknown>>;
 }
 
 export type WriteGuardResult = WriteGuardBlock | null;

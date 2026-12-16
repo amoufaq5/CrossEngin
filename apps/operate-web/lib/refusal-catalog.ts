@@ -44,6 +44,27 @@ function referenceTarget(fields: RefusalFields): string | null {
   return typeof target === "string" && target !== "" ? target : null;
 }
 
+/** The `shortfall` a `stock_insufficient` body carries (ADR-0522), worded for a person. */
+function shortfall(
+  fields: RefusalFields,
+): { item: string; warehouse: string; available: string; requested: string; lot: string | null } | null {
+  const s = fields["shortfall"];
+  if (typeof s !== "object" || s === null) return null;
+  const f = s as RefusalFields;
+  const available = str(f, "available");
+  const requested = str(f, "requested");
+  if (available === null || requested === null) return null;
+  const sku = str(f, "sku");
+  const code = str(f, "warehouseCode");
+  return {
+    item: sku !== null ? `Item ${sku}` : "This item",
+    warehouse: code !== null ? `warehouse ${code}` : "that warehouse",
+    available,
+    requested,
+    lot: str(f, "lotNumber"),
+  };
+}
+
 function fieldName(fields: RefusalFields, fallback = "a field"): string {
   const f = str(fields, "field");
   return f === null ? fallback : `“${f}”`;
@@ -363,8 +384,76 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
 
   // ---- inventory and purchasing -------------------------------------------------------------------
   "stock_insufficient": e(
-    "There is not enough stock in that warehouse to ship or issue this quantity.",
-    "Receive more stock first, or ship a smaller quantity.",
+    (f) => {
+      const s = shortfall(f);
+      if (s === null) return "There is not enough stock in that warehouse to ship or issue this quantity.";
+      const lot = s.lot !== null ? ` (lot ${s.lot})` : "";
+      return `${s.item}${lot} has ${s.available} on hand in ${s.warehouse}, and this needs ${s.requested}.`;
+    },
+    "Receive or transfer more stock into that warehouse first, or move a smaller quantity.",
+  ),
+  "stock_lot_required": badInput("This item is tracked by lot, so every stock movement of it names the lot."),
+  "stock_expiry_required": badInput("This item tracks expiry, so every stock movement of it names the expiry date."),
+  "stock_tracking_not_declared": e(
+    (f) => `This item does not track ${fieldName(f, "that detail")}, so a movement of it cannot record one.`,
+    `Leave it empty, or ask ${ADMIN} to change the item's tracking first.`,
+  ),
+  "stock_serials_required": badInput("This item is tracked by serial number, so a movement lists one serial number per unit."),
+  "stock_serials_count_mismatch": badInput(
+    "A serial-tracked movement lists exactly one serial number per unit, so the quantity must be a whole number equal to how many are listed.",
+  ),
+  "stock_serials_duplicated": badInput("The same serial number is listed more than once."),
+  "stock_serials_too_many": e(
+    "One movement can list at most 10,000 serial numbers.",
+    "Record the rest as one or more further movements.",
+  ),
+  "stock_lot_expiry_conflict": e(
+    (f) => {
+      const lot = str(f, "lotNumber");
+      const exp = str(f, "recordedExpiry");
+      return lot !== null && exp !== null
+        ? `Lot ${lot} of this item is already recorded with expiry ${exp}; one lot has one expiry.`
+        : "That lot of this item is already recorded with a different expiry date; one lot has one expiry.";
+    },
+    "Check the expiry printed on the packs. If the earlier record is wrong, correct it with an adjustment.",
+  ),
+  "stock_movement_field_not_applicable": e(
+    (f) => `${fieldName(f)} does not apply to this type of stock movement.`,
+    "Leave that field empty, or choose the movement type it belongs to.",
+  ),
+  "stock_movement_field_required": e(
+    (f) => `This type of stock movement needs ${fieldName(f)}.`,
+    "Fill it in and save again.",
+  ),
+  "stock_movement_person_not_active": e(
+    (f) => `The employee named in ${fieldName(f)} is not active.`,
+    "Name an active employee.",
+  ),
+  "stock_destruction_witness_is_responsible": fourEyes(
+    "A destruction must be witnessed by someone other than the employee responsible for it.",
+  ),
+  "stock_transfer_pair_mismatch": e(
+    (f) => {
+      const what = str(f, "mismatch");
+      return what !== null
+        ? `This transfer-in does not match the transfer-out it names: they differ in ${what}.`
+        : "This transfer-in does not match the transfer-out it names.";
+    },
+    "Receive exactly what was sent — the same item, quantity, lot, expiry and serial numbers — into another warehouse.",
+  ),
+  "stock_transfer_already_received": e(
+    "That transfer-out has already been received.",
+    "Open the existing transfer-in instead of recording another.",
+  ),
+  "warehouse_custodian_required": badInput("A field custody location belongs to a person, so it names its custodian."),
+  "warehouse_custodian_not_custody": badInput("Only a field custody location has a custodian."),
+  "warehouse_custodian_not_active": e(
+    "A custody location's custodian must be an active employee.",
+    "Choose an active employee, or close the location.",
+  ),
+  "custody_location_exists": e(
+    "This employee already holds an active custody location.",
+    "Close or deactivate that location first, or keep using it.",
   ),
   "stock_item_missing": e("A line names an item that does not exist.", "Pick an existing item on each line."),
   "stock_level_ambiguous": e(

@@ -70,8 +70,8 @@ describe("buildErpCorePack — counts", () => {
     expect(buildErpCorePack().entities).toHaveLength(54);
   });
 
-  it("has 71 relations", () => {
-    expect(buildErpCorePack().relations).toHaveLength(71);
+  it("has 76 relations", () => {
+    expect(buildErpCorePack().relations).toHaveLength(76);
   });
 
   it("has 15 roles", () => {
@@ -104,8 +104,8 @@ describe("buildErpCorePack — counts", () => {
     expect(Object.keys(buildErpCorePack().jobs ?? {})).toHaveLength(14);
   });
 
-  it("has 18 views", () => {
-    expect(Object.keys(buildErpCorePack().views ?? {})).toHaveLength(18);
+  it("has 19 views", () => {
+    expect(Object.keys(buildErpCorePack().views ?? {})).toHaveLength(19);
   });
 });
 

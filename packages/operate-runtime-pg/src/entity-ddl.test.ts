@@ -16,6 +16,7 @@ import {
   emitForeignKeyDdl,
   emitJoinTableDdl,
   emitUniqueIndexDdl,
+  isTrigramIndexable,
   onDeleteClause,
   SUPERSEDED_TRIGRAM_SUFFIX,
   TRIGRAM_INDEX_SUFFIX,
@@ -129,6 +130,15 @@ describe("emitEntityTableDdl", () => {
   it("does not trigram-index numeric columns", () => {
     expect(sql).not.toContain('"price_utrgm"');
     expect(sql).not.toContain('"cost_utrgm"');
+  });
+
+  it("does not trigram-index an array of text, whose ::text cast is not IMMUTABLE (ADR-0522)", () => {
+    // Measured live: `ce_unaccent("serial_numbers"::text)` over a VARCHAR(64)[] column raised
+    // `functions in index expression must be marked IMMUTABLE` and stopped the schema application.
+    expect(isTrigramIndexable({ sqlType: "VARCHAR(64)[]", encryptAtRest: false })).toBe(false);
+    expect(isTrigramIndexable({ sqlType: "TEXT[]", encryptAtRest: false })).toBe(false);
+    expect(isTrigramIndexable({ sqlType: "VARCHAR(64)", encryptAtRest: false })).toBe(true);
+    expect(isTrigramIndexable({ sqlType: "TEXT", encryptAtRest: false })).toBe(true);
   });
 
   it("does not trigram-index an encrypted (BYTEA) column", () => {

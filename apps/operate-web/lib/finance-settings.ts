@@ -33,6 +33,8 @@ export const ACCOUNT_CODE_FIELDS: readonly AccountCodeField[] = Object.freeze([
   { key: "cogsAccountCode", label: "Cost of goods sold code" },
   { key: "grniAccountCode", label: "Goods received not invoiced (GRNI) code" },
   { key: "inventoryVarianceAccountCode", label: "Inventory price variance code" },
+  { key: "inventoryWriteOffAccountCode", label: "Inventory write-off code (stock destroyed)" },
+  { key: "sampleDisbursementAccountCode", label: "Sample disbursement code (samples to prescribers)" },
 ]);
 
 /** The finance keys the form edits other than the account codes. */

@@ -310,6 +310,10 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [{ kind: "helper_argument", callee: "refusal", argument: 0, files: [`${RUNTIME}/inventory.ts`] }],
   },
+  [`${RUNTIME}/stock-trace.ts::error`]: {
+    occurrences: 2,
+    sources: [{ kind: "helper_argument", callee: "block", argument: 1, files: [`${RUNTIME}/stock-trace.ts`] }],
+  },
   [`${RUNTIME}/maker-checker.ts::MAKER_CHECKER_ERRORS.unverifiable`]: {
     occurrences: 6,
     sources: [{ kind: "vocabulary", file: `${RUNTIME}/maker-checker.ts`, constant: "MAKER_CHECKER_ERRORS", take: "values" }],

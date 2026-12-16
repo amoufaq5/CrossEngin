@@ -134,10 +134,18 @@ function isolationPolicyStmt(
  * indexing one fails with `operator class "gin_trgm_ops" does not accept data
  * type character`. A `country_code` field emits `CHAR(2)`, which is why
  * `pack-erp-core` could not boot on this store at all.
+ *
+ * An **array** of text (`VARCHAR(64)[]`) is excluded as well, and that clause is ADR-0522's: the
+ * expression would be `ce_unaccent(col::text)`, and `anyarray::text` (`array_out`) is not IMMUTABLE,
+ * so `CREATE INDEX` raised `functions in index expression must be marked IMMUTABLE` and took the
+ * whole schema application with it — found live by the first pack field of that kind,
+ * `StockMovement.serial_numbers`. No list surface searches an array column, so there is nothing
+ * for such an index to serve.
  */
-function isTrigramIndexable(col: { sqlType: string; encryptAtRest: boolean }): boolean {
+export function isTrigramIndexable(col: { sqlType: string; encryptAtRest: boolean }): boolean {
   if (col.encryptAtRest) return false;
   const t = col.sqlType.toUpperCase();
+  if (t.endsWith("[]")) return false;
   return t === "TEXT" || t.startsWith("VARCHAR");
 }
 

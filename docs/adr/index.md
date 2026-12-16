@@ -1,10 +1,10 @@
 # ADR index
 
-515 records. Generated from the ADR files themselves — regenerate rather than
+516 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 436  **Proposed:** 79
+- **Accepted:** 437  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -527,3 +527,4 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0519](0519-a-workspace-sets-its-spread-window.md) | A workspace sets how far apart a spread's lines may be | — | Accepted | 2026-12-16 |
 | [0520](0520-the-application-moves-one-level-down.md) | The application can move one level down, and a website takes the apex | — | Accepted | 2026-12-16 |
 | [0521](0521-the-starter-chart-gains-sales-and-marketing-expense-accounts.md) | The starter chart gains one sales and marketing expense account per category | — | Accepted | 2026-12-16 |
+| [0522](0522-a-stock-movement-says-what-moved-and-whose-custody-it-left.md) | A stock movement says what moved, and whose custody it left | — | Accepted | 2026-12-16 |

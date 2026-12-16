@@ -60,6 +60,50 @@ export const STOCK_MOVEMENT_WAREHOUSE_RELATION: Relation = {
   onDelete: "restrict",
 };
 
+// A transfer-in names the transfer-out it receives (ADR-0522); a movement is never deleted, so
+// `restrict` only says what a delete would have to do first.
+export const STOCK_MOVEMENT_TRANSFER_PAIR_RELATION: Relation = {
+  kind: "many_to_one",
+  from: "StockMovement",
+  field: "transfer_out_movement_id",
+  to: "StockMovement",
+  onDelete: "restrict",
+};
+
+export const STOCK_MOVEMENT_DESTINATION_RELATION: Relation = {
+  kind: "many_to_one",
+  from: "StockMovement",
+  field: "destination_warehouse_id",
+  to: "Warehouse",
+  onDelete: "restrict",
+};
+
+export const STOCK_MOVEMENT_RESPONSIBLE_RELATION: Relation = {
+  kind: "many_to_one",
+  from: "StockMovement",
+  field: "responsible_employee_id",
+  to: "Employee",
+  onDelete: "restrict",
+};
+
+export const STOCK_MOVEMENT_WITNESS_RELATION: Relation = {
+  kind: "many_to_one",
+  from: "StockMovement",
+  field: "witness_employee_id",
+  to: "Employee",
+  onDelete: "restrict",
+};
+
+// An employee holding a custody location cannot be deleted out from under it: close or reassign the
+// location first.
+export const WAREHOUSE_CUSTODIAN_RELATION: Relation = {
+  kind: "many_to_one",
+  from: "Warehouse",
+  field: "custodian_employee_id",
+  to: "Employee",
+  onDelete: "restrict",
+};
+
 // ---- Procurement -------------------------------------------------------------
 
 export const PURCHASE_ORDER_VENDOR_RELATION: Relation = {
@@ -246,6 +290,11 @@ export const ERP_CORE_RELATIONS: readonly Relation[] = [
   STOCK_LEVEL_WAREHOUSE_RELATION,
   STOCK_MOVEMENT_ITEM_RELATION,
   STOCK_MOVEMENT_WAREHOUSE_RELATION,
+  STOCK_MOVEMENT_TRANSFER_PAIR_RELATION,
+  STOCK_MOVEMENT_DESTINATION_RELATION,
+  STOCK_MOVEMENT_RESPONSIBLE_RELATION,
+  STOCK_MOVEMENT_WITNESS_RELATION,
+  WAREHOUSE_CUSTODIAN_RELATION,
   // Procurement
   PURCHASE_ORDER_VENDOR_RELATION,
   PURCHASE_ORDER_WAREHOUSE_RELATION,

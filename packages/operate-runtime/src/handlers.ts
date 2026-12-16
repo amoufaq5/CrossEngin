@@ -1631,7 +1631,7 @@ async function writeTxn(
     // effects pass no guard. (This used to say "literals and server-chosen values only", which the
     // tax refusals' codes, dates and amounts are not.)
     if (isPostingRefused(err)) {
-      return json(err.status, { error: err.error, detail: err.detail });
+      return json(err.status, { ...(err.facts ?? {}), error: err.error, detail: err.detail });
     }
     if (isReadCeilingExceeded(err)) {
       return json(500, {
@@ -1780,5 +1780,10 @@ async function guard(
   if (ctx.writeGuards === undefined || ctx.writeGuards.length === 0) return null;
   const block = await runWriteGuards(ctx.writeGuards, input);
   if (block === null) return null;
-  return json(block.status, { error: block.error, ...(block.detail !== undefined ? { detail: block.detail } : {}) });
+  // The facts go first, so a fact can never replace the code or the sentence.
+  return json(block.status, {
+    ...(block.facts ?? {}),
+    error: block.error,
+    ...(block.detail !== undefined ? { detail: block.detail } : {}),
+  });
 }

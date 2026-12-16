@@ -427,7 +427,7 @@ describe("the shipped packs under the element and enum-order checks (ADR-0480)",
     },
   };
 
-  it("admits every declared enum value, refuses a number as `type`, and declares no array field", async () => {
+  it("admits every declared enum value, refuses a number as `type`, and declares one array field", async () => {
     const packs = [buildErpCorePack(), await resolveManifest(buildErpRetailPack(), { registry })];
     let enums = 0;
     let arrays = 0;
@@ -442,9 +442,9 @@ describe("the shipped packs under the element and enum-order checks (ADR-0480)",
         }
       }
     }
-    // A floor so an empty plan cannot pass this; and the measured fact that the element check has no
-    // member in either pack, so its reach is a manifest a tenant or the Architect writes.
+    // A floor so an empty plan cannot pass this; and the measured count of array fields: one per pack,
+    // `StockMovement.serial_numbers` (ADR-0522), which retail inherits. Zero before it.
     expect(enums).toBeGreaterThan(50);
-    expect(arrays).toBe(0);
+    expect(arrays).toBe(2);
   });
 });
