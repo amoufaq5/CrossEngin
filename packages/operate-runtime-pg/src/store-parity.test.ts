@@ -2,15 +2,23 @@ import type { PgConnection } from "@crossengin/kernel-pg";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import {
   FIELD_LIST_VALUE_TYPES,
+  InMemoryEntityStore,
   LIST_VALUE_TYPES,
   encodeKeyset,
+  taxRemittanceGlPostingEffect,
+  taxRemittanceReversalEffect,
+  taxRemittanceStampClearEffect,
+  taxRemittanceWiring,
+  type EntityRecord,
   listValueTypesForManifest,
   type ListQuery,
   type ListValueType,
 } from "@crossengin/operate-runtime";
+import { buildErpCorePack } from "@crossengin/pack-erp-core";
 import type { Entity, PrimitiveFieldType } from "@crossengin/types/meta-schema";
 import { describe, expect, it } from "vitest";
 
+import { columnPlansForManifest } from "./column-plan.js";
 import { ColumnMappedEntityStore } from "./column-store.js";
 import { PostgresEntityStore } from "./entity-store.js";
 import { VALUE_TYPE_COMPARABLE } from "./list-sql.js";
@@ -18,14 +26,15 @@ import { VALUE_TYPE_COMPARABLE } from "./list-sql.js";
 const TENANT = "00000000-0000-4000-8000-000000000001";
 
 /**
- * Every field kind a manifest can declare, minus `duration` — which has no wire form and is refused
- * at plan time (see `UNDECIDED_SQL_TYPES`), so there is no parity to assert about it.
+ * Every field kind a manifest can declare, minus `duration`, `geo_point` and `geo_polygon` — which
+ * have no wire form and are refused at plan time (see `UNDECIDED_SQL_TYPES`), so there is no parity
+ * to assert about them.
  *
  * Built from `FIELD_LIST_VALUE_TYPES`'s own keys rather than from a list written here, so a
  * twenty-fourth field kind lands in this test the moment the kernel declares one.
  */
 const KINDS = (Object.keys(FIELD_LIST_VALUE_TYPES) as PrimitiveFieldType["kind"][]).filter(
-  (k) => k !== "duration",
+  (k) => k !== "duration" && k !== "geo_point" && k !== "geo_polygon",
 );
 
 function fieldTypeFor(kind: PrimitiveFieldType["kind"]): PrimitiveFieldType {
@@ -257,5 +266,182 @@ describe("the two Postgres stores agree about ordering", () => {
     // would be unindexable and `DateStyle`-dependent for no ordering gain.
     expect(FIELD_LIST_VALUE_TYPES.date).toBe("text");
     expect(FIELD_LIST_VALUE_TYPES.time).toBe("text");
+  });
+});
+
+/**
+ * The write half, which nothing compared: the ordering tests above drive only `listPage`, so a field
+ * the two stores *stored* differently was invisible here. And the three JSONB-typed kinds were
+ * stored differently — the JSONB store binds the whole document as JSON text, while the column store
+ * bound a JSONB column's value raw, which node-postgres sends as bare text for a string and as a
+ * Postgres array literal for an array, so both raised 22P02 (measured live, and through
+ * `POST /v1/expenses` as a 500 on `Expense.receipt`).
+ *
+ * Compared on the bound parameters, which is what a fake can see: each store's bound text parsed
+ * back must be the value the caller sent. The JSONB fields are read off the column plan rather than
+ * listed, so a fourth JSONB-typed kind lands here when the kernel maps one.
+ */
+describe("the two Postgres stores agree about what a JSONB-typed field stores", () => {
+  const JSONB_FIELDS = (columnPlansForManifest(MANIFEST, { schema: "tenant_app" }).get("Probe")?.columns ?? [])
+    .filter((c) => c.sqlType === "JSONB")
+    .map((c) => c.field);
+
+  const SHAPES: readonly unknown[] = [
+    "t_abc/receipts/f1.pdf",
+    "",
+    '{"a":1}',
+    42,
+    true,
+    ["a", 1],
+    { key: "k", n: [1] },
+    [{ a: "x" }],
+  ];
+
+  it("finds the three JSONB-typed kinds, so the comparison below is not over nothing", () => {
+    expect([...JSONB_FIELDS].sort()).toEqual(["f_currency_amount", "f_file", "f_json"]);
+  });
+
+  it("binds every JSON value shape so it parses back to what the caller sent, in both stores", async () => {
+    for (const field of JSONB_FIELDS) {
+      for (const value of SHAPES) {
+        const jsonbCap = capturePg();
+        const colCap = capturePg();
+        const record = { id: "r01", [field]: value };
+        await new PostgresEntityStore(jsonbCap.conn).create(TENANT, "Probe", record);
+        await new ColumnMappedEntityStore(colCap.conn, MANIFEST, { schema: "tenant_app" }).create(
+          TENANT,
+          "Probe",
+          record,
+        );
+        const docInsert = jsonbCap.calls.find((c) => c.sql.includes("INSERT INTO"))!;
+        const colInsert = colCap.calls.find((c) => c.sql.includes("INSERT INTO"))!;
+        const document = JSON.parse(docInsert.params[3] as string) as Record<string, unknown>;
+        // One placeholder for the one field, after the tenant and the id.
+        expect(colInsert.sql).toContain("$3::jsonb");
+        const columnValue: unknown = JSON.parse(colInsert.params[2] as string);
+        expect(columnValue).toEqual(value);
+        expect(document[field]).toEqual(value);
+      }
+    }
+  });
+});
+
+/**
+ * A key a write effect sends that the entity does not declare is kept by the document store and
+ * dropped by the column store, so a remittance posted on `--store pg` and on `--store pg-columns`
+ * would read back differently — an entry with a currency on one and none on the other, or a return
+ * whose stamp survives on one. So every key the remittance effects write is asserted to be a planned
+ * column of the entity it is written to, which is what makes the two stores hold the same entry,
+ * lines and stamps (ADR-0467).
+ */
+describe("the two Postgres stores hold the same tax remittance", () => {
+  const CORE = buildErpCorePack();
+  const PLANS = columnPlansForManifest(CORE, { schema: "public" });
+  const WIRING = taxRemittanceWiring(CORE)!;
+  const T = "11111111-1111-1111-1111-111111111111";
+
+  class Recording extends InMemoryEntityStore {
+    readonly written: { entity: string; keys: readonly string[] }[] = [];
+    armed = false;
+    override create(tenantId: string, entity: string, data: EntityRecord): Promise<EntityRecord> {
+      if (this.armed) this.written.push({ entity, keys: Object.keys(data) });
+      return super.create(tenantId, entity, data);
+    }
+    override update(tenantId: string, entity: string, id: string, patch: EntityRecord): Promise<EntityRecord | null> {
+      if (this.armed) this.written.push({ entity, keys: Object.keys(patch) });
+      return super.update(tenantId, entity, id, patch);
+    }
+  }
+
+  it("writes only keys the column store plans as columns, for the posting, its reversal and the stamp clear", async () => {
+    const store = new Recording();
+    const ids: Record<string, string> = {};
+    for (const code of ["2200", "1400", "1000"]) {
+      ids[code] = String((await store.create(T, "LedgerAccount", { account_code: code }))["id"]);
+    }
+    const seed = await store.create(T, "JournalEntry", { entry_number: "SEED", state: "posted" });
+    for (const [code, d, c] of [["2200", 0, 1000], ["1400", 300, 0]] as const) {
+      await store.create(T, "JournalLine", {
+        journal_entry_id: String(seed["id"]),
+        ledger_account_id: ids[code],
+        currency: "USD",
+        debit: d,
+        credit: c,
+        functional_debit: d,
+        functional_credit: c,
+      });
+    }
+    const filed = await store.create(T, "TaxReturn", {
+      return_number: "TR-1",
+      state: "filed",
+      return_type: "vat",
+      jurisdiction_id: "jur-1",
+      period_start: "2026-01-01",
+      period_end: "2026-03-31",
+      output_tax: 1000,
+      input_tax: 300,
+      net_payable: 700,
+      currency: "USD",
+      updated_by: "00000000-0000-4000-8000-0000000000aa",
+    });
+    const id = String(filed["id"]);
+    const settings = {
+      get: () =>
+        Promise.resolve({
+          defaults: { currency: "USD" },
+          finance: {
+            taxPayableAccountCode: "2200",
+            taxInputAccountCode: "1400",
+            cashAccountCode: "1000",
+            taxRemittancePosting: "on_mark_paid" as const,
+          },
+        }),
+    };
+    store.armed = true;
+    await taxRemittanceGlPostingEffect({ wiring: WIRING, settingsStore: settings })({
+      operation: "transition",
+      entity: "TaxReturn",
+      tenantId: T,
+      id,
+      before: filed,
+      after: { ...filed, state: "paid" },
+      store,
+    });
+    // The effect stamps the return; the handler, not run here, is what moves its state.
+    const paid = { ...(await store.get(T, "TaxReturn", id))!, state: "paid" };
+    const reverse = {
+      operation: "transition" as const,
+      entity: "TaxReturn",
+      tenantId: T,
+      id,
+      before: paid,
+      after: { ...paid, state: "filed" },
+      store,
+    };
+    await taxRemittanceReversalEffect({ wiring: WIRING })(reverse);
+    await taxRemittanceStampClearEffect({ wiring: WIRING })(reverse);
+
+    // The posting, its three lines and the stamp; the reversal entry, its three lines and the
+    // original entry's state; the cleared stamp.
+    expect(store.written.map((w) => w.entity)).toEqual([
+      "JournalEntry",
+      "JournalLine",
+      "JournalLine",
+      "JournalLine",
+      "TaxReturn",
+      "JournalEntry",
+      "JournalLine",
+      "JournalLine",
+      "JournalLine",
+      "JournalEntry",
+      "TaxReturn",
+    ]);
+    for (const w of store.written) {
+      const planned = new Set((PLANS.get(w.entity)?.columns ?? []).map((c) => c.field));
+      for (const key of w.keys) {
+        if (key === "id") continue;
+        expect(planned.has(key), `${w.entity}.${key} is a column`).toBe(true);
+      }
+    }
   });
 });

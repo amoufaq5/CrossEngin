@@ -26,12 +26,14 @@ export const TenantManifestRecordSchema = z
     status: z.enum(MANIFEST_PROPOSAL_STATUSES),
     source: z.enum(MANIFEST_PROPOSAL_SOURCES),
     providerLabel: z.string().nullable(),
+    designedBy: z.string().min(1).nullable(),
     createdAt: z.string().datetime({ offset: true }),
     updatedAt: z.string().datetime({ offset: true }),
     activatedAt: z.string().datetime({ offset: true }).nullable(),
     reviewStatus: z.enum(["not_required", "pending", "approved", "rejected"]),
     reviewNotes: z.string().nullable(),
     reviewedAt: z.string().datetime({ offset: true }).nullable(),
+    revisesId: z.string().uuid().nullable(),
   })
   .strict();
 
@@ -45,6 +47,14 @@ export const CreateManifestProposalInputSchema = z
     manifestHash: z.string().min(1),
     source: z.enum(MANIFEST_PROPOSAL_SOURCES),
     providerLabel: z.string().nullable().optional(),
+    /**
+     * The principal that requested the design. Required and nullable: `null` is the claim *nobody
+     * the platform can name asked for this*, which a review then cannot tell from a second person,
+     * and an omitted key would let a new writer forget the one fact four-eyes turns on.
+     */
+    designedBy: z.string().min(1).nullable(),
+    /** The proposal this one revises (ADR-0493), or `null`. Required and nullable for `designedBy`'s reason. */
+    revisesId: z.string().uuid().nullable(),
   })
   .strict();
 
@@ -139,7 +149,7 @@ export interface PostgresTenantManifestStoreOptions {
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
 const SELECT_COLUMNS =
   "id, tenant_id, name, description, manifest, manifest_hash, status, source, provider_label, " +
-  "created_at, updated_at, activated_at, review_status, review_notes, reviewed_at";
+  "designed_by, created_at, updated_at, activated_at, review_status, review_notes, reviewed_at, revises_id";
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
@@ -219,12 +229,16 @@ export class PostgresTenantManifestStore implements TenantManifestSource {
       status: String(row["status"]),
       source: String(row["source"]),
       providerLabel: row["provider_label"] == null ? null : String(row["provider_label"]),
+      designedBy: row["designed_by"] == null ? null : String(row["designed_by"]),
       createdAt: isoOf(row["created_at"]),
       updatedAt: isoOf(row["updated_at"]),
       activatedAt: row["activated_at"] == null ? null : isoOf(row["activated_at"]),
       reviewStatus: String(row["review_status"] ?? "not_required"),
       reviewNotes: row["review_notes"] == null ? null : String(row["review_notes"]),
       reviewedAt: row["reviewed_at"] == null ? null : isoOf(row["reviewed_at"]),
+      // Handed to the strict parse as read: a UUID column arrives as a string, and anything else is
+      // refused by the schema rather than stringified into a value it never held.
+      revisesId: row["revises_id"] ?? null,
     });
   }
 
@@ -232,8 +246,8 @@ export class PostgresTenantManifestStore implements TenantManifestSource {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const sql =
         `INSERT INTO ${this.table}` +
-        ` (tenant_id, name, description, manifest, manifest_hash, status, source, provider_label)` +
-        ` VALUES ($1, $2, $3, $4::jsonb, $5, 'draft', $6, $7) RETURNING ${SELECT_COLUMNS}`;
+        ` (tenant_id, name, description, manifest, manifest_hash, status, source, provider_label, designed_by, revises_id)` +
+        ` VALUES ($1, $2, $3, $4::jsonb, $5, 'draft', $6, $7, $8, $9) RETURNING ${SELECT_COLUMNS}`;
       const result = await tx.query(sql, [
         tenantId,
         input.name,
@@ -242,6 +256,8 @@ export class PostgresTenantManifestStore implements TenantManifestSource {
         input.manifestHash,
         input.source,
         input.providerLabel ?? null,
+        input.designedBy,
+        input.revisesId,
       ]);
       const row = result.rows[0];
       if (row === undefined) throw new Error("INSERT did not return a row");

@@ -5,6 +5,9 @@ import { describe, expect, it } from "vitest";
 import { AEAD_KEY_BYTES } from "./aead.js";
 import { sha256 } from "./hashing.js";
 import {
+  ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO,
+  SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO,
+  deriveSubjectAccessIdentifierKey,
   COLUMN_KEY_BYTES,
   COLUMN_KEY_DERIVATION_INFO,
   COLUMN_SECRET_REFUSAL_REASONS,
@@ -16,6 +19,7 @@ import {
   MIN_COLUMN_SECRET_DISTINCT_BYTES,
   PLATFORM_COLUMN_KEY_SCOPE,
   columnKeyFingerprint,
+  deriveAccessRequestContactKey,
   deriveTenantColumnKey,
   deriveTenantCursorKey,
   deriveTenantKek,
@@ -23,6 +27,11 @@ import {
   parseColumnEncryptionSecret,
   parseCredentialPepper,
   parseCursorEncryptionSecret,
+  deriveOidcClientSecretKey,
+  deriveOidcStateKey,
+  OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO,
+  OIDC_STATE_KEY_DERIVATION_INFO,
+  parseOidcSsoSecret,
 } from "./key-derivation.js";
 
 const SECRET_TEXT = "crossengin-column-secret-0123456789abcdef";
@@ -62,8 +71,12 @@ describe("key-derivation constants", () => {
     expect(PLATFORM_COLUMN_KEY_SCOPE).toBe("platform");
   });
 
-  it("declares exactly two refusal reasons", () => {
-    expect(COLUMN_SECRET_REFUSAL_REASONS).toEqual(["too_short", "too_uniform"]);
+  it("declares exactly three refusal reasons", () => {
+    expect(COLUMN_SECRET_REFUSAL_REASONS).toEqual([
+      "too_short",
+      "too_uniform",
+      "unreplaced_placeholder",
+    ]);
   });
 });
 
@@ -701,5 +714,204 @@ describe("no module error leaks secret or key material", () => {
       expect(message).not.toContain(derivedCursorKeyHex);
       expect(message).not.toContain(derivedKekHex);
     }
+  });
+});
+
+describe("the unreplaced-placeholder refusal", () => {
+  // The refusal exists because the placeholder is STRONG by both floors and WEAK in the one way
+  // that matters: it is public. These two assertions are the measurement, so the refusal cannot be
+  // deleted on the grounds that the floors already cover it.
+  it("is needed because the shipped placeholder passes both floors", () => {
+    const bytes = new TextEncoder().encode("REPLACE_WITH_32_PLUS_RANDOM_CHARS");
+    expect(bytes.length).toBeGreaterThanOrEqual(MIN_COLUMN_SECRET_BYTES);
+    expect(new Set(bytes).size).toBeGreaterThanOrEqual(MIN_COLUMN_SECRET_DISTINCT_BYTES);
+  });
+
+  it("refuses each secret that reads this placeholder, and names the same reason", () => {
+    // All three parsers go through one `refuseWeakSecret`, which is what makes this one change
+    // close the cursor secret, the column secret and the pepper at once.
+    for (const parse of [
+      parseColumnEncryptionSecret,
+      parseCursorEncryptionSecret,
+      parseCredentialPepper,
+    ]) {
+      try {
+        parse("REPLACE_WITH_32_PLUS_RANDOM_CHARS");
+        throw new Error(`${parse.name} accepted the placeholder`);
+      } catch (e) {
+        expect(e).toBeInstanceOf(ColumnSecretRefused);
+        expect((e as ColumnSecretRefused).reason).toBe("unreplaced_placeholder");
+      }
+    }
+  });
+
+  it("is checked BEFORE the floors, so a short placeholder still names the placeholder", () => {
+    // Order matters for the message and not for the outcome: `REPLACE_WITH_X` is 14 bytes, so a
+    // floors-first check would answer `too_short` and send an operator to lengthen a string they
+    // should be deleting.
+    try {
+      parseColumnEncryptionSecret("REPLACE_WITH_X");
+      throw new Error("accepted");
+    } catch (e) {
+      expect((e as ColumnSecretRefused).reason).toBe("unreplaced_placeholder");
+    }
+  });
+
+  it("names the generator rather than only the fault, and discloses no part of the secret", () => {
+    try {
+      parseCursorEncryptionSecret("REPLACE_WITH_32_PLUS_RANDOM_CHARS");
+      throw new Error("accepted");
+    } catch (e) {
+      const msg = (e as Error).message;
+      expect(msg).toContain("randomBytes(32)");
+      expect(msg).toContain(".env.example");
+      // The same rule the two floors follow: a refusal carries figures and remedies, never bytes.
+      expect(msg).not.toContain("RANDOM_CHARS");
+    }
+  });
+
+  it("accepts a real secret that merely contains the marker away from the start", () => {
+    // Anchored at the start, so a generated secret is not refused for a coincidence. A secret that
+    // *begins* with it is refused, deliberately: the remedy is to generate one.
+    expect(() => parseColumnEncryptionSecret(`x-REPLACE_WITH_but-not-a-placeholder-at-all`)).not.toThrow();
+  });
+});
+
+describe("deriveAccessRequestContactKey", () => {
+  const PEPPER = parseCredentialPepper("pepper-for-contact-digest-0123456789abcdef");
+
+  it("pins the info string, distinct from every other derivation label", () => {
+    expect(ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO).toBe(
+      "crossengin.access-request.contact-email.v1",
+    );
+    expect(
+      new Set([
+        ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO,
+        COLUMN_KEY_DERIVATION_INFO,
+        CURSOR_KEY_DERIVATION_INFO,
+        KEK_KEY_DERIVATION_INFO,
+      ]).size,
+    ).toBe(4);
+  });
+
+  it("is HKDF-SHA256 over the pepper with an empty salt, computed independently", () => {
+    const expected = new Uint8Array(
+      hkdfSync(
+        "sha256",
+        PEPPER,
+        new Uint8Array(0),
+        new TextEncoder().encode(ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO),
+        AEAD_KEY_BYTES,
+      ),
+    );
+    const key = deriveAccessRequestContactKey(PEPPER);
+    expect(key).toEqual(expected);
+    expect(key.length).toBe(AEAD_KEY_BYTES);
+  });
+
+  it("is not the pepper itself, so it is unrelated to the password HMAC's key", () => {
+    expect(Buffer.from(deriveAccessRequestContactKey(PEPPER)).equals(Buffer.from(PEPPER))).toBe(false);
+  });
+
+  it("changes with the pepper", () => {
+    const other = parseCredentialPepper("another-pepper-for-the-digest-fedcba9876543210");
+    expect(deriveAccessRequestContactKey(other)).not.toEqual(deriveAccessRequestContactKey(PEPPER));
+  });
+
+  it("refuses a weak pepper", () => {
+    expect(() => deriveAccessRequestContactKey(new TextEncoder().encode("short"))).toThrow(
+      ColumnSecretRefused,
+    );
+  });
+});
+
+describe("deriveSubjectAccessIdentifierKey", () => {
+  const PEPPER = parseCredentialPepper("pepper-for-subject-digest-0123456789abcdef");
+  const TENANT_A = "01890a5d-ac96-774b-bcce-b302099a8057";
+  const TENANT_B = "01890a5d-ac96-774b-bcce-b302099a8058";
+
+  it("pins the info string, distinct from every other derivation label", () => {
+    expect(SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO).toBe("crossengin.subject-access.identifier.v1");
+    expect(
+      new Set([
+        SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO,
+        ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO,
+        COLUMN_KEY_DERIVATION_INFO,
+        CURSOR_KEY_DERIVATION_INFO,
+        KEK_KEY_DERIVATION_INFO,
+      ]).size,
+    ).toBe(5);
+  });
+
+  it("is HKDF-SHA256 over the pepper salted by the tenant, computed independently", () => {
+    const expected = new Uint8Array(
+      hkdfSync(
+        "sha256",
+        PEPPER,
+        new TextEncoder().encode(TENANT_A),
+        new TextEncoder().encode(SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO),
+        AEAD_KEY_BYTES,
+      ),
+    );
+    expect(deriveSubjectAccessIdentifierKey(PEPPER, TENANT_A)).toEqual(expected);
+  });
+
+  it("differs per tenant, so one address exported by two controllers leaves unlinkable digests", () => {
+    expect(deriveSubjectAccessIdentifierKey(PEPPER, TENANT_A)).not.toEqual(
+      deriveSubjectAccessIdentifierKey(PEPPER, TENANT_B),
+    );
+  });
+
+  it("is not the access-request contact key derived from the same pepper", () => {
+    expect(deriveSubjectAccessIdentifierKey(PEPPER, TENANT_A)).not.toEqual(deriveAccessRequestContactKey(PEPPER));
+  });
+
+  it("refuses a weak pepper and an empty tenant", () => {
+    expect(() => deriveSubjectAccessIdentifierKey(new TextEncoder().encode("short"), TENANT_A)).toThrow(
+      ColumnSecretRefused,
+    );
+    expect(() => deriveSubjectAccessIdentifierKey(PEPPER, "")).toThrow();
+  });
+});
+
+describe("OIDC single sign-on derivations (ADR-0490)", () => {
+  const SSO = new TextEncoder().encode("crossengin-oidc-sso-secret-0123456789abcdefXYZ");
+  const T1 = "00000000-0000-4000-8000-000000000001";
+  const T2 = "00000000-0000-4000-8000-000000000002";
+
+  it("derives HKDF-SHA256 with the tenant as salt and each label as info", () => {
+    // Known-answer computed independently with node's hkdfSync, so a silent change to either
+    // derivation (which would orphan every sealed client secret) fails here.
+    const expected = (info: string): Buffer =>
+      Buffer.from(hkdfSync("sha256", SSO, new TextEncoder().encode(T1), new TextEncoder().encode(info), 32));
+    expect(Buffer.from(deriveOidcClientSecretKey(SSO, T1)).equals(expected(OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO))).toBe(true);
+    expect(Buffer.from(deriveOidcStateKey(SSO, T1)).equals(expected(OIDC_STATE_KEY_DERIVATION_INFO))).toBe(true);
+    expect(deriveOidcStateKey(SSO, T1)).toHaveLength(AEAD_KEY_BYTES);
+  });
+
+  it("separates the two uses, the tenants, and every other label", () => {
+    const secretKey = Buffer.from(deriveOidcClientSecretKey(SSO, T1));
+    const stateKey = Buffer.from(deriveOidcStateKey(SSO, T1));
+    expect(secretKey.equals(stateKey)).toBe(false);
+    expect(Buffer.from(deriveOidcStateKey(SSO, T2)).equals(stateKey)).toBe(false);
+    expect(Buffer.from(deriveOidcClientSecretKey(SSO, T2)).equals(secretKey)).toBe(false);
+    // Same secret bytes under the cursor label must not collide with either.
+    expect(Buffer.from(deriveTenantCursorKey(SSO, T1)).equals(stateKey)).toBe(false);
+    expect(new Set([
+      OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO,
+      OIDC_STATE_KEY_DERIVATION_INFO,
+      COLUMN_KEY_DERIVATION_INFO,
+      CURSOR_KEY_DERIVATION_INFO,
+      KEK_KEY_DERIVATION_INFO,
+      ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO,
+    ]).size).toBe(6);
+  });
+
+  it("refuses a weak or placeholder secret by the variable's name, and an empty tenant", () => {
+    expect(() => parseOidcSsoSecret("short")).toThrow(/OIDC_SSO_SECRET.*too_short/);
+    expect(() => parseOidcSsoSecret("REPLACE_WITH_32_PLUS_RANDOM_CHARS_xxxxx")).toThrow(/unreplaced_placeholder/);
+    expect(() => deriveOidcStateKey(new TextEncoder().encode("a".repeat(40)), T1)).toThrow(/too_uniform/);
+    expect(() => deriveOidcStateKey(SSO, "")).toThrow(/non-empty/);
+    expect(parseOidcSsoSecret(new TextDecoder().decode(SSO))).toEqual(SSO);
   });
 });

@@ -1,6 +1,7 @@
 import {
   StreamCostMeter,
   admitRequestCost,
+  estimateRequestCost,
   DESIGN_SHAPE_RETRIABILITY,
   classifyDesignOutput,
   reconcileRequestCost,
@@ -9,6 +10,7 @@ import {
   type PerRequestCostCeiling,
 } from "@crossengin/ai-architect-runtime";
 import type {
+  AttachmentSupport,
   CompletionChunk,
   CompletionRequest,
   LlmMessage,
@@ -16,6 +18,7 @@ import type {
   Usage,
 } from "@crossengin/ai-providers";
 import {
+  ANTHROPIC_PRICING_AS_OF,
   AnthropicProvider,
   isAnthropicModel,
   type AnthropicModel,
@@ -24,18 +27,40 @@ import {
   DEFAULT_LOCAL_MODEL,
   LocalLlmProvider,
 } from "@crossengin/ai-providers-local";
-import { OpenAiProvider, isOpenAiChatModel } from "@crossengin/ai-providers-openai";
+import {
+  OPENAI_PRICING_AS_OF,
+  OpenAiProvider,
+  hasKnownPricing,
+  isCustomOpenAiBaseUrl,
+  isOpenAiChatModel,
+} from "@crossengin/ai-providers-openai";
 import {
   ManifestSchema,
   manifestHash,
   tryValidateManifest,
   type Manifest,
 } from "@crossengin/kernel/manifest";
+import {
+  buildRevisionUserPrompt,
+  formatRevisionRemoval,
+  parseRevisionBase,
+  removalCorrectiveMessage,
+  revisionBaseLimitChars,
+  revisionRemovals,
+  type DesignRevision,
+} from "./design-revision.js";
 
 export interface DesignCompletionProvider {
   complete(req: CompletionRequest): AsyncIterable<CompletionChunk>;
   /** Present on every real provider; needed to price a request before it is sent. */
   readonly pricing?: ProviderPricing;
+  /**
+   * Which attachments the provider takes and what one may cost, read by `AiAssist` and never by the
+   * designer (ADR-0498). Absent: none, so a document is refused rather than sent.
+   */
+  readonly attachmentSupport?: AttachmentSupport;
+  /** Read for the context window, the one bound a document whose cost has no other bound has. */
+  readonly capabilities?: { readonly maxContextTokens: number };
 }
 
 export interface DesignUsage {
@@ -54,6 +79,7 @@ export interface DesignUsage {
 export const DESIGN_FAILURE_KINDS = [
   "description_too_long",
   "request_cost_ceiling",
+  "monthly_budget_exhausted",
   "response_cost_ceiling",
   "response_too_long",
   "provider_error",
@@ -66,6 +92,9 @@ export const DESIGN_FAILURE_KINDS = [
   "not_a_manifest",
   "schema_invalid",
   "cross_validation_failed",
+  "revision_base_unreadable",
+  "revision_base_too_large",
+  "revision_removed_content",
 ] as const;
 export type DesignFailureKind = (typeof DESIGN_FAILURE_KINDS)[number];
 
@@ -75,6 +104,7 @@ export type DesignFault = (typeof DESIGN_FAULTS)[number];
 export const DESIGN_FAILURE_FAULT: Readonly<Record<DesignFailureKind, DesignFault>> = {
   description_too_long: "request",
   request_cost_ceiling: "request",
+  monthly_budget_exhausted: "request",
   response_cost_ceiling: "request",
   provider_error: "provider",
   response_too_long: "model_output",
@@ -87,6 +117,12 @@ export const DESIGN_FAILURE_FAULT: Readonly<Record<DesignFailureKind, DesignFaul
   not_a_manifest: "model_output",
   schema_invalid: "manifest_content",
   cross_validation_failed: "manifest_content",
+  // A stored base the kernel no longer reads, or one too large to come back whole in one reply, is a
+  // property of what the person asked to revise: nothing is sent.
+  revision_base_unreadable: "request",
+  revision_base_too_large: "request",
+  // A revision that dropped what the base declared, when the person said it removes nothing.
+  revision_removed_content: "manifest_content",
 };
 
 const SHAPE_FAILURE: Readonly<Record<DesignOutputShape, DesignFailureKind | null>> = {
@@ -149,29 +185,70 @@ export interface DesignProgress {
 export type DesignProgressListener = (progress: DesignProgress) => void;
 
 export type ManifestDesigner = (input: {
+  /** The tenant the design is for: carried to the provider request and charged the spend. */
+  tenantId: string;
+  /** The business description, or for a revision the person's instruction. */
   description: string;
   name?: string;
+  /** Present when this design revises an existing proposal (ADR-0493); absent is a design from nothing. */
+  revision?: DesignRevision;
   onProgress?: DesignProgressListener;
 }) => Promise<DesignResult>;
+
+/**
+ * Money set aside against a tenant's month before a call, and settled with what the call cost.
+ * `settle` is given the attempt's actual dollars; the difference from `dollars` is what moves.
+ */
+export interface DesignSpendReservation {
+  readonly dollars: number;
+  settle(actualDollars: number): Promise<void>;
+}
+
+/**
+ * Reserves `dollars` against the tenant's month, or answers `null` when the month cannot absorb
+ * it. A throw is read as a refusal: a ledger that cannot be written is a spend nobody can bound.
+ */
+export type DesignSpend = (dollars: number) => Promise<DesignSpendReservation | null>;
+
+/**
+ * The slice of the deployment's AI budget a designer charges against. Structural so `ai-design.ts`
+ * does not depend on the budget module, and so a test needs no ledger.
+ */
+export interface DesignerBudget {
+  reserve(tenantId: string, dollars: number): Promise<DesignSpendReservation | null>;
+  inflationFor?(tenantId: string): Promise<number>;
+  observeInflation?(tenantId: string, ratio: number): Promise<void>;
+}
 
 export const MAX_DESIGN_DESCRIPTION_CHARS = 4000;
 export const MAX_DESIGN_ATTEMPTS = 3;
 export const MAX_DESIGN_RESPONSE_CHARS = 262144;
 export const DESIGN_PROGRESS_CHARS_STEP = 400;
 
-const DEFAULT_DESIGN_MAX_TOKENS = 8192;
+export const DEFAULT_DESIGN_MAX_TOKENS = 8192;
 const MAX_FEEDBACK_ISSUES = 10;
 const MAX_ASSISTANT_ECHO_CHARS = 4000;
 const SLUG_REGEX = /^[a-z0-9][a-z0-9-]*(\/[a-z0-9][a-z0-9-]*)*$/;
 const SEMVER_REGEX = /^\d+\.\d+\.\d+$/;
 
+/**
+ * The worked example the model is shown, and the one artifact in this module that is asserted to
+ * be a manifest the platform actually accepts — standalone *and* as a child of a real pack.
+ *
+ * Its entity names are deliberately absent from all seven shipped packs (`Customer` and
+ * `ServiceVisit`; the union of the packs is 66 names). That is not tidiness: with a parent in play
+ * the prompt lists the parent's entity names as the set a design must not reuse, and an example
+ * declaring one of them would contradict the list printed above it — which a model resolves by
+ * following the example. This entity used to be called `WorkOrder`, which `erp-core` and
+ * `erp-construction` both declare.
+ */
 export const DESIGN_EXAMPLE_MANIFEST: Record<string, unknown> = {
   manifestVersion: "1.0",
   meta: {
     name: "Field Service",
     slug: "generated/field-service",
     version: "0.1.0",
-    description: "Work-order tracking for a field service business.",
+    description: "Service-visit tracking for a field service business.",
   },
   entities: [
     {
@@ -183,9 +260,14 @@ export const DESIGN_EXAMPLE_MANIFEST: Record<string, unknown> = {
       traits: ["auditable"],
     },
     {
-      name: "WorkOrder",
+      name: "ServiceVisit",
       fields: [
         { name: "title", type: { kind: "text", maxLength: 200 }, required: true },
+        // The lifecycle's state column. Its enum values are exactly the workflow's state names,
+        // which nothing validates and every reader assumes: the states are what the store writes
+        // into this column, so a value set that does not cover them is a CHECK no transition can
+        // satisfy. The example has to be right about it because it is the only place the model
+        // sees the two lined up.
         { name: "status", type: { kind: "enum", values: ["open", "in_progress", "closed"] } },
         { name: "customer", type: { kind: "reference", target: "Customer" }, required: true },
         {
@@ -198,7 +280,13 @@ export const DESIGN_EXAMPLE_MANIFEST: Record<string, unknown> = {
     },
   ],
   relations: [
-    { kind: "many_to_one", from: "WorkOrder", field: "customer", to: "Customer", onDelete: "restrict" },
+    {
+      kind: "many_to_one",
+      from: "ServiceVisit",
+      field: "customer",
+      to: "Customer",
+      onDelete: "restrict",
+    },
   ],
   roles: {
     app_admin: {
@@ -219,36 +307,224 @@ export const DESIGN_EXAMPLE_MANIFEST: Record<string, unknown> = {
       create: { roles: ["app_admin", "app_user"] },
       update: { roles: ["app_admin"] },
       delete: { roles: ["app_admin"] },
+      // Every classified field carries a grant. Without one the field falls to the classification
+      // default, which withholds it from every role the deployment has not declared privileged —
+      // so a design that classifies and does not grant ships fields nobody can read (P2.2).
+      fields: {
+        contact_email: {
+          read: { roles: ["app_admin", "app_user"] },
+          update: { roles: ["app_admin"] },
+        },
+      },
     },
-    WorkOrder: {
+    ServiceVisit: {
       list: { roles: ["app_admin", "app_user"] },
       read: { roles: ["app_admin", "app_user"] },
       create: { roles: ["app_admin", "app_user"] },
       update: { roles: ["app_admin", "app_user"] },
       delete: { roles: ["app_admin"] },
+      transitions: {
+        start: { roles: ["app_admin", "app_user"] },
+        close: { roles: ["app_admin"] },
+      },
+      fields: {
+        // Staff quote a price when they book the visit; only an administrator changes it after.
+        quoted_price: {
+          read: { roles: ["app_admin", "app_user"] },
+          create: { roles: ["app_admin", "app_user"] },
+          update: { roles: ["app_admin"] },
+        },
+      },
+    },
+  },
+  workflows: {
+    service_visit_lifecycle: {
+      kind: "entityLifecycle",
+      entity: "ServiceVisit",
+      stateField: "status",
+      initialState: "open",
+      states: [
+        { name: "open", label: { en: "Open" }, category: "active" },
+        { name: "in_progress", label: { en: "In Progress" }, category: "active" },
+        { name: "closed", label: { en: "Closed" }, category: "terminal" },
+      ],
+      transitions: [
+        { name: "start", from: "open", to: "in_progress", trigger: { kind: "userAction" } },
+        {
+          name: "close",
+          from: ["open", "in_progress"],
+          to: "closed",
+          trigger: { kind: "userAction" },
+        },
+      ],
+    },
+  },
+  // One list view per entity (ADR-0493): its columns are what the console draws, its sort and page
+  // size what the list route defaults to, and a column is the only way a field becomes sortable —
+  // and, but for the lifecycle state field and reference fields, which `listConfigForEntity` always
+  // makes filterable, the only way it becomes filterable. A classified field is shown and is
+  // neither, so its value does not ride in a paging cursor or answer a filter probe (ADR-0357).
+  views: {
+    "customer.list": {
+      kind: "list",
+      entity: "Customer",
+      columns: [
+        { field: "display_name" },
+        { field: "contact_email", sortable: false, filterable: false },
+      ],
+      sort: [{ field: "display_name", direction: "asc" }],
+      pageSize: 25,
+    },
+    "service_visit.list": {
+      kind: "list",
+      entity: "ServiceVisit",
+      columns: [
+        { field: "title" },
+        { field: "status" },
+        { field: "customer" },
+        { field: "quoted_price", sortable: false, filterable: false },
+      ],
+      sort: [{ field: "title", direction: "asc" }],
+      pageSize: 25,
     },
   },
 };
 
-export const DESIGN_SYSTEM_PROMPT: string = [
-  "You are the CrossEngin AI Architect. You turn a natural-language business description into exactly one CrossEngin Manifest.",
-  "Respond with ONLY a single JSON object — no prose, no markdown, no code fences.",
-  "",
-  "Manifest spec:",
-  '- manifestVersion: the literal string "1.0".',
-  '- meta: { name, slug (kebab-case path like "generated/field-service"), version (semver like "0.1.0"), description? }.',
-  '- entities: array of { name (PascalCase), fields (at least 1), traits? }. Give every entity the "auditable" trait.',
-  "- Each field: { name (snake_case), type, required?, classification? }.",
-  "- Field type kinds: text {maxLength?}, long_text, integer {min?, max?}, decimal {precision, scale}, boolean, date, datetime, uuid, enum {values: [...]}, reference {target: EntityName}, json, email, phone, url, currency_amount.",
-  '- Classify sensitive fields: "pii" (emails, names, addresses), "phi" (health data), "commercial_sensitive" (costs, margins, prices), "regulated". Any "phi"/"regulated" field REQUIRES its entity to carry the "auditable" trait.',
-  '- relations: array of { kind: "many_to_one", from: EntityName, field: field_name, to: EntityName, onDelete: "restrict"|"cascade"|"set_null" } — one per reference field. Many-to-many associations use { kind: "many_to_many", left, right }.',
-  "- roles: record keyed by role name (snake_case); each value { name (MUST equal its record key), label: { en: string }, description }.",
-  "- permissions: record keyed by entity name; each value { list, read, create, update, delete }, each of those { roles: [...] }. Grant only roles declared in roles, for entities declared in entities.",
-  "- Every reference target, relation endpoint, permission entity, and granted role must resolve to something declared in the same manifest.",
-  "",
-  "Example of a complete valid manifest:",
-  JSON.stringify(DESIGN_EXAMPLE_MANIFEST, null, 2),
-].join("\n");
+/**
+ * The pack a design is to be built on top of, when there is one.
+ *
+ * Grouped rather than two parameters because the two must agree and the incoherent pairing is
+ * otherwise formable: entity names supplied beside a null slug would be silently dropped, and a
+ * slug with no names would print "do not reuse the parent's entity names" followed by nothing.
+ * `entityNames: []` is the claim that the parent declares no entity, which is a different fact
+ * from "nobody looked" — the latter is spelled by a null `parentPack`.
+ */
+export interface DesignParentPack {
+  /** The identifier a child names in `meta.extends`, e.g. `operate-erp/core`. */
+  readonly slug: string;
+  /** Every entity name the parent resolves to; the set a design may not reuse. */
+  readonly entityNames: readonly string[];
+}
+
+/**
+ * The system prompt, composed against the pack this deployment serves.
+ *
+ * `parentPack` is required and nullable rather than optional, because the two cases are different
+ * claims and neither is a safe default: a null says this deployment serves no named pack, so a
+ * design is standalone and replaces nothing, while a pack says the design is an overlay. An
+ * optional parameter would make "standalone" the silent answer for a caller that forgot it, which
+ * is the manifest that *replaces* the deployment's ERP.
+ *
+ * The parent's entity names are printed, and the reason is that this is the one rule in the whole
+ * prompt the design loop cannot enforce for itself. Every other rule here — references resolve,
+ * roles are declared, states are reachable — is caught by `tryValidateManifest` inside
+ * `designManifest` and fed back as a corrective retry. An entity name colliding with the parent's
+ * is not: measured against the real `erp-core`, a child redeclaring `WorkOrder` validates
+ * `{ ok: true }` through the entire design loop and throws `UndeclaredEntityOverrideError` later,
+ * at `resolveManifest`, after the design was returned and a reviewer approved it. Printing the
+ * names is what lets the model avoid it, and 601 characters for `erp-core`'s 51 is the whole cost.
+ */
+export function buildDesignSystemPrompt(opts: {
+  readonly parentPack: DesignParentPack | null;
+}): string {
+  const parent = opts.parentPack;
+  return [
+    "You are the CrossEngin AI Architect. You turn a natural-language business description into exactly one CrossEngin Manifest.",
+    "Respond with ONLY a single JSON object — no prose, no markdown, no code fences.",
+    ...(parent !== null
+      ? [
+          "",
+          `This deployment already serves the pack "${parent.slug}". Your manifest EXTENDS it; it does not replace it.`,
+          `- meta MUST carry extends: ["${parent.slug}"]. Everything the parent declares is inherited, so declare ONLY what the described business ADDS.`,
+          "- The parent already provides a complete ERP — general ledger, invoicing, purchasing, inventory, projects, HR and tax. Do not re-create any of it.",
+          `- Do NOT reuse one of the parent's ${parent.entityNames.length} entity names. Replacing an inherited entity requires "overrides": true on that entity, and that DISCARDS the parent's version together with every relation, permission and workflow built on it. Choose a name outside this list: ${parent.entityNames.join(", ")}`,
+          "- Your manifest is validated on its own BEFORE it is merged with the parent, so every reference target, relation endpoint, permissions key and workflow entity must name an entity YOUR manifest declares. A field pointing at a parent entity is refused.",
+        ]
+      : []),
+    "",
+    "Manifest spec:",
+    '- manifestVersion: the literal string "1.0".',
+    '- meta: { name, slug (kebab-case path like "generated/field-service"), version (semver like "0.1.0"), description? }.',
+    '- entities: array of { name (PascalCase), fields (at least 1), traits? }. Give every entity the "auditable" trait.',
+    "- Each field: { name (snake_case), type, required?, classification? }.",
+    "- Field type kinds: text {maxLength?}, long_text, integer {min?, max?}, decimal {precision, scale}, boolean, date, datetime, uuid, enum {values: [...]}, reference {target: EntityName}, json, email, phone, url, currency_amount.",
+    '- Classify sensitive fields: "pii" (emails, names, addresses), "phi" (health data), "commercial_sensitive" (costs, margins, prices), "regulated". Any "phi"/"regulated" field REQUIRES its entity to carry the "auditable" trait.',
+    "- Give EVERY classified field a field grant, or no role can read it: permissions.<Entity>.fields = { <field_name>: { read: { roles: [...] }, update: { roles: [...] }, create?: { roles: [...] } } }.",
+    "- Field grant rules: each arm's roles must also appear in the entity's grant for the same operation; every update role must also be a read role; create (who may set it on a new record; absent means update) may name roles that cannot read it; on a required field, create (or update) must name every role the entity's create grant names.",
+    '- relations: array of { kind: "many_to_one", from: EntityName, field: field_name, to: EntityName, onDelete: "restrict"|"cascade"|"set_null" } — one per reference field. Many-to-many associations use { kind: "many_to_many", left, right }.',
+    "- roles: record keyed by role name (snake_case); each value { name (MUST equal its record key), label: { en: string }, description }.",
+    "- permissions: record keyed by entity name; each value { list, read, create, update, delete }, each of those { roles: [...] }. Grant only roles declared in roles, for entities declared in entities.",
+    '- workflows: record keyed by workflow name (snake_case). Give every entity that moves through stages one, as { kind: "entityLifecycle", entity: EntityName, stateField: field_name, initialState: state_name, states: [...], transitions: [...] }.',
+    '- stateField MUST name one of that entity\'s own declared fields. Declare an enum field on the entity whose values are exactly the state names, and point stateField at it.',
+    '- Each state: { name (snake_case), label: { en: string }, category: "active"|"terminal" }. initialState must be one of them; every state must be reachable from initialState by following transitions; no transition may lead out of a "terminal" state.',
+    '- Each transition: { name (snake_case), from: state_name | [state_names], to: state_name, trigger: { kind: "userAction" } }. Every from and every to MUST be the name of a declared state.',
+    "- Say who may fire each transition: permissions.<Entity>.transitions = { <transition_name>: { roles: [...] } }. A name used there must be a transition declared in that entity's workflow, and the roles must be declared in roles.",
+    '- views: record keyed by view id like "customer.list". Give EVERY entity exactly one list view: { kind: "list", entity: EntityName, columns: [{ field: field_name, sortable?: boolean, filterable?: boolean }], sort: [{ field: field_name, direction: "asc"|"desc" }], pageSize: 25 }.',
+    "- A view's columns are what the list screen shows, in order: name 3 to 6 of that entity's own declared fields. Only a column can be sorted on, and sort must name a column.",
+    "- A classified field may be a column but must carry sortable: false and filterable: false and never appear in sort, so its value is not exposed through sorting or filtering.",
+    "- Every reference target, relation endpoint, permission entity, workflow entity, view entity, and granted role must resolve to something declared in the same manifest.",
+    "",
+    parent !== null
+      ? `Example of a complete valid manifest extending "${parent.slug}". Its entity names are outside the parent's list; yours must be too:`
+      : "Example of a complete valid manifest:",
+    JSON.stringify(designExampleManifestFor(parent), null, 2),
+  ].join("\n");
+}
+
+/**
+ * The worked example, as the prompt must show it (ADR-0470).
+ *
+ * With a parent in play the example **carries `meta.extends`**, where it used to be the standalone
+ * example with a sentence above it saying "yours must also carry meta.extends". That was the one rule
+ * the example contradicted, and a model resolves a disagreement between an instruction and an example
+ * by following the example — so the example was teaching the shape `parentLineageIssues` refuses, and
+ * every design that followed it cost a corrective retry. It is the example's own manifest with one key
+ * added, so the standalone bytes are unchanged and the extending one passes `parentLineageIssues`
+ * (its entity names are disjoint from every pack's, see `DESIGN_EXAMPLE_MANIFEST`).
+ */
+export function designExampleManifestFor(parent: DesignParentPack | null): Record<string, unknown> {
+  if (parent === null) return DESIGN_EXAMPLE_MANIFEST;
+  const meta = DESIGN_EXAMPLE_MANIFEST["meta"];
+  return {
+    ...DESIGN_EXAMPLE_MANIFEST,
+    meta: { ...(typeof meta === "object" && meta !== null ? meta : {}), extends: [parent.slug] },
+  };
+}
+
+/**
+ * Why a design does not extend the pack this deployment serves, or `[]`.
+ *
+ * The system prompt says `meta.extends` MUST name the parent, and until this check nothing held
+ * the model to it: validation ran on the design alone, so a design that forgot the key was a valid
+ * *standalone* manifest — stored, shown to the reviewer, approved and activated, at which point it
+ * **replaced** the tenant's ERP (measured live: the tenant's `/v1/invoices` answered 404 after
+ * activation). A wrong parent is refused too, because the gateway admits exactly one, and so is
+ * a reused parent entity name without `overrides: true`, which resolution refuses at gateway
+ * build — a 503 for the tenant after a 200 for the activation. Each is a fact about this attempt the
+ * model can correct, so it is retried like any other content failure rather than refused outright.
+ */
+export function parentLineageIssues(
+  manifest: Manifest,
+  parent: DesignParentPack | null,
+): readonly string[] {
+  if (parent === null) return [];
+  const declared = manifest.meta.extends ?? [];
+  const issues: string[] = [];
+  if (declared.length !== 1 || declared[0] !== parent.slug) {
+    issues.push(
+      `meta.extends must be exactly ["${parent.slug}"] (got ${JSON.stringify(declared)}): this deployment serves that pack, and a design that does not extend it replaces the whole ERP when it is activated`,
+    );
+  }
+  const inherited = new Set(parent.entityNames);
+  for (const entity of manifest.entities ?? []) {
+    if (inherited.has(entity.name) && entity.overrides !== true) {
+      issues.push(
+        `entity ${entity.name} is already declared by ${parent.slug}: rename it, or set overrides: true to replace the inherited definition deliberately`,
+      );
+    }
+  }
+  return issues;
+}
 
 /**
  * The top-level JSON object in a model reply, or `null`. A thin read of
@@ -355,6 +631,49 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * The ensured roles, added to the `create` arm of every field grant that has a write arm.
+ *
+ * Forced by the entity graft: `ensureRolesInManifest` puts the deployment's roles in the entity's
+ * `create` grant, and the kernel refuses a **required** field whose effective create grant
+ * (`create ?? update`) does not cover every entity creator — so a design that followed the spec
+ * and granted its required classified field to its own roles was refused for a role the model was
+ * never told about, on every attempt. Only `create`, because supplying a value discloses nothing
+ * (ADR-0348): no grafted role gains a read or the right to change a value afterwards. The arm is
+ * materialised from `update` when absent, which leaves `update` and `read` exactly as designed, and
+ * keeps only the roles the entity's own `create` grant names: an `update` role outside it could
+ * never create the record anyway, and naming it in a `create` arm is a kernel refusal. A
+ * grant carrying anything besides `roles` (an ABAC obligation) is left alone: copying it into a
+ * `create` arm would move an obligation into a position the boot check refuses, and dropping it
+ * would grant without it.
+ */
+function graftFieldCreateArms(
+  fields: Record<string, unknown>,
+  entityCreateRoles: readonly unknown[],
+  ensureRoles: readonly string[],
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [name, perm] of Object.entries(fields)) {
+    if (!isRecord(perm)) {
+      out[name] = perm;
+      continue;
+    }
+    const source = perm["create"] ?? perm["update"];
+    if (
+      !isRecord(source) ||
+      !Array.isArray(source["roles"]) ||
+      Object.keys(source).some((k) => k !== "roles")
+    ) {
+      out[name] = perm;
+      continue;
+    }
+    const roles = (source["roles"] as unknown[]).filter((r) => entityCreateRoles.includes(r));
+    for (const role of ensureRoles) if (!roles.includes(role)) roles.push(role);
+    out[name] = { ...perm, create: { roles } };
+  }
+  return out;
+}
+
+/**
  * Grafts the deployment's operator roles (the roles allowed to design/activate) into a
  * generated manifest: without this, activating a system whose AI-invented roles don't
  * include the operator's own role would sever the operator from the very API they created.
@@ -394,16 +713,29 @@ export function ensureRolesInManifest(
       return { ...grant, roles: merged };
     };
     for (const [op, grant] of Object.entries(entityPerms)) {
-      // `transitions` is a record of named grants (lifecycle endpoints); `fields` is
-      // deliberately untouched so grafted roles never gain field-level reads and
-      // classification redaction stays fail-closed for them.
+      // `transitions` is a record of named grants (lifecycle endpoints). `fields` never gains a
+      // read or an update for a grafted role, so classification redaction stays fail-closed for
+      // it — but see `graftFieldCreateArms`, which the entity `create` graft below makes necessary.
       if (op === "transitions" && isRecord(grant)) {
         entityPerms[op] = Object.fromEntries(
           Object.entries(grant).map(([name, t]) => [name, graftGrant(t)]),
         );
         continue;
       }
+      if (op === "fields") continue;
       entityPerms[op] = graftGrant(grant);
+    }
+    const createGrant = entityPerms["create"];
+    if (
+      isRecord(entityPerms["fields"]) &&
+      isRecord(createGrant) &&
+      Array.isArray(createGrant["roles"])
+    ) {
+      entityPerms["fields"] = graftFieldCreateArms(
+        entityPerms["fields"],
+        createGrant["roles"],
+        ensureRoles,
+      );
     }
     permissions[entityName] = entityPerms;
   }
@@ -414,6 +746,39 @@ export function ensureRolesInManifest(
 export async function designManifest(opts: {
   provider: DesignCompletionProvider;
   description: string;
+  /**
+   * The tenant this design is for. It is the `tenantId` on every provider request — which used to
+   * be the constant `"operate-design"` for every tenant, so a provider's per-tenant accounting,
+   * abuse limits or audit trail could not tell two tenants apart — and the tenant `spend` charges.
+   */
+  tenantId: string;
+  /**
+   * The opaque identifier the provider is sent in place of `tenantId` (ADR-0456), stamped onto
+   * every attempt's request. Optional here because this function is also driven directly by tests;
+   * `buildDesignDesigner`, the one production caller, requires its source and says `null` out loud.
+   */
+  tenantPseudonym?: string;
+  /**
+   * Charges each attempt against the tenant's month **before** the call, at the estimate, and
+   * settles it with the actual cost after. Absent leaves the month to the caller, which is the
+   * behaviour this replaced: a read of the month before the run and a write after it, between
+   * which any number of concurrent runs could spend the same headroom.
+   */
+  spend?: DesignSpend;
+  /**
+   * The pack this design extends, or `null` for a deployment that serves no named pack.
+   *
+   * Required and nullable: see `buildDesignSystemPrompt`. The costly direction is a caller that
+   * omits it on a deployment that *does* serve a pack, which produces a standalone manifest whose
+   * activation replaces the tenant's ERP — so the compiler asks rather than defaulting.
+   */
+  parentPack: DesignParentPack | null;
+  /**
+   * The proposal this design revises (ADR-0493). `description` is then the instruction, the model
+   * is shown the base manifest, and an attempt that drops something the base declared is a
+   * `revision_removed_content` failure unless the person allowed removals.
+   */
+  revision?: DesignRevision;
   name?: string;
   model?: string;
   maxTokens?: number;
@@ -485,25 +850,61 @@ export async function designManifest(opts: {
   const ceiling: PerRequestCostCeiling | null =
     opts.maxRequestDollars !== undefined ? { maxDollars: opts.maxRequestDollars } : null;
   const pricing = opts.provider.pricing;
-  if (ceiling !== null && pricing === undefined) {
+  if ((ceiling !== null || opts.spend !== undefined) && pricing === undefined) {
     // Fail closed: a configured ceiling that cannot be computed is not a ceiling. Sending
     // the request anyway would re-open exactly the hole the ceiling was added to close.
     return fail(
-      "request_cost_ceiling",
-      ["a per-request cost ceiling is configured but the provider publishes no pricing"],
+      ceiling !== null ? "request_cost_ceiling" : "monthly_budget_exhausted",
+      ["a cost ceiling is configured but the provider publishes no pricing"],
       0,
       null,
     );
   }
 
-  const userPrompt = [
-    "Design a CrossEngin manifest for this business:",
-    "",
-    opts.description,
-    ...(opts.name !== undefined ? ["", `Application name: ${opts.name}`] : []),
-  ].join("\n");
+  // Read before any call: a base the kernel cannot read, or one that cannot come back whole within
+  // the output budget, is refused here and costs nothing.
+  const revision = opts.revision;
+  let revisionBase: Manifest | null = null;
+  let previousJson = "";
+  if (revision !== undefined) {
+    revisionBase = parseRevisionBase(revision.previous);
+    if (revisionBase === null) {
+      return fail(
+        "revision_base_unreadable",
+        ["the proposal being revised no longer parses as a manifest, so it cannot be shown to the model"],
+        0,
+        null,
+      );
+    }
+    previousJson = JSON.stringify(revision.previous);
+    const limit = revisionBaseLimitChars(maxTokens, MAX_DESIGN_RESPONSE_CHARS);
+    if (previousJson.length > limit) {
+      return fail(
+        "revision_base_too_large",
+        [
+          `the proposal being revised is ${previousJson.length.toString()} characters of JSON; a revision answers with the whole manifest, and ${limit.toString()} is the most this deployment's output budget can return`,
+        ],
+        0,
+        null,
+      );
+    }
+  }
+
+  const userPrompt =
+    revision !== undefined
+      ? buildRevisionUserPrompt({
+          instruction: opts.description,
+          previousJson,
+          allowRemovals: revision.allowRemovals,
+        })
+      : [
+          "Design a CrossEngin manifest for this business:",
+          "",
+          opts.description,
+          ...(opts.name !== undefined ? ["", `Application name: ${opts.name}`] : []),
+        ].join("\n");
   const messages: LlmMessage[] = [
-    { role: "system", content: DESIGN_SYSTEM_PROMPT },
+    { role: "system", content: buildDesignSystemPrompt({ parentPack: opts.parentPack }) },
     { role: "user", content: userPrompt },
   ];
   const sessionId = `design-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -567,18 +968,21 @@ export async function designManifest(opts: {
       messages: [...messages],
       maxTokens,
       jsonMode: true,
-      tenantId: "operate-design",
+      tenantId: opts.tenantId,
+      ...(opts.tenantPseudonym !== undefined ? { tenantPseudonym: opts.tenantPseudonym } : {}),
       sessionId,
       ...(opts.model !== undefined ? { model: opts.model } : {}),
     };
 
     let meter: StreamCostMeter | null = null;
     let estimatedDollars = 0;
-    if (ceiling !== null && pricing !== undefined) {
-      const promptChars = request.messages.reduce((n, m) => n + m.content.length, 0);
-      const admission = admitRequestCost(ceiling, {
+    // What the input alone is estimated at: the charge for an attempt that failed before a single
+    // output token arrived, when the provider never reported a usage.
+    let inputOnlyDollars = 0;
+    if ((ceiling !== null || opts.spend !== undefined) && pricing !== undefined) {
+      const estimateInput = {
         pricing,
-        promptChars,
+        promptChars: request.messages.reduce((n, m) => n + m.content.length, 0),
         // The script-aware reading beside the character count (ADR-0330), which takes the greater
         // of the two — so supplying the text can only ever raise the figure. This is the half of
         // ADR-0311's CJK note that reaches production: `.length` under-counts an ideographic
@@ -587,20 +991,41 @@ export async function designManifest(opts: {
         promptText: request.messages.map((m) => m.content),
         maxOutputTokens: maxTokens,
         inflation,
-      });
-      if (admission.outcome === "refuse") {
+      };
+      const estimate =
+        ceiling !== null ? admitRequestCost(ceiling, estimateInput) : null;
+      if (estimate !== null && estimate.outcome === "refuse") {
         // Terminal, not retryable: the prompt only ever grows across attempts, so the
         // next estimate cannot come out lower than this one.
-        record("request_cost_ceiling", [admission.reason], 0, null, null, true);
+        record("request_cost_ceiling", [estimate.reason], 0, null, null, true);
         break;
       }
-      if (admission.estimate.kind === "bounded") {
-        estimatedDollars = admission.estimate.dollars;
-        meter = new StreamCostMeter({
-          pricing,
-          ceiling,
-          inputTokens: admission.estimate.inputTokens,
-        });
+      const bounded = estimate?.estimate ?? estimateRequestCost(estimateInput);
+      if (bounded.kind === "bounded") {
+        estimatedDollars = bounded.dollars;
+        const inputOnly = estimateRequestCost({ ...estimateInput, maxOutputTokens: 0 });
+        inputOnlyDollars = inputOnly.kind === "bounded" ? inputOnly.dollars : bounded.dollars;
+        if (ceiling !== null) {
+          meter = new StreamCostMeter({ pricing, ceiling, inputTokens: bounded.inputTokens });
+        }
+      }
+    }
+
+    let reservation: DesignSpendReservation | null = null;
+    if (opts.spend !== undefined) {
+      let refusal: string | null = null;
+      try {
+        reservation = await opts.spend(estimatedDollars);
+        if (reservation === null) {
+          refusal = `the monthly AI design budget cannot absorb this request's estimated $${estimatedDollars.toFixed(4)}`;
+        }
+      } catch (err) {
+        refusal = `the monthly AI design budget could not be charged (${err instanceof Error ? err.message : String(err)}); no request was sent`;
+      }
+      if (refusal !== null) {
+        // Terminal: the month only fills up, so the next attempt's reservation is no smaller.
+        record("monthly_budget_exhausted", [refusal], 0, null, null, true);
+        break;
       }
     }
 
@@ -609,6 +1034,7 @@ export async function designManifest(opts: {
     let overCost = false;
     let turnCost: number | null = null;
     let lastEmittedChars = 0;
+    let streamError: unknown = null;
     try {
       for await (const chunk of opts.provider.complete(request)) {
         if (chunk.kind === "text") {
@@ -637,9 +1063,35 @@ export async function designManifest(opts: {
         }
       }
     } catch (err) {
+      streamError = err;
+    }
+
+    if (reservation !== null) {
+      // The provider's own figure when it reported one. Otherwise an estimate, and the direction
+      // is deliberate: a stream abandoned on the meter is charged what the meter counted, one that
+      // produced output and then broke keeps the whole reservation (`maxTokens` bounds what it can
+      // have been billed), and one that produced nothing is charged its input — a provider that
+      // refused the request bills nothing, but one that timed out mid-generation has read it.
+      const actual =
+        turnCost ??
+        (overCost && meter !== null
+          ? meter.dollars
+          : text.length > 0
+            ? reservation.dollars
+            : inputOnlyDollars);
+      try {
+        await reservation.settle(actual);
+      } catch (err) {
+        // The reservation stands, which over-counts by the difference: the safe direction for a
+        // ledger whose under-count is the hole this exists to close.
+        console.warn("[ai-design] could not settle the monthly charge; the reservation stands", err);
+      }
+    }
+
+    if (streamError !== null) {
       record(
         "provider_error",
-        [`provider error: ${err instanceof Error ? err.message : String(err)}`],
+        [`provider error: ${streamError instanceof Error ? streamError.message : String(streamError)}`],
         text.length,
         null,
         null,
@@ -773,9 +1225,34 @@ export async function designManifest(opts: {
     }
 
     const manifest: Manifest = parsed.data;
+    const lineageIssues = parentLineageIssues(manifest, opts.parentPack);
+    if (lineageIssues.length > 0) {
+      record("cross_validation_failed", lineageIssues, text.length, classified.shape, classified.wrapper);
+      messages.push({ role: "assistant", content: truncate(text, MAX_ASSISTANT_ECHO_CHARS) });
+      messages.push({ role: "user", content: correctiveMessage(issues) });
+      continue;
+    }
     let crossIssues: readonly string[];
     try {
       const result = tryValidateManifest(manifest);
+      // After validation, so the removal check runs on a manifest the platform accepts and a
+      // corrective message about removals is never mixed with one about broken references.
+      const removals =
+        result.ok && revision !== undefined && revisionBase !== null && !revision.allowRemovals
+          ? revisionRemovals(revisionBase, manifest)
+          : [];
+      if (removals.length > 0) {
+        record(
+          "revision_removed_content",
+          removals.slice(0, MAX_FEEDBACK_ISSUES).map((r) => `revision removed ${formatRevisionRemoval(r)}`),
+          text.length,
+          classified.shape,
+          classified.wrapper,
+        );
+        messages.push({ role: "assistant", content: truncate(text, MAX_ASSISTANT_ECHO_CHARS) });
+        messages.push({ role: "user", content: removalCorrectiveMessage(removals) });
+        continue;
+      }
       if (result.ok) {
         diagnosis.push({
           attempt: attemptNumber,
@@ -821,25 +1298,62 @@ export async function designManifest(opts: {
 
 export function buildDesignDesigner(opts: {
   provider: DesignCompletionProvider;
+  /** The pack every design from this designer extends, or `null`. See `designManifest`. */
+  parentPack: DesignParentPack | null;
+  /**
+   * Maps a tenant to the opaque pseudonym its provider requests carry (ADR-0456), or `null` when
+   * the deployment has no source for one — in which case no tenant identifier is sent at all.
+   *
+   * Required and nullable, not optional: an optional source defaulting to "send none" would make
+   * forgetting it indistinguishable from a deployment that has no secret (ADR-0386's dropped
+   * field), and the boot line that reports the choice would then describe the wrong one.
+   */
+  tenantPseudonymFor: ((tenantId: string) => string) | null;
   model?: string;
   maxTokens?: number;
   providerLabel?: string | null;
   ensureRoles?: readonly string[];
   maxRequestDollars?: number;
+  /**
+   * The deployment's monthly budget, charged per attempt before each call. Also the source of the
+   * per-tenant estimator correction (ADR-0330), which until this was built and read by nothing.
+   */
+  budget?: DesignerBudget;
   onProgress?: DesignProgressListener;
 }): ManifestDesigner {
   return async (input: {
+    tenantId: string;
     description: string;
     name?: string;
+    revision?: DesignRevision;
     onProgress?: DesignProgressListener;
   }): Promise<DesignResult> => {
     // A per-call listener replaces the builder-level one rather than composing with it,
     // so one invocation's progress never leaks into another caller's stream.
     const listener = input.onProgress ?? opts.onProgress;
+    const budget = opts.budget;
+    const inflation =
+      budget?.inflationFor !== undefined ? await budget.inflationFor(input.tenantId) : undefined;
     return designManifest({
       provider: opts.provider,
       description: input.description,
+      tenantId: input.tenantId,
+      parentPack: opts.parentPack,
+      ...(opts.tenantPseudonymFor !== null
+        ? { tenantPseudonym: opts.tenantPseudonymFor(input.tenantId) }
+        : {}),
+      ...(budget !== undefined
+        ? { spend: (dollars: number) => budget.reserve(input.tenantId, dollars) }
+        : {}),
+      ...(inflation !== undefined ? { inflation } : {}),
+      ...(budget?.observeInflation !== undefined
+        ? {
+            onInflationObserved: (ratio: number) =>
+              budget.observeInflation?.(input.tenantId, ratio),
+          }
+        : {}),
       ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.revision !== undefined ? { revision: input.revision } : {}),
       ...(opts.model !== undefined ? { model: opts.model } : {}),
       ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
       ...(opts.providerLabel !== undefined ? { providerLabel: opts.providerLabel } : {}),
@@ -850,10 +1364,55 @@ export function buildDesignDesigner(opts: {
   };
 }
 
+/**
+ * Where the price a provider charges came from. It decides whether a cost ceiling bounds anything:
+ * a ceiling over a model priced at $0 is satisfied by every request, so it reads as enforced and
+ * enforces nothing.
+ */
+export const AI_PRICING_PROVENANCES = ["catalogue", "declared", "self_hosted_free", "unpriced"] as const;
+export type AiPricingProvenance = (typeof AI_PRICING_PROVENANCES)[number];
+
+/** A price an operator declares for the configured model, USD per million tokens. */
+export interface DeclaredModelPrice {
+  readonly inputUsdPerMillion: number;
+  readonly outputUsdPerMillion: number;
+  /** Absent: charged at the input rate, which over-counts a cached read — the safe direction. */
+  readonly cachedInputUsdPerMillion?: number;
+}
+
+/**
+ * Where a design request goes, as far as this process can tell: `self_hosted` for the local arm,
+ * `vendor` for Anthropic and OpenAI's own API (`api.openai.com` and its regional hosts, ADR-0461),
+ * and `unknown` for any other OpenAI base URL, which
+ * may be vLLM on the next box or a proxy to a vendor — the same ambiguity `unpriced` records.
+ * Read by the tenant-pseudonym boot line, whose consequence clause is true of a vendor only.
+ */
+export type AiProviderEndpoint = "self_hosted" | "vendor" | "unknown";
+
+/**
+ * The body field a provider carries the tenant pseudonym under (ADR-0456, ADR-0461): Anthropic's
+ * `metadata.user_id`, the OpenAI-compatible `user`, or `safety_identifier` on `api.openai.com`.
+ * Read off the built provider rather than re-derived from the environment, so the boot line names
+ * the field the requests really carry.
+ */
+export type AiTenantPseudonymField = "metadata.user_id" | "user" | "safety_identifier";
+
 export interface DesignProviderBuild {
   readonly provider: DesignCompletionProvider;
   readonly providerLabel: string;
+  readonly endpoint: AiProviderEndpoint;
+  readonly pseudonymField: AiTenantPseudonymField;
   readonly model: string;
+  readonly pricing: AiPricingProvenance;
+  /** The date the catalogue price was last checked, when `pricing` is `catalogue`. */
+  readonly pricingAsOf: string | null;
+}
+
+export interface DesignProviderBuildOptions {
+  readonly model?: string;
+  /** See `startInactivityWatchdog`; absent is the provider default. */
+  readonly inactivityTimeoutMs?: number;
+  readonly declaredPrice?: DeclaredModelPrice;
 }
 
 /**
@@ -880,8 +1439,12 @@ function resolveLocalBaseUrl(
 
 export function buildDesignProviderFromEnv(
   env: NodeJS.ProcessEnv,
-  opts?: { model?: string },
+  opts?: DesignProviderBuildOptions,
 ): DesignProviderBuild | null {
+  const declared = opts?.declaredPrice;
+  const timeout =
+    opts?.inactivityTimeoutMs !== undefined ? { inactivityTimeoutMs: opts.inactivityTimeoutMs } : {};
+  const cachedRate = (d: DeclaredModelPrice): number => d.cachedInputUsdPerMillion ?? d.inputUsdPerMillion;
   // Self-hosted first, and refused outright when its base URL is unusable. Unlike an API key, a
   // local base URL has exactly one meaning in this process — "run the model on our own hardware" —
   // so honouring a stray ANTHROPIC_API_KEY instead would ship the tenant's business description to
@@ -889,31 +1452,76 @@ export function buildDesignProviderFromEnv(
   const local = resolveLocalBaseUrl(env);
   if (local.kind === "malformed") return null;
   if (local.kind === "present") {
-    // No catalogue to gate against: a local server names its own models, and the provider's pricing
-    // is zero per token, so a per-tenant cost ceiling never trips on self-hosted inference.
+    // No catalogue to gate against: a local server names its own models. Undeclared, its price is
+    // zero per token, so no cost ceiling bounds it — which the boot line says rather than implies.
     const model: string = opts?.model !== undefined && opts.model.length > 0 ? opts.model : DEFAULT_LOCAL_MODEL;
     const apiKey = env["LOCAL_LLM_API_KEY"];
     const provider = new LocalLlmProvider({
       defaultModel: model,
       baseUrl: local.baseUrl,
       ...(apiKey !== undefined && apiKey.length > 0 ? { apiKey } : {}),
+      ...timeout,
+      ...(declared !== undefined
+        ? {
+            pricingOverride: {
+              inputPerMillionTokens: declared.inputUsdPerMillion,
+              outputPerMillionTokens: declared.outputUsdPerMillion,
+              cachedInputPerMillionTokens: cachedRate(declared),
+            },
+          }
+        : {}),
     });
-    return { provider, providerLabel: `local/${model}`, model };
+    return {
+      provider,
+      providerLabel: `local/${model}`,
+      endpoint: "self_hosted",
+      pseudonymField: "user",
+      model,
+      pricing: declared !== undefined ? "declared" : "self_hosted_free",
+      pricingAsOf: null,
+    };
   }
   const anthropicKey = env["ANTHROPIC_API_KEY"];
   if (anthropicKey !== undefined && anthropicKey.length > 0) {
     const model: AnthropicModel =
       opts?.model !== undefined && isAnthropicModel(opts.model) ? opts.model : "claude-sonnet-4-6";
-    const provider = new AnthropicProvider({ apiKey: anthropicKey, defaultModel: model });
-    return { provider, providerLabel: `anthropic/${model}`, model };
+    const provider = new AnthropicProvider({
+      apiKey: anthropicKey,
+      defaultModel: model,
+      ...timeout,
+      ...(declared !== undefined
+        ? {
+            pricingOverride: {
+              inputUsdPerMillion: declared.inputUsdPerMillion,
+              cachedInputUsdPerMillion: cachedRate(declared),
+              outputUsdPerMillion: declared.outputUsdPerMillion,
+              // Anthropic bills a cache write at 1.25x its input rate; a declared price carries no
+              // separate figure, so the published multiplier is applied to the declared one.
+              cacheWriteUsdPerMillion: declared.inputUsdPerMillion * 1.25,
+            },
+          }
+        : {}),
+    });
+    return {
+      provider,
+      providerLabel: `anthropic/${model}`,
+      endpoint: "vendor",
+      pseudonymField: "metadata.user_id",
+      model,
+      pricing: declared !== undefined ? "declared" : "catalogue",
+      pricingAsOf: declared !== undefined ? null : ANTHROPIC_PRICING_AS_OF,
+    };
   }
   const openaiKey = env["OPENAI_API_KEY"];
   if (openaiKey !== undefined && openaiKey.length > 0) {
     const baseUrl = env["OPENAI_BASE_URL"];
-    const custom = baseUrl !== undefined && baseUrl.length > 0;
+    const baseUrlSet = baseUrl !== undefined && baseUrl.length > 0;
     // A custom base URL means a self-hosted or proxied endpoint, whose model ids have
     // nothing to do with OpenAI's catalogue — validating against it there would silently
-    // rewrite `qwen2.5:14b` to `gpt-4o` and ask Ollama for a model it does not have.
+    // rewrite `qwen2.5:14b` to `gpt-4o` and ask Ollama for a model it does not have. "Custom" is
+    // the provider's own predicate (ADR-0461), so `OPENAI_BASE_URL=https://api.openai.com/` or a
+    // regional OpenAI host is not custom here while the provider treats it as OpenAI.
+    const custom = baseUrlSet && isCustomOpenAiBaseUrl(baseUrl);
     const model: string =
       opts?.model !== undefined && (custom || isOpenAiChatModel(opts.model))
         ? opts.model
@@ -921,9 +1529,34 @@ export function buildDesignProviderFromEnv(
     const provider = new OpenAiProvider({
       apiKey: openaiKey,
       defaultModel: model,
-      ...(custom ? { baseUrl } : {}),
+      ...(baseUrlSet ? { baseUrl } : {}),
+      ...timeout,
+      ...(declared !== undefined
+        ? {
+            pricingOverride: {
+              inputUsdPerMillion: declared.inputUsdPerMillion,
+              cachedInputUsdPerMillion: cachedRate(declared),
+              outputUsdPerMillion: declared.outputUsdPerMillion,
+            },
+          }
+        : {}),
     });
-    return { provider, providerLabel: `openai/${model}`, model };
+    // A custom endpoint's model is absent from a catalogue that describes `api.openai.com`, and
+    // the provider prices it at 0 — which may be a bill (a proxy such as OpenRouter) or not (vLLM).
+    // Nothing here can tell which, so it is `unpriced` and not `self_hosted_free`.
+    const pricing: AiPricingProvenance =
+      declared !== undefined ? "declared" : hasKnownPricing(model) ? "catalogue" : "unpriced";
+    return {
+      provider,
+      providerLabel: `openai/${model}`,
+      // Read off the built provider, the same predicate that chose the field below, so the line's
+      // endpoint class and the field it names cannot disagree (ADR-0461).
+      endpoint: provider.isCustomEndpoint ? "unknown" : "vendor",
+      pseudonymField: provider.endUserField,
+      model,
+      pricing,
+      pricingAsOf: pricing === "catalogue" ? OPENAI_PRICING_AS_OF : null,
+    };
   }
   return null;
 }

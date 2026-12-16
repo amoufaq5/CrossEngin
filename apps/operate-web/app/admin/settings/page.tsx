@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { AccountCodePicker } from "@/components/AccountCodePicker";
+import { RefusalNotice } from "@/components/RefusalNotice";
+import { ACCOUNT_CODE_FIELDS, buildFinance, unmanagedFinance } from "@/lib/finance-settings";
 import { getSettings, putSettings } from "@/lib/api";
 
 interface NumberingRow {
@@ -29,6 +31,14 @@ const DATE_FORMATS = ["", "YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY", "DD.MM.YYYY"
 const NUMBER_FORMATS = ["", "1,234.56", "1.234,56", "1 234,56", "1234.56"];
 const ACCOUNTING_STANDARDS = ["", "ifrs", "us_gaap", "local_gaap"];
 const ROUNDING_MODES = ["", "half_up", "half_even", "down", "up"];
+// "" leaves the setting unset, which the server reads as manual_journal.
+const TAX_REMITTANCE_POSTING_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  // Unset reads as manual journal. Only a new workspace's approval fills it (ADR-0467); the console's
+  // starter-chart run on an existing workspace leaves it unset.
+  { value: "", label: "unset (manual journal)" },
+  { value: "manual_journal", label: "manual journal" },
+  { value: "on_mark_paid", label: "post on mark paid" },
+];
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
@@ -67,13 +77,23 @@ export default function SettingsPage() {
   const [features, setFeatures] = useState<FeatureRow[]>([]);
   const [newFeature, setNewFeature] = useState("");
   const [rows, setRows] = useState<NumberingRow[]>([]);
-  const [status, setStatus] = useState<{ kind: "idle" | "saving" | "ok" | "error"; msg?: string }>({ kind: "idle" });
+  // `err` is the caught refusal, explained by the catalog rather than printed raw (ADR-0495).
+  const [status, setStatus] = useState<{ kind: "idle" | "saving" | "ok" | "error"; msg?: string; err?: unknown; op?: string }>({
+    kind: "idle",
+  });
   const [loading, setLoading] = useState(true);
+  // The settings document as loaded. PUT /v1/admin/settings replaces the whole document, and this
+  // form edits only part of it, so a save starts from what was loaded: sections and finance keys
+  // the form does not show (notifications, audit sampling, and any finance key outside
+  // `lib/finance-settings.ts`) are carried through unchanged instead of being erased by the save.
+  const loadedRef = useRef<Record<string, unknown>>({});
 
   useEffect(() => {
     void (async () => {
       try {
-        const s = (await getSettings()) as {
+        const raw = await getSettings();
+        loadedRef.current = raw !== null && typeof raw === "object" ? raw : {};
+        const s = raw as {
           company?: Company;
           defaults?: Record<string, unknown>;
           finance?: Record<string, unknown>;
@@ -101,7 +121,7 @@ export default function SettingsPage() {
           })),
         );
       } catch (err) {
-        setStatus({ kind: "error", msg: String(err instanceof Error ? err.message : err) });
+        setStatus({ kind: "error", msg: String(err instanceof Error ? err.message : err), err, op: "GET /v1/admin/settings" });
       } finally {
         setLoading(false);
       }
@@ -122,7 +142,8 @@ export default function SettingsPage() {
   async function save(): Promise<void> {
     setStatus({ kind: "saving" });
     try {
-      const payload: Record<string, unknown> = {};
+      const payload: Record<string, unknown> = { ...loadedRef.current };
+      for (const k of FORM_SECTIONS) delete payload[k];
 
       const cleanCompany: Company = {};
       for (const [k, v] of Object.entries(company)) if (v.trim() !== "") cleanCompany[k] = v.trim();
@@ -131,7 +152,7 @@ export default function SettingsPage() {
       const d = buildDefaults(defaults);
       if (Object.keys(d).length > 0) payload["defaults"] = d;
 
-      const fin = buildFinance(finance);
+      const fin = { ...unmanagedFinance(loadedRef.current["finance"]), ...buildFinance(finance) };
       const jmap = jurisdictionRowsToMap(jurisdictions);
       if (Object.keys(jmap).length > 0) fin["taxAccountsByJurisdiction"] = jmap;
       if (Object.keys(fin).length > 0) payload["finance"] = fin;
@@ -155,7 +176,7 @@ export default function SettingsPage() {
       await putSettings(payload);
       setStatus({ kind: "ok", msg: "Settings saved." });
     } catch (err) {
-      setStatus({ kind: "error", msg: String(err instanceof Error ? err.message : err) });
+      setStatus({ kind: "error", msg: String(err instanceof Error ? err.message : err), err, op: "PUT /v1/admin/settings" });
     }
   }
 
@@ -180,7 +201,7 @@ export default function SettingsPage() {
             </div>
           </Section>
 
-          <Section title="Regional &amp; operational defaults">
+          <Section title="Regional & operational defaults">
             <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
               <Text label="Default currency (ISO-3)" value={defaults.currency ?? ""} maxLength={3} uppercase onChange={(v) => setD(setDefaults, "currency", v)} />
               <Text label="Locale (e.g. en-US)" value={defaults.locale ?? ""} onChange={(v) => setD(setDefaults, "locale", v)} />
@@ -196,7 +217,7 @@ export default function SettingsPage() {
             </div>
           </Section>
 
-          <Section title="Finance &amp; tax">
+          <Section title="Finance & tax">
             <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
               <Select label="Accounting standard" value={finance.accountingStandard ?? ""} onChange={(v) => setD(setFinance, "accountingStandard", v)}
                 options={ACCOUNTING_STANDARDS.map((a) => ({ value: a, label: a === "" ? "default" : a.replace("_", " ").toUpperCase() }))} />
@@ -204,22 +225,23 @@ export default function SettingsPage() {
                 options={ROUNDING_MODES.map((r) => ({ value: r, label: r === "" ? "default" : r.replace("_", " ") }))} />
               <Text label="Default tax jurisdiction" value={finance.defaultTaxJurisdiction ?? ""} onChange={(v) => setD(setFinance, "defaultTaxJurisdiction", v)} />
               <Text label="Payment terms (days)" value={finance.defaultPaymentTermsDays ?? ""} onChange={(v) => setD(setFinance, "defaultPaymentTermsDays", v)} />
+              <Text label="Bank spread window (days, 1–90)" value={finance.bankSpreadWindowDays ?? ""} onChange={(v) => setD(setFinance, "bankSpreadWindowDays", v)} />
               <Toggle label="Multi-currency enabled" checked={finance.multiCurrencyEnabled === "true"} onChange={(b) => setD(setFinance, "multiCurrencyEnabled", b ? "true" : "")} />
               <Toggle label="Prices include tax" checked={finance.pricesIncludeTax === "true"} onChange={(b) => setD(setFinance, "pricesIncludeTax", b ? "true" : "")} />
-              <AccountCodePicker label="AR account code" value={finance.arAccountCode ?? ""} onChange={(v) => setD(setFinance, "arAccountCode", v)} />
-              <AccountCodePicker label="Revenue account code" value={finance.revenueAccountCode ?? ""} onChange={(v) => setD(setFinance, "revenueAccountCode", v)} />
-              <AccountCodePicker label="AP account code" value={finance.apAccountCode ?? ""} onChange={(v) => setD(setFinance, "apAccountCode", v)} />
-              <AccountCodePicker label="Expense account code" value={finance.expenseAccountCode ?? ""} onChange={(v) => setD(setFinance, "expenseAccountCode", v)} />
-              <AccountCodePicker label="Cash / bank account code" value={finance.cashAccountCode ?? ""} onChange={(v) => setD(setFinance, "cashAccountCode", v)} />
-              <AccountCodePicker label="Tax payable (output) code" value={finance.taxPayableAccountCode ?? ""} onChange={(v) => setD(setFinance, "taxPayableAccountCode", v)} />
-              <AccountCodePicker label="Input tax code" value={finance.taxInputAccountCode ?? ""} onChange={(v) => setD(setFinance, "taxInputAccountCode", v)} />
-              <AccountCodePicker label="FX gain/loss code" value={finance.fxGainLossAccountCode ?? ""} onChange={(v) => setD(setFinance, "fxGainLossAccountCode", v)} />
-              <AccountCodePicker label="Unrealized FX code" value={finance.unrealizedFxGainLossAccountCode ?? ""} onChange={(v) => setD(setFinance, "unrealizedFxGainLossAccountCode", v)} />
-              <AccountCodePicker label="WHT receivable code" value={finance.whtReceivableAccountCode ?? ""} onChange={(v) => setD(setFinance, "whtReceivableAccountCode", v)} />
-              <AccountCodePicker label="Tax recoverable code" value={finance.taxRecoverableAccountCode ?? ""} onChange={(v) => setD(setFinance, "taxRecoverableAccountCode", v)} />
+              {ACCOUNT_CODE_FIELDS.map((f) => (
+                <AccountCodePicker key={f.key} label={f.label} value={finance[f.key] ?? ""} onChange={(v) => setD(setFinance, f.key, v)} />
+              ))}
+              <Select label="Tax return remittance" value={finance.taxRemittancePosting ?? ""} onChange={(v) => setD(setFinance, "taxRemittancePosting", v)}
+                options={TAX_REMITTANCE_POSTING_OPTIONS} />
             </div>
             <p className="mt-3 text-xs text-ink-faint">
-              Account codes map to your chart of accounts (LedgerAccount): invoice issue posts AR / revenue / tax-payable; bill approval posts expense / input-tax / AP; a completed payment settles cash against AR/AP, booking any cash-vs-balance gap to FX gain/loss. Confirming a WHT certificate reclasses the withheld tax from WHT-receivable to tax-recoverable.
+              Bank spread window: how many days either side of a bank statement line&apos;s date the bank page looks for other lines that, with it, add up to one payment recorded by hand. Blank is 14 days. Widen it when your bank books one transfer as credits further apart; narrow it when sums of unrelated lines are being suggested.
+            </p>
+            <p className="mt-3 text-xs text-ink-faint">
+              Tax return remittance: with &quot;post on mark paid&quot;, marking a tax return paid posts its remittance from the return&apos;s figures — output tax debited to tax payable, input tax credited to input tax, the net to cash (a withholding return clears WHT payable) — and a return the books, the currency or the account codes cannot serve is refused rather than posted. With manual journal (the default) marking a return paid posts nothing, and the remittance is a journal entry you write yourself. Before switching an existing workspace to posting, mark paid every filed or amended return whose remittance you already journalled, or reverse those journals, or the remittance is posted twice.
+            </p>
+            <p className="mt-3 text-xs text-ink-faint">
+              Account codes map to your chart of accounts (LedgerAccount): invoice issue posts AR / revenue / tax-payable; bill approval posts expense / input-tax / AP, with tax withheld from the supplier credited to WHT-payable; a completed payment settles cash against AR/AP, booking any cash-vs-balance gap to FX gain/loss. Tax a customer withheld from an invoice is debited to WHT-receivable, and confirming its WHT certificate reclasses it to tax-recoverable. A tax code that names its own GL account overrides the withholding codes. The monthly depreciation run debits depreciation expense and credits accumulated depreciation, and refuses until both are set. A goods receipt debits inventory (at standard cost) and credits GRNI, which the matched bill's approval clears; a shipment debits COGS against inventory; purchase price variance, stock adjustments and standard-cost revaluation post to inventory variance. Finance settings this form does not show are kept by a save.
             </p>
 
             <div className="mt-5 border-t border-line pt-4">
@@ -364,7 +386,11 @@ export default function SettingsPage() {
               {status.kind === "saving" ? "Saving…" : "Save settings"}
             </button>
             {status.kind === "ok" && <span className="text-sm font-medium text-green-600">{status.msg}</span>}
-            {status.kind === "error" && <span className="text-sm font-medium text-brand-600">{status.msg}</span>}
+            {status.kind === "error" && (
+              <div className="text-sm font-medium text-brand-600">
+                {status.err !== undefined ? <RefusalNotice error={status.err} operation={status.op} /> : status.msg}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -398,29 +424,8 @@ function buildDefaults(d: StrMap): Record<string, unknown> {
   return out;
 }
 
-function buildFinance(f: StrMap): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  if (f.accountingStandard) out.accountingStandard = f.accountingStandard;
-  if (f.rounding) out.rounding = f.rounding;
-  if (f.defaultTaxJurisdiction?.trim()) out.defaultTaxJurisdiction = f.defaultTaxJurisdiction.trim();
-  if (f.defaultPaymentTermsDays?.trim() && Number.isFinite(Number(f.defaultPaymentTermsDays))) {
-    out.defaultPaymentTermsDays = Number(f.defaultPaymentTermsDays);
-  }
-  if (f.multiCurrencyEnabled === "true") out.multiCurrencyEnabled = true;
-  if (f.pricesIncludeTax === "true") out.pricesIncludeTax = true;
-  if (f.arAccountCode?.trim()) out.arAccountCode = f.arAccountCode.trim();
-  if (f.revenueAccountCode?.trim()) out.revenueAccountCode = f.revenueAccountCode.trim();
-  if (f.apAccountCode?.trim()) out.apAccountCode = f.apAccountCode.trim();
-  if (f.expenseAccountCode?.trim()) out.expenseAccountCode = f.expenseAccountCode.trim();
-  if (f.cashAccountCode?.trim()) out.cashAccountCode = f.cashAccountCode.trim();
-  if (f.taxPayableAccountCode?.trim()) out.taxPayableAccountCode = f.taxPayableAccountCode.trim();
-  if (f.taxInputAccountCode?.trim()) out.taxInputAccountCode = f.taxInputAccountCode.trim();
-  if (f.fxGainLossAccountCode?.trim()) out.fxGainLossAccountCode = f.fxGainLossAccountCode.trim();
-  if (f.unrealizedFxGainLossAccountCode?.trim()) out.unrealizedFxGainLossAccountCode = f.unrealizedFxGainLossAccountCode.trim();
-  if (f.whtReceivableAccountCode?.trim()) out.whtReceivableAccountCode = f.whtReceivableAccountCode.trim();
-  if (f.taxRecoverableAccountCode?.trim()) out.taxRecoverableAccountCode = f.taxRecoverableAccountCode.trim();
-  return out;
-}
+/** Sections this form owns outright: what it shows is what is saved, so clearing a field removes it. */
+const FORM_SECTIONS = ["company", "defaults", "finance", "features", "numbering"] as const;
 
 /** {jurisdiction, code} rows ⇄ the taxAccountsByJurisdiction record. */
 function jurisdictionRowsToMap(rows: readonly JurisdictionRow[]): Record<string, string> {
@@ -438,7 +443,7 @@ function jurisdictionRowsToMap(rows: readonly JurisdictionRow[]): Record<string,
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="rounded-xl border border-line bg-white p-6">
-      <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-ink-faint" dangerouslySetInnerHTML={{ __html: title }} />
+      <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-ink-faint">{title}</h2>
       {children}
     </section>
   );

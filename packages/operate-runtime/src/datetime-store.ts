@@ -128,10 +128,7 @@ export function withDatetimeWireType<S extends EntityStore>(store: S, index: Tem
     },
     async listPage(tenantId, entity, query: ListQuery): Promise<ListPage> {
       const page = await store.listPage(tenantId, entity, query);
-      return {
-        records: page.records.map((r) => map(entity, r, "stored")),
-        nextCursor: page.nextCursor,
-      };
+      return { ...page, records: page.records.map((r) => map(entity, r, "stored")) };
     },
     async get(tenantId, entity, id) {
       const record = await store.get(tenantId, entity, id);
@@ -145,8 +142,27 @@ export function withDatetimeWireType<S extends EntityStore>(store: S, index: Tem
       const updated = await store.update(tenantId, entity, id, map(entity, patch, "inbound"));
       return updated === null ? null : map(entity, updated, "stored");
     },
+    // `expected` holds values read through this decorator's own `get`, so it crosses inbound the
+    // way a patch does and is compared in the form the store beneath holds.
+    async updateIf(tenantId, entity, id, patch, expected) {
+      const result = await store.updateIf(
+        tenantId,
+        entity,
+        id,
+        map(entity, patch, "inbound"),
+        map(entity, expected, "inbound"),
+      );
+      return result.kind === "updated" ? { kind: "updated", record: map(entity, result.record, "stored") } : result;
+    },
     remove(tenantId, entity, id) {
       return store.remove(tenantId, entity, id);
+    },
+    removeIf(tenantId, entity, id, expected) {
+      return store.removeIf(tenantId, entity, id, map(entity, expected, "inbound"));
+    },
+    async getLocked(tenantId, entity, id, lock) {
+      const record = await store.getLocked(tenantId, entity, id, lock);
+      return record === null ? null : map(entity, record, "stored");
     },
   };
   const transactional = store as Partial<TransactionalEntityStore>;

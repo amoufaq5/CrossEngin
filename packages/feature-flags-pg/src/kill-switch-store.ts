@@ -1,14 +1,18 @@
 import {
   assertScopeTenantId,
   classifyScopedWriteRefusal,
+  readRowsWithUnreadable,
   scopeFilter,
   scopeFilterWithPlatform,
   setPlatformWriteSql,
+  textIdentity,
   type PgConnection,
+  type RowRead,
   type ScopedWriteRefusal,
 } from "@crossengin/kernel-pg";
 import {
   KILL_SWITCH_STATUSES,
+  KillSwitchSchema,
   canTransitionKillSwitch,
   type KillSwitch,
 } from "@crossengin/feature-flags";
@@ -87,6 +91,13 @@ const RELEASABLE_FROM: readonly string[] = KILL_SWITCH_STATUSES.filter((status) 
 
 const RELEASABLE_FROM_SQL = RELEASABLE_FROM.map((status) => `'${status}'`).join(", ");
 
+/** The statuses a trigger may leave — `armed` alone today, read off the same map (ADR-0489). */
+const TRIGGERABLE_FROM_SQL = KILL_SWITCH_STATUSES.filter((status) =>
+  canTransitionKillSwitch(status, "triggered_active"),
+)
+  .map((status) => `'${status}'`)
+  .join(", ");
+
 /**
  * `isKillSwitchActive` in SQL. The expiry comparison uses the database clock deliberately: a
  * process whose clock has drifted would otherwise serve a lapsed override as live.
@@ -109,8 +120,9 @@ export class KillSwitchNotFoundError extends Error {
     readonly scopeTenantId: string | null,
     readonly storedTenantId: string | null,
     detail: string,
+    readonly action: "released" | "triggered" = "released",
   ) {
-    super(`kill switch '${killSwitchId}' was not released (${reason}): ${detail}`);
+    super(`kill switch '${killSwitchId}' was not ${action} (${reason}): ${detail}`);
     this.name = "KillSwitchNotFoundError";
   }
 }
@@ -214,11 +226,32 @@ export class PostgresKillSwitchStore {
     });
   }
 
+  /**
+   * Every active switch over one flag, **with a report for every row the contract refuses**.
+   *
+   * `.map(rowToKillSwitch)` threw one unrepresentable row out of the whole page, so a single switch
+   * row edited into a shape `KillSwitchSchema` forbids made *every* active switch over that flag
+   * unreadable — and a rolled-back flag whose switches cannot be read reads as live. The refusal
+   * path is live rather than hypothetical: `META_FEATURE_FLAG_KILL_SWITCHES` carries no
+   * `instantRangeCheck`, so `'infinity'` is storable in each of its six TIMESTAMPTZ columns and
+   * `asIso`/`asNullableIso` hand it to the contract to refuse (register P2.12b).
+   *
+   * Returns the pair rather than forwarding a reporter because **this method** is callerless —
+   * measured, only its own test — which is a narrower claim than the one the backlog's note made:
+   * the store itself *is* constructed, so "the store has no caller" is false here and only the
+   * method's own emptiness earns the verifier form. `loadForIncident` is the live reader and is a
+   * different method.
+   *
+   * `loadForIncident` and `load` above deliberately still throw. `load` is a single-row read
+   * (ADR-0289), and `loadForIncident` reads `LIMIT 2` to refuse two active switches on one incident
+   * as *this needs a human* — routing a refused row there into a reporter would turn that
+   * deliberate fault into a quiet one.
+   */
   async listActiveForFlag(
     flagId: string,
     limit = 100,
     tenantId: string | null = null,
-  ): Promise<readonly KillSwitch[]> {
+  ): Promise<RowRead<KillSwitch>> {
     if (limit <= 0) throw new Error("limit must be positive");
     // The scope goes before the LIMIT's parameter, not after it: a `LIMIT` over an unscoped read is
     // the sharper half of this defect, since another scope's rows do not merely join the answer —
@@ -232,7 +265,12 @@ export class PostgresKillSwitchStore {
          LIMIT $${String(2 + scope.params.length)}`,
         [flagId, ...scope.params, limit],
       );
-      return result.rows.map((row) => rowToKillSwitch(row));
+      // `kill_switch_id` and not the `id` surrogate: it carries the `fks_…` contract id, is the
+      // first entry in `KILL_SWITCH_COLUMN_NAMES` so it is always selected, and is what `load` and
+      // every UPDATE match on — the handle a manual remedy can name.
+      return readRowsWithUnreadable(result.rows, rowToKillSwitch, (row) =>
+        textIdentity(row, "kill_switch_id"),
+      );
     });
   }
 
@@ -288,6 +326,83 @@ export class PostgresKillSwitchStore {
         );
       }
     });
+  }
+
+  /**
+   * Writes the triggered record over an **armed** row — the second half of a four-eyes trigger.
+   *
+   * `REQUIRES_FOUR_EYES` kinds cannot reach `triggered_active` in one write: the contract demands a
+   * co-trigger distinct from both the arming and the triggering user, so a switch is first recorded
+   * `armed` by one principal and then triggered by another (ADR-0489). The status guard is what keeps
+   * two confirmers from both writing a trigger, and the scope predicate is `release`'s, strict.
+   */
+  async trigger(killSwitch: KillSwitch): Promise<void> {
+    if (killSwitch.status !== "triggered_active") {
+      throw new Error(
+        `trigger() needs a triggered_active record, got status '${killSwitch.status}'`,
+      );
+    }
+    const values = killSwitchRowValues(killSwitch);
+    const scope = scopeFilter(killSwitch.tenantId, KILL_SWITCH_PARAM_COUNT + 1);
+    await this.scopedWrite(killSwitch.tenantId, async (tx) => {
+      const result = await tx.query(
+        `UPDATE ${this.schema}.${TABLE} SET ${UPDATE_ASSIGNMENTS}
+         WHERE kill_switch_id = $1 AND ${scope.sql}
+           AND status IN (${TRIGGERABLE_FROM_SQL})`,
+        [...values, ...scope.params],
+      );
+      const refusal = await classifyScopedWriteRefusal(tx, result.rowCount, {
+        schema: this.schema,
+        table: TABLE,
+        idColumn: "kill_switch_id",
+        idValue: killSwitch.id,
+        tenantId: killSwitch.tenantId,
+        guard: `its status is not one of ${TRIGGERABLE_FROM_SQL} — it was already triggered, released or expired`,
+      });
+      if (refusal !== null) {
+        throw new KillSwitchNotFoundError(
+          killSwitch.id,
+          refusal.reason,
+          killSwitch.tenantId,
+          refusal.storedTenantId,
+          refusal.detail,
+          "triggered",
+        );
+      }
+    });
+  }
+
+  /**
+   * Releases a switch if it is still `triggered_active`, answering whether this call released it.
+   *
+   * The SLO engines' recovery path (ADR-0415's open end): every switch they record used to stay
+   * active for ever, because `release` needs a caller to build the released record and nothing did.
+   * `false` covers the three states in which there is nothing to release here — no row in this
+   * scope, a row already released or expired, and a row released by somebody else between the read
+   * and the write (`guard_refused`) — because each means the switch is no longer this caller's to
+   * close. Every other refusal is thrown: a `wrong_scope` answer is a fault, not an absence.
+   */
+  async releaseActive(
+    killSwitchId: string,
+    tenantId: string | null,
+    input: { readonly at: string; readonly actorUserId: string; readonly reason: string },
+  ): Promise<boolean> {
+    const current = await this.load(killSwitchId, tenantId);
+    if (current === null || current.status !== "triggered_active") return false;
+    const released = KillSwitchSchema.parse({
+      ...current,
+      status: "released",
+      releasedAt: input.at,
+      releasedByUserId: input.actorUserId,
+      releasedReason: input.reason.slice(0, 500),
+    });
+    try {
+      await this.release(released);
+      return true;
+    } catch (err) {
+      if (err instanceof KillSwitchNotFoundError && err.reason === "guard_refused") return false;
+      throw err;
+    }
   }
 
   /**

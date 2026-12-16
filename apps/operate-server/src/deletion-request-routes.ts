@@ -1,8 +1,23 @@
-import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengin/api-gateway";
+import {
+  principalUserId,
+  type PathSegment,
+  type ResolvedPrincipal,
+  type RouteDefinition,
+} from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
-import type { LifecycleAction, TenantLifecycleState } from "@crossengin/tenant-lifecycle";
-import { lifecycleEventFor, type PostgresLifecycleEventStore } from "@crossengin/tenant-lifecycle-pg";
+import {
+  DEADLINE_STANDINGS,
+  VERIFICATION_METHODS,
+  deletionExecuteNotBefore,
+  type LifecycleAction,
+  type TenantLifecycleState,
+} from "@crossengin/tenant-lifecycle";
+import {
+  RELEASE_REASONS_RE,
+  lifecycleEventFor,
+  type PostgresLifecycleEventStore,
+} from "@crossengin/tenant-lifecycle-pg";
 import { z } from "zod";
 
 /**
@@ -68,6 +83,14 @@ export interface DeletionRequestLike {
   readonly completionSha256: string | null;
   readonly rejectedAt: string | null;
   readonly tombstoneId: string | null;
+  /**
+   * Why the last attempt handed the request back to `verified` (ADR-0453), and when the runner may
+   * claim it again (ADR-0458). Optional because a store that predates either answers neither, and
+   * an absent field is rendered `null` — *never attempted*, which is what such a request is.
+   */
+  readonly lastAttemptRefusal?: string;
+  readonly releaseCount?: number;
+  readonly retryNotBefore?: string;
 }
 
 /**
@@ -166,6 +189,22 @@ export interface TombstoneAuditLike {
 export interface TombstoneAuditPageLike {
   readonly examined: number;
   readonly findings: readonly TombstoneAuditLike[];
+  /**
+   * Rows the store read and could not represent (ADR-0373). **Required**, and not expressible as a
+   * `TombstoneAuditLike`: that shape carries a reference state and a `verifyStoredEvidence` verdict,
+   * neither of which can be computed for a row nobody could parse.
+   *
+   * Spelled inline the way `stranded`'s reporter row is, so this file still imports no store type —
+   * `kernel-pg`'s `UnreadableRow`, whose identity is the best-effort handle read off the refused row
+   * and is `null` when that column is itself what the contract refused.
+   *
+   * The member was missing from this mirror for one commit, and a missing member on a structural
+   * mirror does not fail to compile — it *discards* the field. So the route answered `clean: true`
+   * over a page that had just reported a proof it could not read, and recorded that claim in the
+   * forensic trail, where the same database state used to reach the `catch` below and 503. Where a
+   * sweep's purpose is to find defective rows, an unreadable row is the finding.
+   */
+  readonly unreadable: readonly { readonly identity: string | null; readonly detail: string }[];
   readonly nextAfterTombstoneId: string | null;
 }
 
@@ -193,8 +232,49 @@ export interface DeletionRequestStoreLike {
       readonly rejectedReason?: string;
     },
   ): Promise<DeletionRequestLike | null>;
-  /** Requests left `in_progress` since before `olderThan` (ADR-0322). */
-  stranded(olderThan: string, limit?: number): Promise<readonly DeletionRequestLike[]>;
+  /**
+   * Requests left `in_progress` since before `olderThan` (ADR-0322).
+   *
+   * `onUnreadable` is required and precedes `limit`, mirroring the store: a sweep that drops a row
+   * the contract refused is indistinguishable from a sweep that found nothing, and the row it would
+   * drop is a completed Article 17 erasure whose request record has stopped being readable.
+   */
+  stranded(
+    olderThan: string,
+    onUnreadable: (row: { readonly requestId: string | null; readonly detail: string }) => void,
+    limit?: number,
+  ): Promise<readonly DeletionRequestLike[]>;
+  /**
+   * Article 12(3)'s extension, applied to `deadlineAt` in place (ADR-0387). `null` means somebody
+   * else moved or extended it first. Throws a refusal carrying `refusal` for a plan that does not
+   * hold — already answered, already extended, past the cap, no reason.
+   */
+  extendDeadline(
+    requestId: string,
+    input: {
+      readonly deadlineAt: string;
+      readonly deadlineExtendedAt: string;
+      readonly deadlineExtensionReason: string;
+    },
+  ): Promise<DeletionRequestLike | null>;
+}
+
+/** One unanswered request on the operator's pending list, with its Article 12(3) standing. */
+export interface PendingRequestLike {
+  readonly request: DeletionRequestLike;
+  readonly assessment: {
+    readonly standing: string;
+    readonly deadlineAt: string;
+    readonly msPastDeadline: number | null;
+    readonly extendedAt: string | null;
+  };
+}
+
+export interface PendingPageLike {
+  readonly requests: readonly PendingRequestLike[];
+  readonly unreadable: readonly { readonly requestId: string | null; readonly detail: string }[];
+  readonly complete: boolean;
+  readonly warningDays: number;
 }
 
 export const DELETION_REQUEST_SUBMITTED_OPERATION = "platform.deletion_request_submitted";
@@ -206,6 +286,9 @@ export const DELETION_EVIDENCE_AUDITED_OPERATION = "platform.deletion_evidence_a
 /** The sweep that starts from the tombstone table rather than from a request (ADR-0327). */
 export const TOMBSTONE_SWEEP_AUDITED_OPERATION = "platform.tombstone_sweep_audited";
 export const DELETION_REQUESTS_STRANDED_READ_OPERATION = "platform.deletion_requests_stranded_read";
+export const DELETION_REQUESTS_PENDING_READ_OPERATION = "platform.deletion_requests_pending_read";
+export const DELETION_REQUEST_DEADLINE_EXTENDED_OPERATION =
+  "platform.deletion_request_deadline_extended";
 
 export interface DeletionRequestEvent {
   readonly tenantId: string;
@@ -222,6 +305,19 @@ export type DeletionRequestRecorder = (event: DeletionRequestEvent) => Promise<v
 
 export interface DeletionRequestRoutesContext {
   readonly store: DeletionRequestStoreLike;
+  /**
+   * What this route does with a stranded row the contract refused.
+   *
+   * **Required**, for the reason the store's own reporter is: a default that drops the row silently
+   * is the defect restated as a default. This route's audience is an operator reading
+   * `GET .../stranded` to find requests a failed run left behind, so a row that cannot be
+   * represented is the most interesting kind of finding on that page and the one a silent drop
+   * would hide.
+   */
+  readonly onUnreadableRequest: (row: {
+    readonly requestId: string | null;
+    readonly detail: string;
+  }) => void;
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
   /** Roles permitted to submit a request. Fail-closed: empty ⇒ nobody. */
   readonly submitRoles: ReadonlySet<string>;
@@ -291,6 +387,18 @@ export interface DeletionRequestRoutesContext {
    */
   readonly escalateVerdict?: (result: ReconciliationLike) => Promise<void>;
   readonly deadlineDays?: number;
+  /**
+   * The runner's grace (C-04), so a verified request's handle says when it may first be executed.
+   * Absent ⇒ the handle carries `executeNotBefore: null` — this deployment runs no grace-gated
+   * runner, and the field says *not computed* rather than *now*.
+   */
+  readonly graceMs?: number;
+  /**
+   * The operator's pending list (H-20): every unanswered request with its Article 12(3) standing.
+   * Absent ⇒ `GET …/pending` answers 501. Mounted behind `reconcileRoles`, the grant that already
+   * reads which tenants' deletions are in doubt.
+   */
+  readonly pending?: (opts: { readonly limit: number }) => Promise<PendingPageLike>;
   readonly recordAction: DeletionRequestRecorder;
   readonly newRequestId?: () => string;
   readonly clock?: () => Date;
@@ -302,23 +410,70 @@ export const SubmitDeletionRequestBodySchema = z
     tenantId: z.string().regex(UUID_RE),
     subjectIdentifier: z.string().min(1).max(500),
     legalBasis: z.string().min(1).max(100).default("article_17_right_to_erasure"),
-    /**
-     * Who asked. Free text because it is often the data subject's own address rather than a platform
-     * user, and the verifier is checked against it.
+    /*
+     * `submittedBy` used to stand here as free text, and the verify route's four-eyes rule compared
+     * the verifier's principal against it — so the submitter could type any name and verify their
+     * own request (H-05). The submitter is the authenticated credential now, recorded by this route;
+     * who the request is *about* is `subjectIdentifier`, and how it arrived belongs in `notes`.
      */
-    submittedBy: z.string().min(1).max(200),
     retentionObligations: z.array(z.string().min(1)).default(["none"]),
     notes: z.string().min(1).max(2000).optional(),
   })
   .strict();
 
+/*
+ * `verificationMethod` is the contract's own enum (ADR-0477). It was a free string here while
+ * `GdprDeletionRequestSchema` holds it to `VERIFICATION_METHODS`, so an unknown method passed this
+ * parse, reached the store, was refused by the contract on the way back, and was answered as a 409
+ * `illegal_transition` — a claim about the request's *state* for what was a caller's typo.
+ */
 export const VerifyDeletionRequestBodySchema = z
-  .object({ verificationMethod: z.string().min(1).max(100) })
+  .object({ verificationMethod: z.enum(VERIFICATION_METHODS) })
   .strict();
+
+/**
+ * The refusal a credential naming no person gets on the two routes that record a person (ADR-0477).
+ * `submittedBy` and `verifiedBy` are the two sides of this flow's four-eyes rule, and a bare
+ * `key:role:tenant` api-key resolves as a `service_account` on the one shared `DEFAULT_PRINCIPAL_ID`
+ * (ADR-0331) — so two such keys were the *same* principal to the rule, and a key whose holder
+ * submitted could not be told from one whose holder verified. The remedy is a credential that names
+ * somebody, which is why the detail names both forms and no flag.
+ */
+export const PRINCIPAL_NAMES_NO_PERSON_DETAIL =
+  "this route records who acted, and this credential names no person; sign in, or use an api-key spec of the form key:role:tenant:<principal-uuid> naming a provisioned meta.users id";
+
+function principalNamesNoPerson(): HandlerOutput {
+  return json(403, { error: "principal_names_no_person", detail: PRINCIPAL_NAMES_NO_PERSON_DETAIL });
+}
+
+function invalidBody(issues: readonly z.ZodIssue[]): HandlerOutput {
+  const method = issues.find((i) => i.path[0] === "verificationMethod");
+  if (method !== undefined) {
+    return json(400, {
+      error: "invalid_verification_method",
+      detail: `verificationMethod must be one of: ${VERIFICATION_METHODS.join(", ")}`,
+      allowed: VERIFICATION_METHODS,
+    });
+  }
+  return json(400, {
+    error: "invalid_request",
+    detail: issues.map((i) => `${i.path.join(".")}: ${i.message}`),
+  });
+}
 
 export const RejectDeletionRequestBodySchema = z
   .object({ reason: z.string().min(1).max(500) })
   .strict();
+
+export const ExtendDeadlineBodySchema = z
+  .object({
+    deadlineAt: z.string().datetime({ offset: true }),
+    reason: z.string().trim().min(1).max(500),
+  })
+  .strict();
+
+const PENDING_LIMIT_MAX = 500;
+const DEADLINE_STANDINGS_SET: ReadonlySet<string> = new Set(DEADLINE_STANDINGS);
 
 function json(status: number, body: unknown): HandlerOutput {
   return { kind: "json", status, body };
@@ -354,11 +509,24 @@ export function newRequestId(uuid: string): string {
   return id;
 }
 
+function releaseReasonsView(value: string | undefined): {
+  readonly lastAttemptRefusal: string | null;
+  readonly lastAttemptRefusalWithheld: boolean;
+} {
+  if (value === undefined) return { lastAttemptRefusal: null, lastAttemptRefusalWithheld: false };
+  return RELEASE_REASONS_RE.test(value)
+    ? { lastAttemptRefusal: value, lastAttemptRefusalWithheld: false }
+    : { lastAttemptRefusal: null, lastAttemptRefusalWithheld: true };
+}
+
 /**
  * The handle. Everything a caller needs to know whether the deletion has happened and, once it has,
  * to find the receipt — which is the whole reason the flow became asynchronous (ADR-0320, ADR-0321).
  */
-export function requestHandle(request: DeletionRequestLike): Record<string, unknown> {
+export function requestHandle(
+  request: DeletionRequestLike,
+  graceMs?: number,
+): Record<string, unknown> {
   return {
     requestId: request.id,
     tenantId: request.tenantId,
@@ -377,6 +545,22 @@ export function requestHandle(request: DeletionRequestLike): Record<string, unkn
     tombstoneId: request.tombstoneId,
     completionSha256: request.completionSha256,
     terminal: request.status === "completed" || request.status === "rejected",
+    // The retry history (ADR-0458). `lastAttemptRefusal` is surfaced only when it is `stage/reason`
+    // codes joined by "; " (`RELEASE_REASONS_RE`). This binary's release refuses any other shape, but
+    // the column admits any non-empty text and other writers exist — a hand-run UPDATE, the app role's
+    // own UPDATE grant on the table, a row from an earlier binary — so the shape is checked again here,
+    // where the value leaves, and anything else is withheld rather than echoed: free text can name a
+    // tenant, a table or a figure. Withheld is said apart from absent, which means never released.
+    ...releaseReasonsView(request.lastAttemptRefusal),
+    releaseCount: request.releaseCount ?? null,
+    retryNotBefore: request.retryNotBefore ?? null,
+    // When the runner may first execute a verified request, and until then `POST …/reject` cancels
+    // it (C-04). `null` before verification, after the run, and where this deployment has no
+    // grace-gated runner to say it for.
+    executeNotBefore:
+      graceMs !== undefined && request.status === "verified"
+        ? deletionExecuteNotBefore(request, graceMs)
+        : null,
   };
 }
 
@@ -404,7 +588,21 @@ function buildSubmitHandler(ctx: DeletionRequestRoutesContext): Handler {
         detail: "submitting a deletion request is not granted to this role",
       });
     }
-    const parsed = SubmitDeletionRequestBodySchema.safeParse(input.parsedBody ?? {});
+    // After the grant check, so a caller with no grant learns nothing about how their credential
+    // resolves; before the body, so nothing about the request is read for an act nobody can sign.
+    const submitter = principalUserId(principal);
+    if (submitter === null) return principalNamesNoPerson();
+    const body = input.parsedBody;
+    if (typeof body === "object" && body !== null && "submittedBy" in body) {
+      // Refused rather than ignored (ADR-0331's rule): a client sending it believes it chose the
+      // submitter, and the four-eyes rule depends on that name being the credential's.
+      return json(400, {
+        error: "submitter_is_the_credential",
+        detail:
+          "submittedBy is recorded from the authenticated caller and may not be supplied; put how the request arrived in notes",
+      });
+    }
+    const parsed = SubmitDeletionRequestBodySchema.safeParse(body ?? {});
     if (!parsed.success) {
       return json(400, {
         error: "invalid_request",
@@ -424,7 +622,7 @@ function buildSubmitHandler(ctx: DeletionRequestRoutesContext): Handler {
         tenantId: parsed.data.tenantId,
         subjectIdentifier: parsed.data.subjectIdentifier,
         legalBasis: parsed.data.legalBasis,
-        submittedBy: parsed.data.submittedBy,
+        submittedBy: submitter,
         submittedAt: at,
         deadlineAt,
         retentionObligations: parsed.data.retentionObligations,
@@ -446,7 +644,7 @@ function buildSubmitHandler(ctx: DeletionRequestRoutesContext): Handler {
       detail: request.subjectIdentifier,
       at,
     });
-    return json(201, requestHandle(request));
+    return json(201, requestHandle(request, ctx.graceMs));
   };
 }
 
@@ -460,17 +658,14 @@ function buildVerifyHandler(ctx: DeletionRequestRoutesContext): Handler {
         detail: "verifying a deletion request is not granted to this role",
       });
     }
+    const verifier = principalUserId(principal);
+    if (verifier === null) return principalNamesNoPerson();
     const requestId = input.params["id"] ?? "";
     if (!REQUEST_ID_RE.test(requestId)) {
       return json(400, { error: "invalid_request", detail: "request id must be a dreq_… id" });
     }
     const parsed = VerifyDeletionRequestBodySchema.safeParse(input.parsedBody ?? {});
-    if (!parsed.success) {
-      return json(400, {
-        error: "invalid_request",
-        detail: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`),
-      });
-    }
+    if (!parsed.success) return invalidBody(parsed.error.issues);
     const existing = await ctx.store.read(requestId).catch(() => undefined);
     if (existing === undefined) {
       return json(503, {
@@ -479,7 +674,7 @@ function buildVerifyHandler(ctx: DeletionRequestRoutesContext): Handler {
       });
     }
     if (existing === null) return json(404, { error: "not_found" });
-    if (existing.submittedBy === principal.principalId) {
+    if (existing.submittedBy === verifier) {
       // Verification is the platform attesting that the subject's identity was checked. The person who
       // typed the request in cannot also be the one who attests the check passed.
       return json(403, {
@@ -493,7 +688,7 @@ function buildVerifyHandler(ctx: DeletionRequestRoutesContext): Handler {
     try {
       moved = await ctx.store.transition(requestId, "verified", {
         at,
-        verifiedBy: principal.principalId,
+        verifiedBy: verifier,
         verificationMethod: parsed.data.verificationMethod,
       });
     } catch (err) {
@@ -523,7 +718,7 @@ function buildVerifyHandler(ctx: DeletionRequestRoutesContext): Handler {
     // and the runner's commit the tenant is serving data that is about to be destroyed.
     const readOnly = await moveTenant(ctx, "markPendingDeletion", moved.tenantId);
     // Last, because it is the record of the two acts above and not one of them.
-    const lifecycleRecorded = await recordLifecycle(ctx, {
+    const lifecycleRecorded = await recordTenantLifecycle(ctx, {
       tenantId: moved.tenantId,
       action: "schedule_deletion",
       fromState: readOnly.fromState,
@@ -533,7 +728,7 @@ function buildVerifyHandler(ctx: DeletionRequestRoutesContext): Handler {
     });
     // Verified is the queue: nothing here runs the deletion, and a 202 says so.
     return json(202, {
-      ...requestHandle(moved),
+      ...requestHandle(moved, ctx.graceMs),
       tenantReadOnly: readOnly.claim,
       lifecycleRecorded,
     });
@@ -568,6 +763,15 @@ async function moveTenant(
 }
 
 /**
+ * The three fields `recordTenantLifecycle` reads, so the synchronous deletion route — which restores a
+ * tenant after a refused deletion — writes its trail through this one spelling rather than a second.
+ */
+export type TenantLifecycleTrail = Pick<
+  DeletionRequestRoutesContext,
+  "lifecycleEvents" | "newEventId" | "onLifecycleError"
+>;
+
+/**
  * Appends one lifecycle event for a tenant move that actually happened, and never fails the request.
  *
  * Three answers rather than two, following `moveTenant`'s own precedent in this file: `null` is "this
@@ -583,8 +787,8 @@ async function moveTenant(
  * them — are in `PROTECTED_TRIGGERS`, which the contract requires a `relatedIncidentId` for. These
  * routes hold no incident and must not name a trigger they cannot substantiate.
  */
-async function recordLifecycle(
-  ctx: DeletionRequestRoutesContext,
+export async function recordTenantLifecycle(
+  ctx: TenantLifecycleTrail,
   input: {
     readonly tenantId: string;
     readonly action: LifecycleAction;
@@ -592,6 +796,8 @@ async function recordLifecycle(
     readonly occurredAt: string;
     readonly reason: string;
     readonly actorUserId: string;
+    /** The log line's tag, so a failure names the surface that moved the tenant. */
+    readonly source?: string;
   },
 ): Promise<boolean | null> {
   const store = ctx.lifecycleEvents;
@@ -614,7 +820,7 @@ async function recordLifecycle(
   } catch (err) {
     ctx.onLifecycleError?.(err, input.action);
     console.error(
-      `[deletion-request] lifecycle ${input.action} for ${input.tenantId} not recorded: ${messageOf(err)}`,
+      `[${input.source ?? "deletion-request"}] lifecycle ${input.action} for ${input.tenantId} not recorded: ${messageOf(err)}`,
     );
     return false;
   }
@@ -677,7 +883,7 @@ function buildRejectHandler(ctx: DeletionRequestRoutesContext): Handler {
     // would cost a tenant their write access for somebody else's mistake. So the action that *means*
     // "the deletion was cancelled" cannot express what this route does, and `cancel_deletion` is
     // declared to have no producer rather than being bent to fit.
-    const lifecycleRecorded = await recordLifecycle(ctx, {
+    const lifecycleRecorded = await recordTenantLifecycle(ctx, {
       tenantId: moved.tenantId,
       action: "restore",
       fromState: restored.fromState,
@@ -686,7 +892,7 @@ function buildRejectHandler(ctx: DeletionRequestRoutesContext): Handler {
       actorUserId: principal.principalId,
     });
     return json(200, {
-      ...requestHandle(moved),
+      ...requestHandle(moved, ctx.graceMs),
       tenantRestored: restored.claim,
       lifecycleRecorded,
     });
@@ -731,7 +937,7 @@ function buildReadHandler(ctx: DeletionRequestRoutesContext): Handler {
       detail: null,
       at,
     });
-    return json(200, requestHandle(request));
+    return json(200, requestHandle(request, ctx.graceMs));
   };
 }
 
@@ -776,18 +982,40 @@ function buildStrandedHandler(ctx: DeletionRequestRoutesContext): Handler {
     }
     const now = (ctx.clock ?? ((): Date => new Date()))();
     let stranded: readonly DeletionRequestLike[];
+    // Collected for the RESPONSE as well as reported to the deployment, and the two are different
+    // audiences rather than a duplication. The reporter is where a standing condition belongs; this
+    // body is read by the one caller who can act on it, and this route's whole purpose is to find
+    // the requests a failed run left behind — so a row the contract refused is the most interesting
+    // kind on the page and a silently-short list would hide exactly it. Before the store stopped
+    // throwing per row the page was not short, it was a 503; now it would be short and look
+    // complete, which is the worse of the two (ADR-0345's rule that a withheld row must leave the
+    // response able to say so).
+    const unreadable: Array<{ requestId: string | null; detail: string }> = [];
     try {
-      stranded = await ctx.store.stranded(now.toISOString(), 50);
+      stranded = await ctx.store.stranded(
+        now.toISOString(),
+        (row) => {
+          unreadable.push({ ...row });
+          ctx.onUnreadableRequest(row);
+        },
+        50,
+      );
     } catch {
+      // Now reachable only for a failure of the read ITSELF — the connection, the policy, the
+      // elevation — because a single unrepresentable row no longer escapes the store's own mapping.
+      // The sentence changed with the cause: it used to say "a stored deletion request could not be
+      // read", which was true when one bad row threw out of `.map()` and is the wrong diagnosis for
+      // what reaches this catch today. "Do not treat this as an absence" is the half that survives
+      // and is the half that matters, since the caller is deciding whether anything is stranded.
       return json(503, {
         error: "requests_unreadable",
-        detail: "a stored deletion request could not be read; do not treat this as an absence",
+        detail: "the stranded listing could not be read; do not treat this as an absence",
       });
     }
     // The verdict per row, writing nothing: a list is for looking at. Applying is the POST.
     const assessed = await Promise.all(
       stranded.map(async (request) => ({
-        ...requestHandle(request),
+        ...requestHandle(request, ctx.graceMs),
         reconciliation: await reconciler.assess(request),
       })),
     );
@@ -801,10 +1029,16 @@ function buildStrandedHandler(ctx: DeletionRequestRoutesContext): Handler {
       operation: DELETION_REQUESTS_STRANDED_READ_OPERATION,
       status: assessed.length === 0 ? "none" : "stranded",
       tombstoneId: null,
-      detail: `${assessed.length.toString()} stranded`,
+      detail:
+        unreadable.length === 0
+          ? `${assessed.length.toString()} stranded`
+          : `${assessed.length.toString()} stranded, ${unreadable.length.toString()} unreadable`,
       at: now.toISOString(),
     });
-    return json(200, { data: assessed });
+    // `unreadable` is always present and `[]` is the claim that every row in the window could be
+    // represented — never omitted, because an absent field reads as "none" and is indistinguishable
+    // from "nobody looked", which is this increment's own subject (ADR-0331).
+    return json(200, { data: assessed, unreadable });
   };
 }
 
@@ -833,6 +1067,20 @@ function buildUnprovenHandler(ctx: DeletionRequestRoutesContext): Handler {
       });
     }
     let findings: readonly EvidenceAuditLike[];
+    // THE SAME GAP AS THE SWEEP'S, AND IT IS NOT CLOSED HERE — because it cannot be closed from this
+    // file. `auditCompleted` returns findings alone and sends a row the contract refused to the
+    // *constructor-level* `onUnreadableRequest` the deployment wired (`node.ts` → `console.error`),
+    // so the refusals never reach this handler and `clean` below can read true over a completed
+    // Article 17 request whose record has stopped being readable. ADR-0372-era, not new: the sweep's
+    // copy was a regression because the store started reporting instead of throwing, where this one
+    // has always had a reporter.
+    //
+    // Closing it is a signature change in `@crossengin/tenant-lifecycle-pg` — `auditCompleted`
+    // returning its refusals beside its findings, the way `auditTombstones` now returns a page —
+    // plus its callers. Adding a per-call reporter parameter to the mirror alone would be WORSE than
+    // leaving it: the store would ignore the extra argument, the refusals would still go only to the
+    // constructor's reporter, and this route would report `unreadable: []` — a falsely-true control
+    // where today there is an honest silence (ADR-0337's direction). So it is declared, not papered.
     try {
       findings = await reconciler.auditCompleted(100);
     } catch {
@@ -934,22 +1182,42 @@ function buildTombstoneSweepHandler(ctx: DeletionRequestRoutesContext): Handler 
       });
     }
     const at = (ctx.clock ?? ((): Date => new Date()))().toISOString();
+    // One predicate, two readers. The body's `clean` and the audit row's `status` answer the same
+    // question, and the regression ADR-0373 left here was that only one of them was ever going to be
+    // corrected if the two were spelled separately — so they are not: `clean` is computed once and
+    // the row's status is derived from the same two lengths. A refusal is reported under its own
+    // status rather than folded into `findings`, because the detail beside it reads "0 finding(s)"
+    // and a row claiming findings with none named is a different wrong answer; what matters is that
+    // neither state is `clean`.
+    const clean = page.findings.length === 0 && page.unreadable.length === 0;
     // Recorded even when clean, and recording the *examined* count is the point: "we verified 412
     // proofs and found nothing" is a claim an auditor can use, where the absence of a log line is
-    // not (ADR-0323).
+    // not (ADR-0323). The refusal count is appended rather than replacing the sentence, following
+    // `stranded`: the plain form stays the plain form on the page that really found nothing.
     await record(ctx, {
       tenantId: readerTenant,
       requestId: page.findings[0]?.relatedDeletionRequestId ?? "-",
       principalId: principal.principalId,
       operation: TOMBSTONE_SWEEP_AUDITED_OPERATION,
-      status: page.findings.length === 0 ? "clean" : "findings",
+      status: page.findings.length > 0 ? "findings" : clean ? "clean" : "unreadable",
       tombstoneId: page.findings[0]?.tombstoneId ?? null,
-      detail: `${page.examined.toString()} examined, ${page.findings.length.toString()} finding(s)`,
+      detail:
+        page.unreadable.length === 0
+          ? `${page.examined.toString()} examined, ${page.findings.length.toString()} finding(s)`
+          : `${page.examined.toString()} examined, ${page.findings.length.toString()} finding(s), ` +
+            `${page.unreadable.length.toString()} unreadable`,
       at,
     });
     // Escalated even though a human asked, exactly as `unproven` does: this sweep's whole purpose
     // is to find a falsified proof the forensic chain cannot see, so one found gets an incident and
     // a page regardless of who was looking (ADR-0324, ADR-0328).
+    //
+    // The refusals are deliberately not escalated with them, and the reason is the escalator's own
+    // shape rather than a judgement about severity: `escalateTombstone` takes a `TombstoneAuditLike`
+    // and keys its episode on the tombstone id, while a refused row's identity is a best-effort
+    // handle that may itself be the column the contract refused — so an episode keyed on it could
+    // name the wrong row or no row. They reach the response and the audit line instead, which is
+    // where this route's own caller acts on them.
     for (const finding of page.findings) {
       try {
         await ctx.escalateTombstone?.(finding);
@@ -958,9 +1226,19 @@ function buildTombstoneSweepHandler(ctx: DeletionRequestRoutesContext): Handler 
       }
     }
     return json(200, {
+      // Rows **verified**, and never rows read — so the refusals sit beside it rather than inside
+      // it, which is the store's own split: `examined: 2` next to one refusal says what happened,
+      // where `3` would claim an examination that did not occur (ADR-0371). They are beside
+      // `findings` for the second reason in `TombstoneAuditPageLike`: a refused row cannot carry a
+      // reference state or a verify verdict, so it is not expressible in that list.
       examined: page.examined,
       findings: page.findings,
-      clean: page.findings.length === 0,
+      // Always present, and `[]` is the claim that every row on this page could be represented —
+      // never omitted, because an absent field reads as "none" and is indistinguishable from
+      // "nobody looked" (ADR-0331), as on `stranded`. The `detail` is safe to hand back: it is a
+      // field path and an issue code, never a value off the row (`unreadableDetail`, ADR-0373).
+      unreadable: page.unreadable,
+      clean,
       nextAfter: page.nextAfterTombstoneId,
     });
   };
@@ -1029,7 +1307,163 @@ function buildReconcileHandler(ctx: DeletionRequestRoutesContext): Handler {
     // 200 when something was written, 409 when a verdict needs an operator and nothing was: the
     // caller asked for a resolution and did not get one, and a 200 would read as "resolved".
     const status = result.applied ? 200 : 409;
-    return json(status, { ...requestHandle(updated), reconciliation: result });
+    return json(status, { ...requestHandle(updated, ctx.graceMs), reconciliation: result });
+  };
+}
+
+/**
+ * `GET /v1/platform/deletion-requests/pending` — every request the data subject is still waiting
+ * on, nearest deadline first, each with its Article 12(3) standing (H-20).
+ *
+ * The deadline sweep reports breaches to a log; until this route nothing *listed* the pending
+ * requests, so an operator had no page to work the queue from. `?standing=` narrows the page to one
+ * standing and an unknown one is a 400, never a dropped filter (ADR-0359: an ignored filter widens
+ * the answer). Recorded against the reader's tenant like `stranded`, and refused when none resolves.
+ */
+function buildPendingHandler(ctx: DeletionRequestRoutesContext): Handler {
+  return async (input) => {
+    const principal = input.principal;
+    if (principal === null) return json(401, { error: "authentication_required" });
+    if (!allowed(ctx, principal, ctx.reconcileRoles ?? new Set())) {
+      return json(403, {
+        error: "forbidden",
+        detail: "listing pending deletion requests is not granted to this role",
+      });
+    }
+    const pending = ctx.pending;
+    if (pending === undefined) return json(501, { error: "pending_list_unavailable" });
+    const query: Readonly<Record<string, string | readonly string[]>> = input.request.query ?? {};
+    const first = (v: string | readonly string[] | undefined): string | undefined =>
+      typeof v === "string" ? v : v?.[0];
+    const standing = first(query["standing"]);
+    if (standing !== undefined && standing !== "" && !DEADLINE_STANDINGS_SET.has(standing)) {
+      return json(400, {
+        error: "invalid_request",
+        detail: `standing must be one of ${[...DEADLINE_STANDINGS_SET].join(", ")}`,
+      });
+    }
+    const limitRaw = first(query["limit"]);
+    let limit = 100;
+    if (limitRaw !== undefined && limitRaw !== "") {
+      const n = Number(limitRaw);
+      if (!Number.isInteger(n) || n < 1) {
+        return json(400, { error: "invalid_request", detail: "limit must be a positive integer" });
+      }
+      limit = Math.min(n, PENDING_LIMIT_MAX);
+    }
+    const readerTenant = principal.tenantId;
+    if (readerTenant === null) {
+      return json(503, {
+        error: "audit_unrecordable",
+        detail: "this read is recorded against the reader's tenant, and none could be resolved",
+      });
+    }
+    let page: PendingPageLike;
+    try {
+      page = await pending({ limit });
+    } catch {
+      return json(503, {
+        error: "requests_unreadable",
+        detail: "the pending listing could not be read; do not treat this as an absence",
+      });
+    }
+    for (const row of page.unreadable) ctx.onUnreadableRequest(row);
+    const wanted = standing === undefined || standing === "" ? null : standing;
+    const rows = page.requests.filter((r) => wanted === null || r.assessment.standing === wanted);
+    const at = (ctx.clock ?? ((): Date => new Date()))().toISOString();
+    await record(ctx, {
+      tenantId: readerTenant,
+      requestId: rows[0]?.request.id ?? "-",
+      principalId: principal.principalId,
+      operation: DELETION_REQUESTS_PENDING_READ_OPERATION,
+      status: rows.length === 0 ? "none" : "pending",
+      tombstoneId: null,
+      detail: `${rows.length.toString()} pending${wanted === null ? "" : ` (${wanted})`}, ${page.unreadable.length.toString()} unreadable`,
+      at,
+    });
+    return json(200, {
+      data: rows.map((r) => ({
+        ...requestHandle(r.request, ctx.graceMs),
+        standing: r.assessment.standing,
+        msPastDeadline: r.assessment.msPastDeadline,
+        deadlineExtendedAt: r.assessment.extendedAt,
+      })),
+      unreadable: page.unreadable,
+      complete: page.complete,
+      warningDays: page.warningDays,
+    });
+  };
+}
+
+/**
+ * `POST /v1/platform/deletion-requests/{id}/extend-deadline` — Article 12(3)'s two-further-months
+ * extension, which had a store method and no surface (ADR-0387's open question 1), so the sweep's
+ * findings named a remedy nobody could apply.
+ *
+ * The verify grant, because extending is the controller adjudicating the request, which is what a
+ * verifier does. The plan's refusals are a 409 naming the refusal, since the request is fine and its
+ * state is the answer.
+ */
+function buildExtendDeadlineHandler(ctx: DeletionRequestRoutesContext): Handler {
+  return async (input) => {
+    const principal = input.principal;
+    if (principal === null) return json(401, { error: "authentication_required" });
+    if (!allowed(ctx, principal, ctx.verifyRoles)) {
+      return json(403, {
+        error: "forbidden",
+        detail: "extending a deletion request's deadline is not granted to this role",
+      });
+    }
+    const requestId = input.params["id"] ?? "";
+    if (!REQUEST_ID_RE.test(requestId)) {
+      return json(400, { error: "invalid_request", detail: "request id must be a dreq_… id" });
+    }
+    const parsed = ExtendDeadlineBodySchema.safeParse(input.parsedBody ?? {});
+    if (!parsed.success) {
+      return json(400, {
+        error: "invalid_request",
+        detail: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`),
+      });
+    }
+    const at = (ctx.clock ?? ((): Date => new Date()))().toISOString();
+    let moved: DeletionRequestLike | null;
+    try {
+      moved = await ctx.store.extendDeadline(requestId, {
+        deadlineAt: new Date(parsed.data.deadlineAt).toISOString(),
+        deadlineExtendedAt: at,
+        deadlineExtensionReason: parsed.data.reason,
+      });
+    } catch (err) {
+      // Both of the store's refusal classes carry a `refusal` name; anything else is a read or a
+      // write that did not happen, and a 404 or a 409 for it would be a claim about the request.
+      const carried = (err as { readonly refusal?: unknown } | null)?.refusal;
+      const named = typeof carried === "string" ? carried : null;
+      if (named === "not_found") return json(404, { error: "not_found" });
+      if (named !== null) {
+        return json(409, { error: "extension_refused", refusal: named, detail: messageOf(err) });
+      }
+      return json(503, {
+        error: "request_unreadable",
+        detail: "the deletion request could not be read or written; do not treat this as an absence",
+      });
+    }
+    if (moved === null) {
+      return json(409, {
+        error: "concurrent_modification",
+        detail: "the request changed status, or was extended, while this extension was in flight",
+      });
+    }
+    await record(ctx, {
+      tenantId: moved.tenantId,
+      requestId: moved.id,
+      principalId: principal.principalId,
+      operation: DELETION_REQUEST_DEADLINE_EXTENDED_OPERATION,
+      status: moved.status,
+      tombstoneId: null,
+      detail: `deadline ${moved.deadlineAt}: ${parsed.data.reason}`,
+      at,
+    });
+    return json(200, requestHandle(moved, ctx.graceMs));
   };
 }
 
@@ -1101,6 +1535,25 @@ export function buildDeletionRequestRoutes(
         false,
       ),
       handler: buildReconcileHandler(ctx),
+    },
+    {
+      route: route(
+        "platform.deletion_requests.extend_deadline",
+        "POST",
+        ["v1", "platform", "deletion-requests", { param: "id" }, "extend-deadline"],
+        false,
+      ),
+      handler: buildExtendDeadlineHandler(ctx),
+    },
+    {
+      /** Literal, and before the `{id}` route for the same reason `stranded` is. */
+      route: route(
+        "platform.deletion_requests.pending",
+        "GET",
+        ["v1", "platform", "deletion-requests", "pending"],
+        false,
+      ),
+      handler: buildPendingHandler(ctx),
     },
     {
       /** Literal, and before the `{id}` route for the same reason `stranded` is (ADR-0323). */

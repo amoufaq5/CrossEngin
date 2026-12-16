@@ -1,3 +1,10 @@
+import {
+  ProviderInactivityTimeout,
+  resolveInactivityTimeoutMs,
+  startInactivityWatchdog,
+  tenantPseudonymForWire,
+  type InactivityWatchdog,
+} from "@crossengin/ai-providers";
 import type {
   CompletionChunk,
   CompletionRequest,
@@ -11,10 +18,13 @@ import type {
 } from "@crossengin/ai-providers";
 
 import {
+  OPENAI_ATTACHMENT_SUPPORT,
   buildOpenAiRequest,
+  endUserFieldOf,
   extractText,
   extractToolCalls,
   normalizeUsage,
+  type OpenAiEndUserField,
   type OpenAiResponse,
 } from "./chat-api.js";
 import { OpenAiError, fromHttpResponse, fromNetworkError } from "./errors.js";
@@ -46,16 +56,65 @@ const UNKNOWN_MODEL_PRICING: OpenAiModelPricing = {
   outputUsdPerMillion: 0,
 };
 
-function normalizeBaseUrl(baseUrl: string): string {
-  return baseUrl.trim().replace(/\/+$/, "").toLowerCase();
+/**
+ * INVARIANT: OpenAI's model catalogue describes OpenAI's own API. Point the client anywhere else —
+ * a different engine (Ollama serving `qwen2.5:14b`) or a proxy in front of OpenAI (OpenRouter
+ * serving `anthropic/claude-3.5-sonnet`) — and that catalogue is no longer authoritative, so it must
+ * not gate model ids.
+ *
+ * "OpenAI's own API" is an `https` URL on port 443, with no path, whose host is `api.openai.com` or
+ * one of its subdomains — the regional data-residency hosts (`eu.api.openai.com`) serve the same
+ * models and the same request fields, and the domain is OpenAI's, so nothing else can sit there.
+ * Decided from the parsed URL rather than a string compare, so case and a trailing slash cannot move
+ * it (ADR-0461). Anything unparseable is custom: the direction that keeps `user`, which every
+ * OpenAI-compatible server knows. Exported because the server classifies the endpoint for its boot
+ * line with this same predicate rather than a second spelling of it.
+ */
+export function isCustomOpenAiBaseUrl(baseUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(baseUrl.trim());
+  } catch {
+    return true;
+  }
+  const host = parsed.hostname;
+  const openAiHost = host === "api.openai.com" || host.endsWith(".api.openai.com");
+  const bare = parsed.pathname === "/" && parsed.search === "" && parsed.hash === "";
+  return !(
+    parsed.protocol === "https:" &&
+    parsed.port === "" &&
+    parsed.username === "" &&
+    parsed.password === "" &&
+    openAiHost &&
+    bare
+  );
 }
 
-/** INVARIANT: OpenAI's model catalogue describes `api.openai.com`. Point the
- * client anywhere else — a different engine (Ollama serving `qwen2.5:14b`) or a
- * proxy in front of OpenAI (OpenRouter serving `anthropic/claude-3.5-sonnet`) —
- * and that catalogue is no longer authoritative, so it must not gate model ids. */
-function isCustomBaseUrl(baseUrl: string): boolean {
-  return normalizeBaseUrl(baseUrl) !== normalizeBaseUrl(OPENAI_API_BASE_URL);
+/** The two request bodies the pseudonym rides on, which do not share one field (ADR-0461). */
+export type OpenAiEndUserApi = "chat" | "embeddings";
+
+/**
+ * Which body field carries the tenant pseudonym (ADR-0456) for a request to `baseUrl`'s `api` —
+ * the one predicate; the provider and the server's boot line both read it.
+ *
+ * Chat on `api.openai.com` sends `safety_identifier`, which OpenAI documents as the replacement for
+ * the deprecated `user` on Chat Completions. Everywhere else sends `user`:
+ *
+ * - **A custom base URL** is an OpenAI-*compatible* server (vLLM, Ollama, LM Studio) or a gateway,
+ *   and `user` is the field that ecosystem knows. `safety_identifier` there is at best ignored and
+ *   at worst refused as an unknown argument, and which it is cannot be told from the URL — so the
+ *   arm keyed on "custom" is the one that cannot be wrong about a server it does not know.
+ * - **Embeddings, on any endpoint.** The deprecation is documented for Chat Completions and
+ *   Responses; the embeddings endpoint documents `user` and not `safety_identifier`, and OpenAI
+ *   answers an argument it does not recognise with a 400. Sending the newer name there would turn a
+ *   working embedding call into a refusal to gain nothing.
+ *
+ * Neither choice changes what is sent — the same `ctp_<32 hex>`, refused by the same
+ * `tenantPseudonymForWire` — only the key it is sent under. Not verified against a live vendor.
+ */
+export function openAiEndUserField(baseUrl: string, api: OpenAiEndUserApi): OpenAiEndUserField {
+  if (api === "embeddings") return "user";
+  return isCustomOpenAiBaseUrl(baseUrl) ? "user" : "safety_identifier";
 }
 
 export type FetchLike = (
@@ -73,6 +132,14 @@ export interface OpenAiProviderOptions {
   readonly project?: string;
   readonly residency?: readonly Region[];
   readonly fetch?: FetchLike;
+  /** Abort a call the endpoint sends nothing for this long (`startInactivityWatchdog`). */
+  readonly inactivityTimeoutMs?: number;
+  /**
+   * The price of the default chat model, in place of the catalogue's. The only way an
+   * OpenAI-compatible endpoint's model is charged anything at all: the catalogue describes
+   * `api.openai.com`, so without a declaration such a model costs 0.
+   */
+  readonly pricingOverride?: OpenAiModelPricing;
 }
 
 interface OpenAiEmbeddingApiResponse {
@@ -97,6 +164,7 @@ export class OpenAiProvider implements LlmProvider {
   };
   readonly residency: readonly Region[];
   readonly pricing: ProviderPricing;
+  readonly attachmentSupport = OPENAI_ATTACHMENT_SUPPORT;
 
   private readonly apiKey: string;
   private readonly defaultModel: string;
@@ -107,13 +175,15 @@ export class OpenAiProvider implements LlmProvider {
   private readonly organization: string | undefined;
   private readonly project: string | undefined;
   private readonly fetchImpl: FetchLike;
+  private readonly inactivityTimeoutMs: number;
+  private readonly pricingOverride: OpenAiModelPricing | undefined;
 
   constructor(opts: OpenAiProviderOptions) {
     if (opts.apiKey.length === 0) {
       throw new Error("OpenAiProvider: apiKey is required");
     }
     this.baseUrl = opts.baseUrl ?? OPENAI_API_BASE_URL;
-    this.customBaseUrl = isCustomBaseUrl(this.baseUrl);
+    this.customBaseUrl = isCustomOpenAiBaseUrl(this.baseUrl);
     if (
       opts.defaultModel.length === 0 ||
       (!this.customBaseUrl && !isOpenAiChatModel(opts.defaultModel))
@@ -127,12 +197,15 @@ export class OpenAiProvider implements LlmProvider {
     this.organization = opts.organization;
     this.project = opts.project;
     this.fetchImpl = opts.fetch ?? (globalThis.fetch as FetchLike);
+    this.inactivityTimeoutMs = resolveInactivityTimeoutMs(opts.inactivityTimeoutMs);
+    this.pricingOverride = opts.pricingOverride;
     const catalogue = Object.keys(OPENAI_PRICING);
     this.models = catalogue.includes(this.defaultModel)
       ? catalogue
       : [this.defaultModel, ...catalogue];
     this.residency = opts.residency ?? ["us", "eu"];
-    const defaultPricing = openAiPricingFor(this.defaultModel) ?? UNKNOWN_MODEL_PRICING;
+    const defaultPricing =
+      opts.pricingOverride ?? openAiPricingFor(this.defaultModel) ?? UNKNOWN_MODEL_PRICING;
     this.pricing = {
       inputPerMillionTokens: defaultPricing.inputUsdPerMillion,
       outputPerMillionTokens: defaultPricing.outputUsdPerMillion,
@@ -147,54 +220,58 @@ export class OpenAiProvider implements LlmProvider {
     return this.baseUrl;
   }
 
+  /**
+   * Whether this provider targets something other than OpenAI's own API — the same predicate that
+   * chooses the end-user field, so the server's boot line cannot class an endpoint one way while the
+   * requests are built the other (ADR-0461).
+   */
+  get isCustomEndpoint(): boolean {
+    return this.customBaseUrl;
+  }
+
+  /** The field a chat request carries the tenant pseudonym under; the boot line names it. */
+  get endUserField(): OpenAiEndUserField {
+    return openAiEndUserField(this.baseUrl, "chat");
+  }
+
   async *complete(req: CompletionRequest): AsyncIterable<CompletionChunk> {
     const model = this.resolveModel(req.model);
     const built = buildOpenAiRequest(req, {
       defaultModel: this.defaultModel,
       defaultMaxTokens: this.defaultMaxTokens,
       stream: true,
+      endUserField: this.endUserField,
     });
-    let response;
+    const watchdog = startInactivityWatchdog(this.inactivityTimeoutMs);
     try {
-      response = await this.fetchImpl(this.url("/v1/chat/completions"), {
-        method: "POST",
-        headers: this.headers({ stream: true }),
-        body: JSON.stringify(built),
-      });
+      const response = await this.send(watchdog, "/v1/chat/completions", built, true);
+      if (response.body === null) {
+        throw new OpenAiError({
+          kind: "server_error",
+          message: "OpenAI streaming response had no body",
+          status: response.status,
+        });
+      }
+      // The stream reader only carries the model id into `computeUsageCost`, which
+      // is total over arbitrary ids, so a non-catalogue id is safe here.
+      yield* readSseStream(watchdog.watch(response.body), model as OpenAiModel, this.pricingFor(model));
     } catch (err) {
-      throw fromNetworkError(err);
+      throw asTimeout(err);
+    } finally {
+      watchdog.dispose();
     }
-    if (!response.ok) {
-      throw fromHttpResponse({ status: response.status, body: await response.text() });
-    }
-    if (response.body === null) {
-      throw new OpenAiError({
-        kind: "server_error",
-        message: "OpenAI streaming response had no body",
-        status: response.status,
-      });
-    }
-    // The stream reader only carries the model id into `computeUsageCost`, which
-    // is total over arbitrary ids, so a non-catalogue id is safe here.
-    yield* readSseStream(response.body, model as OpenAiModel);
   }
 
   async embed(req: EmbeddingRequest): Promise<EmbeddingResponse> {
     const model = this.resolveEmbeddingModel(req.model);
-    let response;
-    try {
-      response = await this.fetchImpl(this.url("/v1/embeddings"), {
-        method: "POST",
-        headers: this.headers({ stream: false }),
-        body: JSON.stringify({ model, input: req.texts }),
-      });
-    } catch (err) {
-      throw fromNetworkError(err);
-    }
-    if (!response.ok) {
-      throw fromHttpResponse({ status: response.status, body: await response.text() });
-    }
-    const text = await response.text();
+    // The embedding body carries the pseudonym under the same refusal as the chat one (ADR-0456),
+    // and under `user` on every endpoint (ADR-0461; see `openAiEndUserField`).
+    const pseudonym = tenantPseudonymForWire(req);
+    const { response, text } = await this.sendForText("/v1/embeddings", {
+      model,
+      input: req.texts,
+      ...endUserFieldOf(openAiEndUserField(this.baseUrl, "embeddings"), pseudonym),
+    });
     let parsed: OpenAiEmbeddingApiResponse;
     try {
       parsed = JSON.parse(text) as OpenAiEmbeddingApiResponse;
@@ -226,21 +303,9 @@ export class OpenAiProvider implements LlmProvider {
       defaultModel: this.defaultModel,
       defaultMaxTokens: this.defaultMaxTokens,
       stream: false,
+      endUserField: this.endUserField,
     });
-    let response;
-    try {
-      response = await this.fetchImpl(this.url("/v1/chat/completions"), {
-        method: "POST",
-        headers: this.headers({ stream: false }),
-        body: JSON.stringify(built),
-      });
-    } catch (err) {
-      throw fromNetworkError(err);
-    }
-    if (!response.ok) {
-      throw fromHttpResponse({ status: response.status, body: await response.text() });
-    }
-    const text = await response.text();
+    const { response, text } = await this.sendForText("/v1/chat/completions", built);
     try {
       return JSON.parse(text) as OpenAiResponse;
     } catch (err) {
@@ -278,6 +343,53 @@ export class OpenAiProvider implements LlmProvider {
     return requested;
   }
 
+  /** The declared price applies to the model it was declared for — the default — and no other. */
+  private pricingFor(model: string): OpenAiModelPricing | undefined {
+    return model === this.defaultModel ? this.pricingOverride : undefined;
+  }
+
+  /** POST under `watchdog`; a non-2xx is thrown as an `OpenAiError`. */
+  private async send(
+    watchdog: InactivityWatchdog,
+    path: string,
+    body: unknown,
+    stream: boolean,
+  ): ReturnType<FetchLike> {
+    let response;
+    try {
+      response = await watchdog.guard(
+        this.fetchImpl(this.url(path), {
+          method: "POST",
+          headers: this.headers({ stream }),
+          body: JSON.stringify(body),
+          signal: watchdog.signal,
+        }),
+      );
+    } catch (err) {
+      if (err instanceof ProviderInactivityTimeout) throw err;
+      throw fromNetworkError(err);
+    }
+    if (!response.ok) {
+      throw fromHttpResponse({ status: response.status, body: await watchdog.guard(response.text()) });
+    }
+    return response;
+  }
+
+  private async sendForText(
+    path: string,
+    body: unknown,
+  ): Promise<{ response: Awaited<ReturnType<FetchLike>>; text: string }> {
+    const watchdog = startInactivityWatchdog(this.inactivityTimeoutMs);
+    try {
+      const response = await this.send(watchdog, path, body, false);
+      return { response, text: await watchdog.guard(response.text()) };
+    } catch (err) {
+      throw asTimeout(err);
+    } finally {
+      watchdog.dispose();
+    }
+  }
+
   private url(path: string): string {
     return `${this.baseUrl}${path}`;
   }
@@ -291,6 +403,12 @@ export class OpenAiProvider implements LlmProvider {
     if (this.project !== undefined) headers["openai-project"] = this.project;
     return headers;
   }
+}
+
+function asTimeout(err: unknown): unknown {
+  return err instanceof ProviderInactivityTimeout
+    ? new OpenAiError({ kind: "timeout_error", message: err.message })
+    : err;
 }
 
 export function summarizeResponse(response: OpenAiResponse, model: OpenAiChatModel) {

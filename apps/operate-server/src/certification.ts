@@ -24,10 +24,13 @@ import {
 import { PostgresDrReadinessStore } from "@crossengin/dr-runtime-pg";
 import { withTenantContext } from "@crossengin/access-reviews-runtime-pg";
 import {
-  ChainedLogEntrySchema,
-  verifyChainIntegrity,
-  type ChainedLogEntry,
-} from "@crossengin/forensics";
+  PostgresChainLogReader,
+  foldWithContent,
+  unreadableEntryVerdict,
+  verifyChainSignatures,
+  type ChainRead,
+  type PublicKeyResolver,
+} from "@crossengin/forensics-pg";
 
 import type { IntervalHandle, IntervalScheduler } from "./jwks.js";
 
@@ -38,6 +41,11 @@ export const CertificationConfigSchema = z
     tenantId: z.string().uuid().nullable().default(null),
     intervalMs: z.number().int().positive().default(86_400_000),
     schema: z.string().regex(SCHEMA_RE).default("meta"),
+    // Where the entity tables live, which is where an at-rest column can be (H-19). The control used
+    // to ask `schema`, i.e. `meta`, which declares no at-rest column at all — so it answered
+    // `scope_absent` about the platform's own catalog on every deployment, never about the tenant
+    // data the control is for. `public` is the column store's default boot schema.
+    encryptionSchema: z.string().regex(SCHEMA_RE).default("public"),
     frameworks: z
       .array(z.enum(COMPLIANCE_FRAMEWORKS))
       .min(1)
@@ -255,7 +263,8 @@ export class PostgresAccessReviewEvidenceReader
     const scope = scopeFilter(tenantId, 2);
     const row = await withTenantContext(this.conn, tenantId, async (tx) => {
       const result = await tx.query<Record<string, unknown>>(
-        `SELECT framework, status, sealed_sha256, completion_rate, strong_attestation_rate, control_mappings
+        `SELECT framework, status, sealed_sha256, total_items_across_campaigns,
+                completion_rate, strong_attestation_rate, control_mappings
          FROM ${this.schema}.access_review_evidence
          WHERE framework = $1
            AND ${scope.sql}
@@ -277,6 +286,16 @@ export class PostgresAccessReviewEvidenceReader
         // `NUMERIC` arrives from node-postgres as a **string** (ADR-0331), so these two have always
         // needed the coercion; what changed is that a non-finite column now refuses rather than
         // becoming `0`, which would have read as a 0% completion rate.
+        // The column has always existed and this reader never projected it, so the adapter had no
+        // way to tell a pack that reviewed 12 items at 100% from one that reviewed none at 100% —
+        // `completionRate` is 1 over a zero divisor as a division guard, not as a measurement
+        // (ADR-0372). `Number` with an explicit non-finite refusal rather than `?? 0`, because 0 is
+        // the value that means `scope_absent` and defaulting an unreadable column to it would
+        // assert the finding rather than report that the column could not be read.
+        totalItemsAcrossCampaigns: requireCount(
+          row["total_items_across_campaigns"],
+          "total_items_across_campaigns",
+        ),
         completionRate: requireRate(row["completion_rate"], "completion_rate"),
         strongAttestationRate: requireRate(
           row["strong_attestation_rate"],
@@ -289,73 +308,91 @@ export class PostgresAccessReviewEvidenceReader
 }
 
 export interface ForensicChainReader {
-  loadChain(): Promise<readonly ChainedLogEntry[]>;
+  loadChain(): Promise<ChainRead>;
 }
 
 /**
  * Verifies a persisted tamper-evident hash-chain. An **empty** chain yields no evidence (the audit
  * control stays `not_assessed` — a valid-by-vacuity empty log must not read as a satisfied control);
- * a non-empty chain is folded from genesis by `verifyChainIntegrity`.
+ * a non-empty chain is folded from genesis by `foldWithContent` — links and content.
+ *
+ * **"Every row refused" is not an empty chain**, which is why the vacuity guard asks both halves.
+ * Reading it as empty would make the control `not_assessed` for a chain whose every entry the
+ * contract rejects — ADR-0372's "an absence of evidence is not evidence" in the place ADR-0373 is
+ * about, and the reassuring direction twice over.
  */
 export function forensicChainSource(
   reader: ForensicChainReader,
   controlId = "audit.tamper_evident_log",
+  signatures: PublicKeyResolver | null = null,
 ): EvidenceSource {
   return {
     async collect(_framework, at) {
-      const entries = await reader.loadChain();
-      if (entries.length === 0) return [];
-      return [evidenceFromForensicChain(controlId, verifyChainIntegrity(entries), at)];
+      const read = await reader.loadChain();
+      if (read.entries.length === 0 && read.unreadable.length === 0) return [];
+      // The content fold and not the bare link fold (H-18): the links compare stored column
+      // against stored column, so an `entry_hash` rewritten at the tail read as an intact log.
+      const fold = unreadableEntryVerdict(read.unreadable) ?? foldWithContent(read.entries);
+      return [evidenceFromForensicChain(controlId, await withSignatures(fold, read, signatures), at)];
     },
   };
 }
 
+export const CHAIN_SIGNATURES_UNVERIFIED_REASON =
+  "signatures not verified: no pinned chain key was supplied, so a chain re-written and re-hashed end to end by a database writer would fold cleanly";
+
 /**
- * Loads the ordered `forensic_chain_entries` for a scope so the chain can be verified from genesis.
- * A tenant chain is read within the tenant's RLS context; a null tenant reads the platform chain
- * (rows with `tenant_id IS NULL`). Entries are ordered by `sequence_number` ascending — the whole
- * chain, since integrity verification starts at the genesis hash.
+ * A chain whose links and content fold is still not evidence of tamper-evidence until its
+ * signatures verify against a key this deployment pins (H-19): the fold recomputes each hash from
+ * its row, so a writer who rewrites a row and every hash after it produces a chain that folds. The
+ * signature is the only check binding a row to a key the writer does not hold (ADR-0371), so its
+ * absence is an unsatisfied control and never a quiet pass.
  */
-export class PostgresForensicChainReader implements ForensicChainReader {
-  private readonly schema: string;
-
-  constructor(
-    private readonly conn: PgConnection,
-    private readonly tenantId: string | null,
-    schema = "meta",
-  ) {
-    if (!SCHEMA_RE.test(schema)) {
-      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
-    }
-    this.schema = schema;
+async function withSignatures(
+  fold: { readonly valid: boolean; readonly brokenAt: number | null; readonly reason?: string | null },
+  read: ChainRead,
+  resolver: PublicKeyResolver | null,
+): Promise<{ readonly valid: boolean; readonly brokenAt: number | null; readonly reason?: string | null }> {
+  if (!fold.valid) return fold;
+  if (resolver === null) {
+    return { valid: false, brokenAt: null, reason: CHAIN_SIGNATURES_UNVERIFIED_REASON };
   }
+  const verdict = await verifyChainSignatures(read.entries, resolver, read.unreadable);
+  if (verdict.valid) return fold;
+  const failed = verdict.results.find((r) => !r.ok);
+  return {
+    valid: false,
+    brokenAt: failed?.sequenceNumber ?? null,
+    reason: `signature ${failed?.reason ?? "unverifiable"} (${verdict.checked.toString()} checked)`,
+  };
+}
 
-  async loadChain(): Promise<readonly ChainedLogEntry[]> {
-    const sql = `SELECT sequence_number, kind, recorded_at, actor_reference, payload_sha256,
-        payload_size_bytes, prior_entry_hash, entry_hash, signing_key_fingerprint, signature
-      FROM ${this.schema}.forensic_chain_entries
-      ORDER BY sequence_number ASC`;
-    const rows =
-      this.tenantId === null
-        ? (await this.conn.query<Record<string, unknown>>(sql)).rows
-        : await withTenantContext(this.conn, this.tenantId, async (tx) =>
-            (await tx.query<Record<string, unknown>>(sql)).rows,
-          );
-    return rows.map((row) =>
-      ChainedLogEntrySchema.parse({
-        sequenceNumber: Number(row["sequence_number"]),
-        kind: String(row["kind"]),
-        recordedAt: toIso(row["recorded_at"]),
-        actorReference: String(row["actor_reference"]),
-        payloadSha256: String(row["payload_sha256"]),
-        payloadSizeBytes: Number(row["payload_size_bytes"]),
-        priorEntryHash: String(row["prior_entry_hash"]),
-        entryHash: String(row["entry_hash"]),
-        signingKeyFingerprint: String(row["signing_key_fingerprint"]),
-        signature: String(row["signature"]),
-      }),
-    );
-  }
+/**
+ * The scope's chain, through the one reader there is.
+ *
+ * This file used to carry its own `PostgresForensicChainReader`: its own `SELECT`, its own
+ * eleven-field copy of `rowToChainEntry`, and `rows.map(… ChainedLogEntrySchema.parse …)`. Deleting
+ * it closes three defects, and the middle one is **not** this increment's class.
+ *
+ * Its `SELECT` carried **no `WHERE` clause in either branch**, while its own doc comment said *"a
+ * null tenant reads the platform chain (rows with `tenant_id IS NULL`)"*. For a tenant it leaned on
+ * `withTenantContext` and RLS, which is sound only for a non-owner; for the platform scope it issued
+ * a bare query. So as the owner — an ordinary deployment, since the compose stack connects as the
+ * role that ran `migrate` — it read **every scope's entries interleaved**, `verifyChainIntegrity`
+ * saw `0,0,1,1,2,…` and reported a `sequence gap`, and the `audit.tamper_evident_log` control read
+ * **not satisfied** on a perfectly healthy chain. That is ADR-0331's defect exactly, in the second
+ * spelling that increment did not reach: it fixed `loadChain(null)` in `forensics-pg` and this copy
+ * kept the unscoped read. `PostgresChainLogReader.loadChain` carries the `scopeFilter` branch
+ * ADR-0331 measured (`tenant_id = $1` / `tenant_id IS NULL`, branched rather than
+ * `IS NOT DISTINCT FROM`, which is not indexable with a bound parameter).
+ */
+export function forensicChainReaderFor(
+  conn: PgConnection,
+  tenantId: string | null,
+  schema?: string,
+): ForensicChainReader {
+  const reader = new PostgresChainLogReader(conn, schema === undefined ? {} : { schema });
+  return { loadChain: () => reader.loadChain(tenantId) };
 }
 
 export interface CertificationSchedulerOptions {
@@ -418,6 +455,8 @@ export interface CertificationLifecycleOptions {
   readonly onReports?: (reports: readonly CertificationReport[]) => void;
   readonly onError?: (err: unknown) => void;
   readonly onSourceError?: (err: unknown) => void;
+  /** The deployment's pinned chain keys; absent, the tamper-evidence control cannot be satisfied. */
+  readonly chainSignatures?: PublicKeyResolver | null;
 }
 
 export interface CertificationLifecycle {
@@ -440,7 +479,7 @@ export function buildCertificationLifecycle(
     ...(opts.clock !== undefined ? { clock: opts.clock } : {}),
     ...(opts.ids !== undefined ? { ids: opts.ids } : {}),
   });
-  const sources = opts.sources ?? defaultLiveSources(conn, config);
+  const sources = opts.sources ?? defaultLiveSources(conn, config, opts.chainSignatures ?? null);
   const now = opts.now ?? (() => new Date());
 
   async function collect(
@@ -482,9 +521,10 @@ export function buildCertificationLifecycle(
 export function defaultLiveSources(
   conn: PgConnection,
   config: CertificationConfig,
+  chainSignatures: PublicKeyResolver | null = null,
 ): EvidenceSource[] {
   const sources: EvidenceSource[] = [
-    encryptionCoverageSource(new EncryptionApplier(conn), config.schema),
+    encryptionCoverageSource(new EncryptionApplier(conn), config.encryptionSchema),
   ];
   if (config.drReadiness) {
     sources.push(drReadinessSource(new PostgresDrReadinessStore(conn), config.tenantId));
@@ -499,7 +539,9 @@ export function defaultLiveSources(
   if (config.forensicChain) {
     sources.push(
       forensicChainSource(
-        new PostgresForensicChainReader(conn, config.tenantId, config.schema),
+        forensicChainReaderFor(conn, config.tenantId, config.schema),
+        "audit.tamper_evident_log",
+        chainSignatures,
       ),
     );
   }
@@ -520,6 +562,30 @@ function toStringArray(value: unknown): string[] {
  * input: a value nobody can read is not evidence of a deficient review, and the throw reaches
  * `onSourceError` where the row id can be chased.
  */
+/**
+ * A non-negative integer column, refused rather than defaulted — `requireRate`'s rule for a count.
+ *
+ * Separate from `requireRate` because the two have different domains and the same hole: a rate is
+ * bounded 0..1 and a count is not, but for both, `0` is a *meaningful* value (a 0% review, an empty
+ * scope) so `?? 0` on an unreadable column asserts a finding instead of reporting that nothing could
+ * be read. Here that matters more than it does for the rate, because `0` is precisely what makes the
+ * control `scope_absent` (ADR-0372).
+ */
+function requireCount(value: unknown, column: string): number {
+  const n =
+    value === null || value === undefined || value === ""
+      ? Number.NaN
+      : typeof value === "number"
+        ? value
+        : Number(value);
+  if (!Number.isFinite(n) || n < 0 || !Number.isInteger(n)) {
+    throw new Error(
+      `meta.access_review_evidence.${column} is not a non-negative integer: ${JSON.stringify(value)}`,
+    );
+  }
+  return n;
+}
+
 function requireRate(value: unknown, column: string): number {
   // `Number(null)` is `0` and `Number("")` is `0`, so a finiteness check alone is exactly the hole
   // the old `?? 0` was: both would have read as a 0% completion rate rather than as unreadable.
@@ -535,10 +601,6 @@ function requireRate(value: unknown, column: string): number {
     );
   }
   return n;
-}
-
-function toIso(value: unknown): string {
-  return value instanceof Date ? value.toISOString() : String(value);
 }
 
 function safeParse(text: string): unknown {

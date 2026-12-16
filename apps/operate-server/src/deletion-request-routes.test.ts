@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { matchRoute, type ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { Handler, HandlerInput } from "@crossengin/api-gateway-runtime";
 import type { PgConnection } from "@crossengin/kernel-pg";
-import type { TenantLifecycleState } from "@crossengin/tenant-lifecycle";
+import { VERIFICATION_METHODS, type TenantLifecycleState } from "@crossengin/tenant-lifecycle";
 import { PostgresLifecycleEventStore } from "@crossengin/tenant-lifecycle-pg";
 
 import {
@@ -17,6 +17,11 @@ import {
   DELETION_REQUEST_RECONCILED_OPERATION,
   DELETION_EVIDENCE_AUDITED_OPERATION,
   TOMBSTONE_SWEEP_AUDITED_OPERATION,
+  DELETION_REQUESTS_PENDING_READ_OPERATION,
+  DELETION_REQUEST_DEADLINE_EXTENDED_OPERATION,
+  PRINCIPAL_NAMES_NO_PERSON_DETAIL,
+  VerifyDeletionRequestBodySchema,
+  type PendingPageLike,
   type DeletionRequestEvent,
   type DeletionRequestLike,
   type DeletionRequestRoutesContext,
@@ -123,10 +128,13 @@ interface Harness {
   readonly transitions: Array<{ to: string; fields: Record<string, unknown> }>;
   readonly reconciled: Array<{ id: string; applyNeverCommitted: boolean | undefined }>;
   readonly strandedCalls: string[];
+  readonly unreadableReports: Array<{ requestId: string | null; detail: string }>;
   readonly auditCalls: (number | undefined)[];
   readonly sweepCalls: Array<Record<string, unknown>>;
   readonly escalated: string[];
+  readonly escalatedTombstones: string[];
   readonly escalatedVerdicts: string[];
+  readonly extensions: Array<Record<string, unknown>>;
 }
 
 function harness(
@@ -144,6 +152,8 @@ function harness(
     readonly auditThrows?: boolean;
     readonly sweep?: TombstoneAuditPageLike;
     readonly sweepThrows?: boolean;
+    readonly extendThrows?: unknown;
+    readonly extendReturnsNull?: boolean;
   } = {},
 ): Harness {
   const events: DeletionRequestEvent[] = [];
@@ -154,8 +164,12 @@ function harness(
   const auditCalls: (number | undefined)[] = [];
   const sweepCalls: Array<Record<string, unknown>> = [];
   const escalated: string[] = [];
+  const escalatedTombstones: string[] = [];
   const escalatedVerdicts: string[] = [];
+  const unreadableReports: Array<{ requestId: string | null; detail: string }> = [];
+  const extensions: Array<Record<string, unknown>> = [];
   const ctx: DeletionRequestRoutesContext = {
+    onUnreadableRequest: (row) => unreadableReports.push({ ...row }),
     store: {
       submit: async (input): Promise<DeletionRequestLike> => {
         submits.push({ ...input });
@@ -172,8 +186,24 @@ function harness(
         if (behaviour.transitionReturnsNull === true) return null;
         return requestOf({ status: to, verifiedAt: AT, verifiedBy: CALLER });
       },
-      stranded: async (olderThan): Promise<readonly DeletionRequestLike[]> => {
+      extendDeadline: async (_id, input): Promise<DeletionRequestLike | null> => {
+        extensions.push({ ...input });
+        if (behaviour.extendThrows !== undefined) throw behaviour.extendThrows;
+        if (behaviour.extendReturnsNull === true) return null;
+        return requestOf({
+          status: "verified",
+          deadlineAt: input.deadlineAt,
+          verifiedAt: AT,
+          verifiedBy: "someone-else",
+          verificationMethod: "email_link",
+        });
+      },
+      stranded: async (olderThan, onUnreadable): Promise<readonly DeletionRequestLike[]> => {
         strandedCalls.push(olderThan);
+        // Report one unreadable row on every sweep, so the route's wiring of its reporter is
+        // exercised rather than merely typechecked: a fake that accepts the callback and never
+        // calls it cannot tell a wired reporter from a dropped one.
+        onUnreadable({ requestId: "dr_unreadable", detail: "a stored row no longer parses" });
         if (behaviour.strandedThrows === true) throw new Error("a stored row no longer parses");
         return behaviour.stranded ?? [requestOf({ status: "in_progress", inProgressAt: AT })];
       },
@@ -202,6 +232,11 @@ function harness(
     escalate: async (finding): Promise<void> => {
       escalated.push(finding.requestId);
     },
+    // Wired, where the harness used to leave it undefined — so the loop over `page.findings` was a
+    // no-op in every sweep test and nothing could tell an escalated finding from a dropped one.
+    escalateTombstone: async (finding): Promise<void> => {
+      escalatedTombstones.push(finding.tombstoneId);
+    },
     escalateVerdict: async (result): Promise<void> => {
       escalatedVerdicts.push(result.verdict);
     },
@@ -225,10 +260,13 @@ function harness(
     transitions,
     reconciled,
     strandedCalls,
+    unreadableReports,
     auditCalls,
     sweepCalls,
     escalated,
+    escalatedTombstones,
     escalatedVerdicts,
+    extensions,
   };
 }
 
@@ -265,7 +303,6 @@ async function call(
 const SUBMIT_BODY = {
   tenantId: TENANT,
   subjectIdentifier: "subject@example.test",
-  submittedBy: "subject@example.test",
 };
 
 describe("the route declarations", () => {
@@ -286,6 +323,8 @@ describe("the route declarations", () => {
       { method: "POST", path: "v1/platform/deletion-requests/{id}/verify" },
       { method: "POST", path: "v1/platform/deletion-requests/{id}/reject" },
       { method: "POST", path: "v1/platform/deletion-requests/{id}/reconcile" },
+      { method: "POST", path: "v1/platform/deletion-requests/{id}/extend-deadline" },
+      { method: "GET", path: "v1/platform/deletion-requests/pending" },
       { method: "GET", path: "v1/platform/deletion-requests/unproven" },
       // The sweep hangs off `tombstones`, not `deletion-requests`, because it starts from the proofs
       // and the ones it exists for name no request at all (ADR-0327).
@@ -301,6 +340,8 @@ describe("the route declarations", () => {
     // subject — and both would run. Nothing else here creates anything.
     expect(routes.map((r) => r.route.idempotencyRequired)).toEqual([
       true,
+      false,
+      false,
       false,
       false,
       false,
@@ -350,6 +391,43 @@ describe("requestHandle", () => {
     expect(handle["terminal"]).toBe(true);
   });
 
+  it("renders the retry history as null on a request that was never handed back (ADR-0458)", () => {
+    const handle = requestHandle(requestOf({ status: "verified" }));
+    expect(handle["lastAttemptRefusal"]).toBeNull();
+    expect(handle["lastAttemptRefusalWithheld"]).toBe(false);
+    expect(handle["releaseCount"]).toBeNull();
+    expect(handle["retryNotBefore"]).toBeNull();
+  });
+
+  it("carries the retry history of a released request, which is reason codes alone", () => {
+    const handle = requestHandle(
+      requestOf({
+        status: "verified",
+        lastAttemptRefusal: "erase/table_privilege_missing",
+        releaseCount: 2,
+        retryNotBefore: "2026-11-20T12:02:00.000Z",
+      }),
+    );
+    expect(handle["lastAttemptRefusal"]).toBe("erase/table_privilege_missing");
+    expect(handle["releaseCount"]).toBe(2);
+    expect(handle["retryNotBefore"]).toBe("2026-11-20T12:02:00.000Z");
+  });
+
+  it("withholds a stored refusal line that is not reason codes, whoever wrote it (ADR-0458)", () => {
+    // The column admits any non-empty text: a hand-run UPDATE or another writer can put a tenant id
+    // or a table name there, and this body is the route where it would leave.
+    for (const stored of [
+      "erase/table_missing: meta.orders",
+      "tenant 0f8e3c2a-0000-4000-8000-000000000000 refused",
+      "unclassified refusal",
+    ]) {
+      const handle = requestHandle(requestOf({ status: "verified", lastAttemptRefusal: stored }));
+      expect(handle["lastAttemptRefusal"], stored).toBeNull();
+      expect(handle["lastAttemptRefusalWithheld"], stored).toBe(true);
+      expect(JSON.stringify(handle)).not.toContain(stored);
+    }
+  });
+
   it("is not terminal while the deletion is still in flight", () => {
     expect(requestHandle(requestOf({ status: "in_progress", inProgressAt: AT }))["terminal"]).toBe(
       false,
@@ -358,6 +436,22 @@ describe("requestHandle", () => {
 });
 
 describe("submit", () => {
+  it("records the authenticated caller as the submitter, never a body field (H-05)", async () => {
+    const h = harness();
+    await call(h.ctx, SUBMIT, { parsedBody: SUBMIT_BODY });
+    expect(h.submits[0]?.["submittedBy"]).toBe(CALLER);
+  });
+
+  it("refuses a body that names its own submitter, rather than ignoring it", async () => {
+    const h = harness();
+    const res = await call(h.ctx, SUBMIT, {
+      parsedBody: { ...SUBMIT_BODY, submittedBy: "someone-else" },
+    });
+    expect(res.status).toBe(400);
+    expect(res.body["error"]).toBe("submitter_is_the_credential");
+    expect(h.submits).toEqual([]);
+  });
+
   it("creates a submitted request and returns the handle", async () => {
     const h = harness();
     const res = await call(h.ctx, SUBMIT, { parsedBody: SUBMIT_BODY });
@@ -409,6 +503,43 @@ describe("submit", () => {
     const h = harness();
     const res = await call(h.ctx, SUBMIT, { principal: null, parsedBody: SUBMIT_BODY });
     expect(res.status).toBe(401);
+  });
+
+  it("refuses a credential that names no person, before any store call (ADR-0477)", async () => {
+    // A bare `key:role:tenant` api-key is a service_account on the shared placeholder id, so two
+    // such keys are one principal to the four-eyes rule: the submitter and the verifier could be
+    // two people and read as the same one, or one key reach both sides.
+    const h = harness();
+    const res = await call(h.ctx, SUBMIT, {
+      principal: principal({ principalKind: "service_account" }),
+      parsedBody: SUBMIT_BODY,
+    });
+    expect(res.status).toBe(403);
+    expect(res.body["error"]).toBe("principal_names_no_person");
+    expect(res.body["detail"]).toBe(PRINCIPAL_NAMES_NO_PERSON_DETAIL);
+    expect(String(res.body["detail"])).toContain("key:role:tenant:<principal-uuid>");
+    expect(h.submits).toEqual([]);
+    expect(h.events).toEqual([]);
+  });
+
+  it("refuses a user principal whose id is not a uuid", async () => {
+    const h = harness();
+    const res = await call(h.ctx, SUBMIT, {
+      principal: principal({ principalId: "not-a-uuid" }),
+      parsedBody: SUBMIT_BODY,
+    });
+    expect(res.status).toBe(403);
+    expect(res.body["error"]).toBe("principal_names_no_person");
+  });
+
+  it("checks the grant before the person, so a caller with no grant learns nothing else", async () => {
+    const h = harness({ submitRoles: new Set(["nobody_has_this"]) });
+    const res = await call(h.ctx, SUBMIT, {
+      principal: principal({ principalKind: "service_account" }),
+      parsedBody: SUBMIT_BODY,
+    });
+    expect(res.status).toBe(403);
+    expect(res.body["error"]).toBe("forbidden");
   });
 
   it("does not fail the request when the audit line cannot be written", async () => {
@@ -553,6 +684,47 @@ describe("verify", () => {
     const res = await call(h.ctx, VERIFY, { parsedBody: { verificationMethod: "email_link" } });
     expect(res.status).toBe(403);
   });
+
+  it("refuses an unknown verification method as a 400 naming the allowed values (ADR-0477)", async () => {
+    const h = harness();
+    const res = await call(h.ctx, VERIFY, { parsedBody: { verificationMethod: "carrier_pigeon" } });
+    // Before: the free-string body passed, the contract refused the stored row, and the route
+    // answered a 409 illegal_transition — a statement about state for a caller's typo.
+    expect(res.status).toBe(400);
+    expect(res.body["error"]).toBe("invalid_verification_method");
+    expect(res.body["allowed"]).toEqual([...VERIFICATION_METHODS]);
+    for (const m of VERIFICATION_METHODS) expect(String(res.body["detail"])).toContain(m);
+    expect(h.transitions).toEqual([]);
+  });
+
+  it("accepts every method the contract admits and nothing it does not", () => {
+    for (const m of VERIFICATION_METHODS) {
+      expect(VerifyDeletionRequestBodySchema.safeParse({ verificationMethod: m }).success).toBe(true);
+    }
+    expect(VerifyDeletionRequestBodySchema.safeParse({ verificationMethod: "" }).success).toBe(false);
+    expect(VerifyDeletionRequestBodySchema.safeParse({}).success).toBe(false);
+  });
+
+  it("answers a body with a stray key as invalid_request, not a method refusal", async () => {
+    const h = harness();
+    const res = await call(h.ctx, VERIFY, {
+      parsedBody: { verificationMethod: "email_link", extra: 1 },
+    });
+    expect(res.status).toBe(400);
+    expect(res.body["error"]).toBe("invalid_request");
+  });
+
+  it("refuses a credential that names no person, before reading the request", async () => {
+    const h = harness({}, { readThrows: true });
+    const res = await call(h.ctx, VERIFY, {
+      principal: principal({ principalKind: "service_account" }),
+      parsedBody: { verificationMethod: "email_link" },
+    });
+    // readThrows would answer 503: the 403 shows the refusal came first.
+    expect(res.status).toBe(403);
+    expect(res.body["error"]).toBe("principal_names_no_person");
+    expect(h.transitions).toEqual([]);
+  });
 });
 
 describe("reject", () => {
@@ -621,6 +793,25 @@ describe("read", () => {
     expect(h.events[0]?.tombstoneId).toBe(TOMB);
   });
 
+  it("shows the reader why the last attempt was handed back and when it is retried", async () => {
+    const h = harness(
+      {},
+      {
+        stored: requestOf({
+          status: "verified",
+          lastAttemptRefusal: "erase/rls_would_confine_this_session",
+          releaseCount: 1,
+          retryNotBefore: "2026-11-20T12:01:00.000Z",
+        }),
+      },
+    );
+    const res = await call(h.ctx, READ);
+    expect(res.status).toBe(200);
+    expect(res.body["lastAttemptRefusal"]).toBe("erase/rls_would_confine_this_session");
+    expect(res.body["releaseCount"]).toBe(1);
+    expect(res.body["retryNotBefore"]).toBe("2026-11-20T12:01:00.000Z");
+  });
+
   it("503s an unreadable row rather than 404ing it", async () => {
     const h = harness({}, { readThrows: true });
     const res = await call(h.ctx, READ);
@@ -666,6 +857,34 @@ describe("stranded", () => {
     await call(h.ctx, STRANDED);
     // The window governs the inference from absence, not the listing (ADR-0322).
     expect(h.strandedCalls).toEqual([AT]);
+  });
+
+  it("carries the unreadable rows in the response, not only to the log", async () => {
+    const h = harness();
+    const res = await call(h.ctx, STRANDED);
+    expect(res.status).toBe(200);
+    // The page is now SHORT where it used to be a 503, so the body has to be able to say so: this
+    // route's audience is an operator hunting the requests a failed run left behind, and a row the
+    // contract refused is the most interesting kind on the page.
+    expect((res.body as { unreadable: unknown }).unreadable).toEqual([
+      { requestId: "dr_unreadable", detail: "a stored row no longer parses" },
+    ]);
+    // And the audit row says how many, because "3 stranded" over a window that also held an
+    // unreadable row is a figure that reads as complete.
+    expect(h.events[0]?.detail).toContain("1 unreadable");
+  });
+
+  it("hands the store its own unreadable-row reporter rather than a dropped one", async () => {
+    const h = harness();
+    await call(h.ctx, STRANDED);
+    // The reporter is required on the context precisely so the compiler names every call site —
+    // and on the increment that made it required it named four in `node.ts` and none was answered,
+    // so per-package green covered a workspace that did not build (ADR-0307's conditional green).
+    // Typechecking proves the parameter is *passed*; only this proves the route passes the one the
+    // caller supplied, which is what a sweep's finding has to reach.
+    expect(h.unreadableReports).toEqual([
+      { requestId: "dr_unreadable", detail: "a stored row no longer parses" },
+    ]);
   });
 
   it("503s when a stored request cannot be read", async () => {
@@ -892,7 +1111,10 @@ describe("escalation from the routes (ADR-0324)", () => {
     await call(h.ctx, STRANDED);
     expect(h.events[0]?.operation).toBe("platform.deletion_requests_stranded_read");
     expect(h.events[0]?.tenantId).toBe(TENANT);
-    expect(h.events[0]?.detail).toBe("1 stranded");
+    // The harness's store reports one unrepresentable row on every sweep, so the recorded figure
+    // carries both counts. "1 stranded" alone would be the number an operator reads as the whole
+    // window, over a window that also held a row nothing could represent.
+    expect(h.events[0]?.detail).toBe("1 stranded, 1 unreadable");
   });
 
   it("refuses the stranded listing when the reader's tenant cannot be resolved", async () => {
@@ -919,7 +1141,17 @@ function tombstoneFindingOf(over: Partial<TombstoneAuditLike> = {}): TombstoneAu
 }
 
 function sweepPageOf(over: Partial<TombstoneAuditPageLike> = {}): TombstoneAuditPageLike {
-  return { examined: 412, findings: [], nextAfterTombstoneId: null, ...over };
+  return { examined: 412, findings: [], unreadable: [], nextAfterTombstoneId: null, ...over };
+}
+
+/**
+ * A row the store read and the contract refused (ADR-0373). The `detail` is a field path and an
+ * issue code, which is what `unreadableDetail` produces and what makes it safe in a response body.
+ */
+function refusedRowOf(
+  over: Partial<{ identity: string | null; detail: string }> = {},
+): { readonly identity: string | null; readonly detail: string } {
+  return { identity: TOMB, detail: "anchors: too_small, scope: invalid_type", ...over };
 }
 
 /** A request carrying only the query, which is all `cursorParam` reads. */
@@ -1003,16 +1235,97 @@ describe("the tombstone sweep (ADR-0327)", () => {
     expect(String(res.body["detail"])).toContain("absence of findings");
   });
 
-  it("returns the page, and says clean with the number it verified", async () => {
+  it("is clean only when both lists are empty, and says so with the number it verified", async () => {
     const h = harness();
     const res = await call(h.ctx, SWEEP);
     expect(res.status).toBe(200);
     expect(res.body["examined"]).toBe(412);
     expect(res.body["findings"]).toEqual([]);
-    // The combination is the point: "we verified 412 and found nothing" is a claim, where an empty
-    // findings list on its own is indistinguishable from not having looked.
+    // The all-clean contrast to the refusal cases below, and the combination is the point: "we
+    // verified 412 and found nothing we could not read" is a claim, where an empty findings list on
+    // its own is indistinguishable from not having looked — and, before ADR-0373's regression was
+    // fixed, from having looked and failed to read a proof.
+    expect(res.body["unreadable"]).toEqual([]);
     expect(res.body["clean"]).toBe(true);
     expect(res.body["nextAfter"]).toBeNull();
+  });
+
+  it("is not clean when a proof could not be read, even with no findings", async () => {
+    const h = harness({}, { sweep: sweepPageOf({ examined: 0, unreadable: [refusedRowOf()] }) });
+    const res = await call(h.ctx, SWEEP);
+    expect(res.status).toBe(200);
+    expect(res.body["findings"]).toEqual([]);
+    // The regression ADR-0373 left here: the mirror discarded `unreadable`, so this page answered
+    // `clean: true` where the same database state used to reach the catch and 503. Where a sweep's
+    // purpose is to find defective proofs, a proof it could not read IS the finding.
+    expect(res.body["clean"]).toBe(false);
+  });
+
+  it("records a refusal-only page as unreadable rather than clean", async () => {
+    const h = harness({}, { sweep: sweepPageOf({ examined: 0, unreadable: [refusedRowOf()] }) });
+    await call(h.ctx, SWEEP);
+    // The audit row is the half that matters most, because it is a claim written into the forensic
+    // trail rather than a body a caller may ignore: `clean` here asserted that nothing was wrong.
+    expect(h.events[0]?.status).toBe("unreadable");
+    expect(h.events[0]?.status).not.toBe("clean");
+    expect(h.events[0]?.detail).toBe("0 examined, 0 finding(s), 1 unreadable");
+  });
+
+  it("carries the refused rows in the response, beside the findings", async () => {
+    const h = harness({}, { sweep: sweepPageOf({ examined: 1, unreadable: [refusedRowOf()] }) });
+    const res = await call(h.ctx, SWEEP);
+    // Beside rather than inside: a refused row carries no reference state and no verify verdict, so
+    // it is not expressible as a finding — and the detail is a field path and an issue code, which
+    // is what makes it safe to hand back (`unreadableDetail`).
+    expect(res.body["unreadable"]).toEqual([
+      { identity: TOMB, detail: "anchors: too_small, scope: invalid_type" },
+    ]);
+  });
+
+  it("leaves examined meaning rows verified, not rows read", async () => {
+    const h = harness(
+      {},
+      { sweep: sweepPageOf({ examined: 2, unreadable: [refusedRowOf(), refusedRowOf()] }) },
+    );
+    const res = await call(h.ctx, SWEEP);
+    // Not 4. A row the contract refused was read and not verified, so folding it in would claim an
+    // examination that did not occur (ADR-0371) — which is why the refusals are a second list.
+    expect(res.body["examined"]).toBe(2);
+    expect(h.events[0]?.detail).toBe("2 examined, 0 finding(s), 2 unreadable");
+  });
+
+  it("stays on findings when a page has both, with the refusals in the detail", async () => {
+    const h = harness(
+      {},
+      {
+        sweep: sweepPageOf({
+          examined: 9,
+          findings: [tombstoneFindingOf()],
+          unreadable: [refusedRowOf({ identity: null })],
+        }),
+      },
+    );
+    const res = await call(h.ctx, SWEEP);
+    expect(res.body["clean"]).toBe(false);
+    // `findings` is the stronger statement and the one an auditor counts, so it wins the status; the
+    // refusal is not lost, because the detail carries it and the body lists it.
+    expect(h.events[0]?.status).toBe("findings");
+    expect(h.events[0]?.detail).toBe("9 examined, 1 finding(s), 1 unreadable");
+    expect((res.body["unreadable"] as unknown[])).toHaveLength(1);
+  });
+
+  it("does not escalate a refused row, having no finding shape to escalate it as", async () => {
+    const refusalOnly = harness({}, { sweep: sweepPageOf({ unreadable: [refusedRowOf()] }) });
+    await call(refusalOnly.ctx, SWEEP);
+    // `escalateTombstone` keys its episode on the tombstone id, and a refused row's identity is a
+    // best-effort handle that may itself be the refused column — so it reaches the response and the
+    // audit line, which is where this route's caller acts on it.
+    expect(refusalOnly.escalatedTombstones).toEqual([]);
+    // The contrast, so the assertion above is not satisfied by an escalator nothing calls: a real
+    // finding on the same route does escalate.
+    const withFinding = harness({}, { sweep: sweepPageOf({ findings: [tombstoneFindingOf()] }) });
+    await call(withFinding.ctx, SWEEP);
+    expect(withFinding.escalatedTombstones).toEqual([TOMB]);
   });
 
   it("reports a tombstone that no request names, which no other direction can see", async () => {
@@ -1238,5 +1551,134 @@ describe("the lifecycle trail (meta.tenant_lifecycle_events)", () => {
     const sql = insertOf(statements)?.sql ?? "";
     expect(sql.startsWith("INSERT INTO")).toBe(true);
     expect(sql.toUpperCase()).not.toContain("DO UPDATE");
+  });
+});
+
+describe("extend-deadline (H-20)", () => {
+  const EXTEND = "platform.deletion_requests.extend_deadline";
+  const BODY = { deadlineAt: "2026-12-30T00:00:00.000Z", reason: "the subject's records span three systems" };
+
+  it("extends in place, stamped with the server's clock, and records it", async () => {
+    const h = harness();
+    const res = await call(h.ctx, EXTEND, { parsedBody: BODY });
+    expect(res.status).toBe(200);
+    expect(h.extensions).toEqual([
+      {
+        deadlineAt: "2026-12-30T00:00:00.000Z",
+        deadlineExtendedAt: AT,
+        deadlineExtensionReason: "the subject's records span three systems",
+      },
+    ]);
+    expect(res.body["deadlineAt"]).toBe("2026-12-30T00:00:00.000Z");
+    expect(h.events.at(-1)?.operation).toBe(DELETION_REQUEST_DEADLINE_EXTENDED_OPERATION);
+  });
+
+  it("refuses an empty or whitespace reason before the store", async () => {
+    const h = harness();
+    const res = await call(h.ctx, EXTEND, { parsedBody: { ...BODY, reason: "   " } });
+    expect(res.status).toBe(400);
+    expect(h.extensions).toEqual([]);
+  });
+
+  it("answers a planned refusal as a 409 naming it", async () => {
+    const refused = Object.assign(new Error("already extended"), { refusal: "already_extended" });
+    const h = harness({}, { extendThrows: refused });
+    const res = await call(h.ctx, EXTEND, { parsedBody: BODY });
+    expect(res.status).toBe(409);
+    expect(res.body["refusal"]).toBe("already_extended");
+  });
+
+  it("answers an unknown request as a 404 and an unreadable one as a 503", async () => {
+    const missing = Object.assign(new Error("no such"), { refusal: "not_found" });
+    expect((await call(harness({}, { extendThrows: missing }).ctx, EXTEND, { parsedBody: BODY })).status).toBe(404);
+    expect(
+      (await call(harness({}, { extendThrows: new Error("ZodError") }).ctx, EXTEND, { parsedBody: BODY })).status,
+    ).toBe(503);
+  });
+
+  it("answers a lost race as a 409, and refuses a role without the verify grant", async () => {
+    expect(
+      (await call(harness({}, { extendReturnsNull: true }).ctx, EXTEND, { parsedBody: BODY })).status,
+    ).toBe(409);
+    const h = harness({ verifyRoles: new Set() });
+    expect((await call(h.ctx, EXTEND, { parsedBody: BODY })).status).toBe(403);
+    expect(h.extensions).toEqual([]);
+  });
+});
+
+describe("pending list (H-20)", () => {
+  const PENDING = "platform.deletion_requests.pending";
+  const page = (over: Partial<PendingPageLike> = {}): PendingPageLike => ({
+    requests: [
+      {
+        request: requestOf({ id: "dreq_breached0001", status: "submitted" }),
+        assessment: { standing: "breached", deadlineAt: AT, msPastDeadline: 5, extendedAt: null },
+      },
+      {
+        request: requestOf({ id: "dreq_healthy00001" }),
+        assessment: { standing: "within_deadline", deadlineAt: AT, msPastDeadline: -5, extendedAt: null },
+      },
+    ],
+    unreadable: [],
+    complete: true,
+    warningDays: 7,
+    ...over,
+  });
+  const withQuery = (query: Record<string, string>): Partial<HandlerInput> => ({
+    request: { query } as unknown as HandlerInput["request"],
+  });
+
+  it("lists every unanswered request with its standing and records the read", async () => {
+    const limits: number[] = [];
+    const h = harness({ pending: async ({ limit }) => (limits.push(limit), page()) });
+    const res = await call(h.ctx, PENDING, withQuery({}));
+    expect(res.status).toBe(200);
+    expect((res.body["data"] as Array<Record<string, unknown>>).map((r) => r["standing"])).toEqual([
+      "breached",
+      "within_deadline",
+    ]);
+    expect(res.body["complete"]).toBe(true);
+    expect(limits).toEqual([100]);
+    expect(h.events.at(-1)?.operation).toBe(DELETION_REQUESTS_PENDING_READ_OPERATION);
+  });
+
+  it("narrows by a known standing and refuses an unknown one rather than dropping it", async () => {
+    const h = harness({ pending: async () => page() });
+    const narrowed = await call(h.ctx, PENDING, withQuery({ standing: "breached" }));
+    expect((narrowed.body["data"] as unknown[]).length).toBe(1);
+    const bad = await call(h.ctx, PENDING, withQuery({ standing: "late-ish" }));
+    expect(bad.status).toBe(400);
+  });
+
+  it("answers 501 with no source, and 403 without the reconcile grant", async () => {
+    expect((await call(harness().ctx, PENDING, withQuery({}))).status).toBe(501);
+    const h = harness({ pending: async () => page(), reconcileRoles: new Set() });
+    expect((await call(h.ctx, PENDING, withQuery({}))).status).toBe(403);
+  });
+
+  it("forwards unreadable rows to the reporter and keeps them on the page", async () => {
+    const h = harness({
+      pending: async () => page({ unreadable: [{ requestId: "dreq_bad000000001", detail: "x" }] }),
+    });
+    const res = await call(h.ctx, PENDING, withQuery({}));
+    expect(res.body["unreadable"]).toEqual([{ requestId: "dreq_bad000000001", detail: "x" }]);
+    expect(h.unreadableReports).toContainEqual({ requestId: "dreq_bad000000001", detail: "x" });
+  });
+});
+
+describe("grace on the handle (C-04)", () => {
+  it("says when a verified request may first run, pulled in before its deadline", () => {
+    const verified = requestOf({
+      status: "verified",
+      verifiedAt: "2026-10-03T13:00:00.000Z",
+      verifiedBy: "v",
+      verificationMethod: "email_link",
+      deadlineAt: "2026-11-02T13:00:00.000Z",
+    });
+    expect(requestHandle(verified, 7 * 86_400_000)["executeNotBefore"]).toBe(
+      "2026-10-10T13:00:00.000Z",
+    );
+    expect(requestHandle(verified)["executeNotBefore"]).toBeNull();
+    expect(requestHandle(requestOf(), 7 * 86_400_000)["executeNotBefore"]).toBeNull();
   });
 });

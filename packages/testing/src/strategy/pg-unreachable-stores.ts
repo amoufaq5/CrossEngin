@@ -41,17 +41,19 @@ import { REPO_ROOT, workspaceRoots } from "./workspace-sql-scan.js";
  *     the widening *found*, so it is kept whole as members of it resolve, and the two resolutions so
  *     far are the two different answers a finding here can have: `CampaignScheduler` was **deleted**
  *     (ADR-0337 — a second spelling of live code), and `KeyRotationMigrator` was **wired**
- *     (ADR-0349 — `crypto-pg`'s per-tenant rekey constructs it). Neither is declared below any
- *     more, which is the rule working rather than the list rotting: a resolved member's line is
+ *     (ADR-0349 — `crypto-pg`'s per-tenant rekey constructs it). `RegionRouter` was deleted too
+ *     (ADR-0472), on the first answer: its declaration said nothing consults residency after
+ *     authentication, which `apps/operate-server`'s `residency-gate.ts` (`applyResidencyGate`,
+ *     ADR-0451) had made false. None of the three is declared below any more, which is the rule working rather than the list rotting: a resolved member's line is
  *     deleted, and until it is, `overtaken` says so.
  *  2. **`apps/*` was out of scope by declaration**, so an app-internal store the app never
  *     constructs — the same defect — was unasked. In scope now, and the walk is per *member* rather
  *     than per `<member>/src`, because `apps/operate-web` has **no `src/`** (its code is `app/`,
  *     `components/`, `lib/`) and a walk hardcoding `src` misses all 300-odd of its files.
  *  3. **`packages/feature-flags-pg`' `CALLERLESS_FLAG_STORES` was a second list naming the same
- *     things with no comparison between them** — ADR-0288's shape. `auditCallerlessFlagLists` now
- *     compares it against this scan's facts **and** against this file's declarations, both
- *     directions, read from disk as text the way `pg-record-retention.ts` reads the erasure's list.
+ *     things with no comparison between them** — ADR-0288's shape. This rule compared it in both
+ *     directions until ADR-0489 constructed every store it named; the list and its comparison were
+ *     then deleted together, since a fence over an empty declaration fences nothing (ADR-0375).
  *  4. **The factory**, which is still open and cannot be closed by a text scan. See
  *     *What this rule cannot see*.
  *
@@ -64,8 +66,9 @@ import { REPO_ROOT, workspaceRoots } from "./workspace-sql-scan.js";
  *     is callerless, and CLAUDE.md advertises that module as *"the only way to catch a row edited
  *     into a state the contract forbids but a CHECK constraint permits (ADR-0289)"* — so the one
  *     driver this rule is structurally blind to is, by the repo's own account, the sole detector for
- *     a tamper class. `packages/deploy` is the second live member: it holds the workspace's only
- *     `evaluateFlag()` and exports no class, so it classifies `contracts_only` below.
+ *     a tamper class. `packages/deploy` was the second live member: it held a complete function-shaped
+ *     flag subsystem with an `evaluateFlag()` and exported no class, so it classified
+ *     `contracts_only` — until ADR-0489 deleted it in favour of `@crossengin/feature-flags`' evaluator.
  *
  * ## Why the unit did not change, measured
  *
@@ -526,10 +529,12 @@ export type MemberReachability = (typeof MEMBER_REACHABILITIES)[number];
  * Three buckets are exemptions and four are findings. The exemptions are read from `package.json`
  * and from the class scan rather than from a list of member names: `entrypoint` is a declared `bin`,
  * `not_importable` is the absence of `main` and of a `"."` export, and `contracts_only` is the
- * absence of any exported driver class. That last one is what keeps the thirteen contracts packages
- * out of the declaration list, and it is also this classification's own blind spot — see
- * `packages/deploy` in the module's header, where a complete function-shaped flag subsystem with the
- * workspace's only `evaluateFlag()` is excused as declarative because it exports no class.
+ * absence of any exported driver class. That last one is what spares the thirteen contracts packages
+ * a *required* declaration — one may still be declared, and is then audited for `overtaken`, which
+ * is how `active-active` and `edge` carry ADR-0077's deferral — and it is also this classification's
+ * own blind spot — see
+ * `packages/deploy` in the module's header, where a complete function-shaped flag subsystem was
+ * excused as declarative because it exported no class (deleted by ADR-0489).
  *
  * `unimported` is ADR-0335's `api-gateway-pg` exactly (nothing at all), `declared_unused` is the
  * half-finished wiring (somebody added the dependency and stopped), and `test_only_importer` is a
@@ -880,152 +885,6 @@ export function countUnreachableByReason(
     counts.set(declaration.reason, (counts.get(declaration.reason) ?? 0) + 1);
   }
   return counts;
-}
-
-/* ------------------------------------------- the second list, compared both ways */
-
-/**
- * `packages/feature-flags-pg`' `CALLERLESS_FLAG_STORES` names the same things this file names, and
- * ADR-0336 shipped both without a comparison between them — which is ADR-0288's shape exactly, and
- * ADR-0334 established that *location* was never what made `needsAuditEmitter` wrong: the absence of
- * a both-ways comparison was.
- *
- * Read from disk **as text**, like `pg-record-retention.ts` reads the erasure's protected set, for
- * the reason that keeps all five rules unconditional: `packages/testing` has no workspace
- * dependencies, so importing `@crossengin/feature-flags-pg` would make the graph cyclic and reading
- * its `dist` would make the answer depend on whether someone ran `pnpm -r build`.
- *
- * Three facts are compared, not two, because comparing the two lists alone would pass while both
- * were stale together: each list is compared against **the scan**, and then against each other.
- */
-export const FLAG_LIST_FINDING_KINDS = [
-  /** Named callerless over there and constructed outside tests here: that list is stale. */
-  "flag_list_overtaken",
-  /** Callerless by the scan and absent from that list: that list has a gap. */
-  "flag_list_incomplete",
-  /** Named over there and not declared here, or the reverse: the two lists disagree. */
-  "flag_lists_disagree",
-  /** Named over there and no member exports it. */
-  "flag_list_unknown_symbol",
-] as const;
-export type FlagListFindingKind = (typeof FLAG_LIST_FINDING_KINDS)[number];
-
-export interface FlagListFinding {
-  readonly kind: FlagListFindingKind;
-  readonly symbol: string;
-  readonly detail: string;
-}
-
-export const FLAG_SURVEY_PATH = join(
-  "packages",
-  "feature-flags-pg",
-  "src",
-  "subsystem-survey.ts",
-);
-export const FLAG_MEMBER = "packages/feature-flags-pg";
-
-/**
- * The symbols `CALLERLESS_FLAG_STORES` names, read out of that one declaration.
- *
- * Bounded to the `Object.freeze([...])` that follows the name rather than scanning the file, for
- * `readProtectedTables`' reason: `EXPORTED_STORE_SYMBOLS` sits a few lines below and names all
- * three of the package's stores including the reachable one, so a loose scan would pick up
- * `PostgresKillSwitchStore` from the wrong declaration and invert the comparison. It **refuses
- * rather than guessing** if the shape stops holding, because a parse whose failure mode is "found
- * nothing" would make this comparison vacuous in exactly the case it exists for.
- */
-export function readCallerlessFlagStores(root: string = REPO_ROOT): readonly string[] {
-  const src = readFileSync(join(root, FLAG_SURVEY_PATH), "utf8");
-  const start = src.indexOf("export const CALLERLESS_FLAG_STORES");
-  if (start < 0) {
-    throw new Error(`CALLERLESS_FLAG_STORES not found in ${FLAG_SURVEY_PATH}`);
-  }
-  const open = src.indexOf("Object.freeze([", start);
-  if (open < 0) {
-    throw new Error(`CALLERLESS_FLAG_STORES is not an Object.freeze([...]) literal`);
-  }
-  const close = src.indexOf("\n]);", open);
-  if (close < 0) throw new Error(`CALLERLESS_FLAG_STORES' array literal is unterminated`);
-  const body = src.slice(open, close);
-  const symbols = [...body.matchAll(/\bsymbol:\s*"([A-Z][A-Za-z0-9_]*)"/g)].map((m) => m[1] ?? "");
-  if (symbols.length === 0) {
-    throw new Error(`CALLERLESS_FLAG_STORES parsed to no symbols; the parse no longer matches`);
-  }
-  return symbols;
-}
-
-export interface FlagListAuditInput {
-  /** What that list names. */
-  readonly listed: readonly string[];
-  /** This scan's facts for `packages/feature-flags-pg` only. */
-  readonly symbols: readonly SymbolFacts[];
-  /** This file's declarations, so the two lists are compared directly as well. */
-  readonly declarations: readonly UnreachableDeclaration[];
-}
-
-/** Both directions against the facts, then both directions against each other. */
-export function auditCallerlessFlagLists(
-  input: FlagListAuditInput,
-): readonly FlagListFinding[] {
-  const { listed, symbols, declarations } = input;
-  const facts = new Map(symbols.map((s) => [s.symbol, s]));
-  const callerless = new Set(
-    symbols.filter((s) => classifySymbol(s) !== "reachable").map((s) => s.symbol),
-  );
-  const declaredHere = new Set(
-    declarations
-      .filter((d) => d.pkg === FLAG_MEMBER && d.scope === "symbol" && d.symbol !== undefined)
-      .map((d) => d.symbol ?? ""),
-  );
-  const there = new Set(listed);
-  const findings: FlagListFinding[] = [];
-
-  for (const symbol of [...there].sort()) {
-    const fact = facts.get(symbol);
-    if (fact === undefined) {
-      findings.push({
-        kind: "flag_list_unknown_symbol",
-        symbol,
-        detail: `CALLERLESS_FLAG_STORES names ${symbol}, which ${FLAG_MEMBER} does not export — renamed or removed`,
-      });
-      continue;
-    }
-    if (classifySymbol(fact) === "reachable") {
-      findings.push({
-        kind: "flag_list_overtaken",
-        symbol,
-        detail: `CALLERLESS_FLAG_STORES calls ${symbol} callerless and ${fact.constructedBy.join(", ")} construct(s) it now — remove it there`,
-      });
-      // One defect, one finding: a reachable symbol is *supposed* to be absent from this file's
-      // declarations, so reporting the absence as a disagreement too would name the same fix twice
-      // and point the second one the wrong way.
-      continue;
-    }
-    if (!declaredHere.has(symbol)) {
-      findings.push({
-        kind: "flag_lists_disagree",
-        symbol,
-        detail: `${symbol} is named callerless in ${FLAG_SURVEY_PATH} and is not declared in UNREACHABLE_STORES — the two lists disagree`,
-      });
-    }
-  }
-  for (const symbol of [...callerless].sort()) {
-    if (there.has(symbol)) continue;
-    findings.push({
-      kind: "flag_list_incomplete",
-      symbol,
-      detail: `${symbol} is callerless by this scan and CALLERLESS_FLAG_STORES does not name it — add it there, or wire it`,
-    });
-  }
-  for (const symbol of [...declaredHere].sort()) {
-    if (there.has(symbol)) continue;
-    findings.push({
-      kind: "flag_lists_disagree",
-      symbol,
-      detail: `${symbol} is declared in UNREACHABLE_STORES and ${FLAG_SURVEY_PATH} does not name it — the two lists disagree`,
-    });
-  }
-  return findings;
 }
 
 /* -------------------------------------------------------- reading the source */
@@ -1632,11 +1491,22 @@ export function scanWorkspaceStores(
  * past is a test failure, not a stale comment.
  *
  * Ordered by member, because the clusters are the finding. Three of the six drift replayers are the
- * same decision taken five times — a verification pass with no subcommand to invoke it — and three
- * stores are `incident-response-runtime-pg`, which is one ADR's worth (ADR-0296) that never grew a
- * surface.
+ * same decision taken five times — a verification pass with no subcommand to invoke it — and two
+ * stores are `incident-response-runtime-pg`, which is what is left of ADR-0296's three after the
+ * incident routes (ADR-0486) wired the postmortem store.
  */
 export const UNREACHABLE_STORES: readonly UnreachableDeclaration[] = Object.freeze([
+  /* --------------------------------------------------------- active-active (1) */
+  {
+    scope: "member",
+    pkg: "packages/active-active",
+    reason: "no_caller_by_design",
+    decidedIn: "ADR-0077",
+    consequence:
+      "No deployment replicates a tenant across regions: the six CRDT kinds, vector-clock conflict detection and the split-brain lifecycle are applied to nothing, and meta.aa_topology, meta.aa_conflicts and meta.aa_split_brain_events are declared `unbuilt_subsystem` in pg-storeless-tables.ts.",
+    note: "ADR-0077 (status Proposed) records under Q6 the current direction for its P6 milestone: built when the first residency-bound customer is in the pipeline, the `residency`, `active-active` and `edge` contracts being ready so the runtime slots in on demand. CLAUDE.md records P6 as deliberately thin. The member is `contracts_only`, which exempts it whether or not it is declared; the declaration carries the decision and goes red as `overtaken` the day a runtime imports it.",
+  },
+
   {
     scope: "symbol",
     pkg: "packages/api-gateway-pg",
@@ -1661,30 +1531,17 @@ export const UNREACHABLE_STORES: readonly UnreachableDeclaration[] = Object.free
     note: "The in-memory implementation of the `CryptoAuditSink` seam, constructed by three of its own tests and offered to a caller that injects it. Declared rather than excused by the `test_surface` bucket because no *other* member's tests construct it, so this rule cannot tell it from a dead driver without the declaration — which is the honest state: it is an offline implementation of a seam with no live implementation beside it.",
   },
 
-  /* ------------------------------------------------------ feature-flags-pg (2) */
+  /* ------------------------------------------------------------------ edge (1) */
   {
-    scope: "symbol",
-    pkg: "packages/feature-flags-pg",
-    symbol: "PostgresFeatureFlagStore",
-    reason: "prerequisite_of_unbuilt_surface",
-    blockedBy:
-      "an evaluator, and only then an authoring surface — in that order, which is the correction that matters. Nothing in the contract blocks the store (it round-trips every one of the seven flag kinds) and an authoring route would be config-grade, wanting --notification-template-routes' four-eyes apparatus (ADR-0313) exactly as the targeting-rule store does. But a route alone would store flags nothing reads: NOTHING IN THE WORKSPACE EVALUATES A FEATURE FLAG. Every ingredient is modelled and none composed (isFlagActive, isFlagInEnvironment, parseDefaultValue, findActiveKillSwitch, chooseTargetingRule, computeStableBucket), no function takes a flag plus a context and returns a value, and each of the 17 EVALUATION_REASONS appears only in evaluations.ts, its own test, and the CHECK on meta.feature_flag_evaluations.reason — zero producers, which FLAG_EVALUATION_REASON_PRODUCERS states as a total map. There is no source either: a flag has no manifest field, no CLI flag, no env var and no route, so a flag here is neither a stored record nor a boot declaration but a modelled domain with no mechanism. Building the route first is therefore the one ordering that cannot work.",
-    tables: ["meta.feature_flags"],
-    consequence:
-      "No flag can be authored by any deployment, so `meta.feature_flags` is empty everywhere — which is exactly why ADR-0296's kill-switch `flag_id` foreign key is `addable but not added` (ADR-0291 will not add a key it cannot prove every row satisfies), and why `PostgresKillSwitchStore`, which *is* reachable through `observability-runtime-pg`, writes a `flag_id` that resolves to nothing.",
-    note: "ADR-0300 built this store after finding the table had drifted 18 columns and 3 flag kinds behind its contract. It closed the drift and added no caller, so the table is still the ADR-0300 class with a store in front of it. `packages/deploy` holds the workspace's only `evaluateFlag()` and has no importer; which of the two flag subsystems is real is a product decision, not a wiring step.",
-  },
-  {
-    scope: "symbol",
-    pkg: "packages/feature-flags-pg",
-    symbol: "PostgresTargetingRuleStore",
+    scope: "member",
+    pkg: "packages/edge",
     reason: "no_caller_by_design",
-    decidedIn: "ADR-0335",
-    tables: ["meta.feature_flag_targeting_rules"],
+    decidedIn: "ADR-0077",
     consequence:
-      "A flag's targeting rules can be read back and written by nothing, so `chooseTargetingRule` evaluates an empty rule set in every deployment and the ten targeting rule kinds with their FNV-1a sticky bucketing are unreachable from a database.",
-    note: "**The store this rule exists for.** ADR-0335 shipped no authoring route deliberately and the reasoning is sound — a rule changes what the deployment serves, so it is at least config-grade and would need `--notification-template-routes`' four-eyes apparatus (ADR-0313) — but the table left `pg-storeless-tables.ts`' census when this store landed, so the fence read greener for a place that went from watched to unwatched. The decision survives the rule naming it; that is the point.",
+      "Region routing strategies, per-route latency budgets, autoscaling policies, edge cache strategies and throttling verdicts are evaluated by nothing, so meta.autoscaling_events (declared `unbuilt_subsystem` in pg-storeless-tables.ts) has no producer. The one region decision a deployment makes is residency-runtime's `decideRegionRouting`, not this package.",
+    note: "The same ADR-0077 Q6 direction as `packages/active-active`, which names this package's contracts among those ready for an on-demand runtime. `contracts_only` exempts it either way; the declaration carries the decision and goes red as `overtaken` when a runtime imports it.",
   },
+
   {
     scope: "symbol",
     pkg: "packages/incident-response-runtime-pg",
@@ -1695,19 +1552,7 @@ export const UNREACHABLE_STORES: readonly UnreachableDeclaration[] = Object.free
     tables: ["meta.incident_runbook_executions"],
     consequence:
       "A runbook execution and its per-step outcomes are never recorded, so a postmortem opens on an incident whose remediation is not reconstructible from the database, and the revision guard this store carries has never guarded a row.",
-    note: "ADR-0296 built this and the two below — `the three stores that were dead since Phase 1` — each with its own revision guard. `operate-server` grew the incident *record* routes (ADR-0293, ADR-0294) and no runbook surface, so nothing has ever constructed it outside `runbook-store.test.ts`.",
-  },
-  {
-    scope: "symbol",
-    pkg: "packages/incident-response-runtime-pg",
-    symbol: "PostgresPostmortemStore",
-    reason: "prerequisite_of_unbuilt_surface",
-    blockedBy:
-      "a postmortem route on the incident surface. `IncidentExecutor.attachPostmortem` exists and is reachable, so the only missing piece is the HTTP edge and the store beside it — the narrowest of these three.",
-    tables: ["meta.incident_postmortems"],
-    consequence:
-      "`attachPostmortem` has no durable sink, so a blameless postmortem and its prioritized action items live only in the in-memory incident record — and the four-eyes rule on review (`author ∉ reviewers`) is enforced against a value that is never stored.",
-    note: "ADR-0296's reasoning for the revision guard here was that `a postmortem is edited by humans over days`, which is also the clearest statement of why this store is wanted rather than redundant.",
+    note: "ADR-0296 built this and the two beside it — `the three stores that were dead since Phase 1` — each with its own revision guard. ADR-0486 gave incidents their HTTP surface (`--incident-role`) and wired the postmortem store, which this list declared beside this one until then; a runbook route was deliberately not part of it, because `RunbookSpec` carries no steps (it points at a `storageUri`), so there is nothing a route could execute step by step. Nothing has ever constructed this store outside `runbook-store.test.ts`.",
   },
   {
     scope: "symbol",
@@ -1758,20 +1603,6 @@ export const UNREACHABLE_STORES: readonly UnreachableDeclaration[] = Object.free
     consequence:
       "Nothing: `operate-server` resolves entitlements through `operate-runtime-pg`'s entitlement store, which is the production implementation of the same seam.",
     note: "The in-memory implementation of `EntitlementResolver`, constructed by 22 of its own tests. Declared rather than excused by `test_surface` because only this package's own tests build it, so the rule cannot distinguish it from a dead driver without the declaration — and that is the right place for the judgement, since the fact that no *other* package needs it is exactly what makes it a local fixture rather than public test surface.",
-  },
-
-  /* -------------------------------------------------------- residency-runtime (1) */
-  {
-    scope: "symbol",
-    pkg: "packages/residency-runtime",
-    symbol: "RegionRouter",
-    reason: "prerequisite_of_unbuilt_surface",
-    blockedBy:
-      "a routing decision on the request path. `operate-server`'s residency routes read and write a tenant's profile through `residency-runtime-pg`'s directory, and nothing consults `decideRegionRouting` before serving a request — so the router, which is the stateful half that caches a directory and answers per request, has no position in the pipeline to occupy. ADR-0077's Q6 gates multi-region on demand, which is why this is ordering rather than a defect: the surface is deliberately thin.",
-    tables: [],
-    consequence:
-      "A residency profile is stored and never enforced: a tenant whose profile forbids a serving region is served from it anyway, because nothing asks the router before dispatch.",
-    note: "`decideRegionRouting` (the pure half, in the same module) *is* reachable; the class is constructed only by `router.test.ts`. CLAUDE.md calls this package `small: a tenant→region directory interface, decideRegionRouting and serving-region affinity selection`, which is accurate about what exists and silent about what runs.",
   },
 
   /* ------------------------------------------------------- workflow-runtime-pg (1) */

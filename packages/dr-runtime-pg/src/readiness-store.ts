@@ -1,4 +1,9 @@
-import type { PgConnection } from "@crossengin/kernel-pg";
+import {
+  readRows,
+  textIdentity,
+  type PgConnection,
+  type UnreadableRowReporter,
+} from "@crossengin/kernel-pg";
 import {
   DrReadinessSnapshotRecordSchema,
   scopedWrite,
@@ -11,7 +16,7 @@ const TABLE = "dr_readiness_snapshots";
 
 const COLUMNS = `snapshot_id, tenant_id, ready, total_issues, overdue_drills,
   stale_runbooks, expired_backups, unverified_backups, replication_violations,
-  failover_breaches, drill_breaches, report, generated_at`;
+  failover_breaches, drill_breaches, unevidenced_axes, report, generated_at`;
 
 export class PostgresDrReadinessStore {
   private readonly conn: PgConnection;
@@ -41,7 +46,7 @@ export class PostgresDrReadinessStore {
     await scopedWrite(this.conn, valid.tenantId, (tx) =>
       tx.query(
         `INSERT INTO ${SCHEMA}.${TABLE} (${COLUMNS})
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14)
          ON CONFLICT (snapshot_id) DO NOTHING`,
         [
           valid.snapshotId,
@@ -55,16 +60,31 @@ export class PostgresDrReadinessStore {
           valid.replicationViolations,
           valid.failoverBreaches,
           valid.drillBreaches,
+          // Bound as the array itself, so node-postgres renders the `TEXT[]` literal: a `null` here
+          // is a SQL NULL and an `[]` is an empty array, which is the whole three-valued point one
+          // layer down. `JSON.stringify` would make both of them strings a `TEXT[]` column refuses.
+          valid.unevidencedAxes,
           JSON.stringify(valid.report),
           valid.generatedAt,
         ],
-    
       ),
     );
   }
 
+  /**
+   * **This method has no caller anywhere in the workspace**, and the shape is chosen for the first
+   * one rather than read off a consumer that does not exist: a required reporter, matching its two
+   * sibling stores, so whoever wires it finds one convention in the package instead of two.
+   *
+   * It carried the same `.map(rowToRecord)` as its siblings and is swept with them because the
+   * defect is in the artifact rather than in a deployment — a reader added later would inherit it,
+   * and the row it would lose is a stored readiness verdict, which is what a SOC 2 auditor reads.
+   * Nothing here closed a live gap; `latest()` below is the method certification actually calls,
+   * and it reads one row, where there is no other row to take down.
+   */
   async listRecent(
     scope: DrReadScope,
+    onUnreadable: UnreadableRowReporter,
     limit = 100,
   ): Promise<readonly DrReadinessSnapshotRecord[]> {
     if (limit <= 0) throw new Error("limit must be positive");
@@ -76,7 +96,7 @@ export class PostgresDrReadinessStore {
        LIMIT $${String(filter.params.length + 1)}`,
       [...filter.params, limit],
     );
-    return result.rows.map((row) => rowToRecord(row));
+    return readRows(result.rows, rowToRecord, snapshotIdentity, onUnreadable);
   }
 
   /**
@@ -119,6 +139,24 @@ function asReport(value: unknown): unknown {
   return typeof value === "string" ? JSON.parse(value) : value;
 }
 
+/**
+ * A SQL NULL maps to `null` and **never** to `[]`.
+ *
+ * Collapsing them here would undo the distinction the column exists for one layer up: `null` is a
+ * row written before this check and `[]` is the claim that every axis carried a record, and reading
+ * the first as the second is the falsely-true direction. Everything else is handed to the schema
+ * unexamined — `asReport`'s treatment — so an axis this binary does not recognise is refused by
+ * `DrEvidenceAxisSchema` rather than coerced here (ADR-0371).
+ */
+function asAxes(value: unknown): unknown {
+  return value === null || value === undefined ? null : value;
+}
+
+/** `drillIdentity`'s argument, one table over: the conflict key is the only addressable handle. */
+function snapshotIdentity(row: Record<string, unknown>): string | null {
+  return textIdentity(row, "snapshot_id");
+}
+
 function rowToRecord(
   row: Record<string, unknown>,
 ): DrReadinessSnapshotRecord {
@@ -134,6 +172,7 @@ function rowToRecord(
     replicationViolations: asInt(row["replication_violations"]),
     failoverBreaches: asInt(row["failover_breaches"]),
     drillBreaches: asInt(row["drill_breaches"]),
+    unevidencedAxes: asAxes(row["unevidenced_axes"]),
     report: asReport(row["report"]),
     generatedAt: asIso(row["generated_at"]),
   });

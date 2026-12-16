@@ -3,6 +3,10 @@
 import {
   CliUsageError,
   helpText,
+  columnSchemaHelpText,
+  documentIndexesHelpText,
+  parseColumnSchemaArgs,
+  parseDocumentIndexesArgs,
   parsePruneArgs,
   parseServeArgs,
   parseVerifyChainArgs,
@@ -16,11 +20,34 @@ import {
   setCredentialCliHelpText,
 } from "../src/cli.js";
 import { formatMultiTenantReport } from "../src/link-sweep.js";
-import { formatChainVerification } from "../src/chain-verify.js";
-import { runPruneLinks, runRekey, runReplay, runVerifyChain, serve } from "../src/node.js";
+import { formatChainVerification, verifyChainVerdict } from "../src/chain-verify.js";
+import { formatAnchorAudit, formatChainTruncation } from "../src/anchor-audit.js";
+import { formatWitnessMemory } from "../src/witness-memory.js";
+import {
+  runColumnSchema,
+  runDocumentIndexes,
+  runPruneLinks,
+  runBillWithholdingBackfill,
+  runRekey,
+  runReplay,
+  runVerifyChain,
+  serve,
+} from "../src/node.js";
 import { formatReplayReport } from "../src/replay.js";
-import { formatRekeyResult, formatRekeySurvey } from "../src/rekey.js";
+import { resolveHttpListenerSettings } from "../src/http-listener.js";
+import { installProcessLifecycle } from "../src/process-lifecycle.js";
+
+/** The time a shutdown may spend past the listener's grace on the drains and the pool's close. */
+const SHUTDOWN_DRAIN_ALLOWANCE_MS = 2_000;
+import { formatRekeyColumnKeys, formatRekeyResult, formatRekeySurvey, formatRewrapKek } from "../src/rekey.js";
 import { formatSetCredentialReport, runSetCredential } from "../src/set-credential.js";
+import { billWithholdingBackfillCommand } from "../src/bill-withholding-backfill-command.js";
+import {
+  aiPseudonymLookupHelpText,
+  formatAiPseudonymLookupReport,
+  parseAiPseudonymLookupArgs,
+  runAiPseudonymLookup,
+} from "../src/ai-pseudonym-lookup.js";
 
 const CLI_VERSION = "0.0.0";
 
@@ -44,6 +71,88 @@ async function runPrune(argv: readonly string[]): Promise<number> {
   return 0;
 }
 
+/**
+ * `document-indexes`: the owner's one-shot that builds --store pg's unique indexes before the API,
+ * which cannot (it owns nothing). Every index outcome is printed; duplicates already in the table
+ * are a warning and exit 0 (ADR-0360: deduplicating is an operator's act, and the API still serves),
+ * while any other failure exits 1 so compose does not start an API whose guarantee was never built.
+ */
+async function runDocIndexes(argv: readonly string[]): Promise<number> {
+  let options;
+  try {
+    options = parseDocumentIndexesArgs(argv);
+  } catch (err) {
+    if (err instanceof CliUsageError) {
+      process.stderr.write(`error: ${err.message}\n\n${documentIndexesHelpText}`);
+      return 2;
+    }
+    throw err;
+  }
+  if (options.help) {
+    process.stdout.write(documentIndexesHelpText);
+    return 0;
+  }
+  const report = await runDocumentIndexes(options);
+  let fatal = 0;
+  for (const r of report.results) {
+    const name = `${r.index.entity}.${r.index.field}`;
+    if (r.outcome === "enforced") {
+      process.stdout.write(`[document-indexes] ${name}: enforced (${r.index.name})\n`);
+    } else if (r.outcome === "existing_duplicates") {
+      process.stderr.write(
+        `[document-indexes] ${name}: NOT enforced — rows already hold duplicates. Deduplicate, then re-run.` +
+          ` Statement: ${r.index.sql}\n`,
+      );
+    } else {
+      fatal += 1;
+      process.stderr.write(`[document-indexes] ${name}: NOT enforced (${r.outcome}): ${r.detail ?? ""}\n`);
+    }
+  }
+  for (const stale of report.stale) {
+    process.stderr.write(
+      `[document-indexes] ${stale.name} is no longer declared by this manifest and is left in place: ${stale.dropSql}\n`,
+    );
+  }
+  process.stdout.write(
+    `[document-indexes] ${report.results.length.toString()} declared unique field(s);` +
+      ` ${report.results.filter((r) => r.outcome === "enforced").length.toString()} enforced\n`,
+  );
+  return fatal === 0 ? 0 : 1;
+}
+
+/**
+ * `column-schema`: the owner's one-shot that applies --store pg-columns' tables and grants the
+ * serving role its DML, which the API cannot do as a role that owns nothing. A failed statement or
+ * grant throws (exit 1); a unique index blocked by existing duplicates is printed and does not.
+ */
+async function runColumnSchemaCommand(argv: readonly string[]): Promise<number> {
+  let options;
+  try {
+    options = parseColumnSchemaArgs(argv);
+  } catch (err) {
+    if (err instanceof CliUsageError) {
+      process.stderr.write(`error: ${err.message}\n\n${columnSchemaHelpText}`);
+      return 2;
+    }
+    throw err;
+  }
+  if (options.help) {
+    process.stdout.write(columnSchemaHelpText);
+    return 0;
+  }
+  const report = await runColumnSchema(options);
+  for (const r of report.uniqueIndexRefusals) {
+    process.stderr.write(
+      `[column-schema] ${r.entity}: a declared unique field is NOT enforced (${r.detail}). Deduplicate, then run: ${r.sql}\n`,
+    );
+  }
+  process.stdout.write(
+    `[column-schema] schema '${report.schema ?? "(none)"}' applied; ${report.grants.length.toString()} grant statement(s)` +
+      `${options.grantTo.length > 0 ? ` to ${options.grantTo.join(", ")}` : ""}\n`,
+  );
+  return 0;
+}
+
 async function runVerify(argv: readonly string[]): Promise<number> {
   let options;
   try {
@@ -60,12 +169,27 @@ async function runVerify(argv: readonly string[]): Promise<number> {
     return 0;
   }
   const report = await runVerifyChain(options);
+  // The headline and the exit code are one decision, `verifyChainVerdict`, composed over all four
+  // reports — the fold, the anchor table, the truncation check and (ADR-0481) the deployment's own
+  // newest baseline verdict. Before the fourth, a scope whose chain *and* checkpoints were both
+  // destroyed was byte-identical to a new one here and exited 0 as `NO HISTORY`, while the hourly
+  // pass — which has read the prior verdict since ADR-0399 — answered `compromised`. `NO HISTORY`
+  // keeps exit 0 only where the chain is empty and this deployment stored no verdict row of any kind
+  // for the scope (the census, because the baseline read is filtered on columns a tenant can write);
+  // see that function for the conjunction and why each arm is in it.
+  const { headline, exitCode } = verifyChainVerdict(report);
   process.stdout.write(
     options.format === "json"
       ? `${JSON.stringify(report, null, 2)}\n`
-      : `${formatChainVerification(report)}\n`,
+      : `${report.trust}\n${formatChainVerification(report.chain)}\n${[
+          ...[...formatAnchorAudit(report.anchors), ...formatChainTruncation(report.truncation)].map(
+            (l) => `  ${l}`,
+          ),
+          // Already indented, and silent on `consistent` — the integrity proof prints the same lines.
+          ...formatWitnessMemory(report.witnessMemory),
+        ].join("\n")}\n${headline === null ? "" : `  verdict: ${headline}\n`}`,
   );
-  return report.ok ? 0 : 1;
+  return exitCode;
 }
 
 async function runReplayCommand(argv: readonly string[]): Promise<number> {
@@ -114,9 +238,15 @@ async function runRekeyCommand(argv: readonly string[]): Promise<number> {
   if (options.format === "json") {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   } else {
+    // The column-key pre-flight first (ADR-0460): on a refusal it is the only thing that ran.
+    process.stdout.write(`${formatRekeyColumnKeys(report.keyConsistency)}\n`);
     // The survey either way, including after a completed rekey: it is what names the columns and
     // the row counts, and a result printed alone would not say what was examined.
-    process.stdout.write(`${formatRekeySurvey(report.survey, report.writeStatus)}\n`);
+    if (report.rewrap !== null) {
+      process.stdout.write(`${formatRewrapKek(report.rewrap, options.plan)}\n`);
+    } else if (report.survey !== null && report.writeStatus !== null) {
+      process.stdout.write(`${formatRekeySurvey(report.survey, report.writeStatus)}\n`);
+    }
     if (report.result !== null) {
       process.stdout.write(`\n${formatRekeyResult(report.result, report.staleKeyWindowMs, report.staleKeyWindowStated)}\n`);
     }
@@ -150,14 +280,52 @@ async function runSetCredentialCommand(argv: readonly string[]): Promise<number>
   return report.ok ? 0 : 1;
 }
 
+/** `ai-pseudonym-lookup`: a vendor report's `ctp_` pseudonym back to the tenant (ADR-0461). */
+async function runAiPseudonymLookupCommand(argv: readonly string[]): Promise<number> {
+  let options;
+  try {
+    options = parseAiPseudonymLookupArgs(argv);
+  } catch (err) {
+    if (err instanceof CliUsageError) {
+      process.stderr.write(`error: ${err.message}\n\n${aiPseudonymLookupHelpText}`);
+      return 2;
+    }
+    throw err;
+  }
+  if (options.help) {
+    process.stdout.write(aiPseudonymLookupHelpText);
+    return 0;
+  }
+  const report = await runAiPseudonymLookup(options);
+  process.stdout.write(
+    options.format === "json"
+      ? `${JSON.stringify(report, null, 2)}\n`
+      : `${formatAiPseudonymLookupReport(report)}\n`,
+  );
+  return report.ok ? 0 : 1;
+}
+
 async function main(): Promise<number> {
 
   const argv = process.argv.slice(2);
+  if (argv[0] === "document-indexes") {
+    return runDocIndexes(argv.slice(1));
+  }
+  if (argv[0] === "column-schema") {
+    return runColumnSchemaCommand(argv.slice(1));
+  }
   if (argv[0] === "prune-links") {
     return runPrune(argv.slice(1));
   }
   if (argv[0] === "rekey") {
     return runRekeyCommand(argv.slice(1));
+  }
+  if (argv[0] === "backfill-bill-withholding") {
+    return billWithholdingBackfillCommand(argv.slice(1), {
+      run: (options) => runBillWithholdingBackfill(options),
+      stdout: (text) => process.stdout.write(text),
+      stderr: (text) => process.stderr.write(text),
+    });
   }
   if (argv[0] === "verify-chain") {
     return runVerify(argv.slice(1));
@@ -167,6 +335,9 @@ async function main(): Promise<number> {
   }
   if (argv[0] === "set-credential") {
     return runSetCredentialCommand(argv.slice(1));
+  }
+  if (argv[0] === "ai-pseudonym-lookup") {
+    return runAiPseudonymLookupCommand(argv.slice(1));
   }
 
   let options;
@@ -195,11 +366,11 @@ async function main(): Promise<number> {
     `operate-server listening on http://localhost:${running.port.toString()} (${source}, store=${options.store})\n`,
   );
 
-  const shutdown = (): void => {
-    void running.close().then(() => process.exit(0));
-  };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  installProcessLifecycle(process, {
+    close: () => running.close(),
+    log: (line) => process.stderr.write(`${line}\n`),
+    deadlineMs: resolveHttpListenerSettings(options.httpListener).shutdownGraceMs + SHUTDOWN_DRAIN_ALLOWANCE_MS,
+  });
   return -1; // keep the process alive; the server holds the event loop
 }
 

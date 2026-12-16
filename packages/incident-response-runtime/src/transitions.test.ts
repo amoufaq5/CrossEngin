@@ -57,7 +57,12 @@ function triaged(severity: Severity = "sev3"): IncidentRecord {
     IncidentRecordSchema.parse({
       ...base,
       roleAssignments: roles(SEV3_ROLES),
-      publiclyVisible: severity === "sev1" || severity === "sev2",
+      ...(severity === "sev1" || severity === "sev2"
+        ? {
+            publiclyVisible: true,
+            externalCommunication: { reference: "https://status.example.test/1", attestedBy: "u0", attestedAt: T0 },
+          }
+        : {}),
     }),
     { to: "triaged", at: T1, actorUserId: "u0" },
   );
@@ -239,6 +244,7 @@ describe("incidentTransitionBlockers", () => {
       ...declared("sev1"),
       roleAssignments: roles(SEV3_ROLES),
       publiclyVisible: true,
+      externalCommunication: { reference: "https://status.example.test/1", attestedBy: "u0", attestedAt: T0 },
     });
     const blockers = incidentTransitionBlockers(sev1, {
       to: "triaged",
@@ -268,7 +274,8 @@ describe("incidentTransitionBlockers", () => {
     expect(blockers.join(" ")).toContain("publiclyVisible");
   });
 
-  it("clears once publiclyVisible is supplied with the transition", () => {
+  // ADR-0486: a transition can no longer flip the boolean itself; the attestation is what clears it.
+  it("clears once the external communication is attested", () => {
     const sev1 = IncidentRecordSchema.parse({
       ...declared("sev1"),
       roleAssignments: roles([
@@ -278,15 +285,10 @@ describe("incidentTransitionBlockers", () => {
         "technical_lead",
         "executive_sponsor",
       ]),
+      publiclyVisible: true,
+      externalCommunication: { reference: "https://status.example.test/1", attestedBy: "u0", attestedAt: T0 },
     });
-    expect(
-      incidentTransitionBlockers(sev1, {
-        to: "triaged",
-        at: T1,
-        actorUserId: "u0",
-        publiclyVisible: true,
-      }),
-    ).toEqual([]);
+    expect(incidentTransitionBlockers(sev1, { to: "triaged", at: T1, actorUserId: "u0" })).toEqual([]);
   });
 
   it("reports a missing rootCause on close", () => {
@@ -304,6 +306,7 @@ describe("incidentTransitionBlockers", () => {
       ...declared("sev2"),
       roleAssignments: roles(sev2Roles),
       publiclyVisible: true,
+      externalCommunication: { reference: "https://status.example.test/1", attestedBy: "u0", attestedAt: T0 },
       status: "resolved",
       ackedAt: T1,
       mitigatedAt: T2,

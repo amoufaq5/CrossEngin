@@ -1,17 +1,37 @@
 import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengin/api-gateway";
-import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
-import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
+import {
+  aiProviderResidencyRefusal,
+  type AiProviderResidencyRefusalInput,
+  type Handler,
+  type HandlerOutput,
+  type PrincipalRoles,
+} from "@crossengin/api-gateway-runtime";
+import { SHARED_AI_ROUTE_REFUSALS, type ExtraGatewayRoute, type OpenApiRouteRefusal } from "@crossengin/operate-runtime";
 import { z } from "zod";
 
+import type { ActivationCheck } from "./activation-check.js";
 import {
+  changeSummaryFragment,
   diffFragment,
   schemaFragment,
+  type ChangeSummarizer,
   type ActiveManifestSourceLike,
+  type DiffLineageLike,
   type ManifestDiffer,
   type ManifestProjector,
   type ReviewStatusLike,
 } from "./design-review-routes.js";
-import { DESIGN_JOB_MAX_ATTEMPTS, type DesignJobStoreLike } from "./design-runner.js";
+import {
+  parseRevisionBase,
+  revisionFragmentFor,
+  type DesignRevision,
+  type RevisionFragment,
+} from "./design-revision.js";
+import {
+  DESIGN_JOB_MAX_ATTEMPTS,
+  type DesignJobStoreLike,
+  type DesignRunnerInput,
+} from "./design-runner.js";
 import {
   MANIFEST_PROPOSAL_STATUSES,
   type ManifestProposalSource,
@@ -38,9 +58,12 @@ export interface AiManifestRecordLike {
   readonly status: ManifestProposalStatus;
   readonly source: ManifestProposalSource;
   readonly providerLabel: string | null;
+  readonly designedBy: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly activatedAt: string | null;
+  /** The proposal this one revises (ADR-0493), or `null` for a design from a description. */
+  readonly revisesId: string | null;
 }
 
 export interface AiManifestCreateInput {
@@ -50,6 +73,13 @@ export interface AiManifestCreateInput {
   readonly manifestHash: string;
   readonly source: ManifestProposalSource;
   readonly providerLabel?: string | null;
+  /** The requesting principal, which the review route refuses as the approver (H-28). */
+  readonly designedBy: string | null;
+  /**
+   * The proposal this one revises, or `null`. Required and nullable, like `designedBy`: an omitted
+   * key would let a writer forget the one fact that tells a revision from a fresh design.
+   */
+  readonly revisesId: string | null;
 }
 
 export interface AiManifestListQuery {
@@ -79,12 +109,38 @@ export interface DesignResultLike {
   readonly attempts: number;
   readonly providerLabel: string | null;
   readonly usage: { inputTokens: number; outputTokens: number; cost: number } | null;
+  /** Why the run ended without a manifest, when it did (`DesignFailureKind`). */
+  readonly failure?: string | null;
 }
 
 export type ManifestDesignerLike = (input: {
+  tenantId: string;
   description: string;
   name?: string;
+  revision?: DesignRevision;
 }) => Promise<DesignResultLike>;
+
+/**
+ * Whether this deployment's AI provider may process a tenant's business description, by the
+ * tenant's residency profile. A refusal names its decision and the routes build the answer through
+ * `aiProviderResidencyRefusal`, so the status, the problem type and the code have one spelling
+ * (ADR-0462) rather than one per producer of an admission.
+ */
+export type AiProviderAdmission =
+  | { readonly allowed: true }
+  | { readonly allowed: false; readonly refusal: AiProviderResidencyRefusalInput };
+
+/**
+ * The refusal on the wire: an RFC 9457 problem, the minority shape among these routes' refusals and
+ * deliberately so — it is a residency answer, and every residency answer is in the registry. The
+ * `content-type` header survives because the dispatcher fills it only when absent; the length is
+ * the dispatcher's to compute from the body it serializes, as in `residency-gate.ts`.
+ */
+function providerResidencyRefusal(input: AiProviderResidencyRefusalInput): HandlerOutput {
+  const env = aiProviderResidencyRefusal(input);
+  const { "content-length": _length, ...headers } = env.response.headers;
+  return { kind: "json", status: env.body.status, headers, body: env.body };
+}
 
 export interface AiDesignContext {
   readonly store: AiManifestStore;
@@ -94,27 +150,62 @@ export interface AiDesignContext {
   /** Roles permitted to use the AI Architect. Fail-closed: empty ⇒ nobody. */
   readonly allowedRoles: ReadonlySet<string>;
   readonly onActivated?: (tenantId: string) => void;
-  /** Optional per-tenant AI spend ceiling checked before each design call. */
+  /**
+   * The per-tenant month, read before a design is accepted so an exhausted tenant is told at once
+   * rather than after a job is queued. It is a courtesy and not the fence: the designer reserves
+   * each attempt against the month itself (`DesignerBudget.reserve`), and that is what holds under
+   * concurrency. The routes therefore no longer record spend — the designer has charged it.
+   */
   readonly budget?: {
-    check(tenantId: string): Promise<{ allowed: boolean; spentUsd: number; limitUsd: number }>;
-    record(tenantId: string, costUsd: number): Promise<number>;
+    check(tenantId: string): Promise<BudgetCheckLike>;
   };
+  /**
+   * Whether the proposal can be served, asked before an activation is written (ADR-0470).
+   *
+   * **Required**, so a deployment cannot wire the activate route and forget it: an optional check
+   * defaulting to *admit* would be the pre-ADR-0470 behaviour kept as the default, where an
+   * unservable manifest is activated with a 200 and its tenant gets a 503 on every request after.
+   */
+  readonly activationCheck: ActivationCheck;
+  /** The tenant's residency profile against this deployment's AI provider; absent admits all. */
+  readonly providerAdmission?: (tenantId: string) => Promise<AiProviderAdmission>;
   readonly summarize: (manifest: Record<string, unknown>) => unknown;
   /** Optional: when wired, proposal detail responses carry a rendered schema view. */
   readonly projectSchema?: ManifestProjector;
   /** Optional: with `activeManifests`, detail responses also carry what activation would change. */
   readonly diffManifests?: ManifestDiffer;
   readonly activeManifests?: ActiveManifestSourceLike;
+  /** Optional: with the two above, the diff compares what the tenant is served, lineage composed. */
+  readonly diffLineage?: DiffLineageLike;
+  /** Optional: with the differ wired, detail responses also say the diff in plain language (ADR-0494). */
+  readonly summarizeChanges?: ChangeSummarizer;
   /** Async design mode. Both must be wired or the job routes self-503. */
   readonly jobs?: DesignJobStoreLike;
-  readonly startJob?: (
-    tenantId: string,
-    jobId: string,
-    input: { description: string; name: string },
-  ) => void;
+  readonly startJob?: (tenantId: string, jobId: string, input: DesignRunnerInput) => void;
   /** When set, activation requires platform approval: resolves the proposal's review status. */
   readonly reviewGate?: { reviewStatusFor(tenantId: string, id: string): Promise<ReviewStatusLike | null> };
 }
+
+/**
+ * Structural mirror of `BudgetCheck` in `ai-design-budget.ts`. Discriminated, because "the month is
+ * spent" and "the ledger could not be read" have different answers: the first is a 402 the tenant
+ * can only wait out, the second a 503 that is over when the database is back (ADR-0470).
+ */
+export type BudgetCheckLike =
+  | { readonly allowed: true; readonly spentUsd: number; readonly limitUsd: number }
+  | {
+      readonly allowed: false;
+      readonly reason: "month_exceeded";
+      readonly spentUsd: number;
+      readonly limitUsd: number;
+    }
+  | { readonly allowed: false; readonly reason: "unavailable"; readonly limitUsd: number };
+
+/** How long a client is told to wait before retrying a design the ledger could not admit. */
+export const BUDGET_UNAVAILABLE_RETRY_AFTER_SECONDS = 30;
+
+/** How long a client is told to wait after an activation check that established nothing. */
+export const ACTIVATION_CHECK_RETRY_AFTER_SECONDS = 5;
 
 export const DesignRequestSchema = z.object({
   description: z.string().min(1).max(4000),
@@ -123,6 +214,34 @@ export const DesignRequestSchema = z.object({
 export type DesignRequest = z.infer<typeof DesignRequestSchema>;
 
 export const DEFAULT_PROPOSAL_NAME = "Untitled system";
+
+/**
+ * A revision request (ADR-0493). `allowRemovals` defaults to false at this boundary, which is the
+ * refusing direction: a revision the person did not say removes anything is held to removing
+ * nothing, and a model that drops an entity anyway is corrected and, failing that, refused.
+ */
+export const RevisionRequestSchema = z
+  .object({
+    instruction: z.string().trim().min(1).max(4000),
+    name: z.string().min(1).max(200).optional(),
+    allowRemovals: z.boolean().default(false),
+  })
+  .strict();
+export type RevisionRequest = z.infer<typeof RevisionRequestSchema>;
+
+/**
+ * The revision fragment for a proposal in this tenant: the base is read through the tenant's own
+ * store, so an id naming another tenant's proposal reads as gone (ADR-0493).
+ */
+export async function revisionFragment(
+  store: Pick<AiManifestStore, "getById">,
+  tenantId: string,
+  proposal: AiManifestRecordLike,
+): Promise<{ readonly revision?: RevisionFragment }> {
+  if (proposal.revisesId === null) return {};
+  const base = await store.getById(tenantId, proposal.revisesId);
+  return { revision: revisionFragmentFor(proposal.revisesId, base, proposal.manifest) };
+}
 
 function json(status: number, body: unknown): HandlerOutput {
   return { kind: "json", status, body };
@@ -146,6 +265,18 @@ function tenantOf(principal: ResolvedPrincipal | null): string | null {
   return principal?.tenantId ?? null;
 }
 
+/**
+ * Who asked for a design, as the review route will compare it against the approver. The principal
+ * id and not `principalUserId`: a bare api-key's shared placeholder names nobody, and recording
+ * `null` for it would make its design approvable by the same key, while recording the placeholder
+ * makes it unapprovable by any key resolving to that placeholder — the conservative reading of an
+ * identity that cannot tell two people apart.
+ */
+function designerOf(principal: ResolvedPrincipal | null): string | null {
+  const id = principal?.principalId;
+  return id === undefined || id.length === 0 ? null : id;
+}
+
 function firstQueryValue(value: string | readonly string[] | undefined): string | undefined {
   if (value === undefined) return undefined;
   return Array.isArray(value) ? value[0] : (value as string);
@@ -164,6 +295,45 @@ function readListQuery(input: Parameters<Handler>[0]): AiManifestListQuery {
   return { status, limit, cursor };
 }
 
+/**
+ * The two gates before a design is accepted: the tenant's residency profile against the provider,
+ * then the month. Residency first, because a tenant whose data may not go to this provider is
+ * refused whatever its budget says, and telling it about money first would name the wrong remedy.
+ */
+async function admitDesign(ctx: AiDesignContext, tenant: string): Promise<HandlerOutput | null> {
+  if (ctx.providerAdmission !== undefined) {
+    const admission = await ctx.providerAdmission(tenant);
+    if (!admission.allowed) return providerResidencyRefusal(admission.refusal);
+  }
+  // Spend gate before the LLM call: an unbounded design loop is the one way a tenant admin
+  // can run up real money on this endpoint. Fail-closed (a ledger read error denies) — and denies
+  // as what it is: a 503 with a retry, not a 402 telling the tenant its month is spent when nobody
+  // could read the month (ADR-0470).
+  if (ctx.budget !== undefined) {
+    const budget = await ctx.budget.check(tenant);
+    if (!budget.allowed && budget.reason === "unavailable") {
+      return {
+        kind: "json",
+        status: 503,
+        headers: { "retry-after": BUDGET_UNAVAILABLE_RETRY_AFTER_SECONDS.toString() },
+        body: {
+          error: "ai_budget_unavailable",
+          detail: "the AI design budget ledger could not be read, so no design was started; try again shortly",
+        },
+      };
+    }
+    if (!budget.allowed) {
+      return json(402, {
+        error: "ai_budget_exceeded",
+        detail: `monthly AI design budget of $${budget.limitUsd.toString()} is exhausted`,
+        spentUsd: budget.spentUsd,
+        limitUsd: budget.limitUsd,
+      });
+    }
+  }
+  return null;
+}
+
 function buildDesignHandler(ctx: AiDesignContext): Handler {
   return async ({ principal, parsedBody }) => {
     const denial = guard(ctx, principal);
@@ -175,23 +345,15 @@ function buildDesignHandler(ctx: AiDesignContext): Handler {
     }
     const parsed = DesignRequestSchema.safeParse(parsedBody ?? {});
     if (!parsed.success) return json(400, { error: "invalid_request", detail: parsed.error.issues });
-    // Spend gate before the LLM call: an unbounded design loop is the one way a tenant admin
-    // can run up real money on this endpoint. Fail-closed (a ledger read error denies).
-    if (ctx.budget !== undefined) {
-      const budget = await ctx.budget.check(tenant);
-      if (!budget.allowed) {
-        return json(402, {
-          error: "ai_budget_exceeded",
-          detail: `monthly AI design budget of $${budget.limitUsd.toString()} is exhausted`,
-          spentUsd: budget.spentUsd,
-          limitUsd: budget.limitUsd,
-        });
-      }
-    }
-    const result = await ctx.designer(parsed.data);
-    // Charge actual usage even when the design failed — the tokens were spent either way.
-    if (ctx.budget !== undefined && result.usage !== null && result.usage.cost > 0) {
-      await ctx.budget.record(tenant, result.usage.cost);
+    const admitted = await admitDesign(ctx, tenant);
+    if (admitted !== null) return admitted;
+    const result = await ctx.designer({ tenantId: tenant, ...parsed.data });
+    if (result.failure === "monthly_budget_exhausted") {
+      return json(402, {
+        error: "ai_budget_exceeded",
+        detail: result.issues[0] ?? "the monthly AI design budget cannot absorb this design",
+        attempts: result.attempts,
+      });
     }
     if (!result.ok || result.manifest === null || result.manifestHash === null) {
       return json(422, { error: "design_failed", issues: result.issues, attempts: result.attempts });
@@ -203,6 +365,8 @@ function buildDesignHandler(ctx: AiDesignContext): Handler {
       manifestHash: result.manifestHash,
       source: "ai",
       providerLabel: result.providerLabel,
+      designedBy: designerOf(principal),
+      revisesId: null,
     });
     return json(201, { proposal, summary: ctx.summarize(proposal.manifest) });
   };
@@ -223,28 +387,100 @@ function buildDesignJobCreateHandler(ctx: AiDesignContext): Handler {
     }
     const parsed = DesignRequestSchema.safeParse(parsedBody ?? {});
     if (!parsed.success) return json(400, { error: "invalid_request", detail: parsed.error.issues });
-    // Same spend gate as the synchronous route: enqueueing must not be a way around it.
-    if (ctx.budget !== undefined) {
-      const budget = await ctx.budget.check(tenant);
-      if (!budget.allowed) {
-        return json(402, {
-          error: "ai_budget_exceeded",
-          detail: `monthly AI design budget of $${budget.limitUsd.toString()} is exhausted`,
-          spentUsd: budget.spentUsd,
-          limitUsd: budget.limitUsd,
-        });
-      }
-    }
+    // Same gates as the synchronous route: enqueueing must not be a way around either.
+    const admitted = await admitDesign(ctx, tenant);
+    if (admitted !== null) return admitted;
     const name = parsed.data.name ?? DEFAULT_PROPOSAL_NAME;
     const job = await jobs.create(tenant, {
       name,
       description: parsed.data.description,
       maxAttempts: DESIGN_JOB_MAX_ATTEMPTS,
     });
-    startJob(tenant, job.id, { description: parsed.data.description, name });
+    startJob(tenant, job.id, {
+      description: parsed.data.description,
+      name,
+      designedBy: designerOf(principal),
+      revision: null,
+    });
     return json(202, { job });
   };
 }
+
+/**
+ * `POST /v1/ai/manifests/{id}/revise` (ADR-0493): a design whose input is an existing proposal and an
+ * instruction. It is a design and not an assist call — the same designer loop, the same gates, the
+ * same job — and its result is a NEW draft proposal: the base is read and never written, so revising
+ * the active manifest leaves the tenant served exactly what it was until the new draft goes through
+ * review and activation like any other.
+ */
+function buildReviseHandler(ctx: AiDesignContext): Handler {
+  return async ({ principal, params, parsedBody }) => {
+    const denial = guard(ctx, principal);
+    if (denial !== null) return denial;
+    const tenant = tenantOf(principal);
+    if (tenant === null) return json(400, { error: "tenant_required" });
+    if (ctx.designer === null) {
+      return json(503, { error: "ai_unavailable", detail: "no AI provider configured" });
+    }
+    const { jobs, startJob } = ctx;
+    if (jobs === undefined || startJob === undefined) {
+      return json(503, { error: "async_unavailable", detail: "no design job store configured" });
+    }
+    const parsed = RevisionRequestSchema.safeParse(parsedBody ?? {});
+    if (!parsed.success) return json(400, { error: "invalid_request", detail: parsed.error.issues });
+    const id = params["id"] ?? "";
+    const base = await ctx.store.getById(tenant, id);
+    if (base === null) return json(404, { error: "proposal_not_found", detail: id });
+    if (base.status === "archived") {
+      return json(409, {
+        error: "revision_base_archived",
+        detail: "an archived proposal is not revised; activate it, or revise a draft or the active proposal",
+      });
+    }
+    // Before the gates and the job: a base the kernel no longer reads cannot be shown to the model,
+    // and saying so costs the tenant nothing.
+    if (parseRevisionBase(base.manifest) === null) {
+      return json(422, {
+        error: "revision_base_unreadable",
+        detail: "that proposal no longer parses as a manifest, so it cannot be revised",
+      });
+    }
+    const admitted = await admitDesign(ctx, tenant);
+    if (admitted !== null) return admitted;
+    const name = parsed.data.name ?? base.name;
+    const job = await jobs.create(tenant, {
+      name,
+      description: parsed.data.instruction,
+      maxAttempts: DESIGN_JOB_MAX_ATTEMPTS,
+    });
+    startJob(tenant, job.id, {
+      description: parsed.data.instruction,
+      name,
+      designedBy: designerOf(principal),
+      revision: {
+        revisesId: base.id,
+        previous: base.manifest,
+        allowRemovals: parsed.data.allowRemovals,
+      },
+    });
+    return json(202, { job, revisesId: base.id });
+  };
+}
+
+/** The 503s the revise route answers itself, for the API description (ADR-0485). */
+export const REVISE_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  SHARED_AI_ROUTE_REFUSALS.aiUnavailable,
+  {
+    status: "503",
+    code: "async_unavailable",
+    sentence: "No design job store is configured, so a revision cannot be queued.",
+  },
+  {
+    status: "503",
+    code: "ai_budget_unavailable",
+    sentence: "The tenant's AI budget ledger could not be read, so no revision was started. Retryable.",
+  },
+];
 
 function buildDesignJobGetHandler(ctx: AiDesignContext): Handler {
   return async ({ principal, params }) => {
@@ -265,13 +501,21 @@ function buildDesignJobGetHandler(ctx: AiDesignContext): Handler {
     const diff =
       proposal === null
         ? {}
-        : await diffFragment(ctx.diffManifests, ctx.activeManifests, tenant, proposal.manifest);
+        : await diffFragment(
+            ctx.diffManifests,
+            ctx.activeManifests,
+            tenant,
+            proposal.manifest,
+            ctx.diffLineage,
+          );
     return json(200, {
       job,
       proposal,
       summary: proposal === null ? null : ctx.summarize(proposal.manifest),
       ...(proposal === null ? {} : schemaFragment(ctx.projectSchema, proposal.manifest)),
       ...diff,
+      ...(proposal === null ? {} : await revisionFragment(ctx.store, tenant, proposal)),
+      ...(proposal === null ? {} : changeSummaryFragment(ctx.summarizeChanges, diff, proposal.manifest)),
     });
   };
 }
@@ -282,7 +526,17 @@ function buildListHandler(ctx: AiDesignContext): Handler {
     if (denial !== null) return denial;
     const tenant = tenantOf(input.principal);
     if (tenant === null) return json(400, { error: "tenant_required" });
-    const page = await ctx.store.list(tenant, readListQuery(input));
+    let page: AiManifestListPage;
+    try {
+      page = await ctx.store.list(tenant, readListQuery(input));
+    } catch {
+      // This handler had no catch at all, so a stored manifest row the contract no longer accepts
+      // escaped as an unclassified 500 — and it is the one of these list routes that is live on a
+      // flag the shipped compose passes (`--ai-design`). The declared consequence is that the design
+      // list is unreadable for that tenant. Named, with no detail: a manifest row quotes a tenant's
+      // own design.
+      return json(500, { error: "manifest_page_unreadable" });
+    }
     return json(200, { data: page.data, page: { nextCursor: page.nextCursor } });
   };
 }
@@ -301,12 +555,15 @@ function buildGetHandler(ctx: AiDesignContext): Handler {
       ctx.activeManifests,
       tenant,
       proposal.manifest,
+      ctx.diffLineage,
     );
     return json(200, {
       proposal,
       summary: ctx.summarize(proposal.manifest),
       ...schemaFragment(ctx.projectSchema, proposal.manifest),
       ...diff,
+      ...(await revisionFragment(ctx.store, tenant, proposal)),
+      ...changeSummaryFragment(ctx.summarizeChanges, diff, proposal.manifest),
     });
   };
 }
@@ -335,6 +592,33 @@ function buildActivateHandler(ctx: AiDesignContext): Handler {
         });
       }
     }
+    // After the review gate, so an unreviewed proposal is told it needs review rather than what is
+    // wrong with it; before `activate`, so a refusal writes nothing and the tenant goes on being
+    // served what it was served (ADR-0470). 422 and not 503: the request was understood and the
+    // manifest is what is wrong, so retrying it unchanged cannot succeed.
+    //
+    // Except for `unknown`, which says the reverse: nothing about the manifest was established —
+    // the check threw something the cache could not classify — so the honest answer is the one the
+    // gateway gives the same condition, a 503 a client may retry (`GATEWAY_BUILD_REFUSALS` marks
+    // `unknown` non-permanent). A 422 there would tell a tenant admin their manifest is wrong while
+    // its sentence tells them to try again.
+    const refusal = await ctx.activationCheck(tenant, current.manifest);
+    if (refusal !== null && refusal.kind === "unknown") {
+      return {
+        kind: "json",
+        status: 503,
+        headers: { "retry-after": ACTIVATION_CHECK_RETRY_AFTER_SECONDS.toString() },
+        body: { error: "activation_check_unavailable", kind: refusal.kind, detail: refusal.sentence },
+      };
+    }
+    if (refusal !== null) {
+      return json(422, {
+        error: "activation_unservable",
+        kind: refusal.kind,
+        detail: refusal.sentence,
+        issues: refusal.issues,
+      });
+    }
     const proposal = await ctx.store.activate(tenant, id);
     if (proposal === null) return json(404, { error: "proposal_not_found", detail: id });
     ctx.onActivated?.(tenant);
@@ -362,8 +646,8 @@ function buildArchiveHandler(ctx: AiDesignContext): Handler {
 
 /**
  * The in-product AI Architect routes to inject via the gateway's `extraRoutes` hook.
- * The table is fixed at seven routes whether or not async mode is wired — the job
- * handlers self-503 — so the route table never varies with deployment config.
+ * The table is fixed at eight routes whether or not async mode is wired — the job
+ * handlers and the revise route self-503 — so the route table never varies with deployment config.
  */
 export function buildAiDesignRoutes(ctx: AiDesignContext): readonly ExtraGatewayRoute[] {
   const v = (
@@ -395,6 +679,11 @@ export function buildAiDesignRoutes(ctx: AiDesignContext): readonly ExtraGateway
       ["v1", "ai", "manifests", { param: "id" }, "archive"],
       buildArchiveHandler(ctx),
     ),
+    {
+      route: route("ai.manifests.revise", "POST", ["v1", "ai", "manifests", { param: "id" }, "revise"]),
+      handler: buildReviseHandler(ctx),
+      refusals: REVISE_ROUTE_REFUSALS,
+    },
   ];
 }
 

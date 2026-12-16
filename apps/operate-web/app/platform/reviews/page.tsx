@@ -3,11 +3,15 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 
 import { Badge } from "@/components/Badge";
+import { DesignSummaryPanel } from "@/components/DesignSummary";
 import { DiffView } from "@/components/DiffView";
+import { RevisionNotice } from "@/components/RevisionNotice";
 import { SchemaView } from "@/components/SchemaView";
 import { Topbar } from "@/components/Topbar";
+import { requestFailureSentence } from "@/lib/request-failure";
 import {
   approveReview,
+  designedByLabel,
   getReview,
   listReviews,
   rejectReview,
@@ -75,7 +79,7 @@ export default function DesignReviewsPage() {
         setItems(page.data);
         setNextCursor(page.nextCursor);
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => setError(requestFailureSentence(e)))
       .finally(() => setBusy(false));
   }, [reviewStatus, tenantId]);
 
@@ -97,7 +101,7 @@ export default function DesignReviewsPage() {
         setItems((prev) => [...prev, ...page.data]);
         setNextCursor(page.nextCursor);
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => setError(requestFailureSentence(e)))
       .finally(() => setLoadingMore(false));
   }, [reviewStatus, tenantId, nextCursor]);
 
@@ -235,7 +239,7 @@ export default function DesignReviewsPage() {
         )}
         {error && (
           <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
-            Could not load design reviews: {error}. Is operate-server running?
+            Could not load design reviews: {error}
           </div>
         )}
 
@@ -378,7 +382,7 @@ function DetailPanel({
   acting: ReviewDecision | null;
   onDecide: (d: ReviewDecision) => void;
 }) {
-  const { review, risk, schema, diff } = detail;
+  const { review, risk, schema, diff, revision } = detail;
   const decided = review.reviewStatus === "approved" || review.reviewStatus === "rejected";
   const high = risk.level === "high";
 
@@ -427,6 +431,20 @@ function DetailPanel({
         <CountPill label="Sensitive fields" value={risk.counts.sensitiveFields} accent={risk.counts.sensitiveFields > 0} />
       </div>
 
+      {revision !== undefined && (
+        <div>
+          <div className="label">Revision</div>
+          <RevisionNotice revision={revision} />
+        </div>
+      )}
+
+      {detail.changeSummary !== undefined && (
+        <div>
+          <div className="label">In plain language</div>
+          <DesignSummaryPanel summary={detail.changeSummary} audience="reviewer" proposalId={review.id} />
+        </div>
+      )}
+
       {diff !== undefined && (
         <div>
           <div className="label">Changes on activation</div>
@@ -452,12 +470,16 @@ function DetailPanel({
             <span className="text-ink-muted">
               by {review.reviewedBy ?? "—"}
               {review.reviewedAt ? ` · ${formatWhen(review.reviewedAt)}` : ""}
+              {designedByLabel(review) !== null ? ` · designed by ${designedByLabel(review) ?? ""}` : ""}
             </span>
           </div>
           {review.reviewNotes && <p className="mt-2 text-ink">{review.reviewNotes}</p>}
         </div>
       ) : (
         <div className="space-y-2">
+          {designedByLabel(review) !== null && (
+            <p className="text-sm text-ink-muted">Designed by {designedByLabel(review)}</p>
+          )}
           <label className="label" htmlFor={`notes-${review.id}`}>
             Review notes
           </label>

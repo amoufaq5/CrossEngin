@@ -8,7 +8,9 @@ import {
   chooseTargetingRule,
   computeStableBucket,
   evaluateTargetingCondition,
+  isConditionEvaluable,
   sortRulesByPriority,
+  type Segment,
   type TargetingContext,
   type TargetingRule,
 } from "./targeting.js";
@@ -369,7 +371,11 @@ describe("chooseTargetingRule", () => {
   };
 
   it("matches nothing for an empty rule set", () => {
-    expect(chooseTargetingRule([], baseContext)).toEqual({ matched: null, excluded: false });
+    expect(chooseTargetingRule([], baseContext)).toEqual({
+      matched: null,
+      excluded: false,
+      unevaluable: null,
+    });
   });
 
   it("returns the first matching rule in priority order", () => {
@@ -448,5 +454,61 @@ describe("chooseTargetingRule", () => {
       },
     };
     expect(chooseTargetingRule([custom], baseContext).matched).toBeNull();
+    expect(chooseTargetingRule([custom], baseContext).unevaluable).toBeNull();
+  });
+
+  // An exclusion this walk cannot answer is reported, never skipped: skipping it grants the flag to
+  // the cohort the rule exists to withhold (ADR-0489).
+  it("stops at an exclusion rule it cannot evaluate and reports it", () => {
+    const custom = {
+      ...base,
+      id: "ftr_h0000001",
+      priority: 1,
+      isExclusion: true,
+      condition: {
+        kind: "custom_predicate" as const,
+        predicate: "tenant.tier == 'trial'",
+        description: "no trials",
+      },
+    };
+    const decision = chooseTargetingRule([custom, base], baseContext);
+    expect(decision).toEqual({ matched: null, excluded: false, unevaluable: custom });
+  });
+
+  it("does not stop at an unevaluable exclusion ranked below a match", () => {
+    const custom = {
+      ...base,
+      id: "ftr_h0000002",
+      priority: 99,
+      isExclusion: true,
+      condition: { kind: "segment_match" as const, segmentId: "fseg_missing01" },
+    };
+    const decision = chooseTargetingRule([custom, base], baseContext);
+    expect(decision.matched?.id).toBe("ftr_a0000001");
+    expect(decision.unevaluable).toBeNull();
+  });
+
+  it("treats a segment as evaluable only when it resolves", () => {
+    const seg = { kind: "segment_match" as const, segmentId: "fseg_known0001" };
+    expect(isConditionEvaluable(seg)).toBe(false);
+    expect(isConditionEvaluable(seg, () => null)).toBe(false);
+    const segment: Segment = {
+      id: "fseg_known0001",
+      tenantId: null,
+      key: "everyone",
+      label: "Everyone",
+      description: "all",
+      kind: "custom_predicate",
+      rules: [{ kind: "all_users" }],
+      createdAt: "2026-05-15T10:00:00.000Z",
+      createdBy: "22222222-2222-2222-2222-222222222222",
+      archivedAt: null,
+    };
+    expect(isConditionEvaluable(seg, () => segment)).toBe(true);
+    const nested: Segment = {
+      ...segment,
+      rules: [{ kind: "custom_predicate", predicate: "x", description: "" }],
+    };
+    expect(isConditionEvaluable(seg, () => nested)).toBe(false);
   });
 });

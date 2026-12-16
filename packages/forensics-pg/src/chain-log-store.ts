@@ -1,8 +1,16 @@
 import { sha256 } from "@crossengin/crypto";
-import type { PgConnection } from "@crossengin/kernel-pg";
+import {
+  numericIdentity,
+  readRowsWithUnreadable,
+  type PgConnection,
+  type UnreadableRow,
+} from "@crossengin/kernel-pg";
 import {
   GENESIS_HASH,
   buildChainEntry,
+  checkpointAnchorsBoundedProof,
+  earliestChainBreak,
+  verifyChainEntryHashes,
   verifyChainIntegrity,
   type ChainCheckpoint,
   type ChainedLogEntry,
@@ -20,9 +28,10 @@ import {
   type ChainAppendInput,
 } from "./records.js";
 import {
-  checkpointFromChain,
+  checkpointFromTail,
   verifyChainSuffix,
   type ChainSuffixVerdict,
+  type ChainTail,
   type CheckpointMeta,
 } from "./checkpoint.js";
 import type { ChainSigner } from "./signer.js";
@@ -33,13 +42,123 @@ const TABLE = "forensic_chain_entries";
 const READ_COLUMNS = `sequence_number, kind, recorded_at, actor_reference, payload_sha256,
   payload_size_bytes, prior_entry_hash, entry_hash, signing_key_fingerprint, signature`;
 
-export interface ChainTail {
-  readonly sequenceNumber: number;
-  readonly entryHash: string;
-}
-
 export interface PostgresChainLogStoreOptions {
   readonly schema?: string;
+}
+
+/**
+ * A chain as it reads: the entries the contract can represent, and every row it refuses.
+ *
+ * The pair rather than `readonly ChainedLogEntry[]` because **every caller of this read is a
+ * verifier** — the signature check, the integrity fold, the hourly proof, the `verify-chain`
+ * subcommand and the certification audit control — so a row this reader drops or throws on is not a
+ * detail of the read, it is the thing those callers exist to find. `.map(rowToChainEntry)` threw out
+ * of the whole array, and ADR-0373 measured what that costs: blanking `actor_reference` is a
+ * signature-breaking tamper **inside the signed bytes** which no CHECK refused, and the one check
+ * that could catch it (`verifyStoredChainSignatures`, the only check in this stack binding an
+ * entry's stored columns to its content — ADR-0371) reaches that content through this mapper. So the
+ * tamper prevented its own detector from running, and an hourly `sev1` became one `console.error`
+ * per hour, for ever.
+ *
+ * An unreadable row here is **conclusive** rather than inferred (ADR-0322's axis): both append paths
+ * parse `ChainAppendInputSchema` before any statement, so a stored row this reader refuses cannot
+ * have been written by this code.
+ */
+export interface ChainRead {
+  readonly entries: readonly ChainedLogEntry[];
+  readonly unreadable: readonly UnreadableRow[];
+}
+
+/**
+ * The verdict an unreadable row forces, or `null` when every row read.
+ *
+ * Unreadable rows take precedence over the fold's own answer, unconditionally, and that is the
+ * decision rather than an ordering preference: **a fold over a chain with a row missing is not a
+ * fold over that chain.** `verifyChainIntegrity` walks the entries it was given, so a refused row
+ * reads to it as a `sequence gap` — which is a true statement about the array and a false one about
+ * the table, and it sends an operator to look for a deleted entry when the entry is present and
+ * malformed. Naming the row that is there is ADR-0334's rule: a remedy that cannot work is worse
+ * than none.
+ *
+ * `brokenAt` is the first unreadable row's sequence, which reads because the column is
+ * `BIGINT NOT NULL CHECK (sequence_number >= 0)` — the one field that always answers is the one that
+ * says which row to go and look at. `null` where even that did not read, rather than a fabricated
+ * position.
+ *
+ * **`BIGINT` and not `INTEGER`, which this comment used to say, and the difference is the whole
+ * reason `numericIdentity` has two arms**: node-postgres returns a `BIGINT` as a **string** and an
+ * `INTEGER` as a number (measured on PG 16.13: `select 7::bigint` → `"7"`, `select 7::integer` → `7`;
+ * ADR-0331), so the identity arrives here as `"42"` and it is the string arm that reads it. Citing
+ * the number arm named the one shape this column never produces — and `Number("42")` works either
+ * way, so nothing fails; what a reader would take away is that one `typeof` predicate would do.
+ */
+export function unreadableEntryVerdict(
+  unreadable: readonly UnreadableRow[],
+): ChainSuffixVerdict | null {
+  const first = unreadable[0];
+  if (first === undefined) return null;
+  const at = first.identity === null ? Number.NaN : Number(first.identity);
+  return {
+    valid: false,
+    brokenAt: Number.isInteger(at) ? at : null,
+    reason: `${String(unreadable.length)} entr${unreadable.length === 1 ? "y" : "ies"} the contract refuses (first: ${first.detail})`,
+  };
+}
+
+/**
+ * The link fold from genesis **and** the content-hash check, reporting whichever breaks first.
+ *
+ * The link fold alone compares a stored `priorEntryHash` against a stored `entryHash` and
+ * recomputes neither, so an `entry_hash` rewritten at the tail — where no later entry links to it —
+ * passed it and every signature, and the next append chained from the forged value. Measured before
+ * this: link fold `valid`, signatures `valid`. One spelling for every verifier that folds a whole
+ * chain, so the hourly proof, `verify-chain` and the checkpoint scheduler cannot disagree about it.
+ */
+export function foldWithContent(entries: readonly ChainedLogEntry[]): ChainSuffixVerdict {
+  return earliestChainBreak(verifyChainIntegrity(entries), verifyChainEntryHashes(entries));
+}
+
+/** The bounded form: the suffix fold from an anchor, and the content of the suffix it read. */
+export function foldSuffixWithContent(
+  entries: readonly ChainedLogEntry[],
+  opts: { readonly fromSequence: number; readonly priorRootHash: string },
+): ChainSuffixVerdict {
+  return earliestChainBreak(verifyChainSuffix(entries, opts), verifyChainEntryHashes(entries));
+}
+
+/**
+ * One spelling of the read, so `loadChain` and `loadFrom` cannot come to disagree about what a
+ * refused row is. `detail` carries no value from the row by construction (`unreadableDetail`), which
+ * is what makes it safe to interpolate into a verdict a log line and a stored record both carry.
+ */
+function readChain(rows: readonly Record<string, unknown>[]): ChainRead {
+  const { records, unreadable } = readRowsWithUnreadable(rows, rowToChainEntry, (row) =>
+    numericIdentity(row, "sequence_number"),
+  );
+  return { entries: records, unreadable };
+}
+
+/**
+ * A bounded verification was asked for against an anchor nothing vouched for.
+ *
+ * An `Error` and not a `ChainSuffixVerdict`, for the reason stated at `verifyFromCheckpoint`: a
+ * verdict says something about the **chain**, and this says the verification could not be performed.
+ * The message names the provenance it got — including the word `absent`, which is the state every
+ * checkpoint written before ADR-0371 is in and is a different fact from a row that states
+ * `unverified`.
+ */
+export class ChainAnchorNotVerified extends Error {
+  constructor(
+    readonly sequenceNumber: number,
+    readonly provenance: ChainCheckpoint["provenance"],
+  ) {
+    super(
+      `cannot bound a verification on the checkpoint at sequence ${sequenceNumber.toString()}: ` +
+        `its provenance is ${provenance ?? "absent"}, so nothing vouched for the prefix it anchors. ` +
+        `Fold from genesis instead, or verify and re-anchor that scope first.`,
+    );
+    this.name = "ChainAnchorNotVerified";
+  }
 }
 
 /**
@@ -68,7 +187,7 @@ export class PostgresChainLogReader {
     }
   }
 
-  async loadChain(tenantId: string | null): Promise<readonly ChainedLogEntry[]> {
+  async loadChain(tenantId: string | null): Promise<ChainRead> {
     const scope = scopeFilter(tenantId);
     return this.scoped(tenantId, async (tx) => {
       const result = await tx.query<Record<string, unknown>>(
@@ -76,14 +195,13 @@ export class PostgresChainLogReader {
          WHERE ${scope.sql} ORDER BY sequence_number ASC`,
         scope.params,
       );
-      return result.rows.map((row) => rowToChainEntry(row));
+      return readChain(result.rows);
     });
   }
 
-  async verify(
-    tenantId: string | null,
-  ): Promise<{ readonly valid: boolean; readonly brokenAt: number | null; readonly reason?: string }> {
-    return verifyChainIntegrity(await this.loadChain(tenantId));
+  async verify(tenantId: string | null): Promise<ChainSuffixVerdict> {
+    const read = await this.loadChain(tenantId);
+    return unreadableEntryVerdict(read.unreadable) ?? foldWithContent(read.entries);
   }
 
   async tail(tenantId: string | null): Promise<ChainTail | null> {
@@ -91,10 +209,7 @@ export class PostgresChainLogReader {
   }
 
   /** The chain suffix at or after `fromSequence`, ordered — the input to a checkpoint-anchored verify. */
-  async loadFrom(
-    tenantId: string | null,
-    fromSequence: number,
-  ): Promise<readonly ChainedLogEntry[]> {
+  async loadFrom(tenantId: string | null, fromSequence: number): Promise<ChainRead> {
     const scope = scopeFilter(tenantId, 2);
     return this.scoped(tenantId, async (tx) => {
       const result = await tx.query<Record<string, unknown>>(
@@ -102,37 +217,89 @@ export class PostgresChainLogReader {
          WHERE sequence_number >= $1 AND ${scope.sql} ORDER BY sequence_number ASC`,
         [fromSequence, ...scope.params],
       );
-      return result.rows.map((row) => rowToChainEntry(row));
+      return readChain(result.rows);
     });
   }
 
   /**
    * O(suffix) integrity check: loads only the entries strictly after the checkpoint (the checkpoint's own
    * entry is the anchor, at `checkpoint.rootHash`) and folds them forward via `verifyChainSuffix`.
+   *
+   * **Refuses an anchor whose provenance does not admit a bounded proof**, which is ADR-0371's
+   * defect through a second door. That increment made the bounded arm of
+   * `verifyChainFromCheckpoint` reachable only behind `checkpointAnchorsBoundedProof`, and this
+   * method was the other bounded-verify entry point: it took a caller-supplied `ChainCheckpoint` of
+   * **any** provenance, handed the suffix to `verifyChainSuffix` and consulted `provenance`
+   * nowhere — and `verifyChainSuffix` answers `{valid: true}` over an empty suffix, so a stale
+   * anchor over a forged prefix read as verified having examined nothing. Found by auditing
+   * ADR-0371 rather than by using it.
+   *
+   * It **throws** rather than answering `{valid: false}`, and the distinction is ADR-0371's own
+   * refused-versus-error split one layer down: a `false` verdict says *this chain did not verify*
+   * and names where it broke, while the truth here is that the verification could not be performed
+   * — which asserts nothing about the chain. Returning `valid: false` would report a tamper for a
+   * configuration problem, and `reason` is the field a reader would then have to disambiguate from
+   * a real `sequence gap`.
+   *
+   * A **backstop** rather than the gate: `verifyChainFromCheckpoint` adjudicates before it reaches
+   * any reader, so nothing in the serving binary can meet this refusal — `dischargeAbac`'s shape,
+   * and ADR-0369's `sessionScope` throw kept as a backstop the live path can no longer reach. What
+   * makes it worth having is that this class is the auditor-facing reader `runVerifyChain` and
+   * `chain-verify.ts` both construct, so the method sits in the serving process one call away from
+   * reintroducing exactly the unsoundness ADR-0371 closed — and **no workspace rule covers it**,
+   * because `pg-unreachable-stores.ts` asks which exported *class* has no caller and not which
+   * *method* (the gap CLAUDE.md already records for `PostgresDataKeyStore.destroy`).
+   *
+   * Not deleted, though it is callerless outside its own tests: the fold is the primitive and the
+   * fold is sound. What was wrong is that the name claimed an adjudication the body did not
+   * perform, so deleting it would send the next auditor to re-implement it — ungated.
    */
   async verifyFromCheckpoint(
     tenantId: string | null,
     checkpoint: ChainCheckpoint,
   ): Promise<ChainSuffixVerdict> {
+    if (!checkpointAnchorsBoundedProof(checkpoint.provenance)) {
+      throw new ChainAnchorNotVerified(checkpoint.sequenceNumber, checkpoint.provenance);
+    }
     const fromSequence = checkpoint.sequenceNumber + 1;
-    const entries = await this.loadFrom(tenantId, fromSequence);
-    return verifyChainSuffix(entries, { fromSequence, priorRootHash: checkpoint.rootHash });
+    const read = await this.loadFrom(tenantId, fromSequence);
+    return (
+      unreadableEntryVerdict(read.unreadable) ??
+      foldSuffixWithContent(read.entries, { fromSequence, priorRootHash: checkpoint.rootHash })
+    );
   }
 
   /**
-   * Builds a `ChainCheckpoint` at the current chain tail. It does NOT persist — hand the result to a
-   * `PostgresChainCheckpointStore.record` to durably anchor it. Throws on an empty chain (nothing to anchor).
+   * Builds a `ChainCheckpoint` at the current chain tail, for a caller that holds no tail of its own.
+   * It does NOT persist — hand the result to a `PostgresChainCheckpointStore.record` to durably
+   * anchor it. Throws on an empty chain (nothing to anchor).
+   *
+   * It reads the **tail** (one row) and not the chain. That is not only cheaper: a caller that has
+   * just verified a chain must anchor at the tail its verification covered, so it should build from
+   * that tail through `checkpointFromTail` rather than call this and have a second read choose the
+   * sequence — which is what stamped entries appended during a verification as verified (ADR-0371).
+   * This method is for the caller with nothing verified and nothing in hand, and `provenance` is
+   * required precisely so that caller has to say so.
+   *
+   * `provenance` is carried from the caller and deliberately **not** derived here: this class holds
+   * no keys — by design, so that an auditor can read a chain it cannot write — and the hash links
+   * alone cannot earn one, since `verifyChainIntegrity` compares a stored `priorEntryHash` against a
+   * stored `entryHash` and recomputes neither. Only the signature binds an entry to its content.
    */
   async createCheckpoint(
     tenantId: string | null,
-    meta: { checkpointedBy: string } & Partial<CheckpointMeta>,
+    meta: Pick<CheckpointMeta, "checkpointedBy" | "provenance"> & Partial<CheckpointMeta>,
   ): Promise<ChainCheckpoint> {
-    const entries = await this.loadChain(tenantId);
-    return checkpointFromChain(entries, {
+    const tail = await this.tail(tenantId);
+    if (tail === null) {
+      throw new Error("cannot checkpoint an empty chain");
+    }
+    return checkpointFromTail(tail, {
       checkpointedBy: meta.checkpointedBy,
       checkpointedAt: meta.checkpointedAt ?? new Date().toISOString(),
       externalAnchorReference: meta.externalAnchorReference,
       algorithm: meta.algorithm,
+      provenance: meta.provenance,
     });
   }
 

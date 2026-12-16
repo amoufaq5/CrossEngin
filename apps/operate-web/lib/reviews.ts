@@ -4,7 +4,9 @@
 // there are no CORS concerns. All paths hit /api/v1/platform/design-reviews...
 
 import type { ManifestDiffView } from "@/components/DiffView";
+import type { ChangeSummary } from "@/lib/change-summary";
 import type { ManifestView } from "@/components/SchemaView";
+import type { RevisionFragment } from "@/lib/revision";
 import { handleUnauthorized } from "@/lib/unauthorized";
 
 export type { ManifestDiffView, ManifestView };
@@ -25,8 +27,26 @@ export interface Review {
   readonly reviewedAt: string | null;
   readonly reviewNotes: string | null;
   readonly providerLabel: string | null;
+  /**
+   * The principal that requested the design. `null` for a proposal stored before the server
+   * recorded it; **absent** from a server older than the field. The two are rendered differently by
+   * `designedByLabel`, because "nobody recorded it" and "this server does not say" are different
+   * facts and only the first is about the proposal (ADR-0331's distinction, at the wire).
+   */
+  readonly designedBy?: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+}
+
+/**
+ * The "designed by" clause shown beside "reviewed by" (ADR-0435 Q3, closed by ADR-0478), or `null`
+ * when the server does not send the field and so there is nothing to say. A reviewer deciding on a
+ * proposal is the second pair of eyes; showing the first pair is what lets them see that they are
+ * not also the designer before the server's `designer_cannot_approve` tells them after the click.
+ */
+export function designedByLabel(review: Pick<Review, "designedBy">): string | null {
+  if (!("designedBy" in review) || review.designedBy === undefined) return null;
+  return review.designedBy === null || review.designedBy.trim() === "" ? "not recorded" : review.designedBy;
 }
 
 /** The detail endpoint is the only one that ships the manifest document. */
@@ -72,6 +92,13 @@ export interface ReviewDetail {
   readonly schema?: ManifestView;
   /** Absent when the server has no differ wired — render nothing. */
   readonly diff?: ManifestDiffView;
+  /**
+   * Present only when the proposal revises another (ADR-0493). The diff above compares it with what
+   * the tenant is served, which for a revision of a draft is not what it was revised from.
+   */
+  readonly revision?: RevisionFragment;
+  /** The diff in plain language (ADR-0494); absent with the diff, or from an older server. */
+  readonly changeSummary?: ChangeSummary;
 }
 
 export interface ReviewCounts {

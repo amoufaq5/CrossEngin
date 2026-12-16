@@ -37,11 +37,70 @@ export interface LifecycleChangeView {
   readonly detail: string;
 }
 
+export interface RoleChangeView {
+  readonly role: string;
+  readonly inheritsGained: ReadonlyArray<string>;
+  readonly inheritsLost: ReadonlyArray<string>;
+}
+
+export interface ObligationChangeView {
+  readonly entity: string;
+  readonly operation: string;
+  readonly from: string | null;
+  readonly to: string | null;
+}
+
+/**
+ * What the left-hand side of the comparison was. `deployment_manifest` is a tenant's first
+ * activation compared against what it is served today; `unreadable` is a live system that could not
+ * be read, which this page used to call "the first system for this tenant".
+ */
+export type DiffBaselineView = "active_manifest" | "deployment_manifest" | "unreadable" | "none";
+
 export interface DiffCountsView {
   readonly added: number;
   readonly removed: number;
   readonly modified: number;
   readonly warnings: number;
+}
+
+/**
+ * One manifest section that differs, as the kernel's section census reports it. The five layers
+ * above cover entities, relations, roles, permissions and workflows; this is what tells a reviewer
+ * about the other twelve, two of which (`jobs`, `views`) are served by the shipped packs.
+ *
+ * `mayWithhold` is the kernel's own `manifestSectionChangeMayWithhold` — a *may*, because a
+ * changed view can have dropped the column that made a filter serveable and a changed role can
+ * have moved a label, and nothing short of re-diffing the section tells those apart.
+ *
+ * `membersKeyed === false` is `relations` alone, whose members have no name to report; its empty
+ * lists mean "there is no key to name" and never "nothing changed", so the counts are what a
+ * reader acts on.
+ */
+export interface SectionChangeView {
+  readonly section: string;
+  readonly reach: string;
+  /**
+   * The server's own sentence for this reach. This file used to hold a `Record<string, string>`
+   * keyed on the bare `reach` string, and that copy was the **live** one — the one a reviewer
+   * reads — while the kernel's map had no non-test reader at all. Its two non-served sentences
+   * each dropped a different clause, between them exactly the two facts that separate
+   * `validated_only` from `unread`, and both said "runtime" where the measured axis is the
+   * *request path*. So the fix is to send the sentence rather than fence the copy.
+   *
+   * Optional, and the fallback is the bare `reach` rather than a sentence: a server that predates
+   * the field would otherwise be papered over with prose this file invented, which is the state
+   * being left. Saying less beats saying something false.
+   */
+  readonly reachNote?: string;
+  readonly presence: string;
+  readonly membersKeyed: boolean;
+  readonly mayWithhold: boolean;
+  readonly added: ReadonlyArray<string>;
+  readonly removed: ReadonlyArray<string>;
+  readonly changed: ReadonlyArray<string>;
+  readonly countBefore: number;
+  readonly countAfter: number;
 }
 
 export interface ManifestDiffView {
@@ -58,6 +117,12 @@ export interface ManifestDiffView {
   readonly rolesRemoved: ReadonlyArray<string>;
   readonly lifecycleChanges: ReadonlyArray<LifecycleChangeView>;
   readonly counts: DiffCountsView;
+  /** Absent from a server that predates the section census; an absent field reads as today's page. */
+  readonly sectionChanges?: ReadonlyArray<SectionChangeView>;
+  /** The three below are absent from a server that predates them, and then nothing is rendered. */
+  readonly roleChanges?: ReadonlyArray<RoleChangeView>;
+  readonly obligationChanges?: ReadonlyArray<ObligationChangeView>;
+  readonly baseline?: DiffBaselineView;
 }
 
 /**
@@ -97,19 +162,55 @@ function humanize(token: string): string {
   return token.replace(/_/g, " ");
 }
 
+/**
+ * An incomparable diff is three different facts, and only one of them is "first system". The
+ * first-system sentence is said only when the server says there was no live manifest; a server that
+ * predates `baseline` gets the sentence that is true of every case, rather than the one that was
+ * false whenever the live system could not be read.
+ */
+const INCOMPARABLE_SENTENCE: Readonly<Record<DiffBaselineView, { title: string; body: string }>> = {
+  none: {
+    title: "This is the first system for this tenant",
+    body: "There is nothing to compare against. Everything in the schema below is new.",
+  },
+  unreadable: {
+    title: "The live system could not be read",
+    body: "This tenant may already be serving a system. Nothing below is compared against it — do not read this as a first activation.",
+  },
+  active_manifest: {
+    title: "The live system could not be compared",
+    body: "This tenant serves a system whose manifest, or this proposal's, could not be parsed for comparison.",
+  },
+  deployment_manifest: {
+    title: "No comparison against the deployment's system",
+    body: "The deployment's own manifest could not be compared with this proposal.",
+  },
+};
+
 export function DiffView({ diff }: { diff: ManifestDiffView }) {
   if (!diff.comparable) {
+    const sentence =
+      diff.baseline === undefined
+        ? { title: "No comparison available", body: "The server sent no comparison for this proposal." }
+        : INCOMPARABLE_SENTENCE[diff.baseline];
     return (
       <div className="rounded-xl border border-line bg-surface-soft px-4 py-3">
-        <p className="text-sm font-semibold text-ink">This is the first system for this tenant</p>
-        <p className="mt-1 text-sm text-ink-muted">
-          There is nothing to compare against. Everything in the schema below is new.
-        </p>
+        <p className="text-sm font-semibold text-ink">{sentence.title}</p>
+        <p className="mt-1 text-sm text-ink-muted">{sentence.body}</p>
       </div>
     );
   }
 
-  if (diff.impact === "none") {
+  const roleChanges = diff.roleChanges ?? [];
+  const obligationChanges = diff.obligationChanges ?? [];
+
+  const sectionChanges = diff.sectionChanges ?? [];
+
+  // "No changes" is a claim about the whole manifest, so it may not be made while a section
+  // differs. The guard is here as well as on the server because a server that reports the
+  // sections without folding them into `impact` would otherwise have this page contradict its
+  // own payload.
+  if (diff.impact === "none" && sectionChanges.length === 0) {
     return (
       <div className="rounded-xl border border-line bg-surface-soft px-4 py-3">
         <p className="text-sm font-semibold text-ink">No changes</p>
@@ -120,12 +221,32 @@ export function DiffView({ diff }: { diff: ManifestDiffView }) {
     );
   }
 
-  const breaking = diff.impact === "breaking";
+  // `diff.impact` as the server computed it, and deliberately **not** re-derived from
+  // `sectionChanges` here. The census is coarse by design, and the server suppresses its upgrade
+  // for the five sections a detail layer reads — so folding it again on this side applies a rule
+  // the server rejected, with a measured consequence: adding one *optional field* changes the
+  // `entities` section, `entities` is served, so the census answers may-withhold and this page
+  // would read `breaking` over a server that says `additive`. Measured against the real
+  // `diffManifests`, which is why there is no second fold left. The `No changes` guard above is a
+  // different thing and stays: it reads `sectionChanges` for its *presence*, not its verdict, and
+  // keeps this page from claiming nothing changed if it is ever served by a build whose `impact`
+  // predates the census.
+  const impact = diff.impact;
+  const breaking = impact === "breaking";
   const entitiesChanged =
     diff.entitiesAdded.length + diff.entitiesRemoved.length + diff.entitiesModified.length > 0;
 
   return (
     <div className="space-y-5">
+      {diff.baseline === "deployment_manifest" && (
+        <div className="rounded-xl border border-line bg-surface-soft px-4 py-3">
+          <p className="text-sm font-semibold text-ink">First activation for this tenant</p>
+          <p className="mt-1 text-sm text-ink-muted">
+            Compared against the deployment&apos;s own system, which this tenant is served today. A
+            removal below is something the tenant has now and will lose.
+          </p>
+        </div>
+      )}
       <div
         className={`rounded-xl px-4 py-3 ${
           breaking ? "bg-brand-50 ring-1 ring-brand-200" : "bg-emerald-50 ring-1 ring-emerald-200"
@@ -139,7 +260,7 @@ export function DiffView({ diff }: { diff: ManifestDiffView }) {
                 : "bg-white text-emerald-700 ring-1 ring-emerald-600/30"
             }`}
           >
-            {diff.impact}
+            {impact}
           </span>
           <span
             className={`text-sm font-semibold ${breaking ? "text-brand-700" : "text-emerald-800"}`}
@@ -198,9 +319,77 @@ export function DiffView({ diff }: { diff: ManifestDiffView }) {
         </div>
       )}
 
+      {roleChanges.length > 0 && <RoleInheritanceChanges changes={roleChanges} />}
+
+      {obligationChanges.length > 0 && <ObligationChanges changes={obligationChanges} />}
+
       {diff.lifecycleChanges.length > 0 && <LifecycleChanges changes={diff.lifecycleChanges} />}
+
+      {sectionChanges.length > 0 && <SectionChanges changes={sectionChanges} />}
     </div>
   );
+}
+
+function SectionChanges({ changes }: { changes: ReadonlyArray<SectionChangeView> }) {
+  return (
+    <div>
+      <div className="label">Manifest sections</div>
+      <ul className="divide-y divide-line rounded-xl border border-line">
+        {changes.map((change) => (
+          <li key={change.section} className="flex flex-wrap items-start gap-3 px-4 py-3">
+            <span
+              className={`mt-0.5 inline-flex shrink-0 items-center rounded-md px-2 py-0.5 font-mono text-[11px] font-bold ${
+                change.mayWithhold
+                  ? "bg-brand text-white ring-1 ring-brand-700"
+                  : "bg-surface-sunken text-ink-muted ring-1 ring-line"
+              }`}
+            >
+              {change.section}
+            </span>
+            <div className="min-w-0 flex-1 space-y-1">
+              <p
+                className={`text-sm font-medium ${
+                  change.mayWithhold ? "text-brand-700" : "text-ink"
+                }`}
+              >
+                {sectionSentence(change)}
+              </p>
+              {change.membersKeyed ? (
+                <div className="space-y-1">
+                  <ChipRow label="Added" names={change.added} tone="positive" />
+                  <ChipRow label="Removed" names={change.removed} tone="danger" />
+                  <ChipRow label="Changed" names={change.changed} tone="danger" />
+                </div>
+              ) : null}
+              <p className="text-[11px] text-ink-faint">{change.reachNote ?? change.reach}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * Says what is known and never more. An unkeyed section gets counts because it has no member to
+ * name, and `presence` gets its own sentence because `{}` and an absent key are different
+ * manifests to `manifestHash` while neither has a member to list.
+ */
+function sectionSentence(change: SectionChangeView): string {
+  if (change.presence === "added") {
+    return `${change.section} is declared where the active system declares none (${change.countAfter.toString()} entries).`;
+  }
+  if (change.presence === "removed") {
+    return `${change.section} is no longer declared (${change.countBefore.toString()} entries go away).`;
+  }
+  if (!change.membersKeyed) {
+    return `${change.section} changed — ${change.countBefore.toString()} entries become ${change.countAfter.toString()}; its members carry no name to list.`;
+  }
+  const parts: string[] = [];
+  if (change.added.length > 0) parts.push(`${change.added.length.toString()} added`);
+  if (change.removed.length > 0) parts.push(`${change.removed.length.toString()} removed`);
+  if (change.changed.length > 0) parts.push(`${change.changed.length.toString()} changed`);
+  return `${change.section}: ${parts.join(", ")}.`;
 }
 
 function WarningRow({ warning }: { warning: DiffWarningView }) {
@@ -413,6 +602,42 @@ function RelationChanges({ changes }: { changes: ReadonlyArray<RelationChangeVie
             </li>
           );
         })}
+      </ul>
+    </div>
+  );
+}
+
+function RoleInheritanceChanges({ changes }: { changes: ReadonlyArray<RoleChangeView> }) {
+  return (
+    <div>
+      <div className="label">Role inheritance</div>
+      <div className="space-y-2 rounded-xl border border-line bg-white px-4 py-3">
+        {changes.map((c) => (
+          <div key={c.role} className="space-y-1">
+            <span className="font-mono text-xs font-semibold text-ink">{c.role}</span>
+            <ChipRow label="Inherits" names={c.inheritsGained} tone="danger" />
+            <ChipRow label="No longer" names={c.inheritsLost} tone="danger" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ObligationChanges({ changes }: { changes: ReadonlyArray<ObligationChangeView> }) {
+  return (
+    <div>
+      <div className="label">ABAC obligations</div>
+      <ul className="divide-y divide-line rounded-xl border border-line">
+        {changes.map((c, i) => (
+          <li key={`${c.entity}-${c.operation}-${i}`} className="flex flex-wrap items-baseline gap-2 px-4 py-2">
+            <span className="font-mono text-xs font-semibold text-ink">{c.entity}</span>
+            <span className="text-[11px] font-bold uppercase tracking-wide text-ink-muted">{c.operation}</span>
+            <span className="text-xs text-brand-700">
+              {c.from ?? "none"} → {c.to ?? "none — the grant becomes unconditional"}
+            </span>
+          </li>
+        ))}
       </ul>
     </div>
   );

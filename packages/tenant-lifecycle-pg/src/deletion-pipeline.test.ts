@@ -1,6 +1,9 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
 import {
+  PIPELINE_ERASES_UNCONDITIONALLY,
+  SELF_EXEMPTION_BY_DISPOSITION,
   readRecordStorage,
+  tenantWideErasureRefusal,
   verifyTombstoneHashes,
   type DeletionAttestation,
   type DeletionCapabilities,
@@ -17,6 +20,7 @@ import {
   type BootSchemaDeletionInput,
   type SchemaEraserWithin,
 } from "./deletion-pipeline.js";
+import { deletionRefusalDisposition } from "./deletion-retry.js";
 import { PostgresLifecycleEventStore } from "./lifecycle-event-store.js";
 import {
   RETAINED_SHARED_TABLES,
@@ -334,6 +338,121 @@ describe("deleteTenantAtomically", () => {
     expect(h.calls).toEqual([]);
   });
 
+  it("refuses a declaration that calls a performed subsystem present_not_erased, at the input stage", async () => {
+    // The half-widened predicate. This check was `capabilities[subsystem] !== "absent"`, written
+    // when `absent` was the only self-exempting disposition — so the fourth one passed it and the
+    // refusal moved to `assemble`, where the assembler re-parses the declaration and refuses it for
+    // the same reason. Never a hole, and a stage regression is not nothing: the input stage is
+    // settled before the transaction opens, so a refusal there costs no statement and no lock, and
+    // `inputRefusals`' own doc claims both.
+    const h = harness({}, { sharedRows: SHARED_ROWS });
+    const out = await deleteTenantAtomically(
+      h.conn,
+      h.store,
+      h.erase,
+      inputOf({ capabilities: { ...CAPABILITIES, tenant_schema: "present_not_erased" } }),
+    );
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.refusals.map((r) => r.stage)).toEqual(["input"]);
+    expect(out.refusals.map((r) => r.reason)).toEqual(["performed_subsystem_self_exempted"]);
+    // The claim clause comes from the contracts map, so this sentence and the schema's parse issue
+    // cannot disagree about what the disposition asserts.
+    expect(out.refusals[0]?.detail).toContain(
+      SELF_EXEMPTION_BY_DISPOSITION.present_not_erased ?? "",
+    );
+    expect(h.calls).toEqual([]);
+  });
+
+  it("settles the whole 2 × 2 at the input stage, so neither half can be the wired one", async () => {
+    // Two performed subsystems against two self-exempting dispositions. The defect was one cell of
+    // four reaching a different stage, so asserting a cell is what let three pass for one.
+    for (const subsystem of PIPELINE_PERFORMED_SUBSYSTEMS) {
+      for (const disposition of ["absent", "present_not_erased"] as const) {
+        const h = harness({}, { sharedRows: SHARED_ROWS });
+        const out = await deleteTenantAtomically(
+          h.conn,
+          h.store,
+          h.erase,
+          inputOf({ capabilities: { ...CAPABILITIES, [subsystem]: disposition } }),
+        );
+        const label = `${subsystem}=${disposition}`;
+        expect(out.ok, label).toBe(false);
+        if (out.ok) continue;
+        expect(out.refusals.map((r) => r.stage), label).toEqual(["input"]);
+        expect(out.refusals.map((r) => r.reason), label).toEqual([
+          "performed_subsystem_self_exempted",
+        ]);
+        // Nothing ran: the whole claim `inputRefusals` makes about itself.
+        expect(h.calls, label).toEqual([]);
+      }
+    }
+  });
+
+  it("refuses a kind a tenant-wide erasure cannot perform, before a statement runs", async () => {
+    // The live defect: the asynchronous runner hardcoded this kind, so every verified Article 17
+    // request destroyed the whole tenant under a signed proof saying one person's data was erased.
+    // Nothing could catch it downstream — the kind's only refinement is that it reference a
+    // deletion request, which it did, so the proof parsed, verified and anchored.
+    for (const kind of ["data_subject_erasure", "user_deletion", "abandoned_export_purge"] as const) {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf({ kind }));
+      expect(out.ok, kind).toBe(false);
+      if (out.ok) continue;
+      expect(out.refusals.map((r) => r.stage), kind).toEqual(["input"]);
+      expect(out.refusals.map((r) => r.reason), kind).toEqual(["kind_claims_a_narrower_subject"]);
+      // The sentence comes from the contracts map, so the refusal and the contract cannot
+      // disagree about why the claim is wrong.
+      expect(out.refusals[0]?.detail, kind).toContain(tenantWideErasureRefusal(kind) ?? "");
+      // Returned, not thrown, and before the transaction opened — which is what makes it
+      // deterministic for the runner, which files a return as `rejected` and strands a throw.
+      expect(h.calls, kind).toEqual([]);
+    }
+  });
+
+  it("admits both kinds a tenant-wide erasure does perform", async () => {
+    // The complement, so the refusal above cannot be a blanket one: a fence that refused every
+    // kind would pass the test above and break every deletion.
+    for (const kind of ["tenant_deletion", "scheduled_purge"] as const) {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf({ kind }));
+      expect(out.ok, kind).toBe(true);
+    }
+  });
+
+  it("refuses a subject named on a tenant-wide erasure — the wrong fix for the refusal above", async () => {
+    // Nobody passes this field today. It is fenced because it is the shape a future reader reaches
+    // for on seeing `subjectIdentifier?` unsupplied: naming a subject on a proof whose scope is
+    // every table would make the record read as a per-subject erasure that *verifies*, where the
+    // unlabelled one at least lets a reader see that scope and claim disagree (ADR-0337).
+    const h = harness({}, { sharedRows: SHARED_ROWS });
+    const out = await deleteTenantAtomically(
+      h.conn,
+      h.store,
+      h.erase,
+      inputOf({ kind: "tenant_deletion", subjectIdentifier: "subject-42" }),
+    );
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.refusals.map((r) => r.stage)).toEqual(["input"]);
+    expect(out.refusals.map((r) => r.reason)).toEqual(["subject_named_on_a_tenant_wide_erasure"]);
+    // It must not echo the subject it refused: the value is a data subject's identifier and the
+    // refusal reaches a log line and an HTTP body (ADR-0373's rule for `unreadableDetail`).
+    expect(out.refusals[0]?.detail).not.toContain("subject-42");
+    expect(h.calls).toEqual([]);
+  });
+
+  it("names the performed subsystems the same way the contracts package does", () => {
+    // The fence across the cycle: `PIPELINE_ERASES_UNCONDITIONALLY` is a second hand-written spelling
+    // of this derivation, in the package the pipeline imports, so it cannot read the derivation and
+    // nothing but a test on this side can compare them. Same relationship `pg-column-coverage.ts`
+    // has to `META_TABLES` (ADR-0333).
+    const declaredPerformed = Object.entries(PIPELINE_ERASES_UNCONDITIONALLY)
+      .filter(([, because]) => because !== null)
+      .map(([subsystem]) => subsystem);
+    expect([...declaredPerformed].sort()).toEqual([...PIPELINE_PERFORMED_SUBSYSTEMS].sort());
+  });
+
   it("refuses a declaration that calls a performed subsystem absent", async () => {
     const h = harness({}, { sharedRows: SHARED_ROWS });
     const out = await deleteTenantAtomically(
@@ -349,7 +468,7 @@ describe("deleteTenantAtomically", () => {
     expect(out.refusals).toEqual([
       {
         stage: "input",
-        reason: "performed_subsystem_absent",
+        reason: "performed_subsystem_self_exempted",
         detail: expect.stringContaining("shared_tables") as unknown as string,
       },
     ]);
@@ -414,22 +533,26 @@ describe("deleteTenantAtomically", () => {
     expect(out.erasedSharedTables.rowCount).toBe(9);
   });
 
-  it("refuses when another required subsystem did not attest, and destroys nothing", async () => {
+  it("refuses an unattested required subsystem before the transaction opens (ADR-0477)", async () => {
+    // A **behaviour change**: this was `assemble/subsystem_unattested`, raised after both erasures
+    // as a throw, so the shared rows were deleted and rolled back and the request rejected — for a
+    // fact the capability declaration and the attestation list settle before anything opens.
     const h = harness({}, { sharedRows: SHARED_ROWS });
-    const err = await deleteTenantAtomically(
+    const out = await deleteTenantAtomically(
       h.conn,
       h.store,
       h.erase,
       inputOf({ capabilities: { ...CAPABILITIES, object_storage: "erases", backups: "erases" } }),
-    ).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(DeletionPipelineAborted);
-    const refusals = (err as DeletionPipelineAborted).refusals;
-    expect(refusals.every((r) => r.stage === "assemble")).toBe(true);
-    expect(refusals.map((r) => r.reason)).toContain("subsystem_unattested");
-    // Destruction happened inside the transaction and must be undone: committing it would leave
-    // destroyed data with no record of its destruction.
-    expect(h.sql()).toContain("ROLLBACK");
-    expect(h.sql().some((s) => s === "COMMIT")).toBe(false);
+    );
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.refusals.map((r) => `${r.stage}/${r.reason}`)).toEqual([
+      "input/declared_subsystem_unattested",
+    ]);
+    expect(out.refusals[0]?.detail).toContain("object_storage, backups");
+    // Nothing at all reached the connection: no BEGIN, so no DELETE.
+    expect(h.sql()).toEqual([]);
+    expect(deletionRefusalDisposition(out.refusals)).toBe("retry");
   });
 
   it("accepts another subsystem that attested it found nothing", async () => {
@@ -576,7 +699,9 @@ describe("deleteTenantAtomically", () => {
     // obligation. The 97th is ADR-0347's `meta.tenant_data_keys`: the wrapped per-tenant column key
     // is a tenant's row like any other, so the erasure that already walks this set destroys it, and
     // the crypto-shred is a consequence of the existing pipeline rather than a new step in it.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(97);
+    // 99 since ADR-0490's two single sign-on tables, both erased with the tenant; 102 since
+    // ADR-0501/ADR-0502's agents, agent_proposals and agent_runs, which are the tenant's own.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(102);
     expect(out.erasedSharedTables.retainedTables).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 
@@ -664,8 +789,237 @@ describe("deleteTenantAtomically", () => {
     expect(out.erasedSharedTables.statutoryRetained).toBeNull();
   });
 
-  it("declares its four stages", () => {
-    expect([...PIPELINE_REFUSAL_STAGES]).toEqual(["input", "erase", "assemble", "store"]);
+  it("returns connect/owner_connection_unavailable when the transaction never opens (ADR-0477)", async () => {
+    // What `pool.connect()` does with a wrong password: it rejects before `BEGIN`, so the callback
+    // never runs. Before, that escaped as an unknown throw and the runner stranded the request.
+    const h = harness({}, { sharedRows: SHARED_ROWS });
+    const failing: PgConnection = {
+      ...h.conn,
+      transaction: (async () => {
+        throw Object.assign(new Error('password authentication failed for user "crossengin_eraser"'), {
+          code: "28P01",
+        });
+      }) as PgConnection["transaction"],
+    };
+    const out = await deleteTenantAtomically(failing, h.store, h.erase, inputOf());
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.refusals.map((r) => `${r.stage}/${r.reason}`)).toEqual([
+      "connect/owner_connection_unavailable",
+    ]);
+    // The SQLSTATE and never the message, which names the role.
+    expect(out.refusals[0]?.detail).toContain("SQLSTATE 28P01");
+    expect(out.refusals[0]?.detail).not.toContain("crossengin_eraser");
+    expect(deletionRefusalDisposition(out.refusals)).toBe("retry");
+  });
+
+  it("re-raises a throw once the transaction has opened, which proves nothing about destruction", async () => {
+    const h = harness({}, { sharedRows: SHARED_ROWS, eraseThrows: true });
+    const err = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf()).catch(
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(DeletionPipelineAborted);
+    expect((err as Error).message).toBe("drop exploded");
+  });
+
+  it("asks the preflight before the first DELETE and returns its refusal having deleted nothing (ADR-0477)", async () => {
+    const h = harness({}, { sharedRows: SHARED_ROWS });
+    const asked: string[] = [];
+    const out = await deleteTenantAtomically(
+      h.conn,
+      h.store,
+      h.erase,
+      inputOf({
+        preflight: async (tx, tenantId) => {
+          asked.push(tenantId);
+          await tx.query("-- preflight probe");
+          return [{ reason: "schema_not_droppable", detail: "role cannot drop t_abc" }];
+        },
+      }),
+    );
+    expect(asked).toEqual([TENANT]);
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.refusals).toEqual([
+      { stage: "preflight", reason: "schema_not_droppable", detail: "role cannot drop t_abc" },
+    ]);
+    // The recorded statements are the whole proof: the preflight ran, and no DELETE and no DROP
+    // followed it. Mutation-checked: moving the preflight below the shared erasure fails here.
+    const order = h.sql();
+    expect(order).toContain("-- preflight probe");
+    expect(order.some((s) => s.startsWith("WITH deleted AS (DELETE FROM"))).toBe(false);
+    expect(order.some((s) => s.startsWith("DROP SCHEMA"))).toBe(false);
+    expect(order.some((s) => s.includes("row_security_active"))).toBe(false);
+    expect(deletionRefusalDisposition(out.refusals)).toBe("retry");
+  });
+
+  it("converts a preflight throw into a proven rollback, never a stranded unknown", async () => {
+    const h = harness({}, { sharedRows: SHARED_ROWS });
+    const err = await deleteTenantAtomically(
+      h.conn,
+      h.store,
+      h.erase,
+      inputOf({
+        preflight: async () => {
+          throw Object.assign(new Error('permission denied for schema "t_abc"'), { code: "42501" });
+        },
+      }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DeletionPipelineAborted);
+    const refusals = (err as DeletionPipelineAborted).refusals;
+    expect(refusals.map((r) => `${r.stage}/${r.reason}`)).toEqual(["preflight/preflight_failed"]);
+    expect(refusals[0]?.detail).toContain("SQLSTATE 42501");
+    expect(refusals[0]?.detail).not.toContain("t_abc");
+    expect(h.sql()).toContain("ROLLBACK");
+    expect(h.sql().some((s) => s.startsWith("WITH deleted AS (DELETE FROM"))).toBe(false);
+    expect(deletionRefusalDisposition(refusals)).toBe("retry");
+  });
+
+  it("goes on to erase when the preflight answers nothing", async () => {
+    const h = harness({}, { sharedRows: SHARED_ROWS });
+    const out = await deleteTenantAtomically(
+      h.conn,
+      h.store,
+      h.erase,
+      inputOf({ preflight: async () => [] }),
+    );
+    expect(out.ok).toBe(true);
+  });
+
+  describe("the object-storage erasure (ADR-0487)", () => {
+    const OBJECT_CAPS: DeletionCapabilities = { ...CAPABILITIES, object_storage: "erases" };
+
+    it("erases the objects after both database erasures and signs what it removed", async () => {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      const seenAt: number[] = [];
+      const out = await deleteTenantAtomically(
+        h.conn,
+        h.store,
+        h.erase,
+        inputOf({
+          capabilities: OBJECT_CAPS,
+          objectStorage: async (tenantId) => {
+            expect(tenantId).toBe(TENANT);
+            seenAt.push(h.sql().length);
+            return { bucket: "crossengin-files", fileCount: 3, storageBytes: 4096, erasedAt: AT };
+          },
+        }),
+      );
+      expect(out.ok).toBe(true);
+      if (!out.ok) return;
+      // Called once, and after the shared erasure's DELETEs and the schema DROP were issued.
+      expect(seenAt).toHaveLength(1);
+      const before = h.sql().slice(0, seenAt[0]);
+      expect(before.some((s) => s.startsWith("WITH deleted AS (DELETE FROM"))).toBe(true);
+      expect(before.some((s) => s.startsWith("DROP SCHEMA"))).toBe(true);
+      expect(out.stored.record.scope.objectStorageBuckets).toEqual(["crossengin-files"]);
+      expect(out.stored.record.scope.fileCount).toBe(3);
+      expect(verifyTombstoneHashes(out.stored.record).proofOk).toBe(true);
+    });
+
+    it("attests nothing_to_erase for a tenant with no objects, which a declared `erases` admits", async () => {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      const out = await deleteTenantAtomically(
+        h.conn,
+        h.store,
+        h.erase,
+        inputOf({
+          capabilities: OBJECT_CAPS,
+          objectStorage: async () => ({ bucket: "b", fileCount: 0, storageBytes: 0, erasedAt: AT }),
+        }),
+      );
+      expect(out.ok).toBe(true);
+      if (!out.ok) return;
+      expect(out.stored.record.scope.fileCount).toBe(0);
+      expect(out.stored.record.scope.objectStorageBuckets).toEqual([]);
+    });
+
+    it("rolls the database back and releases the request when the store fails, naming no message", async () => {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      const err = await deleteTenantAtomically(
+        h.conn,
+        h.store,
+        h.erase,
+        inputOf({
+          capabilities: OBJECT_CAPS,
+          objectStorage: async () => {
+            throw Object.assign(new Error("https://bucket.test/t_abc?X-Amz-Signature=secret"), {
+              name: "S3RequestFailed",
+              status: 503,
+              code: "SlowDown",
+            });
+          },
+        }),
+      ).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(DeletionPipelineAborted);
+      const refusals = (err as DeletionPipelineAborted).refusals;
+      expect(refusals.map((r) => `${r.stage}/${r.reason}`)).toEqual(["objects/object_erasure_failed"]);
+      expect(refusals[0]?.detail).toContain("S3RequestFailed 503 SlowDown");
+      expect(refusals[0]?.detail).not.toContain("Signature");
+      expect(h.sql()).toContain("ROLLBACK");
+      expect(deletionRefusalDisposition(refusals)).toBe("retry");
+    });
+
+    it("refuses a caller's object_storage attestation once the pipeline performs that erasure", async () => {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      const out = await deleteTenantAtomically(
+        h.conn,
+        h.store,
+        h.erase,
+        inputOf({
+          capabilities: OBJECT_CAPS,
+          objectStorage: async () => ({ bucket: "b", fileCount: 0, storageBytes: 0, erasedAt: AT }),
+          attestations: [
+            { subsystem: "object_storage", outcome: "nothing_to_erase", attestedBy: "x", attestedAt: AT },
+          ],
+        }),
+      );
+      expect(out.ok).toBe(false);
+      if (out.ok) return;
+      expect(out.refusals.map((r) => r.reason)).toEqual(["performed_subsystem_attested"]);
+    });
+
+    it("refuses a declaration that object storage is absent while an eraser is supplied", async () => {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      let called = false;
+      const out = await deleteTenantAtomically(
+        h.conn,
+        h.store,
+        h.erase,
+        inputOf({
+          capabilities: { ...CAPABILITIES, object_storage: "absent" },
+          objectStorage: async () => {
+            called = true;
+            return { bucket: "b", fileCount: 0, storageBytes: 0, erasedAt: AT };
+          },
+        }),
+      );
+      expect(out.ok).toBe(false);
+      if (out.ok) return;
+      expect(out.refusals.map((r) => r.reason)).toEqual(["performed_subsystem_self_exempted"]);
+      expect(called).toBe(false);
+    });
+
+    it("leaves a declared `erases` with no eraser refused before the transaction, as before", async () => {
+      const h = harness({}, { sharedRows: SHARED_ROWS });
+      const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf({ capabilities: OBJECT_CAPS }));
+      expect(out.ok).toBe(false);
+      if (out.ok) return;
+      expect(out.refusals.map((r) => r.reason)).toEqual(["declared_subsystem_unattested"]);
+    });
+  });
+
+  it("declares its seven stages, `objects` (ADR-0487) after the database erasures and before the assembly", () => {
+    expect([...PIPELINE_REFUSAL_STAGES]).toEqual([
+      "input",
+      "connect",
+      "preflight",
+      "erase",
+      "objects",
+      "assemble",
+      "store",
+    ]);
   });
 });
 
@@ -803,9 +1157,9 @@ describe("the boot-schema target seam", () => {
     );
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    // 97 catalogued plus the two handed over, in deletion order — the only list in which a boot
+    // 102 catalogued plus the two handed over, in deletion order — the only list in which a boot
     // target this tenant had no rows in is visible at all.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(99);
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(104);
     expect(out.erasedSharedTables.examinedTables.slice(0, 2)).toEqual([
       "public.encounter",
       "public.patient",
@@ -945,7 +1299,7 @@ describe("the boot-schema target seam", () => {
     if (!out.ok) return;
     // Identical to what a deployment with no entity tables of its own always got: 97 catalogued
     // tables examined and a scope naming only the catalogued rows and the dropped schema's.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(97);
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(102);
     expect(out.stored.record.scope.tables).toEqual([
       "meta.operate_entity_records",
       "meta.operate_sequences",

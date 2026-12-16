@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import { compareInstantText } from "./datetime.js";
 import { compareDecimalText } from "./decimal.js";
 
@@ -92,6 +94,14 @@ export interface ListQuery {
 export interface ListPage {
   readonly records: readonly EntityRecord[];
   readonly nextCursor: string | null;
+  /**
+   * The searchable fields a `?q=` was answered **without**, because this store cannot express
+   * them (an `encryptAtRest` column is ciphertext). Absent when nothing was left out. The rows are
+   * all genuine matches; what a caller cannot otherwise tell is that a match in one of these
+   * fields was not looked for — a clinician searching an MRN gets an empty page that means
+   * "not searched", not "no such patient".
+   */
+  readonly searchNarrowedBy?: readonly string[];
 }
 
 /** Which surface of a list query a store could not express, and the field that made it so. */
@@ -157,6 +167,115 @@ export class UniqueViolation extends Error {
   }
 }
 
+/**
+ * A create named a record id another record of this entity already holds in this tenant.
+ *
+ * `UniqueViolation`'s sibling for the one key the manifest does not declare: the record's own id.
+ * The create handler asks for the id before it writes and answers `409 id_conflict`, and that
+ * pre-check is a read — so two concurrent creates of one new caller-supplied id both pass it, and
+ * the loser meets the key itself (the column store's `(tenant_id, id)` primary key, the document
+ * store's `(tenant_id, entity, record_id)` unique constraint). Unattributed, that `23505` was the
+ * fixed 500, measured live: the identical request answered 409 when it arrived second and 500 when
+ * it arrived together. Both stores raise this instead, so the race answers what the read answers.
+ *
+ * It carries the id so `writeTxn` can confirm the conflict is about **the id the caller sent** and
+ * not about a record an effect of the same write created under an id the server chose — which is
+ * the same rule `uniqueConflict` applies to a field. The id is never put in a response body.
+ */
+export class RecordIdConflict extends Error {
+  readonly entity: string;
+  readonly id: string;
+
+  constructor(entity: string, id: string) {
+    super(`a '${entity}' with this id already exists in the tenant`);
+    this.name = "RecordIdConflict";
+    this.entity = entity;
+    this.id = id;
+  }
+}
+
+/**
+ * One row a list page could not be read back as a record: its id, read off the raw row so it
+ * answers for the row the mapper refused, and the field path and issue code of the refusal — never
+ * the stored value. `kernel-pg`'s `UnreadableRow` shape, restated structurally because this package
+ * cannot depend on `kernel-pg`.
+ */
+export interface UnreadableListRow {
+  readonly identity: string | null;
+  readonly detail: string;
+}
+
+/**
+ * A list page held at least one row this store cannot represent as a record.
+ *
+ * The page is **refused rather than shortened**, and that is ADR-0405's settled shape for a list a
+ * caller cannot cross-check: a page with a row silently missing reads as a record that does not
+ * exist, and the generic entity list has no sibling count to disagree with it. What changed is that
+ * the refusal is *named*, and that it names **every** refused row of the page, so an operator has
+ * the ids to repair in one read rather than one per request.
+ *
+ * Thrown by `ColumnMappedEntityStore`'s `listPageOn` when its row mapper throws. Measured, that
+ * mapper is total over every value node-postgres returns today (an out-of-range `TIMESTAMPTZ`
+ * reads as the string "Invalid Date", which the wire-type decorator above the store refuses), so
+ * this is a fence for a mapper guard rather than the live producer of `page_unreadable` — that is
+ * the decorator's stored-direction wire error, which the list handler answers the same way. An
+ * earlier version of this comment said the unread row "used to escape the store as a bare
+ * `RangeError` or `ZodError`", which the mapper never did. Lives here for `UniqueViolation`'s reason.
+ */
+export class ListRowUnreadable extends Error {
+  readonly entity: string;
+  readonly rows: readonly UnreadableListRow[];
+
+  constructor(entity: string, rows: readonly UnreadableListRow[]) {
+    super(`${rows.length.toString()} row(s) of a '${entity}' page could not be read as records`);
+    this.name = "ListRowUnreadable";
+    this.entity = entity;
+    this.rows = rows;
+  }
+}
+
+/**
+ * A write set a `reference` field to an id no record of the target entity holds in this tenant.
+ *
+ * Both Postgres stores raise it: the column store from its composite foreign key's `23503`, the
+ * document store from one indexed lookup before the write. So one request is refused by both, where
+ * the document store used to store the dangling id and answer 201. It carries the field and the
+ * target entity and never the id, which is a value the caller supplied or the server derived.
+ */
+export class ReferenceNotFound extends Error {
+  readonly entity: string;
+  readonly field: string;
+  readonly target: string;
+
+  constructor(entity: string, field: string, target: string) {
+    super(`'${field}' on '${entity}' must name an existing '${target}' in this tenant`);
+    this.name = "ReferenceNotFound";
+    this.entity = entity;
+    this.field = field;
+    this.target = target;
+  }
+}
+
+/**
+ * A delete was refused because another record references this one through a relation whose
+ * `onDelete` is `restrict` (or a reference field no relation qualifies, which defaults to it).
+ *
+ * Names the referencing entity and field, which come from the manifest, and no record id.
+ */
+export class ReferencedRecordInUse extends Error {
+  readonly entity: string;
+  readonly referencedBy: string;
+  readonly field: string;
+
+  constructor(entity: string, referencedBy: string, field: string) {
+    super(`'${entity}' is referenced by '${referencedBy}.${field}', whose delete rule is restrict`);
+    this.name = "ReferencedRecordInUse";
+    this.entity = entity;
+    this.referencedBy = referencedBy;
+    this.field = field;
+  }
+}
+
 export interface EntityStore {
   list(tenantId: string, entity: string): Promise<readonly EntityRecord[]>;
   listPage(tenantId: string, entity: string, query: ListQuery): Promise<ListPage>;
@@ -168,7 +287,129 @@ export interface EntityStore {
     id: string,
     patch: EntityRecord,
   ): Promise<EntityRecord | null>;
+  /**
+   * `update`, applied only while every field in `expected` still holds the value it was read as —
+   * the compare-and-set a decision made from a read needs. A transition decided from the state it
+   * read must not land on a record another request has already moved: two concurrent `send`s both
+   * passed the from-state check and both ran the GL posting effect, because the check and the write
+   * were two statements with nothing tying the second to what the first saw.
+   *
+   * The check and the write are one atomic step **in the store**, never in the caller: the memory
+   * store has no `await` between them, the document store compares against the row it holds
+   * `FOR UPDATE`, and the column store puts the comparison in the `UPDATE`'s own `WHERE`, which
+   * Postgres re-evaluates against the newest committed row version after waiting for a concurrent
+   * writer's lock. So the loser is refused after the winner commits — effects included, since a
+   * handler runs them inside the same transaction — and never interleaves with it.
+   *
+   * A required method rather than an optional fifth argument to `update`, because a wrapper that
+   * forwards four arguments would drop a fifth and compile — ADR-0386's dropped-field class — while
+   * a missing method is a compile error in every decorator object literal and every `implements`.
+   */
+  updateIf(
+    tenantId: string,
+    entity: string,
+    id: string,
+    patch: EntityRecord,
+    expected: UpdatePrecondition,
+  ): Promise<ConditionalUpdate>;
   remove(tenantId: string, entity: string, id: string): Promise<boolean>;
+  /**
+   * `remove`, applied only while every field in `expected` still holds the value it was read as —
+   * `updateIf`'s compare-and-set for a delete. A delete decided on a `cart` order used to land after
+   * a concurrent `place` had committed: both answered success, the posting effect had fired, and the
+   * order it posted for was gone. Same atomicity rule as `updateIf`: the check and the delete are one
+   * step in the store.
+   */
+  removeIf(
+    tenantId: string,
+    entity: string,
+    id: string,
+    expected: UpdatePrecondition,
+  ): Promise<ConditionalRemove>;
+  /**
+   * `get`, holding a row lock on the record until the enclosing transaction ends — `share` for a
+   * write that depends on the record staying as read (a line written under a parent's lock), and
+   * `exclusive` for the act that may change it (a transition). The two conflict, so a line write and
+   * its parent's transition run one after the other and never interleave: whichever takes the lock
+   * second reads what the first committed. Two `share` holders do not conflict, so lines of one
+   * parent are still written concurrently. Outside a transaction the lock ends with the call, which
+   * guarantees nothing — the guarantee is a property of the transaction a handler runs in.
+   */
+  getLocked(tenantId: string, entity: string, id: string, lock: RowLock): Promise<EntityRecord | null>;
+}
+
+/** The row lock {@link EntityStore.getLocked} takes. */
+export type RowLock = "share" | "exclusive";
+
+/** What a conditional delete did. `precondition_failed` means the record exists and changed. */
+export type ConditionalRemove =
+  | { readonly kind: "removed" }
+  | { readonly kind: "not_found" }
+  | { readonly kind: "precondition_failed" };
+
+/**
+ * Field values a conditional update requires the stored record still to hold, **as the store's own
+ * `get` returned them**. An absent key in the record and `null` are the same value here, since no
+ * store distinguishes them on read (the column store omits a NULL column; the document store may
+ * hold either).
+ */
+export type UpdatePrecondition = Readonly<Record<string, unknown>>;
+
+/** What a conditional update did. `precondition_failed` means the record exists and changed. */
+export type ConditionalUpdate =
+  | { readonly kind: "updated"; readonly record: EntityRecord }
+  | { readonly kind: "not_found" }
+  | { readonly kind: "precondition_failed" };
+
+/**
+ * A record with every top-level `null` field removed. All three entity stores answer a field with
+ * no value as **absent** (ADR-0414 Q4): the column store cannot answer anything else, because a
+ * NULL column does not say whether the field was omitted or written `null`, and before this the
+ * document and in-memory stores handed a written `null` back while the column store handed back
+ * nothing — one request, two shapes. A `null` *inside* a value (a `json` field's `{a: null}`) is
+ * part of that value and is kept. A patch's `null` still clears the field, by removing it.
+ */
+export function withoutNullFields(record: EntityRecord): EntityRecord {
+  if (!Object.values(record).includes(null)) return record;
+  const out: EntityRecord = {};
+  for (const [field, value] of Object.entries(record)) {
+    if (value !== null) out[field] = value;
+  }
+  return out;
+}
+
+/**
+ * Whether `record` still holds every value `expected` names. One definition for every store that
+ * compares in process (memory, document), so they cannot disagree about what "unchanged" means.
+ */
+export function preconditionHolds(record: EntityRecord, expected: UpdatePrecondition): boolean {
+  for (const [field, want] of Object.entries(expected)) {
+    if (!sameStoredValue(record[field], want)) return false;
+  }
+  return true;
+}
+
+function sameStoredValue(a: unknown, b: unknown): boolean {
+  const aAbsent = a === undefined || a === null;
+  const bAbsent = b === undefined || b === null;
+  if (aAbsent || bAbsent) return aAbsent && bAbsent;
+  if (typeof a !== "object" || typeof b !== "object") return a === b || sameDecimal(a, b);
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * A decimal compared as a figure. `expected` was read through the decimal wire decorator, so it is
+ * the canonical text (`"5.000"`), while a document written before that decorator holds the JSON
+ * number `5` or a client's `"5"` — and comparing those as text made every conditional update of such
+ * a row fail for good, a "retry it" no retry could satisfy. The column store already compares a
+ * NUMERIC column as a figure, so this is the in-process stores agreeing with it.
+ */
+function sameDecimal(a: unknown, b: unknown): boolean {
+  const text = (v: unknown): string | null =>
+    typeof v === "number" ? (Number.isFinite(v) ? String(v) : null) : typeof v === "string" ? v : null;
+  const left = text(a);
+  const right = text(b);
+  return left !== null && right !== null && compareDecimalText(left, right) === 0;
 }
 
 /**
@@ -275,6 +516,40 @@ function compareValues(a: unknown, b: unknown): number {
 /** Whether a value is absent — the thing `NULLS LAST` orders, as distinct from an empty string. */
 function isMissing(value: unknown): boolean {
   return value === null || value === undefined;
+}
+
+/**
+ * Orders two record ids — **the one comparator the sort's tiebreaker and the keyset seek both use**,
+ * and deliberately NOT `compareValues`.
+ *
+ * It has to be one comparator or the keyset makes no progress, and it has to be *this* one. The sort
+ * used to fall through to `compareValues(a.id, b.id)` while the seek's last clause was a raw
+ * `String(row.id) > cursor.id` — two orderings of the same ids, which is only invisible while
+ * nothing walks a cursor to the end. Measured on the built store with `sort: []`: ids
+ * `["9","10","11","8","100"]` at `limit: 2` visited 2 of 5 and silently dropped three, and
+ * `["Zebra","apple","Bravo","cherry"]` returned the **same cursor twice** — a walk that never
+ * terminates. House-minted `rec_<base36>` ids are unaffected, which is why it went unnoticed: a
+ * client-supplied `id` is what reaches the disagreement, and nothing strips one.
+ *
+ * Plain lexicographic rather than `compareValues` for two reasons, and the second is decisive.
+ * Both Postgres stores order and seek on a TEXT id column under one collation — `ORDER BY <id> ASC`
+ * at `list-sql.ts` and `<id> > $n` in the seek — so matching them is what keeps three
+ * implementations of one contract agreeing about row order (the rule stated for `NULLS LAST`
+ * above). And `compareValues` is **not a total order on ids**: its decimal arm answers 0 for `"0"`
+ * and `"00"`, so two distinct ids would compare equal and the tiebreaker would not break the tie.
+ *
+ * So the repair landed entirely on the **sort**, which is worth knowing because the symptom appeared
+ * at the seek: `compareIds(row.id, cursor.id) > 0` and the `String(row.id ?? "") > cursor.id` it
+ * replaced are the same function (measured identical over 168 inputs, `cursor.id` already being a
+ * string), so the seek was lexicographic all along and `compareValues` on the sort side is what
+ * disagreed with it. Reading the disagreement the other way round — making the seek decimal-aware to
+ * match the sort — would have made this store self-consistent and moved it *further* from both
+ * Postgres stores, which is the trap the rule above exists to name.
+ */
+function compareIds(a: unknown, b: unknown): number {
+  const left = String(a ?? "");
+  const right = String(b ?? "");
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 /**
@@ -408,7 +683,7 @@ function isAfter(row: EntityRecord, cursor: KeysetCursor, sort: readonly ListSor
     const dirCmp = s.direction === "desc" ? -cmp : cmp;
     if (dirCmp !== 0) return dirCmp > 0;
   }
-  return String(row["id"] ?? "") > cursor.id;
+  return compareIds(row["id"], cursor.id) > 0;
 }
 
 /**
@@ -435,7 +710,7 @@ export function applyListQuery(records: readonly EntityRecord[], query: ListQuer
       const cmp = orderBy(a[s.field], b[s.field], s.direction);
       if (cmp !== 0) return cmp;
     }
-    return compareValues(a["id"], b["id"]);
+    return compareIds(a["id"], b["id"]);
   });
   const cursor = decodeKeyset(query.cursor);
   let start = 0;
@@ -486,7 +761,7 @@ export class InMemoryEntityStore implements EntityStore {
 
   async create(tenantId: string, entity: string, record: EntityRecord): Promise<EntityRecord> {
     const id = typeof record["id"] === "string" ? (record["id"] as string) : nextId();
-    const stored: EntityRecord = { ...record, id };
+    const stored: EntityRecord = withoutNullFields({ ...record, id });
     this.bucket(tenantId, entity).set(id, stored);
     return stored;
   }
@@ -500,28 +775,133 @@ export class InMemoryEntityStore implements EntityStore {
     const bucket = this.bucket(tenantId, entity);
     const existing = bucket.get(id);
     if (existing === undefined) return null;
-    const merged: EntityRecord = { ...existing, ...patch, id };
+    const merged: EntityRecord = withoutNullFields({ ...existing, ...patch, id });
     bucket.set(id, merged);
     return merged;
+  }
+
+  // No `await` between the comparison and the write, which is what makes it atomic here: the event
+  // loop cannot run another request's update between them.
+  async updateIf(
+    tenantId: string,
+    entity: string,
+    id: string,
+    patch: EntityRecord,
+    expected: UpdatePrecondition,
+  ): Promise<ConditionalUpdate> {
+    const bucket = this.bucket(tenantId, entity);
+    const existing = bucket.get(id);
+    if (existing === undefined) return { kind: "not_found" };
+    if (!preconditionHolds(existing, expected)) return { kind: "precondition_failed" };
+    const merged: EntityRecord = withoutNullFields({ ...existing, ...patch, id });
+    bucket.set(id, merged);
+    return { kind: "updated", record: merged };
   }
 
   async remove(tenantId: string, entity: string, id: string): Promise<boolean> {
     return this.bucket(tenantId, entity).delete(id);
   }
 
+  // `updateIf`'s rule: no `await` between the comparison and the delete.
+  async removeIf(
+    tenantId: string,
+    entity: string,
+    id: string,
+    expected: UpdatePrecondition,
+  ): Promise<ConditionalRemove> {
+    const bucket = this.bucket(tenantId, entity);
+    const existing = bucket.get(id);
+    if (existing === undefined) return { kind: "not_found" };
+    if (!preconditionHolds(existing, expected)) return { kind: "precondition_failed" };
+    bucket.delete(id);
+    return { kind: "removed" };
+  }
+
+  private readonly rowLocks = new RowLockTable();
+
+  /**
+   * The lock is taken before the read and through `this.get`, so a subclass overriding `get` (a test
+   * barrier) still reads under it. Inside `withTransaction` it is held until that transaction ends;
+   * outside one there is no transaction to hold it for, so none is taken.
+   */
+  async getLocked(tenantId: string, entity: string, id: string, lock: RowLock): Promise<EntityRecord | null> {
+    const tx = this.transactionScope.getStore();
+    if (tx !== undefined) await this.rowLocks.acquire(tx, `${tenantId}\u0000${entity}\u0000${id}`, lock);
+    return this.get(tenantId, entity, id);
+  }
+
+  private readonly transactionScope = new AsyncLocalStorage<RowLockHolder>();
+
   /**
    * Runs `fn` against this store, restoring a snapshot of all records if it
    * throws — giving the in-memory store the same all-or-nothing semantics the
    * Postgres store gets from a real transaction (useful for testing rollback).
+   * Row locks taken by `getLocked` inside `fn` are released when it settles.
    */
   async withTransaction<T>(_tenantId: string, fn: (tx: EntityStore) => Promise<T>): Promise<T> {
     const snapshot = new Map([...this.records].map(([k, v]) => [k, new Map(v)] as const));
+    const holder: RowLockHolder = {};
     try {
-      return await fn(this);
+      return await this.transactionScope.run(holder, () => fn(this));
     } catch (e) {
       this.records.clear();
       for (const [k, v] of snapshot) this.records.set(k, v);
       throw e;
+    } finally {
+      this.rowLocks.releaseAll(holder);
     }
+  }
+}
+
+/** One transaction's identity in the lock table; compared by reference. */
+type RowLockHolder = Record<string, never>;
+
+/**
+ * Shared/exclusive row locks for the in-memory store, with Postgres's compatibility for the two
+ * modes `getLocked` takes (`FOR SHARE` against `FOR NO KEY UPDATE`): shares coexist, an exclusive
+ * excludes everyone else, and a holder may re-take or strengthen its own lock when it is the only
+ * holder. There is no deadlock detection — Postgres has one and this does not — so a cycle (two
+ * share holders each asking to strengthen) waits for ever; no handler takes a share and then an
+ * exclusive on one row, which is the only way to form one.
+ */
+class RowLockTable {
+  private readonly held = new Map<string, { mode: RowLock; holders: Set<RowLockHolder> }>();
+  private readonly byHolder = new Map<RowLockHolder, Set<string>>();
+  private waiters: (() => void)[] = [];
+
+  async acquire(holder: RowLockHolder, key: string, mode: RowLock): Promise<void> {
+    for (;;) {
+      const state = this.held.get(key);
+      const alone = state !== undefined && state.holders.size === 1 && state.holders.has(holder);
+      if (state === undefined || state.holders.size === 0 || alone || (mode === "share" && state.mode === "share")) {
+        const next = state === undefined || state.holders.size === 0 ? { mode, holders: new Set<RowLockHolder>() } : state;
+        if (mode === "exclusive") next.mode = "exclusive";
+        next.holders.add(holder);
+        this.held.set(key, next);
+        let keys = this.byHolder.get(holder);
+        if (keys === undefined) {
+          keys = new Set();
+          this.byHolder.set(holder, keys);
+        }
+        keys.add(key);
+        return;
+      }
+      await new Promise<void>((resolve) => this.waiters.push(resolve));
+    }
+  }
+
+  releaseAll(holder: RowLockHolder): void {
+    const keys = this.byHolder.get(holder);
+    if (keys === undefined) return;
+    this.byHolder.delete(holder);
+    for (const key of keys) {
+      const state = this.held.get(key);
+      if (state === undefined) continue;
+      state.holders.delete(holder);
+      if (state.holders.size === 0) this.held.delete(key);
+    }
+    const woken = this.waiters;
+    this.waiters = [];
+    for (const wake of woken) wake();
   }
 }

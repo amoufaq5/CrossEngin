@@ -4,6 +4,7 @@ import {
   emitAddForeignKey,
   emitAddTableConstraint,
   emitAddTableConstraintIfEmpty,
+  emitAddTableConstraintIfUnviolated,
   emitAddUniqueConstraint,
   emitAlterColumnTypeIfEmpty,
   emitBootstrapSql,
@@ -19,6 +20,7 @@ import {
   emitReplaceRlsPolicy,
   emitReplaceTableConstraint,
   emitReplaceTableConstraintIfEmpty,
+  emitReplaceTableConstraintIfUnviolated,
   emitSetColumnDefault,
   emitRlsEnable,
   emitRlsPolicy,
@@ -26,12 +28,14 @@ import {
   emitTable,
   emitTableConstraint,
 } from "./emit.js";
-import { META_SCHEMA_NAME, META_TABLES } from "./meta-schema.js";
+import { META_SCHEMA_NAME, META_TABLES, tenantDeleteFencedTables } from "./meta-schema.js";
 import {
+  POLICY_CLAUSES_BY_COMMAND,
   PUBLIC_ROLE,
   REFERENTIAL_ACTIONS,
   RLS_POLICY_COMMANDS,
   TABLE_CONSTRAINT_KINDS,
+  type TableCheckConstraint,
   type TableConstraint,
   type TableDefinition,
 } from "./types.js";
@@ -48,9 +52,7 @@ describe("emitColumn", () => {
   });
 
   it("adds NOT NULL", () => {
-    expect(emitColumn({ name: "x", type: "INTEGER", notNull: true })).toBe(
-      `"x" INTEGER NOT NULL`,
-    );
+    expect(emitColumn({ name: "x", type: "INTEGER", notNull: true })).toBe(`"x" INTEGER NOT NULL`);
   });
 
   it("adds DEFAULT verbatim (raw SQL expression)", () => {
@@ -60,9 +62,7 @@ describe("emitColumn", () => {
   });
 
   it("adds inline UNIQUE for boolean unique", () => {
-    expect(emitColumn({ name: "slug", type: "TEXT", unique: true })).toBe(
-      `"slug" TEXT UNIQUE`,
-    );
+    expect(emitColumn({ name: "slug", type: "TEXT", unique: true })).toBe(`"slug" TEXT UNIQUE`);
   });
 
   it("does NOT add inline UNIQUE for object unique (named constraint emits separately)", () => {
@@ -170,9 +170,9 @@ describe("emitCreateTable", () => {
 
 describe("emitIndex", () => {
   it("emits a basic btree index", () => {
-    expect(
-      emitIndex(minimalTable, { name: "idx_x_name", columns: ["name"] }),
-    ).toBe(`CREATE INDEX "idx_x_name" ON "meta"."x" ("name");`);
+    expect(emitIndex(minimalTable, { name: "idx_x_name", columns: ["name"] })).toBe(
+      `CREATE INDEX "idx_x_name" ON "meta"."x" ("name");`,
+    );
   });
 
   it("emits a unique index", () => {
@@ -247,9 +247,7 @@ describe("emitIndex", () => {
 
 describe("emitRlsEnable", () => {
   it("emits ENABLE ROW LEVEL SECURITY", () => {
-    expect(emitRlsEnable(minimalTable)).toBe(
-      `ALTER TABLE "meta"."x" ENABLE ROW LEVEL SECURITY;`,
-    );
+    expect(emitRlsEnable(minimalTable)).toBe(`ALTER TABLE "meta"."x" ENABLE ROW LEVEL SECURITY;`);
   });
 });
 
@@ -284,23 +282,49 @@ describe("emitRlsPolicy", () => {
   });
 
   it("emits FOR <command> when a command is declared", () => {
-    expect(
-      emitRlsPolicy(minimalTable, { name: "p", using: "true", command: "SELECT" }),
-    ).toBe(`CREATE POLICY "p" ON "meta"."x" FOR SELECT USING (true);`);
+    expect(emitRlsPolicy(minimalTable, { name: "p", using: "true", command: "SELECT" })).toBe(
+      `CREATE POLICY "p" ON "meta"."x" FOR SELECT USING (true);`,
+    );
   });
 
-  it("emits every command spelling", () => {
+  it("emits every command spelling, with the clause that command can carry", () => {
+    // This looped over all five commands with `using` set and asserted
+    // `FOR INSERT USING (true)` was correct — SQL Postgres **refuses**, pinned as the intended
+    // emission 34 lines above the sibling test whose comment explains why it cannot run. ADR-0401
+    // added the guard; the test becomes a partition driven by the same total map, so a sixth command
+    // cannot be asserted into either half by accident.
     for (const command of RLS_POLICY_COMMANDS) {
-      expect(emitRlsPolicy(minimalTable, { name: "p", using: "true", command })).toBe(
-        `CREATE POLICY "p" ON "meta"."x" FOR ${command} USING (true);`,
-      );
+      const clauses = POLICY_CLAUSES_BY_COMMAND[command];
+      if (clauses.using) {
+        expect(emitRlsPolicy(minimalTable, { name: "p", using: "true", command })).toBe(
+          `CREATE POLICY "p" ON "meta"."x" FOR ${command} USING (true);`,
+        );
+      } else {
+        expect(() => emitRlsPolicy(minimalTable, { name: "p", using: "true", command })).toThrow(
+          /declares USING with FOR INSERT/,
+        );
+      }
+      if (clauses.check) {
+        expect(emitRlsPolicy(minimalTable, { name: "p", check: "true", command })).toBe(
+          `CREATE POLICY "p" ON "meta"."x" FOR ${command} WITH CHECK (true);`,
+        );
+      } else {
+        expect(() => emitRlsPolicy(minimalTable, { name: "p", check: "true", command })).toThrow(
+          /declares WITH CHECK with FOR (SELECT|DELETE)/,
+        );
+      }
     }
+    // Non-vacuity in both directions: the map really does refuse some pairs and admit others, so a
+    // map that answered `true` everywhere — which is the pre-ADR-0401 behaviour — fails here.
+    const cmds = [...RLS_POLICY_COMMANDS];
+    expect(cmds.filter((c) => !POLICY_CLAUSES_BY_COMMAND[c].using)).toEqual(["INSERT"]);
+    expect(cmds.filter((c) => !POLICY_CLAUSES_BY_COMMAND[c].check)).toEqual(["SELECT", "DELETE"]);
   });
 
   it("emits TO with quoted role names", () => {
-    expect(
-      emitRlsPolicy(minimalTable, { name: "p", using: "true", roles: ["app_reader"] }),
-    ).toBe(`CREATE POLICY "p" ON "meta"."x" TO "app_reader" USING (true);`);
+    expect(emitRlsPolicy(minimalTable, { name: "p", using: "true", roles: ["app_reader"] })).toBe(
+      `CREATE POLICY "p" ON "meta"."x" TO "app_reader" USING (true);`,
+    );
   });
 
   it("emits a multi-role TO list in declaration order", () => {
@@ -359,9 +383,7 @@ describe("emitRlsPolicy", () => {
         command: "UPDATE",
         roles: ["app_writer"],
       }),
-    ).toBe(
-      `CREATE POLICY "p" ON "meta"."x" FOR UPDATE TO "app_writer" USING (a) WITH CHECK (b);`,
-    );
+    ).toBe(`CREATE POLICY "p" ON "meta"."x" FOR UPDATE TO "app_writer" USING (a) WITH CHECK (b);`);
   });
 
   it("treats an empty role list as absent rather than as a grant to nobody", () => {
@@ -376,15 +398,15 @@ describe("emitRlsPolicy", () => {
   });
 
   it("emits AS RESTRICTIVE for a restrictive policy", () => {
-    expect(
-      emitRlsPolicy(minimalTable, { name: "p", using: "true", permissive: false }),
-    ).toBe(`CREATE POLICY "p" ON "meta"."x" AS RESTRICTIVE USING (true);`);
+    expect(emitRlsPolicy(minimalTable, { name: "p", using: "true", permissive: false })).toBe(
+      `CREATE POLICY "p" ON "meta"."x" AS RESTRICTIVE USING (true);`,
+    );
   });
 
   it("emits AS PERMISSIVE when the default is spelled out", () => {
-    expect(
-      emitRlsPolicy(minimalTable, { name: "p", using: "true", permissive: true }),
-    ).toBe(`CREATE POLICY "p" ON "meta"."x" AS PERMISSIVE USING (true);`);
+    expect(emitRlsPolicy(minimalTable, { name: "p", using: "true", permissive: true })).toBe(
+      `CREATE POLICY "p" ON "meta"."x" AS PERMISSIVE USING (true);`,
+    );
   });
 
   it("orders AS before FOR before TO, which is the order CREATE POLICY accepts", () => {
@@ -441,9 +463,9 @@ describe("emitTableConstraint", () => {
   });
 
   it("emits a composite UNIQUE", () => {
-    expect(
-      emitTableConstraint({ kind: "unique", name: "x_pair_key", columns: ["a", "b"] }),
-    ).toBe(`CONSTRAINT "x_pair_key" UNIQUE ("a", "b")`);
+    expect(emitTableConstraint({ kind: "unique", name: "x_pair_key", columns: ["a", "b"] })).toBe(
+      `CONSTRAINT "x_pair_key" UNIQUE ("a", "b")`,
+    );
   });
 
   it("emits a composite FOREIGN KEY with ON DELETE defaulting to RESTRICT", () => {
@@ -576,7 +598,9 @@ describe("emitCreateTable — table-level constraints", () => {
     const sql = emitCreateTable({
       ...base,
       uniqueConstraints: [{ name: "comms_tenant_id_key", columns: ["tenant_id", "id"] }],
-      constraints: [{ kind: "check", name: "comms_positive_check", expression: "recipient_count > 0" }],
+      constraints: [
+        { kind: "check", name: "comms_positive_check", expression: "recipient_count > 0" },
+      ],
     });
     const lines = sql.split("\n");
     expect(lines.findIndex((l) => l.includes("PRIMARY KEY"))).toBeLessThan(
@@ -620,8 +644,8 @@ describe("guarded table-constraint emitters", () => {
 
   it("re-checks emptiness in the statement, not only when the plan was built", () => {
     const sql = emitAddTableConstraintIfEmpty(table, check);
-    expect(sql).toContain("SELECT count(*) INTO existing FROM \"meta\".\"comms\"");
-    expect(sql).toContain("IF existing > 0 THEN");
+    expect(sql).toContain('SELECT count(*) INTO _ce_existing FROM "meta"."comms"');
+    expect(sql).toContain("IF _ce_existing > 0 THEN");
     expect(sql).toContain("RAISE EXCEPTION");
     expect(sql).toContain("refusing to add constraint comms_window_check to meta.comms");
   });
@@ -644,15 +668,13 @@ describe("guarded table-constraint emitters", () => {
     const add = sql.indexOf("ADD CONSTRAINT");
     expect(drop).toBeGreaterThan(0);
     expect(add).toBeGreaterThan(drop);
-    expect(sql.indexOf("IF existing > 0")).toBeLessThan(drop);
+    expect(sql.indexOf("IF _ce_existing > 0")).toBeLessThan(drop);
     expect(sql.startsWith("DO $$")).toBe(true);
     expect(sql.endsWith("END $$;")).toBe(true);
   });
 
   it("tolerates the constraint already being gone on a replacement", () => {
-    expect(emitReplaceTableConstraintIfEmpty(table, check)).toContain(
-      "DROP CONSTRAINT IF EXISTS",
-    );
+    expect(emitReplaceTableConstraintIfEmpty(table, check)).toContain("DROP CONSTRAINT IF EXISTS");
   });
 
   it("drops the name the database holds, not the declared one, when told they differ", () => {
@@ -665,6 +687,156 @@ describe("guarded table-constraint emitters", () => {
     expect(emitReplaceTableConstraintIfEmpty(table, check)).toContain(
       `DROP CONSTRAINT IF EXISTS "comms_window_check";`,
     );
+  });
+});
+
+describe("violation-guarded table-constraint emitters", () => {
+  const table: TableDefinition = {
+    schema: "meta",
+    name: "comms",
+    columns: [
+      { name: "id", type: "UUID", notNull: true },
+      { name: "status", type: "TEXT", notNull: true },
+    ],
+    primaryKey: ["id"],
+  };
+  const check: TableCheckConstraint = {
+    kind: "check",
+    name: "comms_status_check",
+    expression: "status IN ('draft', 'sent', 'bounced')",
+  };
+
+  it("counts the rows that violate the declared expression, not the rows", () => {
+    const sql = emitAddTableConstraintIfUnviolated(table, check);
+    expect(sql).toContain(
+      `SELECT count(*) INTO _ce_violating FROM "meta"."comms" ` +
+        `WHERE NOT coalesce((status IN ('draft', 'sent', 'bounced')), true);`,
+    );
+    expect(sql).toContain("IF _ce_violating > 0 THEN");
+  });
+
+  it("has no emptiness clause, because the violation count subsumes one", () => {
+    // ADR-0363: an empty table is one way for the violation count to be zero. A second clause
+    // beside this one would re-impose exactly the narrowing this emitter exists to lift.
+    const sql = emitAddTableConstraintIfUnviolated(table, check);
+    expect(sql).not.toContain("_ce_existing");
+    expect(sql).not.toContain(`count(*) INTO _ce_violating FROM "meta"."comms";`);
+  });
+
+  it("wraps the expression in coalesce, because a CHECK passes when it is NULL", () => {
+    // Counting `NOT E` would refuse a statement that succeeds: a row whose expression is unknown
+    // is admitted by the real constraint.
+    expect(emitAddTableConstraintIfUnviolated(table, check)).toContain("NOT coalesce((");
+  });
+
+  it("asserts the session is not confined before it believes the count", () => {
+    const sql = emitAddTableConstraintIfUnviolated(table, check);
+    const guard = sql.indexOf("row_security_active('meta.comms'::regclass)");
+    const count = sql.indexOf("SELECT count(*)");
+    expect(guard).toBeGreaterThan(0);
+    expect(count).toBeGreaterThan(guard);
+    expect(sql).toContain("FORCE ROW LEVEL SECURITY");
+  });
+
+  it("quiesces the table before counting, so no row can commit between count and ALTER", () => {
+    const sql = emitAddTableConstraintIfUnviolated(table, check);
+    const lock = sql.indexOf(`LOCK TABLE "meta"."comms" IN ACCESS EXCLUSIVE MODE;`);
+    expect(lock).toBeGreaterThan(0);
+    expect(sql.indexOf("SELECT count(*)")).toBeGreaterThan(lock);
+  });
+
+  it("never uses NOT VALID, which would record a rule the data may violate", () => {
+    expect(emitAddTableConstraintIfUnviolated(table, check)).not.toContain("NOT VALID");
+    expect(emitReplaceTableConstraintIfUnviolated(table, check)).not.toContain("NOT VALID");
+  });
+
+  it("adds the constraint once the guard passes", () => {
+    expect(emitAddTableConstraintIfUnviolated(table, check)).toContain(
+      `ALTER TABLE "meta"."comms" ADD CONSTRAINT "comms_status_check" ` +
+        `CHECK (status IN ('draft', 'sent', 'bounced'));`,
+    );
+  });
+
+  it("drops before adding, after the guard, when it replaces one", () => {
+    const sql = emitReplaceTableConstraintIfUnviolated(table, check);
+    const drop = sql.indexOf("DROP CONSTRAINT");
+    const add = sql.indexOf("ADD CONSTRAINT");
+    expect(sql.indexOf("IF _ce_violating > 0")).toBeLessThan(drop);
+    expect(add).toBeGreaterThan(drop);
+    expect(sql.startsWith("DO $$")).toBe(true);
+    expect(sql.endsWith("END $$;")).toBe(true);
+  });
+
+  it("counts against the declared expression and not the live constraint", () => {
+    // The live one is what the rows were written under, so it is satisfied by construction and
+    // counting against it would always pass.
+    const sql = emitReplaceTableConstraintIfUnviolated(table, check, "comms_legacy_check");
+    expect(sql).toContain("NOT coalesce((status IN ('draft', 'sent', 'bounced')), true)");
+    expect(sql).toContain(`DROP CONSTRAINT IF EXISTS "comms_legacy_check";`);
+  });
+
+  it("drops the declared name when no live name is given", () => {
+    expect(emitReplaceTableConstraintIfUnviolated(table, check)).toContain(
+      `DROP CONSTRAINT IF EXISTS "comms_status_check";`,
+    );
+  });
+
+  it.each([
+    ["a percent", "comms_100%_check"],
+    ["a quote", "comms_o'd_check"],
+  ])("refuses %s in the constraint name before any message is built", (_what, name) => {
+    // The refusal is `quoteIdent`'s and not this emitter's, which is worth pinning rather than
+    // assuming: `SAFE_IDENT_REGEX` is narrower than Postgres, which accepts either inside a
+    // quoted identifier. So neither character can reach the RAISE through a *name*, and
+    // `messageText`'s escaping is reachable only where the act carries something that is not an
+    // identifier — see the type-change case below.
+    const odd: TableCheckConstraint = { ...check, name };
+    expect(() => emitAddTableConstraintIfUnviolated(table, odd)).toThrow(/unsafe SQL identifier/);
+  });
+});
+
+describe("the emptiness guards assert confinement too", () => {
+  const table: TableDefinition = {
+    schema: "meta",
+    name: "children",
+    columns: [
+      { name: "id", type: "UUID", notNull: true },
+      { name: "owner_id", type: "UUID", notNull: true },
+    ],
+    primaryKey: ["id"],
+  };
+  const check: TableConstraint = {
+    kind: "check",
+    name: "children_owner_check",
+    expression: "owner_id IS NOT NULL",
+  };
+
+  // A confined session's count of 0 is what hidden rows look like, so for these two guards the
+  // consequence is worse than a misleading refusal: a confined session would get the `ALTER` it
+  // asked for, on a table it cannot see the rows of. That is the only thing between a confined
+  // session and a silently successful type rewrite.
+  it.each([
+    ["emitAddTableConstraintIfEmpty", emitAddTableConstraintIfEmpty(table, check)],
+    ["emitReplaceTableConstraintIfEmpty", emitReplaceTableConstraintIfEmpty(table, check)],
+    ["emitAlterColumnTypeIfEmpty", emitAlterColumnTypeIfEmpty(table, "owner_id", "text")],
+  ])("%s asks row_security_active before it counts, and locks the table", (_name, sql) => {
+    const guard = sql.indexOf("row_security_active('meta.children'::regclass)");
+    const lock = sql.indexOf(`LOCK TABLE "meta"."children" IN ACCESS EXCLUSIVE MODE;`);
+    const count = sql.indexOf("SELECT count(*)");
+    expect(guard).toBeGreaterThan(0);
+    expect(lock).toBeGreaterThan(guard);
+    expect(count).toBeGreaterThan(lock);
+  });
+
+  it("escapes a percent in the type, the one position the act is not an identifier", () => {
+    // RAISE's message is a plpgsql format string, so a bare `%` consumes the count argument: the
+    // refusal would report the wrong thing, or raise `too few parameters specified for RAISE`
+    // from inside the guard that exists to refuse cleanly. A constraint and a table name are
+    // refused by `quoteIdent` first; a *type* is interpolated raw here and in the `ALTER`
+    // itself, as the catalog's types are not identifiers, so this is where the escape is live.
+    const sql = emitAlterColumnTypeIfEmpty(table, "owner_id", "weird%type");
+    expect(sql).toContain("to weird%%type: table holds % row(s)");
+    expect(sql).toContain("TYPE weird%type USING");
   });
 });
 
@@ -768,25 +940,56 @@ describe("the catalog's own emission is unchanged", () => {
    */
   const statements = emitBootstrapSql(META_SCHEMA_NAME, META_TABLES);
 
-  it("writes no AS PERMISSIVE or AS RESTRICTIVE anywhere", () => {
-    expect(statements.filter((s) => / AS (PERMISSIVE|RESTRICTIVE)/.test(s))).toEqual([]);
+  it("writes AS RESTRICTIVE for exactly the twenty-four DELETE fences, and AS PERMISSIVE never", () => {
+    // Until ADR-0400 this asserted the catalog wrote neither keyword, and it was a true statement
+    // about a mechanism with no producer: `RlsPolicy.permissive` was declared, emitted, introspected
+    // and diffed, and no table set it. The fence is the first producer, so the assertion becomes a
+    // both-directions one rather than a flip — the dangerous direction being a *nineteenth*
+    // restrictive policy nobody chose, which an `.toEqual([])` cannot see and a count would hide.
+    //
+    // Twenty-four: eighteen retained tables since ADR-0401, plus six the erasure does not retain and
+    // a tenant must still not destroy (`tenantUndeletableRecord`, M-01 slice). The floor below is a
+    // non-vacuity guard and not the claim: what makes this a partition is the `toEqual` against the
+    // derived set, so the number only has to move when the set does.
+    const restrictive = statements
+      .filter((sql) => / AS RESTRICTIVE/.test(sql))
+      .map((sql) => /CREATE POLICY "([^"]+)"/.exec(sql)?.[1] ?? "?")
+      .sort();
+    expect(restrictive).toEqual(
+      tenantDeleteFencedTables()
+        .map((t) => `${t}_no_tenant_delete`)
+        .sort(),
+    );
+    expect(restrictive).toHaveLength(24);
+    // `AS PERMISSIVE` is the `CREATE POLICY` default, so writing it is never necessary and a policy
+    // that does has had `permissive: true` declared by hand — which the catalog has no reason to do
+    // and which would make the omitted-means-permissive canonicalisation untestable.
+    expect(statements.filter((sql) => / AS PERMISSIVE/.test(sql))).toEqual([]);
+    // Non-vacuity: the keyword is produced at all, so a regex that stopped matching fails here.
+    expect(statements.some((sql) => sql.includes("AS RESTRICTIVE FOR DELETE USING (false)"))).toBe(
+      true,
+    );
   });
 
   it("writes a table-level CHECK line only for the table that declares one", () => {
     // A column's own CHECK and inline REFERENCES are written on the column, so a `CONSTRAINT … `
     // line appears only where `constraints` is used — the tables with a genuinely cross-column rule.
-    // Named rather than counted, so a table gaining one by accident still fails here.
+    //
+    // Derived from the declaration rather than restated, because the literal list lives in the
+    // sibling test below and two copies of it is ADR-0288's maintained list: this one asserts that
+    // the **emitter** writes a line for every table that declares one and for no other, which is
+    // the half a second literal could not add.
     const withCheckLine = statements
       .filter((sql) => /CONSTRAINT "[^"]+" CHECK \(/.test(sql))
       .map((sql) => /CREATE TABLE "meta"\."([^"]+)"/.exec(sql)?.[1] ?? "?")
       .sort();
-    expect(withCheckLine).toEqual([
-      "incident_communications",
-      "notification_read_watermarks",
-      "notification_user_quiet_hours",
-      "tenant_tombstones",
-      "workflow_definitions",
-    ]);
+    expect(withCheckLine).toEqual(
+      META_TABLES.filter((t) => t.constraints !== undefined)
+        .map((t) => t.name)
+        .sort(),
+    );
+    // Non-vacuity: a regex that stopped matching would make the equality above hold at `[]`.
+    expect(withCheckLine.length).toBeGreaterThanOrEqual(6);
     for (const sql of statements) {
       expect(sql).not.toMatch(/CONSTRAINT "[^"]+" FOREIGN KEY \(/);
     }
@@ -796,21 +999,48 @@ describe("the catalog's own emission is unchanged", () => {
     const declaring = META_TABLES.filter((t) => t.constraints !== undefined)
       .map((t) => t.name)
       .sort();
+    // Named rather than counted, so a table gaining one by accident still fails here. The sixth
+    // member is ADR-0402's: `workflow_timers` carried none while `WorkflowTimerSchema` declared
+    // nine cross-field clauses, and `incident_communications` went from two of fifteen to twelve.
+    // The seventh is H-18's: a checkpoint's signature and its key fingerprint are written together
+    // or not at all. The eighth is ADR-0464's: an access request's status decides which decision
+    // columns it must carry. The ninth is ADR-0486's: an incident's `publicly_visible` is true
+    // exactly when its external-communication attestation exists. The tenth and eleventh are
+    // ADR-0502's: an agent proposal carries a decision exactly when it is decided, and an agent run a
+    // finish time exactly when it has finished.
     expect(declaring).toEqual([
+      "access_requests",
+      "agent_proposals",
+      "agent_runs",
+      "forensic_chain_checkpoints",
       "incident_communications",
+      "incidents",
       "notification_read_watermarks",
       "notification_user_quiet_hours",
       "tenant_tombstones",
       "workflow_definitions",
+      "workflow_timers",
     ]);
+    // The pre-ADR-0400 form of this asserted every policy left `permissive` undefined, with the
+    // reason that declaring it would change every existing policy's emitted SQL. That reason is
+    // what this now pins instead, and it is the half worth keeping: the sixteen DELETE fences are
+    // *added* policies, so no policy that existed before them declares permissiveness and none of
+    // their emitted statements moved. A `permissive: true` appearing on an isolation arm would be
+    // the regression that reason names, and it fails here.
+    const fenced = new Set(tenantDeleteFencedTables().map((t) => `${t}_no_tenant_delete`));
+    let fences = 0;
     for (const table of META_TABLES) {
       for (const policy of table.rls?.policies ?? []) {
-        // Nothing declares permissiveness yet; a restrictive policy added by hand would still be
-        // detected, which is the point of ADR-0298 — but the catalog itself must stay silent, or
-        // every existing policy's emitted SQL would change.
+        if (fenced.has(policy.name)) {
+          expect(policy.permissive, `${table.name}.${policy.name}`).toBe(false);
+          expect(policy.command, `${table.name}.${policy.name}`).toBe("DELETE");
+          fences += 1;
+          continue;
+        }
         expect(policy.permissive, `${table.name}.${policy.name}`).toBeUndefined();
       }
     }
+    expect(fences).toBe(24);
   });
 });
 
@@ -837,9 +1067,7 @@ describe("emitTable", () => {
       indexes: [{ name: "idx_x_tenant", columns: ["tenant_id"] }],
       rls: {
         enabled: true,
-        policies: [
-          { name: "x_isolation", using: "tenant_id = current_setting('a')::UUID" },
-        ],
+        policies: [{ name: "x_isolation", using: "tenant_id = current_setting('a')::UUID" }],
       },
     };
     const statements = emitTable(def);
@@ -867,7 +1095,7 @@ describe("migration emitters", () => {
     // A plan is computed from a live schema and applied a moment later.
     const sql = emitAddColumn(table, table.columns[1] as never);
     expect(sql).toContain('ALTER TABLE "meta"."widgets" ADD COLUMN IF NOT EXISTS');
-    expect(sql).toContain('"kind" TEXT NOT NULL DEFAULT \'basic\'');
+    expect(sql).toContain("\"kind\" TEXT NOT NULL DEFAULT 'basic'");
   });
 
   it("emitAddColumn carries the column's check and reference", () => {
@@ -959,8 +1187,8 @@ describe("foreign-key and type-change emitters", () => {
     // The plan's row count was taken earlier; this is what stops a row inserted since then from
     // being silently rewritten.
     const sql = emitAlterColumnTypeIfEmpty(table, "owner_id", "text");
-    expect(sql).toContain("SELECT count(*) INTO existing FROM \"meta\".\"children\"");
-    expect(sql).toContain("IF existing > 0 THEN");
+    expect(sql).toContain('SELECT count(*) INTO _ce_existing FROM "meta"."children"');
+    expect(sql).toContain("IF _ce_existing > 0 THEN");
     expect(sql).toContain("RAISE EXCEPTION");
     expect(sql).toContain('ALTER COLUMN "owner_id" TYPE text USING "owner_id"::text');
   });
@@ -986,7 +1214,10 @@ describe("atomic replacement emitters", () => {
   const table: TableDefinition = {
     schema: "meta",
     name: "widgets",
-    columns: [{ name: "id", type: "UUID", notNull: true }, { name: "status", type: "TEXT" }],
+    columns: [
+      { name: "id", type: "UUID", notNull: true },
+      { name: "status", type: "TEXT" },
+    ],
     primaryKey: ["id"],
   };
 
@@ -1051,15 +1282,15 @@ describe("atomic replacement emitters", () => {
   });
 
   it("both refuse an unsafe identifier", () => {
-    expect(() =>
-      emitReplaceIndex(table, { name: "od'd", columns: ["status"] }),
-    ).toThrow(/unsafe SQL identifier/);
-    expect(() =>
-      emitReplaceRlsPolicy(table, { name: "od'd", using: "a" }),
-    ).toThrow(/unsafe SQL identifier/);
-    expect(() =>
-      emitRlsPolicy(table, { name: "p", using: "a", roles: ["od'd"] }),
-    ).toThrow(/unsafe SQL identifier/);
+    expect(() => emitReplaceIndex(table, { name: "od'd", columns: ["status"] })).toThrow(
+      /unsafe SQL identifier/,
+    );
+    expect(() => emitReplaceRlsPolicy(table, { name: "od'd", using: "a" })).toThrow(
+      /unsafe SQL identifier/,
+    );
+    expect(() => emitRlsPolicy(table, { name: "p", using: "a", roles: ["od'd"] })).toThrow(
+      /unsafe SQL identifier/,
+    );
   });
 });
 

@@ -2,8 +2,16 @@ import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengi
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 import { isoInstant, requireIsoInstant, scopeFilter, type PgConnection } from "@crossengin/kernel-pg";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
-import { withTenantContext } from "@crossengin/operate-runtime-pg";
+import { setTenantContextWithin, withTenantContext } from "@crossengin/operate-runtime-pg";
 import { z } from "zod";
+
+import {
+  checkMembershipRoles,
+  type MembershipRoleDirectory,
+  type MembershipRoleWarning,
+} from "./membership-role-fence.js";
+import { roleNameHasNoWhitespace, roleNameIsScopeSafe } from "./token-mint.js";
+import { escalatingRoles } from "./platform-authority.js";
 
 /**
  * The writer `meta.users` and `meta.user_tenant_membership` never had.
@@ -124,6 +132,65 @@ export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
+/**
+ * Named in the refusal so the operator reads the consequence rather than the rule.
+ *
+ * It names **whitespace only** and not emptiness, which `roleNameIsScopeSafe` also refuses: a `""`
+ * never reaches the refinement, because `.min(1)` settles it first with zod's own accurate
+ * `too_small`. A message describing a case it cannot fire for is ADR-0361's class in a string.
+ *
+ * Exported because the test asserts this exact text: a paraphrase in the schema and a paraphrase in
+ * the test agree with each other and with nothing.
+ */
+export const ROLE_NAME_SCOPE_SAFE_MESSAGE =
+  "a role name may not contain whitespace: the JWT scope claim is space-delimited, so this name" +
+  " would be granted once and read back as two roles, neither of which the manifest declares";
+
+/**
+ * Re-exported from `token-mint.js`, which owns it because it owns the delimiter it is about. It is
+ * re-exported here, rather than merely imported, because this is the module a reader comes to when
+ * they meet the 400 — and the reasoning below is about the grant, not about the claim.
+ *
+ * **Whether a role name survives a round trip through the JWT `scope` claim.**
+ *
+ * `mintSessionToken` joins a session's roles with a single space and the gateway's JWT stage splits
+ * them back on one (`scope.split(" ").filter((s) => s.length > 0)`), so the claim cannot carry a
+ * name containing whitespace: `"hr manager"` is granted once and arrives as `["hr", "manager"]`,
+ * and an empty name arrives as nothing at all. Either way the session holds something other than
+ * what was granted, silently — an undeclared role contributes nothing (`redaction.ts` maps an
+ * unknown name to `UNPRIVILEGED_ROLE` and `resolveEffectiveRoles` visits it with `"skip"`), so the
+ * symptom is a role that was granted and does not work.
+ *
+ * Emptiness is in the predicate and **not** in the schema's message, because
+ * `z.string().min(1)` settles that case first and zod's own `too_small` is the accurate sentence
+ * for it; the predicate still answers for both so a caller that is not a zod field — the mint — has
+ * one question to ask rather than two.
+ *
+ * Deliberately not enforced in the kernel, which is where a rule about role names would otherwise
+ * belong: `--api-key key:role:tenant` sets `grantedScopes: [spec.role]` with no split at all, so a
+ * role name containing a space is legitimately holdable by an api-key principal and a kernel
+ * refusal would refuse a configuration that works. The fence belongs where the name is typed in.
+ */
+export { roleNameIsScopeSafe };
+
+/**
+ * The write-path role name. Per **field** rather than a `superRefine` on the object, which is
+ * load-bearing: a top-level refinement makes `GrantMembershipInputSchema` a `ZodEffects`, which has
+ * no `.omit()` — and both of its consumers derive from it that way
+ * (`ProvisionBodySchema.membership`, `GrantBodySchema`). A field-level refusal is inherited through
+ * `.omit()` by construction, and its error path names the offending element.
+ */
+const ScopeSafeRoleNameSchema = z
+  .string()
+  .min(1)
+  // `roleNameHasNoWhitespace` and **not** `roleNameIsScopeSafe`, which also refuses emptiness.
+  // Measured on this deployment's zod (3.25.76): a failing `.min(1)` marks the result *dirty*
+  // rather than aborting it, so the refinement runs anyway and the total predicate made `""` come
+  // back carrying `too_small` **and** a sentence about whitespace a `""` does not contain. The
+  // comment on the message above used to assert that could not happen. `.min(1)` owns emptiness
+  // and this owns the delimiter; the mint takes the total form, having no `.min(1)` in front of it.
+  .refine(roleNameHasNoWhitespace, { message: ROLE_NAME_SCOPE_SAFE_MESSAGE });
+
 export const UserRecordSchema = z
   .object({
     id: z.string().uuid(),
@@ -138,6 +205,22 @@ export const UserRecordSchema = z
   .strict();
 export type UserRecord = z.infer<typeof UserRecordSchema>;
 
+/**
+ * `primaryRole` and `secondaryRoles` are **not** `ScopeSafeRoleNameSchema` here, and the asymmetry
+ * against `GrantMembershipInputSchema` is the decision rather than an oversight.
+ *
+ * This is the **read** schema: `rowToMembership` parses every row through it, so refusing a
+ * whitespace-bearing name here would make an already-stored membership *unreadable* — which takes
+ * `membershipFor` down, and with it the login, the ABAC attribute directory and the member list, for
+ * a user whose row was written before the fence existed. There is no remedy from that state either:
+ * the row cannot be read, so no surface can show it and the operator cannot see which name to
+ * correct. `mintSessionToken`'s throw is the strictly narrower failure — it names the role, leaves
+ * every read working, and the grant route is where the name can actually be fixed.
+ *
+ * So a row written before this fence stays readable and fails at the mint. ADR-0289's rule applies
+ * to a row edited into a shape the *contract* forbids; this is a shape the contract still admits and
+ * only one consumer cannot carry.
+ */
 export const MembershipRecordSchema = z
   .object({
     id: z.string().uuid(),
@@ -176,8 +259,8 @@ export const GrantMembershipInputSchema = z
   .object({
     userId: z.string().uuid(),
     tenantId: z.string().uuid(),
-    primaryRole: z.string().min(1),
-    secondaryRoles: z.array(z.string().min(1)).default([]),
+    primaryRole: ScopeSafeRoleNameSchema,
+    secondaryRoles: z.array(ScopeSafeRoleNameSchema).default([]),
     abacAttributes: z.record(z.unknown()).default({}),
     /**
      * `invited` is expressible and is **not** the default. A default is applied to silence
@@ -202,7 +285,15 @@ const MEMBERSHIP_COLUMNS =
   " created_at, updated_at";
 
 const DEFAULT_LIMIT = 50;
-const MAX_LIMIT = 200;
+
+/**
+ * The page-size ceiling both registry lists clamp to.
+ *
+ * Exported under a qualified name rather than as `MAX_LIMIT`, which **eleven** sibling modules in
+ * this app hold privately and none exports: `index.ts` re-exports this file with `export *`, so the
+ * bare name would be a collision waiting for the second of them to be exported.
+ */
+export const REGISTRY_LIST_MAX_LIMIT = 200;
 
 /** Thrown when an INSERT hits `users_email_key` → maps to 409. */
 export class DuplicateUserError extends Error {
@@ -237,6 +328,16 @@ export class UnknownPrincipalError extends Error {
 
 export interface UserListQuery {
   readonly status?: UserStatus;
+  /**
+   * An **exact** match, folded through `normalizeEmail` — the same function the write path uses, so
+   * a lookup for `Alice@Example.com` finds the row stored as `alice@example.com`.
+   *
+   * Exact and deliberately not a prefix or a substring: `users_email_key` is a UNIQUE constraint,
+   * so an equality resolves one indexed row, where a `LIKE`/`ILIKE` is the unindexed scan that is a
+   * standing open defect on this repo's entity list surfaces. Offering a substring search here
+   * would import it into the registry every console page load walks.
+   */
+  readonly email?: string;
   readonly limit?: number;
   readonly cursor?: string;
 }
@@ -261,21 +362,46 @@ function encodeCursor(offset: number): string {
   return Buffer.from(`o:${offset}`, "utf8").toString("base64url");
 }
 
-function decodeCursor(cursor: string | undefined): number {
+/**
+ * The offset a cursor names, or `null` when it is not one this surface issued.
+ *
+ * `null` rather than `0`, which is the whole of ADR-0359's class on this parameter: a cursor that
+ * decoded to 0 handed the caller page 1 under a 200 they could not tell from the page they asked
+ * for. `decodeAuditReadCursor` already answers this way and its store throws on the `null`.
+ *
+ * An **absent** cursor is not a refusal — it is the first page — so it is answered by the caller
+ * rather than folded in here. That is what lets one function serve both the handlers' 400 and the
+ * store's throw without either re-deciding the format.
+ */
+export function decodeUserListCursor(cursor: string): number | null {
+  // `Buffer.from(…, "base64url")` drops characters outside the alphabet rather than throwing, so
+  // the shape test on the decoded text is the whole validation and there is nothing to catch.
+  const match = /^o:(\d+)$/.exec(Buffer.from(cursor, "base64url").toString("utf8"));
+  if (match === null) return null;
+  const offset = Number.parseInt(match[1] ?? "", 10);
+  return Number.isSafeInteger(offset) ? offset : null;
+}
+
+/** Whether a raw query value is a cursor this surface issued — the handlers' half of that answer. */
+export function isUserListCursor(raw: string): boolean {
+  return decodeUserListCursor(raw) !== null;
+}
+
+function cursorOffset(cursor: string | undefined): number {
   if (cursor === undefined || cursor.length === 0) return 0;
-  try {
-    const match = /^o:(\d+)$/.exec(Buffer.from(cursor, "base64url").toString("utf8"));
-    return match === null ? 0 : Number.parseInt(match[1] ?? "0", 10);
-  } catch {
-    return 0;
-  }
+  const offset = decodeUserListCursor(cursor);
+  // Refuses rather than falling to 0. The handlers 400 an unreadable cursor before the store is
+  // reached, so this answers a direct caller — and answering 0 there would be the same wrong page
+  // under a different surface.
+  if (offset === null) throw new Error(`invalid user list cursor: ${JSON.stringify(cursor)}`);
+  return offset;
 }
 
 function clampLimit(limit: number | undefined): number {
   if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_LIMIT;
   const n = Math.floor(limit);
   if (n < 1) return 1;
-  return n > MAX_LIMIT ? MAX_LIMIT : n;
+  return n > REGISTRY_LIST_MAX_LIMIT ? REGISTRY_LIST_MAX_LIMIT : n;
 }
 
 function pgCode(err: unknown): string | null {
@@ -347,6 +473,7 @@ export interface PostgresUserStoreOptions {
 export class PostgresUserStore {
   private readonly users: string;
   private readonly memberships: string;
+  private readonly tenants: string;
 
   constructor(
     private readonly conn: PgConnection,
@@ -358,6 +485,7 @@ export class PostgresUserStore {
     }
     this.users = `${schema}.users`;
     this.memberships = `${schema}.user_tenant_membership`;
+    this.tenants = `${schema}.tenants`;
   }
 
   rowToUser(row: Record<string, unknown>): UserRecord {
@@ -400,6 +528,30 @@ export class PostgresUserStore {
     input: CreateUserInput,
     membership?: Omit<GrantMembershipInput, "userId">,
   ): Promise<{ readonly user: UserRecord; readonly membership: MembershipRecord | null }> {
+    try {
+      if (membership === undefined) {
+        return await this.conn.transaction((tx) => this.provisionWithin(tx, input));
+      }
+      return await withTenantContext(this.conn, membership.tenantId, (tx) =>
+        this.provisionWithin(tx, input, membership),
+      );
+    } catch (err) {
+      throw this.translate(err, normalizeEmail(input.email), membership?.tenantId ?? null);
+    }
+  }
+
+  /**
+   * `provision` inside a transaction the caller holds, for a user that must commit with other
+   * writes (an approved access request creates the tenant, this user, the membership and the
+   * password together). When a membership is supplied the caller must already have set that
+   * tenant's context on `tx`, since the membership table's isolation policy is its only write arm.
+   * Errors are translated exactly as `provision` translates them.
+   */
+  async provisionWithin(
+    tx: PgConnection,
+    input: CreateUserInput,
+    membership?: Omit<GrantMembershipInput, "userId">,
+  ): Promise<{ readonly user: UserRecord; readonly membership: MembershipRecord | null }> {
     const email = normalizeEmail(input.email);
     const params: unknown[] = [email, input.displayName ?? null, input.phoneE164 ?? null];
     if (input.id !== undefined) params.push(input.id);
@@ -415,11 +567,7 @@ export class PostgresUserStore {
           ` VALUES ($1, $2, $3, 'active') RETURNING ${USER_COLUMNS}`
         : `INSERT INTO ${this.users} (id, email, display_name, phone_e164, status)` +
           ` VALUES ($4::uuid, $1, $2, $3, 'active') RETURNING ${USER_COLUMNS}`;
-
-    const run = async (tx: PgConnection): Promise<{
-      user: UserRecord;
-      membership: MembershipRecord | null;
-    }> => {
+    try {
       const created = await tx.query<Record<string, unknown>>(insertUser, params);
       const row = created.rows[0];
       if (row === undefined) throw new Error("INSERT INTO users did not return a row");
@@ -427,17 +575,13 @@ export class PostgresUserStore {
       if (membership === undefined) return { user, membership: null };
       const granted = await this.insertMembership(tx, { ...membership, userId: user.id });
       return { user, membership: granted };
-    };
-
-    try {
-      if (membership === undefined) return await this.conn.transaction(run);
-      return await withTenantContext(this.conn, membership.tenantId, run);
     } catch (err) {
       throw this.translate(err, email, membership?.tenantId ?? null);
     }
   }
 
   private translate(err: unknown, email: string, tenantId: string | null): unknown {
+    if (err instanceof DuplicateUserError || err instanceof UnknownPrincipalError) return err;
     const parent = foreignKeyParent(err);
     if (parent !== null) {
       return new UnknownPrincipalError(
@@ -471,13 +615,18 @@ export class PostgresUserStore {
 
   async list(query: UserListQuery = {}): Promise<UserListPage> {
     const limit = clampLimit(query.limit);
-    const offset = decodeCursor(query.cursor);
+    const offset = cursorOffset(query.cursor);
     const params: unknown[] = [];
-    let where = "";
+    const clauses: string[] = [];
     if (query.status !== undefined) {
       params.push(query.status);
-      where = ` WHERE status = $${String(params.length)}`;
+      clauses.push(`status = $${String(params.length)}`);
     }
+    if (query.email !== undefined) {
+      params.push(normalizeEmail(query.email));
+      clauses.push(`email = $${String(params.length)}`);
+    }
+    const where = clauses.length === 0 ? "" : ` WHERE ${clauses.join(" AND ")}`;
     params.push(limit + 1);
     const limitParam = params.length;
     params.push(offset);
@@ -493,6 +642,21 @@ export class PostgresUserStore {
       data: hasMore ? rows.slice(0, limit) : rows,
       nextCursor: hasMore ? encodeCursor(offset + limit) : null,
     };
+  }
+
+  /**
+   * Locks one user row `FOR SHARE` inside a caller's transaction and answers its status, or `null`
+   * for no row (ADR-0479). An approval attaching an existing user takes it so the user cannot be
+   * retired between the check that they are active and the commit of the membership that names
+   * them; `meta.users` carries no RLS, so no tenant context is needed.
+   */
+  async lockUserWithin(tx: PgConnection, id: string): Promise<string | null> {
+    const result = await tx.query<{ readonly status: unknown }>(
+      `SELECT status FROM ${this.users} WHERE id = $1::uuid FOR SHARE`,
+      [id],
+    );
+    const row = result.rows[0];
+    return row === undefined ? null : String(row.status);
   }
 
   /**
@@ -567,26 +731,41 @@ export class PostgresUserStore {
         this.insertMembership(tx, input),
       );
     } catch (err) {
-      const parent = foreignKeyParent(err);
-      if (parent !== null) {
-        return Promise.reject(
-          new UnknownPrincipalError(
-            `cannot grant a membership: ${parent} has no row for the id this grant names` +
-              ` (user=${input.userId} tenant=${input.tenantId})`,
-          ),
-        );
-      }
-      if (isUniqueViolation(err)) {
-        return Promise.reject(
-          new DuplicateMembershipError(
-            `this user already has a membership in this tenant` +
-              ` (user=${input.userId} tenant=${input.tenantId});` +
-              " change its status rather than granting a second",
-          ),
-        );
-      }
-      throw err;
+      throw this.translateMembership(err, input);
     }
+  }
+
+  /**
+   * `grantMembership` inside a transaction the caller holds, which must already carry this
+   * tenant's context. Errors are translated exactly as `grantMembership` translates them.
+   */
+  async grantMembershipWithin(
+    tx: PgConnection,
+    input: GrantMembershipInput,
+  ): Promise<MembershipRecord> {
+    try {
+      return await this.insertMembership(tx, input);
+    } catch (err) {
+      throw this.translateMembership(err, input);
+    }
+  }
+
+  private translateMembership(err: unknown, input: GrantMembershipInput): unknown {
+    const parent = foreignKeyParent(err);
+    if (parent !== null) {
+      return new UnknownPrincipalError(
+        `cannot grant a membership: ${parent} has no row for the id this grant names` +
+          ` (user=${input.userId} tenant=${input.tenantId})`,
+      );
+    }
+    if (isUniqueViolation(err)) {
+      return new DuplicateMembershipError(
+        `this user already has a membership in this tenant` +
+          ` (user=${input.userId} tenant=${input.tenantId});` +
+          " change its status rather than granting a second",
+      );
+    }
+    return err;
   }
 
   async membershipFor(tenantId: string, userId: string): Promise<MembershipRecord | null> {
@@ -602,12 +781,51 @@ export class PostgresUserStore {
     return row === undefined ? null : this.rowToMembership(row);
   }
 
+  /**
+   * Every membership one user holds, in every tenant, in **every** status (ADR-0479).
+   *
+   * This reverses, for one caller, the deliberate refusal this module states beside
+   * `buildPlatformUserRoutes`: there is no "which tenants does this user belong to" *route*, because
+   * such a read has no scope to name and so is owner-dependent by construction. The credential
+   * takeover check needs exactly that read — a principal resetting another's password acquires every
+   * grant the subject holds, in whichever tenant holds it — so it is answered here **without** the
+   * owner-dependence: `meta.tenants` carries no RLS, so the tenant ids enumerate for any role, and
+   * each tenant's memberships are then read under **that tenant's own context** with the strict
+   * scope predicate beside it (ADR-0333), all in one transaction so the answer is one snapshot's
+   * worth of statements rather than N connections'. A non-owner therefore reads what an owner does.
+   *
+   * Every status, not only `active`: a `revoked` or `invited` membership is one an operator can
+   * restore, so a takeover check that ignored it would let a reset precede a restore. It **throws**
+   * on any failure — the caller's answer to "could not establish" is a refusal (503), never a pass.
+   * Cost is one `SELECT` per tenant inside one transaction; a credential reset is rare.
+   */
+  async membershipsOfUser(userId: string): Promise<readonly MembershipRecord[]> {
+    return this.conn.transaction(async (tx) => {
+      const tenants = await tx.query<{ readonly id: unknown }>(
+        `SELECT id FROM ${this.tenants} ORDER BY id`,
+      );
+      const out: MembershipRecord[] = [];
+      for (const t of tenants.rows) {
+        const tenantId = String(t.id);
+        await setTenantContextWithin(tx, tenantId);
+        const scope = scopeFilter(tenantId, 1);
+        const result = await tx.query<Record<string, unknown>>(
+          `SELECT ${MEMBERSHIP_COLUMNS} FROM ${this.memberships}` +
+            ` WHERE ${scope.sql} AND user_id = $2::uuid`,
+          [...scope.params, userId],
+        );
+        for (const row of result.rows) out.push(this.rowToMembership(row));
+      }
+      return out;
+    });
+  }
+
   async membershipsForTenant(
     tenantId: string,
     query: { readonly status?: MembershipStatus; readonly limit?: number; readonly cursor?: string } = {},
   ): Promise<MembershipListPage> {
     const limit = clampLimit(query.limit);
-    const offset = decodeCursor(query.cursor);
+    const offset = cursorOffset(query.cursor);
     const scope = scopeFilter(tenantId, 1);
     const params: unknown[] = [...scope.params];
     let where = ` WHERE ${scope.sql}`;
@@ -718,14 +936,90 @@ export interface PlatformUserRoutesContext {
    * surface is that grant, so the refusal is unconditional rather than per route.
    */
   readonly audit: UserRegistryAuditor;
+  /**
+   * Which roles the tenant a membership is being granted into actually declares, or `null` wherever
+   * this process cannot name that set.
+   *
+   * Required, not optional, following `audit` above it: an optional field can be forgotten with the
+   * type still valid (ADR-0330's rule), and forgetting *this* one means the fence silently does
+   * nothing on the two surfaces it exists to guard — the permissive direction, and indistinguishable
+   * from a deployment whose roles all check out. The compiler asks instead.
+   */
+  readonly roleDirectory: MembershipRoleDirectory;
+  /**
+   * The roles this deployment's flags hand a platform authority (`platformAuthorityRoles`). A
+   * membership grant naming one is refused unless the granter holds it (H-04). Required for
+   * `roleDirectory`'s reason: an optional set defaulting to empty is the escalation kept as a
+   * default.
+   */
+  readonly platformAuthorityRoles: ReadonlySet<string>;
+  /**
+   * Called after a user's status has moved, so the per-request standing check (`session-standing.ts`)
+   * stops serving its cached answer on this replica at once rather than after its TTL: a suspension
+   * is the act an operator expects to bite immediately. Required for `onSessionsEnded`'s reason on
+   * the credential routes: a forgotten invalidation is the silent version of the defect.
+   */
+  readonly onUserStatusChanged: (userId: string) => void;
+  /**
+   * Called after a write that changes what `user-identity.ts` would answer for this id — a
+   * provision (which may name an id the resolver has cached as *absent*, since `provision` accepts
+   * a caller-supplied `id`) and a status move — so a cached name, email or absence is dropped on
+   * this replica at once rather than after the resolver's TTL (ADR-0479). Required for
+   * `onUserStatusChanged`'s reason, and separate from it because the two caches answer different
+   * questions: one is an authorization input, the other a display label.
+   */
+  readonly onUserIdentityChanged: (userId: string) => void;
   readonly clock?: () => Date;
+}
+
+/**
+ * The slice of the routes' context the escalation refusal reads, so another surface that grants a
+ * membership (an approved access request) refuses by the same rule rather than a copy of it.
+ */
+export type EscalationRefusalContext = Pick<
+  PlatformUserRoutesContext,
+  "principalRoles" | "platformAuthorityRoles" | "audit" | "clock"
+>;
+
+/**
+ * Refuses a grant naming a platform-authority role its granter does not hold, recording the
+ * attempt as a refusal row. Before the act's own record, because nothing is written: what the row
+ * says is that somebody tried.
+ */
+export async function refuseEscalation(
+  ctx: EscalationRefusalContext,
+  principal: ResolvedPrincipal | null,
+  grantedRoles: readonly string[],
+  event: Omit<UserRegistryAuditEvent, "at">,
+): Promise<HandlerOutput | null> {
+  const escalating = escalatingRoles({
+    granterRoles: rolesOf(ctx, principal),
+    grantedRoles,
+    authorityRoles: ctx.platformAuthorityRoles,
+  });
+  if (escalating.length === 0) return null;
+  return recordRefusal(
+    ctx,
+    event,
+    "role_escalation",
+    json(403, {
+      error: "role_escalation",
+      detail:
+        `this grant names platform role(s) ${escalating.join(", ")} the caller does not hold;` +
+        " a platform authority can be granted only by a principal that already holds it",
+      roles: escalating,
+    }),
+  );
 }
 
 function json(status: number, body: unknown): HandlerOutput {
   return { kind: "json", status, body };
 }
 
-function rolesOf(ctx: PlatformUserRoutesContext, principal: ResolvedPrincipal | null): string[] {
+function rolesOf(
+  ctx: Pick<PlatformUserRoutesContext, "principalRoles">,
+  principal: ResolvedPrincipal | null,
+): string[] {
   const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
   return [primaryRole, ...(secondaryRoles ?? [])];
 }
@@ -772,7 +1066,7 @@ async function record(
  * land, and a reader counting one against the other gets the refusal rate for free.
  */
 async function recordRefusal(
-  ctx: PlatformUserRoutesContext,
+  ctx: Pick<PlatformUserRoutesContext, "audit" | "clock">,
   attempted: Omit<UserRegistryAuditEvent, "at">,
   refusal: string,
   output: HandlerOutput,
@@ -793,13 +1087,159 @@ async function recordRefusal(
 
 function firstQueryValue(value: string | readonly string[] | undefined): string | undefined {
   if (value === undefined) return undefined;
-  return Array.isArray(value) ? value[0] : (value as string);
+  // `typeof` rather than `Array.isArray`, whose `arg is any[]` narrows this union in the **positive**
+  // direction only: inside the `if` the value really is a `string[]`, and the `else` keeps the whole
+  // union, because `readonly string[]` is not assignable to `any[]` and so is not subtracted. That
+  // is why the cast this replaces sat in the `else` arm (ADR-0362). `typeof` narrows both arms.
+  return typeof value === "string" ? value : value[0];
+}
+
+/**
+ * The first value a caller actually supplied for a parameter, treating an empty one as absent.
+ *
+ * A form serialises an unset field as `?k=`, and ADR-0359's class is about a value the caller *did*
+ * supply being dropped — so an empty value is the parameter not being named, and the refusals below
+ * read a present, non-empty one. One rule for all four parameters rather than per-parameter
+ * judgement, which is how `?cursor=` and `?limit=` would otherwise come to disagree about the same
+ * character.
+ */
+function suppliedQueryValue(value: string | readonly string[] | undefined): string | undefined {
+  const first = firstQueryValue(value);
+  return first === undefined || first.length === 0 ? undefined : first;
 }
 
 function queryOf(input: Parameters<Handler>[0]): Record<string, string | string[]> {
-  return (
-    (input.request as { query?: Record<string, string | string[]> } | undefined)?.query ?? {}
-  );
+  // `IncomingRequest.query` is defaulted by its schema, so the type says it is always present; an
+  // adapter or a test double that assembled the request by hand may not have set it, and an empty
+  // map is the honest reading of "this caller named no parameters".
+  return input.request.query ?? {};
+}
+
+/**
+ * The list parameters whose supplied value can be refused outright.
+ *
+ * Module-private, unlike every `*_STATUSES` vocabulary above: what a client branches on is the
+ * `error` code, not the parameter name, so exporting this would be a declaration with no reader.
+ */
+const LIST_QUERY_REFUSALS = ["status", "cursor", "limit"] as const;
+type ListQueryRefusal = (typeof LIST_QUERY_REFUSALS)[number];
+
+/**
+ * Why each refusable parameter is refused, a **total map** so a fourth is a compile error rather
+ * than a 400 with no explanation (`UNSERVED_LIST_OUTPUTS`' shape).
+ *
+ * Each reason says what the parameter used to do instead, because that is the half a caller cannot
+ * see: all three were *dropped*, and a dropped predicate is a 200 carrying the rows the parameter
+ * asked to exclude.
+ */
+const LIST_QUERY_REFUSAL_OUTPUTS: Readonly<
+  Record<ListQueryRefusal, { readonly error: string; readonly reason: string }>
+> = {
+  status: {
+    error: "status_not_a_declared_value",
+    reason:
+      "not a value the column's CHECK admits, so the filter was previously dropped and the response" +
+      " carried every row — including the ones this parameter asked to exclude",
+  },
+  cursor: {
+    error: "cursor_unreadable",
+    reason:
+      "not a cursor this surface issued, so it previously decoded to offset 0 and the response was" +
+      " page 1 under a 200 indistinguishable from the page that was asked for",
+  },
+  limit: {
+    error: "limit_not_an_integer",
+    reason:
+      "not a decimal integer, so it previously fell to the default page size; a well-formed page" +
+      ` size outside 1..${String(REGISTRY_LIST_MAX_LIMIT)} is clamped rather than refused`,
+  },
+};
+
+interface ListQueryRefusalDetail {
+  readonly parameter: ListQueryRefusal;
+  readonly value: string;
+  /** The whole admissible set where there is one to print, and `null` where the shape is the rule. */
+  readonly admissible: readonly string[] | null;
+}
+
+function listQueryRefused(refusal: ListQueryRefusalDetail): HandlerOutput {
+  const { error, reason } = LIST_QUERY_REFUSAL_OUTPUTS[refusal.parameter];
+  const admissible =
+    refusal.admissible === null ? "" : ` Admissible: ${refusal.admissible.join(", ")}.`;
+  return json(400, {
+    error,
+    detail: `'?${refusal.parameter}=${refusal.value}' is ${reason}.${admissible}`,
+    parameter: refusal.parameter,
+  });
+}
+
+interface RegistryListParams<S extends string> {
+  readonly status: S | undefined;
+  readonly limit: number | undefined;
+  readonly cursor: string | undefined;
+}
+
+type RegistryListParse<S extends string> =
+  | { readonly ok: true; readonly query: RegistryListParams<S> }
+  | { readonly ok: false; readonly refusal: ListQueryRefusalDetail };
+
+/**
+ * A decimal integer, optionally signed. A negative page size is in shape and out of range, so it
+ * clamps to 1 rather than being refused — the split the parser's own doc comment states.
+ */
+const DECIMAL_INT_RE = /^[+-]?\d+$/;
+
+/**
+ * The three parameters both registry list handlers read, adjudicated once.
+ *
+ * One parser with the status vocabulary as its argument rather than one per handler: the two differ
+ * in nothing else, and two copies is how both came to drop `?status=bogus` identically and in
+ * silence.
+ *
+ * Refusals are returned in the order the parameters narrow the answer — the predicate, then the
+ * position within it, then the page size — so a caller who got several wrong is told first about
+ * the one that most changed what came back.
+ *
+ * An **unknown** parameter stays ignored. `?utm_source=ad` names nothing this surface declined to
+ * serve, which is ADR-0359's own distinction between a parameter that was dropped and one that
+ * never applied.
+ *
+ * The page size is decided on a different axis, and saying which one matters because ADR-0359's rule
+ * does not reach it: that rule refuses a surface whose drop changes WHICH rows come back and reports
+ * one whose drop changes only their ORDER, while a dropped `?limit` changes **how many** — neither
+ * half. So the two parameters above are refused under the rule and this one is adjudicated on
+ * malformed-versus-out-of-range. `?limit=abc` is malformed — the caller named a page size and
+ * supplied something that is not one, which is a mistake they can act on — so it is refused.
+ * `?limit=9999` is well formed and out of range, and `REGISTRY_LIST_MAX_LIMIT` is a platform decision
+ * the caller does not get to overrule, so it clamps.
+ */
+function parseRegistryListQuery<S extends string>(
+  query: Readonly<Record<string, string | readonly string[]>>,
+  statuses: readonly S[],
+): RegistryListParse<S> {
+  const statusRaw = suppliedQueryValue(query["status"]);
+  // `find` rather than `includes` plus a cast: the membership test and the narrowing are one step,
+  // so no annotation stands in for the check (ADR-0362).
+  const status = statusRaw === undefined ? undefined : statuses.find((s) => s === statusRaw);
+  if (statusRaw !== undefined && status === undefined) {
+    return { ok: false, refusal: { parameter: "status", value: statusRaw, admissible: statuses } };
+  }
+  const cursor = suppliedQueryValue(query["cursor"]);
+  if (cursor !== undefined && !isUserListCursor(cursor)) {
+    return { ok: false, refusal: { parameter: "cursor", value: cursor, admissible: null } };
+  }
+  const limitRaw = suppliedQueryValue(query["limit"]);
+  if (limitRaw !== undefined && !DECIMAL_INT_RE.test(limitRaw)) {
+    return { ok: false, refusal: { parameter: "limit", value: limitRaw, admissible: null } };
+  }
+  return {
+    ok: true,
+    query: {
+      status,
+      limit: limitRaw === undefined ? undefined : Number.parseInt(limitRaw, 10),
+      cursor,
+    },
+  };
 }
 
 function buildListUsersHandler(ctx: PlatformUserRoutesContext): Handler {
@@ -807,18 +1247,50 @@ function buildListUsersHandler(ctx: PlatformUserRoutesContext): Handler {
     const denial = guard(ctx, input.principal);
     if (denial !== null) return denial;
     const query = queryOf(input);
-    const statusRaw = firstQueryValue(query["status"]);
-    const status =
-      statusRaw !== undefined && (USER_STATUSES as readonly string[]).includes(statusRaw)
-        ? (statusRaw as UserStatus)
-        : undefined;
-    const limitRaw = firstQueryValue(query["limit"]);
-    const page = await ctx.store.list({
-      status,
-      limit: limitRaw === undefined ? undefined : Number.parseInt(limitRaw, 10),
-      cursor: firstQueryValue(query["cursor"]),
-    });
+    const parsed = parseRegistryListQuery(query, USER_STATUSES);
+    if (!parsed.ok) return listQueryRefused(parsed.refusal);
+    let page: UserListPage;
+    try {
+      page = await ctx.store.list({
+        ...parsed.query,
+        // No refusal of its own: an `?email=` that is not an address names nothing this registry can
+        // hold, and zero rows is the right answer to it rather than a mistake to report.
+        email: suppliedQueryValue(query["email"]),
+      });
+    } catch {
+      // `rowToUser` parses every row, so a user row the contract no longer accepts throws out of the
+      // read. Named and not dropped: the declared consequence is that no credential can be set from
+      // the console, and this surface already separates a bad request from an answer
+      // (`listQueryRefused` above), so a named page refusal is the missing third statement rather
+      // than a new kind of answer. No detail, following `audit_page_unreadable`.
+      //
+      // The response's own client already refuses a prefix for exactly this reason:
+      // `operate-web/lib/users.ts` returns the whole role-warning list or `null`, "never a readable
+      // prefix … the operator would believe they had seen every warning". The page must not do
+      // silently what an array on the same payload refuses.
+      return json(500, { error: "user_page_unreadable" });
+    }
     return json(200, { data: page.data, page: { nextCursor: page.nextCursor } });
+  };
+}
+
+/**
+ * The aggregate figures, which `counts()` has computed since it was written and nothing asked for.
+ *
+ * Not audited, and the two reads beside it are why: `platform.users.list` and `platform.users.get`
+ * serve the registry unrecorded, and this serves strictly less of it — per-status totals over the
+ * same rows. The rule that records a read in this repo is about reading the *trail*
+ * (`--audit-read-routes`), where the subject of the read is every tenant's conduct.
+ *
+ * Its own route and deliberately **not** folded into `GET /v1/platform/stats`: that one mounts under
+ * a different grant (`--platform-admin-role`) over `PostgresTenantStore`, so merging them would make
+ * a user census require the tenant-administration grant.
+ */
+function buildUserStatsHandler(ctx: PlatformUserRoutesContext): Handler {
+  return async ({ principal }) => {
+    const denial = guard(ctx, principal);
+    if (denial !== null) return denial;
+    return json(200, { counts: await ctx.store.counts() });
   };
 }
 
@@ -843,6 +1315,25 @@ function buildProvisionHandler(ctx: PlatformUserRoutesContext): Handler {
       return json(400, { error: "invalid_request", detail: parsed.error.issues });
     }
     const { user, membership } = parsed.data;
+    // After the body parses and before the record, because the warnings ride on the audit detail and
+    // ADR-0313 puts the record before the write — a detail added afterwards would not be in the row.
+    // `[]` and never an omitted field: an absent list reads as "none" and would be indistinguishable
+    // from "not checked" (ADR-0331), and being told is the whole point of the fence. A body with no
+    // membership grants no role, so the empty list is the claim rather than a gap.
+    const roleWarnings: readonly MembershipRoleWarning[] =
+      membership === undefined
+        ? []
+        : await checkMembershipRoles(
+            {
+              // The membership's own tenant, which is the body's and deliberately not the caller's
+              // (see `ProvisionBodySchema`): the roles are adjudicated against the tenant the grant
+              // lands in, and a platform operator provisions into tenants they do not belong to.
+              tenantId: membership.tenantId,
+              primaryRole: membership.primaryRole,
+              secondaryRoles: membership.secondaryRoles,
+            },
+            ctx.roleDirectory,
+          );
     const event: Omit<UserRegistryAuditEvent, "at"> = {
       operation: USER_PROVISIONED_OPERATION,
       tenantId: membership?.tenantId ?? null,
@@ -862,13 +1353,24 @@ function buildProvisionHandler(ctx: PlatformUserRoutesContext): Handler {
                 primaryRole: membership.primaryRole,
                 status: membership.status,
               },
+        roleWarnings,
       },
     };
+    if (membership !== undefined) {
+      const escalation = await refuseEscalation(
+        ctx,
+        principal,
+        [membership.primaryRole, ...membership.secondaryRoles],
+        event,
+      );
+      if (escalation !== null) return escalation;
+    }
     const unrecordable = await record(ctx, event);
     if (unrecordable !== null) return unrecordable;
     try {
       const created = await ctx.store.provision(user, membership);
-      return json(201, { user: created.user, membership: created.membership });
+      ctx.onUserIdentityChanged(created.user.id);
+      return json(201, { user: created.user, membership: created.membership, roleWarnings });
     } catch (err) {
       if (err instanceof DuplicateUserError) {
         return recordRefusal(ctx, event, "user_exists", json(409, { error: "user_exists", detail: err.message }));
@@ -934,6 +1436,10 @@ function buildUserTransitionHandler(
     // overwritten — and a no-match still leaves this response's claim true, because the only states
     // that could have replaced it are ones this transition is not legal from.
     const user = await ctx.store.transitionStatus(id, target, [current.status]);
+    if (user !== null) {
+      ctx.onUserStatusChanged(id);
+      ctx.onUserIdentityChanged(id);
+    }
     if (user === null) {
       return recordRefusal(
         ctx,
@@ -957,18 +1463,18 @@ function buildListMembersHandler(ctx: PlatformUserRoutesContext): Handler {
     if (!z.string().uuid().safeParse(tenantId).success) {
       return json(400, { error: "invalid_request", detail: "tenantId must be a uuid" });
     }
-    const query = queryOf(input);
-    const statusRaw = firstQueryValue(query["status"]);
-    const status =
-      statusRaw !== undefined && (MEMBERSHIP_STATUSES as readonly string[]).includes(statusRaw)
-        ? (statusRaw as MembershipStatus)
-        : undefined;
-    const limitRaw = firstQueryValue(query["limit"]);
-    const page = await ctx.store.membershipsForTenant(tenantId, {
-      status,
-      limit: limitRaw === undefined ? undefined : Number.parseInt(limitRaw, 10),
-      cursor: firstQueryValue(query["cursor"]),
-    });
+    const parsed = parseRegistryListQuery(queryOf(input), MEMBERSHIP_STATUSES);
+    if (!parsed.ok) return listQueryRefused(parsed.refusal);
+    let page: MembershipListPage;
+    try {
+      page = await ctx.store.membershipsForTenant(tenantId, parsed.query);
+    } catch {
+      // A membership row is an authorization fact — the grant an operator revokes from — and it is
+      // the one of these pages with no sibling count tile to cross-check against, so a short page is
+      // undetectable from the console. Read through `withTenantContext`, so the refusal is also the
+      // honest answer where RLS and a malformed row are indistinguishable from here.
+      return json(500, { error: "membership_page_unreadable" });
+    }
     return json(200, { data: page.data, page: { nextCursor: page.nextCursor } });
   };
 }
@@ -990,6 +1496,13 @@ function buildGrantMembershipHandler(ctx: PlatformUserRoutesContext): Handler {
     // The tenant is the path's, never the body's: two places naming it is two chances to disagree,
     // and the path is the one the grant's own scope predicate is built from.
     const input: GrantMembershipInput = { ...parsed.data, tenantId };
+    // After the body parses and before the record, for the reason `buildProvisionHandler` states:
+    // the warnings ride on the audit detail, so they have to exist by the time `record` runs. They
+    // gate nothing — no status code and no control flow turns on them.
+    const roleWarnings = await checkMembershipRoles(
+      { tenantId, primaryRole: input.primaryRole, secondaryRoles: input.secondaryRoles },
+      ctx.roleDirectory,
+    );
     const event: Omit<UserRegistryAuditEvent, "at"> = {
       operation: MEMBERSHIP_GRANTED_OPERATION,
       tenantId,
@@ -1000,13 +1513,21 @@ function buildGrantMembershipHandler(ctx: PlatformUserRoutesContext): Handler {
         primaryRole: input.primaryRole,
         secondaryRoles: input.secondaryRoles,
         status: input.status,
+        roleWarnings,
       },
     };
+    const escalation = await refuseEscalation(
+      ctx,
+      principal,
+      [input.primaryRole, ...input.secondaryRoles],
+      event,
+    );
+    if (escalation !== null) return escalation;
     const unrecordable = await record(ctx, event);
     if (unrecordable !== null) return unrecordable;
     try {
       const membership = await ctx.store.grantMembership(input);
-      return json(201, { membership });
+      return json(201, { membership, roleWarnings });
     } catch (err) {
       if (err instanceof DuplicateMembershipError) {
         return recordRefusal(
@@ -1054,6 +1575,18 @@ function buildMembershipTransitionHandler(
       roles: rolesOf(ctx, principal),
       detail: { from: current.status, to: target },
     };
+    // Activating a membership confers its roles exactly as granting one does, so the no-escalation
+    // rule applies here too: otherwise a revoked or invited membership naming a platform role,
+    // written by a principal that held it, could be switched on by one that never did.
+    if (target === "active") {
+      const escalation = await refuseEscalation(
+        ctx,
+        principal,
+        [current.primaryRole, ...current.secondaryRoles],
+        event,
+      );
+      if (escalation !== null) return escalation;
+    }
     const unrecordable = await record(ctx, event);
     if (unrecordable !== null) return unrecordable;
     const membership = await ctx.store.transitionMembershipStatus(tenantId, userId, target, [
@@ -1074,15 +1607,45 @@ function buildMembershipTransitionHandler(
   };
 }
 
+/**
+ * A single path segment shaped like a UUID.
+ *
+ * On `platform.users.get` this is load-bearing rather than defensive. `matchRoute` returns the
+ * **first** route whose segments match and a parameter with `pattern: null` matches any single
+ * segment, so without it `/v1/platform/users/stats` is swallowed by the id route and answered
+ * `400 id must be a uuid`. The matcher is the thing that decides which route a path reaches, so the
+ * matcher is the thing asked; placing `stats` ahead of `get` costs nothing and is done as well, but
+ * ordering alone would leave the next literal sibling in the same trap.
+ *
+ * It admits the **same set** as `z.string().uuid()` rather than a looser one, which is measured and
+ * not assumed: on the zod this app resolves (3.25.76) that check is a bare hex-and-dashes shape — it
+ * pins neither the version nor the variant nibble, so `11111111-1111-1111-1111-111111111111` parses
+ * — and over 20,000 random segments of this shape the two agreed every time. So the handler's own
+ * parse is a redundant second reader here and not a narrower one, and claiming it refuses something
+ * the matcher admitted would be a division of labour that does not exist. What the pattern therefore
+ * buys is the matcher's answer rather than a handler's: a segment that is not id-shaped is a clean
+ * `no_route` — there is no such route — instead of a 400 from inside a handler never meant for it.
+ * `buildGetUserHandler`'s own 400 is unreachable through the matcher as a consequence, and stays as
+ * the fence for a direct call.
+ *
+ * Should that check ever narrow, the pattern must narrow with it or the matcher would route a
+ * segment to a handler that refuses it, which is the 400 this exists to stop.
+ *
+ * Not applied to `tenantId` or `userId`: neither has a literal sibling at its position, so there is
+ * nothing for the matcher to separate and the handler's parse is the whole fence there.
+ */
+const UUID_SEGMENT_PATTERN =
+  "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+
 function route(
   operationId: string,
   method: RouteDefinition["method"],
-  segments: ReadonlyArray<string | { param: string }>,
+  segments: ReadonlyArray<string | { param: string; pattern?: string }>,
 ): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
     typeof s === "string"
       ? { kind: "literal", value: s }
-      : { kind: "parameter", name: s.param, pattern: null },
+      : { kind: "parameter", name: s.param, pattern: s.pattern ?? null },
   );
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -1124,16 +1687,19 @@ export function buildPlatformUserRoutes(
   const v = (
     op: string,
     method: RouteDefinition["method"],
-    segs: ReadonlyArray<string | { param: string }>,
+    segs: ReadonlyArray<string | { param: string; pattern?: string }>,
     handler: Handler,
   ): ExtraGatewayRoute => ({ route: route(op, method, segs), handler });
   return [
     v("platform.users.list", "GET", ["v1", "platform", "users"], buildListUsersHandler(ctx)),
     v("platform.users.provision", "POST", ["v1", "platform", "users"], buildProvisionHandler(ctx)),
+    // Ahead of `platform.users.get`, whose parameter would otherwise match `stats` — belt and
+    // braces beside `UUID_SEGMENT_PATTERN`, which is what actually separates the two.
+    v("platform.users.stats", "GET", ["v1", "platform", "users", "stats"], buildUserStatsHandler(ctx)),
     v(
       "platform.users.get",
       "GET",
-      ["v1", "platform", "users", { param: "id" }],
+      ["v1", "platform", "users", { param: "id", pattern: UUID_SEGMENT_PATTERN }],
       buildGetUserHandler(ctx),
     ),
     v(

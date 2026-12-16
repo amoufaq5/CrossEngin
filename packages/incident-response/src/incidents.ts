@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { POSTMORTEM_ID_REGEX } from "./postmortems.js";
 import { SeveritySchema, profileFor } from "./severities.js";
 import {
   RoleAssignmentSetSchema,
@@ -236,6 +237,35 @@ export function pagedTimelineMessage(facts: PagedTimelineFacts): string {
     : `paged ${facts.delivered}/${facts.attempted} over ${list}`;
 }
 
+/** The longest external-communication reference stored: a status-page URL or a ticket key. */
+export const MAX_EXTERNAL_COMMUNICATION_REFERENCE_LENGTH = 500;
+
+/**
+ * Who attested that an incident was communicated outside the platform, where, and when.
+ *
+ * `publiclyVisible` was a boolean any caller of the executor could type in, and the contract demands
+ * it for sev1/sev2 before triage — so the one "fact" that gates a severe incident's lifecycle was a
+ * claim with no evidence and no author (ADR-0336, ADR-0416). It is an **attestation** now
+ * (ADR-0486): the reference is what an auditor follows (a status-page URL, a ticket key), and the
+ * attester is the credential that made the claim, never a field of a request body. This platform has
+ * no status page, so the record says that somebody communicated and where — not that the platform
+ * did.
+ */
+export const ExternalCommunicationAttestationSchema = z
+  .object({
+    reference: z
+      .string()
+      .min(1)
+      .max(MAX_EXTERNAL_COMMUNICATION_REFERENCE_LENGTH)
+      .refine((v) => v.trim() === v && v.length > 0, {
+        message: "reference must be non-empty with no surrounding whitespace",
+      }),
+    attestedBy: z.string().min(1),
+    attestedAt: Iso8601,
+  })
+  .strict();
+export type ExternalCommunicationAttestation = z.infer<typeof ExternalCommunicationAttestationSchema>;
+
 export const IncidentRecordSchema = z
   .object({
     id: z.string().regex(INCIDENT_ID_REGEX, {
@@ -266,7 +296,14 @@ export const IncidentRecordSchema = z
     breachDataClasses: z
       .array(z.enum(["pii", "phi", "regulated", "commercial_sensitive"]))
       .default([]),
-    postmortemId: z.string().min(1).nullable().default(null),
+    // The postmortem's own id shape, not any non-empty string: a citation the postmortem table
+    // could never hold is not a citation (ADR-0483). Shape only — whether the postmortem exists is
+    // a store question this contract cannot answer.
+    postmortemId: z
+      .string()
+      .regex(POSTMORTEM_ID_REGEX, { message: "postmortemId must match PM-YYYY-NNNN" })
+      .nullable()
+      .default(null),
     /**
      * The automated signal this incident was declared for, and the idempotency key for declaring
      * it. An SLO burn loop or an integrity proof holds its open incidents in memory, so a restart
@@ -278,6 +315,14 @@ export const IncidentRecordSchema = z
      * schema would break the property the replayer depends on. Null for anything a human declared.
      */
     autoDeclaredFor: z.string().min(1).max(200).nullable().default(null),
+    /**
+     * The attestation `publiclyVisible` stands for (ADR-0486). The two are one fact in two fields —
+     * the boolean is what three readers and a catalog column already key on, the attestation is its
+     * evidence — so the refinement below holds them equal in both directions: a `true` nobody
+     * attested is the claim-without-evidence this field exists to end, and an attestation on a record
+     * reading `false` would be evidence the record contradicts.
+     */
+    externalCommunication: ExternalCommunicationAttestationSchema.nullable().default(null),
   })
   .superRefine((v, ctx) => {
     const declaredMs = new Date(v.declaredAt).getTime();
@@ -398,7 +443,29 @@ export const IncidentRecordSchema = z
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["publiclyVisible"],
-        message: `severity '${v.severity}' requires publiclyVisible=true once triaged`,
+        message:
+          `severity '${v.severity}' requires publiclyVisible=true once triaged, ` +
+          "which is an attestation that the incident was communicated externally",
+      });
+    }
+    const attested = v.externalCommunication !== null;
+    if (v.publiclyVisible !== attested) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [attested ? "publiclyVisible" : "externalCommunication"],
+        message: attested
+          ? "externalCommunication is attested, so publiclyVisible must be true"
+          : "publiclyVisible=true needs an externalCommunication attestation (who communicated it, and where)",
+      });
+    }
+    if (
+      v.externalCommunication !== null &&
+      new Date(v.externalCommunication.attestedAt).getTime() < declaredMs
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["externalCommunication", "attestedAt"],
+        message: "attestedAt cannot be before declaredAt",
       });
     }
     if (profile.postmortemRequired && v.status === "closed" && v.postmortemId === null) {

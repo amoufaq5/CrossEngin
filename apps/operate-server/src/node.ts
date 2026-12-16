@@ -4,27 +4,42 @@ import { hostname } from "node:os";
 
 import type { PipelineExecution } from "@crossengin/api-gateway";
 import {
+  REQUIRED_JWT_CLAIMS,
+  REQUIRED_JWT_CLAIM_COSTS,
+  formatAuthSchemeSurvey,
+} from "@crossengin/api-gateway-runtime";
+import {
   PostgresIdempotencyStore,
   PostgresPipelineExecutionStore,
   PostgresRateLimitChecker,
+  RATE_LIMIT_WINDOW_SEMANTICS,
   probeDecisionSchema,
   surveyRoutePolicies,
 } from "@crossengin/api-gateway-pg";
 import { StripeClient } from "@crossengin/billing-stripe";
 import {
   admissionBlocks,
+  admissionBlocksValues,
   admissionRemedy,
+  columnKeyRefFor,
   createNodePgConnection,
   formatCheckAdmissionSurvey,
+  UNBOUNDED_POOL_SETTINGS,
+  formatPgPoolSettings,
   parsePgEnvConfig,
-  pgChannelAssurance,
-  PG_CHANNEL_ASSURANCE_DESCRIPTIONS,
-  sslModeValidatesCertificate,
+  SERVING_POOL_SETTINGS,
+  describePgChannel,
   surveyCheckAdmission,
   type CheckAdmissionSurvey,
 } from "@crossengin/kernel-pg";
 import { META_TABLES } from "@crossengin/kernel/bootstrap";
-import type { Manifest } from "@crossengin/kernel/manifest";
+import {
+  ManifestSchema,
+  dataSubjectIdentifiers,
+  producibleEntityEventNames,
+  resolveManifest,
+  type Manifest,
+} from "@crossengin/kernel/manifest";
 import {
   InMemoryEntityStore,
   InMemorySequenceAllocator,
@@ -32,6 +47,10 @@ import {
   LicenseEntitlementResolver,
   buildPlanCatalog,
   entityEventEffect,
+  formatInventoryAccounting,
+  formatSegregationOfDuties,
+  inventoryPostsToLedger,
+  inventoryShape,
   type WriteEffect,
   type BillingPortalWiring,
   type EntitlementResolver,
@@ -39,6 +58,11 @@ import {
   type EntityStore,
   type SequenceAllocator,
   type SettingsStore,
+  type FinanceAccountCodeFiller,
+  OPENAPI_PATH,
+  ensureStarterChart,
+  formatStarterChartActorCapability,
+  starterChartActorCapability,
 } from "@crossengin/operate-runtime";
 import { type PgConnection } from "@crossengin/kernel-pg";
 import {
@@ -46,23 +70,51 @@ import {
   ColumnMappedEntityStore,
   PostgresEntitlementResolver,
   PostgresEntityStore,
+  type DocumentIndexEnsureReport,
+  type DocumentUniqueIndexOutcome,
   PostgresSequenceAllocator,
   PostgresSettingsStore,
   PostgresSubscriptionStore,
   TenantColumnStoreRegistry,
   TenantColumnStoreRouter,
+  TenantSchemaStranded,
   bootSchemaErasurePlan,
   encryptedEntityNames,
   eraseTenantSchema,
   eraseTenantSchemaWithin,
   ingestStripeWebhook,
+  setTenantContextWithin,
   surveyTenantSchemaWithCollateral,
   tenantSchemaName,
   type BootSchemaErasurePlan,
   type ColumnEncryptionKeySource,
+  DOCUMENT_LOOKUP_INDEX_PREFIX,
 } from "@crossengin/operate-runtime-pg";
 
-import type { PruneOptions, ReplayOptions, ServeOptions, StoreKind, VerifyChainOptions } from "./cli.js";
+import { agentOperationIndex, formatAgentSurface } from "./agent-autonomy.js";
+import { AgentDirectory, PostgresAgentStore } from "./agent-identity.js";
+import { buildAgentRoutes } from "./agent-routes.js";
+import {
+  PostgresAgentProposalStore,
+  type AgentProposalGatewayFacts,
+  type AgentProposalWiring,
+} from "./agent-proposals.js";
+import {
+  AGENT_RUN_TICK_MS,
+  AgentRunScheduler,
+  buildAgentRunRoutes,
+  PostgresAgentRunStore,
+  type AgentRunnerDeps,
+} from "./agent-runs.js";
+import type {
+  ColumnSchemaOptions,
+  DocumentIndexesOptions,
+  PruneOptions,
+  ReplayOptions,
+  ServeOptions,
+  StoreKind,
+  VerifyChainOptions,
+} from "./cli.js";
 import type { RawHttpRequest, RawHttpResponse } from "./http.js";
 import {
   DEFAULT_MAX_REQUEST_BODY_BYTES,
@@ -79,11 +131,17 @@ import {
   sweepDanglingLinksForTenants,
   type MultiTenantSweepReport,
 } from "./link-sweep.js";
+import { formatUnevidencedAxes, formatUnreadableEvidenceAxes } from "@crossengin/dr-runtime";
 import { DrReplayer, PostgresDrDrillStore, PostgresDrFailoverStore } from "@crossengin/dr-runtime-pg";
 import {
   PostgresSloEnforcementActionStore,
   SloEnforcementReplayer,
 } from "@crossengin/observability-runtime-pg";
+import {
+  PostgresFeatureFlagStore,
+  PostgresKillSwitchStore,
+  PostgresTargetingRuleStore,
+} from "@crossengin/feature-flags-pg";
 import {
   AccessReviewReplayer,
   PostgresAccessReviewCampaignStore,
@@ -93,8 +151,8 @@ import {
 import { GatewayReplayer } from "@crossengin/api-gateway-pg";
 import { replayIncidents } from "@crossengin/incident-response-runtime-pg";
 import {
-  REPLAY_SUBSYSTEMS,
   runReplaySections,
+  selectReplaySubsystems,
   subsystemsServedBy,
   summarizeReplay,
   type ReplayCoverage,
@@ -102,6 +160,8 @@ import {
   type ReplaySection,
   type ReplaySubsystem,
   type ReplaySubsystemRunner,
+  REPLAY_TENANT_STATUSES,
+  unreachableInSweep,
 } from "./replay.js";
 import { PruneScheduler } from "./prune-scheduler.js";
 import {
@@ -114,6 +174,8 @@ import {
   buildColumnKeySource,
   decidePhiStorage,
   formatPhiStorageDecision,
+  formatAtRestHonesty,
+  surveyPlaintextSensitiveFields,
   surveyPhiFields,
 } from "./column-encryption.js";
 import {
@@ -127,12 +189,26 @@ import {
 } from "./cursor-encryption.js";
 import {
   COLUMN_KEY_MODE_FLAG,
+  ColumnKeyLedger,
   DEFAULT_COLUMN_KEY_TTL_MS,
   buildEnvelopeKeySource,
   formatColumnKeyMode,
   formatShreddability,
   shreddabilityOf,
 } from "./data-key-envelope.js";
+import { fenceColumnKeyGeneration } from "./column-key-fence.js";
+import {
+  ColumnKeyConfigurationRefused,
+  formatColumnKeyConsistency,
+  surveyColumnKeyConsistency,
+  type ColumnKeyConsistency,
+} from "./column-key-consistency.js";
+import {
+  formatColumnSecretRing,
+  kekResolverFor,
+  resolveColumnSecretRing,
+  seedSecretOf,
+} from "./column-secret-ring.js";
 import { buildTenantCiphertextProbe } from "./tenant-ciphertext-probe.js";
 import {
   bootErasureCoverageIsSuspect,
@@ -153,13 +229,30 @@ import {
   formatUniqueEnforcementReport,
   surveyUniqueEnforcement,
   uniqueEnforcementIsSuspect,
+  type ObservedUniqueRefusal,
 } from "./unique-enforcement.js";
+import {
+  formatUniqueIndexRefusal,
+  observedUniqueRefusal,
+  type UniqueIndexRefusalLine,
+} from "./unique-index-refusal.js";
 import {
   TENANT_WRITE_STATUS_DETAIL,
   probeTenantWriteStatus,
   type RekeyOptions,
   type TenantWriteStatus,
 } from "./rekey.js";
+import {
+  formatPaymentAllocationCheck,
+  formatSettlementCoverageReport,
+  formatTaxRemittanceWiring,
+  formatTenantPaymentAllocationCheck,
+  formatTenantTaxRemittanceWiring,
+  paymentAllocationCheckIsSuspect,
+  settlementCoverageIsSuspect,
+  taxRemittanceWiringIsSuspect,
+  surveySettlementCoverage,
+} from "./settlement-coverage-survey.js";
 import {
   CLASSIFIED_WRITE_MASK_FLAG,
   buildSensitiveFieldPolicy,
@@ -168,6 +261,31 @@ import {
   surveySensitiveFields,
   type SensitiveFieldDeclaration,
 } from "./sensitive-field-policy.js";
+import { formatAdminGrant } from "./admin-grant.js";
+import { formatTenantManifestSurvey, servedFromOf, surveyTenantManifest } from "./tenant-manifest-survey.js";
+import { readFlagJsonFile } from "./flag-json-file.js";
+import { S3ObjectStore } from "@crossengin/files-s3";
+import { PostgresFileStore } from "./file-store.js";
+import { ObjectFileService } from "./file-service.js";
+import {
+  DEFAULT_FILE_CONTENT_TYPES,
+  DEFAULT_FILE_MAX_BYTES,
+  DEFAULT_FILE_URL_TTL_SECONDS,
+} from "./file-route-options.js";
+import {
+  buildObjectStorageEraser,
+  formatObjectStorage,
+  globalS3Fetch,
+  resolveObjectStorageEnv,
+} from "./object-storage-env.js";
+import { formatServingRoleSurvey, surveyServingRole } from "./serving-role-survey.js";
+import { userIdentityFromStore } from "./user-identity.js";
+import {
+  CREDENTIAL_HASH_ADMISSION_MAY_SERVE,
+  credentialHashAdmissionRemedy,
+  formatCredentialHashAdmission,
+  probeCredentialHashAdmission,
+} from "./credential-hash-admission.js";
 import {
   AbacObligationsUnevaluable,
   checkAbacObligations,
@@ -183,6 +301,7 @@ import {
 } from "./abac-policy.js";
 import {
   CachedAbacAttributeDirectory,
+  DEFAULT_ABAC_TTL_MS,
   abacAttributeDirectoryFromStore,
 } from "./abac-attributes.js";
 import {
@@ -191,10 +310,21 @@ import {
   IdempotencyPruneScheduler,
   ReportingIdempotencyStore,
 } from "./gateway-idempotency.js";
+import {
+  DEFAULT_RETENTION_INTERVAL_MS,
+  OperationalRetentionScheduler,
+  formatRetentionPass,
+  formatRetentionPolicy,
+} from "./operational-retention.js";
 import { DeliveryScheduler } from "./delivery-scheduler.js";
 import { PostgresDeliveryStore } from "./delivery-store.js";
 import { PostgresRecipientResolver } from "./recipient-resolver.js";
 import { buildSenderRegistryFromEnv } from "./delivery-senders-env.js";
+import {
+  formatNotificationChannelSurvey,
+  surveyNotificationChannels,
+  type DispatchProducer,
+} from "./notification-channel-survey.js";
 import { buildBounceSecretResolverFromEnv } from "./bounce-webhook-env.js";
 import {
   BOUNCE_WEBHOOK_PATH_PREFIX,
@@ -204,45 +334,157 @@ import { BOUNCE_WEBHOOK_SOURCES } from "@crossengin/notification-providers";
 import { PostgresSuppressionStore } from "./suppression-store.js";
 import { PostgresDigestStore } from "./digest-store.js";
 import { PostgresTemplateStore } from "./template-store.js";
+import { templateContentSource } from "./delivery-content.js";
 import { PostgresAuditEmitter, auditActor, auditEntry } from "./audit-log-store.js";
+import { AmbientTransactions } from "./ambient-transaction.js";
+import { buildEntityAuditRecorder, type EntityAuditRecorder } from "./entity-audit-recorder.js";
+import { buildSubjectAccessOptions } from "./subject-access-recorder.js";
+import { formatTenantSchemaRefusal } from "./tenant-schema-refusal-log.js";
+import { buildLoginAuditRecorder, buildOidcLoginAuditRecorder } from "./login-audit.js";
 import {
   TENANT_SCOPE_DENIED_OPERATION,
   TENANT_SCOPE_GRANTED_OPERATION,
+  formatNotificationListGrant,
+  notificationListGrant,
 } from "./notification-routes.js";
 import { randomUUID } from "node:crypto";
-import { renderDigest } from "./digest-template.js";
+import { onceDigestOverrideReporter, renderDigest } from "./digest-template.js";
 import { memberFromItem } from "./digest-assembler.js";
+import {
+  backfillRefusedAnything,
+  backfillTenantBills,
+  billWithholdingStampedFor,
+  type BackfillRunRefusal,
+  type BillWithholdingBackfillOptions,
+  type BillWithholdingBackfillReport,
+  type TenantBackfillReport,
+} from "./bill-withholding-backfill.js";
+import {
+  NO_TENANT_REGISTRY_STANDING,
+  decimalFieldIndexFromManifest,
+  systemRequestId,
+  temporalFieldIndexFromManifest,
+  withDatetimeWireType,
+  withDecimalWireType,
+  type SubjectAccessOptions,
+  type TransactionalEntityStore,
+} from "@crossengin/operate-runtime";
+import type { BillExtractionOptions } from "@crossengin/operate-runtime";
+import { manifestRouteSpecs } from "@crossengin/operate-runtime";
+import { columnPlansForManifest, verifyColumnSchema } from "@crossengin/operate-runtime-pg";
+import { resolvedClassifiedFields } from "@crossengin/kernel";
 import { DIGEST_TEMPLATE_ID, digestLocale } from "./digest-assembly.js";
 import { parseNotificationPolicy, type NotificationPolicy } from "./delivery-throttle.js";
 import { JwksRefreshPoller, RemoteJwksProvider } from "./jwks.js";
 import {
   buildJwksProvider,
   buildPrincipalWiring,
+  formatScopeRoleReading,
   parseApiKeySpec,
+  parseHmacKeySpec,
+  parseMtlsClientSpec,
   parseJwksKeySpec,
   type JwksKeySpec,
   type JwtVerifyConfig,
 } from "./principals.js";
 import {
+  REQUEST_SIGNING_ABSENCE_REFUSES_BOOT,
+  formatRequestSigningSurvey,
+  resolveRequestSigning,
+} from "./request-signing.js";
+import { formatEdgeTrustSurvey, resolveMtlsClients } from "./mtls-client.js";
+import {
   formatApiKeySpecSource,
+  formatWeakApiKeyTokens,
   resolveApiKeySpecs,
   SOURCE_EXPOSES_ARGV,
+  surveyApiKeyTokens,
 } from "./api-key-source.js";
+import {
+  formatStripeSecrets,
+  resolveStripeSecrets,
+  stripeRequirementRefusal,
+  stripeUnusedSecretWarnings,
+} from "./stripe-secret-source.js";
 import {
   buildHealthInterceptor,
   buildPostgresReadinessCheck,
   HEALTH_PATHS,
 } from "./health.js";
 import {
+  coverageFromMountedSurfaces,
+  servedSurface,
+  STRIPE_WEBHOOK_PATH,
+  undescribableRegisteredRoutes,
+  type OutOfRegistrySurfaceKind,
+} from "./served-surface.js";
+import {
   AUTH_TOKEN_PATH,
   buildAuthTokenInterceptor,
+  isAuthTokenPath,
   DEFAULT_LOGIN_LOCKOUT_ATTEMPTS,
   DEFAULT_LOGIN_LOCKOUT_SECONDS,
   parseLoginLockout,
   verifyLogin,
+  type LoginOutcome,
+  type MembershipRoleResolver,
+  type MintedToken,
 } from "./auth-token-route.js";
+import {
+  LoginAdmission,
+  buildShedReporter,
+  defaultLoginAdmissionPolicy,
+} from "./login-admission.js";
 import { formatCredentialAuth, resolveCredentialAuth } from "./credential-auth-env.js";
+import { ensureSearchExtension, searchExtensionLine, searchReachTable } from "@crossengin/operate-runtime-pg";
+import {
+  ensureDeclaredIndexes,
+  formatDeclaredIndexPlan,
+  formatDeclaredIndexResults,
+} from "@crossengin/operate-runtime-pg";
+import {
+  AI_MAX_OUTPUT_TOKENS_VAR,
+  AI_MODEL_PRICE_VAR,
+  AI_PROVIDER_TIMEOUT_VAR,
+  AiSettingInvalid,
+  aiModelLine,
+  aiSettingSource,
+  parseAiMaxOutputTokens,
+  parseAiProviderTimeoutMs,
+  resolveAiModel,
+  resolveAiSetting,
+} from "./ai-model-source.js";
+import { buildCredentialRoutes, DEFAULT_MIN_PASSWORD_LENGTH } from "./credential-routes.js";
+import { buildOidcAdminRoutes } from "./oidc-admin-routes.js";
+import { OidcIssuerDirectory } from "./oidc-client.js";
+import { formatOidcLogin, resolveOidcLogin } from "./oidc-env.js";
+import { buildOidcLoginInterceptor, isOidcPath, OIDC_CALLBACK_PATH } from "./oidc-login-route.js";
+import { PostgresOidcProviderStore } from "./oidc-provider-store.js";
+import { deriveAccessRequestContactKey, hashPassword, pepperRingOf } from "@crossengin/crypto";
+import {
+  AccessRequestSweeper,
+  ACCESS_REQUEST_INTAKE_PATH,
+  ACCESS_REQUEST_MAX_BODY_BYTES,
+  ACCESS_REQUEST_SUBMISSIONS_PER_MINUTE,
+  PostgresAccessRequestStore,
+  SubmissionWindow,
+  buildAccessRequestIntake,
+  buildAccessRequestRoutes,
+  isAccessRequestIntakePath,
+} from "./access-requests.js";
+import { formatAccessRequestBootLine, resolveAccessRequestIntake } from "./access-request-env.js";
+import {
+  STARTER_CHART_PROVISIONED_OPERATION,
+  buildStarterChartRoutes,
+  type StarterChartProvisioner,
+} from "./starter-chart-routes.js";
+import { platformAuthorityRoles } from "./platform-authority.js";
 import { PostgresCredentialStore } from "./credential-store.js";
+import {
+  CachedSessionStandingDirectory,
+  formatSessionStanding,
+  type SessionStandingRefusal,
+} from "./session-standing.js";
 import { DEFAULT_SESSION_TOKEN_SECONDS, mintSessionToken } from "./token-mint.js";
 import {
   PersistentMarketplaceInstallEngine,
@@ -251,10 +493,12 @@ import {
   buildPersistentPackSubmissionEngine,
 } from "@crossengin/marketplace-runtime-pg";
 import {
+  JOB_RUN_STATUSES_WRITTEN,
   PostgresJobRunEngine,
   PostgresWorkflowDefinitionStore,
   buildJobHandlerRegistry,
   buildPersistentEngine,
+  formatWorkflowEngineReach,
   probeJobQueueVisibility,
   requestJobCancellation,
   surveyManifestWorkflows,
@@ -264,31 +508,70 @@ import {
 import {
   DeletionReconciler,
   DeletionRunner,
+  pendingDeletionRequests,
   PostgresDeletionRequestStore,
   PostgresLifecycleEventStore,
   PostgresTombstoneStore,
+  PIPELINE_PERFORMED_SUBSYSTEMS,
   censusBootSchemaTables,
   deleteTenantAtomically,
+  formatDeadlineFinding,
   lifecycleTrailGaps,
   probeLifecycleTrail,
+  type ObjectStorageEraser,
 } from "@crossengin/tenant-lifecycle-pg";
+import {
+  formatDeletionConnectionLine,
+  buildDeletionPreflight,
+  probeDeletionConnection,
+  resolveDeletionOwnerConfig,
+  tenantSchemaDroppable,
+} from "./deletion-owner-connection.js";
+import {
+  formatTenantSchemaOwner,
+  probeTenantSchemaOwner,
+  resolveTenantSchemaOwner,
+} from "./tenant-schema-owner.js";
 import {
   DeletionCapabilitiesSchema,
   TENANT_LIFECYCLE_STATES,
+  absentSubsystemsFor,
   blocksReads,
+  requiredSubsystemsFor,
+  unerasedSubsystemsFor,
   type DeletionCapabilities,
   type TenantLifecycleState,
 } from "@crossengin/tenant-lifecycle";
-import type { ExtraGatewayRoute, WriteMaskMode } from "@crossengin/operate-runtime";
-import { buildMarketplaceAdminRoutes, loadPackCatalog } from "./marketplace-admin.js";
+import type {
+  ExtraGatewayRoute,
+  SystemEntityAccess,
+  TaxRemittanceWiring,
+  TenantStandingReader,
+  WriteMaskMode,
+} from "@crossengin/operate-runtime";
+import {
+  PACK_INSTALL_EFFECT,
+  buildMarketplaceAdminRoutes,
+  loadPackCatalog,
+  surveyPackCatalog,
+  formatPackCatalogSurvey,
+} from "./marketplace-admin.js";
+import { buildMarketplaceTenantContext, formatMarketplaceTenantFacts } from "./marketplace-tenant-context.js";
 import { buildMarketplaceAuthoringRoutes } from "./marketplace-authoring.js";
-import { PostgresTenantStore, buildPlatformAdminRoutes } from "./platform-admin.js";
+import { PreAuthLimiter, formatPreAuthLimit, preAuthLimitedResponse } from "./pre-auth-limit.js";
+import {
+  PostgresTenantStore,
+  TENANT_CREATED_OPERATION,
+  buildPlatformAdminRoutes,
+  type TenantCreationEvent,
+} from "./platform-admin.js";
 import {
   CachedTenantStatusDirectory,
   surveyTenantStatusCoverage,
   tenantStatusDirectoryFromStore,
   type TenantStatusGateOptions,
 } from "./tenant-status-gate.js";
+import { formatResidencyGate } from "./residency-gate.js";
 import { buildTenantStateMover } from "./tenant-state-mover.js";
 import {
   MEMBERSHIP_GRANTED_OPERATION,
@@ -298,6 +581,7 @@ import {
   buildPlatformUserRoutes,
 } from "./platform-users.js";
 import { formatUserFkReadiness, surveyUserFkReadiness } from "./user-fk-readiness.js";
+import { buildIncidentRoutes } from "./incident-routes.js";
 import {
   PREFERENCE_ADMIN_OPERATION,
   PREFERENCE_CLEARED_OPERATION,
@@ -306,27 +590,70 @@ import {
   buildPreferenceRoutes,
 } from "./preference-routes.js";
 import { PostgresNotificationPreferenceStore } from "./preference-store.js";
+import { buildFlagRoutes, formatFlagSurface } from "./flag-routes.js";
+import {
+  PENDING_DELETION_ADMISSION_MAY_SERVE,
+  decidePendingDeletionAdmission,
+  pendingDeletionAdmissionMessage,
+} from "./pending-deletion-admission.js";
 import { PostgresTenantManifestStore, manifestSummary } from "./tenant-manifests.js";
-import { buildDesignDesigner, buildDesignProviderFromEnv } from "./ai-design.js";
+import { buildDesignDesigner, buildDesignProviderFromEnv, DEFAULT_DESIGN_MAX_TOKENS } from "./ai-design.js";
+import {
+  formatAiTenantPseudonym,
+  resolveAiTenantPseudonymSource,
+  tenantPseudonymForOf,
+} from "./ai-tenant-pseudonym.js";
 import { buildAiDesignRoutes } from "./ai-design-routes.js";
-import { TenantGatewayCache, buildPerTenantDispatch } from "./tenant-gateway-cache.js";
+import {
+  buildAiActionRecorder,
+  buildAiAssist,
+  formatAiAssist,
+  parseAiFeatureCeilings,
+  type AiAssist,
+} from "./ai-assist.js";
+import { buildDesignNarrativeRoutes, formatDesignNarrative } from "./design-change-narrative.js";
+import { reviewerChangeSummary, tenantChangeSummary } from "./design-change-summary.js";
+import { buildRecordQueryRoutes } from "./record-query-routes.js";
+import { buildAnomalyNarrator } from "./anomaly-narrative.js";
+import { DEFAULT_UNUSUAL_ENTRIES_CEILING, type UnusualEntriesNarrator, type UnusualEntriesOptions } from "@crossengin/operate-runtime";
+import { buildRefusalExplanationRoutes } from "./refusal-explanation-route.js";
+import { buildImportMappingAssist } from "./import-mapping-assist.js";
+import type { ImportMappingAssist, RecordImportOptions } from "@crossengin/operate-runtime";
+import { buildBillDocumentReader, formatDocumentExtraction } from "./ai-document-extraction.js";
+import {
+  TenantGatewayCache,
+  bearerTenantVerifier,
+  buildPerTenantDispatch,
+  markPreAuthCounted,
+} from "./tenant-gateway-cache.js";
+import { buildTenantManifestLineage } from "./tenant-manifest-lineage.js";
 import {
   ManifestActivationPoller,
   PostgresActivationWatermarkSource,
 } from "./manifest-activation-poller.js";
 import { DEFAULT_AI_DESIGN_MAX_USD_PER_MONTH, buildAiDesignBudget } from "./ai-design-budget.js";
+import { buildActivationCheck } from "./activation-check.js";
+import { AiModelPriceInvalid, decideAiDesignPricing, parseDeclaredModelPrice } from "./ai-design-pricing.js";
+import { buildAiProviderResidencyGate, formatAiProviderResidency } from "./ai-provider-residency.js";
 import { PostgresDesignJobStore } from "./design-jobs.js";
 import { PostgresDesignReviewStore } from "./design-review-store.js";
-import { buildDesignReviewRoutes } from "./design-review-routes.js";
+import { buildDesignReviewRoutes, diffFragment, formatFourEyesLine } from "./design-review-routes.js";
 import { buildIntegrityVerdictRoutes } from "./integrity-verdict-routes.js";
 import { buildJobCancelRoutes } from "./job-cancel-routes.js";
-import { buildTenantErasureRoutes } from "./tenant-erasure-routes.js";
+import {
+  buildTenantErasureRoutes,
+  SchemaNotDroppableByDeletionRole,
+} from "./tenant-erasure-routes.js";
 import {
   TENANT_DELETED_OPERATION,
   buildTenantDeletionRoutes,
   newTombstoneId,
 } from "./tenant-deletion-routes.js";
-import { buildDeletionRequestRoutes, newRequestId } from "./deletion-request-routes.js";
+import {
+  buildDeletionRequestRoutes,
+  newRequestId,
+  recordTenantLifecycle,
+} from "./deletion-request-routes.js";
 import { DeletionEscalationConfigSchema } from "./deletion-escalation-config.js";
 import { DeletionEvidenceEscalator } from "./deletion-evidence-escalation.js";
 import { buildPageDispatcher, buildPageSendersFromEnv } from "./page-senders-env.js";
@@ -334,9 +661,9 @@ import { PageRecorder, formatPageRecord } from "./page-record.js";
 import { formatPageReport, type PageDeliveryReport } from "@crossengin/notification-providers";
 import type { PageDirective } from "@crossengin/observability-runtime";
 import {
-  DEFAULT_DELETION_APPROVED_BY,
   DEFAULT_DELETION_EXECUTED_BY,
   DeletionScheduler,
+  TENANT_WIDE_KIND_BY_SCOPE,
   type TombstoneSweepPage,
   type TombstoneSweepProgress,
 } from "./deletion-scheduler.js";
@@ -348,6 +675,12 @@ import {
 } from "./read-state-routes.js";
 import { PostgresFaxObservationStore } from "./fax-observation-store.js";
 import { appendIncidentNote } from "./incident-note.js";
+import {
+  formatIncidentLifecycle,
+  surveyIncidentLifecycle,
+  type DeletionEscalationWiring,
+  type IntegrityProofWiring,
+} from "./incident-lifecycle-survey.js";
 import { PostgresReadStateStore } from "./read-state-store.js";
 import { buildWorkflowCancellationRoutes } from "./workflow-cancellation-routes.js";
 import {
@@ -359,27 +692,55 @@ import {
 import { PostgresAuditReadStore } from "./audit-read-store.js";
 import { buildNotificationTemplateRoutes } from "./notification-template-routes.js";
 import { PostgresNotificationTemplateStore } from "./notification-template-store.js";
-import { PostgresIntegrityVerdictStore } from "./integrity-verdict-store.js";
+import {
+  PostgresIntegrityVerdictStore,
+  attestedWitnessFrom,
+  storedVerdictCensusFrom,
+} from "./integrity-verdict-store.js";
 import { assessManifestRisk } from "./design-review.js";
 import { projectManifestView } from "./manifest-view.js";
-import { diffManifests } from "./manifest-diff.js";
+import { buildDiffLineage, diffManifests } from "./manifest-diff.js";
 import { enrolNewProposalsForReview } from "./review-enrolment.js";
 import { buildDesignDecisionDispatch } from "./design-notifications.js";
 import { PostgresNotificationStore } from "./notification-store.js";
 import { buildNotificationRoutes } from "./notification-routes.js";
-import { startDesignJob } from "./design-runner.js";
+import {
+  AutomationNoticeScheduler,
+  automationNoticeContent,
+  notifiedRolesWithoutInbox,
+  PostgresFailedJobRunSource,
+  type UnusualEntriesScanPlan,
+} from "./automation-notices.js";
+import { startDesignJob, type DesignRunnerInput } from "./design-runner.js";
 import {
   PostgresEstimateInflationStore,
   PostgresTenantCostStore,
 } from "@crossengin/ai-architect-runtime-pg";
 import { loadResidencyDirectory } from "./residency-source.js";
-import type { Region } from "@crossengin/residency";
+import { RegionSchema, type Region } from "@crossengin/residency";
+import { PackPublisherRegistry, parsePackPublisherSpec } from "@crossengin/marketplace";
 import type { TenantResidencyDirectory } from "@crossengin/residency-runtime";
 import { PostgresTenantResidencyDirectory } from "@crossengin/residency-runtime-pg";
-import { OperateHttpServer, buildOperateHttpServer, type WebhookRoute } from "./server.js";
+import {
+  applyHttpListenerSettings,
+  closeListener,
+  formatHttpListenerSettings,
+  resolveHttpListenerSettings,
+} from "./http-listener.js";
+import {
+  OperateHttpServer,
+  buildOperateHttpServer,
+  internalErrorResponse,
+  logServerError,
+  type WebhookRoute,
+} from "./server.js";
+import { finalizeOuterResponse, pathOfUrl, payloadTooLargeResponse } from "./outer-response.js";
 import { JobScheduler, PostgresTenantSource, StaticTenantSource, type TenantSource } from "./scheduler.js";
 import { PostgresEntityEventSink } from "./entity-events.js";
 import { buildSloEnforcement, loadSloConfig } from "./slo-config.js";
+import { formatSloRollbackSurvey, surveySloRollbacks } from "./slo-rollback-survey.js";
+import { formatManifestSectionSurvey, surveyManifestSections } from "./manifest-section-survey.js";
+import { formatReportSurfaceSurvey, surveyReportSurfaces } from "./report-surface-survey.js";
 import {
   deriveSloConfig,
   loadSloDefaultsOverride,
@@ -406,7 +767,9 @@ import {
   formatIntegrityEscalation,
 } from "./integrity-escalation.js";
 import {
+  DEFAULT_INTEGRITY_PROOF_CONFIG,
   buildIntegrityProofLifecycle,
+  integrityConfigScopes,
   loadIntegrityProofConfig,
   formatIntegrityProof,
   type IntegrityProofLifecycle,
@@ -415,40 +778,74 @@ import {
   auditChainStore,
   buildAuditChain,
   ed25519ChainSigner,
-  loadAuditChainConfig,
+  resolveAuditPolicy,
   type AuditChain,
   type AuditChainConfig,
 } from "./audit-chain.js";
-import { registerAuditChainKey } from "./audit-chain-key-registration.js";
 import {
+  AUDIT_CHAIN_SIGNING_KEY_VAR,
+  KEY_SOURCE_EXPOSES_A_LAYER,
+  chainTrustFromEnv,
+  formatAuditChain,
+  formatChainTrust,
+  loadAuditChainFile,
+  resolveAuditChain,
+} from "./audit-chain-env.js";
+import {
+  COVERAGE_REACHES_A_TENANT,
+  chainScopeStatuses,
+  formatChainScopes,
+  surveyChainScopes,
+} from "./chain-scope-survey.js";
+import {
+  registerAuditChainKey,
+  untrustedRegisteredChainKeys,
+} from "./audit-chain-key-registration.js";
+import {
+  DEFAULT_CHECKPOINT_CONFIG,
   buildCheckpointLifecycle,
+  configScopes,
   loadCheckpointConfig,
   tenantSourceScopes,
   type CheckpointLifecycle,
 } from "./checkpoint-scheduler.js";
 import {
   PostgresDataKeyStore,
+  type DataKeyRewrap,
   PostgresKeyRegistry,
   rekeyTenant,
   surveyTenantRekey,
   type TenantRekeyResult,
   type TenantRekeySurvey,
 } from "@crossengin/crypto-pg";
-import { deriveTenantKek, parseColumnEncryptionSecret } from "@crossengin/crypto";
 import { PostgresChainCheckpointStore, PostgresChainLogReader } from "@crossengin/forensics-pg";
 import {
+  PersistentIncidentEngine,
   PostgresIncidentDeclarer,
   PostgresIncidentStore,
+  PostgresPostmortemStore,
 } from "@crossengin/incident-response-runtime-pg";
 import {
   buildTenantAuditPolicyCache,
   type TenantAuditPolicyLifecycle,
 } from "./audit-sampling-policy-source.js";
 import {
-  verifyChainFromCheckpoint,
-  verifyChainFull,
+  PinnedChainKeys,
+  formatChainVerification,
+  requirePinnedChainKeys,
+  resolverFor,
+  verifyChainForAudit,
+  verifyChainWitnessMemory,
   type ChainVerificationReport,
 } from "./chain-verify.js";
+import {
+  auditAnchors,
+  chainTruncation,
+  formatAnchorAudit,
+  type AnchorAuditReport,
+  type ChainTruncationCheck,
+} from "./anchor-audit.js";
+import type { WitnessMemoryCheck } from "./witness-memory.js";
 import { buildRequestMetering, loadMeteringConfig, type RequestMetering } from "./metering.js";
 import {
   buildStripeUsageSync,
@@ -456,7 +853,16 @@ import {
   type StripeUsageSync,
 } from "./stripe-usage-sync.js";
 import { PostgresJobInvoker, buildActionRoleMap, mergeActionRoleMaps } from "./job-invoke.js";
-import { invokeRolesByAction } from "@crossengin/jobs";
+import { buildErpJobProviders, erpJobCoverage, type JobAccessResolver } from "./erp-job-handlers.js";
+import { buildEcbRatesSource, type FxRatesSource } from "./fx-rates.js";
+import { tenantStandingFromDirectory } from "./job-tenant-standing.js";
+import {
+  entitlementGateSourceOf,
+  formatEntitlementSurvey,
+  subscriptionCoverageWarrantsWarning,
+  surveySubscriptionCoverage,
+} from "./entitlement-survey.js";
+import { invokeRolesByAction, isUnservableJobVerdict, type JobProducer } from "@crossengin/jobs";
 
 function firstHeader(v: string | readonly string[] | undefined): string | undefined {
   return v === undefined ? undefined : Array.isArray(v) ? v[0] : (v as string);
@@ -553,6 +959,14 @@ export function createNodeRequestListener(
     bytes: resolveMaxRequestBodyBytes(o.bytes),
   }));
   return async (req, res) => {
+    // The last step before the socket, on every exit (ADR-0473): the six security headers merged,
+    // an id ensured, and a 5xx no inner layer reported logged under the id it was given.
+    const finalize = (response: RawHttpResponse): RawHttpResponse =>
+      finalizeOuterResponse(response, {
+        method: req.method ?? "GET",
+        path: pathOfUrl(req.url ?? "/"),
+        onUnreportedServerError: logServerError,
+      });
     try {
       const body = await readLimitedBody(req, routeBodyLimitFor(req.url ?? "/", overrides, limit));
       const raw: RawHttpRequest = {
@@ -561,42 +975,39 @@ export function createNodeRequestListener(
         headers: req.headers,
         remoteAddress: req.socket?.remoteAddress ?? null,
       };
-      const response = await server.dispatch(raw, body);
+      const response = finalize(await server.dispatch(raw, body));
       res.writeHead(response.status, response.headers);
       res.end(response.body ?? undefined);
     } catch (err) {
       if (err instanceof RequestBodyTooLargeError) {
-        const payload = new TextEncoder().encode(
-          JSON.stringify({
-            type: "https://crossengin.io/problems/payload-too-large",
-            title: "Payload too large",
-            status: 413,
-            detail: err.message,
-            extensions: {},
-          }),
-        );
-        res.writeHead(413, {
-          "content-type": "application/problem+json",
-          "content-length": payload.byteLength.toString(),
-        });
-        res.end(payload);
+        // One 413 for both transports, on the registry's base rather than `/problems/`.
+        const tooLarge = finalize(payloadTooLargeResponse(err.message, err.limitBytes));
+        res.writeHead(tooLarge.status, tooLarge.headers);
+        res.end(tooLarge.body ?? undefined);
         return;
       }
-      const detail = err instanceof Error ? err.message : "unknown error";
-      const payload = new TextEncoder().encode(
-        JSON.stringify({
-          type: "https://crossengin.io/problems/internal-error",
-          title: "Internal server error",
-          status: 500,
-          detail,
-          extensions: {},
-        }),
-      );
-      res.writeHead(500, {
-        "content-type": "application/problem+json",
-        "content-length": payload.byteLength.toString(),
+      // The exception's message went into this body until now — reachable before authentication,
+      // since a body read or a dispatch target that throws is reached by any caller. It goes to the
+      // log under an id the caller is given instead, which is the only half the caller can use.
+      const requestId = `req_${Date.now().toString(36)}${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      logServerError({
+        requestId,
+        status: 500,
+        method: req.method ?? "GET",
+        path: (req.url ?? "/").split("?")[0]!.slice(0, 512),
+        operationId: null,
+        stage: "listener",
+        reason: err instanceof Error ? err.message.slice(0, 480) : "non_error_thrown",
+        cause: err,
       });
-      res.end(payload);
+      const fallback = finalize(internalErrorResponse(requestId));
+      try {
+        res.writeHead(fallback.status, fallback.headers);
+        res.end(fallback.body ?? undefined);
+      } catch {
+        // The socket is gone or the head was already written; the line above is the record. A throw
+        // out of this listener is an unhandled rejection, which ends the process.
+      }
     }
   };
 }
@@ -619,7 +1030,7 @@ async function resolveJwtConfig(
     specs.push({ kid: ownSigningKey.kid, publicKeyBase64: ownSigningKey.publicKeyBase64 });
   }
   if (options.jwksFile !== null) {
-    const parsed = JSON.parse(await readFile(options.jwksFile, "utf8")) as unknown;
+    const parsed = await readFlagJsonFile("--jwks-file", options.jwksFile);
     if (!Array.isArray(parsed)) throw new Error(`--jwks-file must be a JSON array of {kid, publicKeyBase64}`);
     for (const k of parsed as JwksKeySpec[]) {
       if (typeof k.kid !== "string" || typeof k.publicKeyBase64 !== "string") {
@@ -643,13 +1054,28 @@ async function resolveJwtConfig(
   } else {
     jwksProvider = buildJwksProvider(specs);
   }
-  return { config: { jwksProvider, issuer: options.jwtIssuer, audience: options.jwtAudience }, poller };
+  // Derived from the flag by subtraction, so the *default* is every claim and the declaration is
+  // what removes one. `REQUIRED_JWT_CLAIMS` is the only list; the CLI already refused any name
+  // outside it, so nothing here can relax a claim this binary does not know how to require.
+  const requiredClaims = new Set(
+    REQUIRED_JWT_CLAIMS.filter((c) => !options.jwtOptionalClaims.includes(c)),
+  );
+  return {
+    config: {
+      jwksProvider,
+      issuer: options.jwtIssuer,
+      audience: options.jwtAudience,
+      requiredClaims,
+    },
+    poller,
+  };
 }
 
 interface ResolvedStores {
   readonly store: EntityStore;
   readonly allocator: SequenceAllocator;
-  readonly settingsStore: SettingsStore;
+  /** Also fills unset finance account codes, which the starter chart of accounts needs (ADR-0465). */
+  readonly settingsStore: SettingsStore & FinanceAccountCodeFiller;
   /** The Postgres connection (present only for pg stores), reused for billing wiring. */
   readonly conn?: PgConnection;
   /**
@@ -658,6 +1084,13 @@ interface ResolvedStores {
    * cache, rather than a second one.
    */
   readonly columnKey?: ColumnEncryptionKeySource;
+  /**
+   * The connection an encrypting column store writes through: `conn` behind the data-key
+   * generation fence in envelope mode (`column-key-fence.ts`), `conn` itself otherwise.
+   */
+  readonly columnConn?: PgConnection;
+  /** Which transaction a caller is inside, over `conn` (present exactly when `conn` is). */
+  readonly ambient?: AmbientTransactions;
 }
 
 async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<ResolvedStores> {
@@ -692,6 +1125,13 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
     if (phiDecision.verdict === "plaintext_accepted") console.warn(`[phi] ${line}`);
     else console.info(`[phi] ${line}`);
   }
+  console.info(
+    `[phi] ${formatAtRestHonesty({
+      store: options.store,
+      encryptedFields: phiDecision.verdict === "encrypted" ? phiDecision.fields.length : 0,
+      plaintextSensitive: surveyPlaintextSensitiveFields(manifest),
+    })}`,
+  );
   // A secret that is set and not used is a deployment believing it has encryption it has not
   // got. It is not a refusal — the variable may be set globally for a sibling service, and
   // refusing would break a deployment that works — but going quiet is how the original defect
@@ -706,7 +1146,7 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
   }
 
   if (options.store === "memory") {
-    sayUniqueEnforcement(manifest, "memory");
+    sayUniqueEnforcement(manifest, "memory", []);
     return {
       store: new InMemoryEntityStore(),
       allocator: new InMemorySequenceAllocator(),
@@ -727,17 +1167,21 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
   const pgConfig = parsePgEnvConfig();
   // What the database channel actually promises, said out loud because this wire carries the whole
   // tenant-isolation boundary — `app.current_tenant_id` crosses it on every query — and on
-  // `--store pg-columns` it carries `app.column_encryption_key` on every PHI write. The default is
-  // `prefer`, which lets the *server* decide whether there is any TLS at all, and `require`, which
-  // this repo's own managed-cloud guide prescribes, authenticates nothing: the peer is whoever
-  // answered. Three facts rather than a boolean, because "not validated" collapses two different
-  // remedies — a `prefer` deployment has to arrange TLS, a `require` one already has it and needs
-  // the trust decision.
-  const channel = pgChannelAssurance(pgConfig.ssl);
-  const channelLine = `database channel: PGSSLMODE=${pgConfig.ssl} — ${PG_CHANNEL_ASSURANCE_DESCRIPTIONS[channel]}`;
-  if (sslModeValidatesCertificate(pgConfig.ssl)) console.info(`[pg] ${channelLine}`);
-  else console.warn(`[pg] ${channelLine}; PGSSLMODE=verify-full validates it`);
-  const conn = createNodePgConnection(pgConfig);
+  // `--store pg-columns` it carries `app.column_encryption_key` on every PHI write.
+  const channel = describePgChannel(pgConfig);
+  if (channel.level === "info") console.info(`[pg] ${channel.line}`);
+  else console.warn(`[pg] ${channel.line}`);
+  // The serving pool is bounded and the operator subcommands are not (`UNBOUNDED_POOL_SETTINGS`):
+  // a request that waits for ever, a statement that never ends and a transaction a wedged handler
+  // abandoned all hold a connection and its locks, and here they are said at boot either way.
+  const pgPool = { ...SERVING_POOL_SETTINGS, ...options.pgPool };
+  console.info(`[pg] ${formatPgPoolSettings(pgPool)} — tune with --pg-* flags (see --help)`);
+  // Wrapped once, here, so every store and every emitter built from this connection reports which
+  // transaction it is running inside — the entity audit recorder joins the write's own transaction
+  // through it rather than opening a second one (`ambient-transaction.ts`).
+  const ambient = new AmbientTransactions();
+  const pooled = createNodePgConnection(pgConfig, { pool: pgPool });
+  const conn = ambient.wrap(pooled);
   const schema = options.schema ?? undefined;
   // The envelope is built here and not beside the derivation, because it needs the connection the
   // derivation does not. The derived source stays live either way: in envelope mode it is the
@@ -748,19 +1192,74 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
   // `buildColumnKeySource`'s rule, and this is where it has to land now, because
   // `buildEnvelopeKeySource` takes bytes and so cannot repeat it. A weak secret therefore still
   // fails at boot naming the measured figures rather than on the first PHI write.
+  // The secret ring (M-10): a previous secret is held only while a rotation re-wraps envelope rows,
+  // and is refused outright in derived mode, where it has nothing to re-wrap. Resolved whenever a
+  // column is encrypted, so a derived deployment that set the variable is refused rather than
+  // silently ignoring it.
+  const secretRing =
+    derivedColumnKey !== undefined
+      ? resolveColumnSecretRing(process.env, options.columnKeyMode)
+      : undefined;
+  if (secretRing !== undefined) console.info(`[phi] ${formatColumnSecretRing(secretRing)}`);
+  // ADR-0455: a mode or a ring that cannot open the data keys the database already holds is refused
+  // here, naming the condition, rather than booting clean and answering those tenants with a 500.
+  if (secretRing !== undefined) {
+    // One composition shared with `operate-server rekey` (ADR-0460). The data schema is the same
+    // boot schema as the seed probe below, which is where the column store writes.
+    const keyConsistency = await surveyColumnKeyConsistency(conn, {
+      mode: options.columnKeyMode,
+      ring: secretRing,
+      keySchema: schema ?? "meta",
+      dataSchema: schema ?? COLUMN_STORE_DEFAULT_SCHEMA,
+      scope: { kind: "deployment", ceiling: options.columnKeySurveyCeiling },
+    });
+    for (const line of formatColumnKeyConsistency(keyConsistency)) {
+      if (line.level === "info") console.info(`[phi] ${line.text}`);
+      else if (line.level === "warn") console.warn(`[phi] ${line.text}`);
+    }
+    if (keyConsistency.verdict === "refuse") throw new ColumnKeyConfigurationRefused(keyConsistency);
+  }
+  let columnConn: PgConnection = conn;
   const columnKey = ((): ColumnEncryptionKeySource | undefined => {
-    if (derivedColumnKey === undefined || options.columnKeyMode !== "envelope") {
+    if (
+      derivedColumnKey === undefined ||
+      secretRing === undefined ||
+      options.columnKeyMode !== "envelope"
+    ) {
       return derivedColumnKey;
     }
-    const secret = parseColumnEncryptionSecret(rawSecret);
-    const store = new PostgresDataKeyStore(
-      conn,
-      (tenantId) => deriveTenantKek(secret, tenantId),
-      schema !== undefined ? { schema } : {},
-    );
+    const store = new PostgresDataKeyStore(conn, kekResolverFor(secretRing), {
+      ...(schema !== undefined ? { schema } : {}),
+      kekGeneration: secretRing.currentGeneration,
+    });
+    const ledger = new ColumnKeyLedger();
+    // Every transaction that sets a column key re-checks the tenant's data-key generation under the
+    // shared form of the rekey's lock (M-25), so a rekey in another process can no longer leave
+    // this one writing under the destroyed key for the rest of the cache TTL.
+    columnConn = fenceColumnKeyGeneration(conn, {
+      store,
+      ledger,
+      onFence: (tenantId, outcome) => {
+        if (outcome === "healed") {
+          console.warn(
+            `[phi] tenant ${String(tenantId)}: the cached column key was a superseded data-key ` +
+              "generation (a rekey committed elsewhere); the write was moved to the current one",
+          );
+        }
+      },
+    });
     return buildEnvelopeKeySource({
       store,
-      secret,
+      ledger,
+      onRewrap: (outcome) => {
+        if (outcome.outcome === "rewrapped") {
+          console.info(
+            `[phi] tenant ${outcome.tenantId}: data key re-wrapped from key-encryption-key ` +
+              `generation ${String(outcome.fromKekGeneration)} to ${outcome.toKekGeneration.toString()}`,
+          );
+        }
+      },
+      secret: seedSecretOf(secretRing),
       // The boot schema the column store actually writes to, which is `public` when `--schema` is
       // absent — `ColumnMappedEntityStore`'s own default, and not this module's `undefined`. Read
       // from the one exported spelling of that default rather than a third copy of the literal
@@ -788,8 +1287,22 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
   }
   const allocator = new PostgresSequenceAllocator(conn, schema);
   const settingsStore = new PostgresSettingsStore(conn, schema);
+  // `unaccent`, for BOTH stores, before either serves a request.
+  //
+  // `list-sql.ts` is shared by the document store and the column store -- it is where `?q=` and
+  // `[contains]` become SQL -- and it emits `unaccent(…)` unconditionally, while the extension was
+  // created only by `ensureColumnStoreExtensions`, whose single caller is the per-tenant column
+  // applier. So on `--store pg`, the shipped compose default, every search answered 500 and every
+  // reference picker's typeahead showed an empty dropdown. Provisioned here rather than in either
+  // store because the dependency belongs to the query builder they share, which is the level at
+  // which attaching it to one store's DDL is what made it absent from the other.
+  const searchExt = await ensureSearchExtension(conn, searchReachTable(options.store, manifest, options.schema));
+  console.info(searchExtensionLine(searchExt, options.store));
   if (options.store === "pg-columns") {
-    const store = new ColumnMappedEntityStore(conn, manifest, {
+    // What the applying arm's unique-index build refused, so the enforcement line below counts it
+    // as withheld rather than enforced (ADR-0440 Q9).
+    const bootUniqueRefusals: ObservedUniqueRefusal[] = [];
+    const store = new ColumnMappedEntityStore(columnConn, manifest, {
       ...(options.schema !== null ? { schema: options.schema } : {}),
       ...(columnKey !== undefined ? { encryptionKey: columnKey } : {}),
       // Always supplied, because the callback's absence swallows the failure. A unique index is the
@@ -798,20 +1311,146 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
       // it succeed — so `ensureSchema` reports rather than taking the deployment down over rows it
       // cannot deduplicate. What must not happen is that it reports to nobody: a declared
       // uniqueness that is silently not enforced is the defect this whole emitter exists to close.
-      onUniqueIndexRefused: (entity, sql, detail) =>
-        console.error(
-          `[unique] ${entity}: a declared unique field is NOT enforced — the index could not be` +
-            ` created and the duplicate rows are already there: ${detail}. Deduplicate, then run:` +
-            ` ${sql}`,
+      // The sentence is keyed on the cause, because "deduplicate" is the remedy for one of three
+      // (ADR-0474): a lock or statement timeout abandons the build having read no row.
+      onUniqueIndexRefused: (entity, sql, detail, facts) => {
+        bootUniqueRefusals.push(observedUniqueRefusal({ entity, ...facts }));
+        console.error(formatUniqueIndexRefusal("boot", { entity, sql, detail, ...facts }));
+      },
+      onLookupIndexRefused: (entity, sql, detail) =>
+        console.warn(
+          `[indexes] ${entity}: a declared lookup index was not built (${detail}); lists and parent` +
+            ` deletes on it scan the tenant's rows until it is. Statement: ${sql}`,
         ),
     });
-    await store.ensureSchema();
-    sayUniqueEnforcement(manifest, "pg-columns", store);
-    return { store, allocator, settingsStore, conn, columnKey };
+    const ensured = await store.ensureSchema();
+    console.info(`[indexes] ${formatDeclaredIndexPlan("pg-columns", store.declaredIndexPlan())}`);
+    if (ensured.mode === "verified") {
+      // Nothing on this arm builds them, so their presence is the one thing to report.
+      const lookups = await ensureDeclaredIndexes(columnConn, store.declaredIndexPlan().indexes, { build: false });
+      console.info(
+        `[indexes] ${formatDeclaredIndexResults(lookups, "run `operate-server column-schema` as the schema's owner to build them")}`,
+      );
+    }
+    if (ensured.mode === "verified") {
+      console.info(
+        `[pg-columns] schema '${ensured.schema ?? "?"}' verified against this manifest; '${ensured.role ?? "?"}'` +
+          " cannot apply DDL to it, so the owner's column-schema one-shot does",
+      );
+      for (const u of ensured.uniqueIndexes) {
+        console.error(
+          `[unique] ${u.entity}.${u.field}: a declared unique field is NOT enforced — index ${u.index} is` +
+            ` ${u.state} in the provisioned schema; run column-schema again as the owner, after` +
+            " deduplicating if it reports duplicate rows",
+        );
+      }
+    }
+    // On the verifying arm nothing ran the CREATE UNIQUE INDEX, so what the schema lacks is the only
+    // evidence of a withheld index — without it the line counted every planned index as enforced.
+    sayUniqueEnforcement(
+      manifest,
+      "pg-columns",
+      [
+        ...ensured.uniqueIndexes.map((u) => ({
+          entity: u.entity,
+          field: u.field,
+          reason: u.state === "invalid" ? ("index_invalid" as const) : ("index_failed" as const),
+        })),
+        ...bootUniqueRefusals,
+      ],
+      store,
+    );
+    return { store, allocator, settingsStore, conn, columnKey, columnConn, ambient };
   }
-  const store = new PostgresEntityStore(conn, options.schema !== null ? { schema: options.schema } : {});
-  sayUniqueEnforcement(manifest, "pg");
-  return { store, allocator, settingsStore, conn };
+  const store = new PostgresEntityStore(conn, {
+    ...(options.schema !== null ? { schema: options.schema } : {}),
+    manifest,
+    enforceReferences: !options.allowDanglingReferences,
+  });
+  const indexes = await store.ensureUniqueIndexes();
+  for (const r of indexes.results) {
+    if (r.outcome === "enforced") continue;
+    console.error(
+      `[unique] ${r.index.entity}.${r.index.field}: a declared unique field is NOT enforced` +
+        ` (${r.outcome}): ${r.detail ?? ""}. Statement: ${r.index.sql}`,
+    );
+  }
+  for (const stale of indexes.stale) {
+    const lookup = stale.name.startsWith(DOCUMENT_LOOKUP_INDEX_PREFIX);
+    console.warn(
+      `[${lookup ? "indexes" : "unique"}] runtime ${lookup ? "lookup" : "unique"} index ${stale.name}` +
+        ` is no longer declared by this manifest; it is left in place (the store drops no index at boot)` +
+        `${lookup ? "" : " and still refuses duplicates"}. To retire it: ${stale.dropSql}`,
+    );
+  }
+  sayUniqueEnforcement(
+    manifest,
+    "pg",
+    indexes.results.flatMap((r) =>
+      r.outcome === "enforced"
+        ? []
+        : [{ entity: r.index.entity, field: r.index.field, reason: DOCUMENT_UNIQUE_REFUSAL_REASON[r.outcome] }],
+    ),
+  );
+  sayReferenceIntegrity(store, options.allowDanglingReferences);
+  const lookupPlan = store.lookupIndexPlan();
+  if (lookupPlan !== null) {
+    console.info(`[indexes] ${formatDeclaredIndexPlan("pg", lookupPlan)}`);
+    // Looked for, never built: the API owns nothing, and the owner's one-shot builds them.
+    const lookups = await store.ensureLookupIndexes({ build: false });
+    console.info(
+      `[indexes] ${formatDeclaredIndexResults(lookups, "run `operate-server document-indexes` as the table's owner to build them")}`,
+    );
+  }
+  return { store, allocator, settingsStore, conn, ambient };
+}
+
+/** Each way a document-store index build can fail, as the boot survey's reason for it. */
+const DOCUMENT_UNIQUE_REFUSAL_REASON: Readonly<
+  Record<Exclude<DocumentUniqueIndexOutcome, "enforced">, ObservedUniqueRefusal["reason"]>
+> = {
+  existing_duplicates: "existing_duplicates",
+  not_owner: "index_not_owner",
+  invalid_index: "index_invalid",
+  failed: "index_failed",
+};
+
+/**
+ * The `[references]` boot line, said either way. On `--store pg` a reference is checked on write
+ * and every declared `onDelete` applied on delete; under `--allow-dangling-references` neither, and
+ * the line says so at warning level because that is the state in which the ledger can name an
+ * account that does not exist.
+ */
+/**
+ * Whether a sign-in may reach a tenant in this state — the one predicate both the password login and
+ * single sign-on read (ADR-0490). `blocksReads` called rather than restated (ADR-0334); a status this
+ * build does not know answers `true`, because an unknown state must not admit a session.
+ */
+function loginTenantBlocksAccess(status: string): boolean {
+  return (TENANT_LIFECYCLE_STATES as readonly string[]).includes(status)
+    ? blocksReads(status as TenantLifecycleState)
+    : true;
+}
+
+function sayReferenceIntegrity(store: PostgresEntityStore, allowDangling: boolean): void {
+  const plan = store.integrityPlan();
+  const edges = plan === null ? [] : [...plan.referencesFrom.values()].flat();
+  const byRule = { restrict: 0, cascade: 0, set_null: 0 };
+  for (const e of edges) byRule[e.onDelete] += 1;
+  const counts =
+    `${edges.length.toString()} reference field(s) (on delete: restrict ${byRule.restrict.toString()},` +
+    ` cascade ${byRule.cascade.toString()}, set_null ${byRule.set_null.toString()})`;
+  if (allowDangling) {
+    console.warn(
+      `[references] --store pg: NOT enforced under --allow-dangling-references — ${counts} may name` +
+        ` records that do not exist, and a referenced record may be deleted`,
+    );
+  } else {
+    console.info(
+      `[references] --store pg: enforced — ${counts}; a write naming a missing record is refused,` +
+        ` and each declared onDelete is applied as the column store's foreign key would`,
+    );
+  }
 }
 
 /**
@@ -842,9 +1481,10 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
 function sayUniqueEnforcement(
   manifest: Manifest,
   storeKind: StoreKind,
+  observed: readonly ObservedUniqueRefusal[],
   store?: ColumnMappedEntityStore,
 ): void {
-  const report = surveyUniqueEnforcement(manifest, storeKind);
+  const report = surveyUniqueEnforcement(manifest, storeKind, observed);
   const line = formatUniqueEnforcementReport(report);
   if (uniqueEnforcementIsSuspect(report)) console.warn(line);
   else console.info(line);
@@ -852,7 +1492,10 @@ function sayUniqueEnforcement(
   const fromPlans = store.uniqueWithheld();
   const key = (w: { readonly entity: string; readonly field: string }): string =>
     `${w.entity}.${w.field}`;
-  const surveyed = new Set(report.withheld.map(key));
+  // An observed refusal is the database's fact and not the emitter's, so it is no divergence between
+  // the boot figure and the emitted DDL.
+  const observedKeys = new Set(observed.map(key));
+  const surveyed = new Set(report.withheld.map(key).filter((k) => !observedKeys.has(k)));
   const planned = new Set(fromPlans.map(key));
   // Compared as sets of (entity, field) and not by count: two lists of equal length naming
   // different fields is the divergence most likely to go unnoticed, and the one a count cannot see.
@@ -903,10 +1546,102 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   } else {
     console.info(`[auth] ${formatApiKeySpecSource(apiKeySource)}`);
   }
-  const { store, allocator, settingsStore, conn, columnKey } = await resolveStore(
+  // M-28: the two Stripe secrets get the environment route `--api-key` got above. The cross-checks
+  // that ran at parse run here, over the resolved values, since the parser cannot see the
+  // environment by design.
+  const stripeSecrets = resolveStripeSecrets({
+    flagApiKey: options.stripeApiKey,
+    flagWebhookSecret: options.stripeWebhookSecret,
+    env: process.env,
+  });
+  const stripeRequirement = {
+    secrets: stripeSecrets,
+    store: options.store,
+    planCatalogFile: options.planCatalogFile,
+    billingPortalReturnUrl: options.billingPortalReturnUrl,
+    stripeUsageSyncConfig: options.stripeUsageSyncConfig,
+    entitlementGate: options.stripeEntitlementGate,
+  };
+  const stripeRefusal = stripeRequirementRefusal(stripeRequirement);
+  if (stripeRefusal !== null) throw new Error(`[stripe] ${stripeRefusal}`);
+  for (const warning of stripeUnusedSecretWarnings(stripeRequirement)) {
+    console.warn(`[stripe] ${warning}`);
+  }
+  const stripeApiKey = stripeSecrets.apiKey.value;
+  const stripeWebhookSecret = stripeSecrets.webhookSecret.value;
+  const stripeLine = formatStripeSecrets(stripeSecrets);
+  if (stripeLine !== null) console.info(stripeLine);
+  /*
+   * HMAC request signatures. Resolved here, before the store, because the two refusing absences are
+   * properties of the flags and the environment alone — nothing is read and no connection is needed
+   * — so an operator who declared keys and set no secret meets that at the top of the log rather
+   * than after a database wait.
+   *
+   * The key *ids* come from argv and the secret only from the environment, which is the one place
+   * this binary departs from needing an `api-key-source.ts`-shaped merge: a key id is not a
+   * credential, so there is nothing on the command line to move.
+   */
+  const hmacKeySpecs = options.hmacKeys.map(parseHmacKeySpec);
+  const requestSigning = resolveRequestSigning(hmacKeySpecs, process.env);
+  if (requestSigning.kind === "absent") {
+    // The level is read off the total map, not compared against an absence name, so a fourth
+    // absence has to declare which side of the boot it falls on before it can pick a level.
+    if (REQUEST_SIGNING_ABSENCE_REFUSES_BOOT[requestSigning.absence]) {
+      console.error(`[auth] ${formatRequestSigningSurvey(requestSigning)}`);
+      throw new Error(
+        `--hmac-key was declared and request signatures cannot be verified: ${requestSigning.detail}`,
+      );
+    }
+    console.info(`[auth] ${formatRequestSigningSurvey(requestSigning)}`);
+  } else {
+    console.info(`[auth] ${formatRequestSigningSurvey(requestSigning)}`);
+  }
+  /**
+   * The trust declaration, and the enrolled certificates it makes readable.
+   *
+   * Said **either way**, including when nothing is declared, because what wants confirming here is a
+   * *refusal* — which is harder to confirm by trying it than a capability is (ADR-0376's rule, and
+   * `formatAuthSchemeSurvey`'s own argument one line down). Before this increment the forwarded
+   * facts were derived unconditionally and no line said so, so an operator had no way to learn that
+   * their `x-forwarded-for` was a caller's claim.
+   *
+   * `resolveMtlsClients` cannot report `edge_untrusted` from this path — the CLI refuses that
+   * combination at parse — so the arm an operator reaches here is `no_clients`, which is the
+   * ordinary state of every deployment that has not asked for the scheme.
+   */
+  const mtlsClientSpecs = options.mtlsClients.map(parseMtlsClientSpec);
+  const mtlsClients = resolveMtlsClients(mtlsClientSpecs, options.trustedEdgeClientCert);
+  console.info(
+    `[auth] ${formatEdgeTrustSurvey(options.trustedEdgeClientCert, mtlsClients)}`,
+  );
+  const { store, allocator, settingsStore, conn, columnKey, columnConn, ambient } = await resolveStore(
     options,
     manifest,
   );
+  // The role per-tenant schemas are created as and owned by (ADR-0491). Read once, because the
+  // deletion probe and the per-tenant registry must mean the same role by it.
+  const tenantSchemaOwner = resolveTenantSchemaOwner(process.env);
+  if (conn !== undefined) {
+    // Whether the isolation policies apply to the role this process connected as, said before the
+    // first request either way (ADR-0338's rule: reported, never refused).
+    // Both schemas on `--store pg-columns`: its entity tables are created by this process at boot,
+    // so this role owns them and their policies never apply to it.
+    const servingRole = await surveyServingRole(conn, [
+      ...new Set([
+        options.schema ?? "meta",
+        ...(options.store === "pg-columns" ? [options.schema ?? COLUMN_STORE_DEFAULT_SCHEMA] : []),
+      ]),
+    ]);
+    // Not when the deletion pipeline has its own connection (ADR-0453): this session's confinement
+    // then says nothing about the erasure, and the `[deletion]` line probes the one that does.
+    const erasureDeclared =
+      (options.deletionCapabilityDeclarations !== null || options.deletionCapabilities !== null) &&
+      resolveDeletionOwnerConfig(parsePgEnvConfig()).kind === "absent";
+    for (const line of formatServingRoleSurvey(servingRole, erasureDeclared)) {
+      if (line.level === "warn") console.warn(line.text);
+      else console.info(line.text);
+    }
+  }
   if (options.columnKeyMode === "envelope" && conn !== undefined) {
     // ADR-0349's live finding (a). `meta.tenant_data_keys.tenant_id` references `meta.tenants(id)`,
     // so a credential naming a tenant with no row there has **every** PHI read and write refused by
@@ -949,12 +1684,52 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // above, the answer does not depend on `--store`. Reports and never refuses, and said either way
   // including when the count is zero — which it is on all seven packs, 132 views every one of them
   // `"inherit"`, and that is precisely when it costs nothing to start saying.
+  // Which of the manifest's sections no request path reads (ADR-0388's census) and whether this
+  // manifest declares a member in any of them — said either way, a pure function of the manifest.
+  console.info(formatManifestSectionSurvey(surveyManifestSections(manifest)));
   const viewPermissions = surveyViewPermissionOverrides(manifest);
   const viewPermissionLine = formatViewPermissionSurvey(viewPermissions);
   if (viewPermissionsAreSuspect(viewPermissions)) {
     console.warn(viewPermissionLine);
   } else {
     console.info(viewPermissionLine);
+  }
+  // Which documents may be marked settled, and which of those a coverage guard covers. A pure
+  // function of `(manifest, flag)` and so said once here rather than per store: unlike unique
+  // enforcement, the answer does not depend on `--store`, because the guard reads rows through the
+  // same `EntityStore` interface whichever one is behind it.
+  //
+  // Said either way, including when nothing is settleable, because the whole defect was a silence —
+  // the aging report drops a document that is not open while the GL keeps its residual, and neither
+  // surface says so. Reports and never refuses: the refusal is in the guard, where a write that
+  // would create that divergence meets it. `TaxReturn` is not payment-settled at all — it settles
+  // through its own remittance posting (ADR-0467), and the survey reports that posting's wiring.
+  const settlementCoverage = surveySettlementCoverage(manifest, {
+    allowUncoveredSettlement: options.allowUncoveredSettlement,
+  });
+  const settlementLine = formatSettlementCoverageReport(settlementCoverage);
+  if (settlementCoverageIsSuspect(settlementCoverage)) {
+    console.warn(settlementLine);
+  } else {
+    console.info(settlementLine);
+  }
+  // Which payments may name which documents, said either way (ADR-0468): the allocation guard is a
+  // property of `Payment`, not of a settleable document, so it is its own line rather than a row of
+  // the coverage survey — read from the shape the guard is built from, so the two cannot disagree.
+  const paymentAllocationLine = formatPaymentAllocationCheck(manifest);
+  if (paymentAllocationCheckIsSuspect(manifest)) {
+    console.warn(paymentAllocationLine);
+  } else {
+    console.info(paymentAllocationLine);
+  }
+  // Whether marking a tax return paid can post its remittance, said either way (ADR-0467). The
+  // per-tenant mode is invisible here, so the wired line names it rather than claiming the posting
+  // happens: a tenant that has not set it is in `manual_journal`, where nothing posts.
+  const taxRemittanceLine = formatTaxRemittanceWiring(manifest);
+  if (taxRemittanceWiringIsSuspect(manifest)) {
+    console.warn(taxRemittanceLine);
+  } else {
+    console.info(taxRemittanceLine);
   }
   // Who may read and write each sensitive class. One declaration, both directions: the same policy
   // object reaches the response-redaction registry and the write mask, because `privilegedForClass`
@@ -1052,7 +1827,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // role the manifest declares, so the narrower set would produce a false boot refusal.
   const sensitiveSurvey = surveySensitiveFields({
     manifest,
-    declaration: sensitiveFieldDeclaration,
+    // The same resolver the gateway is given one literal down, rather than the declaration it was
+    // built from: one object answers the boot survey and every request, so the survey cannot be
+    // right about a policy the request path does not apply.
+    policyForEntity: sensitivePolicyForEntity,
     roles: Object.keys(manifest.roles ?? {}),
     classifiedWriteMask: options.classifiedWriteMask,
   });
@@ -1074,6 +1852,16 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // this increment exists to end, so it is said rather than left to be inferred from a field that
   // stayed redacted.
   const manifestRoleNames = new Set(Object.keys(manifest.roles ?? {}));
+  // The one lineage for this process, built once and read twice — by `roleDirectory` below and by
+  // `TenantGatewayCache` at the bottom. One object rather than two constructions of the same
+  // policy, because the whole point of the directory is to answer for the set the tenant is
+  // *served*, and two registries could resolve one stored manifest differently.
+  //
+  // The parent is always this deployment's own manifest, so `null` is unreachable from here: a
+  // `--pack` deployment and a `--manifest` file deployment both have one. The arm stays nullable on
+  // the contract because *permitting no extension at all* is a coherent thing for a deployment to
+  // declare, and a caller has to say which it means rather than inherit a default (ADR-0331).
+  const tenantLineage = buildTenantManifestLineage({ slug: manifest.meta.slug, manifest });
   const undeclaredGrantees = [
     ...new Set([
       ...options.sensitiveFieldRoles,
@@ -1093,7 +1881,31 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // from the outside — total redaction looks exactly like classification working.
     console.info(`[sensitive] ${formatSensitiveFieldSurvey(sensitiveSurvey)}`);
   }
+  // Said unconditionally, because the silence was the defect: the settings grant was the one grant
+  // in this binary with no boot line at all, so an operator's first signal that `erp_admin` is the
+  // only role reaching `/v1/admin/settings` was a 403 on a page the sidebar links to with no role
+  // gate. Placed beside the `[sensitive]` lines because it reads the same `manifestRoleNames` set,
+  // and immediately after them because its "not declared by this manifest" clause says the
+  // *opposite* of theirs — see `formatAdminGrant`.
+  const adminGrant = formatAdminGrant({
+    adminRoles: options.adminRoles,
+    manifestRoleNames,
+  });
+  if (adminGrant.level === "warn") console.warn(adminGrant.message);
+  else console.info(adminGrant.message);
+  // H-14: stock accounting refuses writes a deployment made before it (a shipment below zero, a bill
+  // billing past what was received), so it is announced with the tenant settings that relax it.
+  console.info(formatInventoryAccounting(inventoryShape(manifest), inventoryPostsToLedger(manifest)));
   const apiKeys = apiKeySource.specs.map(parseApiKeySpec);
+  // M-28: an api-key token is the whole credential, so a short or low-variety one is a guessable
+  // one. Refused at boot rather than served, with a named hatch: a deployment running a weak key
+  // today works, and refusing it with no way through would turn an upgrade into an outage.
+  const weakApiKeys = surveyApiKeyTokens(apiKeys);
+  if (weakApiKeys.length > 0) {
+    const message = `[auth] ${formatWeakApiKeyTokens(weakApiKeys, options.allowWeakApiKeys)}`;
+    if (!options.allowWeakApiKeys) throw new Error(message);
+    console.warn(message);
+  }
   // ADR-0358. Resolved *before* the JWKS, because the public half of this deployment's own signing
   // key is one of the JWKS entries and is derived from the seed rather than configured beside it.
   // `--credential-login` already refused `--jwks-url` at parse, so there is no case where this key
@@ -1122,6 +1934,57 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   );
   if (credentialAuth !== null) {
     console.info(`[auth] ${formatCredentialAuth(credentialAuth)}`);
+  }
+  // OpenID Connect single sign-on (ADR-0490). Refused rather than warned, for the credential login's
+  // reason above: an operator who passed `--oidc-login` asked for a sign-in button, and one that
+  // cannot start is a page that fails every person who presses it. The CLI already refused it
+  // without `--credential-login` and `--oidc-redirect-uri`, so only the secret is left to check.
+  const oidcLogin =
+    options.oidcLogin && options.oidcRedirectUri !== null
+      ? resolveOidcLogin({ env: process.env, redirectUri: options.oidcRedirectUri })
+      : null;
+  if (oidcLogin !== null && !oidcLogin.ok) {
+    console.error(`[auth] ${formatOidcLogin(oidcLogin, options.oidcAdminRoles)}`);
+    throw new Error(`--oidc-login cannot be served: ${oidcLogin.refusal} — ${oidcLogin.detail}`);
+  }
+  // One directory per process, shared by the sign-in routes and the configuration route, so a
+  // discovery document fetched to validate a PUT is the one the next sign-in uses.
+  const oidcIssuers =
+    oidcLogin?.ok === true ? new OidcIssuerDirectory({ fetch: (url, init) => fetch(url, init) }) : null;
+  // ADR-0369. Said after the credential line because that one is about *whether* a token can be
+  // minted and this one about *what* one carries, which only matters once it can.
+  // `externalJwks` is any of the three static/remote JWKS flags: `--credential-login` refuses
+  // `--jwks-url` at parse, so the reachable combination is its own key beside a foreign
+  // `--jwks-key`/`--jwks-file` entry, and a pure external IdP has no credential line at all.
+  const externalJwks =
+    options.jwksKeys.length > 0 || options.jwksFile !== null || options.jwksUrl !== null;
+  const scopeRoleReading = formatScopeRoleReading({
+    credentialLogin: credentialAuth?.ok === true,
+    externalJwks,
+    idpPlatformRoles: options.idpPlatformRoles,
+  });
+  // H-04: the resolver knows which key verified a bearer token now, so a platform role an IdP's
+  // scope asserts is removed rather than warned about. Installed only where a foreign key exists;
+  // a deployment whose only JWKS entry is its own login key has no foreign token to trim.
+  const foreignTokenScopes =
+    externalJwks && !options.idpPlatformRoles
+      ? {
+          trustedKid: credentialAuth?.ok === true ? credentialAuth.material.kid : null,
+          platformRoles: platformAuthorityRoles(options),
+          onDropped: (kid: string, roles: readonly string[]): void => {
+            console.warn(
+              `[auth] removed platform role(s) ${roles.join(", ")} from a token signed by kid ${kid}` +
+                " (pass --idp-platform-roles to let your IdP grant them)",
+            );
+          },
+        }
+      : undefined;
+  if (scopeRoleReading !== null) {
+    // `console.error` for the warning level, which is where every other boot warning in this file
+    // goes: the external-token clause names a privilege widening that reaches tenant deletion, and
+    // an operator who has configured a foreign JWKS is the one population that can meet it.
+    const say = scopeRoleReading.level === "warn" ? console.error : console.info;
+    say(`[auth] ${scopeRoleReading.message}`);
   }
   const schemaOpt = options.schema !== null ? { schema: options.schema } : {};
   // ADR-0350. The boot manifest's own typed entity tables, which the shared-table erasure now
@@ -1206,16 +2069,149 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       );
     }
   }
+  // ADR-0453. The connection an Article 17 deletion runs on: a separate owner connection when
+  // `DELETION_PGUSER` is set, used for the pipeline's statements and nothing else, so the serving
+  // role stays confined for every request; otherwise the serving connection, as before. Boot asks
+  // the erasure's own confinement probe on whichever it is, rather than trusting the variable.
+  let deletionPipelineConn: PgConnection | undefined;
+  if (
+    conn !== undefined &&
+    (options.tenantErasureRoutes || options.tenantDeletionRoutes || options.deletionRunnerMs !== null)
+  ) {
+    const ownerSource = resolveDeletionOwnerConfig(parsePgEnvConfig());
+    if (ownerSource.kind === "configured") {
+      // Two connections at most: the pipeline runs one transaction per deletion, and the boot probe
+      // is the only other user. Unbounded session limits on purpose, like every operator path
+      // (`UNBOUNDED_POOL_SETTINGS`): an erasure of a large tenant is one long statement.
+      deletionPipelineConn = createNodePgConnection(ownerSource.config, {
+        pool: { ...UNBOUNDED_POOL_SETTINGS, maxConnections: 2 },
+      });
+    }
+    const said = formatDeletionConnectionLine(
+      ownerSource.kind,
+      // No `schema`: neither `deleteTenantAtomically` call site passes one, so the erasure reads
+      // `meta`, and a probe of `--schema` would answer for a schema no deletion touches.
+      await probeDeletionConnection(deletionPipelineConn ?? conn, {
+        bootTargets: deletionBootSchema.targets,
+        // Per-tenant schemas are created after boot by the serving role, so whether the deletion
+        // role can drop one is a structural question about that role, not a snapshot (ADR-0458).
+        ...(options.perTenantManifests || options.tenantErasureRoutes
+          ? { futureSchemaCreator: conn }
+          : {}),
+        ...(tenantSchemaOwner !== null ? { tenantSchemaOwner } : {}),
+      }),
+    );
+    if (said.level === "info") console.info(`[deletion] ${said.line}`);
+    else console.warn(`[deletion] ${said.line}`);
+  }
   // Resolved once per request in the auth stage and cached, so the five places that build an
   // `auth.Principal` read one answer instead of each asking its own. Built only alongside an
   // evaluator (see the policy block above), and reading through `PostgresUserStore.membershipFor`,
   // which already carries the `withTenantContext` and strict `scopeFilter` this read needs — a
   // second spelling of that query is what this repo refuses.
-  const abacAttributeDirectory =
-    abacEvaluator !== undefined && conn !== undefined
+  //
+  // Built under **either** declaration now, and deliberately **one instance** shared by both: the
+  // ABAC attributes and the revocation check are two questions about one row, so two directories
+  // would be two caches with two TTLs that can disagree about whether a membership is active —
+  // which is the divergence this repo refuses wherever it has found it.
+  const membershipDirectory =
+    conn !== undefined && (abacEvaluator !== undefined || credentialAuth?.ok === true)
       ? new CachedAbacAttributeDirectory(
           abacAttributeDirectoryFromStore(new PostgresUserStore(conn, schemaOpt)),
         )
+      : undefined;
+  const abacAttributeDirectory = abacEvaluator !== undefined ? membershipDirectory : undefined;
+  /*
+   * The revocation gate's own option, supplied iff this deployment mints sessions.
+   *
+   * Default-on under `--credential-login` with no flag of its own, on ADR-0338's rule: nothing
+   * revoked a live session correctly before, so refusing one breaks nothing that worked. And the
+   * `absent` case cannot be the normal state here, because a session is minted only after the login
+   * read an active membership — which is also why this is gated on the login rather than offered to
+   * a `--jwks-url` deployment, where a subject with no `meta.users` row is ordinary.
+   */
+  const sessionRevocation =
+    membershipDirectory !== undefined && credentialAuth?.ok === true
+      ? {
+          directory: membershipDirectory,
+          onRefused: (tenantId: string, userId: string): void => {
+            // Named, because the 401 the gateway returns says nothing: a caller must learn only that
+            // their session is no longer good. The two causes this conflates — no membership row, or
+            // one whose status is not `active` — are one `null` from the directory and are not
+            // separated here; see the ADR's open ends.
+            console.warn(
+              `[auth] session refused: ${userId} holds no active membership in tenant ${tenantId}` +
+                " (revoked, suspended, or the row is gone) — the session token is still signed and" +
+                " unexpired, and this check is why it no longer works",
+            );
+          },
+        }
+      : undefined;
+  // H-07: `meta.users.status` and the session generation, under the same declaration as the
+  // membership check above and for its reason — this deployment mints sessions, so it is the one
+  // that can end them. Its own cache, keyed on the user alone, because that row has no tenant.
+  const sessionStandingDirectory =
+    conn !== undefined && credentialAuth?.ok === true
+      ? new CachedSessionStandingDirectory(
+          {
+            standingOf: (userId: string) =>
+              new PostgresCredentialStore(conn, schemaOpt).sessionStanding(userId),
+          },
+          {
+            onRefreshError: (userId: string, err: unknown, servedStale: boolean): void => {
+              console.warn(
+                `[auth] could not re-read ${userId}'s session standing` +
+                  `${servedStale ? " (served the last known answer)" : " (the request is refused)"}:` +
+                  ` ${err instanceof Error ? err.message : String(err)}`,
+              );
+            },
+          },
+        )
+      : undefined;
+  const sessionStanding =
+    sessionStandingDirectory !== undefined && credentialAuth?.ok === true
+      ? {
+          directory: sessionStandingDirectory,
+          loginKid: credentialAuth.material.kid,
+          onRefused: (userId: string, refusal: SessionStandingRefusal): void => {
+            console.warn(`[auth] session refused for ${userId}: ${refusal}`);
+          },
+        }
+      : undefined;
+  if (sessionStandingDirectory !== undefined && credentialAuth?.ok === true) {
+    console.info(
+      formatSessionStanding(sessionStandingDirectory.standingTtlMs, credentialAuth.material.kid),
+    );
+  }
+  /*
+   * The signed-in person's own name and email for the UI-schema viewer.
+   *
+   * Its own cache rather than a share of `membershipDirectory`, and that is forced: this reads
+   * `meta.users`, which has no `tenant_id` and no RLS, so the answer is the same fact in every
+   * tenant a person holds a membership in — while that directory's key is `(tenantId, userId)`
+   * because an *attribute* legitimately differs per tenant. Sharing the key would have meant N
+   * reads of one row for a person in N tenants.
+   *
+   * Gated on a connection alone and not on `--credential-login`, because an api-key naming a real
+   * principal is a person too (`principals.ts`' fourth spec field), and `principalUserId` is what
+   * decides whether this is ever asked. On `--store memory` there is no user store, so the resolver
+   * is absent and the viewer simply carries no name — which is what every console rendered before
+   * these fields existed.
+   */
+  const userIdentity =
+    conn !== undefined
+      ? userIdentityFromStore(new PostgresUserStore(conn, schemaOpt), {
+          onError: (userId: string, error: unknown, servedStale: boolean): void => {
+            // Required rather than optional, because the failure mode is a silence: without this a
+            // deployment whose identity reads are failing would notice only by seeing every page
+            // say "Signed in as erp_admin" again. Never thrown — see `userIdentityFromStore`.
+            console.warn(
+              `[identity] could not resolve ${userId}'s own name and email` +
+                `${servedStale ? " (served the last known answer)" : " (the viewer carries none)"}:` +
+                ` ${error instanceof Error ? error.message : String(error)}`,
+            );
+          },
+        })
       : undefined;
   // Grouped so the evaluator, the keys it answers and the directory feeding it cannot be supplied
   // apart — see `BuildOperateHttpServerOptions.abac`.
@@ -1240,29 +2236,39 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     options.licenseFile !== null && options.licenseKey !== null
       ? new LicenseEntitlementResolver((await readFile(options.licenseFile, "utf8")).trim(), options.licenseKey)
       : undefined;
-  // Cloud billing: a Stripe webhook writes subscription snapshots to billing_subscriptions
-  // and (unless a license already gates) the gate reads them via a Postgres resolver — so a
-  // Stripe subscription change flows straight into enforcement. Signature-authenticated, so
-  // the route runs ahead of the gateway's API-key/JWT pipeline.
+  // Cloud billing: a Stripe webhook writes subscription snapshots to billing_subscriptions.
+  // Signature-authenticated, so the route runs ahead of the gateway's API-key/JWT pipeline. The
+  // gate that reads those rows is armed separately, by --stripe-entitlement-gate (ADR-0485).
   // One subscription store backs both the webhook (writes snapshots) and the billing portal
   // (reads the tenant's Stripe customer id), when either is configured over a pg connection.
   const subscriptionStore =
-    conn !== undefined && (options.stripeWebhookSecret !== null || options.stripeApiKey !== null)
+    conn !== undefined && (stripeWebhookSecret !== null || stripeApiKey !== null)
       ? new PostgresSubscriptionStore(conn, schemaOpt)
       : undefined;
+  /**
+   * Which out-of-registry surfaces this process mounted — added to **at each mount site** rather
+   * than derived from the flags a second time.
+   *
+   * Three of the four mounts wrap `dispatchTarget` after `buildOperateHttpServer` has returned and
+   * two of their conditions are compound, so a set computed up front from `options` would be a
+   * second spelling of "is this mounted" — the shape ADR-0288 has been wrong about four times here.
+   * `openApiCoverage` is a thunk for exactly this: the document reads the set on its first request,
+   * by which time every mount has recorded itself.
+   */
+  const mountedOutOfRegistry = new Set<OutOfRegistrySurfaceKind>();
   let webhookRoute: WebhookRoute | undefined;
-  if (options.stripeWebhookSecret !== null && conn !== undefined && subscriptionStore !== undefined) {
-    const secret = options.stripeWebhookSecret;
-    if (entitlementResolver === undefined) entitlementResolver = new PostgresEntitlementResolver(conn, schemaOpt);
+  if (stripeWebhookSecret !== null && conn !== undefined && subscriptionStore !== undefined) {
+    const secret = stripeWebhookSecret;
     // Optional declarative plan catalog: a webhook event resolves its record cap + features from
     // the catalog (by plan or Stripe price id), falling back to the subscription's own metadata.
     let planLimits: PlanLimitsLookup | undefined;
     if (options.planCatalogFile !== null) {
-      planLimits = buildPlanCatalog(JSON.parse(await readFile(options.planCatalogFile, "utf8"))).toLookup();
+      planLimits = buildPlanCatalog(await readFlagJsonFile("--plan-catalog", options.planCatalogFile)).toLookup();
     }
+    mountedOutOfRegistry.add("stripe_webhook");
     webhookRoute = {
       method: "POST",
-      path: "/v1/webhooks/stripe",
+      path: STRIPE_WEBHOOK_PATH,
       handle: async (body, headers) => {
         const payload = new TextDecoder().decode(body ?? new Uint8Array());
         const signatureHeader = firstHeader(headers["stripe-signature"]) ?? "";
@@ -1273,20 +2279,48 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           store: subscriptionStore,
           ...(planLimits !== undefined ? { planLimits } : {}),
         });
-        return result.ok
-          ? jsonRaw(200, { received: true, applied: result.applied })
-          : jsonRaw(400, { error: "invalid_signature", reason: result.reason });
+        if (result.ok) return jsonRaw(200, { received: true, applied: result.applied });
+        // One opaque body for every refusal, the reason in the log (ADR-0473, closing ADR-0393 Q6):
+        // the route used to hand `reason` to the caller and log nothing, which is the bounce
+        // webhook's policy inverted — a caller probing the endpoint learned which half of its
+        // forgery failed, and an operator learned nothing.
+        console.error(`[stripe-webhook] refused: ${result.reason}`);
+        return jsonRaw(400, { error: "invalid_signature" });
       },
     };
+  }
+  // ADR-0485: the Stripe gate is its own decision. The parser refuses it beside --license and on the
+  // memory store, and `stripeRequirementRefusal` refuses it with no webhook secret, so reaching here
+  // with the flag means a connection and a webhook writing the rows it reads.
+  if (options.stripeEntitlementGate && conn !== undefined) {
+    entitlementResolver = new PostgresEntitlementResolver(conn, schemaOpt);
+  }
+  // Said here, after the Stripe resolver may have been built, and read off the live resolver: the
+  // gate refuses reads as well as writes for a tenant with no entitlement (ADR-0418 Q6, ADR-0482).
+  // The coverage count is taken whenever the webhook is mounted, so an operator can see the figure
+  // the gate would act on before arming it (ADR-0485).
+  {
+    const source = entitlementGateSourceOf(entitlementResolver);
+    const coverage =
+      webhookRoute !== undefined && conn !== undefined
+        ? await surveySubscriptionCoverage(conn, schemaOpt)
+        : null;
+    const line = `[entitlement] ${formatEntitlementSurvey({
+      source,
+      stripeWebhookMounted: webhookRoute !== undefined,
+      coverage,
+    })}`;
+    if (subscriptionCoverageWarrantsWarning(coverage, source)) console.warn(line);
+    else console.info(line);
   }
   // Stripe Billing Portal: POST /v1/meta/billing-portal mints a hosted session so a tenant can
   // manage/fix their subscription. The subscription store resolves the tenant's Stripe customer
   // id; the Stripe client (with the secret key) creates the session. Both structural.
   let billingPortal: BillingPortalWiring | undefined;
-  if (options.stripeApiKey !== null && options.billingPortalReturnUrl !== null && subscriptionStore !== undefined) {
+  if (stripeApiKey !== null && options.billingPortalReturnUrl !== null && subscriptionStore !== undefined) {
     billingPortal = {
       customers: subscriptionStore,
-      portal: new StripeClient({ apiKey: options.stripeApiKey }),
+      portal: new StripeClient({ apiKey: stripeApiKey }),
       returnUrl: options.billingPortalReturnUrl,
     };
   }
@@ -1294,17 +2328,67 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // (and delayed) jobs into job_runs. Best-effort (a failed enqueue never fails the write), appended
   // after the manifest's default financial effects. Enabled by --emit-entity-events over a pg store.
   const additionalWriteEffects: WriteEffect[] = [];
+  // Which of the manifest's job declarations this binary has a handler for, decided from the
+  // manifest and `--job-actor-role` alone so it can be asked here, before anything is compiled, and
+  // gives one answer on every replica of the deployment. Both producers below enqueue **only** these:
+  // a run for a declaration nothing in this binary serves would sit `pending` in `meta.job_runs` for
+  // ever, which is what every producer did for every declaration until handlers existed (P1.6
+  // measured 148 such rows per tenant per day from `--schedule-ms` alone on `erp-core`).
+  const erpJobs = erpJobCoverage(manifest, options.jobActorRoles, {
+    segregationOfDuties: options.segregationOfDuties,
+    fxRatesSource: options.fxRatesSource,
+  });
+  const jobsThisBinaryServes = Object.values(manifest.jobs ?? {}).filter((j) => erpJobs.handled.includes(j.id));
   if (options.emitEntityEvents && conn !== undefined) {
-    const sink = new PostgresEntityEventSink(conn, Object.values(manifest.jobs ?? {}), schemaOpt);
+    const sink = new PostgresEntityEventSink(conn, jobsThisBinaryServes, {
+      ...schemaOpt,
+      // The same omission as the scheduler's, one file over and with a worse consequence, because
+      // this one is on the request path: `emit` swallows every failure by contract so that a
+      // failed enqueue never fails the user's write, and with no `onError` the swallow was total.
+      // Measured as a non-owner: `POST /v1/leads` answered **201**, the record landed, and no job
+      // run was enqueued and nothing was logged — so an event-triggered job silently never fired,
+      // which is indistinguishable from the pack declaring none. The enqueue sets the row's own
+      // tenant context now; the remedy this message used to name is withdrawn for the same reason
+      // as the scheduler's one file over, and for the same reason it is not merely reworded.
+      onError: (err) =>
+        console.error(
+          "[entity-events] enqueue failed — the enqueue sets app.current_tenant_id from the" +
+            " event's own tenant, so this is not the RLS isolation policy refusing it; a 42501" +
+            " here means the serving role lacks INSERT on meta.job_runs (a GRANT, not ownership)",
+          err,
+        ),
+    });
     additionalWriteEffects.push(
       entityEventEffect({ sink, ...(options.eventPrefix !== null ? { eventPrefix: options.eventPrefix } : {}) }),
     );
   }
   // On-demand job invocation: POST /v1/meta/jobs/invoke enqueues the caller tenant's userInvoked
   // jobs. Enabled by --enable-job-invoke over a pg store (needs the conn + the manifest's jobs).
+  // Read per invocation: the handler registry is built below, after the gateway this route joins, and
+  // a request arrives only once the listener opens (ADR-0469). An invocation none of whose jobs is
+  // served is refused 409 before anything is enqueued.
+  let servedJobIdsForInvoke: readonly string[] = [];
+  // The tenant standing every system write consults first (ADR-0469). Built below, once the
+  // tenant-status directory is known, so a job and a request read one directory and cannot disagree
+  // about a tenant; until then it answers `unknown`, which refuses — nothing writes before the
+  // listener opens and the workers start, so the arm is unreachable and fails closed if it is not.
+  let systemWriteStandingReader: TenantStandingReader | null = null;
+  const systemWriteStanding: TenantStandingReader = (tenantId) =>
+    systemWriteStandingReader === null
+      ? Promise.resolve({ kind: "unknown", reason: "the tenant standing reader is not built yet" })
+      : systemWriteStandingReader(tenantId);
   const jobInvoker =
     options.enableJobInvoke && conn !== undefined
-      ? new PostgresJobInvoker(conn, Object.values(manifest.jobs ?? {}), schemaOpt)
+      ? new PostgresJobInvoker(conn, Object.values(manifest.jobs ?? {}), {
+          ...schemaOpt,
+          servedJobIds: () => servedJobIdsForInvoke,
+          onError: (failure) =>
+            console.error(
+              `[jobs] invoke '${failure.action}' for tenant ${failure.tenantId} could not enqueue` +
+                ` run(s) ${failure.runIds.join(", ")}; answered 503 job_queue_unavailable. ${failure.remedy}`,
+              failure.error,
+            ),
+        })
       : undefined;
   // Per-action invoke roles: the manifest's declared invokeRoles are the baseline; the operator's
   // --job-invoke-action-role overrides win per action.
@@ -1317,23 +2401,41 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       : new Map<string, ReadonlySet<string>>();
   // Marketplace admin: the /v1/admin/packs routes install/list/uninstall catalog packs per tenant via
   // the persistent install engine. Enabled by --pack-catalog over a pg store (needs the conn for the
-  // installation store). The tenant context is a deployment default; per-tenant plan/region is a follow-up.
+  // installation store). Packs are verified against the --pack-publisher-key registry (the CLI refuses
+  // a marketplace surface with none), and the tenant's facts are resolved per install: a fact this
+  // deployment has no source for is `null`, which refuses only a pack that constrains it.
   const extraRouteList: ExtraGatewayRoute[] = [];
+  const packPublishers = new PackPublisherRegistry(options.packPublisherKeys.map(parsePackPublisherSpec));
   if (options.packCatalogFile !== null && conn !== undefined) {
+    const catalog = loadPackCatalog(await readFile(options.packCatalogFile, "utf8"));
+    const deploymentRegion = RegionSchema.safeParse(options.region);
+    const tenantFacts = {
+      platformVersion: options.marketplacePlatformVersion,
+      deploymentRegion: deploymentRegion.success ? deploymentRegion.data : null,
+    };
+    console.log(
+      formatMarketplaceTenantFacts(
+        { ...tenantFacts, residencyConfigured: options.residencyFile !== null || options.residencyStore },
+        manifest.meta.compliancePacks ?? [],
+      ),
+    );
+    console.log(`[marketplace] ${PACK_INSTALL_EFFECT.detail}`);
+    const catalogFindings = surveyPackCatalog(catalog, packPublishers);
+    console.log(formatPackCatalogSurvey(catalog.list().length, catalogFindings));
+    for (const f of catalogFindings) {
+      console.warn(`[marketplace] catalog ${f.packId}@${f.version} will be refused at install: ${f.refusal} — ${f.detail}`);
+    }
     extraRouteList.push(
       ...buildMarketplaceAdminRoutes({
         engine: new PersistentMarketplaceInstallEngine(new PostgresInstallationStore(conn, schemaOpt)),
         store: new PostgresInstallationStore(conn, schemaOpt),
-        catalog: loadPackCatalog(await readFile(options.packCatalogFile, "utf8")),
+        catalog,
+        publishers: packPublishers,
         principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
-        adminRoles: new Set(["erp_admin"]),
-        tenantContext: {
-          platformVersion: "1.0.0",
-          region: "us-east",
-          planTier: "professional",
-          compliancePacks: [],
-          isDedicatedTenant: false,
-        },
+        adminRoles: new Set(options.packAdminRoles),
+        // `residencyDirectory` is assigned further down this function and read here only per request,
+        // after boot has finished, so the closure always sees the built directory.
+        tenantContext: buildMarketplaceTenantContext({ ...tenantFacts, residency: () => residencyDirectory }),
       }),
     );
   }
@@ -1343,7 +2445,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   if (options.marketplaceAuthoring && conn !== undefined) {
     extraRouteList.push(
       ...buildMarketplaceAuthoringRoutes({
-        engine: buildPersistentPackSubmissionEngine(conn),
+        engine: buildPersistentPackSubmissionEngine(conn, { publishers: packPublishers }),
         store: new PostgresPackVersionStore(conn),
         principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
         authorRoles: new Set(["pack_author"]),
@@ -1384,10 +2486,101 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       console.warn(`[lifecycle] actions with no producer: ${gaps.join(", ")}`);
     }
   }
+  // A tenant's creation record, shared by the console's create route and an access-request
+  // approval so the two cannot come to record one act differently. Filed in the new tenant's own
+  // scope and in the INSERT's transaction, so the row and its record commit together. Its scope is
+  // the tenant's because the tenant row exists by then (meta.tenants carries no RLS), and a
+  // platform-scope entry would need a write elevation claimed inside a transaction about one
+  // tenant. `auditEmitter` is assigned below and read only when a request arrives, by which point it
+  // is set on every Postgres store — which both callers already require.
+  //
+  // `origin` is an approval's permanent terms evidence: `meta.audit_log` is retained past the
+  // request row's sweep and past an Article 17 erasure, which is also why the contact address is
+  // carried only as an HMAC under a pepper-derived key (an unkeyed digest would be confirmable).
+  const recordTenantCreation = async (
+    tx: PgConnection,
+    event: TenantCreationEvent,
+  ): Promise<void> => {
+    if (auditEmitter === null) throw new Error("no audit emitter on this deployment");
+    await setTenantContextWithin(tx, event.tenant.id);
+    await auditEmitter.emitWithin(
+      tx,
+      auditEntry({
+        id: randomUUID(),
+        tenantId: event.tenant.id,
+        occurredAt: event.at,
+        operation: TENANT_CREATED_OPERATION,
+        entity: "Tenant",
+        entityId: event.tenant.id,
+        actor: auditActor({ userId: event.principalId }),
+        after: {
+          slug: event.tenant.slug,
+          name: event.tenant.name,
+          status: event.tenant.status,
+          tier: event.tenant.tier,
+          region: event.tenant.region,
+          schemaName: event.tenant.schemaName,
+          ...(event.origin !== undefined ? { origin: event.origin } : {}),
+        },
+      }),
+    );
+  };
+  // The starter chart of accounts (ADR-0465): the accounts a workspace needs before its first posting,
+  // written through this deployment's own create handler as the `--job-actor-role` principal, so
+  // each account meets the grants, validation, defaults and audit row a person's create does. The
+  // gateway is resolved per tenant at call time for the job writer's reason — a tenant serving its own
+  // activated manifest is written through its own gateway — and `resolveJobAccess` is declared below
+  // and read only when an approval or the console asks, by which point it is initialised.
+  //
+  // One provisioning per tenant at a time in this process. On `--store pg` before `document-indexes`
+  // has run, `account_code` is unique by declaration only, so an approval racing the console button
+  // would each read no accounts and create twenty-one apiece; serialising them makes the second read
+  // what the first wrote. Two replicas are not covered — that case needs the index, which the boot
+  // line already names.
+  const starterChartInFlight = new Map<string, Promise<unknown>>();
+  const provisionStarterChart: StarterChartProvisioner = async (tenantId, by) => {
+    const prior = starterChartInFlight.get(tenantId) ?? Promise.resolve();
+    const run = prior.catch(() => undefined).then(() => provisionStarterChartNow(tenantId, by));
+    starterChartInFlight.set(tenantId, run);
+    try {
+      return await run;
+    } finally {
+      if (starterChartInFlight.get(tenantId) === run) starterChartInFlight.delete(tenantId);
+    }
+  };
+  const provisionStarterChartNow: StarterChartProvisioner = async (tenantId, by) => {
+    const resolved = await resolveTenantServing(tenantId);
+    if (resolved.kind === "unavailable") {
+      const err = new Error(resolved.reason);
+      err.name = "TenantGatewayUnavailable";
+      throw err;
+    }
+    // The wiring of the manifest that serves this tenant, so the posting mode is decided by the
+    // manifest the tenant's returns will be posted under (ADR-0467); only a new workspace may get it.
+    return ensureStarterChart({
+      access: resolved.access,
+      tenantId,
+      actor: {
+        roles: options.jobActorRoles,
+        origin: { kind: "provisioning", operation: "starter_chart", provisioningId: by.provisioningId },
+        standing: systemWriteStanding,
+      },
+      settings: settingsStore,
+      updatedBy: by.principalId,
+      taxRemittance: resolved.taxRemittance,
+      requestRemittancePosting: by.newWorkspace,
+    });
+  };
   // Platform super-admin: the /v1/platform routes manage the meta.tenants registry (list/create/suspend/
   // archive/reactivate + stats) across all tenants, gated to the configured platform-admin role(s). Enabled
   // by --platform-admin over a pg store.
   if (options.platformAdmin && conn !== undefined) {
+    // Whether the starter chart can be written at all, said before the first approval asks
+    // (ADR-0480): a `--job-actor-role` this manifest does not grant LedgerAccount create refuses
+    // every chart, and before this the operator learned it from the first approval's report.
+    const starterChartActor = formatStarterChartActorCapability(starterChartActorCapability(manifest, options.jobActorRoles));
+    if (starterChartActor.level === "warn") console.warn(starterChartActor.line);
+    else console.log(starterChartActor.line);
     extraRouteList.push(
       ...buildPlatformAdminRoutes({
         store: new PostgresTenantStore(conn),
@@ -1396,6 +2589,37 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ...(lifecycleEvents !== null ? { lifecycleEvents } : {}),
         onLifecycleError: (err, action) =>
           console.error(`[lifecycle] console ${action} not recorded`, err),
+        recordCreation: recordTenantCreation,
+      }),
+      ...buildStarterChartRoutes({
+        tenants: new PostgresTenantStore(conn),
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        adminRoles: new Set(options.platformAdminRoles),
+        provision: provisionStarterChart,
+        actingRoles: options.jobActorRoles,
+        newProvisioningId: () => randomUUID(),
+        // Filed in the tenant's own scope, beside its creation record, and before any account is
+        // written; the accounts' own audit rows carry the same provisioning id in their reason.
+        record: async (event): Promise<void> => {
+          if (auditEmitter === null) throw new Error("no audit emitter on this deployment");
+          await auditEmitter.emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: event.tenantId,
+              occurredAt: event.at,
+              operation: STARTER_CHART_PROVISIONED_OPERATION,
+              entity: "Tenant",
+              entityId: event.tenantId,
+              actor: auditActor({ userId: event.principalId }),
+              after: {
+                provisioningId: event.provisioningId,
+                roles: event.roles,
+                actingRoles: event.actingRoles,
+                chartVersion: event.chartVersion,
+              },
+            }),
+          );
+        },
       }),
     );
   }
@@ -1414,10 +2638,47 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // audit-log emitter anchors into the SAME chain and needs it at wiring time. Both paths
   // appending to one chain per tenant is the point: a single tamper-evident trail, not two.
   let auditConfig: AuditChainConfig | null = null;
+  let chainTrust: PinnedChainKeys | null = null;
   let auditChainProducer: ReturnType<typeof auditChainStore> | null = null;
-  if (options.auditChainConfig !== null && conn !== undefined) {
-    auditConfig = await loadAuditChainConfig(options.auditChainConfig);
-    auditChainProducer = auditChainStore(conn, auditConfig);
+  // The keypair is resolved from the environment and the file **together** (ADR-0406), so the
+  // resolution runs whether or not `--audit-chain-config` was passed — `AUDIT_CHAIN_SIGNING_KEY`
+  // alone turns the chain on, which is what lets the shipped compose anchor with one `environment:`
+  // line. A refusal **throws**: there is no degraded-but-coherent chain, every audited row would be
+  // written unanchored under a configuration that asked for anchoring, and `ed25519ChainSigner`
+  // already exits on an inconsistent pair one layer in.
+  const auditChainResolution = resolveAuditChain({
+    env: process.env,
+    file:
+      options.auditChainConfig !== null ? await loadAuditChainFile(options.auditChainConfig) : null,
+  });
+  // The refusal sentence and the boot line are **one string**, so the two cannot disagree about why
+  // a deployment was refused — `formatPhiStorageDecision`'s idiom (ADR-0338) and
+  // `abac-obligations.ts`' stated reason, one surface across.
+  if (auditChainResolution.kind === "refused") throw new Error(formatAuditChain(auditChainResolution));
+  if (auditChainResolution.kind === "resolved" && KEY_SOURCE_EXPOSES_A_LAYER[auditChainResolution.material.source]) {
+    console.warn(`[audit-chain] ${formatAuditChain(auditChainResolution)}`);
+  } else {
+    console.info(`[audit-chain] ${formatAuditChain(auditChainResolution)}`);
+  }
+  if (auditChainResolution.kind === "resolved") {
+    if (conn === undefined) {
+      // Resolved and unbuildable: the key is good and there is no chain to put an entry in. Said
+      // rather than left to inference, because the line above reads as "enabled" and an operator on
+      // `--store memory` would otherwise believe the trail is anchored (ADR-0322's rule — a surface
+      // that degrades rather than refusing has to say so out loud).
+      console.warn(
+        "[audit-chain] no Postgres store, so nothing is anchored — the chain is a Postgres table;" +
+          " pass --store pg or --store pg-columns",
+      );
+    } else {
+      auditConfig = auditChainResolution.material.config;
+      auditChainProducer = auditChainStore(conn, auditConfig);
+      // The keys both chain passes accept an entry or a checkpoint from (H-18): this key's public
+      // half plus any declared, and never the registry. A malformed declared key throws here.
+      const trust = chainTrustFromEnv(process.env, auditConfig.publicKeyBase64);
+      chainTrust = new PinnedChainKeys(trust.keys);
+      console.info(`[audit-chain] ${formatChainTrust(trust)}`);
+    }
   }
   // Built for every Postgres deployment, gated on nothing else (ADR-0327 — see
   // `auditEmitterAvailable` for the three defects the old flag list caused).
@@ -1428,6 +2689,70 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // unproven rather than pretending they are intact (ADR-0286).
       ...(auditChainProducer !== null ? { chain: auditChainProducer } : {}),
     });
+  }
+  // Every entity write leaves a `meta.audit_log` row in its own transaction (C-05). Gated on the
+  // same condition as the emitter — a connection — and said at boot either way, because on
+  // `--store memory` there is no audit table and "writes are audited" must not be inferred there.
+  let entityAudit: EntityAuditRecorder | null = null;
+  if (auditEmitter !== null && ambient !== undefined) {
+    entityAudit = buildEntityAuditRecorder({
+      sink: auditEmitter,
+      currentTransaction: () => ambient.current(),
+      onRefused: (event, reason) =>
+        console.error(
+          `[audit] ${event.operationId} on ${event.entity}${event.recordId === null ? "" : ` ${event.recordId}`}` +
+            ` (tenant ${event.tenantId}) could not be recorded: ${reason} — ` +
+            (event.inTransaction ? "the write was rolled back" : "the write stands without its record"),
+        ),
+    });
+    console.info(
+      `[audit] entity writes: recorded in each write's own transaction, before/after with` +
+        ` sensitive values withheld; ${auditEmitter.anchors() ? "anchored into the tenant's chain" : "unanchored (no audit chain key)"};` +
+        ` an unrecordable write is refused with 503. Unclassified values are copied in the clear, and` +
+        ` meta.audit_log is retained by the Article 17 erasure, so they outlive a tenant deletion`,
+    );
+  } else {
+    console.warn(
+      "[audit] entity writes: NOT recorded — no Postgres store, so there is no audit table;" +
+        " pass --store pg or --store pg-columns",
+    );
+  }
+  // Said either way. Off is a decision a single-user tenant needs, and on changes what an approval
+  // means for every record already in the database — none of which carries a recorded creator.
+  // Said here, after the trail is built, because whether a deleted or moved line counts against its
+  // approver is read from that trail and the line has to say which.
+  console.info(formatSegregationOfDuties(manifest, options.segregationOfDuties, entityAudit !== null));
+  // The GDPR Article 15/20 export (ADR-0488). `cli.ts` refuses the role without a Postgres store and
+  // without `--credential-login`, so reaching a grant here means the emitter and the pepper exist;
+  // the two conditions are re-read rather than asserted because a refusal elsewhere must not turn
+  // into a mounted route that 503s on every export.
+  let subjectAccess: SubjectAccessOptions | undefined;
+  // Reading a supplier bill into a proposed Bill (ADR-0498). Assigned inside the `--ai-design` block,
+  // where the one guarded model call is built, and passed at both gateway sites below.
+  let billExtraction: BillExtractionOptions | undefined;
+  if (options.subjectAccessRoles.length > 0 && auditEmitter !== null && credentialAuth?.ok === true) {
+    const emitter = auditEmitter;
+    subjectAccess = buildSubjectAccessOptions({
+      roles: options.subjectAccessRoles,
+      ceiling: options.subjectAccessCeiling,
+      pepper: credentialAuth.material.pepper,
+      emit: (entry) => emitter.emit(entry),
+    });
+    console.info(
+      `[subject-access] POST /v1/meta/subject-access/export for roles: ${options.subjectAccessRoles.join(", ")};` +
+        ` ${dataSubjectIdentifiers(manifest).length.toString()} dataSubject identifier(s) in this manifest;` +
+        ` reads at most ${subjectAccess.ceiling.toString()} rows and says so past it; each export is recorded` +
+        ` in meta.audit_log first, the identifier as a keyed digest`,
+    );
+  } else if (options.subjectAccessRoles.length > 0) {
+    console.warn(
+      "[subject-access] NOT mounted: the export needs an audit emitter and --credential-login's pepper",
+    );
+  } else {
+    console.info(
+      "[subject-access] GDPR Article 15/20 export not mounted (no --subject-access-role); a subject" +
+        " access request is answered by hand",
+    );
   }
   /**
    * The emitter, for a surface that has already established it has a connection.
@@ -1457,10 +2782,149 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
    * Refusing to mount is the loud failure, and the loud failure is the right one for a proof.
    */
   let deletionCapabilities: DeletionCapabilities | null = null;
-  if (options.deletionCapabilities !== null) {
-    deletionCapabilities = DeletionCapabilitiesSchema.parse(
-      JSON.parse(await readFile(options.deletionCapabilities, "utf8")) as unknown,
+  // Two sources, mutually exclusive at parse (`cli.ts` refuses both), and **one parse** — the
+  // inline declaration goes through the same `DeletionCapabilitiesSchema` as the file, so the two
+  // routes cannot produce a declaration a consumer could tell apart and the schema's own
+  // `superRefine` (which refuses `tenant_schema: "absent"` and `shared_tables: "absent"`, the two
+  // subsystems this pipeline performs) covers both. `cli.ts` has already checked each key against
+  // `DELETION_SUBSYSTEMS`, each value against `SUBSYSTEM_DISPOSITIONS` and the set for
+  // completeness, so what reaches here is well-shaped and what the schema adds is the
+  // cross-subsystem rule.
+  const capabilitiesSource: unknown =
+    options.deletionCapabilityDeclarations ??
+    (options.deletionCapabilities !== null
+      ? await readFlagJsonFile("--deletion-capabilities", options.deletionCapabilities)
+      : null);
+  if (capabilitiesSource !== null) {
+    deletionCapabilities = DeletionCapabilitiesSchema.parse(capabilitiesSource);
+    // What the declaration *means*, said once at boot — because until now nothing read it. The three
+    // readers (`requiredSubsystemsFor`, `absentSubsystemsFor`, `unerasedSubsystemsFor`) had zero
+    // callers anywhere outside `assembleTombstone`, so an operator's only route to discovering what
+    // they had declared was a deletion refusing, or a signed proof that said something they had not
+    // meant. A vocabulary with no surface is this run's most-found shape, and adding a fourth
+    // disposition without one would have reproduced it in the increment that names it.
+    //
+    // It reports and never refuses, and the reason is the whole point of the fourth disposition:
+    // nothing here can tell a *true* `absent` from a false one. Whether this deployment takes
+    // backups is a fact about the deployment that no code in this process can observe — which is
+    // precisely why the operator has to declare it, and why refusing one of the four values would
+    // refuse a deployment for which it is correct.
+    const required = requiredSubsystemsFor(deletionCapabilities);
+    const unerased = unerasedSubsystemsFor(deletionCapabilities);
+    const absent = absentSubsystemsFor(deletionCapabilities);
+    const phrase = (label: string, names: readonly string[]): string =>
+      `${names.length.toString()} ${label}${names.length === 0 ? "" : ` (${names.join(", ")})`}`;
+    console.info(
+      `[deletion] capabilities: ${phrase("must attest", required)}, ` +
+        `${phrase("held and not erased", unerased)}, ${phrase("declared absent", absent)}`,
     );
+    // The one sentence that is actionable, and it is aimed at the value a real deployment is most
+    // likely to have got wrong. `absent` on `backups` is a signed assertion that this deployment
+    // holds no backup of the tenant's data; for essentially every production install that is false,
+    // and before `present_not_erased` existed it was the only value that let a deletion run at all.
+    // Named rather than refused, because a deployment that genuinely keeps no backup is entitled to
+    // declare it — and `backups` specifically rather than a loop over the absent list, because the
+    // other three are subsystems this binary does not implement, so `absent` is honest for them
+    // (ADR-0351's reason a count of zero can be the claim).
+    if (deletionCapabilities.backups === "absent") {
+      console.warn(
+        "[deletion] capabilities: backups=absent signs an Article 17 proof asserting this " +
+          "deployment holds no backup of the tenant's data. A deployment that does take backups " +
+          "should declare backups=present_not_erased, which leaves the attester requirement " +
+          "without claiming the subsystem is not there.",
+      );
+    }
+  }
+  // ADR-0487. Object storage, from the environment (credentials never on argv, ADR-0301), and what
+  // it serves: the `/v1/files` routes under `--file-routes`, and — whenever a bucket is configured,
+  // whether or not the routes are mounted — the Article 17 erasure of each tenant's prefix. A
+  // partial configuration refuses the boot by name rather than booting a store that fails on use.
+  const objectStorageEnv = resolveObjectStorageEnv(process.env);
+  if (objectStorageEnv.kind === "refused") {
+    console.error(formatObjectStorage(objectStorageEnv, options.fileRoutes));
+    throw new Error(`object storage cannot be served: ${objectStorageEnv.reason}`);
+  }
+  if (options.fileRoutes && objectStorageEnv.kind !== "configured") {
+    throw new Error(
+      "--file-routes needs object storage: set OBJECT_STORAGE_ENDPOINT, OBJECT_STORAGE_REGION," +
+        " OBJECT_STORAGE_BUCKET, OBJECT_STORAGE_ACCESS_KEY_ID and OBJECT_STORAGE_SECRET_ACCESS_KEY",
+    );
+  }
+  let fileService: ObjectFileService | null = null;
+  let objectStorageEraser: ObjectStorageEraser | null = null;
+  if (objectStorageEnv.kind === "configured" && conn !== undefined) {
+    const objectStore = new S3ObjectStore(objectStorageEnv.config, globalS3Fetch);
+    const fileStore = new PostgresFileStore(conn, {
+      ...schemaOpt,
+      onUnreadable: (row) =>
+        console.error(`[files] meta.files row unreadable (${row.identity ?? "id unreadable"}): ${row.detail}`),
+    });
+    objectStorageEraser = buildObjectStorageEraser({
+      store: fileStore,
+      objects: objectStore,
+      keyPrefix: objectStorageEnv.keyPrefix,
+    });
+    if (options.fileRoutes) {
+      const emitter = requireEmitter("--file-routes");
+      fileService = new ObjectFileService({
+        store: fileStore,
+        objects: objectStore,
+        keyPrefix: objectStorageEnv.keyPrefix,
+        region: objectStorageEnv.config.region,
+        limits: {
+          maxBytes: options.fileMaxBytes ?? DEFAULT_FILE_MAX_BYTES,
+          contentTypes: new Set(
+            options.fileContentTypes.length > 0 ? options.fileContentTypes : DEFAULT_FILE_CONTENT_TYPES,
+          ),
+        },
+        urlTtlSeconds: options.fileUrlTtlSeconds ?? DEFAULT_FILE_URL_TTL_SECONDS,
+        // Recorded before each act and refused when unrecordable (ADR-0313): an issued URL is a
+        // capability that leaves the platform, so its record is the only trace it will ever have.
+        audit: async (event): Promise<void> => {
+          await emitter.emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: event.tenantId,
+              occurredAt: event.at,
+              operation: event.operation,
+              entity: "File",
+              entityId: event.fileId,
+              actor: auditActor({ userId: event.actor.userId }),
+              after: { roles: event.actor.roles, requestId: event.actor.requestId, ...event.detail },
+            }),
+          );
+        },
+      });
+    }
+  }
+  console.info(formatObjectStorage(objectStorageEnv, fileService !== null));
+  if (fileService !== null) {
+    console.info(
+      `[files] uploads up to ${fileService.limits.maxBytes.toString()} bytes of` +
+        ` ${[...fileService.limits.contentTypes].sort().join(", ")}; presigned URLs live` +
+        ` ${(options.fileUrlTtlSeconds ?? DEFAULT_FILE_URL_TTL_SECONDS).toString()}s`,
+    );
+  }
+  if (deletionCapabilities !== null) {
+    // The declaration and the deployment have to agree about object storage, and the two ways they
+    // can disagree fail in opposite directions. Configured and declared self-exempting: every
+    // deletion would sign a proof silent about a bucket the pipeline empties anyway, so the boot is
+    // refused. Declared `erases` with no bucket: every deletion refuses before it starts
+    // (`declared_subsystem_unattested`), which is loud already, so it is said here and not refused.
+    const disposition = deletionCapabilities.object_storage;
+    if (objectStorageEraser !== null && (disposition === "absent" || disposition === "present_not_erased")) {
+      throw new Error(
+        `--deletion-capabilities declares object_storage=${disposition} while object storage is` +
+          " configured, and every deletion erases the tenant's objects; declare object_storage=erases",
+      );
+    }
+    if (objectStorageEraser === null && disposition === "erases") {
+      console.warn(
+        "[deletion] capabilities: object_storage=erases but no object storage is configured, so every" +
+          " deletion is refused declared_subsystem_unattested; configure OBJECT_STORAGE_* or declare" +
+          " object_storage as it really is",
+      );
+    }
   }
   // ADR-0352. Whether this database admits the values the catalog declares — every catalogued CHECK
   // rather than the one column ADR-0351 probed, which was never special.
@@ -1518,6 +2982,44 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ` transaction that erases the tenant, so the refusal lands after the data is gone${remedy}`,
       );
     }
+  }
+  // ADR-0363's half of P0.5. `meta.tenants.status` gained `pending_deletion` in ADR-0334, and until
+  // this increment a populated deployment could not store it — so the verify route's `UPDATE` was
+  // refused `23514`, `moveTenant` caught it, and the 202 carried `tenantReadOnly: false` while the
+  // tenant went on writing into data the runner was about to destroy.
+  //
+  // **Value-granular and not column-granular**, through `admissionBlocksValues`: two surfaces write
+  // this column and they write different values. `--deletion-request-routes` writes
+  // `pending_deletion`, which the old four-value CHECK refuses, while `--tenant-deletion-routes`
+  // writes `deleted`, which it admits — so naming the column would refuse the synchronous route for
+  // a value it can store, which is a refusal an operator cannot act on for the surface in front of
+  // them.
+  //
+  // **Refused only when the gate is also on, reported otherwise**, and the split is the measurement
+  // rather than caution: `--tenant-status-gate` is what *reads* this column on the request path, and
+  // without it `pending_deletion` is enforced by nothing — so the failed `UPDATE` costs a stale
+  // status column, a `console.error` and an honest `tenantReadOnly: false`, with the trail recording
+  // nothing rather than lying (`recordLifecycle` answers `false` on `fromState === null`). With the
+  // gate on it costs the one thing the state exists for. Refusing breaks nothing that worked in
+  // either case — the read-only window has never held on an un-upgraded deployment — but a refusal
+  // for a column nothing reads would refuse a deployment whose behaviour is unchanged by it.
+  const pendingDeletionBlocking =
+    admission === null
+      ? []
+      : admissionBlocksValues(admission, [
+          { table: `${metaSchema}.tenants`, column: "status", value: "pending_deletion" },
+        ]);
+  const pendingDeletionEffect = decidePendingDeletionAdmission({
+    deletionRequestRoutes: options.deletionRequestRoutes === true,
+    tenantStatusGate: options.tenantStatusGate === true,
+    blocking: pendingDeletionBlocking,
+  });
+  for (const finding of pendingDeletionEffect === "silent" ? [] : pendingDeletionBlocking) {
+    const line =
+      `[deletion-request] ${pendingDeletionAdmissionMessage(pendingDeletionEffect, finding)}` +
+      `\n${admissionRemedy(metaSchema, finding)}`;
+    if (!PENDING_DELETION_ADMISSION_MAY_SERVE[pendingDeletionEffect]) throw new Error(line);
+    console.warn(line);
   }
   // `--read-state-routes` is in this list because it needs the notice source and the recipient
   // resolver, and nothing else here. Left out, it mounted nothing and warned that it "requires a
@@ -1655,21 +3157,45 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             "will be refused",
         );
       }
+      if (!options.deletionRequestRoutes) {
+        // H-05: the erasure's approver is the verifier of a deletion request; see the deletion route.
+        console.warn(
+          "[platform] --tenant-erasure-routes acts only under a verified deletion request, and " +
+            "--deletion-request-routes is not mounted: no request can be verified through this " +
+            "process, so every erase answers deletion_request_not_found",
+        );
+      }
+      console.log(
+        `[platform] --tenant-erasure-routes refuses a request inside its ` +
+          `${options.deletionGraceDays.toString()}-day grace after verification (--deletion-grace-days)`,
+      );
       const eraseConn = conn;
+      // The survey and the drop run on the deletion pipeline's connection (ADR-0453): dropping a
+      // tenant's schema needs its owner, and the request reads stay on the serving connection.
+      const schemaEraseConn = deletionPipelineConn ?? conn;
       const emitter = requireEmitter("--tenant-erasure-routes");
       const registry = (): TenantColumnStoreRegistry | null => tenantStoreRegistry;
       extraRouteList.push(
         ...buildTenantErasureRoutes({
+          // The approver is the verifier of a deletion request for the tenant (H-05).
+          requests: new PostgresDeletionRequestStore(eraseConn, schemaOpt),
+          graceMs: options.deletionGraceDays * 86_400_000,
           eraser: {
             survey: async (tenantId) => {
+              if (!(await tenantSchemaDroppable(schemaEraseConn, tenantId))) {
+                throw new SchemaNotDroppableByDeletionRole(tenantId);
+              }
               const { survey, collateral } = await surveyTenantSchemaWithCollateral(
-                eraseConn,
+                schemaEraseConn,
                 tenantId,
               );
               return { ...survey, collateral };
             },
             erase: async (tenantId, authority) => {
-              const erasure = await eraseTenantSchema(eraseConn, tenantId, authority);
+              if (!(await tenantSchemaDroppable(schemaEraseConn, tenantId))) {
+                throw new SchemaNotDroppableByDeletionRole(tenantId);
+              }
+              const erasure = await eraseTenantSchema(schemaEraseConn, tenantId, authority);
               // Forget before reporting: `storeFor` is synchronous and would otherwise keep handing
               // out a store bound to a schema that no longer exists, so the next request for this
               // tenant would fail against dropped tables instead of falling back.
@@ -1737,11 +3263,30 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             "will be refused",
         );
       }
+      if (!options.deletionRequestRoutes) {
+        // The approval this route executes under is a verified deletion request (H-05), and the
+        // routes that submit and verify one are not mounted here, so the surface mounts and refuses
+        // every call unless another process verifies requests against this database.
+        console.warn(
+          "[platform] --tenant-deletion-routes acts only under a verified deletion request, and " +
+            "--deletion-request-routes is not mounted: no request can be verified through this " +
+            "process, so every call answers deletion_request_not_found",
+        );
+      }
+      // The runner says its grace only when it is mounted; this route enforces the same one.
+      console.log(
+        `[platform] --tenant-deletion-routes refuses a request inside its ` +
+          `${options.deletionGraceDays.toString()}-day grace after verification (--deletion-grace-days)`,
+      );
       const delConn = conn;
+      // Every statement of the pipeline runs on this one (ADR-0453): the owner connection when
+      // configured, so the erasure is not confined; the request and tenant rows stay on `delConn`.
+      const pipelineConn = deletionPipelineConn ?? conn;
       const emitter = requireEmitter("--tenant-deletion-routes");
       // The same chain the audit log anchors into, not a second one: one tamper-evident trail per
       // tenant is the point (ADR-0286).
-      const tombstones = new PostgresTombstoneStore(delConn, auditChainProducer, schemaOpt);
+      const tombstones = new PostgresTombstoneStore(pipelineConn, auditChainProducer, schemaOpt);
+      const tombstoneReads = new PostgresTombstoneStore(delConn, auditChainProducer, schemaOpt);
       const tenantStore = new PostgresTenantStore(delConn);
       const registry = (): TenantColumnStoreRegistry | null => tenantStoreRegistry;
       extraRouteList.push(
@@ -1749,13 +3294,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           deleter: {
             delete: async (req) => {
               const outcome = await deleteTenantAtomically(
-                delConn,
+                pipelineConn,
                 tombstones,
                 eraseTenantSchemaWithin,
                 {
                   tenantId: req.tenantId,
                   tombstoneId: req.tombstoneId,
                   bootSchema: deletionBootSchema,
+                  // ADR-0477: a schema the eraser cannot drop is refused before the first DELETE,
+                  // so the request is released for retry rather than stranded mid-erasure.
+                  preflight: buildDeletionPreflight(),
+                  // ADR-0487: the tenant's objects, erased inside the pipeline after the database
+                  // erasures and attested by it, whenever this deployment has a bucket.
+                  ...(objectStorageEraser !== null ? { objectStorage: objectStorageEraser } : {}),
                   kind: req.kind,
                   executedBy: req.executedBy,
                   approvedBy: req.approvedBy,
@@ -1792,8 +3343,29 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               return outcome;
             },
             retire: async (tenantId) => (await tenantStore.setStatus(tenantId, "deleted")) !== null,
-            tombstonesFor: async (tenantId) => tombstones.listForTenant(tenantId),
+            // A read request, so the serving connection's own store and not the pipeline's: the
+            // owner connection runs the pipeline's statements and nothing else (ADR-0453).
+            tombstonesFor: async (tenantId) => tombstoneReads.listForTenant(tenantId),
           },
+          // The approval this route executes under is a verified deletion request (H-05), so the
+          // request store is part of the route rather than an optional extra.
+          requests: new PostgresDeletionRequestStore(delConn, schemaOpt),
+          // A refused deletion settles its request `rejected`, so the tenant the verify route made
+          // read-only is restored here exactly as the reject route restores it.
+          tenantState: buildTenantStateMover(tenantStore, {
+            onNoMatch: ({ tenantId }) =>
+              console.warn(`[platform] tenant ${tenantId} was not pending_deletion; nothing to restore`),
+          }),
+          onRestoreError: (err, tenantId) =>
+            console.error(
+              `[platform] deletion of tenant ${tenantId} was refused and its request rejected, but the` +
+                " tenant could not be restored from pending_deletion; restore it by hand",
+              err,
+            ),
+          // The move back to `active` is a lifecycle transition and is recorded as the reject
+          // route records it, or the trail's last word on this tenant stays `schedule_deletion`.
+          ...(lifecycleEvents !== null ? { lifecycleEvents } : {}),
+          graceMs: options.deletionGraceDays * 86_400_000,
           principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
           deleteRoles: new Set(options.tenantDeletionRoles),
           ...(options.tenantTombstoneReadRoles.length > 0
@@ -1815,6 +3387,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                   chainEntryHash: event.chainEntryHash,
                   rowCount: event.rowCount,
                   tenantRetired: event.tenantRetired,
+                  // Spread on `!== undefined` and not on `> 0`, unlike `refusals` beside it: a zero
+                  // here is the claim that every stored row was readable, and the absent case is an
+                  // operation that reads none at all (ADR-0331).
+                  ...(event.unreadableCount !== undefined
+                    ? { unreadableCount: event.unreadableCount }
+                    : {}),
                   ...(event.refusals.length > 0 ? { refusals: event.refusals } : {}),
                 },
               }),
@@ -1917,12 +3495,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     directive: PageDirective,
     surface: string,
     tenantId: string | null,
-  ): Promise<void> => {
+  ): Promise<PageDeliveryReport> => {
     const report = await pager.deliver(directive);
     const outcome = await (pageRecorder?.record(report, tenantId) ??
       Promise.resolve({ audited: false, reason: "no recorder" }));
     if (!outcome.audited) console.warn(`[${surface}] ${formatPageRecord(report, outcome)}`);
     await notePage(directive.incidentId, report, "trigger", surface);
+    return report;
   };
   /**
    * Closes the alert and notes that it was closed.
@@ -1959,10 +3538,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // `auditCompleted` already declared; one no request names keys on `tombstone:<id>`, namespaced so
   // it cannot collide with a request id. `findOpen` is what enforces it.
   let deletionEscalator: DeletionEvidenceEscalator | null = null;
+  // What the `[incident]` boot line reads: the built escalator, its declarer and its parsed config.
+  let deletionEscalation: DeletionEscalationWiring | null = null;
   if (options.deletionEscalationConfig !== null && conn !== undefined) {
     const parsed = DeletionEscalationConfigSchema.parse(
-      JSON.parse(await readFile(options.deletionEscalationConfig, "utf8")) as unknown,
+      await readFlagJsonFile("--deletion-escalation-config", options.deletionEscalationConfig),
     );
+    const deletionDeclarer = new PostgresIncidentDeclarer({ conn });
     deletionEscalator = new DeletionEvidenceEscalator({
       config: parsed,
       // The escalation leaves its own anchored row, as the integrity escalator's does (ADR-0326):
@@ -2003,7 +3585,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // (ADR-0304), this one is re-derived from the same two rows on the next pass, so a failed
       // declaration is retried rather than lost and an in-process id cannot collide with a stored
       // one for no gain (ADR-0293's reasoning for the SLO loop).
-      declarer: new PostgresIncidentDeclarer({ conn }),
+      declarer: deletionDeclarer,
       page: async (page, incident): Promise<void> => {
         // Delivered, or loudly undelivered. The incident is already durable by here, so a failed
         // page is reported rather than thrown (ADR-0325). The incident is also where the tenant
@@ -2020,6 +3602,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       onError: (err, subjectId) =>
         console.error(`[deletion-evidence] escalation error for ${subjectId}`, err),
     });
+    deletionEscalation = { escalator: deletionEscalator, declarer: deletionDeclarer, config: parsed };
   }
   // The handle (ADR-0321). ADR-0320 left the deletion synchronous and named the cost: a large
   // tenant's deletion can outlast a proxy timeout, after which the client never learns the receipt it
@@ -2063,13 +3646,47 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               tombstones: new PostgresTombstoneStore(reqConn, auditChainProducer, schemaOpt),
               retire: async (tenantId) =>
                 (await new PostgresTenantStore(reqConn).setStatus(tenantId, "deleted")) !== null,
+              // A row the contract refused is a finding, not a row to drop: it is a completed or
+              // in-flight Article 17 erasure whose request record has stopped being readable, and
+              // `auditCompleted` returning nothing must not be indistinguishable from
+              // `auditCompleted` finding nothing (ADR-0371's `onRefused` shape).
+              onUnreadableRequest: (row) =>
+                console.error(
+                  `[deletion] request row unreadable (${row.requestId ?? "id unreadable"}): ${row.detail}`,
+                ),
+              // An Article 12(3) standing worth reporting — a breach already run, or a deadline
+              // still meetable and close. The sentence comes from `formatDeadlineFinding` rather
+              // than from here, because this wiring and the runner's below carried byte-identical
+              // interpolations of one string (ADR-0288's shape in a log line, ADR-0387); the
+              // `[deletion]` prefix stays at the call site, being this binary's convention and
+              // not the package's.
+              onDeadlineFinding: (finding) =>
+                console.error(`[deletion] ${formatDeadlineFinding(finding)}`),
               ...(options.deletionStrandedAfterMs !== null
                 ? { strandedAfterMs: options.deletionStrandedAfterMs }
+                : {}),
+              ...(options.deletionWarningDays !== null
+                ? { deadlineWarningDays: options.deletionWarningDays }
                 : {}),
             });
       extraRouteList.push(
         ...buildDeletionRequestRoutes({
           store: requestStore,
+          graceMs: options.deletionGraceDays * 86_400_000,
+          pending: ({ limit }) =>
+            pendingDeletionRequests(requestStore, {
+              now: new Date(),
+              limit,
+              ...(options.deletionWarningDays !== null
+                ? { warningDays: options.deletionWarningDays }
+                : {}),
+            }),
+          // The same reporter one indentation out: the route's audience is the operator reading
+          // `GET .../stranded`, where an unreadable row is the most interesting finding on the page.
+          onUnreadableRequest: (row) =>
+            console.error(
+              `[deletion] request row unreadable (${row.requestId ?? "id unreadable"}): ${row.detail}`,
+            ),
           principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
           submitRoles: new Set(options.deletionRequestSubmitRoles),
           verifyRoles: new Set(options.deletionRequestVerifyRoles),
@@ -2280,7 +3897,20 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // a map narrowed to `published` would silently strand in-flight instances of a `deprecated`
       // definition; `startInstance` already refuses a non-published one by name.
       const definitionStore = new PostgresWorkflowDefinitionStore(conn, schemaOpt);
-      const definitions = await definitionStore.loadEngineDefinitions({});
+      const definitions = await definitionStore.loadEngineDefinitions({
+        // Required, which is what made this get written rather than remembered. A refused row costs
+        // exactly the instances of that one definition — they go quiet, because a missing
+        // definition makes the engine skip a due timer and decline a signal — where the throw it
+        // replaces cost every instance in the deployment its engine. Narrowing the blast radius is
+        // only honest if the absence is said.
+        onUnreadable: (row) => {
+          console.error(
+            `[workflow] a stored definition could not be read` +
+              ` (${row.identity ?? "unidentified"}): ${row.detail};` +
+              ` its instances will report an unknown definition`,
+          );
+        },
+      });
       // Said out loud, because this is the degradation ADR-0329 refused to mount for. Under RLS as
       // a non-owner role with no tenant context the load sees only platform-wide rows, so a
       // deployment whose definitions are all tenant-scoped gets an empty map — and the route would
@@ -2309,6 +3939,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       });
       workflowEngine = bundle;
       workflowDefinitionCount = definitions.size;
+      // A mounted engine reads as a working one unless the boot says what can reach it (H-17).
+      for (const { level, line } of formatWorkflowEngineReach({
+        cancellationRoute: options.workflowCancelRoles.length > 0,
+        workers: options.workflowWorkers,
+        eventsVisibility: (await probeJobQueueVisibility(conn, { table: "workflow_events" })).visibility,
+      })) {
+        if (level === "warn") console.warn(line);
+        else console.log(line);
+      }
       if (options.workflowCancelRoles.length > 0) {
         extraRouteList.push(
           ...buildWorkflowCancellationRoutes({
@@ -2409,6 +4048,209 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       }
     }
   }
+  // Feature flags (ADR-0489): the first evaluator the workspace has ever served. The three stores read
+  // the same tables the SLO loop's kill switches are written to, so a switch recorded on a breach
+  // withholds its flag here. `cli.ts` has already refused this on `--store memory` and without
+  // `--flag-environment`, so both are established by the time this runs.
+  if (options.flagRoutes && conn !== undefined && options.flagEnvironment !== null) {
+    extraRouteList.push(
+      ...buildFlagRoutes({
+        source: {
+          flags: new PostgresFeatureFlagStore(conn, schemaOpt),
+          rules: new PostgresTargetingRuleStore(conn, schemaOpt),
+          killSwitches: new PostgresKillSwitchStore(conn, schemaOpt),
+        },
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        environment: options.flagEnvironment,
+        evaluateRoles: new Set(options.flagEvaluateRoles),
+        adminRoles: new Set(options.flagAdminRoles),
+        // Recorded before each write; `emit` throwing is the refusal the route turns into a 503.
+        audit:
+          options.flagAdminRoles.length === 0
+            ? null
+            : async (event): Promise<void> => {
+                await requireEmitter("--flag-admin-role").emit(
+                  auditEntry({
+                    id: randomUUID(),
+                    tenantId: event.tenantId,
+                    occurredAt: event.at,
+                    operation: event.operation,
+                    entity: event.entity,
+                    entityId: event.entityId,
+                    actor: auditActor({ userId: event.principalId }),
+                    after: { ...event.after, roles: event.roles },
+                  }),
+                );
+              },
+      }),
+    );
+    console.info(
+      formatFlagSurface({
+        environment: options.flagEnvironment,
+        evaluateRoles: options.flagEvaluateRoles,
+        adminRoles: options.flagAdminRoles,
+      }),
+    );
+  }
+  // Agent identities and the autonomy rule (ADR-0501). The directory is built whenever a person can
+  // manage agents, and handed to both gateway builds below so a per-tenant gateway authenticates the
+  // same tokens and applies the same rule. With no `--agent-admin-role` there is no directory, so no
+  // agent token is accepted — and the rule, which `buildOperateHttpServer` applies either way, refuses
+  // any agent principal that reached a handler regardless.
+  const agentStore =
+    options.agentAdminRoles.length > 0 && conn !== undefined
+      ? new PostgresAgentStore(conn, {
+          ...schemaOpt,
+          onUnreadable: (row) =>
+            console.error(`[agents] meta.agents row ${row.identity ?? "(no id)"} is unreadable: ${row.detail}`),
+        })
+      : undefined;
+  const agentDirectory: AgentDirectory | undefined =
+    agentStore !== undefined ? new AgentDirectory(agentStore) : undefined;
+  if (agentStore !== undefined && agentDirectory !== undefined) {
+    const agentOperations = agentOperationIndex(manifestRouteSpecs(manifest));
+    extraRouteList.push(
+      ...buildAgentRoutes({
+        store: agentStore,
+        directory: agentDirectory,
+        adminRoles: new Set(options.agentAdminRoles),
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        manifest,
+        operations: agentOperations,
+        // Recorded before each change; `emit` throwing is the refusal the route turns into a 503.
+        audit: async (event): Promise<void> => {
+          await requireEmitter("--agent-admin-role").emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: event.tenantId,
+              occurredAt: event.at,
+              operation: event.operation,
+              entity: "Agent",
+              entityId: event.agentId,
+              actor: auditActor({ userId: event.principalId }),
+              after: { ...event.after, roles: event.roles },
+            }),
+          );
+        },
+      }),
+    );
+    console.info(formatAgentSurface({ adminRoles: options.agentAdminRoles, index: agentOperations }));
+  }
+  // The approval inbox and the run loop (ADR-0502). The inbox is built per gateway by
+  // `buildOperateHttpServer` from this wiring; the runner reaches the AI guard and the boot gateway's
+  // facts through holders filled further down, because both exist only after this point.
+  const agentRunAssist: { value: AiAssist | null } = { value: null };
+  const agentBootFacts: { value: AgentProposalGatewayFacts | null } = { value: null };
+  let agentProposals: AgentProposalWiring | undefined;
+  let agentRunner: AgentRunnerDeps | undefined;
+  if (agentStore !== undefined && agentDirectory !== undefined && conn !== undefined) {
+    const proposalStore = new PostgresAgentProposalStore(conn, {
+      ...schemaOpt,
+      onUnreadable: (row) =>
+        console.error(`[agents] meta.agent_proposals row ${row.identity ?? "(no id)"} is unreadable: ${row.detail}`),
+    });
+    const runStore = new PostgresAgentRunStore(conn, {
+      ...schemaOpt,
+      onUnreadable: (row) =>
+        console.error(`[agents] meta.agent_runs row ${row.identity ?? "(no id)"} is unreadable: ${row.detail}`),
+    });
+    // An act a person took is filed under them; one the agent took is filed as `system` with the
+    // agent named in the reason, the shape ADR-0501 gave an agent's entity writes.
+    const agentAuditEntry = (input: {
+      readonly tenantId: string;
+      readonly operation: string;
+      readonly entity: string;
+      readonly entityId: string | null;
+      readonly agentId: string;
+      readonly personId: string | null;
+      readonly after: Readonly<Record<string, unknown>>;
+      readonly at: string;
+    }): Promise<void> =>
+      requireEmitter("--agent-admin-role").emit(
+        auditEntry({
+          id: randomUUID(),
+          tenantId: input.tenantId,
+          occurredAt: input.at,
+          operation: input.operation,
+          entity: input.entity,
+          entityId: input.entityId,
+          actor: input.personId !== null ? auditActor({ userId: input.personId }) : auditActor({ kind: "system" }),
+          after: { ...input.after, agentId: input.agentId },
+          ...(input.personId === null ? { reason: `agent:${input.agentId}` } : {}),
+        }),
+      ).then(() => undefined);
+    const wiringRoles = buildPrincipalWiring(apiKeys).principalRoles;
+    agentProposals = {
+      store: proposalStore,
+      directory: agentDirectory,
+      agentNames: async (tenantId) => new Map((await agentStore.list(tenantId)).map((a) => [a.id, a.name] as const)),
+      principalRoles: wiringRoles,
+      adminRoles: new Set(options.agentAdminRoles),
+      ttlHours: options.agentProposalTtlHours,
+      audit: (e) =>
+        agentAuditEntry({
+          tenantId: e.tenantId,
+          operation: e.operation,
+          entity: "AgentProposal",
+          entityId: e.proposalId,
+          agentId: e.agentId,
+          personId: e.personId,
+          after: e.after,
+          at: e.at,
+        }),
+    };
+    const proposalWiring = agentProposals;
+    agentRunner = {
+      agents: agentStore,
+      directory: agentDirectory,
+      runs: runStore,
+      get assist() {
+        return agentRunAssist.value;
+      },
+      // A tenant serving its own activated manifest is worked on through its own gateway — the job
+      // runner's reason (`resolveTenantServing` below).
+      surfaceFor: async (tenantId) => {
+        const cache = gatewayCache;
+        const boot = agentBootFacts.value;
+        if (cache !== null) {
+          const served = await cache.serverFor(tenantId);
+          if (served.kind === "server") {
+            const facts = served.server.agentFacts;
+            return facts === null ? { kind: "unavailable", reason: "no agent facts" } : { kind: "facts", facts };
+          }
+          if (served.kind !== "none") {
+            return { kind: "unavailable", reason: `this tenant's own activated manifest cannot be served (${served.reason})` };
+          }
+        }
+        return boot === null ? { kind: "unavailable", reason: "the gateway is not built yet" } : { kind: "facts", facts: boot };
+      },
+      proposals: proposalWiring,
+      audit: (e) =>
+        agentAuditEntry({
+          tenantId: e.tenantId,
+          operation: e.operation,
+          entity: "Agent",
+          entityId: e.agentId,
+          agentId: e.agentId,
+          personId: e.personId,
+          after: { ...e.after, ...(e.runId !== null ? { runId: e.runId } : {}) },
+          at: e.at,
+        }),
+      onError: (err, where) =>
+        console.error(`[agents] run ${where.runId} of agent ${where.agentId} in tenant ${where.tenantId} failed`, err),
+    };
+    extraRouteList.push(
+      ...buildAgentRunRoutes({
+        runner: agentRunner,
+        store: agentStore,
+        directory: agentDirectory,
+        adminRoles: new Set(options.agentAdminRoles),
+        principalRoles: wiringRoles,
+        schedulerRunning: options.agentRuns,
+        onRunError: (err) => console.error("[agents] a manual run failed", err),
+      }),
+    );
+  }
   // The platform user registry (ADR-0335). Neither `meta.users` nor `meta.user_tenant_membership`
   // had a writer, while 42 catalogued columns reference the former NOT NULL ON DELETE RESTRICT —
   // ten on tables with a live writer — and every notification audience resolved to the empty set.
@@ -2424,11 +4266,73 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       );
     } else {
       const emitter = requireEmitter("--platform-user-routes");
+      const platformAuthority = platformAuthorityRoles(options);
+      console.info(
+        `[platform-users] a membership naming a platform role (${[...platformAuthority].sort().join(", ") || "none declared"})` +
+          " can be granted only by a principal holding that role (H-04)",
+      );
       extraRouteList.push(
         ...buildPlatformUserRoutes({
           store: new PostgresUserStore(conn, schemaOpt),
           principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
           adminRoles: new Set(options.platformUserRoles),
+          // H-04: derived from every platform-scoped role flag through a total map, so the grant
+          // route cannot hand out an authority its caller does not already hold.
+          platformAuthorityRoles: platformAuthority,
+          // A suspension or retirement is enforced per request by the standing check; dropping this
+          // process's cached standing makes it bite here at once rather than after the TTL.
+          onUserStatusChanged: (userId: string): void => {
+            sessionStandingDirectory?.forget(userId);
+          },
+          // ADR-0479: a provision may name an id the identity cache holds as absent, and a status
+          // move is a write to the row it reads, so the cached label goes on this replica at once.
+          onUserIdentityChanged: (userId: string): void => {
+            userIdentity?.evict(userId);
+          },
+          // Which roles the tenant being granted into actually declares. The grant boundary is the
+          // only place that question has both halves in hand, and a boot census over existing
+          // memberships could not stand in for it: `meta.user_tenant_membership` carries one
+          // `ALL`-scope isolation policy and no platform read arm, so a non-owner session reads
+          // **zero rows** and the survey would report a clean deployment because it could see
+          // nothing — ADR-0333's silent-zero class.
+          //
+          // `null` is the honest answer wherever this process cannot name the set the tenant is
+          // *served*, and it is reached two ways rather than one. Both matter, because a warning
+          // naming a role the tenant's own pack declares perfectly well is a remedy that cannot
+          // work, which ADR-0334 ranks below saying nothing.
+          roleDirectory: async (tenantId: string): Promise<ReadonlySet<string> | null> => {
+            const manifests = manifestStore;
+            // Without per-tenant manifests every tenant is served this one, so the boot set is
+            // authoritative for all of them — no store read, and the common case pays nothing.
+            if (!options.perTenantManifests || manifests === null) return manifestRoleNames;
+            const stored = await manifests.activeManifestFor(tenantId);
+            // No activated manifest means this tenant falls back to the boot one, which is the same
+            // answer `TenantGatewayCache.serverFor` gives for a `null` source read.
+            if (stored === null) return manifestRoleNames;
+            const parsed = ManifestSchema.safeParse(stored);
+            // An unparseable stored manifest is one the cache will refuse to build anyway, so the
+            // tenant is served nothing and no role set describes them.
+            if (!parsed.success) return null;
+            // A stored manifest that extends a lineage contributes roles its own `roles` does not
+            // hold, so the set has to be read off the RESOLVED manifest. This arm used to return
+            // `null` here, on the stated premise that "resolving that lineage is the gateway
+            // cache's job" — and that premise was false: the cache did not resolve anything
+            // either, so `meta.extends` was parsed and never followed anywhere (ADR-0368). It is
+            // true now, and the agreement is structural rather than asserted: both readers take
+            // `tenantLineage`, the same object, so one stored manifest cannot resolve two ways.
+            //
+            // A resolution failure still answers `null` and does not propagate. `null` is the
+            // claim *this process cannot name the set this tenant is served*, which is exactly
+            // right for a manifest the cache is about to refuse to build — and a throw here would
+            // surface as a failed membership grant rather than as the warning the directory exists
+            // to produce.
+            try {
+              const resolved = await resolveManifest(parsed.data, { registry: tenantLineage.registry });
+              return new Set(Object.keys(resolved.roles ?? {}));
+            } catch {
+              return null;
+            }
+          },
           // Required rather than optional: every route here mints a principal or grants it a role
           // inside a tenant, so it is ADR-0313's privileged-write class without exception.
           //
@@ -2467,6 +4371,319 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       );
     }
   }
+  // The incident lifecycle over HTTP (ADR-0486). Until this, nothing could triage, advance or close
+  // an incident: the only reachable edge was the declarer's own `declared -> cancelled`, so a sev1 or
+  // sev2 taken by hand could never be closed. `cli.ts` refuses the flag under --store memory, so a
+  // connection is here whenever a role is.
+  if (options.incidentRoles.length > 0 && conn !== undefined) {
+    const emitter = requireEmitter("--incident-role");
+    const incidentStore = new PostgresIncidentStore(conn);
+    extraRouteList.push(
+      ...buildIncidentRoutes({
+        engine: new PersistentIncidentEngine({ conn, store: incidentStore }),
+        store: incidentStore,
+        postmortems: new PostgresPostmortemStore(conn),
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        roles: new Set(options.incidentRoles),
+        // Platform scope, always: an incident may name many tenants or none, and filing the act
+        // under the operator's own tenant would file it under an arbitrary one (ADR-0331).
+        audit: async (event): Promise<void> => {
+          await emitter.emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: null,
+              occurredAt: event.at,
+              operation: event.operation,
+              // A postmortem act is about the postmortem (null for a draft whose id is not minted
+              // yet); every other act, a refusal included, is about the incident.
+              entity: event.operation.startsWith("platform.postmortem") ? "IncidentPostmortem" : "Incident",
+              entityId: event.operation.startsWith("platform.postmortem")
+                ? event.postmortemId
+                : event.incidentId,
+              actor: auditActor({ userId: event.principalId }),
+              after: {
+                roles: event.roles,
+                incidentId: event.incidentId,
+                postmortemId: event.postmortemId,
+                ...event.detail,
+              },
+            }),
+          );
+        },
+      }),
+    );
+    console.info(
+      `[incident] lifecycle routes mounted under /v1/platform/incidents for roles: ${options.incidentRoles.join(", ")}`,
+    );
+  }
+  // Setting a password over HTTP, which until now only a shell could do.
+  //
+  // Built from the **same** `credentialAuth.material` the login interceptor below is built from,
+  // which is what makes `pepper_absent` and `pepper_refused` unreachable on these routes by
+  // construction rather than by a check: a deployment with no usable pepper has no login, and a
+  // gateway route cannot be reached without one. The store is constructed here and reused there,
+  // because two `PostgresCredentialStore` instances over one connection would be two spellings of
+  // the same four statements.
+  const credentialStore =
+    credentialAuth?.ok === true && conn !== undefined
+      ? new PostgresCredentialStore(conn, schemaOpt)
+      : null;
+  // ADR-0479: a rotated pepper writes `k<N>$` hashes, which a database applied before that segment
+  // existed refuses 23514 on every password set and every login re-hash — and the reconciler does
+  // not plan that widening (a pattern CHECK), so the live predicate is asked here, once, at boot.
+  if (credentialAuth?.ok === true && conn !== undefined) {
+    const hashSchema = options.schema ?? "meta";
+    const hashAdmission = await probeCredentialHashAdmission(conn, {
+      schema: hashSchema,
+      pepperVersion: pepperRingOf(credentialAuth.material.pepper).version,
+    });
+    const hashLine = formatCredentialHashAdmission(hashAdmission);
+    if (!CREDENTIAL_HASH_ADMISSION_MAY_SERVE[hashAdmission.verdict]) {
+      console.error(hashLine);
+      console.error(credentialHashAdmissionRemedy(hashSchema, hashAdmission));
+      throw new Error(
+        `--credential-login cannot be served: ${hashAdmission.detail}; run the ALTER pair above as the` +
+          " schema owner, or set CREDENTIAL_PEPPER_VERSION back to the version the stored hashes use",
+      );
+    }
+    if (hashAdmission.verdict === "admits" || hashAdmission.verdict === "not_applicable") {
+      console.info(hashLine);
+    } else {
+      console.warn(hashLine);
+    }
+  }
+  // Resolved once, here, although the login that also enforces it is wired much further down.
+  // Parsing it twice would be two results for one policy, and the lockout is the one input where
+  // the two surfaces disagreeing is the whole defect: the credential route verifies a password
+  // against the same column the login locks on, so a route honouring a different threshold would
+  // be a door the lock does not cover. It depends on CLI options alone, so hoisting costs nothing.
+  const loginLockout = parseLoginLockout(
+    options.loginLockoutAttempts ?? DEFAULT_LOGIN_LOCKOUT_ATTEMPTS,
+    options.loginLockoutSeconds ?? DEFAULT_LOGIN_LOCKOUT_SECONDS,
+  );
+  // One admission for every password verification in the process, for the lockout's reason: the
+  // login and the credential routes run scrypt on the one libuv pool, so two caps would not bound it.
+  const loginAdmission = new LoginAdmission(defaultLoginAdmissionPolicy());
+  if (credentialAuth?.ok === true && credentialStore !== null) {
+    const emitter = requireEmitter("--credential-login");
+    extraRouteList.push(
+      ...buildCredentialRoutes({
+        store: credentialStore,
+        pepper: credentialAuth.material.pepper,
+        minPasswordLength: options.minPasswordLength ?? DEFAULT_MIN_PASSWORD_LENGTH,
+        // The write that ends a person's sessions has committed; dropping this process's cached
+        // standing is what makes it bite here at once rather than after the TTL.
+        onSessionsEnded: (userId: string): void => {
+          sessionStandingDirectory?.forget(userId);
+        },
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        adminRoles: new Set(options.credentialAdminRoles),
+        // ADR-0479: a reset without the current password is a takeover of every grant the subject
+        // holds, so it is refused when the subject holds a platform authority the caller does not.
+        // `credentialStore` is non-null only with a connection, so the reject is unreachable; it is
+        // there so the reader fails closed (a 503) rather than answering "no memberships".
+        subjectMemberships: (userId: string) =>
+          conn === undefined
+            ? Promise.reject(new Error("no Postgres connection"))
+            : new PostgresUserStore(conn, schemaOpt).membershipsOfUser(userId),
+        platformAuthorityRoles: platformAuthorityRoles(options),
+        // Required for the same reason the registry's is: both acts replace the one credential a
+        // person authenticates with, so the record goes before the write and an unrecordable one
+        // is refused (ADR-0313).
+        //
+        // `event.tenantId` is passed through and is deliberately different per route — null for an
+        // operator setting someone else's (a credential is the user's, not any one membership's)
+        // and the caller's own tenant for a self-service change, so that tenant's auditor can read
+        // it. Neither is the operator's tenant.
+        audit: async (event): Promise<void> => {
+          await emitter.emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: event.tenantId,
+              occurredAt: event.at,
+              operation: event.operation,
+              entity: "User",
+              entityId: event.subjectUserId,
+              actor: auditActor({ userId: event.principalId }),
+              // `after` and never `before`: the only thing that changed is the one value that must
+              // not be recorded, so the payload carries the act's own facts and nothing derived
+              // from the password.
+              after: { roles: event.roles, ...event.detail },
+            }),
+          );
+        },
+        // The login's reservation, read a second time rather than written a second time: the same
+        // store methods under the same hoisted policy, so a wrong password at either door advances
+        // one counter toward one lock, counted before it is verified at both.
+        attempts: {
+          reserve: async (userId): Promise<boolean> => {
+            const r = await credentialStore.reserveAttempt(
+              userId,
+              loginLockout.attempts,
+              loginLockout.seconds,
+            );
+            if (r.reserved && r.lockedUntil !== null) {
+              console.warn(
+                `[auth] user ${userId} locked until ${r.lockedUntil}` +
+                  ` after ${r.failedAttempts.toString()} consecutive failures` +
+                  " (password change)",
+              );
+            }
+            return r.reserved;
+          },
+          release: (userId) => credentialStore.releaseAttempt(userId, loginLockout.attempts),
+        },
+        admission: loginAdmission,
+      }),
+    );
+    console.info(
+      options.credentialAdminRoles.length > 0
+        ? "[auth] credential routes mounted: POST /v1/account/password and POST /v1/account/logout" +
+            ` (self) and POST /v1/platform/users/{id}/credential for roles: ${options.credentialAdminRoles.join(", ")}`
+        : "[auth] credential routes mounted: POST /v1/account/password and POST /v1/account/logout" +
+            " (self) only — no --credential-admin-role, so setting another user's password still" +
+            " needs 'operate-server set-credential' and a shell",
+    );
+    console.info(
+      `[auth] new passwords must be at least ${(options.minPasswordLength ?? DEFAULT_MIN_PASSWORD_LENGTH).toString()}` +
+        " characters; checked when one is set, never at login, so an existing shorter password" +
+        " works until it is changed",
+    );
+  }
+  // The single sign-on configuration route (ADR-0490). `--oidc-login` implies `--credential-login`,
+  // which implies a Postgres store, so the connection and the credential store are both here.
+  if (oidcLogin?.ok === true && oidcIssuers !== null && conn !== undefined && credentialStore !== null) {
+    const emitter = requireEmitter("--oidc-admin-role");
+    const oidcSecret = oidcLogin.secret;
+    extraRouteList.push(
+      ...buildOidcAdminRoutes({
+        providers: new PostgresOidcProviderStore(conn, schemaOpt),
+        issuers: oidcIssuers,
+        resolveTenant: (ref) => credentialStore.resolveTenant(ref),
+        secret: oidcSecret,
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        adminRoles: new Set(options.oidcAdminRoles),
+        // Filed under the tenant the provider belongs to, so that tenant's auditor can read who
+        // pointed its sign-in at which issuer. The client secret never reaches the payload.
+        audit: async (event): Promise<void> => {
+          await emitter.emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: event.tenantId,
+              occurredAt: new Date().toISOString(),
+              operation: event.operation,
+              entity: "TenantOidcProvider",
+              entityId: event.tenantId,
+              actor: auditActor({ userId: event.principalId }),
+              after: { roles: event.roles, ...event.detail },
+            }),
+          );
+        },
+      }),
+    );
+  }
+  // Public access requests and the operator's one-click approval (ADR-0464). The CLI refuses the
+  // flag without a Postgres store, `--credential-login`, `--platform-admin`, `--platform-user-routes`
+  // and `--credential-admin-role`, so reaching the mount means every store below exists; the
+  // remaining guard is the credential material, which the login resolved above.
+  let accessRequestIntake: ReturnType<typeof buildAccessRequestIntake> | null = null;
+  let accessRequestSweeper: AccessRequestSweeper | null = null;
+  if (options.accessRequestRoutes && conn !== undefined && credentialAuth?.ok === true && credentialStore !== null) {
+    const resolution = resolveAccessRequestIntake(process.env);
+    if (resolution.kind === "refused") {
+      // Refused rather than treated as closed: an operator who set some of the three meant to open
+      // the intake, and a closed one would be found out from a customer's 503.
+      console.error(`[access-request] ${resolution.reason}`);
+      throw new Error(`--access-request-routes cannot be served: ${resolution.reason}`);
+    }
+    const emitter = requireEmitter("--access-request-routes");
+    const accessRequests = new PostgresAccessRequestStore(conn, schemaOpt);
+    const pepper = credentialAuth.material.pepper;
+    extraRouteList.push(
+      ...buildAccessRequestRoutes({
+        store: accessRequests,
+        tenants: new PostgresTenantStore(conn),
+        users: new PostgresUserStore(conn, schemaOpt),
+        credentials: credentialStore,
+        settings: new PostgresSettingsStore(conn, options.schema ?? undefined),
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        platformAdminRoles: new Set(options.platformAdminRoles),
+        platformUserRoles: new Set(options.platformUserRoles),
+        credentialAdminRoles: new Set(options.credentialAdminRoles),
+        platformAuthorityRoles: platformAuthorityRoles(options),
+        // A tenant created now has no activated manifest of its own, so it is served the
+        // deployment's; that is the set its first admin's role has to be declared in.
+        newTenantRoles: manifestRoleNames,
+        defaultPrimaryRole: options.accessRequestRole,
+        minPasswordLength: options.minPasswordLength ?? DEFAULT_MIN_PASSWORD_LENGTH,
+        hashPassword: async (password, accountKey): Promise<string | null> => {
+          const admission = await loginAdmission.enter(accountKey);
+          if (!admission.admitted) return null;
+          try {
+            return await hashPassword(password, pepper);
+          } finally {
+            admission.release();
+          }
+        },
+        contactEmailKey: {
+          key: deriveAccessRequestContactKey(new TextEncoder().encode(pepper.pepper)),
+          pepperVersion: pepper.version,
+        },
+        audit: async (event): Promise<void> => {
+          await emitter.emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: null,
+              occurredAt: event.at,
+              operation: event.operation,
+              entity: "AccessRequest",
+              entityId: event.requestId,
+              actor: auditActor({ userId: event.principalId }),
+              after: { roles: event.roles, ...event.detail },
+            }),
+          );
+        },
+        recordCreation: recordTenantCreation,
+        provisionStarterChart,
+        starterChartActingRoles: options.jobActorRoles,
+        onUnreadable: (row) =>
+          console.error(
+            `[access-request] row ${row.identity ?? "(no id)"} is unreadable and was left out of the page: ${row.detail}`,
+          ),
+        onApproved: (requestId, slug) =>
+          console.info(`[access-request] approved ${requestId} as tenant ${slug}`),
+      }),
+    );
+    accessRequestIntake = buildAccessRequestIntake({
+      store: accessRequests,
+      terms: resolution.kind === "open" ? resolution.terms : null,
+      maxPending: options.accessRequestMaxPending,
+      ttlHours: options.accessRequestTtlHours,
+      retentionDays: options.accessRequestRetentionDays,
+      window: new SubmissionWindow(ACCESS_REQUEST_SUBMISSIONS_PER_MINUTE),
+      onSubmitted: (id, pendingNow) =>
+        console.info(`[access-request] new request ${id} (pending now ${pendingNow.toString()})`),
+      onError: (err) =>
+        console.error(
+          `[access-request] intake store failure: ${err instanceof Error ? err.message : String(err)}`,
+        ),
+    });
+    accessRequestSweeper = new AccessRequestSweeper({
+      store: accessRequests,
+      retentionDays: options.accessRequestRetentionDays,
+      log: (line) => console.info(line),
+      onError: (line) => console.error(line),
+    });
+    accessRequestSweeper.start();
+    const bootLine = formatAccessRequestBootLine({
+      resolution,
+      maxPending: options.accessRequestMaxPending,
+      ttlHours: options.accessRequestTtlHours,
+      retentionDays: options.accessRequestRetentionDays,
+    });
+    if (resolution.kind === "closed") console.warn(bootLine);
+    else console.info(bootLine);
+  }
   if (options.readStateRoutes) {
     if (conn === undefined) {
       console.warn(
@@ -2496,7 +4713,6 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
           allowedRoles: new Set(options.readStateRoles),
           backfillRoles: new Set(options.readStateBackfillRoles),
-          unreadScanLimit: options.readStateUnreadScan,
           // Per-recipient, the same resolver the inbox listing uses. Unwired, an unread count is
           // tenant-wide — exactly how the listing already behaves, so the two agree either way.
           ...(recipientResolver !== null
@@ -2538,6 +4754,22 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             : {}),
         }),
       );
+      // Said on the success branch too, because the three arms above are the only thing this
+      // surface has ever printed and silence is its own claim: every other mount here announces
+      // itself (`[platform-users] registry routes mounted for roles: …`, `[auth] credential routes
+      // mounted: … for roles: …`, `[tenant-status] gate mounted over …`), and 18 bracketed boot
+      // surfaces do it. Without this line the inbox badge's own backing route is the one mount an
+      // operator cannot confirm from the log — and its client *catches* a failure and falls back to
+      // a recency approximation (Sidebar.tsx), so a 404 from an unmounted route and a 403 from an
+      // ungranted role both render a plausible badge rather than an error. The roles are named
+      // because the grant is per role and the flag is repeatable: a console user whose membership
+      // carries a role not on this line is silently on the approximation.
+      console.info(
+        `[read-state] per-viewer notification read state mounted for roles: ${options.readStateRoles.join(", ")}` +
+          (options.readStateBackfillRoles.length > 0
+            ? ` (backfill: ${options.readStateBackfillRoles.join(", ")})`
+            : ""),
+      );
     }
   }
 
@@ -2548,9 +4780,21 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         store: reviewStore,
         principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
         adminRoles: new Set(options.designReviewRoles),
+        selfApproval: options.allowDesignSelfApproval ? "permitted" : "refused",
         assessRisk: assessManifestRisk,
         projectSchema: projectManifestView,
-        ...(manifestStore !== null ? { diffManifests, activeManifests: manifestStore } : {}),
+        // The lineage is the gateway cache's own (`tenantLineage`), so the diff compares what the
+        // tenant will be served, and a first activation is compared against the boot manifest it is
+        // served today rather than against nothing (H-28).
+        ...(manifestStore !== null
+          ? {
+              diffManifests,
+              activeManifests: manifestStore,
+              diffLineage: buildDiffLineage(manifest, tenantLineage.registry),
+              // The diff in plain language, said from the diff above (ADR-0494).
+              summarizeChanges: reviewerChangeSummary,
+            }
+          : {}),
         // A decision the tenant never hears about is not a decision they can act on. The notice
         // rides the platform's existing notification ledger (meta.notification_dispatches), whose
         // unique (tenant_id, idempotency_key) makes re-deciding the same way a no-op.
@@ -2564,17 +4808,42 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           : {}),
       }),
     );
+    const fourEyes = formatFourEyesLine(options.allowDesignSelfApproval ? "permitted" : "refused");
+    if (fourEyes.level === "warn") console.warn(fourEyes.line);
+    else console.info(fourEyes.line);
   }
   // Tenant-facing read side: GET /v1/meta/notifications. The dispatch row stores only a hash of
   // the message variables, so the readable content is joined from the proposal at read time.
   if (notificationStore !== null && manifestStore !== null) {
     const proposals = manifestStore;
+    // The own-inbox list is granted by the read-state roles — the page's badge is gated by them,
+    // and the two halves of one page must not disagree about who may see it (ADR-0476). The
+    // tenant-wide list keeps its own grant below.
+    const listGrant = notificationListGrant(options.readStateRoles, options.aiDesignRoles);
+    const listGrantLine = formatNotificationListGrant(listGrant, options.notificationAuditRoles);
+    if (listGrantLine.level === "warn") console.warn(listGrantLine.line);
+    else console.info(listGrantLine.line);
+    // One report per broken authored digest template and version, not one per inbox read.
+    const reportDigestOverride = onceDigestOverrideReporter((event) =>
+      console.warn(
+        `[notifications] tenant ${event.tenantId} digest template ${event.templateRecordId}` +
+          ` v${event.version} (${event.locale}) is not rendered: ${event.reason}` +
+          (event.missingVariableCount > 0
+            ? ` (${event.missingVariableCount.toString()} variable(s) this digest does not supply)`
+            : "") +
+          "; the platform default digest is shown instead",
+      ),
+    );
     extraRouteList.push(
       ...buildNotificationRoutes({
         source: notificationStore,
         principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
-        allowedRoles: new Set(options.aiDesignRoles),
+        selfRoles: new Set(listGrant.roles),
         digestTemplateId: DIGEST_TEMPLATE_ID,
+        // A notice raised by background work carries its copy in its correlation id (ADR-0500);
+        // the job's display name comes from this deployment's manifest and falls back to its id.
+        resolveAutomation: (templateId: string, correlationId: string | null) =>
+          automationNoticeContent(templateId, correlationId, (jobId) => manifest.jobs?.[jobId]?.name ?? null),
         // Per-recipient by default: a person's inbox is what the delivery ledger actually
         // delivered to one of their addresses. An unidentifiable principal therefore sees
         // nothing, which is the safe direction — the leak this closes was seeing everything.
@@ -2632,7 +4901,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                   digest,
                   members,
                   locale,
-                  ...(override !== null ? { content: override.content } : {}),
+                  ...(override !== null
+                    ? {
+                        override: {
+                          template: {
+                            content: override.content,
+                            templateRecordId: override.id,
+                            version: override.version,
+                            locale: override.locale,
+                          },
+                          onRefused: reportDigestOverride,
+                        },
+                      }
+                    : {}),
                 });
               },
             }
@@ -2651,6 +4932,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       }),
     );
   }
+  // Data-residency edge routing: this instance's region + a tenant→profile directory (a static file
+  // via --residency-file, or the Postgres tenant_residency_profiles table via --residency-store). A
+  // tenant hint whose profile forbids this region is redirected to its home region before dispatch.
+  // Built before the AI block, which asks the same directory whether a tenant's profile admits the
+  // designer's provider (M-17).
+  let residencyDirectory: TenantResidencyDirectory | undefined;
+  if (options.residencyFile !== null) {
+    residencyDirectory = loadResidencyDirectory(await readFile(options.residencyFile, "utf8"));
+  } else if (options.residencyStore && conn !== undefined) {
+    residencyDirectory = new PostgresTenantResidencyDirectory(conn, schemaOpt);
+  }
   // In-product AI Architect: /v1/ai routes let a tenant admin describe their business, get a
   // kernel-validated manifest proposal (meta.operate_tenant_manifests), and activate it as the
   // tenant's live system. The designer resolves from env, local first: LOCAL_LLM_BASE_URL /
@@ -2659,18 +4951,136 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // one meaning in this process, so honouring a stray cloud key instead would send the tenant's
   // business description to a vendor the operator deliberately opted out of. With no provider the
   // routes answer 503 but review/activate of existing proposals still works. Activation invalidates the per-tenant gateway cache below.
+  // The unusual-entries narrative (ADR-0499) reaches the model through `aiAssist`, which exists only
+  // inside the block below; the route itself is mounted after it whether or not a provider exists.
+  let anomalyNarrator: UnusualEntriesNarrator | undefined;
+  // The spreadsheet import's model seam (ADR-0497), set inside the AI block below when this
+  // deployment has a provider; `null` is the claim that it has none, and `suggest` answers 503 then.
+  let importMappingAssist: ImportMappingAssist | null = null;
   if (options.aiDesign && manifestStore !== null) {
-    const providerBuild = buildDesignProviderFromEnv(
+    // The model now has an environment route as well as a flag, which is what let
+    // `docker-compose.ai.yml` stop carrying its own copy of this entire command — see
+    // `ai-model-source.ts` for why that copy was a defect and not merely duplication.
+    const aiModel = resolveAiModel(options.aiModel, process.env);
+    console.info(aiModelLine(aiModel));
+    // The price, the output budget and the provider timeout have an environment route too, so a
+    // free OpenAI-compatible host or a CPU-only self-hosted model is configurable from .env alone
+    // (`ai-model-source.ts`). Parsed here, before anything is built, so a malformed variable
+    // refuses the boot by name.
+    const aiPriceSetting = resolveAiSetting(options.aiModelPrice, process.env, AI_MODEL_PRICE_VAR, (raw, route) => {
+      try {
+        return parseDeclaredModelPrice(raw);
+      } catch (err) {
+        if (err instanceof AiModelPriceInvalid) {
+          throw new AiSettingInvalid(`invalid ${route}: ${JSON.stringify(raw)} (expected <input>:<output>[:<cachedInput>], USD per million tokens)`);
+        }
+        throw err;
+      }
+    });
+    const aiModelPrice = aiPriceSetting.value;
+    const aiTimeoutSetting = resolveAiSetting(
+      options.aiProviderTimeoutMs,
       process.env,
-      options.aiModel !== null ? { model: options.aiModel } : {},
+      AI_PROVIDER_TIMEOUT_VAR,
+      parseAiProviderTimeoutMs,
     );
+    const aiMaxOutputSetting = resolveAiSetting(
+      options.aiMaxOutputTokens,
+      process.env,
+      AI_MAX_OUTPUT_TOKENS_VAR,
+      parseAiMaxOutputTokens,
+    );
+    if (aiPriceSetting.source !== "none") {
+      const p = aiModelPrice;
+      console.info(
+        `[ai-design] declared model price: $${String(p?.inputUsdPerMillion)} in / $${String(p?.outputUsdPerMillion)} out per million tokens` +
+          aiSettingSource(aiPriceSetting, "--ai-model-price", AI_MODEL_PRICE_VAR),
+      );
+    }
+    if (aiTimeoutSetting.source !== "none") {
+      console.info(
+        `[ai-design] provider inactivity timeout: ${String(aiTimeoutSetting.value)} ms` +
+          aiSettingSource(aiTimeoutSetting, "--ai-provider-timeout-ms", AI_PROVIDER_TIMEOUT_VAR),
+      );
+    }
+    console.info(
+      `[ai-design] max output tokens per design attempt: ${String(aiMaxOutputSetting.value ?? DEFAULT_DESIGN_MAX_TOKENS)}` +
+        (aiMaxOutputSetting.source === "none"
+          ? ` (the default; set --ai-max-output-tokens or ${AI_MAX_OUTPUT_TOKENS_VAR} to change it)`
+          : aiSettingSource(aiMaxOutputSetting, "--ai-max-output-tokens", AI_MAX_OUTPUT_TOKENS_VAR)),
+    );
+    const providerBuild = buildDesignProviderFromEnv(process.env, {
+      ...(aiModel.model !== null ? { model: aiModel.model } : {}),
+      ...(aiTimeoutSetting.value !== null ? { inactivityTimeoutMs: aiTimeoutSetting.value } : {}),
+      ...(aiModelPrice !== null ? { declaredPrice: aiModelPrice } : {}),
+    });
+    const aiMaxUsdPerMonth = options.aiMaxUsdPerMonth ?? DEFAULT_AI_DESIGN_MAX_USD_PER_MONTH;
+    // Durable per-tenant monthly spend ceiling over meta.architect_tenant_cost (the same ledger
+    // the Architect CLI writes), so a design loop can't run up an unbounded bill and the limit
+    // holds across replicas and restarts. The designer charges it atomically before each provider
+    // call and settles it after (M-16); the routes only `check` it, to refuse a spent month before
+    // a job row is created.
+    const budget =
+      conn !== undefined
+        ? buildAiDesignBudget({
+            store: new PostgresTenantCostStore(conn, schemaOpt),
+            // The estimator's learned correction, kept per tenant and across restarts (ADR-0330).
+            // Its own table rather than a column on the monthly ledger, because that one is keyed
+            // by period and would reset the correction every month — ADR-0311's forgetting on a
+            // monthly cadence instead of a per-restart one.
+            inflationStore: new PostgresEstimateInflationStore(conn, schemaOpt),
+            onInflationFallback: (tenantId, provenance) =>
+              console.warn(
+                `[ai-design] tenant ${tenantId} cost estimator fell back to a pessimistic` +
+                  ` correction (${provenance}); requests may be delayed until it is re-learned`,
+              ),
+            maxUsdPerMonth: aiMaxUsdPerMonth,
+            onDenied: (tenantId, spentUsd, limitUsd) =>
+              console.warn(
+                `[ai-design] tenant ${tenantId} denied: $${spentUsd.toFixed(2)} of $${limitUsd.toFixed(2)} monthly budget spent`,
+              ),
+            onUnavailable: (tenantId, err) =>
+              console.error(
+                `[ai-design] tenant ${tenantId} refused: the monthly budget ledger could not be read ` +
+                  `(${err instanceof Error ? err.message : String(err)}); answered 503 with a retry`,
+              ),
+            onReservationRefused: (tenantId, estimateUsd, limitUsd) =>
+              console.warn(
+                `[ai-design] tenant ${tenantId} refused: a $${estimateUsd.toFixed(4)} design estimate does not fit ` +
+                  `the remaining headroom of its $${limitUsd.toFixed(2)} monthly budget`,
+              ),
+          })
+        : undefined;
+    // The opaque per-tenant id the provider is sent instead of the tenant id (ADR-0456), keyed by
+    // CURSOR_ENCRYPTION_SECRET through its own HKDF label; absent secret → nothing is sent, and
+    // `--ai-tenant-pseudonym off` sends nothing while the secret goes on sealing cursors (ADR-0461).
+    const aiTenantPseudonym = resolveAiTenantPseudonymSource(process.env, options.aiTenantPseudonym);
     const designer =
       providerBuild !== null
         ? buildDesignDesigner({
             provider: providerBuild.provider,
             model: providerBuild.model,
             providerLabel: providerBuild.providerLabel,
+            tenantPseudonymFor: tenantPseudonymForOf(aiTenantPseudonym),
             ensureRoles: options.aiDesignRoles,
+            ...(aiMaxOutputSetting.value !== null ? { maxTokens: aiMaxOutputSetting.value } : {}),
+            // Until M-16 neither was passed: the shipped `--ai-max-request-dollars 2` was parsed,
+            // handed to the budget and read by nothing, so no design was ever refused by it.
+            ...(options.aiMaxRequestDollars !== null ? { maxRequestDollars: options.aiMaxRequestDollars } : {}),
+            ...(budget !== undefined ? { budget } : {}),
+            // The pack every design from this deployment extends, and it is the PRODUCER half of
+            // the lineage `tenantLineage` resolves. Shipping one without the other is the defect
+            // ADR-0368 is about: the mechanism applied to an input nothing produces, or an input
+            // nothing resolves. `entityNames` comes off the resolved boot manifest, so it is the
+            // real set a design may not redeclare — redeclaring one without `overrides: true`
+            // raises `UndeclaredEntityOverrideError` at resolution and refuses the activation.
+            parentPack: {
+              slug: manifest.meta.slug,
+              // `?? []` and not a non-null assertion: `ManifestSchema.entities` is `.optional()`,
+              // and `[]` is the honest claim here — a parent declaring no entity forbids the model
+              // nothing, which is exactly what a design against an empty pack should be told.
+              entityNames: (manifest.entities ?? []).map((e) => e.name),
+            },
           })
         : null;
     if (providerBuild === null) {
@@ -2680,6 +5090,181 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           "answer 503. A local base URL that is set but malformed also lands here, rather than " +
           "falling through to a cloud vendor.",
       );
+    } else {
+      // Said affirmatively, because the absent arm above is the only thing that used to speak: an
+      // operator who configured a key correctly got silence, so the one surface that could confirm
+      // which vendor a tenant's business description is about to be sent to said nothing at all.
+      console.log(`[ai-design] provider: ${providerBuild.providerLabel}`);
+      const pseudonymLine = formatAiTenantPseudonym(aiTenantPseudonym, providerBuild);
+      if (pseudonymLine.level === "warn") console.warn(`[ai-design] ${pseudonymLine.line}`);
+      else console.log(`[ai-design] ${pseudonymLine.line}`);
+      // And the resolution can DISCARD the operator's own declaration. The Anthropic arm, and the
+      // OpenAI arm on api.openai.com, gate `--ai-model` on a pricing catalogue (`isAnthropicModel` /
+      // `isOpenAiChatModel`) and fall back to a priceable default on a miss (an OpenAI custom base
+      // URL takes any model and is `unpriced` instead — `decideAiDesignPricing` below), which is right in direction — an unpriced model cannot be
+      // held to --ai-max-usd-per-month, so accepting it would silently disable the ceiling the flag
+      // exists to impose — and silent, which is a declaration the runtime drops. Reported rather
+      // than refused, on ADR-0352's split: the fallback serves correctly, it is only named wrongly,
+      // and refusing would refuse a model id the vendor has shipped and this catalogue has not
+      // caught up with. Whether it should refuse instead is an open question, logged in CLAUDE.md.
+      if (options.aiModel !== null && options.aiModel !== providerBuild.model) {
+        console.warn(
+          `[ai-design] --ai-model ${options.aiModel} is not in this provider's pricing catalogue; ` +
+            `serving ${providerBuild.model} instead. Name a catalogued model, or point ` +
+            `LOCAL_LLM_BASE_URL at a self-hosted endpoint, where model ids are not gated.`,
+        );
+      }
+    }
+    // Whether the ceilings bound anything, and whether a tenant's residency profile is consulted
+    // before its description leaves the deployment — both said at boot either way (M-16, M-17).
+    if (providerBuild !== null) {
+      const pricingDecision = decideAiDesignPricing({
+        providerLabel: providerBuild.providerLabel,
+        pricing: providerBuild.pricing,
+        pricingAsOf: providerBuild.pricingAsOf,
+        maxUsdPerMonth: aiMaxUsdPerMonth,
+        maxRequestDollars: options.aiMaxRequestDollars,
+        allowUnpricedModel: options.allowUnpricedModel,
+        declaredPrice: aiModelPrice,
+        now: new Date(),
+      });
+      for (const line of pricingDecision.info) console.log(`[ai-design] ${line}`);
+      for (const line of pricingDecision.warnings) console.warn(`[ai-design] ${line}`);
+      if (pricingDecision.refusal !== null) throw new Error(`[ai-design] ${pricingDecision.refusal}`);
+    }
+    const residencyGateInput = {
+      ...(residencyDirectory !== undefined ? { directory: residencyDirectory } : {}),
+      providerRef: options.aiProviderRef,
+      providerLabel: providerBuild?.providerLabel ?? "the AI provider",
+    };
+    console.log(`[ai-design] ${formatAiProviderResidency(residencyGateInput)}`);
+    const providerAdmission = buildAiProviderResidencyGate(residencyGateInput);
+    // One guarded call to the model for every AI feature that is not the designer (ADR-0492): the
+    // same provider, budget, residency gate and pseudonym, each feature under its own per-request
+    // ceiling. Built only when there is a provider; a feature reading `aiAssist === null` answers
+    // 503 the way the design routes do.
+    const aiAssist: AiAssist | null =
+      providerBuild !== null
+        ? buildAiAssist({
+            provider: providerBuild.provider,
+            providerLabel: providerBuild.providerLabel,
+            model: providerBuild.model,
+            endpoint: providerBuild.endpoint,
+            tenantPseudonymFor: tenantPseudonymForOf(aiTenantPseudonym),
+            ceilings: parseAiFeatureCeilings(options.aiFeatureCeilings),
+            ...(budget !== undefined ? { budget } : {}),
+            ...(providerAdmission !== undefined ? { providerAdmission } : {}),
+            onSettleError: (err) => console.warn("[ai-assist] could not settle the monthly charge; the reservation stands", err),
+          })
+        : null;
+    if (aiAssist !== null) console.log(`[ai-design] ${formatAiAssist(aiAssist)}`);
+    agentRunAssist.value = aiAssist;
+    // Plain-English record questions (ADR-0496). Mounted with the designer whether or not a provider
+    // is configured, so the route answers 503 by name rather than 404. The surface is resolved per
+    // request because a tenant serving its own activated manifest is asked about its own entities —
+    // the job runner's reason, `resolveTenantServing` below.
+    const recordQueryAudit = auditEmitter;
+    extraRouteList.push(
+      ...buildRecordQueryRoutes({
+        assist: aiAssist,
+        record:
+          recordQueryAudit !== null
+            ? buildAiActionRecorder(recordQueryAudit, randomUUID, () => new Date())
+            : () => Promise.reject(new Error("no audit emitter on this deployment")),
+        surfaceFor: async (tenantId) => {
+          const cache = gatewayCache;
+          if (cache === null) return { kind: "surface", surface: gateway.recordQuery };
+          const served = await cache.serverFor(tenantId);
+          if (served.kind === "server") return { kind: "surface", surface: served.server.recordQuery };
+          if (served.kind === "none") return { kind: "surface", surface: gateway.recordQuery };
+          return {
+            kind: "unavailable",
+            detail: `this tenant's own activated manifest cannot be served (${served.reason})`,
+          };
+        },
+        timezoneSettingFor: async (tenantId) => (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
+        now: () => new Date(),
+      }),
+    );
+    console.log(
+      `[ai-design] record query: POST /v1/ai/record-query ${aiAssist !== null ? "answers" : "answers 503 ai_unavailable (no provider)"};` +
+        ` the model is given entity and field names only and never a record, and each call is recorded` +
+        `${recordQueryAudit !== null ? "" : " — NOT here: no audit emitter, so every answer is refused 503"}`,
+    );
+    // Every narrative call is recorded in the tenant's audit scope before it is answered, and refused
+    // when it cannot be (ADR-0492); with no emitter there is nothing to record it in, so no narrative.
+    if (aiAssist !== null && options.unusualEntriesRoles.length > 0 && auditEmitter !== null) {
+      anomalyNarrator = buildAnomalyNarrator({
+        assist: aiAssist,
+        record: buildAiActionRecorder(auditEmitter, randomUUID, () => new Date()),
+      });
+    }
+    // ADR-0495: the model's reading of a refusal the console's catalog cannot explain. Mounted with
+    // the designer so it answers 503 `ai_unavailable` with no provider, as the design routes do.
+    extraRouteList.push(
+      ...buildRefusalExplanationRoutes({
+        aiAssist,
+        record: auditEmitter !== null ? buildAiActionRecorder(auditEmitter, randomUUID, () => new Date()) : null,
+      }),
+    );
+    // Every model call is recorded before its answer is served (ADR-0492). `auditEmitter` exists on
+    // every Postgres deployment and this block needs one, so the null arm is unreachable and is the
+    // fail-closed reading anyway: a call that could not be recorded is not made.
+    if (options.recordImport && aiAssist !== null && auditEmitter !== null) {
+      importMappingAssist = buildImportMappingAssist(
+        aiAssist,
+        buildAiActionRecorder(auditEmitter, randomUUID, () => new Date()),
+      );
+    }
+    // Reading a supplier bill (ADR-0498): mounted whenever the Architect is, so a deployment with no
+    // provider answers 503 `ai_unavailable` rather than 404. Every call is recorded before it is
+    // served; with no audit emitter nothing could be, so the route is not mounted and the line says so.
+    {
+      const extractionLine = formatDocumentExtraction({
+        assist: aiAssist,
+        vendorAcknowledged: options.aiDocumentExtractionVendor,
+        support: providerBuild?.provider.attachmentSupport,
+      });
+      if (auditEmitter !== null) {
+        billExtraction = buildBillDocumentReader({
+          assist: aiAssist,
+          vendorAcknowledged: options.aiDocumentExtractionVendor,
+          record: buildAiActionRecorder(auditEmitter, randomUUID, () => new Date()),
+        });
+        if (extractionLine.level === "warn") console.warn(`[ai-assist] ${extractionLine.line}`);
+        else console.log(`[ai-assist] ${extractionLine.line}`);
+      } else {
+        console.warn("[ai-assist] document extraction: not mounted — no audit emitter, so no call could be recorded");
+      }
+    }
+    // The AI paragraph beside a design's plain-language summary (ADR-0494): written from the
+    // summary's facts on a person's request, recorded before it is served. Mounted whether or not
+    // there is a provider, so an ask on a deployment without one is a named 503 rather than a 404.
+    {
+      const narrativeLineage = buildDiffLineage(manifest, tenantLineage.registry);
+      const proposals = manifestStore;
+      const reviews = reviewStore;
+      const narrativeContext = {
+        assist: aiAssist,
+        record: auditEmitter !== null ? buildAiActionRecorder(auditEmitter, randomUUID, () => new Date()) : null,
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        summaryFor: async (proposal: { tenantId: string; manifest: Record<string, unknown> }, audience: "reviewer" | "tenant") => {
+          const fragment = await diffFragment(diffManifests, proposals, proposal.tenantId, proposal.manifest, narrativeLineage);
+          const diff = fragment.diff ?? diffManifests(null, proposal.manifest);
+          return audience === "reviewer"
+            ? reviewerChangeSummary(diff, proposal.manifest)
+            : tenantChangeSummary(diff, proposal.manifest);
+        },
+        tenant: {
+          roles: new Set(options.aiDesignRoles),
+          getById: (tenantId: string, id: string) => proposals.getById(tenantId, id),
+        },
+        ...(reviews !== null
+          ? { reviewer: { roles: new Set(options.designReviewRoles), getById: (id: string) => reviews.getById(id) } }
+          : {}),
+      };
+      extraRouteList.push(...buildDesignNarrativeRoutes(narrativeContext));
+      console.log(formatDesignNarrative(narrativeContext));
     }
     // With review required, a new proposal must enter the queue as `pending` — otherwise it
     // keeps the default `not_required`, the activation gate denies it forever, and it never
@@ -2696,36 +5281,6 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // instead of blocking ~a minute on one request. The job survives the client disconnecting
     // and is readable from any replica.
     const designJobs = conn !== undefined ? new PostgresDesignJobStore(conn, schemaOpt) : undefined;
-    // Durable per-tenant monthly spend ceiling over meta.architect_tenant_cost (the same ledger
-    // the Architect CLI writes), so a design loop can't run up an unbounded bill and the limit
-    // holds across replicas and restarts.
-    const budget =
-      conn !== undefined
-        ? buildAiDesignBudget({
-            store: new PostgresTenantCostStore(conn, schemaOpt),
-            // The estimator's learned correction, kept per tenant and across restarts (ADR-0330).
-            // Its own table rather than a column on the monthly ledger, because that one is keyed
-            // by period and would reset the correction every month — ADR-0311's forgetting on a
-            // monthly cadence instead of a per-restart one.
-            inflationStore: new PostgresEstimateInflationStore(conn, schemaOpt),
-            onInflationFallback: (tenantId, provenance) =>
-              console.warn(
-                `[ai-design] tenant ${tenantId} cost estimator fell back to a pessimistic` +
-                  ` correction (${provenance}); requests may be delayed until it is re-learned`,
-              ),
-            maxUsdPerMonth: options.aiMaxUsdPerMonth ?? DEFAULT_AI_DESIGN_MAX_USD_PER_MONTH,
-            // Bounds one prompt rather than one month (ADR-0267). Off unless configured: a request
-            // ceiling that is wrong refuses legitimate designs, which the monthly ceiling never
-            // does, so this one is opt-in and the monthly one always applies.
-            ...(options.aiMaxRequestDollars !== null
-              ? { maxUsdPerRequest: options.aiMaxRequestDollars }
-              : {}),
-            onDenied: (tenantId, spentUsd, limitUsd) =>
-              console.warn(
-                `[ai-design] tenant ${tenantId} denied: $${spentUsd.toFixed(2)} of $${limitUsd.toFixed(2)} monthly budget spent`,
-              ),
-          })
-        : undefined;
     extraRouteList.push(
       ...buildAiDesignRoutes({
         store,
@@ -2733,22 +5288,34 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
         allowedRoles: new Set(options.aiDesignRoles),
         onActivated: (tenantId) => gatewayCache?.invalidate(tenantId),
+        // The same lineage, ABAC layer and sealing mode the gateway cache builds with, so a
+        // proposal refused here is one that cache would have refused after activation (ADR-0470).
+        activationCheck: buildActivationCheck({
+          lineage: tenantLineage,
+          abac:
+            abac === undefined
+              ? null
+              : { answerableKeys: abac.answerableKeys, recordBearingKeys: abac.recordBearingKeys },
+          cursorSealing: cursorSealing.mode,
+        }),
         summarize: manifestSummary,
         projectSchema: projectManifestView,
         diffManifests,
         activeManifests: manifestStore,
+        diffLineage: buildDiffLineage(manifest, tenantLineage.registry),
+        summarizeChanges: tenantChangeSummary,
         ...(budget !== undefined ? { budget } : {}),
+        ...(providerAdmission !== undefined ? { providerAdmission } : {}),
         ...(options.requireDesignReview && reviewStore !== null ? { reviewGate: reviewStore } : {}),
         ...(designJobs !== undefined && designer !== null
           ? {
               jobs: designJobs,
-              startJob: (tenantId: string, jobId: string, input: { description: string; name: string }): void =>
+              startJob: (tenantId: string, jobId: string, input: DesignRunnerInput): void =>
                 startDesignJob(
                   {
                     jobs: designJobs,
                     manifests: store,
                     designer,
-                    ...(budget !== undefined ? { budget } : {}),
                     onError: (err) => console.error(`[ai-design] job ${jobId} failed`, err),
                   },
                   tenantId,
@@ -2761,37 +5328,81 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     );
   }
   const extraRoutes = extraRouteList.length > 0 ? extraRouteList : undefined;
-  // Data-residency edge routing: this instance's region + a tenant→profile directory (a static file
-  // via --residency-file, or the Postgres tenant_residency_profiles table via --residency-store). A
-  // tenant hint whose profile forbids this region is redirected to its home region before dispatch.
-  let residencyDirectory: TenantResidencyDirectory | undefined;
-  if (options.residencyFile !== null) {
-    residencyDirectory = loadResidencyDirectory(await readFile(options.residencyFile, "utf8"));
-  } else if (options.residencyStore && conn !== undefined) {
-    residencyDirectory = new PostgresTenantResidencyDirectory(conn, schemaOpt);
+  // Unusual entries for review (ADR-0499): read-only, every row read through the caller's own grants,
+  // so the role is who may run the scan and never what it may see. The narrative needs a provider and
+  // an audit emitter; without them the read route still serves and the narrative route says why not.
+  let unusualEntries: UnusualEntriesOptions | undefined;
+  if (options.unusualEntriesRoles.length > 0) {
+    unusualEntries = {
+      roles: new Set(options.unusualEntriesRoles),
+      ceiling: options.unusualEntriesCeiling ?? DEFAULT_UNUSUAL_ENTRIES_CEILING,
+      ...(anomalyNarrator !== undefined ? { narrator: anomalyNarrator } : {}),
+    };
+    console.info(
+      `[unusual-entries] GET /v1/meta/unusual-entries for roles: ${options.unusualEntriesRoles.join(", ")}; ` +
+        `reads at most ${unusualEntries.ceiling.toString()} rows per entity, each through the caller's own grants; ` +
+        (anomalyNarrator !== undefined
+          ? "POST /v1/meta/unusual-entries/narrative writes an AI summary, each call recorded in meta.audit_log first"
+          : "the AI narrative answers 503 (needs --ai-design with a provider and a Postgres audit emitter)"),
+    );
+  } else {
+    console.info("[unusual-entries] not mounted (no --unusual-entries-role)");
+  }
+  // Spreadsheet import (ADR-0497): three routes that write nothing, compiled into every gateway so a
+  // tenant's own manifest is the one its rows are checked against.
+  const recordImport: RecordImportOptions | undefined = options.recordImport
+    ? { assist: importMappingAssist }
+    : undefined;
+  if (recordImport !== undefined) {
+    console.log(
+      `[import] POST /v1/meta/import/{analyze,suggest,preview} mounted; rows are written by the ` +
+        `person's own create requests; mapping suggestions: ` +
+        (importMappingAssist === null
+          ? "off (no AI provider: pass --ai-design with one configured), so suggest answers 503"
+          : importMappingAssist.mayReceiveClassifiedValues
+            ? "on, and sample values may be sent (self-hosted model)"
+            : "on, headers only while a sensitive field is unmapped (the model is not self-hosted)"),
+    );
   }
   const regionGuard =
     options.region !== null && residencyDirectory !== undefined
       ? { region: options.region as Region, directory: residencyDirectory }
       : undefined;
+  if (regionGuard !== undefined) console.log(formatResidencyGate(regionGuard.region));
   // Channel senders come from the environment, not from flags: all but the sender identity are
-  // credentials and a process's argv is readable by anyone who can run `ps`. `in_app` is always
-  // registered, so a delivery for an unconfigured channel is refused as `no_sender_configured`,
-  // which the drain treats as retryable — configure the channel and re-drain and it goes out
-  // (ADR-0274).
+  // credentials and a process's argv is readable by anyone who can run `ps`. A registered sender is
+  // only the last hop, so the boot line is a survey of whether each channel can deliver at all:
+  // something must write a dispatch on it, there must be a store to write it into and a drain to
+  // hand it on. An unrouted delivery is retried on the drain's ladder and then recorded `dropped`,
+  // so a sender configured later does not deliver the backlog (ADR-0274's retryability, bounded).
   const senderWiring = buildSenderRegistryFromEnv();
-  const deliveryEnabled = options.notificationDrainMs !== null && conn !== undefined;
-  console.info(`[notify] channels: ${senderWiring.report.channels.join(", ")}`);
+  // The channel survey is printed further down, once the job registry and ADR-0500's notice producers
+  // are known: a producer counted before it is known to be mounted is ADR-0413's reassuring answer.
   for (const skipped of senderWiring.report.skipped) {
     console.warn(`[notify] ${skipped}`);
   }
-  if (!deliveryEnabled && senderWiring.report.channels.length > 1) {
-    // Otherwise the line above reads as "email works" to an operator who configured a provider but
-    // never started the drain, which is the same looks-healthy-sends-nothing failure the skip
-    // reasons exist to prevent.
+  // The same two conjuncts the scheduler is built from below, spelled out here rather than hoisted
+  // into a `deliveryEnabled` boolean so the interval narrows to a number in this branch.
+  if (options.notificationDrainMs !== null && conn !== undefined) {
+    console.info(`[notify] delivery drain: every ${options.notificationDrainMs.toString()}ms`);
+  } else if (conn !== undefined) {
+    // The gate used to be `channels.length > 1`, which made this warning **unreachable on every
+    // deployment that ships**: `in_app` is registered unconditionally and the compose sets no SES or
+    // Twilio variable, so `channels` is exactly `["in_app"]` — length 1 — and boot printed
+    // `[notify] channels: in_app` and nothing else. That line read as "in-app notices work" and
+    // they do not: `DeliveryScheduler` is the *only* delivery path in this binary, so with no drain
+    // nothing is delivered on any channel, `in_app` included. So `in_app` is not an exception to the
+    // rule this warning states, it is the shipped instance of it — which is precisely the
+    // looks-healthy-sends-nothing failure the comment on the old gate said it existed to prevent.
+    //
+    // Gated on the store and not on the channel set, because those are the two genuinely different
+    // states (ADR-0334's `missing` vs `not applicable`): on `--store memory` the flag is *refused*
+    // at parse (cli.ts), `PostgresNotificationStore` is never built and no dispatch can be enqueued
+    // at all, so there is nothing to warn about and a warning would be noise on the one
+    // configuration where it names no remedy.
     console.warn(
-      "[notify] a real channel is configured but no drain is running; pass --notification-drain-ms " +
-        "(and a Postgres store) or nothing will be delivered",
+      "[notify] no delivery drain is running, so NOTHING is delivered on any channel — in_app " +
+        "included, because the drain is the only delivery path. Pass --notification-drain-ms <ms>",
     );
   }
 
@@ -2821,7 +5432,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             console.info(
               `[slo] ${d.signal} ${d.kind} surface=${d.surface} slo=${d.sloId}` +
                 (d.incidentId !== null ? ` incident=${d.incidentId}` : "") +
-                (d.closeOut !== null ? ` closeOut=${d.closeOut}` : ""),
+                (d.kind === "breach_escalated" && d.severity !== null ? ` severity=${d.severity}` : "") +
+                (d.closeOut !== null ? ` closeOut=${d.closeOut}` : "") +
+                (d.killSwitchRelease !== null && d.killSwitchRelease !== "none"
+                  ? ` killSwitch=${d.killSwitchRelease}`
+                  : ""),
             ),
           // The pages the engines have been planning since Phase 2 and nothing ever read. Awaited,
           // so a pass does not report a breach handled before anybody was told (ADR-0326).
@@ -2832,6 +5447,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               await deliverAndRecord(sloPager, directive, "slo", null);
             }
           },
+          // Over a Postgres store the engines deliver before they write the action row, so its
+          // `paged` column is what the pager reached rather than what was planned (ADR-0415).
+          deliverPages: async (_decision, pages) => {
+            let deliveredChannels = 0;
+            for (const directive of pages) {
+              deliveredChannels += (await deliverAndRecord(sloPager, directive, "slo", null)).delivered;
+            }
+            return { deliveredChannels };
+          },
           // Closes those alerts when the breach recovers, over the directives that were actually
           // delivered rather than freshly-planned ones: a recovered decision carries no severity,
           // so there is nothing to re-plan from (ADR-0326). Not routed through `deliverAndRecord` —
@@ -2840,12 +5464,31 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             for (const directive of pages) await resolveAndNote(sloPager, directive, "slo");
           },
           onError: (err) => console.error("[slo] evaluation error", err),
+          // A step the engines report rather than throw, so a failure after the declaration cannot
+          // cost the page. Which of them change what is declared is per phase; this only names it.
+          onDeclarationError: (err, failure) =>
+            console.error(
+              `[slo] ${failure.phase} failed for slo=${failure.sloId} surface=${failure.surface}`,
+              err,
+            ),
         })
       : null;
   if (sloEnforcement !== null && !sloEnforcement.persisted) {
     console.warn(
       "[slo] no Postgres store (--store pg): incidents are declared in memory only and their ids restart at 0001",
     );
+  }
+  if (sloConfig !== null && sloEnforcement !== null) {
+    const rollbackLine = formatSloRollbackSurvey(
+      surveySloRollbacks(
+        sloConfig,
+        sloEnforcement.persisted,
+        // Applied only where somebody can be answered: a mounted route with no evaluate grant
+        // refuses every evaluation, so it withholds nothing either.
+        options.flagRoutes && conn !== undefined && options.flagEvaluateRoles.length > 0,
+      ),
+    );
+    if (rollbackLine !== null) console.info(rollbackLine);
   }
   // Periodic DR-readiness assessment: fold the failover/drill executions recorded through the API into
   // the config's declared infra, assess readiness, and persist a snapshot. Enabled by
@@ -2856,8 +5499,57 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       console.warn("[dr] --dr-readiness-config requires a Postgres store (--store pg); skipping");
     } else {
       drReadiness = buildDrReadinessLifecycle(conn, await loadDrReadinessConfig(options.drReadinessConfig), {
-        onReport: (r) =>
-          console.info(`[dr] readiness ready=${r.ready.toString()} issues=${r.counts.totalIssues.toString()}`),
+        // The axes are on this line because without them an operator meets `ready=false issues=0`
+        // with nothing explaining the pair — which is the exact rendering `formatDrReadiness`'
+        // own comment says must not be met unexplained, and this log line is the deployed
+        // binary's ONLY DR-readiness surface (no route serves a snapshot). Reporting the verdict
+        // and withholding its reason would have left the increment's whole new fact reachable by
+        // no deployment, which is the shape it exists to close.
+        onReport: (r) => {
+          console.info(
+            `[dr] readiness ready=${r.ready.toString()} issues=${r.counts.totalIssues.toString()}` +
+              ` unevidenced=${formatUnevidencedAxes(r.unevidencedAxes)}` +
+              // The second axis list, for the first list's reason one fact across: `ready=false
+              // issues=0 unevidenced=none` is otherwise a pair with nothing explaining it, and the
+              // explanation is that a row this pass read could not be represented. Both lists are
+              // three-valued (`null` is *nobody looked*, ADR-0331), and each formatter renders its
+              // own third state, so neither can be inferred from the other's text.
+              ` unreadable=${formatUnreadableEvidenceAxes(r.unreadableEvidenceAxes)}`,
+          );
+          // Named separately, and only when there is something to name, because the remedy is the
+          // operator's and is not guessable: three of the four axes are hand-typed
+          // `--dr-readiness-config` fields each carrying `.default([])`, so a config of `{"input":{}}`
+          // meets a permanent `ready=false` with no indication of which fields to fill. `drills` is
+          // the exception — it is read from the drill store, so an empty list there means nobody
+          // drilled rather than nobody declared.
+          const axes = r.unevidencedAxes;
+          if (axes !== null && axes.length > 0) {
+            const declarable = axes.filter((a) => a !== "drills");
+            console.warn(
+              `[dr] readiness: no record on ${axes.join(", ")}, so this control is unevidenced ` +
+                `rather than satisfied` +
+                (declarable.length > 0
+                  ? ` — supply ${declarable.join(", ")} in --dr-readiness-config`
+                  : "") +
+                (axes.includes("drills") ? "; drills come from the drill store, not the config" : ""),
+            );
+          }
+        },
+        // Required on the options rather than optional, which is what made this line get written
+        // instead of remembered (ADR-0371's `onRefused`). `unevidencedAxes` still deliberately does
+        // NOT name the axis, because "no record on drills" is false when one readable drill is
+        // sitting beside the refused one — and that sentence is rendered verbatim into a SOC 2 pack
+        // by `drAxisUnevidencedFinding`. What has changed is that this is no longer the *only*
+        // surface such a row reaches: the snapshot now names the axis on its own second list, which
+        // is what the `unreadable=` segment above renders and what stops the control certifying.
+        // This keeps the one thing that list cannot carry — WHICH row, and why — and that is the
+        // half an operator needs to go and look.
+        onUnreadableExecution: (row) => {
+          console.error(
+            `[dr] readiness: a ${row.axis} row could not be read` +
+              ` (${row.identity ?? "unidentified"}): ${row.detail}`,
+          );
+        },
         onError: (err) => console.error("[dr] readiness error", err),
       });
     }
@@ -2876,7 +5568,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           : {}),
         onTick: (r) =>
           console.info(
-            `[access-reviews] started=${r.startedCampaigns.length.toString()} items=${r.generatedItems.toString()} revoked=${r.autoRevocations.length.toString()}`,
+            `[access-reviews] started=${r.startedCampaigns.length.toString()} items=${r.generatedItems.toString()} revoke-decisions=${r.autoRevocations.length.toString()} (recorded, not applied: the reviewed grants are read from configuration, so removing access is an operator edit)`,
           ),
         onError: (err) => console.error("[access-reviews] tick error", err),
       });
@@ -2894,10 +5586,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         conn,
         await loadCertificationConfig(options.certificationConfig),
         {
+          // Without a pinned chain key the tamper-evidence control is unsatisfiable by design (H-19):
+          // a chain is only evidence once its signatures verify against a key a writer does not hold.
+          chainSignatures: chainTrust === null ? null : resolverFor(chainTrust, null),
           onReports: (reports) => {
             for (const r of reports) {
               console.info(
-                `[certification] ${r.framework} certifiable=${r.certifiable.toString()} ` +
+                `[certification] ${r.framework} automated-controls-pass=${r.certifiable.toString()} (readiness evidence, not a certification) ` +
                   `satisfied=${r.assessment.counts.satisfied.toString()}/${r.assessment.counts.total.toString()} report=${r.reportId}`,
               );
             }
@@ -2925,89 +5620,176 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // Stripe usage sync: periodically report each configured tenant's un-synced usage records to Stripe
   // and mark them synced. Enabled by --stripe-usage-sync-config over a pg store + --stripe-api-key.
   let stripeUsageSync: StripeUsageSync | null = null;
-  if (options.stripeUsageSyncConfig !== null && conn !== undefined && options.stripeApiKey !== null) {
+  if (options.stripeUsageSyncConfig !== null && conn !== undefined && stripeApiKey !== null) {
     stripeUsageSync = buildStripeUsageSync(
       conn,
-      new StripeClient({ apiKey: options.stripeApiKey }),
+      new StripeClient({ apiKey: stripeApiKey }),
       await loadStripeUsageSyncConfig(options.stripeUsageSyncConfig),
       {
         onSync: (o) =>
-          console.info(`[stripe-usage] tenant=${o.tenant} synced=${o.synced.toString()} skipped=${o.skipped.toString()}`),
+          console.info(
+            `[stripe-usage] tenant=${o.tenant} synced=${o.synced.toString()} skipped=${o.skipped.toString()} unreadable=${o.unreadable.toString()}`,
+          ),
         onError: (err) => console.error("[stripe-usage] sync error", err),
+        // `console.error` and not `console.info` beside `onSync`, matching the sibling `onError`: a
+        // usage record that cannot be read is revenue this tick did not bill.
+        onUnreadable: (row) =>
+          console.error(
+            `[stripe-usage] unreadable usage row id=${row.identity ?? "<unidentified>"}: ${row.detail}`,
+          ),
       },
     );
   }
   // Audit chain: append a signed, hash-linked audit-log entry per request into the tamper-evident chain,
-  // so certification's forensic-chain source has a live chain to verify. Enabled by --audit-chain-config
-  // over a pg store.
+  // so certification's forensic-chain source has a live chain to verify. Enabled by
+  // AUDIT_CHAIN_SIGNING_KEY or by a keypair in --audit-chain-config, over a pg store.
   let auditChain: AuditChain | null = null;
   let auditPolicy: TenantAuditPolicyLifecycle | null = null;
-  if (options.auditChainConfig !== null) {
-    if (conn === undefined || auditConfig === null || auditChainProducer === null) {
-      console.warn("[audit-chain] --audit-chain-config requires a Postgres store (--store pg); skipping");
-    } else {
-      // Live per-tenant sampling from meta.operate_tenant_settings (overrides the config map, no redeploy).
-      // Enabled by --audit-sampling-refresh-ms; refreshed into an in-memory snapshot the observer reads.
-      if (options.auditSamplingRefreshMs !== null) {
-        auditPolicy = buildTenantAuditPolicyCache({
-          settingsStore,
-          tenants: new PostgresTenantSource(conn),
-          intervalMs: options.auditSamplingRefreshMs,
-          onError: (err, tenantId) =>
-            console.error(`[audit-sampling] tenant=${tenantId} settings load error`, err),
-          refreshOnError: (err) => console.error("[audit-sampling] refresh error", err),
-        });
-      }
-      auditChain = buildAuditChain(conn, auditConfig, {
-        // The producer the audit-log emitter already anchors into, so per-request entries and
-        // per-record anchors share one chain (and one advisory lock) per tenant.
-        store: auditChainProducer,
-        onError: (err) => console.error("[audit-chain] append error", err),
-        ...(auditPolicy !== null ? { policyCache: auditPolicy.cache } : {}),
+  // Keyed on **whether the chain resolved** and no longer on the flag, which is what lets the
+  // environment route reach the per-request observer: the flag is now one of two sources, so a
+  // deployment with the variable set and no file was previously parsed, logged and then skipped
+  // here. The store warning moved to the resolution site, where it is said once for all consumers
+  // rather than per surface.
+  // `conn !== undefined` is a type-system necessity rather than a live condition: `auditChainProducer`
+  // is assigned only inside the branch that established it, so the three cannot disagree.
+  if (auditConfig !== null && auditChainProducer !== null && conn !== undefined) {
+    // Live per-tenant sampling from meta.operate_tenant_settings (overrides the config map, no redeploy).
+    // Enabled by --audit-sampling-refresh-ms; refreshed into an in-memory snapshot the observer reads.
+    if (options.auditSamplingRefreshMs !== null) {
+      auditPolicy = buildTenantAuditPolicyCache({
+        settingsStore,
+        tenants: new PostgresTenantSource(conn),
+        intervalMs: options.auditSamplingRefreshMs,
+        onError: (err, tenantId) =>
+          console.error(`[audit-sampling] tenant=${tenantId} settings load error`, err),
+        refreshOnError: (err) => console.error("[audit-sampling] refresh error", err),
+        // A tenant's own administrator writes this policy, so it may record more than the
+        // deployment does and never less (M-19).
+        floor: (tenantId) => resolveAuditPolicy(tenantId, auditConfig),
+        onNarrowingIgnored: (tenantId, fields) =>
+          console.warn(
+            `[audit-sampling] tenant=${tenantId} stored auditSampling would record less than this` +
+              ` deployment does (${fields.join(", ")}); ignored — a tenant policy only widens`,
+          ),
       });
-      // Register the sealing key's public half into the platform key registry (best-effort — a registry
-      // failure must not stop serving) so a chain entry's signingKeyFingerprint resolves to a known key.
-      try {
-        const registered = await registerAuditChainKey(new PostgresKeyRegistry(conn), auditConfig);
-        console.info(`[audit-chain] registered sealing key ${registered.keyId}`);
-      } catch (err) {
-        console.error("[audit-chain] key registration failed", err);
+      console.info(
+        "[audit-sampling] live tenant policies: on — a tenant's auditSampling can widen what is recorded, never narrow it",
+      );
+    }
+    auditChain = buildAuditChain(conn, auditConfig, {
+      // The producer the audit-log emitter already anchors into, so per-request entries and
+      // per-record anchors share one chain (and one advisory lock) per tenant.
+      store: auditChainProducer,
+      onError: (err) => console.error("[audit-chain] append error", err),
+      ...(auditPolicy !== null ? { policyCache: auditPolicy.cache } : {}),
+      // A request whose entity write is already anchored with its record id, actor and redacted
+      // before/after is not anchored a second time as a thinner request-level entry.
+      ...(entityAudit !== null ? { supersedes: (e: PipelineExecution) => entityAudit.supersedes(e) } : {}),
+    });
+    // Register the sealing key's public half into the platform key registry (best-effort — a registry
+    // failure must not stop serving) so a chain entry's signingKeyFingerprint resolves to a known key.
+    try {
+      const registered = await registerAuditChainKey(new PostgresKeyRegistry(conn), auditConfig);
+      console.info(`[audit-chain] registered sealing key ${registered.keyId}`);
+      if (chainTrust !== null) {
+        const untrusted = await untrustedRegisteredChainKeys(new PostgresKeyRegistry(conn), chainTrust.keys);
+        if (untrusted.length > 0) {
+          console.warn(
+            `[audit-chain] ${untrusted.length.toString()} registered chain key(s) are not trusted by the` +
+              ` pinned passes [${untrusted.map((f) => f.slice(0, 16)).join(", ")}] — entries they signed` +
+              " read untrusted_key; if one is a key this deployment rotated away from, add its public" +
+              " half to AUDIT_CHAIN_TRUSTED_PUBLIC_KEYS",
+          );
+        }
       }
+    } catch (err) {
+      console.error("[audit-chain] key registration failed", err);
     }
   }
   // Periodic per-tenant chain checkpointing: anchor a ChainCheckpoint at each configured scope's tail so
   // verification stays bounded (verify only the suffix after the latest checkpoint). Enabled by
   // --checkpoint-config over a pg store; reuses the audit chain's signing key, so it needs --audit-chain-config.
   let checkpoints: CheckpointLifecycle | null = null;
-  if (options.checkpointConfig !== null) {
+  if (options.checkpointConfig !== null || options.checkpoints) {
+    // Name the flag the operator passed, not the one this block was written for. A message naming
+    // `--checkpoint-config` to somebody who passed `--checkpoints` is a remedy they cannot act on
+    // (ADR-0334), and the boolean is the shipped default, so that is the reading an operator gets.
+    const checkpointFlag = options.checkpointConfig !== null ? "--checkpoint-config" : "--checkpoints";
     if (conn === undefined) {
-      console.warn("[checkpoint] --checkpoint-config requires a Postgres store (--store pg); skipping");
+      console.warn(`[checkpoint] ${checkpointFlag} requires a Postgres store (--store pg); skipping`);
     } else if (auditConfig === null) {
       console.warn(
-        "[checkpoint] --checkpoint-config requires --audit-chain-config (for the chain signing key); skipping",
+        `[checkpoint] ${checkpointFlag} needs the chain signing key — set` +
+          ` ${AUDIT_CHAIN_SIGNING_KEY_VAR} or put a keypair in --audit-chain-config; skipping`,
       );
     } else {
-      const checkpointConfig = await loadCheckpointConfig(options.checkpointConfig);
+      // One config, two routes: the named literal or the file. Parsed through the same schema
+      // either way (the literal IS a `parse`), so the scheduler cannot tell them apart.
+      const checkpointConfig =
+        options.checkpointConfig !== null
+          ? await loadCheckpointConfig(options.checkpointConfig)
+          : DEFAULT_CHECKPOINT_CONFIG;
+      const statuses = chainScopeStatuses(checkpointConfig.tenantStatuses);
+      // What this pass will actually cover, said before it runs. An empty config resolves to the
+      // platform chain ALONE, and on a deployment whose platform chain is empty ADR-0399's
+      // `isEmptyScope` discards the report — so the pass prints nothing, ever, while every tenant's
+      // chain goes unanchored. Measured live both arms. Fed the scope list this block's **own**
+      // resolver produced, so the line cannot disagree with the thing it describes (ADR-0361).
+      const checkpointScopes = surveyChainScopes({
+        allTenants: checkpointConfig.allTenants,
+        staticScopes: configScopes(checkpointConfig),
+        includePlatform: checkpointConfig.includePlatform,
+        intervalMs: checkpointConfig.intervalMs,
+        tenantStatuses: statuses,
+      });
+      const checkpointScopeLine = `[checkpoint] ${formatChainScopes("scope", checkpointScopes)}`;
+      if (checkpointScopes.coverage === "nothing") console.error(checkpointScopeLine);
+      else if (!COVERAGE_REACHES_A_TENANT[checkpointScopes.coverage])
+        console.warn(checkpointScopeLine);
+      else console.info(checkpointScopeLine);
       // The tenant registry (meta.tenants) is always in `meta`, independent of the chain `schema`.
       const liveScopes = checkpointConfig.allTenants
         ? {
             tenants: tenantSourceScopes(
-              new PostgresTenantSource(
-                conn,
-                checkpointConfig.tenantStatuses !== undefined
-                  ? { statuses: checkpointConfig.tenantStatuses }
-                  : {},
-              ),
+              new PostgresTenantSource(conn, { statuses }),
               { includePlatform: checkpointConfig.includePlatform },
             ),
           }
         : {};
       checkpoints = buildCheckpointLifecycle(conn, checkpointConfig, {
         signer: ed25519ChainSigner(auditConfig),
+        // The verification's key resolver, not a composed `verify` seam: `buildCheckpointLifecycle`
+        // owns both chain stores, so it composes the verifier over the same pair it anchors
+        // (ADR-0371). Same line and same reason as the integrity proof's two blocks down.
+        registry: requirePinnedChainKeys(chainTrust),
         ...liveScopes,
+        // `provenance` is the anchor's own statement of what verified its prefix, so the line that
+        // says a checkpoint was written says which of the two folds earned it.
         onCheckpoint: (scope, cp) =>
           console.info(
-            `[checkpoint] scope=${scope ?? "platform"} seq=${cp.sequenceNumber.toString()} root=${cp.rootHash.slice(0, 12)}`,
+            `[checkpoint] scope=${scope ?? "platform"} seq=${cp.sequenceNumber.toString()} root=${cp.rootHash.slice(0, 12)} provenance=${cp.provenance ?? "unstated"}`,
+          ),
+        // A scope that is NOT anchored, which is a standing condition an operator has to see: an
+        // un-anchored scope is re-folded from genesis on every later pass, and the reason it refused
+        // is the finding. Error level, and distinct from `onError` on ADR-0322's split — this one
+        // says a verification happened and names what it found, where `onError` says the
+        // verification could not be performed and asserts nothing about it.
+        onRefused: (scope, verification) =>
+          console.error(
+            `[checkpoint] REFUSED scope=${scope ?? "platform"} — not anchored\n${formatChainVerification(verification)}`,
+          ),
+        // The anchor table's own findings, which are a **separate** report from the one above and
+        // not a reason to withhold the anchor (ADR-0375). ADR-0374 withheld it, because its
+        // detector was `latest()` — one row — so a fresh anchor at the tail hid a refused row
+        // beneath it; the audit reads the whole table, so nothing is hidden and the scope gets its
+        // bounded verification and its truncation witness back. This callback is the **only** record
+        // of the finding on a deployment running no integrity proof, because nothing in the database
+        // distinguishes a refused or relocated checkpoint row from a sound one.
+        onAnchorFindings: (scope, audit) =>
+          console.error(
+            `[checkpoint] ANCHOR FINDINGS scope=${scope ?? "platform"}\n${formatAnchorAudit(audit)
+              .map((l) => `  ${l}`)
+              .join("\n")}`,
           ),
         onError: (err) => console.error("[checkpoint] pass error", err),
       });
@@ -3017,29 +5799,46 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // against the chain entry that commits to it, and the chain's own links + signatures — and append the
   // verdict to the chain. A check nobody performs proves nothing; this is the thing that performs it.
   let integrityProof: IntegrityProofLifecycle | null = null;
-  if (options.integrityProofConfig !== null) {
+  let integrityWiring: IntegrityProofWiring | null = null;
+  if (options.integrityProofConfig !== null || options.integrityProof) {
+    // The checkpoint block's reason, one flag over.
+    const proofFlag =
+      options.integrityProofConfig !== null ? "--integrity-proof-config" : "--integrity-proof";
     if (conn === undefined) {
-      console.warn(
-        "[integrity-proof] --integrity-proof-config requires a Postgres store (--store pg); skipping",
-      );
+      console.warn(`[integrity-proof] ${proofFlag} requires a Postgres store (--store pg); skipping`);
     } else if (auditConfig === null) {
       console.warn(
-        "[integrity-proof] --integrity-proof-config requires --audit-chain-config (for the chain signing key); skipping",
+        `[integrity-proof] ${proofFlag} needs the chain signing key — set` +
+          ` ${AUDIT_CHAIN_SIGNING_KEY_VAR} or put a keypair in --audit-chain-config; skipping`,
       );
     } else {
-      const proofConfig = await loadIntegrityProofConfig(options.integrityProofConfig);
+      const proofConfig =
+        options.integrityProofConfig !== null
+          ? await loadIntegrityProofConfig(options.integrityProofConfig)
+          : options.integrityProofFullEvery !== null
+            ? { ...DEFAULT_INTEGRITY_PROOF_CONFIG, fullFoldEveryPasses: options.integrityProofFullEvery }
+            : DEFAULT_INTEGRITY_PROOF_CONFIG;
+      const statuses = chainScopeStatuses(proofConfig.tenantStatuses);
+      // The same line as the checkpoint block's, for the same reason and read off this block's own
+      // resolver. Both are needed rather than one: the two configs are independent, so a deployment
+      // can cover every tenant with one pass and the platform chain alone with the other.
+      const proofScopes = surveyChainScopes({
+        allTenants: proofConfig.allTenants,
+        staticScopes: integrityConfigScopes(proofConfig),
+        includePlatform: proofConfig.includePlatform,
+        intervalMs: proofConfig.intervalMs,
+        tenantStatuses: statuses,
+      });
+      const proofScopeLine = `[integrity-proof] ${formatChainScopes("scope", proofScopes)}`;
+      if (proofScopes.coverage === "nothing") console.error(proofScopeLine);
+      else if (!COVERAGE_REACHES_A_TENANT[proofScopes.coverage]) console.warn(proofScopeLine);
+      else console.info(proofScopeLine);
       // The tenant registry (meta.tenants) is always in `meta`, independent of the chain `schema`.
       const liveScopes = proofConfig.allTenants
         ? {
-            tenants: tenantSourceScopes(
-              new PostgresTenantSource(
-                conn,
-                proofConfig.tenantStatuses !== undefined
-                  ? { statuses: proofConfig.tenantStatuses }
-                  : {},
-              ),
-              { includePlatform: proofConfig.includePlatform },
-            ),
+            tenants: tenantSourceScopes(new PostgresTenantSource(conn, { statuses }), {
+              includePlatform: proofConfig.includePlatform,
+            }),
           }
         : {};
       // Escalation: a compromised verdict becomes a declared incident + a page, once per
@@ -3048,13 +5847,16 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // incident declarer persists the `IncidentRecord` so its lifecycle outlives this process
       // and its id is allocated from the rows that exist rather than a restarting counter
       // (ADR-0289).
+      const escalationConfig = proofConfig.escalation;
+      const integrityDeclarer =
+        escalationConfig === undefined ? null : new PostgresIncidentDeclarer({ conn });
       const escalator =
-        proofConfig.escalation === undefined
+        escalationConfig === undefined || integrityDeclarer === null
           ? null
           : new IntegrityEscalator({
-              config: proofConfig.escalation,
+              config: escalationConfig,
               ...(auditEmitter !== null ? { audit: auditEmitter } : {}),
-              declarer: new PostgresIncidentDeclarer({ conn }),
+              declarer: integrityDeclarer,
               page: async (page, incident): Promise<void> => {
                 // `affectedTenantIds` is empty for the platform chain, which is the genuinely
                 // unrecordable case the integrity escalator already documents.
@@ -3073,13 +5875,29 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               },
               onError: (err) => console.error("[integrity-proof] escalation error", err),
             });
+      integrityWiring = {
+        flag: proofFlag,
+        proof: proofConfig,
+        escalation:
+          escalator === null || integrityDeclarer === null || escalationConfig === undefined
+            ? null
+            : { escalator, declarer: integrityDeclarer, config: escalationConfig },
+      };
       integrityProof = buildIntegrityProofLifecycle(conn, proofConfig, {
         signer: ed25519ChainSigner(auditConfig),
-        registry: new PostgresKeyRegistry(conn),
+        registry: requirePinnedChainKeys(chainTrust),
         ...liveScopes,
+        // The mode and its reason ride on the hourly line, not only on `onFinding`'s COMPROMISED
+        // one: a deployment whose anchors cannot be trusted folds from genesis on every pass and
+        // still answers `verdict=verified`, so without the reason the one standing condition an
+        // operator has to act on — and the unbounded cost it carries — is reported nowhere
+        // (ADR-0371). The stored verdict commits to the mode and deliberately not to the reason.
         onPass: (report) =>
           console.info(
-            `[integrity-proof] scope=${report.scope ?? "platform"} verdict=${report.verdict}`,
+            `[integrity-proof] scope=${report.scope ?? "platform"} verdict=${report.verdict}` +
+              ` chain=${report.chain.mode}` +
+              (report.chain.fullBecause === null ? "" : `:${report.chain.fullBecause}`) +
+              ` sigs=${report.chain.signatures.checked.toString()}`,
           ),
         // A provable tamper is the one outcome worth shouting about; `unproven` is not a finding.
         onFinding: (report) => console.error(`[integrity-proof] COMPROMISED\n${formatIntegrityProof(report)}`),
@@ -3095,6 +5913,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             }
           : {}),
         onError: (err) => console.error("[integrity-proof] pass error", err),
+        // `console.error` and not `console.warn`, because this is the detector reporting that it
+        // did not run: the previous pass's verdict stands and is now stale by an interval, and for
+        // a scope whose fold never fits the interval this is the *only* line that will ever appear
+        // again — `onPass` is unreachable there, so a warn would make a dead detector a quiet one.
+        // Deliberately not deduplicated: repeated for as long as it has not run is the signal.
+        onPassSkipped: (reason) =>
+          console.error(
+            `[integrity-proof] a pass was already in flight, so this tick verified NOTHING` +
+              ` (${reason}) — the last verdict per scope is now at least one interval stale. One` +
+              ` pass holds a whole scope's chain, so if this repeats, the fold is outlasting` +
+              ` --integrity-proof's interval: raise it, narrow the scope set with` +
+              ` --integrity-proof-config, or lower the chain's sampleRate`,
+          ),
       });
     }
   }
@@ -3102,12 +5933,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // Phase 1 and nothing on this path read it, so a `suspended` tenant kept writing and a tenant
   // whose Article 17 erasure was verified and queued kept writing into data about to be destroyed.
   //
-  // Opt-in for one concrete reason: the gate refuses a credential whose tenant has no
-  // `meta.tenants` row, and `--api-key 'key:role:tenant'` specs name arbitrary UUIDs that nothing
-  // requires to exist — so on-by-default would 403 every request of a deployment that is working
-  // today. The survey names those tenants at boot instead of leaving an operator to read it off a
-  // 403, which is the rule this file keeps relearning: a surface that refuses has to say so first.
+  // On by default on a Postgres store, with `--no-tenant-status-gate` as the hatch — see
+  // `ServeOptions.tenantStatusGate` for why the default moved. The gate refuses a credential whose
+  // tenant has no `meta.tenants` row, so the survey names those tenants at boot instead of leaving
+  // an operator to read it off a 403: a surface that refuses has to say so first.
   let tenantStatusGate: TenantStatusGateOptions | undefined;
+  if (options.tenantStatusGateSource === "disabled_by_flag") {
+    console.warn(
+      "[tenant-status] gate OFF (--no-tenant-status-gate): meta.tenants.status is unenforced on the" +
+        " request path, so a suspended, archived or pending_deletion tenant keeps writing",
+    );
+  }
   if (options.tenantStatusGate) {
     if (conn === undefined) {
       console.error(
@@ -3161,7 +5997,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       }
       console.info(
         `[tenant-status] gate mounted over ${survey.checked.length.toString()} configured tenant(s)` +
-          `; /v1/platform routes exempt`,
+          `; /v1/platform routes exempt` +
+          (options.tenantStatusGateSource === "default"
+            ? " (on by default; --no-tenant-status-gate turns it off)"
+            : ""),
       );
     }
   }
@@ -3193,8 +6032,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   }
   // The rate-limit checker. Absent ⇒ `buildOperateGateway` installs `InMemoryRateLimitChecker` at
   // 10,000/window, which is what every deployment has had: `PostgresRateLimitChecker` existed with
-  // tests and nothing in this binary constructed it, so `meta.rate_limit_decisions` has never held
-  // a row and the sliding window was per-replica and per-restart.
+  // tests and nothing in this binary constructed it, so `meta.rate_limit_decisions` never held a
+  // row. The window was never sliding and is still per replica: `PostgresRateLimitChecker` persists
+  // its *decisions* and counts a fixed window in process (`RATE_LIMIT_WINDOW_SEMANTICS`), said at
+  // boot below so N replicas are not read as one limit.
   let rateLimitChecker: PostgresRateLimitChecker | undefined;
   if (options.rateLimitPolicies !== null && conn !== undefined) {
     // Probed **once at boot** rather than lazily on the request path: the remedy for an unpatched
@@ -3215,27 +6056,31 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       policies: options.rateLimitPolicies,
       schema: decisionSchema,
     });
+    console.info(`[rate-limit] ${RATE_LIMIT_WINDOW_SEMANTICS}`);
   }
   // The gateway's replay guard. Absent ⇒ `buildOperateGateway` installs `InMemoryIdempotencyStore`,
   // which is a `Map` in one process: `PostgresIdempotencyStore` existed with tests and nothing
   // constructed it, so every deployment's idempotency has been per-replica and per-restart —
   // including on `--tenant-deletion-routes`, the one route here that requires a key. Said out loud
-  // either way, because the guarantee it buys is bounded (ADR-0322's rule): there is no reserve
-  // step between the stage-10 read and the post-handler write, so two *concurrent* retries of one
-  // key can still both execute, and only the sequential case is closed.
+  // either way, because the guarantee it buys is bounded (ADR-0322's rule): a key is reserved
+  // before the handler runs, so a concurrent retry is answered 409 in progress, and the bound that
+  // remains is the reservation's lease — a handler that outlives it can be re-executed by a retry.
   let idempotencyStore: ReportingIdempotencyStore | undefined;
   let idempotencyPrune: IdempotencyPruneScheduler | null = null;
   if (options.pgIdempotencyStore && conn !== undefined) {
     const pgIdempotency = new PostgresIdempotencyStore(conn);
     idempotencyStore = new ReportingIdempotencyStore(pgIdempotency, {
-      // Reported, never thrown. `persistIdempotency` runs *after* the handler's own transaction
-      // committed, so raising would turn a successful mutation into a 500 — and a client retrying
-      // that 500 re-executes, with no record to stop it, so the throw would cause the exact harm
-      // the record prevents. ADR-0333's rule, and the hole is logged rather than absorbed.
+      // Reported, never thrown. Completing or releasing a reservation runs *after* the handler's
+      // own transaction committed, so raising would turn a successful mutation into a 500 — and a
+      // client retrying that 500 re-executes, so the throw would cause the exact harm the record
+      // prevents. ADR-0333's rule, and the hole is logged rather than absorbed.
       onPersistError: (err, where) =>
         console.error(
-          `[idempotency] tenant ${where.tenantId} key ${where.key}: record not stored; a retry of` +
-            ` this mutation will re-execute: ${err instanceof Error ? err.message : String(err)}`,
+          `[idempotency] tenant ${where.tenantId} key ${where.key}: ` +
+            (where.operation === "release"
+              ? "reservation not given back; a retry is answered 409 in progress until its lease lapses"
+              : "record not stored; a retry of this mutation will re-execute") +
+            `: ${err instanceof Error ? err.message : String(err)}`,
         ),
     });
     console.info(`[idempotency] meta.gateway_idempotency_records: ${IDEMPOTENCY_GUARANTEE}`);
@@ -3254,6 +6099,27 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     console.warn(
       "[idempotency] --idempotency-store pg needs a Postgres connection; the in-memory guard is" +
         " per process and a retry on another replica will re-execute",
+    );
+  }
+  // Operational retention. Said either way: four tables grow with traffic for ever without it.
+  let operationalRetention: OperationalRetentionScheduler | null = null;
+  if (options.retention !== null && conn !== undefined) {
+    console.info(`[retention] ${formatRetentionPolicy(options.retention, DEFAULT_RETENTION_INTERVAL_MS)}`);
+    operationalRetention = new OperationalRetentionScheduler({
+      conn,
+      // Every status: a retired tenant's operational rows age out like anyone's.
+      tenants: new PostgresTenantSource(conn, { statuses: chainScopeStatuses(undefined) }),
+      policy: options.retention,
+      onPass: (result) => console.info(`[retention] ${formatRetentionPass(result)}`),
+      onError: (err) =>
+        console.error(
+          `[retention] pass failed: ${err instanceof Error ? err.message : String(err)}`,
+        ),
+    });
+  } else if (conn !== undefined) {
+    console.info(
+      "[retention] off: job_runs, gateway_pipeline_executions, rate_limit_decisions and" +
+        " notification_dispatches grow without bound; --retention-sweep prunes them",
     );
   }
   // Sampled `PipelineExecution` capture — the writer `meta.gateway_pipeline_executions` never had,
@@ -3304,16 +6170,63 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           for (const sink of executionSinks) sink(execution);
         }
       : undefined;
+  // One instance for both literals: it bounds this process's auth stage, which a per-tenant gateway
+  // shares. Said either way at boot, because "off" is the default and a default an operator cannot
+  // see is one they believe was chosen for them.
+  const servedEdgeTrust = options.trustedEdgeClientCert ? "trusted" : "untrusted";
+  const preAuthLimiter =
+    options.preAuthRateLimit !== null
+      ? new PreAuthLimiter(options.preAuthRateLimit, servedEdgeTrust)
+      : undefined;
+  console.info(`[pre-auth] ${formatPreAuthLimit(options.preAuthRateLimit, servedEdgeTrust)}`);
   const { httpServer, gateway } = buildOperateHttpServer({
     manifest,
+    ...(preAuthLimiter !== undefined ? { preAuthLimiter } : {}),
+    // Read on the document's first request, not here — by then every mount has recorded itself.
+    openApiCoverage: () => coverageFromMountedSurfaces(mountedOutOfRegistry),
     store,
     apiKeys,
     cursorSealing,
     allocator,
     settingsStore,
+    // Absent on `--store memory`, where there is no user store to read — so the viewer carries the
+    // person's `userId` (which comes from the principal) and no name, which is what every console
+    // rendered before these fields existed.
+    ...(userIdentity !== undefined ? { userIdentity } : {}),
+    // Unconditional, for `edgeTrust`'s reason one option over: this is the literal where the grant
+    // was dropped for four phases, and `compileOperateServer` defaults it to `["erp_admin"]`, so a
+    // drop here is invisible to `tsc` and produces a *working* deployment governed by a role name
+    // no flag could name. Both literals pass it, and this hop DOES have a class fence now —
+    // `node.test.ts` compares both literals against every field `BuildOperateHttpServerOptions`
+    // declares, which is what `server.test.ts` does one hop in and what three accumulated
+    // per-field pins here should have been. The by-name pin stays beside it rather than being
+    // replaced: the class rule is satisfied by moving a field into its `notPassed` map with a
+    // plausible reason, and for this field there is no plausible reason.
+    adminRoles: options.adminRoles,
     policyForEntity: sensitivePolicyForEntity,
     writeMaskMode,
+    allowUncoveredSettlement: options.allowUncoveredSettlement,
+    segregationOfDuties: options.segregationOfDuties,
+    ...(entityAudit !== null ? { entityAudit } : {}),
+    ...(subjectAccess !== undefined ? { subjectAccess } : {}),
+    ...(unusualEntries !== undefined ? { unusualEntries } : {}),
+    ...(recordImport !== undefined ? { recordImport } : {}),
+    ...(billExtraction !== undefined ? { billExtraction } : {}),
+    ...(fileService !== null ? { files: fileService } : {}),
     ...(abac !== undefined ? { abac } : {}),
+    ...(sessionRevocation !== undefined ? { sessionRevocation } : {}),
+    ...(sessionStanding !== undefined ? { sessionStanding } : {}),
+    ...(foreignTokenScopes !== undefined ? { foreignTokenScopes } : {}),
+    // Unconditional, so a drop at this literal is a compile error rather than a silent safe
+    // default — ADR-0391's finding, and the reason `edgeTrust` is required at both ends of the
+    // forwarding literal in `server.ts`.
+    edgeTrust: options.trustedEdgeClientCert ? "trusted" : "untrusted",
+    ...(mtlsClients.kind === "configured"
+      ? { mtlsClients: { lookup: mtlsClients.lookup, clients: mtlsClientSpecs } }
+      : {}),
+    ...(requestSigning.kind === "configured"
+      ? { requestSigning: { lookup: requestSigning.lookup, keys: hmacKeySpecs } }
+      : {}),
     ...(regionGuard !== undefined ? { regionGuard } : {}),
     ...(extraRoutes !== undefined ? { extraRoutes } : {}),
     ...(entitlementResolver !== undefined ? { entitlementResolver } : {}),
@@ -3331,9 +6244,79 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     ...(jwt !== null ? { jwt } : {}),
     ...(onExecution !== undefined ? { onExecution } : {}),
     ...(tenantStatusGate !== undefined ? { tenantStatusGate } : {}),
+    ...(agentDirectory !== undefined ? { agents: agentDirectory } : {}),
+    ...(agentProposals !== undefined ? { agentProposals } : {}),
     ...(rateLimitChecker !== undefined ? { rateLimitChecker } : {}),
     ...(idempotencyStore !== undefined ? { idempotencyStore } : {}),
   });
+  agentBootFacts.value = httpServer.agentFacts;
+  // The run loop's scheduler (ADR-0502). Built only when asked for and when an agent can exist; a
+  // task still runs when a person presses Run without it. Said either way, so an operator who set a
+  // schedule on an agent can tell from the log whether anything will honour it.
+  let agentRunScheduler: AgentRunScheduler | null = null;
+  if (agentRunner !== undefined && agentStore !== undefined && conn !== undefined) {
+    const runner = agentRunner;
+    const store = agentStore;
+    if (options.agentRuns) {
+      agentRunScheduler = new AgentRunScheduler({
+        runner,
+        tenants: new PostgresTenantSource(conn, schemaOpt),
+        agentsOf: (tenantId) => store.list(tenantId),
+        onRun: (run) =>
+          console.log(
+            `[agents] run ${run.id} of agent ${run.agentId} (tenant ${run.tenantId}) ended ${run.status}` +
+              ` (${run.stopReason ?? "-"}): ${run.steps.toString()} step(s), ${run.writes.toString()} write(s),` +
+              ` ${run.proposals.toString()} proposal(s), $${run.costUsd.toFixed(4)}`,
+          ),
+        onSkip: (e) => {
+          if (e.refusal !== "agent_run_in_progress") {
+            console.warn(`[agents] scheduled run of agent ${e.agentId} (tenant ${e.tenantId}) not started: ${e.refusal}`);
+          }
+        },
+        onError: (err, where) =>
+          console.error(`[agents] scheduler pass failed${where.tenantId !== null ? ` for tenant ${where.tenantId}` : ""}`, err),
+      });
+    }
+    const model = agentRunAssist.value;
+    const line =
+      `[agents] approval inbox at /v1/approvals (proposals expire after ${options.agentProposalTtlHours.toString()}h);` +
+      ` runs: ${model === null ? "no AI model is configured, so no task can run" : options.agentRuns ? `on each agent's schedule (checked every ${(AGENT_RUN_TICK_MS / 1000).toString()}s) and on Run now` : "only when a person presses Run now (no --agent-runs)"}`;
+    if (model === null) console.warn(line);
+    else console.info(line);
+  }
+  // ADR-0384. Read off the live runtime rather than from the flags, so the line and the request
+  // path cannot disagree about which credentials this deployment accepts (ADR-0361). Said either
+  // way, including when there is nothing to report: the thing to confirm here is a *refusal*, which
+  // is harder to confirm by trying it than a capability is — before this, trying it answered 200.
+  // The declared `--scheme` is the second argument since ADR-0398, and it is read from `options`
+  // rather than off the runtime on purpose: it is a property of the **deployment**, so threading it
+  // through `GatewayRuntimeOptions` would add a forwarding hop of exactly the shape ADR-0386 found a
+  // dropped field in, for a fact this one call site already holds.
+  console.info(
+    `[auth] ${formatAuthSchemeSurvey(gateway.runtime.authSchemeServing, options.defaultScheme)}`,
+  );
+  // The server-side reports are gated on a finance role list chosen independently of the entity
+  // grants; read off the compiled gateway so the survey reports the set each handler enforces
+  // rather than a second spelling of its default.
+  console.info(formatReportSurfaceSurvey(surveyReportSurfaces(gateway.reportSurfaces, manifest)));
+  // ADR-0386. Said either way, including when nothing is relaxed, because the thing an operator has
+  // to be able to confirm is a *requirement* -- and before this every one of these guards was
+  // `present && wrong`, so a token carrying none of the three verified as `authenticated`. A relaxed
+  // claim names its own cost rather than only its name: `--jwt-optional-claim exp` is a decision
+  // whose consequence (the token never expires) is the part worth reading back.
+  if (options.jwtOptionalClaims.length === 0) {
+    console.info(
+      `[auth] jwt claims required: ${REQUIRED_JWT_CLAIMS.join(", ")} — a token omitting any of them is` +
+        ` refused required_claim_absent`,
+    );
+  } else {
+    const relaxed = REQUIRED_JWT_CLAIMS.filter((c) => options.jwtOptionalClaims.includes(c));
+    const still = REQUIRED_JWT_CLAIMS.filter((c) => !options.jwtOptionalClaims.includes(c));
+    console.warn(
+      `[auth] jwt claims required: ${still.length > 0 ? still.join(", ") : "none"}; RELAXED by` +
+        ` --jwt-optional-claim: ${relaxed.map((c) => `${c} (${REQUIRED_JWT_CLAIM_COSTS[c]})`).join("; ")}`,
+    );
+  }
   if (rateLimitChecker !== undefined && options.rateLimitPolicies !== null) {
     const policySurvey = surveyRoutePolicies(options.rateLimitPolicies, gateway.routes.list());
     // Said before the first request, because an undeclared policy is a *refusal* at request time and
@@ -3364,32 +6347,183 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // and `buildJobHandlerRegistry` reads all of that off the declaration and refuses a provider that
   // restates any of it, so the queue cannot disagree with the manifest a reviewer approved.
   //
-  // The shipped provider list is **empty, and that is the honest state rather than a gap**: all 25
-  // declarations across the seven packs are tenant-domain ERP work (eight are third-party
-  // integrations with no client in this repo, the rest need `operate-runtime`'s entity store and the
-  // packs have no runtime layer to hold the behaviour). None duplicates one of this app's in-process
-  // schedulers, which are platform work. No noop handler ships: a run reported `completed` having
-  // done nothing is exactly the surface-reports-success-and-records-nothing class ADR-0332 and
-  // ADR-0333 exist to end.
-  const JOB_HANDLER_PROVIDERS: readonly JobHandlerProvider[] = [];
-  const jobHandlers =
-    conn !== undefined && (options.scheduleMs !== null || options.workflowWorkers)
-      ? buildJobHandlerRegistry({ jobs: manifestJobs, providers: JOB_HANDLER_PROVIDERS })
-      : null;
-  if (jobHandlers !== null) {
-    // ADR-0331's rule applied to jobs: a declaration that will never run is named with the reason,
-    // never passed over. This is the sentence that was missing — an enqueue that succeeds is
-    // indistinguishable from work that happens.
-    if (jobHandlers.servedJobIds.length > 0) {
-      console.info(
-        `[jobs] ${jobHandlers.servedJobIds.length.toString()} job handler(s) registered: ` +
-          jobHandlers.servedJobIds.join(", "),
-      );
+  // The providers are `erp-job-handlers.ts`' — real work for the five `erp-core` declarations the
+  // shipped entities can express, each writing **through the gateway's own handlers** as the
+  // `--job-actor-role` principal, so a job's write meets the same grants, guards, effects, lifecycle
+  // rule and audit row a person's does. The other nine are declined with the fact that decides each
+  // (eight need a third-party client this repository does not have; one is already done in the
+  // Payment write's own transaction). No noop handler ships: a run reported `completed` having done
+  // nothing is the class ADR-0332 and ADR-0333 exist to end.
+  //
+  // The access is resolved **per run**, because a tenant serving its own activated manifest is
+  // served by its own compiled gateway (ADR-0314): writing that tenant's rows through the
+  // deployment's would apply another manifest's grants and guards to them.
+  const resolveTenantServing = async (
+    tenantId: string,
+  ): Promise<
+    | { readonly kind: "access"; readonly access: SystemEntityAccess; readonly taxRemittance: TaxRemittanceWiring | null }
+    | { readonly kind: "unavailable"; readonly reason: string; readonly retryable: boolean }
+  > => {
+    const cache = gatewayCache;
+    const boot = { kind: "access", access: gateway.systemEntityAccess, taxRemittance: gateway.taxRemittance } as const;
+    if (cache === null) return boot;
+    const resolved = await cache.serverFor(tenantId);
+    if (resolved.kind === "server") {
+      return { kind: "access", access: resolved.server.systemEntityAccess, taxRemittance: resolved.server.taxRemittance };
     }
-    for (const finding of jobHandlers.survey.findings) {
-      if (finding.verdict === "handler_missing" || finding.verdict === "no_producer") {
-        console.warn(`[jobs] ${finding.jobId} (${finding.verdict}): ${finding.detail}`);
-      }
+    if (resolved.kind === "none") return boot;
+    return {
+      kind: "unavailable",
+      reason: `this tenant's own activated manifest cannot be served (${resolved.reason}), so no job writes for it`,
+      retryable: resolved.reason === "unknown",
+    };
+  };
+  const resolveJobAccess: JobAccessResolver = async (tenantId) => {
+    const resolved = await resolveTenantServing(tenantId);
+    return resolved.kind === "access" ? { kind: "access", access: resolved.access } : resolved;
+  };
+  // A job writes only into a tenant whose state admits a write (ADR-0469). Over the request-path
+  // gate's own directory when it is mounted, so the two cannot disagree; otherwise over one of its
+  // own on the same row; and with no Postgres store there is no tenant registry to read, which the
+  // [jobs] line says rather than leaving the absence implied.
+  const jobStandingSource: "gate_directory" | "own_directory" | "no_registry" =
+    tenantStatusGate !== undefined ? "gate_directory" : conn !== undefined ? "own_directory" : "no_registry";
+  systemWriteStandingReader =
+    tenantStatusGate !== undefined
+      ? tenantStandingFromDirectory(tenantStatusGate.directory)
+      : conn !== undefined
+        ? tenantStandingFromDirectory(
+            new CachedTenantStatusDirectory(tenantStatusDirectoryFromStore(new PostgresTenantStore(conn)), {
+              ...(options.tenantStatusTtlMs !== null ? { ttlMs: options.tenantStatusTtlMs } : {}),
+            }),
+          )
+        : NO_TENANT_REGISTRY_STANDING;
+  // The one outside rates source (ADR-0503), built only when a flag names it; it is read once per
+  // hour at most, whichever tenants' runs ask, and nothing reads it at boot.
+  const fxRates: FxRatesSource | null =
+    options.fxRatesSource === "ecb"
+      ? buildEcbRatesSource(options.fxRatesUrl !== null ? { url: options.fxRatesUrl } : {})
+      : null;
+  if (fxRates !== null) {
+    console.info(
+      `[fx-rates] daily rates from ${fxRates.name} (${fxRates.url}) into each tenant's functional currency` +
+        (erpJobs.handled.includes("erp-core-fx-rate-refresh")
+          ? ", by erp-core-fx-rate-refresh"
+          : "; erp-core-fx-rate-refresh is not served by this manifest, so nothing reads them"),
+    );
+  }
+  const JOB_HANDLER_PROVIDERS: readonly JobHandlerProvider[] = buildErpJobProviders({
+    coverage: erpJobs,
+    resolveAccess: resolveJobAccess,
+    settings: settingsStore,
+    tenantStanding: systemWriteStanding,
+    fxRates,
+  });
+  // The names this deployment's emitter can actually produce, for `event_unproducible` (ADR-0362).
+  // Computed from the same `--event-prefix` `entityEventEffect` is given above, because a prefix on
+  // one side and not the other makes every produced name three-segment and every enumerated one
+  // two-segment — so every event declaration would survey as unproducible and neither function
+  // could tell, each being individually correct.
+  //
+  // `[]` when the emitter is off is the claim and not a gap: with `--emit-entity-events` absent
+  // nothing turns a write into an event, so no event-triggered declaration can fire, and saying so
+  // is the point. Enumerating the names anyway would report every one of them *producible* on a
+  // deployment where none can be produced — the reassuring direction, which is the whole class this
+  // increment closes.
+  const producibleEventNames: Iterable<string> = options.emitEntityEvents
+    ? producibleEntityEventNames(
+        manifest,
+        options.eventPrefix !== null ? { eventPrefix: options.eventPrefix } : {},
+      )
+    : [];
+  // Which of the three producers this process mounts, **derived from the flags and never declared**,
+  // so the set cannot come to disagree with what the binary does. Each of the three is built inside a
+  // `conn !== undefined` check — the cron scheduler below, the entity-event effect and the invoke
+  // route far above — so the `conn` conjunct is not belt-and-braces: without a Postgres store there
+  // is no `meta.job_runs` to enqueue into and none of the three is constructed at all.
+  //
+  // The empty set is the **claim** (`producibleEventNames`' rule one input across): it says this
+  // deployment enqueues nothing, which is literally true of the shipped compose, and it is what makes
+  // `producer_unmounted` reachable. The alternative — assuming every producer mounted — is what made
+  // the survey tell an operator that pending runs were accumulating for seven of `erp-core`'s
+  // fourteen declarations on a deployment that enqueues nothing at all (ADR-0362's class, measured).
+  const mountedProducers: JobProducer[] = [];
+  if (conn !== undefined) {
+    if (options.scheduleMs !== null) mountedProducers.push("cron_scheduler");
+    if (options.emitEntityEvents) mountedProducers.push("event_emitter");
+    if (options.enableJobInvoke) mountedProducers.push("invoke_route");
+  }
+  // **Unconditional, because the survey is pure.** `buildJobHandlerRegistry` takes a job list, a
+  // provider list, an event-name set and this producer set — no connection, no store, no clock — and
+  // the old `conn !== undefined && (scheduleMs || workflowWorkers)` gate was about the *engine*,
+  // which is constructed from `jobHandlers.registry` a hundred lines below and still carries its own
+  // `conn` check. So the gate silenced the survey on exactly the deployment that needs it: the
+  // shipped compose passes neither flag, so **nothing said that none of the manifest's job
+  // declarations can run**, which is the one fact an operator reading this boot cannot derive.
+  const jobHandlers = buildJobHandlerRegistry({
+    jobs: manifestJobs,
+    providers: JOB_HANDLER_PROVIDERS,
+    producibleEventNames,
+    mountedProducers,
+    // The scheduler and the event sink are handed `jobsThisBinaryServes`, so neither enqueues a
+    // declaration nothing here serves; the invoke route is handed every declaration. Without this
+    // the survey told an operator that runs were accumulating for the nine declined declarations.
+    servedOnlyProducers: mountedProducers.filter((p) => p !== "invoke_route"),
+  });
+  // ADR-0331's rule applied to jobs: a declaration that will never run is named with the reason,
+  // never passed over. Said **either way, including when nothing is served**, because "0 of 14
+  // served" is the sentence the gate withheld and `servedJobIds.length > 0` withheld after it — an
+  // enqueue that succeeds is indistinguishable from work that happens, and so is a boot that says
+  // nothing about either.
+  console.info(
+    `[jobs] ${manifestJobs.length.toString()} declaration(s): ` +
+      `${jobHandlers.servedJobIds.length.toString()} served, ` +
+      `${jobHandlers.survey.unservable.length.toString()} unservable; producers mounted: ` +
+      `${mountedProducers.length > 0 ? mountedProducers.join(", ") : "none"}`,
+  );
+  servedJobIdsForInvoke = jobHandlers.servedJobIds;
+  // The job ids a worker in **this process** can execute: every declaration a handler is registered
+  // for, whether or not this process mounts its producer (ADR-0469's review). `servedJobIds` is the
+  // narrower answer to *will a run of it ever arrive from here* — it drops a declaration whose
+  // producer this process does not mount — and the worker used it, so on a split fleet (producers on
+  // a web replica, `--workflow-workers` on another) the worker replica served nothing, refused its
+  // job worker as `no_job_handlers` with five handlers registered, and every run the other replica
+  // enqueued sat `pending` for ever. Measured live before this: `0 served … producers mounted:
+  // none`, the job worker not started, the run never claimed.
+  const executableJobIds = manifestJobs
+    .filter((j) => jobHandlers.registry.resolve(j.id, j.trigger.kind) !== undefined)
+    .map((j) => j.id);
+  if (executableJobIds.length > 0) {
+    console.info(
+      `[jobs] handlers registered, writing through the gateway as ${erpJobs.actorRoles.join("+")}: ` +
+        `${executableJobIds.join(", ")}`,
+    );
+    console.info(
+      jobStandingSource === "no_registry"
+        ? "[jobs] tenant standing: no tenant registry on this store, so a job write is not refused for" +
+            " a tenant's lifecycle state — there is no state to read"
+        : "[jobs] tenant standing: every job write is refused, non-retryably, for a tenant whose state" +
+            " blocks writes (suspended, archived, pending_deletion, deleted), read from " +
+            (jobStandingSource === "gate_directory" ? "the request-path gate's directory" : "meta.tenants.status"),
+    );
+  }
+  for (const note of erpJobs.partial) console.warn(`[jobs] ${note.jobId} is served partly: ${note.reason}`);
+  for (const absence of erpJobs.declined) console.info(`[jobs] ${absence.jobId} has no handler: ${absence.reason}`);
+  if (mountedProducers.length > 0) {
+    console.info(
+      `[jobs] the producers enqueue only the ${erpJobs.handled.length.toString()} declaration(s) this binary handles;` +
+        " a run for any other would stay pending for ever with nothing to claim it",
+    );
+  }
+  for (const finding of jobHandlers.survey.findings) {
+    // `isUnservableJobVerdict` and never a list of verdict names. The hand-maintained
+    // `handler_missing || no_producer` pair this replaces dropped `event_unproducible` **entirely**:
+    // ADR-0362 created that verdict, threaded its input through two packages, and its only
+    // appearance in this file was a comment — so seven of `erp-core`'s fourteen declarations
+    // surveyed unservable for a reason no operator ever saw. ADR-0288's maintained list, wrong a
+    // fifth time, in the one place a verdict reaches a human.
+    if (isUnservableJobVerdict(finding.verdict)) {
+      console.warn(`[jobs] ${finding.jobId} (${finding.verdict}): ${finding.detail}`);
     }
   }
   // In-process cron scheduler: enqueue the manifest's scheduled jobs into job_runs per tenant, so the
@@ -3403,33 +6537,71 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       : new StaticTenantSource(options.scheduleTenants);
     jobScheduler = new JobScheduler({
       conn,
-      jobs: manifestJobs,
+      jobs: jobsThisBinaryServes,
       tenants,
       intervalMs: options.scheduleMs,
       ...schemaOpt,
+      // Every sibling scheduler in this file passes one and this did not, which made its only
+      // failure mode **silent**: `meta.job_runs` carries one `ALL`-scope tenant-isolation policy
+      // and no platform arm, and the enqueue *was* an unscoped `conn.query`, so as any non-owner
+      // role it was refused `42501` — 0 rows, 0 log lines, over every tick, while the boot survey
+      // below went on telling the operator that runs were accumulating. The class's own doc
+      // comment says "a per-tenant enqueue error is routed to `onError` and the loop continues",
+      // which described a channel nobody was on.
+      //
+      // The enqueue sets the row's own tenant context now, so the 42501 this message used to name
+      // is closed and its remedy is **withdrawn rather than reworded**: it said to own the table or
+      // bypass its policy, which is unnecessary post-fix and is the opposite of the least-privilege
+      // direction the fix exists to support — a remedy that no longer works is worse than none.
+      // What a 42501 here can still mean is a missing table-level GRANT, which is a different act.
+      onError: (err) =>
+        console.error(
+          "[schedule] enqueue failed — the enqueue sets app.current_tenant_id from the row's own" +
+            " tenant, so this is not the RLS isolation policy refusing it; a 42501 here means the" +
+            " serving role lacks INSERT on meta.job_runs (a GRANT, not an ownership change)",
+          err,
+        ),
     });
-    // Said at boot, because the comment above has been describing a fleet that did not exist: the
-    // scheduler's enqueue is idempotent and durable, so with nothing claiming, `meta.job_runs`
-    // accumulates `pending` rows indefinitely and the manifest's scheduled jobs have never run in
-    // this binary. --workflow-workers is what drains it — and even then the job worker refuses
-    // while no job handler is registered in this process, which is still the case.
-    // Two independent reasons the queue will not drain, and they need different fixes: no worker is
-    // mounted at all, or one is mounted and no handler serves the jobs being enqueued.
-    const unservedJobs = jobHandlers?.survey.unservable ?? [];
+    // Said at boot: the enqueue is idempotent and durable, so with nothing claiming, `meta.job_runs`
+    // accumulates `pending` rows indefinitely. --workflow-workers is what drains it.
+    //
+    // The scheduler is given only the declarations this binary handles, and that is a change of
+    // position worth stating. The old one was that the enqueue must not be gated on the local
+    // registry, because a worker tier and a web tier are a legitimate split — true, and still
+    // honoured: the gate is the handler set compiled into this binary and decided from the manifest
+    // and `--job-actor-role`, so every tier of one deployment computes the same set and none refuses
+    // what another serves. What the old position cost was 144 of 148 rows per tenant per day on
+    // `erp-core` belonging to two polling jobs no binary can serve, pending for ever.
     if (!options.workflowWorkers) {
       console.warn(
         "[jobs] --schedule-ms enqueues job runs into meta.job_runs, and no worker in this process" +
           " claims them: they will stay pending. Mount --workflow-workers to drain the queue",
       );
-    } else if (unservedJobs.length > 0) {
-      console.warn(
-        `[jobs] --schedule-ms will enqueue runs for ${unservedJobs.length.toString()} job(s) no` +
-          ` handler in this process serves (${unservedJobs.slice(0, 5).join(", ")}): those runs stay` +
-          " pending. The enqueue is deliberately not gated on the local registry — a worker tier and" +
-          " a web tier are a legitimate split, so the producer must not refuse what another replica" +
-          " serves",
-      );
     }
+  }
+  // Whether this database's `meta.job_runs.status` CHECK admits every status the job engine writes
+  // (ADR-0469). Value-granular through `admissionBlocksValues`, ADR-0363's shape: a CHECK that
+  // refuses `dead-lettered` or `cancelled` raises `23514` inside the finalize, after the handler's
+  // writes committed, so the run stays `pending`, is re-claimed and re-executed — the handler's
+  // business writes made twice. That is load-bearing exactly when a worker in this process will
+  // execute runs, so it refuses the boot then and warns otherwise (the producers still write
+  // `pending`, which every catalogued spelling admits).
+  const jobStatusBlocking =
+    admission === null
+      ? []
+      : admissionBlocksValues(
+          admission,
+          JOB_RUN_STATUSES_WRITTEN.map((value) => ({ table: `${metaSchema}.job_runs`, column: "status", value })),
+        );
+  const jobWorkerExecutes = options.workflowWorkers && conn !== undefined && executableJobIds.length > 0;
+  for (const finding of jobStatusBlocking) {
+    const line =
+      `[jobs] meta.job_runs.status refuses ${finding.refused.map((c) => `'${c.value}'`).join(", ")}, which the` +
+      " job engine writes: a finalize would raise 23514 after the handler's writes committed and the" +
+      ` run would be re-executed${jobWorkerExecutes ? "" : " (no worker here executes runs, so this is a warning)"}` +
+      `\n${admissionRemedy(metaSchema, finding)}`;
+    if (jobWorkerExecutes) throw new Error(line);
+    console.warn(line);
   }
   // The three durable workers that drive the workflow queues. The engine has been mountable since
   // ADR-0331 and nothing polled it, so this is the half that makes a due timer actually fire. Each
@@ -3439,7 +6611,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     const workerConfig =
       options.workflowWorkerConfig !== null
         ? parseWorkflowWorkerConfig(
-            JSON.parse(await readFile(options.workflowWorkerConfig, "utf8")) as unknown,
+            await readFlagJsonFile("--workflow-worker-config", options.workflowWorkerConfig),
           )
         : undefined;
     // hostname:pid, because this value lands in `claimed_by` and its job is to let an operator
@@ -3458,7 +6630,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // `due` CTE names only the served job ids, so an unserved run is never claimed at all rather
       // than claimed and finalized `failed` with handler_not_found, and an unserved backlog cannot
       // starve served runs out of a batch.
-      ...(jobHandlers !== null && jobHandlers.servedJobIds.length > 0
+      ...(executableJobIds.length > 0
         ? {
             jobEngine: new PostgresJobRunEngine(conn, jobHandlers.registry, {
               ...schemaOpt,
@@ -3469,24 +6641,182 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                   err,
                 ),
             }),
-            jobServes: { jobIds: jobHandlers.servedJobIds },
+            jobServes: { jobIds: executableJobIds },
           }
         : {}),
       ...schemaOpt,
       ...(workerConfig !== undefined ? { config: workerConfig } : {}),
       events: consoleWorkflowWorkerEvents(),
     });
-    // `meta.job_runs`, `meta.dead_letter_jobs` and `meta.job_costs` each carry one `ALL`-scope
-    // tenant-isolation policy and no platform arm, while the fleet is deliberately cross-tenant. As a
-    // non-owner with no tenant context the claim matches **0 rows** and `executeJobRun` answers
-    // `not_claimable` — observed live — and neither is an error: an empty claim is what an empty
-    // queue looks like. So a fleet that can never execute anything reads exactly like an idle one,
-    // which is why this asks the catalog (RLS enabled, role bypass, ownership) rather than counting
-    // rows. The queue tables are always in `meta`, independent of the entity `--schema`.
+    // `meta.job_runs` carries one `ALL`-scope tenant-isolation policy and no platform arm, so the job
+    // worker claims **per tenant** — the tenant list from `meta.tenants` (no RLS), then each tenant's
+    // queue under its own context — which works for the confined serving role (ADR-0424) and an
+    // exempt one alike. A confined session is therefore the expected state and said as such; what is
+    // still a finding is a queue table with RLS off, or one that does not exist. Asked of the catalog
+    // rather than by counting rows, because an empty queue and an invisible one both count 0.
     const queueVisibility = await probeJobQueueVisibility(conn);
-    if (queueVisibility.visibility !== "visible") {
-      console.warn(`[jobs] job queue not visible to this connection: ${queueVisibility.detail}`);
+    if (queueVisibility.visibility === "confined_by_rls") {
+      console.log(
+        `[jobs] row-level security confines '${queueVisibility.role}' on meta.job_runs, so the job ` +
+          "worker claims one tenant at a time under each tenant's own context, each inside its own savepoint" +
+          " in one transaction per poll; a tenant whose claim raises is rolled back and named, and the" +
+          " others are still claimed. A suspended, archived or pending_deletion tenant is still claimed," +
+          " and its runs are refused by the writer, not left pending",
+      );
+    } else if (queueVisibility.visibility !== "visible") {
+      console.warn(`[jobs] job queue: ${queueVisibility.detail}`);
     }
+  }
+  // Notices about work nobody watched happen (ADR-0500): a job run that ended `failed` or
+  // `dead-lettered` becomes one inbox notice to the tenant's administrators naming the remedy, and
+  // `--unusual-entries-scan-hours` runs the review on its own and tells its reviewers once per set
+  // of findings. Both ride the ordinary notification ledger, so they are delivered by the drain,
+  // counted unread and marked read like any other notice — which is also why a deployment with no
+  // drain is told that the notices will sit queued.
+  let automationNotices: AutomationNoticeScheduler | null = null;
+  const automationProducers: DispatchProducer[] = [];
+  {
+    const scanHours = options.unusualEntriesScanHours;
+    const wantsFailures = jobWorkerExecutes;
+    const wantsScan = scanHours !== null && gateway.unusualEntriesScan !== null;
+    if (scanHours !== null && gateway.unusualEntriesScan === null) {
+      console.warn(
+        "[automation] --unusual-entries-scan-hours is set and no unusual-entries review is mounted" +
+          " on this deployment's gateway; no scan runs",
+      );
+    }
+    if ((wantsFailures || wantsScan) && conn !== undefined) {
+      const notices = notificationStore ?? new PostgresNotificationStore(conn, schemaOpt);
+      const resolver =
+        recipientResolver ??
+        new PostgresRecipientResolver(conn, { ...schemaOpt, adminRoles: options.notificationAdminRoles });
+      const scanPlan: UnusualEntriesScanPlan | null =
+        wantsScan && scanHours !== null
+          ? {
+              resolve: async (tenantId) => {
+                const cache = gatewayCache;
+                if (cache === null) return gateway.unusualEntriesScan;
+                const resolved = await cache.serverFor(tenantId);
+                if (resolved.kind === "server") return resolved.server.unusualEntriesScan;
+                if (resolved.kind === "none") return gateway.unusualEntriesScan;
+                console.warn(
+                  `[automation] tenant ${tenantId}'s own activated manifest cannot be served` +
+                    ` (${resolved.reason}), so its unusual-entries scan did not run`,
+                );
+                return null;
+              },
+              actorRoles: options.jobActorRoles,
+              reviewerRoles: options.unusualEntriesRoles,
+              reviewers: {
+                usersHolding: async (tenantId, roles) => {
+                  const seen = new Set<string>();
+                  for (const roleSlug of roles) {
+                    for (const r of await resolver.resolveAudience(tenantId, {
+                      kind: "role_in_tenant",
+                      tenantId,
+                      roleSlug,
+                    })) {
+                      seen.add(r.userId);
+                    }
+                  }
+                  return [...seen];
+                },
+              },
+              everyMs: scanHours * 60 * 60 * 1000,
+            }
+          : null;
+      if (wantsFailures) automationProducers.push("job_failure");
+      if (scanPlan !== null) automationProducers.push("unusual_entries_scan");
+      automationNotices = new AutomationNoticeScheduler({
+        tenants: new PostgresTenantSource(conn, schemaOpt),
+        notices: notices,
+        failures: wantsFailures
+          ? new PostgresFailedJobRunSource(
+              conn,
+              (row) =>
+                console.error(
+                  `[automation] a failed job run ${row.identity ?? "(unidentified)"} could not be read and was not announced: ${row.detail}`,
+                ),
+              metaSchema,
+            )
+          : null,
+        scan: scanPlan,
+        onNotice: (e) =>
+          console.log(
+            `[automation] tenant ${e.tenantId}: ${e.kind === "job_failed" ? `job run ${e.subject} failed` : `unusual entries ${e.subject}`}` +
+              ` → ${e.recipients.toString()} notice(s) queued`,
+          ),
+        onScan: (e) =>
+          console.log(
+            `[automation] tenant ${e.tenantId}: unusual-entries scan found ${e.findings.toString()} finding(s)` +
+              (e.complete ? "" : " (incomplete: a read reached its ceiling)"),
+          ),
+        onError: (err, where) =>
+          console.error(
+            `[automation] ${where.pass} pass failed${where.tenantId !== null ? ` for tenant ${where.tenantId}` : ""}`,
+            err,
+          ),
+      });
+      const parts: string[] = [];
+      if (wantsFailures) parts.push("a failed or dead-lettered job run notifies the tenant's administrators");
+      if (scanPlan !== null) {
+        parts.push(
+          `the unusual-entries scan runs every ${(scanHours ?? 0).toString()}h as ${options.jobActorRoles.join(", ")}` +
+            ` and notifies holders of ${options.unusualEntriesRoles.join(", ")} once per set of findings`,
+        );
+      }
+      const drained = options.notificationDrainMs !== null;
+      const line =
+        `[automation] ${parts.join("; ")}` +
+        (drained
+          ? ""
+          : " — but no --notification-drain-ms is mounted, so these notices are recorded and never delivered to an inbox");
+      if (drained) console.info(line);
+      else console.warn(line);
+      // The reviewer roles are named by the operator, so each counts. The administrators' set is
+      // defaulted by the CLI (erp_admin, tenant_admin, platform_admin) whether or not the pack
+      // declares those roles, so only the ones this deployment's manifest declares are checked:
+      // warning about `tenant_admin` on an erp-core deployment, where nobody can hold it as an ERP
+      // role, would teach people to ignore the line (found live).
+      const declaredRoles = new Set(Object.keys(manifest.roles ?? {}));
+      const inboxRoles = notificationListGrant(options.readStateRoles, options.aiDesignRoles).roles;
+      const unreadable = notifiedRolesWithoutInbox(
+        [
+          ...(scanPlan !== null ? options.unusualEntriesRoles : []),
+          ...(wantsFailures ? options.notificationAdminRoles.filter((r) => declaredRoles.has(r)) : []),
+        ],
+        inboxRoles,
+      );
+      if (unreadable.length > 0) {
+        console.warn(
+          `[automation] ${unreadable.join(", ")} ${unreadable.length === 1 ? "is" : "are"} notified and not granted the` +
+            ` inbox (${inboxRoles.length > 0 ? inboxRoles.join(", ") : "nobody"}), so a person holding only` +
+            ` ${unreadable.length === 1 ? "that role" : "those roles"} cannot open the notice; add a --read-state-role for each`,
+        );
+      }
+    } else if (options.workflowWorkers && !wantsFailures && conn !== undefined) {
+      console.info("[automation] no job this deployment runs, so no failed-job notices");
+    }
+  }
+  for (const { level, line } of formatNotificationChannelSurvey(
+    surveyNotificationChannels({
+      registeredChannels: senderWiring.registry.channels(),
+      // The producers that originate a dispatch: the design-review notifier, wired inside
+      // `options.designReview && conn !== undefined` and only when the notification store exists,
+      // and ADR-0500's two notices, exactly when their scheduler was built with them. The digest
+      // summary re-emits a pooled dispatch's channel and so originates none.
+      mountedProducers: new Set<DispatchProducer>([
+        ...(options.designReview && conn !== undefined && notificationStore !== null
+          ? (["design_review_decision"] as const)
+          : []),
+        ...automationProducers,
+      ]),
+      drainMounted: options.notificationDrainMs !== null && conn !== undefined,
+      storeKind: options.store,
+    }),
+  )) {
+    if (level === "warn") console.warn(line);
+    else console.info(line);
   }
   // In-process dangling-link prune sweep: periodically prune every active tenant's orphaned m2m
   // association links from the JSONB store. Enabled by --prune-links-ms over the JSONB pg store
@@ -3521,34 +6851,115 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         "[platform] --deletion-runner-ms requires --deletion-capabilities (an unattended deletion " +
           "signs a proof nobody reviews); skipping",
       );
+    } else if (options.deletionSubjectScope === null) {
+      // Refused on `--deletion-capabilities`' own argument, one question across: that flag says what
+      // the deployment *holds*, and this one says what a verified request *reaches*. The runner used
+      // to answer it by hardcoding `data_subject_erasure`, so every scheduled deletion destroyed the
+      // whole tenant under a signed claim that one person's data was erased — unattended, and with
+      // the proof internally consistent, since the kind's only refinement is that it reference a
+      // request and the request names a subject. No default is safe: `tenant` destroys every
+      // subject's data when one asks, and the alternative is refused at parse because nothing can
+      // perform it.
+      console.warn(
+        "[platform] --deletion-runner-ms requires --deletion-subject-scope (a verified request " +
+          "erases the whole tenant here, and the proof has to say so); skipping",
+      );
     } else {
       const runConn = conn;
+      // The pipeline's connection (ADR-0453); the request store stays on the serving `runConn`.
+      const pipelineConn = deletionPipelineConn ?? conn;
       const runnerCapabilities = deletionCapabilities;
+      // Hoisted, not read through `options` at the call site: the kind is chosen inside the `run`
+      // closure, where the `else if (… === null)` guard above does not narrow.
+      const runnerKind = TENANT_WIDE_KIND_BY_SCOPE[options.deletionSubjectScope];
       const emitter = auditEmitter;
-      const tombstones = new PostgresTombstoneStore(runConn, auditChainProducer, schemaOpt);
+      const tombstones = new PostgresTombstoneStore(pipelineConn, auditChainProducer, schemaOpt);
       const requests = new PostgresDeletionRequestStore(runConn, schemaOpt);
       const tenantStore = new PostgresTenantStore(runConn);
+      const runnerTenantState = buildTenantStateMover(tenantStore, {
+        onNoMatch: ({ tenantId }) =>
+          console.warn(`[platform] tenant ${tenantId} was not pending_deletion; nothing to restore`),
+      });
       const registry = (): TenantColumnStoreRegistry | null => tenantStoreRegistry;
       const executedBy = options.deletionRunnerExecutedBy ?? DEFAULT_DELETION_EXECUTED_BY;
-      const approvedBy = options.deletionRunnerApprovedBy ?? DEFAULT_DELETION_APPROVED_BY;
+      // The approver is no longer configured here (H-05): it is each request's verifier, a
+      // principal who authenticated to make that act, and the runner refuses one equal to itself.
+      //
+      // The runner supplies no attestations, so a subsystem the capabilities require to attest and
+      // the pipeline does not perform refuses every scheduled deletion
+      // `input/declared_subsystem_unattested` before the transaction opens, so the request is
+      // released with backoff and the tenant stays `pending_deletion` (ADR-0477). That is a fact
+      // about this boot's declaration, so it is said here, once, rather than discovered per request.
+      const unattestable = requiredSubsystemsFor(runnerCapabilities).filter(
+        (s) => !(PIPELINE_PERFORMED_SUBSYSTEMS as readonly string[]).includes(s),
+      );
+      if (unattestable.length > 0) {
+        console.warn(
+          `[deletion] runner: --deletion-capabilities requires an attestation for ` +
+            `${unattestable.join(", ")}, which the runner cannot supply, so every scheduled deletion ` +
+            "will be refused input/declared_subsystem_unattested and released for retry, with the " +
+            "tenant left pending_deletion until the declaration is fixed; declare each " +
+            "absent or present_not_erased as is true of this deployment, or delete through " +
+            "--tenant-deletion-routes with the attestation in the body",
+        );
+      }
+      console.log(
+        `[deletion] runner grace: ${options.deletionGraceDays.toString()} day(s) between verify and ` +
+          "execution — rejecting a request inside that window cancels it; the wait yields to the " +
+          "Article 12(3) deadline (--deletion-grace-days)",
+      );
       const runner = new DeletionRunner({
         store: requests,
         executedBy,
-        approvedBy,
+        graceMs: options.deletionGraceDays * 86_400_000,
+        onUnreadableRequest: (row) =>
+          console.error(
+            `[deletion] request row unreadable (${row.requestId ?? "id unreadable"}): ${row.detail}`,
+          ),
         newTombstoneId: () => newTombstoneId(randomUUID()),
         capabilities: runnerCapabilities,
+        // A final refusal rejects the request, so the tenant the verify route made read-only is
+        // restored here as the synchronous route and the reject route restore it (ADR-0453). A
+        // released request is not rejected and does not reach this: its deletion is still owed.
+        restoreTenantAfterRejection: async ({ requestId, tenantId }) => {
+          const { fromState } = await runnerTenantState.restore(tenantId);
+          await recordTenantLifecycle(lifecycleEvents !== null ? { lifecycleEvents } : {}, {
+            tenantId,
+            action: "restore",
+            fromState,
+            occurredAt: new Date().toISOString(),
+            reason: `deletion request ${requestId} refused`,
+            actorUserId: executedBy,
+            source: "deletion",
+          });
+        },
         run: async (input) => {
           const outcome = await deleteTenantAtomically(
-            runConn,
+            pipelineConn,
             tombstones,
             eraseTenantSchemaWithin,
             {
               tenantId: input.tenantId,
               tombstoneId: input.tombstoneId,
               bootSchema: deletionBootSchema,
-              // Unattended, so always the data subject's erasure — never a commercial wind-down,
-              // which is a decision a person makes through the synchronous route.
-              kind: "data_subject_erasure",
+              preflight: buildDeletionPreflight(),
+              ...(objectStorageEraser !== null ? { objectStorage: objectStorageEraser } : {}),
+              /*
+               * `tenant_deletion`, from the deployment's `--deletion-subject-scope` declaration —
+               * **not** `data_subject_erasure`, which is what stood here.
+               *
+               * The old comment read "unattended, so always the data subject's erasure", and it was
+               * naming the *request's* subject rather than what the erasure does: this pipeline
+               * empties every table carrying the tenant's id and drops its schema, so the proof said
+               * one person's data had been erased over the destruction of every person's. It is
+               * refused at the pipeline's `input` stage now, which is why this had to move rather
+               * than merely being documented.
+               *
+               * The subject is not lost — `relatedDeletionRequestId` is carried below and the
+               * request holds a required `subjectIdentifier`, so the proof still says who asked.
+               * What it no longer says is that only their data went.
+               */
+              kind: runnerKind,
               executedBy: input.executedBy,
               approvedBy: input.approvedBy,
               capabilities: input.capabilities,
@@ -3581,6 +6992,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // they are errors in the log even though the tick itself succeeded.
           if (result.outcome === "aborted" || result.outcome === "completed_unrecorded") {
             console.error(`${line} — needs reconciliation: ${result.detail ?? "no detail"}`);
+          } else if (result.outcome === "refused_retryable") {
+            // Released back to `verified` (ADR-0453): said every tick it recurs, because it is a
+            // standing condition of the deployment and the deadline is still running.
+            console.warn(`${line} — released for retry: ${result.detail ?? "no detail"}`);
           } else if (result.outcome !== "not_claimed") {
             console.log(line);
           }
@@ -3606,7 +7021,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                   entityId: result.tenantId,
                   actor: auditActor({ userId: executedBy }),
                   after: {
-                    approvedBy,
+                    approvedBy: result.approvedBy,
                     tombstoneId: result.tombstoneId,
                     relatedDeletionRequestId: result.requestId,
                     tenantRetired: row !== null,
@@ -3635,14 +7050,43 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ...(options.deletionSweepStallAfter !== null
           ? { stallAfterAttempts: options.deletionSweepStallAfter }
           : {}),
+        // The Article 12(3) sweep (ADR-0387), which needs no flag to run: its cadence is derived
+        // from this scheduler's own interval and it is on by default, because off is the condition
+        // it exists to end. The findings' sentences come out through the reconciler's
+        // `onDeadlineFinding` below; this line is the coverage claim, reported even when the page
+        // is clean because "nothing is late" cannot be read off a missing log line (ADR-0372).
+        onDeadlineSweep: (page) =>
+          console.error(
+            `[deletion] article 12(3) sweep: examined ${page.examined.toString()}` +
+              // Beside `examined` rather than folded into it, and printed even at zero: a page
+              // where nothing was assessable is not a page where nothing is late, and the two read
+              // identically without this (`examined 0, 0 finding(s)`).
+              `, ${page.unreadable.toString()} unreadable` +
+              `, ${page.findings.length.toString()} finding(s)` +
+              `, horizon ${page.warningDays.toString()}d` +
+              `${page.complete ? "" : " (page cut — more requests than one page)"}`,
+          ),
         // The repair half (ADR-0322). Conclusive verdicts only: a scheduler may record a deletion
         // that demonstrably happened, and may never reject a request on the *absence* of evidence.
         reconciler: new DeletionReconciler({
           requests,
           tombstones,
           retire: async (tenantId) => (await tenantStore.setStatus(tenantId, "deleted")) !== null,
+          onUnreadableRequest: (row) =>
+            console.error(
+              `[deletion] request row unreadable (${row.requestId ?? "id unreadable"}): ${row.detail}`,
+            ),
+          // One sentence, one producer — see the route wiring above for why this is a call and not
+          // a second interpolation.
+          onDeadlineFinding: (finding) =>
+            console.error(`[deletion] ${formatDeadlineFinding(finding)}`),
           ...(options.deletionStrandedAfterMs !== null
             ? { strandedAfterMs: options.deletionStrandedAfterMs }
+            : {}),
+          // One horizon for both reconcilers, so the route's answer and the scheduler's sweep
+          // cannot disagree about which requests are close to their deadline.
+          ...(options.deletionWarningDays !== null
+            ? { deadlineWarningDays: options.deletionWarningDays }
             : {}),
         }),
         intervalMs: options.deletionRunnerMs,
@@ -3710,6 +7154,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               progress.lapsCompleted,
               page.examined,
               page.findings.map((f) => [f.tombstoneId, f.detail]),
+              // In the fingerprint, so a page whose only change is a refused row is not read as a
+              // repeat and suppressed. Before this the sweep could not report one at all: one
+              // unparseable proof threw out of `scanAll` and ended the lap.
+              page.unreadable.map((u) => [u.identity, u.detail]),
             ]);
             if (fingerprint === last) return;
             last = fingerprint;
@@ -3725,15 +7173,31 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 ` ${(progress.examinedLastLap ?? 0).toString()} proof(s) verified`
               : `lap ${(progress.lapsCompleted + 1).toString()} in progress,` +
                 ` ${progress.examinedThisLap.toString()} proof(s) verified so far`;
-            if (page.findings.length === 0) {
+            // A refused row is named with the findings and never instead of "clean", because the
+            // two are different claims: `findings: []` beside a non-empty `unreadable` is "nothing
+            // was found in what could be read", and calling that clean is the silence this sweep
+            // exists to end. It is not a `TombstoneAudit` either — that shape carries a
+            // `verifyStoredEvidence` result, which cannot be computed for a row nobody could
+            // represent — so it is listed on its own axis.
+            const refused = page.unreadable.map(
+              (u) => `  ${u.identity ?? "<unidentified>"} UNREADABLE: ${u.detail}`,
+            );
+            if (page.findings.length === 0 && refused.length === 0) {
               console.info(`[platform] tombstone sweep: ${lap}, clean`);
               return;
             }
+            const counts = [
+              page.findings.length > 0 ? `${page.findings.length.toString()} UNPROVEN` : null,
+              refused.length > 0 ? `${refused.length.toString()} UNREADABLE` : null,
+            ].filter((part): part is string => part !== null);
             console.error(
-              `[platform] tombstone sweep: ${lap}, ${page.findings.length.toString()} UNPROVEN —\n` +
-                page.findings
-                  .map((f) => `  ${f.tombstoneId} (${f.reference}) tenant=${f.tenantId}: ${f.detail}`)
-                  .join("\n"),
+              `[platform] tombstone sweep: ${lap}, ${counts.join(" + ")} —\n` +
+                [
+                  ...page.findings.map(
+                    (f) => `  ${f.tombstoneId} (${f.reference}) tenant=${f.tenantId}: ${f.detail}`,
+                  ),
+                  ...refused,
+                ].join("\n"),
             );
           };
         })(),
@@ -3848,6 +7312,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         digests: digestStore,
         deliveries: deliveryStore,
         dispatches: new PostgresNotificationStore(conn, schemaOpt),
+        onUnreadable: (row, tenantId) =>
+          console.error(
+            `[notifications] digest ${row.identity ?? "(unidentified)"} for tenant ${tenantId}` +
+              ` could not be read and was not assembled: ${row.detail}`,
+          ),
         onError: (err, tenantId) =>
           console.error(`[notifications] digest assembly failed for tenant ${tenantId}`, err),
       },
@@ -3858,6 +7327,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           adminRoles: options.notificationAdminRoles,
         }),
         senders: senderWiring.registry,
+        // An approved template renders into the provider's message; with none, or with a placeholder
+        // the ledger cannot fill (it stores only the variables' digest), the provider's own
+        // identifier-only notice is sent.
+        content: templateContentSource(new PostgresTemplateStore(conn, schemaOpt)),
         digests: digestStore,
         // Quiet hours + digest cadence are live tenant settings, so an admin can change them
         // without a redeploy; an absent or malformed policy means "send now", never a stall.
@@ -3865,6 +7338,14 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           parseNotificationPolicy((await settingsStore.get(tenantId)).notifications),
         onError: (err, tenantId) =>
           console.error(`[notifications] drain failed for tenant ${tenantId}`, err),
+        // A dispatch row the contract refuses is a notification nobody will ever send, so it is an
+        // error and not an info: before this it ended the tenant's whole tick, and now it is skipped
+        // and this line is the only trace of it. It recurs every tick until the row is repaired,
+        // which is the honest signal for a standing condition.
+        onUnreadable: (row, tenantId) =>
+          console.error(
+            `[notifications] unreadable dispatch row tenant=${tenantId} id=${row.identity ?? "<unidentified>"}: ${row.detail}`,
+          ),
       },
       tenantSource: new PostgresTenantSource(conn, schemaOpt),
       intervalMs: options.notificationDrainMs,
@@ -3892,13 +7373,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ? new PostgresEntityStore(conn, schemaOpt)
         : store;
     if (store instanceof ColumnMappedEntityStore && conn !== undefined) {
-      tenantStoreRegistry = new TenantColumnStoreRegistry(conn, {
+      tenantStoreRegistry = new TenantColumnStoreRegistry(columnConn ?? conn, {
+        // Created as a narrow NOLOGIN owner the serving role SET ROLEs to, when one is declared
+        // (ADR-0491): the confined serving role cannot create a schema, and the deletion role must be
+        // able to drop one without inheriting the serving role's catalog grants.
+        ...(tenantSchemaOwner !== null ? { schemaOwnerRole: tenantSchemaOwner } : {}),
         // The same resolver the boot store got, so a tenant's key is derived from the one
         // deployment secret and cached once. Absent when this deployment encrypts nothing, in
         // which case a tenant activating a manifest with a classified field is refused by the
         // store's own constructor — named, rather than 500ing on their first PHI write.
         ...(columnKey !== undefined ? { encryptionKey: columnKey } : {}),
-        onApplication: (application) => {
+        onApplication: (application, refusal) => {
           if (application.applied) {
             console.info(
               `[tenant-schema] ${application.tenantId} applied to ${application.schema}` +
@@ -3912,24 +7397,25 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             // defect `onUniqueIndexRefused` exists to prevent on the boot store, one path over.
             for (const refusal of application.uniqueIndexRefusals) {
               console.error(
-                `[unique] tenant ${application.tenantId} (${application.schema})` +
-                  ` ${refusal.entity}: a declared unique field is NOT enforced — the index could` +
-                  ` not be created and the duplicate rows are already there: ${refusal.detail}.` +
-                  ` Deduplicate, then run: ${refusal.sql}`,
+                formatUniqueIndexRefusal(`tenant ${application.tenantId} (${application.schema})`, refusal),
               );
             }
             return;
           }
-          // A refusal is not a failure to report once and forget: the tenant is being served from
-          // the fallback store until an operator runs the reported SQL, so it is logged loudly with
-          // the reason attached.
-          const blocking = application.changes.filter((c) => c.blocking);
-          console.error(
-            `[tenant-schema] ${application.tenantId} REFUSED; serving from the JSONB fallback. ` +
-              blocking.map((c) => `${c.table}.${c.column ?? "-"}: ${c.detail}`).join("; "),
-          );
+          // A refusal is not a failure to report once and forget: the tenant is served something
+          // other than what they activated until an operator runs the reported SQL, so it is logged
+          // loudly, saying which something — see `formatTenantSchemaRefusal`.
+          console.error(formatTenantSchemaRefusal(application, refusal));
         },
       });
+      // Read back from the registry rather than the variable, so the line states what it will do.
+      const owner = tenantStoreRegistry.schemaOwnerRole;
+      const said = formatTenantSchemaOwner(
+        owner,
+        owner === null ? null : await probeTenantSchemaOwner(columnConn ?? conn, owner),
+      );
+      if (said.level === "info") console.info(`[tenant-schema] ${said.line}`);
+      else console.warn(`[tenant-schema] ${said.line}`);
     }
     // One router *per tenant*, not one for the deployment, and that is the whole reason this is a
     // function rather than a value. Without `encryptedEntities` the fallback is a silent downgrade
@@ -3955,21 +7441,57 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           });
     gatewayCache = new TenantGatewayCache({
       source: manifestStore,
+      // The same object `roleDirectory` reads, so the set a membership warning names and the set
+      // the tenant is actually served are one resolution rather than two.
+      lineage: tenantLineage,
       // Tenant gateways mirror the default server's cross-cutting wiring — extra routes (AI
       // design, platform admin), the subscription gate, the residency guard, the per-request
       // observer chain (SLO burn/latency, usage metering, audit chain), write effects and job
       // invocation — so activating a custom manifest never drops a tenant out of enforcement,
-      // billing, or the tamper-evident audit trail. Only the deployment-wide singletons that
-      // are not per-request (the Stripe webhook + billing-portal routes) stay on the default
-      // server, which still handles them for every tenant.
+      // billing, or the tamper-evident audit trail. Only the Stripe webhook stays on the default
+      // server, because it is matched ahead of the gateway and carries no tenant credential, so
+      // no request for it is ever routed here.
+      //
+      // That sentence used to name the billing-portal route as the second such singleton, and it
+      // is not one: `POST /v1/meta/billing-portal` is a *gateway* route called with the tenant's own
+      // credential, so it is routed to this gateway whenever the tenant has an activated manifest —
+      // where it was not registered, a 404 for the one route a lapsed tenant uses to pay.
+      //
+      // That last sentence named two exceptions and there were **four**: `idempotencyStore` and
+      // `rateLimitChecker` were absent from the literal below and are per-request, so the claim
+      // was false in exactly the direction it was written to reassure. Both are passed now. It is
+      // *not* a comment to keep in step by hand — `node.test.ts` compares this literal against
+      // `BuildOperateHttpServerOptions` field by field, so a fifth exception has to declare
+      // itself with a reason rather than arriving in prose.
       build: async (tenantManifest, tenantId): Promise<OperateHttpServer> => {
         // Provision before compiling, not on first request: `storeFor` is synchronous and does not
         // provision, so a gateway built before `ensure` resolved would route that tenant's very
         // first requests to the fallback store and then silently switch tables under them.
-        if (tenantStoreRegistry !== null) await tenantStoreRegistry.ensure(tenantId, tenantManifest);
+        //
+        // And compile against the manifest the registry is *serving*, not the one requested: a
+        // re-activation whose application is refused leaves the tenant's schema as the previous
+        // manifest built it, so that manifest and its store are the coherent pair. Compiling the
+        // requested one used to route this tenant to the JSONB fallback — reads answering absent for
+        // rows in their own tables, writes landing in another table — with a 200 on every request.
+        // A refusal this process has no applied pair for, over a schema that already holds the
+        // tenant's tables (a restart, or another replica), is refused outright: the fallback is the
+        // flip itself there, and a 503 is the one answer that is not a wrong one.
+        let served = tenantManifest;
+        // Where this tenant's records go, for the per-tenant survey (ADR-0472): a retained or a
+        // fallback serving is a fact the tenant cannot see and the operator must be told.
+        let servingKind: "applied" | "retained" | "refused" | null = null;
+        if (tenantStoreRegistry !== null) {
+          const serving = await tenantStoreRegistry.ensureServing(tenantId, tenantManifest);
+          if (serving.kind === "stranded") {
+            throw new TenantSchemaStranded(tenantId, serving.application.schema);
+          }
+          served = serving.manifest;
+          servingKind = serving.kind;
+        }
         return buildOperateHttpServer({
-          manifest: tenantManifest,
-          store: tenantStoreFor(tenantManifest),
+          manifest: served,
+          store: tenantStoreFor(served),
+          ...(preAuthLimiter !== undefined ? { preAuthLimiter } : {}),
           // The deployment's, not the tenant's: the secret is one deployment secret and the key is
           // derived per tenant inside the sealer, so an activated manifest gets sealed cursors on
           // the same terms — and the boot refusal travels with it, since this is the function that
@@ -3982,17 +7504,109 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // `unservable_field_type` in `applyTenantManifestSchema`.
           policyForEntity: sensitivePolicyForEntity,
           writeMaskMode,
+          // The per-tenant gateway gets the coverage guard too, for the reason ADR-0340 put the
+          // obligation check in `buildOperateHttpServer`: a tenant's own activated manifest can
+          // declare a settleable document, and a guard that covered only the boot manifest would
+          // leave exactly the tenant-authored one unguarded — which is the aperture class this
+          // repository keeps finding. Whether it is *built* for a given entity is decided per
+          // manifest inside `defaultWriteGuards`, so a tenant whose design declares no `Invoice`
+          // or `Bill` simply gets no guard rather than a guard over an entity it does not have.
+          allowUncoveredSettlement: options.allowUncoveredSettlement,
+          // A deployment's maker-checker rule, so a tenant's own manifest gets it on its own
+          // approve-class transitions — the rule reads transition names, not the boot pack.
+          segregationOfDuties: options.segregationOfDuties,
+          // The same recorder, so a tenant serving its own manifest has its writes recorded too.
+          ...(entityAudit !== null ? { entityAudit } : {}),
+          // The same export, answered from the tenant's own manifest and store, which is the only
+          // place that tenant's identifiers are declared.
+          ...(subjectAccess !== undefined ? { subjectAccess } : {}),
+          // The same scan, read through the tenant's own manifest grants (ADR-0499).
+          ...(unusualEntries !== undefined ? { unusualEntries } : {}),
+          // The same import routes, checked against the tenant's own manifest (ADR-0497).
+          ...(recordImport !== undefined ? { recordImport } : {}),
+          ...(billExtraction !== undefined ? { billExtraction } : {}),
+          // The same service on a tenant's own gateway (ADR-0487): the storage is the deployment's,
+          // and the grants that authorise a file are the tenant manifest's, compiled into this server.
+          ...(fileService !== null ? { files: fileService } : {}),
           // One policy layer for every gateway: a policy key is a deployment declaration and an
           // attribute is a fact about a membership in the tenant being served, so neither varies
           // with whose manifest is compiled. The per-tenant manifest's own obligations are checked
           // against `answerableKeys` by `buildOperateHttpServer`.
           ...(abac !== undefined ? { abac } : {}),
+          // The per-tenant gateway gets it too, for the reason ADR-0340 put the obligation check in
+          // `buildOperateHttpServer`: a tenant serving its own activated manifest serves the same
+          // tenant's users, so a revoked membership must stop working there as well.
+          ...(sessionRevocation !== undefined ? { sessionRevocation } : {}),
+          ...(sessionStanding !== undefined ? { sessionStanding } : {}),
+          ...(foreignTokenScopes !== undefined ? { foreignTokenScopes } : {}),
+          // And the signing keys: a key id *names its tenant*, so the lookup resolves
+          // `ctx.tenantId` from the credential exactly as an api key does. This said a signed request
+          // "is routed to a tenant's own gateway", and it is not: `resolveRequestTenant` reads an api
+          // key and a verified Bearer and neither the signature header nor the forwarded
+          // certificate, so a signed or certificate-authenticated request is served by the
+          // deployment's gateway under the deployment's manifest even for a tenant with one of their
+          // own — this item's defect on two more credential forms, latent while no compose passes
+          // `--hmac-key` or `--mtls-client`. Passed anyway, so routing them later needs no second
+          // edit here; the shape ADR-0392's addendum found live at this call site.
+          // The trust declaration is a property of the **deployment's network position**, not of a
+          // tenant, so a per-tenant gateway gets the same answer the boot one does: the hop in front
+          // of this process is the same hop whichever tenant's manifest is being served. Required at
+          // both ends, so this is a compile error if dropped rather than the silent revert the two
+          // comments below record happening twice at this very literal.
+          edgeTrust: options.trustedEdgeClientCert ? "trusted" : "untrusted",
+          // And the enrolled certificates, for the signing keys' reason and with the same caveat:
+          // an `--mtls-client` spec names its tenant, and nothing routes on it yet.
+          ...(mtlsClients.kind === "configured"
+            ? { mtlsClients: { lookup: mtlsClients.lookup, clients: mtlsClientSpecs } }
+            : {}),
+          ...(requestSigning.kind === "configured"
+            ? { requestSigning: { lookup: requestSigning.lookup, keys: hmacKeySpecs } }
+            : {}),
+          // Dropped here until review found it, and the drop was the exact shape the field was
+          // designed against: `compileOperateServer` registers `/v1/meta/openapi` unconditionally,
+          // so a tenant **does** get the route, and without this the document it serves declared
+          // none of the five paths mounted ahead of route matching — including the login, the first
+          // route any client calls. Safe in direction (the generic `surface_outside_registry` gap
+          // still fires, which is what that field's "the drop cannot lie" argument bought) and a
+          // real capability loss on the one serving path where coverage is weakest.
+          //
+          // `per_tenant_surface` gets its producer here, which is the whole reason it is declared
+          // on this call site rather than the boot one: it was a modelled value with **no**
+          // producer anywhere in the workspace — one occurrence, its own enum member — which is
+          // this repository's most-found class, committed in the increment that named it.
+          openApiCoverage: () => [
+            ...coverageFromMountedSurfaces(mountedOutOfRegistry),
+            {
+              kind: "per_tenant_surface" as const,
+              reach: "ordering" as const,
+              detail:
+                `This document describes tenant ${tenantId}'s own activated manifest, compiled by ` +
+                `its own gateway. The paths listed as outside every registry are the ` +
+                `**deployment's** and are served by the default server for every tenant; the ` +
+                `entity surface below is this tenant's alone and will differ from another ` +
+                `tenant's at the same URLs.`,
+            },
+          ],
           apiKeys,
           allocator,
           settingsStore,
+          // The same resolver, because a person's own name is a fact about them rather than about
+          // whose manifest is being compiled — and a tenant serving its own activated manifest
+          // serves that same tenant's users, so a console on that path needs the identity exactly
+          // as the boot one does.
+          ...(userIdentity !== undefined ? { userIdentity } : {}),
+          // The deployment's grant, not the tenant's: `/v1/admin/settings` is mounted on a
+          // per-tenant gateway too (`settingsStore` is passed one line up), so without this a
+          // tenant serving its own activated manifest was governed by the hardcoded `erp_admin`
+          // even where that manifest declares no such role. Which roles administer a tenant's
+          // settings is a property of the deployment, so every gateway gets the same answer.
+          adminRoles: options.adminRoles,
           ...(jwt !== null ? { jwt } : {}),
           ...(extraRoutes !== undefined ? { extraRoutes } : {}),
           ...(entitlementResolver !== undefined ? { entitlementResolver } : {}),
+          // The same Stripe client and subscription store as the boot gateway: the handler resolves
+          // the customer from `ctx.tenantId`, so one wiring serves every tenant's own gateway.
+          ...(billingPortal !== undefined ? { billingPortal } : {}),
           ...(regionGuard !== undefined ? { regionGuard } : {}),
           ...(additionalWriteEffects.length > 0 ? { additionalWriteEffects } : {}),
           ...(jobInvoker !== undefined ? { jobInvoker } : {}),
@@ -4007,6 +7621,61 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // per-tenant gateway too — one directory instance, so the cache is shared rather than
           // re-read per compiled tenant.
           ...(tenantStatusGate !== undefined ? { tenantStatusGate } : {}),
+          ...(agentDirectory !== undefined ? { agents: agentDirectory } : {}),
+          ...(agentProposals !== undefined ? { agentProposals } : {}),
+          // The deployment's replay guard and rate-limit window, which this literal did not pass —
+          // so a tenant serving its own activated manifest fell back to the per-process
+          // `InMemoryIdempotencyStore` and `InMemoryRateLimitChecker` that `buildOperateGateway`
+          // installs when either is absent. Both are **per-request**, which is what makes the
+          // omission a divergence rather than a deployment-singleton staying put: the idempotency
+          // one restores ADR-0336's exact defect (a `Map` in one process, so a retried `POST`
+          // landing on another replica or after a restart executes twice) on a deployment that
+          // declared `--idempotency-store pg`, and it is live on the shipped compose, which passes
+          // that flag and `--ai-design` — and `--ai-design` implies `--per-tenant-manifests`.
+          //
+          // One instance shared across tenants rather than one per compiled gateway, which is the
+          // same answer the boot site gives and is right for both: `PostgresIdempotencyStore`
+          // scopes every statement by tenant and `PostgresRateLimitChecker` keys its window by
+          // policy, principal and route, so the records never merge. A per-gateway instance would
+          // have been the in-memory behaviour with a database attached.
+          ...(idempotencyStore !== undefined ? { idempotencyStore } : {}),
+          ...(rateLimitChecker !== undefined ? { rateLimitChecker } : {}),
+          // The two reporting surveys, which were boot-only — so ADR-0339's write-open/read-closed
+          // asymmetry and ADR-0357's cursor disclosure were measured for the boot pack and for
+          // nothing a tenant ever authored, which is exactly the input the Architect produces.
+          // Supplied HERE and not at the boot literal: `serve()` surveys the boot manifest itself
+          // before this function is reached (its refusal has to fire before anything mounts), so
+          // passing it there would survey the same manifest twice and report it once.
+          onSurvey: (report): void => {
+            // Every boot survey, over the tenant's compiled manifest and read against the
+            // deployment's facts — one producer per sentence, every line prefixed, silent when clean.
+            const reading = formatTenantManifestSurvey(
+              tenantId,
+              surveyTenantManifest(served, report, {
+                deploymentManifest: manifest,
+                storeKind: options.store,
+                servedFrom: servedFromOf(servingKind),
+                segregationOfDuties: {
+                  enabled: options.segregationOfDuties,
+                  removalsRead: entityAudit !== null,
+                },
+                phi: { keyConfigured: columnKey !== undefined, allowPlaintextPhi: options.allowPlaintextPhi },
+                allowDanglingReferences: options.allowDanglingReferences,
+              }),
+            );
+            for (const line of reading.lines) {
+              if (reading.level === "warn") console.warn(line);
+              else console.info(line);
+            }
+            // The tenant's own manifest, which is what this gateway's effects gate on — the boot
+            // line answered for the deployment's. Silent unless it has a TaxReturn and cannot post.
+            const remittance = formatTenantTaxRemittanceWiring(tenantId, served);
+            if (remittance !== null) console.warn(remittance);
+            // Likewise the payment-allocation check: silent unless the tenant's own manifest makes
+            // every payment naming an invoice a refusal (ADR-0468).
+            const allocation = formatTenantPaymentAllocationCheck(tenantId, served);
+            if (allocation !== null) console.warn(allocation);
+          },
           defaultScheme: options.defaultScheme,
         }).httpServer;
       },
@@ -4022,16 +7691,29 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // problem greps the subsystem, and the sibling 95 lines up already logs `[tenant-schema]`.
       // The detail is log-only — the 503 names the tenant and the refusal kind and nothing else,
       // because these messages enumerate entities, fields and policy keys.
+      // "manifest is valid" was unconditional and is **false for a source throw**, which is the
+      // refusal kind this increment added: the read did not happen, so nothing about the manifest
+      // was established — and asserting it sends an operator to inspect a design when the fault is
+      // a grant on `meta.operate_tenant_manifests`. Live, the old text read "tenant … manifest is
+      // valid and its gateway could not be built (unknown): permission denied for table
+      // operate_tenant_manifests", which contradicts itself in one sentence. Keyed on the kind
+      // rather than reworded for all of them, because for the five that parse the manifest first
+      // the clause is true and load-bearing: it is what tells an operator not to look there.
       onBuildRefused: (tenantId, kind, detail) =>
         console.error(
-          `[tenant-gateway] tenant ${tenantId} manifest is valid and its gateway could not be ` +
-            `built (${kind}); their requests get 503 until this is resolved: ${detail}`,
+          `[tenant-gateway] tenant ${tenantId} ` +
+            (kind === "unknown"
+              ? `could not be served and nothing about their manifest was established`
+              : `manifest is valid and its gateway could not be built`) +
+            ` (${kind}); their requests get 503 until this is resolved: ${detail}`,
         ),
     });
     // Cross-replica invalidation: activation on replica A is invisible to B/C until their TTL
-    // expires. One aggregate query per interval (independent of tenant count) detects changed
+    // expires. One aggregate per interval, independent of tenant count, detects changed
     // activation watermarks — and tenants whose active manifest was archived — and drops just
-    // those cache entries.
+    // those cache entries. Since ADR-0409 that aggregate claims a platform grant
+    // transaction-locally, so an interval is four statements and one held pooled client rather
+    // than a single `query`; the tenant-count independence is unchanged.
     if (options.manifestRefreshMs !== null && conn !== undefined) {
       manifestPoller = new ManifestActivationPoller({
         source: new PostgresActivationWatermarkSource(conn, schemaOpt),
@@ -4041,9 +7723,14 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // Forget the schema too, not just the compiled gateway. A *changed* manifest has a
           // different hash and would re-apply regardless; what this catches is the re-activation of
           // an *unchanged* one, which is exactly what happens after an operator runs the SQL a
-          // refused application reported. Without it that tenant stays on the fallback store until
-          // the refusal memo expires, having already done the thing that fixes it.
-          tenantStoreRegistry?.forget(tenantId);
+          // refused application reported. Without it that tenant stays on whatever the refusal left
+          // them — the last applied manifest, the fallback store or a 503 — until the refusal memo
+          // expires, having already done the thing that fixes it.
+          //
+          // `forgetApplication` and not `forget`: a re-activation is a reason to re-apply, not
+          // evidence the schema is gone, so the last applied store keeps serving until the new
+          // application succeeds. `forget` also drops that store, which is right only for an erasure.
+          tenantStoreRegistry?.forgetApplication(tenantId);
           console.info(`[manifest-refresh] tenant ${tenantId} activated elsewhere; cache invalidated`);
         },
         onError: (err) => console.error("[manifest-refresh] poll error", err),
@@ -4054,6 +7741,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         defaultDispatch: (raw, body) => httpServer.dispatch(raw, body),
         cache: gatewayCache,
         apiKeys,
+        // The same `JwtVerifyConfig` every gateway authenticates with, so a browser session — which
+        // carries its tenant only in the token's claim — reaches its tenant's own gateway. Without
+        // it every JWT without an `x-tenant-id` header was served the deployment's manifest.
+        verifyBearer: jwt !== null ? bearerTenantVerifier(jwt) : null,
+        // Before the Bearer is verified, and the request marked so the server it reaches does not
+        // count it again (ADR-0473, closing ADR-0449 Q6).
+        ...(preAuthLimiter !== undefined ? { preAuthLimiter } : {}),
       }),
     };
   }
@@ -4129,6 +7823,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         onError: (err, target) =>
           console.error(`[bounce-webhook] store failure for tenant ${target.tenantId}`, err),
       });
+      mountedOutOfRegistry.add("bounce_webhook");
       const inner = dispatchTarget;
       dispatchTarget = {
         dispatch: async (raw, body): Promise<RawHttpResponse> =>
@@ -4168,29 +7863,54 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // Wrapped *before* the health block so the probes end up outermost. Order matters only in that
   // an unauthenticated probe must not be able to reach anything slower than itself; both return
   // null for a path that is not theirs, so neither can shadow the other.
-  if (credentialAuth?.ok === true && conn !== undefined) {
+  // `conn !== undefined` is kept beside the store check and is not redundant: it is what narrows
+  // `conn` for the `PostgresUserStore` below, and `credentialStore !== null` implies it only to a
+  // reader and not to the compiler.
+  if (credentialAuth?.ok === true && conn !== undefined && credentialStore !== null) {
     const material = credentialAuth.material;
-    const credentialStore = new PostgresCredentialStore(conn, schemaOpt);
     // The membership read is `PostgresUserStore.membershipFor`, which already carries the
     // `withTenantContext` and the strict `scopeFilter` that table's single `ALL`-scope policy
     // requires. A second spelling of a scoped read is how two of them drift.
     const userStore = new PostgresUserStore(conn, schemaOpt);
-    const lockout = parseLoginLockout(
-      options.loginLockoutAttempts ?? DEFAULT_LOGIN_LOCKOUT_ATTEMPTS,
-      options.loginLockoutSeconds ?? DEFAULT_LOGIN_LOCKOUT_SECONDS,
-    );
+    // The one result hoisted above the credential routes, which enforce the same lock.
+    const lockout = loginLockout;
     const ttl = options.sessionTokenTtl ?? DEFAULT_SESSION_TOKEN_SECONDS;
+    // The whole row's role list since ADR-0369, where this returned `primaryRole` alone and
+    // was the producer half of the two truncations that made `secondary_roles` reach no
+    // authorization decision. `MembershipRecord.secondaryRoles` has carried the column since
+    // ADR-0335 and `rowToMembership` has mapped it; nothing read it here.
+    // Named, because single sign-on (ADR-0490) resolves a session's roles through this same reader.
+    const roleForMembership: MembershipRoleResolver = async (tenantId, userId) => {
+      const membership = await userStore.membershipFor(tenantId, userId);
+      if (membership === null || membership.status !== "active") return null;
+      return {
+        primaryRole: membership.primaryRole,
+        secondaryRoles: membership.secondaryRoles,
+      };
+    };
+    // Named for the same reason: a single sign-on is exchanged for exactly this token, through this
+    // mint, so a second spelling of the issuer, audience, lifetime or key could not drift from it.
+    const mintLoginSession = (outcome: Extract<LoginOutcome, { ok: true }>): MintedToken =>
+      mintSessionToken({
+        issuer: options.jwtIssuer ?? "",
+        audience: options.jwtAudience ?? "",
+        userId: outcome.userId,
+        tenantId: outcome.tenantId,
+        roles: outcome.roles,
+        sessionEpoch: outcome.sessionEpoch,
+        now: new Date(),
+        lifetimeSeconds: ttl,
+        kid: material.kid,
+        signingSeedBase64: material.signingSeedBase64,
+        publicKeyBase64: material.publicKeyBase64,
+      });
     const login = buildAuthTokenInterceptor({
       verify: (request) =>
         verifyLogin({
           request,
           store: credentialStore,
           pepper: material.pepper,
-          roleFor: async (tenantId, userId) => {
-            const membership = await userStore.membershipFor(tenantId, userId);
-            if (membership === null || membership.status !== "active") return null;
-            return membership.primaryRole;
-          },
+          roleFor: roleForMembership,
           lockout,
           now: new Date(),
           // `blocksReads` called, not restated: one vocabulary of five tenant states
@@ -4198,60 +7918,154 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // A status this build does not know answers **true** — the column's CHECK can be wider
           // than the contract on a database the catalog has not caught up with, and an unknown
           // state must not admit a session.
-          tenantBlocksAccess: (status) =>
-            (TENANT_LIFECYCLE_STATES as readonly string[]).includes(status)
-              ? blocksReads(status as TenantLifecycleState)
-              : true,
+          tenantBlocksAccess: loginTenantBlocksAccess,
         }),
-      mint: (outcome) =>
-        mintSessionToken({
-          issuer: options.jwtIssuer ?? "",
-          audience: options.jwtAudience ?? "",
-          userId: outcome.userId,
-          tenantId: outcome.tenantId,
-          role: outcome.role,
-          now: new Date(),
-          lifetimeSeconds: ttl,
-          kid: material.kid,
-          signingSeedBase64: material.signingSeedBase64,
-          publicKeyBase64: material.publicKeyBase64,
-        }),
-      onSuccess: async (userId, rehashTo) => {
+      mint: mintLoginSession,
+      onSuccess: async (userId, rehash) => {
         await credentialStore.recordSuccess(userId);
-        if (rehashTo !== null) {
+        if (rehash !== null) {
           // Ordered after the success record and in its own statement, because an upgrade that
           // failed must not cost the user their login or their counter reset. A hash left at the
-          // old parameters is the state we were already in.
-          await credentialStore.setCredential(userId, rehashTo);
-          console.info(`[auth] user ${userId} credential re-hashed at current scrypt parameters`);
+          // old parameters is the state we were already in. `rehashCredential` and not
+          // `setCredential`: the same password re-hashed is not a password change, so it must not
+          // end the session this very login is minting, and it lands only if the hash is still the
+          // one this login verified.
+          const landed = await credentialStore.rehashCredential(userId, rehash.from, rehash.to);
+          console.info(
+            landed
+              ? `[auth] user ${userId} credential re-hashed at current scrypt parameters and pepper`
+              : `[auth] user ${userId} credential not re-hashed: it changed after this login read it`,
+          );
         }
       },
-      onFailure: (userId) =>
-        credentialStore
-          .recordFailure(userId, lockout.attempts, lockout.seconds)
-          .then((r) => {
-            if (r.lockedUntil !== null) {
-              console.warn(
-                `[auth] user ${userId} locked until ${r.lockedUntil}` +
-                  ` after ${r.failedAttempts.toString()} consecutive failures`,
-              );
-            }
-          }),
+      admission: loginAdmission,
+      // `--credential-login` is refused without a Postgres store, so the emitter is always here;
+      // `null` stays expressible because the field states the claim rather than defaulting it.
+      audit: auditEmitter !== null ? buildLoginAuditRecorder(auditEmitter) : null,
+      onShed: buildShedReporter(loginAdmission, (line) => console.warn(line), 10_000),
       // Neither the password nor the minted token may reach a log line. The refusal reason is what
       // separates a misconfigured deployment from a wrong password, and it is the only thing an
       // operator can act on -- the caller gets one body for all ten.
       onRefusal: (info) => console.info(`[auth] login refused ${info.refusal}: ${info.detail}`),
       onError: (err) => console.error("[auth] login store failure", err),
     });
+    mountedOutOfRegistry.add("credential_login");
     const inner = dispatchTarget;
     dispatchTarget = {
-      dispatch: async (raw, body): Promise<RawHttpResponse> =>
-        (await login(raw, body)) ?? (await inner.dispatch(raw, body)),
+      dispatch: async (raw, body): Promise<RawHttpResponse> => {
+        // The login sits in front of the gateway, so the bound `OperateHttpServer.dispatch` applies
+        // never sees it — and it is the one route that verifies a password, which is the work a
+        // pre-authentication bound exists to cap. Checked only for this path: every other request
+        // falls through to the dispatch that counts it, so none is counted twice.
+        if (preAuthLimiter !== undefined && isAuthTokenPath(raw.url)) {
+          const decision = preAuthLimiter.check(raw);
+          // Marked, so a login that declines the request and falls through does not spend a second
+          // decision in the dispatch behind it (ADR-0473).
+          markPreAuthCounted(raw);
+          if (!decision.allowed) return preAuthLimitedResponse(decision.retryAfterSeconds);
+        }
+        return (await login(raw, body)) ?? (await inner.dispatch(raw, body));
+      },
     };
     console.info(
       `[auth] serving ${AUTH_TOKEN_PATH} (session ttl ${ttl.toString()}s, lockout after` +
-        ` ${lockout.attempts.toString()} failures for ${lockout.seconds.toString()}s)`,
+        ` ${lockout.attempts.toString()} failures for ${lockout.seconds.toString()}s, each attempt` +
+        ` counted before it is verified; at most ${loginAdmission.policy.concurrency.toString()}` +
+        ` password verifications at once with ${loginAdmission.policy.queue.toString()} queued and` +
+        ` ${loginAdmission.policy.perAccount.toString()} per account, the rest shed with` +
+        " Retry-After -- sized from UV_THREADPOOL_SIZE, leaving one thread for fs and dns)",
     );
+    /*
+     * One arm, not two.
+     *
+     * The first draft was a ternary with an `OFF — needs a Postgres store` branch, and that branch
+     * **cannot fire**: `--credential-login` is refused at parse under `--store memory` (*"the
+     * credential lives in meta.users and there is no such table"*), so reaching this line implies a
+     * connection, which implies the directory, which implies the gate. A check that cannot fire
+     * reads as coverage it does not provide — ADR-0361's reason for deleting `validateReports`'
+     * unreachable duplicate — and it was caught by booting the arm it claimed to describe.
+     *
+     * The figure is on the line because the figure *is* the guarantee, and it is the one an operator
+     * would otherwise assume wrong: the window is the directory's value TTL, not the session TTL
+     * printed immediately above, and the two differ by two orders of magnitude.
+     */
+    console.info(
+      `[auth] session revocation: on — a session's membership is re-read every` +
+        ` ${(DEFAULT_ABAC_TTL_MS / 1000).toString()}s, so revoking one (or suspending the user)` +
+        ` stops it within that, not at the next login ${ttl.toString()}s away`,
+    );
+    // OpenID Connect sign-in (ADR-0490), mounted inside the login's block because it is exchanged
+    // for the login's own token: the same mint, the same membership reader, the same user store.
+    if (oidcLogin?.ok === true && oidcIssuers !== null) {
+      const oidcProviders = new PostgresOidcProviderStore(conn, schemaOpt);
+      const userRecord = (r: { readonly userId: string; readonly status: string; readonly sessionEpoch: number } | null) =>
+        r === null ? null : { userId: r.userId, status: r.status, sessionEpoch: r.sessionEpoch };
+      const sso = buildOidcLoginInterceptor({
+        secret: oidcLogin.secret,
+        redirectUri: oidcLogin.redirectUri,
+        resolveTenant: (ref) => credentialStore.resolveTenant(ref),
+        // The password login's predicate itself, so the two sign-in routes cannot come to admit
+        // different tenant states (a suspended tenant is read-only, so both admit it).
+        tenantBlocksAccess: loginTenantBlocksAccess,
+        providers: oidcProviders,
+        issuers: oidcIssuers,
+        findUserByEmail: async (email) => userRecord(await credentialStore.findByEmail(email)),
+        findUserById: async (userId) => userRecord(await credentialStore.findById(userId)),
+        roleFor: roleForMembership,
+        mint: mintLoginSession,
+        onSuccess: (userId) => credentialStore.recordFederatedLogin(userId),
+        audit: auditEmitter !== null ? buildOidcLoginAuditRecorder(auditEmitter) : null,
+        clock: () => new Date(),
+        clockSkewSeconds: 60,
+        maxIssuedAgeSeconds: 600,
+        maxConcurrentExchanges: 16,
+        onRefusal: (info) => console.info(`[auth] single sign-on refused ${info.refusal}: ${info.detail}`),
+        onError: (err) => console.error("[auth] single sign-on failure", err),
+      });
+      mountedOutOfRegistry.add("oidc_start");
+      mountedOutOfRegistry.add("oidc_callback");
+      const inner = dispatchTarget;
+      dispatchTarget = {
+        dispatch: async (raw, body): Promise<RawHttpResponse> => {
+          // Both paths are unauthenticated and the callback costs a round trip to the provider, so
+          // both are counted by the pre-authentication bound the login uses — once, and marked.
+          if (preAuthLimiter !== undefined && isOidcPath(raw.url)) {
+            const decision = preAuthLimiter.check(raw);
+            markPreAuthCounted(raw);
+            if (!decision.allowed) return preAuthLimitedResponse(decision.retryAfterSeconds);
+          }
+          return (await sso(raw, body)) ?? (await inner.dispatch(raw, body));
+        },
+      };
+      console.info(`[auth] ${formatOidcLogin(oidcLogin, options.oidcAdminRoles)}`);
+      console.info(
+        `[auth] single sign-on callback ${OIDC_CALLBACK_PATH}: at most 16 code exchanges at once,` +
+          " ID tokens accepted within 60s of clock skew and 600s of issue",
+      );
+    }
+  }
+  // The public intake, in front of the gateway for the login's reason (ADR-0464). Its POST is
+  // bounded by the same per-client pre-authentication limiter the login uses, checked only for its
+  // own path so no other request is counted twice; the handler adds a process-wide ceiling.
+  if (accessRequestIntake !== null) {
+    const intake = accessRequestIntake;
+    mountedOutOfRegistry.add("access_request_terms");
+    mountedOutOfRegistry.add("access_request_intake");
+    const inner = dispatchTarget;
+    dispatchTarget = {
+      dispatch: async (raw, body): Promise<RawHttpResponse> => {
+        if (
+          preAuthLimiter !== undefined &&
+          raw.method.toUpperCase() === "POST" &&
+          isAccessRequestIntakePath(raw.url)
+        ) {
+          const decision = preAuthLimiter.check(raw);
+          markPreAuthCounted(raw);
+          if (!decision.allowed) return preAuthLimitedResponse(decision.retryAfterSeconds);
+        }
+        return (await intake(raw, body)) ?? (await inner.dispatch(raw, body));
+      },
+    };
   }
 
   {
@@ -4266,6 +8080,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           info.error ?? "",
         ),
     });
+    // Two surfaces behind one interceptor, which is why `INTERCEPTOR_KINDS` counts three mounts
+    // and five kinds are declared.
+    mountedOutOfRegistry.add("liveness");
+    mountedOutOfRegistry.add("readiness");
     const inner = dispatchTarget;
     dispatchTarget = {
       dispatch: async (raw, body): Promise<RawHttpResponse> =>
@@ -4278,12 +8096,63 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     );
   }
 
+  // What this deployment's own API description covers, said either way — including when nothing is
+  // withheld, because "we checked and found nothing" cannot be claimed from the absence of a line.
+  // Placed here rather than beside the gateway because the mounted set is only complete once every
+  // interceptor above has recorded itself, which is the same ordering `openApiCoverage`'s thunk
+  // exists for.
+  // What becomes of an incident this deployment declares, read off the escalators it built and the
+  // live registry — said either way, including when nothing declares one (P1.7).
+  console.info(
+    formatIncidentLifecycle(
+      surveyIncidentLifecycle({
+        slo: sloEnforcement,
+        integrity: integrityWiring,
+        deletion: deletionEscalation,
+        routes: gateway.routes.list(),
+      }),
+    ),
+  );
+  {
+    const surface = servedSurface({
+      registered: gateway.routes.list(),
+      mounted: mountedOutOfRegistry,
+      perTenantManifests: options.perTenantManifests,
+    });
+    const undescribable = undescribableRegisteredRoutes(surface.registered);
+    const describedCount = surface.registered.length - undescribable.length;
+    console.info(
+      `[openapi] serving ${OPENAPI_PATH} — describing ${describedCount.toString()} of ` +
+        `${surface.registered.length.toString()} registered routes; ` +
+        `${surface.outOfRegistry.length.toString()} served path(s) sit outside every route ` +
+        `registry and are declared as coverage gaps rather than described` +
+        `${surface.perTenantManifests === null ? "" : "; per-tenant manifests are served from their own registries, which this document does not enumerate"}`,
+    );
+    if (undescribable.length > 0) {
+      // A refusal rather than a gap: the handler answers 500 and names these, because a route
+      // silently absent from `paths` is a document describing a different API (ADR-0337).
+      console.error(
+        `[openapi] ${undescribable.length.toString()} registered route(s) cannot be rendered as an` +
+          ` OpenAPI path, so the document is REFUSED rather than emitted partially: ` +
+          undescribable.map((r) => r.operationId).join(", "),
+      );
+    }
+    // `auditOutOfRegistrySurfaces` is deliberately NOT called here. It compares the declaration
+    // against the mounting source **as text**, and the source is not shipped: in the built output
+    // `import.meta.url` names `dist/node.js`, so a boot-time call would read the compiler's
+    // rendering of this file and report drift on a deployment that is correct. It is a test fence,
+    // and `served-surface.test.ts` reads the real `node.ts` and `server.ts` from disk for it.
+  }
+
   poller?.start();
   manifestPoller?.start();
   jobScheduler?.start();
   workflowWorkers?.start();
   pruneScheduler?.start();
+  automationNotices?.start();
+  agentRunScheduler?.start();
   idempotencyPrune?.start();
+  operationalRetention?.start();
   deletionScheduler?.start();
   deliveryScheduler?.start();
   sloEnforcement?.scheduler.start();
@@ -4293,16 +8162,31 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   checkpoints?.scheduler.start();
   integrityProof?.scheduler.start();
   auditPolicy?.refresher.start();
-  metering?.flushScheduler?.start();
+  metering?.flushScheduler.start();
   stripeUsageSync?.scheduler.start();
+  // The public intake's 8 KiB is enforced as the body arrives, not after it: the interceptor sees a
+  // body the transport has already buffered whole, so without this an anonymous caller is read up to
+  // the deployment-wide cap (10 MiB by default) before being told 400. An operator's own override for
+  // the same prefix still wins.
+  const routeBodyLimits =
+    accessRequestIntake !== null &&
+    !options.maxRequestBodyRoutes.some((o) => o.prefix === ACCESS_REQUEST_INTAKE_PATH)
+      ? [
+          ...options.maxRequestBodyRoutes,
+          { prefix: ACCESS_REQUEST_INTAKE_PATH, bytes: ACCESS_REQUEST_MAX_BODY_BYTES },
+        ]
+      : options.maxRequestBodyRoutes;
   const listener = createNodeRequestListener(
     dispatchTarget,
     options.maxRequestBodyBytes,
-    options.maxRequestBodyRoutes,
+    routeBodyLimits,
   );
   const server = createServer((req, res) => {
     void listener(req as unknown as NodeReqLike, res as unknown as NodeResLike);
   });
+  const httpListenerSettings = resolveHttpListenerSettings(options.httpListener);
+  applyHttpListenerSettings(server, httpListenerSettings);
+  console.info(`[http] ${formatHttpListenerSettings(httpListenerSettings)} — tune with --http-* flags`);
   await new Promise<void>((resolve) => server.listen(options.port, resolve));
   const address = server.address();
   const port = typeof address === "object" && address !== null ? address.port : options.port;
@@ -4312,26 +8196,37 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     close: () =>
       new Promise<void>((resolve, reject) => {
         poller?.stop();
+        accessRequestSweeper?.stop();
         manifestPoller?.stop();
         jobScheduler?.stop();
         pruneScheduler?.stop();
+        automationNotices?.stop();
+        agentRunScheduler?.stop();
         idempotencyPrune?.stop();
-        // The aggregate, once, at the one moment it is actionable. Every swallowed `put` is already
+        operationalRetention?.stop();
+        // The aggregate, once, at the one moment it is actionable. Every swallowed write is already
         // logged individually, but a count is what says whether the guard was working at all —
         // `failed > 0` means that many mutations have no dedup record and a retry of each would
-        // re-execute, which is precisely the thing the flag was turned on to prevent.
-        if (idempotencyStore !== undefined) {
+        // re-execute, which is precisely the thing the flag was turned on to prevent. Printed once
+        // the listener has drained (below), not here: the requests still running complete their
+        // records during the grace, and a count taken first left them out.
+        const reportIdempotency = (): void => {
+          if (idempotencyStore === undefined) return;
           const report = idempotencyStore.report();
+          const released =
+            report.releaseFailed > 0
+              ? `; ${String(report.releaseFailed)} reservation(s) not given back (answered 409 until their lease lapses)`
+              : "";
           if (report.failed > 0) {
             console.error(
               `[idempotency] ${String(report.persisted)} record(s) stored, ` +
                 `${String(report.failed)} NOT stored — a retry of each would re-execute; ` +
-                `first failure: ${report.firstFailure ?? "unknown"}`,
+                `first failure: ${report.firstFailure ?? "unknown"}${released}`,
             );
           } else {
-            console.info(`[idempotency] ${String(report.persisted)} record(s) stored, 0 failed`);
+            console.info(`[idempotency] ${String(report.persisted)} record(s) stored, 0 failed${released}`);
           }
-        }
+        };
         deletionScheduler?.stop();
         deliveryScheduler?.stop();
         sloEnforcement?.scheduler.stop();
@@ -4341,7 +8236,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         checkpoints?.scheduler.stop();
         integrityProof?.scheduler.stop();
         auditPolicy?.refresher.stop();
-        metering?.flushScheduler?.stop();
+        metering?.flushScheduler.stop();
         stripeUsageSync?.scheduler.stop();
         // Hand every claimed timer, activity and job run back before the process goes away, so
         // another replica picks them up immediately instead of waiting out the lease. Reported
@@ -4358,19 +8253,127 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // Both drains, not one after the other: they touch different things (the chain's append
         // queue and the claim tables) and a shutdown should not pay for them serially.
         // Drain any queued audit-chain appends too, so no request's entry is lost on shutdown.
+        // The listener first: no new request may start while the drains below assume none will, and
+        // the requests already running get the grace to finish before their sockets are closed.
+        const listenerClosed = closeListener(server, httpListenerSettings.shutdownGraceMs).then((outcome) => {
+          if (outcome === "grace_elapsed") {
+            console.warn(
+              `[http] shutdown grace of ${String(httpListenerSettings.shutdownGraceMs)} ms elapsed; ` +
+                "requests still running had their sockets closed",
+            );
+          }
+          reportIdempotency();
+        });
         void Promise.all([
+          listenerClosed,
           auditChain?.observer.drain() ?? Promise.resolve(),
           workersDrained,
+          // Usage metered in memory since the last flush, written once the listener has closed so the
+          // requests finishing inside the grace are in it. Before, a shutdown dropped it unbilled.
+          listenerClosed.then(() => metering?.flushScheduler.flushOnce()),
           // The capture's in-flight writes, in the same parallel set rather than after it. Purely
           // observational, so abandoning them would lose a fraction of a fraction — but it is
           // bounded by `maxInFlight` and costs nothing to wait for, and a shutdown that dropped
           // rows it had already decided to sample would make the sample a lie about itself.
           executionCapture?.drain() ?? Promise.resolve(),
-        ]).finally(() => {
-          server.close((err) => (err ? reject(err) : resolve()));
-        });
+        ])
+          // The pool last, once nothing that holds a connection is still running. Left open before,
+          // so a shutdown under `docker stop` was a kill with the server-side sessions still live.
+          .then(() => conn?.close())
+          .then(() => deletionPipelineConn?.close())
+          .then(
+            () => resolve(),
+            (err: unknown) => reject(err instanceof Error ? err : new Error(String(err))),
+          );
       }),
   };
+}
+
+/**
+ * Runs the `document-indexes` subcommand: builds the JSONB store's per-manifest unique indexes as
+ * whoever this connection is, which the shipped compose arranges to be the table's owner. Returns
+ * the store's own report, so the one-shot and the API's boot line describe an index identically.
+ */
+export async function runDocumentIndexes(options: DocumentIndexesOptions): Promise<DocumentIndexEnsureReport> {
+  const manifest =
+    options.manifestPath !== null
+      ? loadManifestFromJson(await readFile(options.manifestPath, "utf8"))
+      : await loadBuiltinPack(options.pack ?? "");
+  const conn = createNodePgConnection(parsePgEnvConfig());
+  try {
+    const store = new PostgresEntityStore(conn, {
+      ...(options.schema !== null ? { schema: options.schema } : {}),
+      manifest,
+    });
+    const report = await store.ensureUniqueIndexes();
+    // The lookup indexes after the unique ones, `CONCURRENTLY`, reported here because the report
+    // type is the unique pass's; a failure is printed and does not fail the one-shot.
+    const lookupPlan = store.lookupIndexPlan();
+    if (lookupPlan !== null) {
+      console.info(`[indexes] ${formatDeclaredIndexPlan("pg", lookupPlan)}`);
+      const lookups = await store.ensureLookupIndexes({ build: true });
+      for (const r of lookups) {
+        if (r.outcome !== "built" && r.outcome !== "present") {
+          console.error(`[indexes] ${r.index.entity} (${r.index.fields.join(", ")}): ${r.outcome}: ${r.detail ?? ""}`);
+        }
+      }
+      console.info(`[indexes] ${formatDeclaredIndexResults(lookups, "see the lines above")}`);
+    }
+    return report;
+  } finally {
+    await conn.close();
+  }
+}
+
+/** What the `column-schema` one-shot did, for the bin to print. */
+export interface ColumnSchemaRunReport {
+  readonly schema: string | null;
+  readonly grants: readonly string[];
+  readonly uniqueIndexRefusals: readonly UniqueIndexRefusalLine[];
+}
+
+/**
+ * Runs the `column-schema` subcommand: applies `--store pg-columns`' DDL as whoever this connection
+ * is — which must be a role that may (the schema's owner, the one that runs migrate) — then grants
+ * each `--grant-to` role the DML the API issues. A session that may not apply it is refused by
+ * `ensureSchema` itself rather than half-applying, because its verifying arm reads only the catalog.
+ */
+export async function runColumnSchema(options: ColumnSchemaOptions): Promise<ColumnSchemaRunReport> {
+  const manifest =
+    options.manifestPath !== null
+      ? loadManifestFromJson(await readFile(options.manifestPath, "utf8"))
+      : await loadBuiltinPack(options.pack ?? "");
+  const conn = createNodePgConnection(parsePgEnvConfig());
+  const refusals: UniqueIndexRefusalLine[] = [];
+  try {
+    const store = new ColumnMappedEntityStore(conn, manifest, {
+      ...(options.schema !== null ? { schema: options.schema } : {}),
+      // The DDL reads no key; a resolver is supplied only so a manifest with an at-rest-encrypted
+      // column can be provisioned, and it refuses if anything ever asks it.
+      encryptionKey: () => {
+        throw new Error("column-schema applies DDL and reads no column-encryption key");
+      },
+      onUniqueIndexRefused: (entity, sql, detail, facts) => refusals.push({ entity, detail, sql, ...facts }),
+      onLookupIndexRefused: (entity, sql, detail) =>
+        console.error(`[indexes] ${entity}: declared lookup index not built (${detail}). Statement: ${sql}`),
+    });
+    const ensured = await store.ensureSchema();
+    console.info(`[indexes] ${formatDeclaredIndexPlan("pg-columns", store.declaredIndexPlan())}`);
+    // `ensureSchema` *verifies* for a role that may not apply DDL, and a verified schema reads as
+    // success there — so without this the one-shot run as the wrong role would print "applied" over
+    // DDL it never ran (and its grants would then fail as a non-owner's).
+    if (ensured.mode === "verified") {
+      throw new Error(
+        `column-schema: role '${ensured.role ?? "?"}' cannot apply DDL to schema '${ensured.schema ?? "?"}' ` +
+          "(it does not own the schema); run this as the role that owns it — the one that runs migrate",
+      );
+    }
+    const grants: string[] = [];
+    for (const role of options.grantTo) grants.push(...(await store.grantServingRole(role)));
+    return { schema: ensured.schema, grants, uniqueIndexRefusals: refusals };
+  } finally {
+    await conn.close();
+  }
 }
 
 /**
@@ -4428,16 +8431,33 @@ export async function runPruneLinks(options: PruneOptions): Promise<MultiTenantS
 export async function runReplay(options: ReplayOptions): Promise<ReplayReport> {
   const conn = createNodePgConnection(parsePgEnvConfig());
   try {
-    const selected: readonly ReplaySubsystem[] =
-      options.subsystems.length > 0 ? options.subsystems : REPLAY_SUBSYSTEMS;
     const runners = buildReplayRunners(options.schema);
+    const scopedCoverage: ReplayCoverage | null = options.allTenants
+      ? null
+      : options.tenantId !== null
+        ? { kind: "tenant", tenantId: options.tenantId }
+        : options.platform
+          ? { kind: "platform" }
+          : { kind: "unscoped" };
+    // ADR-0483: the default is the wired subsystems this scope can serve; an explicit
+    // --subsystem runs as asked. Before this, the default named every subsystem and exited 1 on
+    // the one with no runner.
+    const selection = selectReplaySubsystems(options.subsystems, runners, scopedCoverage);
+    if (selection.info !== null) console.info(selection.info);
+    const selected: readonly ReplaySubsystem[] = selection.selected;
     const sections: ReplaySection[] = [];
 
     if (options.allTenants) {
       // A loop over `meta.tenants`, which for two of the six subsystems is the only complete mode:
       // their tables carry the isolation policy as their only arm, so an unscoped read matches
       // zero rows as a non-owner. `prune-links`' precedent, and the same reason.
-      const tenants = await new PostgresTenantSource(conn).activeTenantIds();
+      // Every status (ADR-0491): a retired tenant's rows are stored, so a drift sweep reads them.
+      const tenants = await new PostgresTenantSource(conn, {
+        statuses: REPLAY_TENANT_STATUSES,
+      }).activeTenantIds();
+      console.info(
+        `[replay] --all-tenants: ${tenants.length.toString()} tenant(s) of any status, then the platform and unscoped scopes`,
+      );
       for (const tenantId of tenants) {
         const coverage: ReplayCoverage = { kind: "tenant", tenantId };
         const servable = selected.filter((sub) => subsystemsServedBy(coverage).includes(sub));
@@ -4456,29 +8476,23 @@ export async function runReplay(options: ReplayOptions): Promise<ReplayReport> {
           );
         }
       }
-      // Anything the whole sweep could never reach is still reported, rather than quietly absent.
-      const reached = new Set(sections.map((sec) => sec.subsystem));
-      for (const sub of selected) {
-        if (!reached.has(sub)) {
-          sections.push({
-            subsystem: sub,
-            coverage: { kind: "unscoped" },
-            complete: false,
-            scanned: 0,
-            refusal: "no scope in this sweep can serve this subsystem",
-            findings: [],
-          });
-        }
+      // Anything the whole sweep could never reach is still reported, rather than quietly absent —
+      // asked of the coverages visited, so a tenant loop that found no tenant is a complete read of
+      // nothing and not a gap (ADR-0491).
+      for (const sub of unreachableInSweep(selected, ["tenant", "platform", "unscoped"])) {
+        sections.push({
+          subsystem: sub,
+          coverage: { kind: "unscoped" },
+          complete: false,
+          scanned: 0,
+          refusal: "no scope in this sweep can serve this subsystem",
+          findings: [],
+        });
       }
       return summarizeReplay(sections);
     }
 
-    const coverage: ReplayCoverage =
-      options.tenantId !== null
-        ? { kind: "tenant", tenantId: options.tenantId }
-        : options.platform
-          ? { kind: "platform" }
-          : { kind: "unscoped" };
+    const coverage: ReplayCoverage = scopedCoverage ?? { kind: "unscoped" };
     return summarizeReplay(
       await runReplaySections(conn, coverage, selected, runners, options.limit),
     );
@@ -4520,9 +8534,16 @@ function buildReplayRunners(
         const scope = coverage.kind === "tenant" ? coverage.tenantId : null;
         const issues = await replayer.bulkVerify(scope, limit);
         const summary = await replayer.summarize(scope, limit);
+        // A refused row is a row this pass examined, so it counts in both figures: `scanned` is
+        // what was read and `complete` asks whether the window cut the set, and both answer about
+        // the table rather than about the subset the contract could represent. Omitting it
+        // understates the sweep by exactly the rows it found something wrong with — and would make
+        // `complete` read true at the limit, claiming a whole scope was covered because the
+        // unreadable rows were not counted toward it.
+        const read = summary.failovers + summary.drills + summary.unreadable;
         return {
-          complete: summary.failovers + summary.drills < limit * 2,
-          scanned: summary.failovers + summary.drills,
+          complete: read < limit * 2,
+          scanned: read,
           refusal: null,
           findings: issues.map((i) => `${i.kind} [${i.executionId}]: ${i.detail}`),
         };
@@ -4552,14 +8573,29 @@ function buildReplayRunners(
           itemStore: new PostgresAccessReviewItemStore(conn),
           decisionStore: new PostgresAccessReviewDecisionStore(conn),
         });
-        const replays = await replayer.replayTenant(coverage.tenantId);
+        const replay = await replayer.replayTenant(coverage.tenantId);
+        // `complete` is no longer an unconditional `true`: a campaign whose row the contract
+        // refuses is one this pass could not read, so claiming the tenant was covered would be the
+        // silence this increment exists to end — and the refusals are findings in their own right,
+        // listed first because a cross-row finding computed beside an unreadable campaign is an
+        // inference rather than an observation.
         return {
-          complete: true,
-          scanned: replays.length,
+          // Both lists, because a refused **campaign** row and a refused **item** or **decision**
+          // row are the same fact at two depths: `CampaignReplay.complete` is what the replayer
+          // sets `false` when it could not read the whole of one campaign's graph, and reading only
+          // `unreadableCampaigns` here reported a tenant covered while a decision inside it had
+          // gone unexamined. That field had no production reader until this line — which is the
+          // shape this increment exists to close, in the increment's own wiring.
+          complete:
+            replay.unreadableCampaigns.length === 0 && replay.replays.every((r) => r.complete),
+          scanned: replay.replays.length + replay.unreadableCampaigns.length,
           refusal: null,
-          findings: replays.flatMap((r) =>
-            r.issues.map((i) => `${i.kind} [${r.campaignId}]: ${i.detail}`),
-          ),
+          findings: [
+            ...replay.unreadableCampaigns.map((i) => `${i.kind} [${i.id}]: ${i.detail}`),
+            ...replay.replays.flatMap((r) =>
+              r.issues.map((i) => `${i.kind} [${r.campaignId}]: ${i.detail}`),
+            ),
+          ],
         };
       },
     },
@@ -4593,18 +8629,121 @@ function buildReplayRunners(
   };
 }
 
-export async function runVerifyChain(options: VerifyChainOptions): Promise<ChainVerificationReport> {
+/**
+ * What `operate-server verify-chain` reports: the chain's verdict **and** its anchor table's.
+ *
+ * Two reports and not one, because they are two tables and the second was reported by nothing here.
+ * Before ADR-0375 this command inferred the anchor's state from `ChainVerificationReport.fullBecause`
+ * — which is a statement about the **newest** anchor alone, so a refused or relocated row anywhere
+ * else exited 0 printing "OK", and the *full* fold could not see one at all, because `verifyChainFull`
+ * never read that table. The weaker command caught it and the stronger did not.
+ */
+export interface VerifyChainReport {
+  /**
+   * Which keys this run accepted signatures from — pinned to the deployment's chain key(s) from the
+   * environment, or unpinned through the registry, where any registered key verifies (H-18). The
+   * boot line's sentence, so the two cannot describe one trust set differently.
+   */
+  readonly trust: string;
+  readonly chain: ChainVerificationReport;
+  readonly anchors: AnchorAuditReport;
+  /**
+   * Three reports, not two — and the third is the one that was computed nowhere but
+   * `proveScopeIntegrity`.
+   *
+   * A chain's fold cannot see truncation (both halves are vacuously valid over zero entries) and the
+   * anchor audit deliberately does not call a witness the chain fails to reach a *disagreement*,
+   * because that is exactly what truncation looks like and this check is its subject. So the one
+   * condition separating *nothing ever happened* from *the history was destroyed* fell between them:
+   * a scope with a checkpoint at sequence 7 and zero entries printed `witness 7` beside
+   * `signatures: valid (0 checked)` and concluded **OK** with exit 0.
+   */
+  readonly truncation: ChainTruncationCheck;
+  /**
+   * The fourth report: this deployment's newest **baseline** verdict compared against what this run
+   * read (ADR-0481). Without it a scope whose entries *and* checkpoints were destroyed was
+   * byte-identical to a new one and exited 0 as `NO HISTORY`, while the hourly pass — which has read
+   * the prior verdict since ADR-0399 — answered `compromised`.
+   */
+  readonly witnessMemory: WitnessMemoryCheck;
+}
+
+export async function runVerifyChain(options: VerifyChainOptions): Promise<VerifyChainReport> {
   const conn = createNodePgConnection(parsePgEnvConfig());
   try {
     const schemaOpt = options.schema !== null ? { schema: options.schema } : {};
     const reader = new PostgresChainLogReader(conn, schemaOpt);
-    const registry = new PostgresKeyRegistry(conn);
+    // Pinned whenever the environment names a chain key — the seed, or the public halves an auditor
+    // holds without it — and unpinned through the registry otherwise, said on the output's first
+    // line. A refused seed pins nothing rather than throwing: this is a by-hand reader, and the
+    // public-key variable is still honoured.
+    const seeded = resolveAuditChain({ env: process.env, file: null });
+    const trust = chainTrustFromEnv(
+      process.env,
+      seeded.kind === "resolved" ? seeded.material.config.publicKeyBase64 : null,
+    );
+    const registry = trust.keys.size > 0 ? new PinnedChainKeys(trust.keys) : new PostgresKeyRegistry(conn);
+    const trustedKeys = trust.keys.size > 0 ? trust.keys : null;
     const tenantId = options.platform ? null : options.tenantId;
-    if (options.fromCheckpoint) {
-      const checkpoints = new PostgresChainCheckpointStore(conn, schemaOpt);
-      return await verifyChainFromCheckpoint(reader, registry, checkpoints, tenantId);
-    }
-    return await verifyChainFull(reader, registry, tenantId);
+    // Built in **both** modes now. It used to be built only for `--from-checkpoint`, because only a
+    // bounded fold needed an anchor; the audit needs the table whichever fold ran.
+    const checkpoints = new PostgresChainCheckpointStore(conn, schemaOpt);
+    // The claim side, read **first** (ADR-0407): a prior verdict names a chain entry the chain must
+    // contain, so read after the chain it could name an entry appended in between and forge a
+    // contradiction. Same connection, same scope; `attestedWitnessFrom` owns the catch, so an
+    // unreadable baseline is an `unreadable` read rather than a thrown command (ADR-0481).
+    const verdictStore = new PostgresIntegrityVerdictStore(conn, schemaOpt);
+    const priorVerdict = await attestedWitnessFrom(verdictStore, tenantId);
+    // The census is a claim side too (every row names a chain entry's content), so it is read before
+    // the chain for the same reason. It rides on the witness memory (ADR-0491), where the hourly pass
+    // carries it too, so the two answer one scope from one comparison.
+    const storedVerdicts = await storedVerdictCensusFrom(verdictStore, tenantId);
+    // The verification **and** the entries it examined. `verifyChainForAudit` hands back what
+    // `foldFromGenesis` already loaded, which is five of the six reachable paths — the full mode
+    // plus all four bounded fallbacks — so the correspondence costs this command nothing on any of
+    // them and is `null` only on the one path a bounded fold is defined not to read the prefix for.
+    //
+    // Before this the command passed `chain: null` unconditionally, on the stated ground that
+    // "neither fold hands its entries back". That is true of the return *type* and was false of the
+    // behaviour, and the two findings it cost are the reason this is worth a shape: measured on a
+    // chain with every entry present, a **one-column** anchor lowering exited **0** here while the
+    // hourly pass answered `compromised`, and a one-column raising printed a **false** `TRUNCATED:
+    // … entries the chain was committed to are gone` that the hourly pass suppresses. So the
+    // command an operator runs by hand was the one missing both the detector and the suppressor.
+    const verification = await verifyChainForAudit(
+      reader,
+      registry,
+      checkpoints,
+      tenantId,
+      options.fromCheckpoint,
+    );
+    const chain = verification.report;
+    const anchors = await auditAnchors(
+      tenantId,
+      checkpoints,
+      verification.correspondenceChain,
+      trustedKeys,
+    );
+    // After the audit, so the witness is read before the tail it is compared against — and widening
+    // that gap cannot manufacture a finding, since `truncated` needs `tail < witness`, so an append
+    // in the window only ever clears the check while a delete in it is a truncation that really
+    // happened (`proveScopeIntegrity`'s own ordering argument, one caller across).
+    const tail = await reader.tail(tenantId);
+    const truncation = chainTruncation(anchors.witnessSequence, tail?.sequenceNumber ?? null);
+    const witnessMemory = verifyChainWitnessMemory({
+      prior: priorVerdict,
+      anchors,
+      truncation,
+      correspondenceChain: verification.correspondenceChain,
+      census: storedVerdicts,
+    });
+    return {
+      trust: formatChainTrust(trust),
+      chain,
+      anchors,
+      truncation,
+      witnessMemory,
+    };
   } finally {
     await conn.close();
   }
@@ -4614,13 +8753,22 @@ export async function runVerifyChain(options: VerifyChainOptions): Promise<Chain
 export interface RekeyReport {
   readonly tenantId: string;
   readonly dataSchema: string;
-  readonly writeStatus: TenantWriteStatus;
-  readonly survey: TenantRekeySurvey;
+  /** `null` on a `--rewrap-kek` run, which needs no write gate and so asks no status. */
+  readonly writeStatus: TenantWriteStatus | null;
+  /** `null` on a `--rewrap-kek` run, which surveys no entity column. */
+  readonly survey: TenantRekeySurvey | null;
   /** Absent on `--plan`, and on a run the survey refused. */
   readonly result: TenantRekeyResult | null;
+  /** Present exactly on a `--rewrap-kek` run; under `--plan` it is what would happen. */
+  readonly rewrap: DataKeyRewrap | null;
   readonly staleKeyWindowMs: number;
   /** Whether `staleKeyWindowMs` is the operator's stated fleet value or this process's default. */
   readonly staleKeyWindowStated: boolean;
+  /**
+   * The boot survey's own check, asked of this tenant before anything else (ADR-0460). On `refuse`
+   * every field above is `null` or empty, because nothing past it ran. Never carries key material.
+   */
+  readonly keyConsistency: ColumnKeyConsistency;
   readonly ok: boolean;
 }
 
@@ -4641,7 +8789,10 @@ export interface RekeyReport {
  * exactly that), so refusing on absence would block the subcommand precisely where it is most
  * needed and teach an operator to pass the hatch by reflex.
  */
-export async function runRekey(options: RekeyOptions): Promise<RekeyReport> {
+export async function runRekey(
+  options: RekeyOptions,
+  connect: () => PgConnection = () => createNodePgConnection(parsePgEnvConfig()),
+): Promise<RekeyReport> {
   const rawSecret = process.env[COLUMN_ENCRYPTION_SECRET_VAR] ?? "";
   if (rawSecret.trim().length === 0) {
     throw new Error(
@@ -4651,17 +8802,79 @@ export async function runRekey(options: RekeyOptions): Promise<RekeyReport> {
     );
   }
   // Parsed eagerly, so a secret that is present and too weak fails here rather than after the
-  // survey has printed a plan an operator would then act on.
-  const secret = parseColumnEncryptionSecret(rawSecret);
+  // survey has printed a plan an operator would then act on. The ring is the serving process's
+  // own (`column-secret-ring.ts`), so a rekey during a rotation opens a row under whichever
+  // generation wrapped it and writes the new one under the current generation.
+  const ring = resolveColumnSecretRing(process.env, "envelope");
   const metaSchema = options.schema ?? undefined;
   const dataSchema = options.dataSchema ?? "public";
-  const conn = createNodePgConnection(parsePgEnvConfig());
+  const conn = connect();
   try {
-    const store = new PostgresDataKeyStore(
-      conn,
-      (tenantId) => deriveTenantKek(secret, tenantId),
-      metaSchema !== undefined ? { schema: metaSchema } : {},
-    );
+    // ADR-0460: the boot survey's own check, asked of this one tenant before anything else — the
+    // write-status probe, the rekey survey, a re-wrap's read. A ring that cannot open this tenant's
+    // stored key (or the ciphertext its first key would be seeded from) used to fail inside
+    // `store.load` with a bare DataKeyUnwrapFailed; it is refused here with the condition and the
+    // remedy, `--plan` included, and nothing past this line runs.
+    const keyConsistency = await surveyColumnKeyConsistency(conn, {
+      mode: "envelope",
+      ring,
+      keySchema: metaSchema ?? "meta",
+      dataSchema,
+      scope: { kind: "tenant", tenantId: options.tenantId },
+    });
+    if (keyConsistency.verdict === "refuse") {
+      return {
+        tenantId: options.tenantId,
+        dataSchema,
+        writeStatus: null,
+        survey: null,
+        result: null,
+        rewrap: null,
+        staleKeyWindowMs: 0,
+        staleKeyWindowStated: false,
+        keyConsistency,
+        ok: false,
+      };
+    }
+    const store = new PostgresDataKeyStore(conn, kekResolverFor(ring), {
+      ...(metaSchema !== undefined ? { schema: metaSchema } : {}),
+      kekGeneration: ring.currentGeneration,
+    });
+    if (options.rewrapKek) {
+      // No survey of the entity columns and no write gate: the data key is unchanged, so nothing a
+      // serving process caches goes stale. `--plan` reads the row and says what would happen.
+      const current = await store.load(options.tenantId);
+      const planned: DataKeyRewrap =
+        current === null
+          ? {
+              tenantId: options.tenantId,
+              generation: null,
+              fromKekGeneration: null,
+              toKekGeneration: ring.currentGeneration,
+              outcome: "no_data_key_row",
+            }
+          : {
+              tenantId: options.tenantId,
+              generation: current.generation,
+              fromKekGeneration: current.kekGeneration,
+              toKekGeneration: ring.currentGeneration,
+              outcome:
+                current.kekGeneration === ring.currentGeneration ? "already_current" : "rewrapped",
+            };
+      const rewrap = options.plan ? planned : await store.rewrap(options.tenantId);
+      return {
+        tenantId: options.tenantId,
+        dataSchema,
+        writeStatus: null,
+        survey: null,
+        result: null,
+        rewrap,
+        staleKeyWindowMs: 0,
+        staleKeyWindowStated: false,
+        keyConsistency,
+        ok: rewrap.outcome !== "no_data_key_row",
+      };
+    }
     const writeStatus = await probeTenantWriteStatus(
       conn,
       metaSchema ?? "meta",
@@ -4686,16 +8899,18 @@ export async function runRekey(options: RekeyOptions): Promise<RekeyReport> {
         writeStatus,
         survey,
         result: null,
+        rewrap: null,
         staleKeyWindowMs,
         staleKeyWindowStated: options.columnKeyTtlMs !== null,
+        keyConsistency,
         ok: survey.refusals.length === 0,
       };
     }
     if (writeStatus === "permits_writes" && !options.allowLiveRekey) {
       throw new Error(
         `tenant ${options.tenantId} still accepts writes: ${TENANT_WRITE_STATUS_DETAIL.permits_writes}` +
-          " Suspend it for the duration — which only bites on a fleet running --tenant-status-gate," +
-          " that flag being opt-in and off by default — or stop the serving processes and pass" +
+          " Suspend it for the duration — which only bites on a fleet whose tenant-status gate is on," +
+          " as it is by default unless --no-tenant-status-gate was passed — or stop the serving processes and pass" +
           " --allow-live-rekey.",
       );
     }
@@ -4706,11 +8921,247 @@ export async function runRekey(options: RekeyOptions): Promise<RekeyReport> {
       writeStatus,
       survey,
       result,
+      rewrap: null,
       staleKeyWindowMs,
       staleKeyWindowStated: options.columnKeyTtlMs !== null,
+      keyConsistency,
       ok: true,
     };
   } finally {
     await conn.close();
+  }
+}
+
+/** The entities the backfill reads or writes, so a pg-columns check asks about nothing else. */
+const BACKFILL_ENTITIES = ["Bill", "JournalEntry", "JournalLine", "Payment"] as const;
+
+/**
+ * Tenant statuses the backfill walks under `--all-tenants`. A `deleted` tenant's records are gone;
+ * a `pending_deletion` one is about to be, and stamping a bill whose erasure is queued is a write
+ * nobody needs. The other three can still pay a bill, so their stamp matters.
+ */
+const BACKFILL_TENANT_STATUSES = ["active", "suspended", "archived"] as const;
+
+/**
+ * The key reference the backfill's column store is built with: the raising one-argument form, over a
+ * setting nothing sets. The store asks a key **resolver** once per operation whenever any entity of the
+ * manifest encrypts a column, which on an encrypting pack is every operation on Bill too; a reference
+ * instead of a resolver asks nothing, and an encrypted column this pass does read would raise
+ * `unrecognized configuration parameter` rather than decrypt or write NULL. `backfillColumnStore`
+ * refuses such a manifest before the store exists, so this is the backstop and not the rule.
+ */
+const BACKFILL_NO_COLUMN_KEY_REF = columnKeyRefFor("app.backfill_reads_no_encrypted_column");
+
+/**
+ * The column store the backfill reads through, or the reason it cannot build one. Exported so the
+ * construction is tested against an encrypting pack without a database.
+ */
+export function backfillColumnStore(
+  conn: PgConnection,
+  manifest: Manifest,
+  schema: string | null,
+):
+  | { readonly kind: "store"; readonly store: ColumnMappedEntityStore }
+  | { readonly kind: "refused"; readonly detail: string } {
+  const plans = columnPlansForManifest(manifest, { schema: schema ?? COLUMN_STORE_DEFAULT_SCHEMA });
+  const encrypted = [...plans]
+    .filter(([entity]) => (BACKFILL_ENTITIES as readonly string[]).includes(entity))
+    .flatMap(([entity, plan]) => plan.columns.filter((c) => c.encryptAtRest).map((c) => `${entity}.${c.field}`));
+  if (encrypted.length > 0) {
+    return {
+      kind: "refused",
+      detail:
+        `${encrypted.join(", ")} ${encrypted.length === 1 ? "is" : "are"} encrypted at rest, and this pass` +
+        " reads those entities without a column key; it was written for packs whose bills and journal" +
+        " carry no encrypted column",
+    };
+  }
+  return {
+    kind: "store",
+    store: new ColumnMappedEntityStore(conn, manifest, {
+      ...(schema !== null ? { schema } : {}),
+      encryptionKeyRef: BACKFILL_NO_COLUMN_KEY_REF,
+    }),
+  };
+}
+
+/**
+ * The runner behind `backfill-bill-withholding`: builds the store the API serves from, as the role
+ * the API serves as, and stamps each tenant's legacy bills through `backfillTenantBills`.
+ *
+ * Nothing here writes outside that function, and it writes only `withholding_total` and
+ * `updated_at` plus its audit row (and that row's chain entry when anchored), per bill, in one
+ * transaction each. The store is built without `ensureSchema` or
+ * `ensureUniqueIndexes`, because a maintenance pass must not apply DDL the serving process or the
+ * owner's one-shot owns; on `--store pg-columns` the schema is verified for the four entities this
+ * reads, and a shortfall refuses the run by name rather than failing on the first bill.
+ */
+export async function runBillWithholdingBackfill(
+  options: BillWithholdingBackfillOptions,
+  connect: () => PgConnection = () => createNodePgConnection(parsePgEnvConfig()),
+): Promise<BillWithholdingBackfillReport> {
+  const schemaOpt = options.schema !== null ? { schema: options.schema } : {};
+  const manifest =
+    options.manifestPath !== null
+      ? loadManifestFromJson(await readFile(options.manifestPath, "utf8"))
+      : await loadBuiltinPack(options.pack ?? "");
+  const runId = randomUUID();
+  const refused = (
+    reason: BackfillRunRefusal,
+    detail: string,
+    anchored: boolean,
+  ): BillWithholdingBackfillReport => ({
+    runId,
+    plan: options.plan,
+    store: options.store,
+    anchored,
+    refusal: { reason, detail },
+    tenants: [],
+    ok: false,
+  });
+  if (!billWithholdingStampedFor(manifest)) {
+    return refused(
+      "not_stamped_here",
+      "this manifest's Bill declares no withholding_total, or bill recognition does not stamp it, so the" +
+        " serving API would neither read nor keep the figure",
+      false,
+    );
+  }
+  const auditChain = resolveAuditChain({
+    env: process.env,
+    file: options.auditChainConfig !== null ? await loadAuditChainFile(options.auditChainConfig) : null,
+  });
+  if (auditChain.kind === "refused") throw new Error(formatAuditChain(auditChain));
+
+  const ambient = new AmbientTransactions();
+  const pooled = connect();
+  try {
+    const conn = ambient.wrap(pooled);
+    let base: TransactionalEntityStore;
+    if (options.store === "pg-columns") {
+      const plans = columnPlansForManifest(manifest, {
+        schema: options.schema ?? COLUMN_STORE_DEFAULT_SCHEMA,
+      });
+      const wanted = new Map(
+        [...plans].filter(([entity]) => (BACKFILL_ENTITIES as readonly string[]).includes(entity)),
+      );
+      // The search wrapper and pgcrypto serve requests this pass never issues.
+      const shortfalls = (await verifyColumnSchema(conn, wanted, [])).filter(
+        (s) => s.kind !== "search_function_absent" && s.kind !== "extension_absent",
+      );
+      if (shortfalls.length > 0) {
+        const shown = shortfalls.slice(0, 8).map((s) => `${s.kind} ${s.object}`);
+        return refused(
+          "schema_not_provisioned",
+          `${shortfalls.length} shortfall(s): ${shown.join("; ")} — run 'operate-server column-schema'` +
+            " as the schema's owner, then run this as the serving role",
+          auditChain.kind === "resolved",
+        );
+      }
+      const built = backfillColumnStore(conn, manifest, options.schema);
+      if (built.kind === "refused") {
+        return refused("encrypted_column_unsupported", built.detail, auditChain.kind === "resolved");
+      }
+      base = built.store;
+    } else {
+      base = new PostgresEntityStore(conn, { ...schemaOpt, manifest });
+    }
+    const store = withDatetimeWireType(
+      withDecimalWireType(base, decimalFieldIndexFromManifest(manifest)),
+      temporalFieldIndexFromManifest(manifest),
+    );
+
+    const emitter = new PostgresAuditEmitter(conn, {
+      ...schemaOpt,
+      ...(auditChain.kind === "resolved"
+        ? { chain: auditChainStore(conn, auditChain.material.config) }
+        : {}),
+    });
+    const auditor = buildEntityAuditRecorder({
+      sink: emitter,
+      currentTransaction: () => ambient.current(),
+      onRefused: (event, reason) =>
+        console.error(
+          `[backfill] audit row for Bill ${event.recordId ?? "?"} (tenant ${event.tenantId}) could not` +
+            ` be written: ${reason} — the stamp was rolled back`,
+        ),
+    });
+
+    const tenantIds =
+      options.tenantId !== null
+        ? [options.tenantId]
+        : await new PostgresTenantSource(conn, {
+            ...schemaOpt,
+            statuses: BACKFILL_TENANT_STATUSES,
+          }).activeTenantIds();
+    const ownManifests = new PostgresTenantManifestStore(conn, schemaOpt);
+    const bill = (manifest.entities ?? []).find((e) => e.name === "Bill");
+    const classified =
+      bill === undefined
+        ? []
+        : resolvedClassifiedFields(bill, manifest.traits ?? []).map((f) => ({
+            name: f.field,
+            classification: f.classification,
+          }));
+    const paymentEntity = (manifest.entities ?? []).some((e) => e.name === "Payment") ? "Payment" : null;
+    const origin = { kind: "maintenance", operation: "bill_withholding_backfill", runId } as const;
+    let n = 0;
+    const tenants: TenantBackfillReport[] = [];
+    for (const tenantId of tenantIds) {
+      // A tenant serving its own activated manifest may declare a different Bill, or have its records
+      // in its own schema; reading it through the deployment's pack would answer the wrong rows.
+      let own: Record<string, unknown> | null;
+      try {
+        own = await ownManifests.activeManifestFor(tenantId);
+      } catch (err) {
+        tenants.push({
+          tenantId,
+          refusal: {
+            reason: "tenant_manifest_unreadable",
+            detail: err instanceof Error ? err.name : "unknown error",
+          },
+          bills: [],
+        });
+        continue;
+      }
+      if (own !== null) {
+        tenants.push({
+          tenantId,
+          refusal: {
+            reason: "tenant_manifest_unsupported",
+            detail: "this tenant serves its own activated manifest",
+          },
+          bills: [],
+        });
+        continue;
+      }
+      tenants.push(
+        await backfillTenantBills({
+          store,
+          tenantId,
+          plan: options.plan,
+          auditor,
+          origin,
+          classified,
+          paymentEntity,
+          now: () => new Date(),
+          newRequestId: () => {
+            n += 1;
+            return systemRequestId(origin, n);
+          },
+        }),
+      );
+    }
+    return {
+      runId,
+      plan: options.plan,
+      store: options.store,
+      anchored: auditChain.kind === "resolved",
+      refusal: null,
+      tenants,
+      ok: !backfillRefusedAnything(null, tenants),
+    };
+  } finally {
+    await pooled.close();
   }
 }

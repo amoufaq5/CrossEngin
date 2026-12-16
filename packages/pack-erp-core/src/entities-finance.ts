@@ -77,6 +77,57 @@ export const JOURNAL_LINE_ENTITY: Entity = {
   indexes: [{ fields: ["journal_entry_id"] }, { fields: ["cost_center_id"] }],
 };
 
+// ---- Bank accounts and their statements (ADR-0504) --------------------------------------------
+
+/** A bank account the business holds, whose statements are imported as `BankStatementLine`s. */
+export const BANK_ACCOUNT_ENTITY: Entity = {
+  name: "BankAccount",
+  traits: [...AUDITABLE],
+  fields: [
+    { name: "name", type: { kind: "text", maxLength: 80 }, required: true, unique: true, indexed: true },
+    { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
+    // The IBAN or account number a statement file names, compared on import so a statement for one
+    // account cannot be loaded into another. A bank handle, not a person's data.
+    { name: "account_identifier", type: { kind: "text", maxLength: 34 }, classification: "commercial_sensitive" },
+    // The asset account this bank's cash is posted to when a payment records one of its lines
+    // (ADR-0506); unset, it goes to the tenant's cash account. `bankAccountLedgerGuard` refuses an
+    // account that is not an active, postable asset.
+    { name: "ledger_account_id", type: { kind: "reference", target: "LedgerAccount" }, indexed: true },
+    { name: "is_active", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: true } },
+  ],
+};
+
+/**
+ * One booked line from a bank statement, as the bank reported it: positive is money in, negative is
+ * money out. Imported, never typed: `external_id` is the bank's own id for the line (or a fingerprint
+ * of it), unique within its account, which is what makes importing one file twice write nothing the
+ * second time. A line is matched by the `Payment`s that name it (ADR-0505: one or several), and by the
+ * `PaymentBankLine` shares of payments spread over several lines (ADR-0508).
+ */
+export const BANK_STATEMENT_LINE_ENTITY: Entity = {
+  name: "BankStatementLine",
+  traits: [...AUDITABLE],
+  fields: [
+    { name: "bank_account_id", type: { kind: "reference", target: "BankAccount" }, required: true, indexed: true },
+    {
+      name: "external_id",
+      type: { kind: "text", maxLength: 120 },
+      required: true,
+      unique: { scope: ["bank_account_id"] },
+    },
+    { name: "booking_date", type: { kind: "date" }, required: true, indexed: true },
+    { name: "value_date", type: { kind: "date" } },
+    { name: "amount", type: { kind: "decimal", precision: 16, scale: 2 }, required: true },
+    { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
+    { name: "description", type: { kind: "text", maxLength: 500 } },
+    // Who paid or was paid. Often a company, and sometimes a person, so it is read by the roles
+    // that reconcile and not by every viewer.
+    { name: "counterparty", type: { kind: "text", maxLength: 200 }, classification: "pii" },
+    { name: "reference", type: { kind: "text", maxLength: 140 }, indexed: true },
+  ],
+  indexes: [{ fields: ["bank_account_id", "booking_date"] }],
+};
+
 export const PAYMENT_ENTITY: Entity = {
   name: "Payment",
   traits: [...AUDITABLE],
@@ -101,14 +152,20 @@ export const PAYMENT_ENTITY: Entity = {
       default: { kind: "literal", value: "bank_transfer" },
     },
     { name: "account_id", type: { kind: "reference", target: "Account" }, indexed: true },
-    // The document this payment applies to (one of, by direction). Lets partial
-    // payments accumulate against a specific invoice/bill and auto-settle it.
+    // The document this payment applies to (one of, by direction: an inbound payment may name
+    // only an invoice, an outbound one only a bill). Lets partial payments accumulate against a
+    // specific invoice/bill and auto-settle it. Enforced by operate-runtime's
+    // `paymentAllocationGuard` (ADR-0468), which also refuses a negative `amount`.
     { name: "invoice_id", type: { kind: "reference", target: "Invoice" }, indexed: true },
     { name: "bill_id", type: { kind: "reference", target: "Bill" }, indexed: true },
     { name: "amount", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true },
     // Cash actually moved (reporting currency). When it differs from `amount`, the
     // gap is booked as realized FX gain/loss on settlement.
     { name: "cash_amount", type: { kind: "decimal", precision: 16, scale: 2, min: 0 } },
+    // What the bank took (ADR-0505): kept from a receipt, or charged on top of a transfer out. The
+    // `amount` still settles the document; the settlement posts the fee to bank charges and the net
+    // to cash, so a fee-netted transfer clears its whole invoice and cash moves by what the bank says.
+    { name: "fee_amount", type: { kind: "decimal", precision: 16, scale: 2, min: 0 } },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
     {
       name: "state",
@@ -120,8 +177,39 @@ export const PAYMENT_ENTITY: Entity = {
     { name: "paid_at", type: { kind: "datetime" } },
     { name: "reference", type: { kind: "text", maxLength: 120 } },
     { name: "bank_reference", type: { kind: "text", maxLength: 120 }, classification: "commercial_sensitive" },
+    // The bank statement line this payment records (ADR-0504). Several payments may record one line
+    // when one transfer settled several documents (ADR-0505); `bankLineMatchGuard` holds them to the
+    // line's currency and direction, and their net cash between them to no more than its amount.
+    {
+      name: "bank_statement_line_id",
+      type: { kind: "reference", target: "BankStatementLine" },
+      indexed: true,
+    },
   ],
   indexes: [{ fields: ["direction", "state"] }, { fields: ["account_id"] }],
+};
+
+/**
+ * One payment's share of one bank statement line (ADR-0508): what a payment spread over several
+ * lines — one transfer the bank booked as two, a customer who paid one invoice in instalments the
+ * person recorded as one payment — says each line holds of its cash. `amount` is cash, like the
+ * line's own amount, so a line's payments and shares add up against it directly. A payment's
+ * `bank_statement_line_id`, when set, holds whatever cash its shares leave over.
+ */
+export const PAYMENT_BANK_LINE_ENTITY: Entity = {
+  name: "PaymentBankLine",
+  traits: [...AUDITABLE],
+  fields: [
+    { name: "payment_id", type: { kind: "reference", target: "Payment" }, required: true, indexed: true },
+    {
+      name: "bank_statement_line_id",
+      type: { kind: "reference", target: "BankStatementLine" },
+      required: true,
+      indexed: true,
+      unique: { scope: ["payment_id"] },
+    },
+    { name: "amount", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true },
+  ],
 };
 
 export const EXPENSE_ENTITY: Entity = {
@@ -184,6 +272,13 @@ export const BILL_ENTITY: Entity = {
     { name: "tax_total", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true, default: { kind: "literal", value: 0 } },
     { name: "total", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true, default: { kind: "literal", value: 0 } },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
+    // Tax this business withholds from the vendor at recognition (credited to the
+    // withholding-payable account; not part of `total`). Stamped by the recognition effect
+    // from the lines' withholding TaxCodes; settlement and AP aging subtract it from `total`.
+    // The same precision as `total`, because the stamp is written without validation.
+    { name: "withholding_total", type: { kind: "decimal", precision: 16, scale: 2, min: 0 } },
+    // Stamped by payment application when payments first cover the bill.
+    { name: "paid_at", type: { kind: "datetime" } },
     // Foreign→functional rate captured at approval; period-close revaluation compares the
     // period-end rate against this (absent → treated as 1).
     { name: "booking_rate", type: { kind: "decimal", precision: 20, scale: 10, min: 0 } },
@@ -204,6 +299,10 @@ export const BILL_LINE_ENTITY: Entity = {
     // Optional per-line TaxCode: drives a per-code input-tax line in the bill's
     // recognition GL posting (VAT/GST breakdown).
     { name: "tax_code_id", type: { kind: "reference", target: "TaxCode" }, indexed: true },
+    // Optional: the purchase order line this bill line invoices. When set, approving the bill
+    // matches the line against the order's price and its received quantity (three-way match), and
+    // clears the receipt's received-not-invoiced credit.
+    { name: "purchase_order_line_id", type: { kind: "reference", target: "PurchaseOrderLine" }, indexed: true },
   ],
   indexes: [{ fields: ["bill_id"] }],
 };
@@ -243,7 +342,10 @@ export const ERP_CORE_FINANCE_ENTITIES: readonly Entity[] = [
   LEDGER_ACCOUNT_ENTITY,
   JOURNAL_ENTRY_ENTITY,
   JOURNAL_LINE_ENTITY,
+  BANK_ACCOUNT_ENTITY,
+  BANK_STATEMENT_LINE_ENTITY,
   PAYMENT_ENTITY,
+  PAYMENT_BANK_LINE_ENTITY,
   EXPENSE_ENTITY,
   BILL_ENTITY,
   BILL_LINE_ENTITY,

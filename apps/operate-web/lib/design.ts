@@ -4,9 +4,10 @@
 
 import type { ManifestDiffView } from "@/components/DiffView";
 import type { ManifestView } from "@/components/SchemaView";
+import type { RevisionFragment } from "@/lib/revision";
 import { handleUnauthorized } from "@/lib/unauthorized";
 
-export type { ManifestDiffView, ManifestView };
+export type { ManifestDiffView, ManifestView, RevisionFragment };
 
 export type ProposalStatus = "draft" | "active" | "archived";
 
@@ -21,6 +22,8 @@ export interface Proposal {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly activatedAt: string | null;
+  /** The proposal this one revises (ADR-0493); absent from a server older than revisions. */
+  readonly revisesId?: string | null;
 }
 
 export interface ProposalEntitySummary {
@@ -46,6 +49,8 @@ export interface DesignResult {
   readonly schema?: ManifestView;
   /** Absent when the server has no differ wired — render nothing. */
   readonly diff?: ManifestDiffView;
+  /** Present only on a revision (ADR-0493). */
+  readonly revision?: RevisionFragment;
 }
 
 export type DesignJobStatus = "queued" | "running" | "succeeded" | "failed";
@@ -81,6 +86,7 @@ export interface DesignJobPoll {
   readonly summary?: DesignSummary | null;
   readonly schema?: ManifestView | null;
   readonly diff?: ManifestDiffView | null;
+  readonly revision?: RevisionFragment;
 }
 
 export interface DesignInput {
@@ -112,6 +118,8 @@ export class DesignError extends Error {
   readonly attempts: number | undefined;
   readonly spentUsd: number | undefined;
   readonly limitUsd: number | undefined;
+  /** The body's `error` code, when it carried one — what tells a role refusal from another 403. */
+  readonly code: string | null;
 
   constructor(
     kind: DesignErrorKind,
@@ -120,6 +128,7 @@ export class DesignError extends Error {
     issues: ReadonlyArray<string> = [],
     attempts?: number,
     details: DesignErrorDetails = {},
+    code: string | null = null,
   ) {
     super(message);
     this.name = "DesignError";
@@ -129,6 +138,7 @@ export class DesignError extends Error {
     this.attempts = attempts;
     this.spentUsd = details.spentUsd;
     this.limitUsd = details.limitUsd;
+    this.code = code;
   }
 }
 
@@ -147,12 +157,16 @@ async function throwDesignError(res: Response): Promise<never> {
   let issues: string[] = [];
   let attempts: number | undefined;
   let details: DesignErrorDetails = {};
+  let code: string | null = null;
   try {
     const text = await res.text();
     if (text !== "") {
       try {
         const body = JSON.parse(text) as {
           error?: unknown;
+          type?: unknown;
+          reason?: unknown;
+          extensions?: unknown;
           issues?: unknown;
           attempts?: unknown;
           spentUsd?: unknown;
@@ -161,6 +175,31 @@ async function throwDesignError(res: Response): Promise<never> {
           title?: unknown;
           message?: unknown;
         };
+        // A residency refusal is an RFC 9457 problem whose code is `extensions.error` (ADR-0462);
+        // every other refusal on these routes carries it at the top level.
+        const extensionCode =
+          typeof body.extensions === "object" && body.extensions !== null && "error" in body.extensions
+            ? body.extensions.error
+            : undefined;
+        const rawCode = typeof body.error === "string" ? body.error : extensionCode;
+        if (typeof rawCode === "string" && rawCode.trim() !== "") code = rawCode;
+        // A 503 is "no AI provider" only when the body says so. Three other producers answer 503
+        // on these routes ahead of or beside the AI gate — the region gate (a problem whose code is
+        // `extensions.reason`, with no `error` at all), the tenant-status gate (top-level `reason`)
+        // and the AI provider's residency check (`extensions.error`) — and reading any of them as a
+        // missing provider names a cause that is false and a remedy that cannot work. So a problem
+        // document, or any body carrying a reason, keeps the server's own sentence; only a body
+        // naming nothing at all falls back to the missing-provider reading, as before.
+        const extensions =
+          typeof body.extensions === "object" && body.extensions !== null
+            ? (body.extensions as { reason?: unknown })
+            : undefined;
+        const namesACause =
+          code !== null ||
+          typeof body.type === "string" ||
+          typeof body.reason === "string" ||
+          typeof extensions?.reason === "string";
+        if (kind === "ai_unavailable" && namesACause && code !== "ai_unavailable") kind = "http";
         if (res.status === 422 && body.error === "design_failed") {
           kind = "design_failed";
           if (Array.isArray(body.issues)) {
@@ -199,7 +238,7 @@ async function throwDesignError(res: Response): Promise<never> {
   } catch {
     // keep the status-line fallback
   }
-  throw new DesignError(kind, res.status, message, issues, attempts, details);
+  throw new DesignError(kind, res.status, message, issues, attempts, details, code);
 }
 
 export async function designSystem(input: DesignInput): Promise<DesignResult> {
@@ -218,6 +257,33 @@ export async function startDesignJob(input: DesignInput): Promise<DesignJob> {
   const body: { description: string; name?: string } = { description: input.description };
   if (input.name !== undefined && input.name.trim() !== "") body.name = input.name.trim();
   const res = await fetch(apiPath("/design/jobs"), {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) await throwDesignError(res);
+  const json = (await res.json()) as { job: DesignJob };
+  return json.job;
+}
+
+export interface RevisionInput {
+  readonly instruction: string;
+  readonly name?: string;
+  /** The person's statement that the instruction removes or renames something. */
+  readonly allowRemovals: boolean;
+}
+
+/**
+ * Starts a revision of an existing proposal (ADR-0493). It answers a design job polled exactly as a
+ * design's is, and finishes as a NEW draft: the proposal revised is never changed.
+ */
+export async function reviseProposal(id: string, input: RevisionInput): Promise<DesignJob> {
+  const body: { instruction: string; name?: string; allowRemovals: boolean } = {
+    instruction: input.instruction,
+    allowRemovals: input.allowRemovals,
+  };
+  if (input.name !== undefined && input.name.trim() !== "") body.name = input.name.trim();
+  const res = await fetch(apiPath(`/manifests/${encodeURIComponent(id)}/revise`), {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify(body),

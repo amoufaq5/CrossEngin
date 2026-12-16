@@ -1,3 +1,4 @@
+import { assertBindArity } from "@crossengin/testing";
 import type { PgConnection, PgQueryResult } from "@crossengin/kernel-pg";
 import {
   evidenceFromAccessReviewEvidence,
@@ -18,6 +19,9 @@ export function compliantEvidence(at = FIXTURE_TIME): ControlEvidence[] {
         framework: "soc2_type2",
         status: "sealed",
         sealedSha256: "b".repeat(64),
+        // Non-zero for the reason the DR literal below carries `unevidencedAxes: []`: this set's
+        // whole job is to be fully certifiable, so it must be satisfied for the RIGHT reason.
+        totalItemsAcrossCampaigns: 12,
         completionRate: 1,
         strongAttestationRate: 1,
         controlMappings: ["CC6.1"],
@@ -36,7 +40,19 @@ export function compliantEvidence(at = FIXTURE_TIME): ControlEvidence[] {
     ),
     evidenceFromDrReadiness(
       "resilience.dr_readiness",
-      { ready: true, counts: { totalIssues: 0 } },
+      // `[]` on both axis lists, and never omitted: each is the explicit claim that every evidence
+      // axis carried a record and that every record it carried could be read, which together are
+      // what make this control satisfied for the right reason. An absent field defaulting to `[]`
+      // would make it satisfied by omission, which is the defect the required fields exist to
+      // refuse — and `null` on either would make this fixture, whose whole job is a certifiable
+      // set, uncertifiable. The two are separate because the remedies are opposite: nobody drilled,
+      // against a drill was recorded and cannot be read (ADR-0373).
+      {
+        ready: true,
+        unevidencedAxes: [],
+        unreadableEvidenceAxes: [],
+        counts: { totalIssues: 0 },
+      },
       at,
     ),
   ];
@@ -81,6 +97,7 @@ export function fakeCertificationPg(): PgConnection {
     params?: readonly unknown[],
   ): Promise<PgQueryResult> => {
     const p = params ?? [];
+    assertBindArity(sql, p);
     // `set_config(...)` is spelled as a `SELECT`, so it has to be answered before the read branch.
     if (sql.includes("set_config")) return { rows: [], rowCount: 0 };
     if (sql.includes("INSERT INTO")) {

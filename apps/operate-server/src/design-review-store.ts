@@ -1,6 +1,13 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
-import { withTenantContext } from "@crossengin/operate-runtime-pg";
+import { setTenantContextWithin, withTenantContext } from "@crossengin/operate-runtime-pg";
 import { z } from "zod";
+
+import {
+  DesignerCannotApproveError,
+  REVIEW_DECISION_FROM,
+  type DesignDecisionOutcome,
+  type SelfApprovalPolicy,
+} from "./design-review-routes.js";
 
 const REVIEW_STATUSES = ["not_required", "pending", "approved", "rejected"] as const;
 
@@ -20,8 +27,10 @@ const DesignReviewRecordSchema = z
     reviewedAt: z.string().datetime({ offset: true }).nullable(),
     reviewNotes: z.string().nullable(),
     providerLabel: z.string().nullable(),
+    designedBy: z.string().min(1).nullable(),
     createdAt: z.string().datetime({ offset: true }),
     updatedAt: z.string().datetime({ offset: true }),
+    revisesId: z.string().uuid().nullable(),
   })
   .strict();
 
@@ -38,8 +47,11 @@ export interface DesignReviewRecord {
   readonly reviewedAt: string | null;
   readonly reviewNotes: string | null;
   readonly providerLabel: string | null;
+  readonly designedBy: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** The proposal this one revises (ADR-0493), or `null`. */
+  readonly revisesId: string | null;
 }
 
 export interface DesignReviewListQuery {
@@ -64,17 +76,18 @@ export interface DesignReviewCounts {
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
 const SELECT_COLUMNS =
-  "id, tenant_id, name, description, manifest, manifest_hash, status, review_status, reviewed_by, reviewed_at, review_notes, provider_label, created_at, updated_at";
+  "id, tenant_id, name, description, manifest, manifest_hash, status, review_status, reviewed_by, reviewed_at, review_notes, provider_label, designed_by, created_at, updated_at, revises_id";
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
 
 /**
  * Elevates the transaction to the cross-tenant review scope the RLS policy on
- * `meta.operate_tenant_manifests` recognizes
- * (`... OR current_setting('app.platform_review', true) = 'on'`). The `true`
- * third argument makes the setting *transaction-local*, so the elevation is
- * released with the transaction and can never leak onto a pooled connection.
+ * `meta.operate_tenant_manifests` recognizes — since ADR-0409 a `SELECT`-scoped
+ * arm of its own, `operate_tenant_manifests_platform_review_read`, rather than a
+ * disjunct inside the isolation policy. The `true` third argument makes the
+ * setting *transaction-local*, so the elevation is released with the transaction
+ * and can never leak onto a pooled connection.
  */
 const SET_PLATFORM_REVIEW_SQL = "SELECT set_config('app.platform_review', 'on', true)";
 
@@ -133,9 +146,18 @@ function clampLimit(limit: number | undefined): number {
 
 /**
  * Runs `fn` inside a transaction carrying the platform review elevation, the
- * explicit and auditable opt-in the RLS policy requires for cross-tenant reads
- * and decisions. Modelled on `withTenantContext`: a `SELECT set_config(...)`
- * with `is_local => true`, never a session-wide `SET`.
+ * explicit and auditable opt-in the RLS policy requires for cross-tenant
+ * **reads**. Modelled on `withTenantContext`: a `SELECT set_config(...)` with
+ * `is_local => true`, never a session-wide `SET`.
+ *
+ * It said "reads and decisions" until ADR-0409, and that was the defect: the
+ * grant was ORed into an `ALL`-scope policy whose NULL `WITH CHECK` made its
+ * `USING` serve every command, so claiming it bought rewriting, activating,
+ * moving, forging and destroying any tenant's proposal. What it buys now is
+ * exactly what the sentence above says.
+ *
+ * Exported because this module's own test imports it; it has no other importer,
+ * and since the split an importer could claim a cross-tenant read and no write.
  */
 export async function withPlatformReview<T>(
   conn: PgConnection,
@@ -153,12 +175,24 @@ interface PostgresDesignReviewStoreOptions {
 
 /**
  * The platform operator's view of AI-generated manifest proposals across every
- * tenant, over `meta.operate_tenant_manifests`. Cross-tenant methods
- * (list/getById/counts/approve/reject) run under `withPlatformReview`;
- * `markPending` and `reviewStatusFor` are a tenant's own operations and run
- * under `withTenantContext` with `tenant_id` bound as a WHERE predicate too —
- * defense in depth. The store never gates a transition: the route layer owns
- * the review state machine.
+ * tenant, over `meta.operate_tenant_manifests`. Cross-tenant **reads**
+ * (list/getById/counts) run under `withPlatformReview`; `markPending` and
+ * `reviewStatusFor` are a tenant's own operations and run under
+ * `withTenantContext` with `tenant_id` bound as a WHERE predicate too — defense
+ * in depth.
+ *
+ * The review state machine is **declared** by the route layer (`REVIEW_DECISION_FROM`) and
+ * **enforced** here, inside the statement that writes the decision. This said "the store never gates
+ * a transition" until ADR-0470, and that was the race: the route checked the current status on a
+ * read outside the transaction, so two reviewers deciding one proposal at once both passed the check
+ * and the second `UPDATE` overwrote the first — an approval landing on top of a rejection.
+ *
+ * `approve`/`reject` are the one method that spans both arms, and this comment
+ * listed them among the cross-tenant methods until ADR-0409 narrowed the review
+ * grant to `SELECT`: they now read the proposal's tenant under the review arm
+ * and write under that tenant's own isolation context, in one transaction. So
+ * the review grant buys reading every tenant's proposals and deciding none of
+ * them by itself — see `decide`.
  */
 export class PostgresDesignReviewStore {
   private readonly conn: PgConnection;
@@ -191,8 +225,12 @@ export class PostgresDesignReviewStore {
       reviewedAt: row["reviewed_at"] == null ? null : isoOf(row["reviewed_at"]),
       reviewNotes: row["review_notes"] == null ? null : String(row["review_notes"]),
       providerLabel: row["provider_label"] == null ? null : String(row["provider_label"]),
+      designedBy: row["designed_by"] == null ? null : String(row["designed_by"]),
       createdAt: isoOf(row["created_at"]),
       updatedAt: isoOf(row["updated_at"]),
+      // Handed to the strict parse as read: a UUID column arrives as a string, and anything else is
+      // refused by the schema rather than stringified into a value it never held.
+      revisesId: row["revises_id"] ?? null,
     });
   }
 
@@ -262,31 +300,113 @@ export class PostgresDesignReviewStore {
 
   async approve(
     id: string,
-    input: { reviewedBy: string; notes?: string | null },
-  ): Promise<DesignReviewRecord | null> {
-    return this.decide(id, "approved", input);
+    input: { reviewedBy: string; notes?: string | null; selfApproval: SelfApprovalPolicy },
+  ): Promise<DesignDecisionOutcome<DesignReviewRecord>> {
+    return this.decide(id, "approved", input, input.selfApproval);
   }
 
+  /** A rejection is not gated on the designer: withdrawing one's own design withholds nothing. */
   async reject(
     id: string,
     input: { reviewedBy: string; notes?: string | null },
-  ): Promise<DesignReviewRecord | null> {
-    return this.decide(id, "rejected", input);
+  ): Promise<DesignDecisionOutcome<DesignReviewRecord>> {
+    return this.decide(id, "rejected", input, "permitted");
   }
 
+  /**
+   * One transaction, two policy arms (ADR-0409).
+   *
+   * The review grant is `SELECT`-scoped since ADR-0409, so it admits the read and cannot admit the
+   * write — which is the whole of that increment. The write is therefore scoped to the proposal's
+   * **own** tenant, and the tenant is learned here rather than taken from a caller: it is a fact
+   * about the row (ADR-0333), so a parameter for it would be one more thing a caller could get
+   * wrong, and the route that would supply it only knows it from a read this store already makes.
+   *
+   * The elevation is deliberately **not** turned off before the `UPDATE`, and before the split that
+   * would have been load-bearing: the old policy was one `ALL`-scope disjunction, so with the flag
+   * still on the review disjunct permitted the write whatever the tenant context said, and a
+   * two-step built on it would have been cosmetic. A `SELECT`-scoped arm cannot admit an `UPDATE`
+   * at all, so the flag's being on is inert and the isolation arm is the only clause that can
+   * permit this statement.
+   *
+   * `tenant_id` is bound into the predicate as well, which is `scopeFilter`'s rule (ADR-0333): a
+   * statement that names its own scope says what it means, where one relying on the session setting
+   * alone matches zero rows in silence if the setting is ever absent.
+   *
+   * The designer is read in the same statement as the tenant and refused here as well as in the
+   * route (H-28): the route's check is the one a caller meets, and this one is what stops a store
+   * reached some other way being talked past the rule. `designed_by` is written once at insert and
+   * never updated, so reading it inside the transaction is not racing a writer.
+   *
+   * **The from-state is a predicate of the `UPDATE`, never a read beside it** (ADR-0470). The route
+   * reads the current review status first, and that read is outside this transaction, so two
+   * reviewers deciding one proposal at once both passed it and the second write overwrote the first.
+   * `review_status = ANY($6)` makes the check and the write one statement: under READ COMMITTED the
+   * second `UPDATE` waits on the first's row lock, re-evaluates its `WHERE` against the committed
+   * row, and matches nothing. A lock taken in the read would not do — `SELECT … FOR UPDATE` is
+   * governed by the `UPDATE` policies' `USING`, which under the review grant alone admits no row.
+   *
+   * A rejection also refuses a manifest that is **active**. `REVIEW_DECISION_FROM.rejected` admits `approved` so a
+   * reviewer can revoke an approval before it is used, and nothing stopped it after: the row read
+   * `rejected` while `activeManifestFor` went on serving it, a status that claimed a withdrawal no
+   * request saw. Taking it out of service is an activation of something else, which is the remedy the
+   * route names; this store does not deactivate.
+   *
+   * Zero rows is then classified by one more read under the row's own tenant context, so the route
+   * can tell *not there* from *no longer in a state to decide* (ADR-0342's distinction): the former is
+   * a 404, the latter a 409, and a 404 for a proposal a second reviewer just decided would send the
+   * first looking for a row that exists.
+   */
   private async decide(
     id: string,
     reviewStatus: "approved" | "rejected",
     input: { reviewedBy: string; notes?: string | null },
-  ): Promise<DesignReviewRecord | null> {
+    selfApproval: SelfApprovalPolicy,
+  ): Promise<DesignDecisionOutcome<DesignReviewRecord>> {
+    const allowedFrom = REVIEW_DECISION_FROM[reviewStatus];
+    const refuseActive = reviewStatus === "rejected";
     return withPlatformReview(this.conn, async (tx) => {
+      const found = await tx.query(
+        `SELECT tenant_id, designed_by FROM ${this.table} WHERE id = $1`,
+        [id],
+      );
+      const owner = found.rows[0];
+      // No row with that id in any tenant — the review arm admits every tenant's rows, so this is
+      // conclusive rather than a scope miss, and the route answers 404 for it as it always has.
+      if (owner === undefined) return { kind: "not_found" };
+      if (
+        reviewStatus === "approved" &&
+        selfApproval === "refused" &&
+        owner["designed_by"] != null &&
+        String(owner["designed_by"]) === input.reviewedBy
+      ) {
+        throw new DesignerCannotApproveError(id);
+      }
+      const tenantId = String(owner["tenant_id"] ?? "");
+      await setTenantContextWithin(tx, tenantId);
       const result = await tx.query(
-        `UPDATE ${this.table} SET review_status = $2, reviewed_by = $3, reviewed_at = now(),` +
-          ` review_notes = $4, updated_at = now() WHERE id = $1 RETURNING ${SELECT_COLUMNS}`,
-        [id, reviewStatus, input.reviewedBy, input.notes ?? null],
+        `UPDATE ${this.table} SET review_status = $3, reviewed_by = $4, reviewed_at = now(),` +
+          ` review_notes = $5, updated_at = now() WHERE id = $1 AND tenant_id = $2` +
+          ` AND review_status = ANY($6::text[])` +
+          (refuseActive ? ` AND status <> 'active'` : "") +
+          ` RETURNING ${SELECT_COLUMNS}`,
+        [id, tenantId, reviewStatus, input.reviewedBy, input.notes ?? null, [...allowedFrom]],
       );
       const row = result.rows[0];
-      return row === undefined ? null : this.rowToRecord(row);
+      if (row !== undefined) return { kind: "decided", review: this.rowToRecord(row) };
+      const now = await tx.query(
+        `SELECT review_status, status FROM ${this.table} WHERE id = $1 AND tenant_id = $2`,
+        [id, tenantId],
+      );
+      const standing = now.rows[0];
+      if (standing === undefined) return { kind: "not_found" };
+      const current = ReviewStatusSchema.parse(String(standing["review_status"]));
+      if (refuseActive && allowedFrom.includes(current) && String(standing["status"]) === "active") {
+        return { kind: "manifest_active" };
+      }
+      // Either the status moved out of the allowed set, or it moved and moved back between the two
+      // statements; both are a conflict with a concurrent decision, and a retry re-reads the truth.
+      return { kind: "status_changed", current };
     });
   }
 

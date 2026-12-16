@@ -1,21 +1,32 @@
-import { qualifyTable, quoteIdent } from "@crossengin/kernel/ddl";
+import { foreignKeyBaseName, qualifyTable, quoteIdent } from "@crossengin/kernel/ddl";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import {
+  applyStatementStop,
   ensurePgcryptoExtension,
   isoCalendarDate,
   isoInstant,
   pgpSymDecryptExpr,
   pgpSymEncryptExpr,
+  readRowsWithUnreadable,
+  textIdentity,
+  type ApplyStatementStop,
   type PgConnection,
+  type PgQueryResult,
 } from "@crossengin/kernel-pg";
 import {
   encodeKeyset,
   keysetOf,
+  ListRowUnreadable,
   ListSurfaceUnserveable,
+  RecordIdConflict,
+  ReferencedRecordInUse,
+  ReferenceNotFound,
   UniqueViolation,
   toDateWire,
   toDecimalWire,
   toTimeWire,
+  type ConditionalRemove,
+  type ConditionalUpdate,
   type DecimalSpec,
   type EntityRecord,
   type EntityStore,
@@ -24,7 +35,9 @@ import {
   type ListQuery,
   type ListSort,
   type ListValueType,
+  type RowLock,
   type TransactionalEntityStore,
+  type UpdatePrecondition,
 } from "@crossengin/operate-runtime";
 
 import type { OnDelete } from "@crossengin/types/meta-schema";
@@ -33,10 +46,12 @@ import {
   buildListSql,
   columnUnavailable,
   isSqlSafeNumericText,
+  nullDroppedSortComponents,
   refusableSurfaces,
   sqlColumn,
   type ListSqlAdapter,
 } from "./list-sql.js";
+import { ROW_LOCK_CLAUSE } from "./entity-ops.js";
 import { isDatetimeComparable } from "./temporal-sql.js";
 import {
   columnIndex,
@@ -57,7 +72,49 @@ import {
   type UniqueWithheld,
 } from "./entity-ddl.js";
 import { resolveRecordId } from "./records.js";
+import {
+  applyBootStatement,
+  indexValidity,
+  renderMillisecondNowDefault,
+  renderTenantIsolationQual,
+  type BootDdlOptions,
+} from "./boot-ddl.js";
+import {
+  ensureDeclaredIndexes,
+  planColumnStoreIndexes,
+  type DeclaredIndexPlan,
+} from "./declared-indexes.js";
+import {
+  SEARCH_FUNCTION_ADMITS_INDEX,
+  ensureSearchFunction,
+  searchFunctionCall,
+  searchFunctionLine,
+} from "./search-function.js";
 import { withTenantContext } from "./tenant-context.js";
+import {
+  ColumnSchemaNotProvisioned,
+  columnSchemaGrantSql,
+  probeColumnSchemaAuthority,
+  verifyColumnSchema,
+  verifyUniqueIndexes,
+  type UniqueIndexShortfall,
+} from "./column-schema-provisioning.js";
+
+/**
+ * What `ensureSchema` did: applied the DDL (this session may), or verified a schema an owner had
+ * already provisioned (this session may not, and the schema passed). `role` is the verifying role
+ * and `null` on the applying arm, which reads no role.
+ */
+export interface ColumnSchemaEnsured {
+  readonly mode: "applied" | "verified";
+  readonly role: string | null;
+  readonly schema: string | null;
+  /**
+   * On the verifying arm, the declared unique indexes the schema lacks or holds invalid; always empty
+   * on the applying arm, whose refusals reach `onUniqueIndexRefused` as they happen.
+   */
+  readonly uniqueIndexes: readonly UniqueIndexShortfall[];
+}
 
 /**
  * Provisions the database-wide extensions this store's DDL depends on: `pgcrypto`
@@ -78,6 +135,34 @@ export async function ensureColumnStoreExtensions(
   if (needsPgcrypto) await ensurePgcryptoExtension(conn);
   await conn.query("CREATE EXTENSION IF NOT EXISTS unaccent;");
   await conn.query("CREATE EXTENSION IF NOT EXISTS pg_trgm;");
+  // The IMMUTABLE wrapper is a prerequisite of this store's **DDL**, not only of its query builder:
+  // `emitEntityTableDdl`'s trigram index expression names `public.ce_unaccent(text)`, so in a state
+  // the function cannot back an index every `CREATE INDEX … gin (…)` raises — uncaught in
+  // `ensureSchema`'s loop on this path, and inside one transaction on the per-tenant path, where an
+  // abort routes the tenant to the JSONB fallback and ADR-0314's "their data is in a different place
+  // than they think".
+  //
+  // Here and deliberately **not** in `ensureSearchFunction`: that function takes a connection and
+  // nothing else, so a throw inside it could not be conditioned on the store and would refuse
+  // `--store pg`, which names `ce_unaccent` nowhere (ADR-0352's refusing-a-deployment-that-works).
+  // This is also the one place **both** column-store call sites pass through —
+  // `applyTenantManifestSchema` calls this and never `ensureSearchExtension` — and it runs outside
+  // that function's transaction, which is what makes this a refusal rather than an abort.
+  //
+  // `=== false` and not `!== true`, which is the one decision here. `false` is the three **measured**
+  // states where the `CREATE INDEX` raises (`absent`, `volatility_differs`, `dictionary_absent`);
+  // `null` is `unreadable`, which `SEARCH_FUNCTION_ADMITS_INDEX` documents as *nothing was
+  // established, so nothing is claimed* (ADR-0331), and collapsing it into `false` would discard the
+  // distinction that map exists to encode and refuse on an unestablished fact — ADR-0334's
+  // `missing`-versus-`unreachable`, as `proof-version-probe.ts` applies it. It costs little either
+  // way: the probe reaches `unreadable` only when the catalog read *throws*, and the next statement
+  // is this store's own DDL on the same connection. `body_differs` is `true` here on purpose — an
+  // index *can* be built from a replaced body, and that it would be built from the wrong output is
+  // `SEARCH_FUNCTION_ANSWERS_TRUSTED`'s finding rather than a DDL refusal.
+  const search = await ensureSearchFunction(conn);
+  if (SEARCH_FUNCTION_ADMITS_INDEX[search.state] === false) {
+    throw new Error(searchFunctionLine(search, "pg-columns"));
+  }
 }
 
 /**
@@ -130,8 +215,179 @@ export class ColumnEncryptionUnavailable extends Error {
   }
 }
 
+/**
+ * Raised by `ensureSchema` when a column the plan encrypts at rest already exists with another
+ * type — a field reclassified `phi`/`regulated` after its table was created.
+ *
+ * `ADD COLUMN IF NOT EXISTS` leaves such a column as it was, so the plan says `BYTEA` and the
+ * database says `TEXT`: every write stores the ciphertext's text rendering and every read raises
+ * `function pgp_sym_decrypt(text, text) does not exist`, a 500 per request on that entity. Refused
+ * at boot by name, ADR-0334's conversion, because no per-request answer can be right.
+ *
+ * The remedy is stated narrowly because the obvious one is wrong: `crossengin-pg encrypt` rewrites
+ * a whole column under **one** key with no tenant predicate, while this store reads each tenant's
+ * rows under that tenant's own derived key — so it is correct only for a table every row of which
+ * belongs to the one tenant whose key it is given. No per-tenant conversion ships.
+ */
+export class EncryptedColumnNotCiphertext extends Error {
+  /** `schema.table.column (type)` for each column the plan encrypts and the database does not. */
+  readonly columns: readonly string[];
+
+  constructor(columns: readonly string[]) {
+    super(
+      `${columns.length.toString()} column(s) this manifest encrypts at rest are not BYTEA in the ` +
+        `database, so their entity cannot be read or written: ${columns.join(", ")}. The field was ` +
+        "classified phi/regulated after its column was created, and an additive migration does not " +
+        "change a column's type. A column holding no rows can be converted with ALTER TABLE … " +
+        "ALTER COLUMN … TYPE bytea USING NULL; a populated one must be re-encrypted per tenant under " +
+        "that tenant's own key, which no shipped command does (crossengin-pg encrypt uses one key " +
+        "for every row, so it is correct only where every row belongs to one tenant).",
+    );
+    this.name = "EncryptedColumnNotCiphertext";
+    this.columns = columns;
+  }
+}
+
+/**
+ * The catalog read behind `EncryptedColumnNotCiphertext`. Exported so a fake can recognise it.
+ * `pg_catalog` is readable by every role, so a non-owner serving session answers it too.
+ */
+export const ENCRYPTED_COLUMN_TYPE_SQL =
+  "SELECT c.relname AS table_name, a.attname AS column_name, " +
+  "format_type(a.atttypid, a.atttypmod) AS column_type " +
+  "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid " +
+  "JOIN pg_namespace n ON n.oid = c.relnamespace " +
+  "WHERE n.nspname = $1 AND c.relname = ANY($2::text[]) AND a.attnum > 0 AND NOT a.attisdropped";
+
 /** Postgres's unique-violation SQLSTATE. One spelling, named rather than inline. */
 const PG_UNIQUE_VIOLATION = "23505";
+/** Postgres's foreign-key-violation SQLSTATE: a dangling reference on write, a referenced row on delete. */
+const PG_FOREIGN_KEY_VIOLATION = "23503";
+
+/** Postgres's identifier limit, which it truncates a derived constraint name to. */
+const PG_IDENTIFIER_MAX = 63;
+
+/**
+ * The name Postgres gives the unnamed `PRIMARY KEY ("tenant_id", "id")` `emitEntityTableDdl`
+ * writes: `<table>_pkey`, with the table name truncated so the whole fits 63 bytes. Table names
+ * here are ASCII identifiers, so bytes and characters agree.
+ */
+export function entityPrimaryKeyConstraintName(table: string): string {
+  return `${table.slice(0, PG_IDENTIFIER_MAX - "_pkey".length)}_pkey`;
+}
+
+/**
+ * Whether `err` is a `23505` on this table's own primary key — i.e. a second create of an id the
+ * tenant already holds. The pre-flight `get` in the create handler cannot see a row a concurrent
+ * transaction has not committed, so two creates of one new id both pass it and the loser arrives
+ * here; before `RecordIdConflict` it escaped as the handler's fixed 500 (ADR-0417 Q2).
+ */
+export function isPrimaryKeyViolation(err: unknown, table: string): boolean {
+  return (
+    (err as { readonly code?: unknown } | null)?.code === PG_UNIQUE_VIOLATION &&
+    (err as { readonly constraint?: unknown }).constraint === entityPrimaryKeyConstraintName(table)
+  );
+}
+
+/**
+ * Why a unique index could not be built. Three members and not a free string, because the remedy
+ * differs and an operator acts on the remedy: `duplicates` is the rows (deduplicate, then re-run),
+ * `timed_out` is another session or the table's size (find the lock or raise the bound, then
+ * re-run), and `other` is neither (read the detail). Before ADR-0474 every refusal was reported as
+ * the first, so a boot that lost a lock race told an operator to deduplicate a table holding no
+ * duplicates.
+ */
+export const UNIQUE_INDEX_REFUSAL_CAUSES = ["duplicates", "timed_out", "other"] as const;
+export type UniqueIndexRefusalCause = (typeof UNIQUE_INDEX_REFUSAL_CAUSES)[number];
+
+/** Decided by SQLSTATE: `23505` is duplicates, a lock or statement timeout is `timed_out`. */
+export function uniqueIndexRefusalCause(err: unknown): UniqueIndexRefusalCause {
+  if ((err as { readonly code?: unknown } | null)?.code === PG_UNIQUE_VIOLATION) return "duplicates";
+  if (applyStatementStop(err) !== null) return "timed_out";
+  return "other";
+}
+
+/** What `onUniqueIndexRefused` is told beside the statement: the field the index enforces, and why. */
+export interface UniqueIndexRefusalFacts {
+  readonly field: string;
+  readonly cause: UniqueIndexRefusalCause;
+}
+
+/**
+ * A boot DDL statement stopped by `lock_timeout` or `statement_timeout` after `applyBootStatement`'s
+ * retries, re-raised naming **the table and the act**.
+ *
+ * Without it a boot behind another session's `ACCESS EXCLUSIVE` lock failed with Postgres's own
+ * `canceling statement due to lock timeout`, which names neither the table nor the statement — so an
+ * operator could not tell which of the 1,274 statements an `erp-core` boot issues was waiting, nor
+ * on what (ADR-0444 Q6). The tables come from the statement itself, restricted to the ones this
+ * store plans, which every statement it emits names at least one of (measured on `erp-core`: 1,274
+ * of 1,274; 75 name two, a foreign key locking both its tables, and both are named).
+ */
+export class BootDdlStopped extends Error {
+  readonly stop: ApplyStatementStop;
+  readonly tables: readonly string[];
+  readonly action: string;
+  override readonly cause: unknown;
+
+  constructor(stop: ApplyStatementStop, tables: readonly string[], action: string, cause: unknown) {
+    const on = tables.length === 0 ? "a table this store plans" : tables.join(" and ");
+    // The lookup names the tables themselves, so it can be pasted as it stands — the first draft
+    // printed a `'<table>'` placeholder beside the very table name it had just named (found live).
+    const relations =
+      tables.length === 0
+        ? "l.relation = '<table>'::regclass"
+        : `l.relation IN (${tables.map((t) => `'${t.replace(/'/g, "''")}'::regclass`).join(", ")})`;
+    const remedy =
+      stop === "lock_timeout"
+        ? `another session holds a lock on ${on} that this statement needs; find it with ` +
+          `SELECT l.pid, l.mode, a.query FROM pg_locks l JOIN pg_stat_activity a USING (pid) ` +
+          `WHERE ${relations} AND l.granted, then end that session or let it finish, and restart`
+        : // Not "raise it": the bound is `applyBootStatement`'s `SET LOCAL`, which overrides the
+          // session's `--pg-statement-timeout-ms` and which no flag reaches, so that remedy could
+          // not be followed (found in review).
+          `the statement ran past the boot DDL's fixed statement timeout, which no flag raises; ` +
+          `run that ${action} on ${on} by hand as the table's owner while it is quiet, then restart`;
+    super(`schema DDL stopped by ${stop} on ${on} (${action}): ${remedy}`);
+    this.name = "BootDdlStopped";
+    this.stop = stop;
+    this.tables = tables;
+    this.action = action;
+    this.cause = cause;
+  }
+}
+
+/** The DDL act a boot statement performs, read off its first DDL clause — for a refusal's sentence. */
+const BOOT_DDL_ACTIONS: readonly (readonly [RegExp, string])[] = [
+  [/\bCREATE TABLE\b/, "CREATE TABLE"],
+  [/\bCREATE (?:UNIQUE )?INDEX\b/, "CREATE INDEX"],
+  [/\bCREATE POLICY\b|\bDROP POLICY\b/, "policy"],
+  [/\bADD CONSTRAINT\b[^;]*\bFOREIGN KEY\b/, "ADD FOREIGN KEY"],
+  [/\bADD CONSTRAINT\b/, "ADD CONSTRAINT"],
+  [/\bADD COLUMN\b/, "ADD COLUMN"],
+  [/\bALTER COLUMN\b/, "ALTER COLUMN"],
+  [/\b(?:ENABLE|FORCE) ROW LEVEL SECURITY\b/, "row level security"],
+  [/\bCOMMENT ON\b/, "COMMENT ON"],
+];
+
+/** The planned tables a statement names, in order of first appearance, and its act. */
+export function describeBootDdlStatement(
+  sql: string,
+  schema: string,
+  plannedTables: ReadonlySet<string>,
+): { readonly tables: readonly string[]; readonly action: string } {
+  const prefix = `${quoteIdent(schema)}.`;
+  const tables: string[] = [];
+  for (const m of sql.matchAll(/"((?:[^"]|"")+)"\."((?:[^"]|"")+)"/g)) {
+    const qualified = `"${m[1]!}".`;
+    const table = m[2]!.replaceAll('""', '"');
+    if (qualified !== prefix || !plannedTables.has(table)) continue;
+    const named = `${schema}.${table}`;
+    if (!tables.includes(named)) tables.push(named);
+  }
+  const action = BOOT_DDL_ACTIONS.find(([re]) => re.test(sql))?.[1] ?? "DDL";
+  return { tables, action };
+}
 
 export interface ColumnMappedEntityStoreOptions {
   readonly schema?: string;
@@ -151,8 +407,27 @@ export interface ColumnMappedEntityStoreOptions {
    * deployment down over rows this code cannot deduplicate would be the wrong trade — the table
    * serves perfectly well without the index, minus the guarantee — so the failure is reported and
    * the boot goes on. Absent, a failure is swallowed, which is why `node.ts` always supplies it.
+   *
+   * The fourth argument says **which field** and **why** (ADR-0474). Every refusal used to be
+   * reported as duplicates — "Deduplicate, then run" — while the statement can equally fail on a
+   * lock it waited for and did not get, or on a statement timeout over a large table, where
+   * deduplicating is a remedy that cannot work (ADR-0334). `cause` is decided from the SQLSTATE, so
+   * only a `23505` is called duplicates.
    */
-  readonly onUniqueIndexRefused?: (entity: string, sql: string, detail: string) => void;
+  readonly onUniqueIndexRefused?: (
+    entity: string,
+    sql: string,
+    detail: string,
+    facts: UniqueIndexRefusalFacts,
+  ) => void;
+  /**
+   * Called once per declared lookup index `ensureSchema` could not build. A lookup index changes
+   * how fast a query is answered and never what it answers, so a failure is reported and the boot
+   * goes on — the same trade as a refused unique index, for a weaker reason to stop.
+   */
+  readonly onLookupIndexRefused?: (entity: string, sql: string, detail: string) => void;
+  /** Lock and statement bounds for the DDL `ensureSchema` applies; `kernel-pg`'s defaults if absent. */
+  readonly ddl?: BootDdlOptions;
 }
 
 /**
@@ -178,25 +453,30 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
   private readonly deletePolicies: ReadonlyMap<string, OnDelete>;
   private readonly joinPlans: readonly JoinTablePlan[];
   private readonly joinIndex: ReadonlyMap<string, JoinTablePlan>;
-  private readonly onUniqueIndexRefused: ((entity: string, sql: string, detail: string) => void) | null;
+  private readonly onUniqueIndexRefused: ColumnMappedEntityStoreOptions["onUniqueIndexRefused"] | null;
+  private readonly onLookupIndexRefused:
+    | ((entity: string, sql: string, detail: string) => void)
+    | null;
+  private readonly declaredIndexes: DeclaredIndexPlan;
+  private readonly ddl: BootDdlOptions;
 
-  constructor(
-    conn: PgConnection,
-    manifest: Manifest,
-    opts: ColumnMappedEntityStoreOptions = {},
-  ) {
+  constructor(conn: PgConnection, manifest: Manifest, opts: ColumnMappedEntityStoreOptions = {}) {
     this.conn = conn;
     const schema = opts.schema ?? "public";
     this.plans = columnPlansForManifest(manifest, { schema });
     this.deletePolicies = relationDeleteIndex(manifest);
     this.joinPlans = joinTablePlansForManifest(manifest, { schema });
     this.joinIndex = new Map(this.joinPlans.map((p) => [`${p.leftEntity}|${p.rightEntity}`, p]));
+    this.declaredIndexes = planColumnStoreIndexes(manifest, this.plans);
+    this.ddl = opts.ddl ?? {};
     const keyRef = opts.encryptionKeyRef ?? DEFAULT_ENCRYPTION_KEY_REF;
-    if (keyRef.trim().length === 0) throw new Error("encryptionKeyRef must be a non-empty SQL reference");
+    if (keyRef.trim().length === 0)
+      throw new Error("encryptionKeyRef must be a non-empty SQL reference");
     this.keyRef = keyRef;
     this.encryptionKey = opts.encryptionKey ?? null;
     this.encryptsAtRest = plansRequirePgcrypto(this.plans);
     this.onUniqueIndexRefused = opts.onUniqueIndexRefused ?? null;
+    this.onLookupIndexRefused = opts.onLookupIndexRefused ?? null;
     // A caller that supplied its own *reference* is arranging the key by a route this store cannot
     // see — a session-level GUC set by a pooler, a `pgp_sym_encrypt` wrapper function, a literal in
     // a test — so it is taking responsibility and is not refused. The exemption is exactly that
@@ -281,14 +561,34 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
    * two call sites, one order, so a tenant-owned table cannot drift from a
    * shared one.
    */
-  async ensureSchema(): Promise<void> {
-    const schema = [...this.plans.values()][0]?.schema;
+  async ensureSchema(): Promise<ColumnSchemaEnsured> {
+    const schema = [...this.plans.values()][0]?.schema ?? this.joinPlans[0]?.schema;
     if (schema !== undefined) {
+      // A session that cannot apply this DDL verifies instead, and refuses by name when the schema
+      // is not the one this manifest plans — see `column-schema-provisioning.ts` for the measurement
+      // that rules out skipping the already-satisfied statements.
+      const probe = await probeColumnSchemaAuthority(this.conn, schema);
+      await this.refuseUnencryptedColumns(schema);
+      if (probe.authority === "verifies") {
+        const shortfalls = await verifyColumnSchema(this.conn, this.plans, this.joinPlans);
+        if (shortfalls.length > 0) throw new ColumnSchemaNotProvisioned(probe, schema, shortfalls);
+        const uniqueIndexes = await verifyUniqueIndexes(this.conn, this.plans);
+        return { mode: "verified", role: probe.role, schema, uniqueIndexes };
+      }
       await this.conn.query(`CREATE SCHEMA IF NOT EXISTS ${quoteIdent(schema)};`);
     }
     await ensureColumnStoreExtensions(this.conn, plansRequirePgcrypto(this.plans));
-    for (const stmt of emitManifestSchemaDdl(this.plans, this.joinPlans, this.deletePolicies)) {
-      await this.conn.query(stmt);
+    // Asked once, so each table's policy is replaced only when it differs from what this server
+    // would write — see `isolationPolicyStmt`. `null` (no TEMP privilege) replaces every policy.
+    const isolationQualRendering = await renderTenantIsolationQual(this.conn);
+    // And every statement that would change nothing is guarded by the catalog, so a boot over an
+    // unchanged schema takes no table lock at all — see `SchemaDdlOptions.catalogGuards`.
+    const catalogGuards = { millisecondNowRendering: await renderMillisecondNowDefault(this.conn) };
+    for (const stmt of emitManifestSchemaDdl(this.plans, this.joinPlans, this.deletePolicies, {
+      isolationQualRendering,
+      catalogGuards,
+    })) {
+      await this.applyNamingStop(schema, stmt);
     }
     // Last, and each in its own try, because this is the only statement class here whose outcome
     // depends on existing **data**: a unique index over a populated table holding duplicates raises
@@ -297,18 +597,94 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
     // serving without until now — so the failure is reported and the remaining indexes are still
     // attempted, which is `kernel-pg`'s continue-past-a-failure rule (ADR-0295) for the same reason.
     for (const plan of this.plans.values()) {
-      for (const stmt of emitUniqueIndexDdl(plan)) {
+      // Zipped by position: both read `enforceableUniqueColumns` in one order.
+      const byName = uniqueIndexFields(plan);
+      const names = [...byName.keys()];
+      const fields = [...byName.values()];
+      for (const [i, stmt] of emitUniqueIndexDdl(plan).entries()) {
         try {
-          await this.conn.query(stmt);
+          // A valid index of this name is left alone without the `CREATE`, which would take a
+          // `SHARE` lock on the table before deciding it had nothing to do.
+          const qualifiedIndex = `${quoteIdent(plan.schema)}.${quoteIdent(names[i]!)}`;
+          if ((await indexValidity(this.conn, qualifiedIndex)) === true) continue;
+          await applyBootStatement(this.conn, stmt, this.ddl);
         } catch (err) {
           this.onUniqueIndexRefused?.(
             plan.entity,
             stmt,
             err instanceof Error ? err.message : String(err),
+            { field: fields[i]!, cause: uniqueIndexRefusalCause(err) },
           );
         }
       }
     }
+    // After the unique indexes, because the plan drops a lookup a unique index already serves.
+    // `CONCURRENTLY`, so a table already holding rows keeps taking writes while each one builds.
+    for (const r of await ensureDeclaredIndexes(this.conn, this.declaredIndexes.indexes, { build: true })) {
+      if (r.outcome === "built" || r.outcome === "present") continue;
+      this.onLookupIndexRefused?.(r.index.entity, r.index.sql, r.detail ?? r.outcome);
+    }
+    return { mode: "applied", role: null, schema: schema ?? null, uniqueIndexes: [] };
+  }
+
+  /**
+   * `applyBootStatement`, re-raising a lock or statement timeout as a `BootDdlStopped` naming the
+   * table and the act. Every other failure propagates untouched: only a stop has a remedy that
+   * depends on knowing *where* it happened.
+   */
+  private async applyNamingStop(schema: string | undefined, stmt: string): Promise<void> {
+    try {
+      await applyBootStatement(this.conn, stmt, this.ddl);
+    } catch (err) {
+      const stop = applyStatementStop(err);
+      if (stop === null || schema === undefined) throw err;
+      const planned = new Set([...this.plans.values()].map((p) => p.table).concat(this.joinPlans.map((j) => j.table)));
+      const { tables, action } = describeBootDdlStatement(stmt, schema, planned);
+      throw new BootDdlStopped(stop, tables, action, err);
+    }
+  }
+
+  /** The manifest's declared lookup indexes this store builds, and those it does not, with why. */
+  declaredIndexPlan(): DeclaredIndexPlan {
+    return this.declaredIndexes;
+  }
+
+  /**
+   * Refuses when a column the plan encrypts exists with a non-`BYTEA` type. Asked before either
+   * arm of `ensureSchema`, because neither the applying DDL (additive) nor the verifying probe
+   * (presence only) looks at a column's type. No query at all when nothing is encrypted.
+   */
+  private async refuseUnencryptedColumns(schema: string): Promise<void> {
+    const encrypted = new Map<string, Set<string>>();
+    for (const plan of this.plans.values()) {
+      const cols = plan.columns.filter((c) => c.encryptAtRest).map((c) => c.column);
+      if (cols.length > 0) encrypted.set(plan.table, new Set(cols));
+    }
+    if (encrypted.size === 0) return;
+    const res = await this.conn.query<{
+      table_name: unknown;
+      column_name: unknown;
+      column_type: unknown;
+    }>(ENCRYPTED_COLUMN_TYPE_SQL, [schema, [...encrypted.keys()]]);
+    const wrong: string[] = [];
+    for (const row of res.rows) {
+      const table = String(row.table_name);
+      const column = String(row.column_name);
+      if (encrypted.get(table)?.has(column) !== true) continue;
+      if (row.column_type === "bytea") continue;
+      wrong.push(`${schema}.${table}.${column} (${String(row.column_type)})`);
+    }
+    if (wrong.length > 0) throw new EncryptedColumnNotCiphertext(wrong.sort());
+  }
+
+  /**
+   * Grants a serving role the DML this store issues over every table it plans, for the owner's
+   * one-shot to run after `ensureSchema` has applied the DDL. Returns the statements it ran.
+   */
+  async grantServingRole(role: string): Promise<readonly string[]> {
+    const statements = columnSchemaGrantSql(this.plans, this.joinPlans, role);
+    for (const stmt of statements) await this.conn.query(stmt);
+    return statements;
   }
 
   /**
@@ -335,7 +711,35 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
         if (field !== undefined) throw new UniqueViolation(entity, field);
       }
     }
+    // The document store refuses the same write by lookup, so both stores answer one request the
+    // same way: a `23503` on *this* entity's own key is a dangling reference it was asked to write.
+    if (code === PG_FOREIGN_KEY_VIOLATION) {
+      const owner = this.foreignKeyOwner((err as { readonly constraint?: unknown }).constraint);
+      if (owner !== null && owner.entity === entity) {
+        throw new ReferenceNotFound(owner.entity, owner.field, owner.target);
+      }
+    }
     throw err;
+  }
+
+  /**
+   * The (entity, field, target) a foreign-key constraint this store emitted belongs to, by the name
+   * `emitForeignKeyDdl` gave it — truncated as Postgres truncates an identifier, since that is the
+   * name a `23503` reports.
+   */
+  private foreignKeyOwner(
+    constraint: unknown,
+  ): { readonly entity: string; readonly field: string; readonly target: string } | null {
+    if (typeof constraint !== "string") return null;
+    for (const plan of this.plans.values()) {
+      for (const col of plan.columns) {
+        if (col.referenceTarget === null) continue;
+        if (foreignKeyBaseName(plan.table, col.column).slice(0, 63) === constraint) {
+          return { entity: plan.entity, field: col.field, target: col.referenceTarget };
+        }
+      }
+    }
+    return null;
   }
 
   /**
@@ -350,7 +754,12 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
   }
 
   async list(tenantId: string, entity: string): Promise<readonly EntityRecord[]> {
-    const page = await this.listPage(tenantId, entity, { limit: 1_000_000, cursor: null, sort: [], filters: [] });
+    const page = await this.listPage(tenantId, entity, {
+      limit: 1_000_000,
+      cursor: null,
+      sort: [],
+      filters: [],
+    });
     return page.records;
   }
 
@@ -401,8 +810,12 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
       // — and a forged one — a page rather than a 500.
       comparableValue: (field, text) => columnComparableValue(idx.get(field), text),
       idExpr: quoteIdent("id"),
+      // The IMMUTABLE wrapper, because `emitEntityTableDdl` builds this store's trigram indexes over
+      // exactly this call and an index is matched only when the query presents the expression it
+      // stores (ADR-0383). Declared rather than defaulted since ADR-0474.
+      foldText: (sql) => searchFunctionCall(sql),
     };
-    const { where, orderBy, unserveable } = buildListSql(
+    const { where, orderBy, unserveable, searchNarrowedBy } = buildListSql(
       query,
       adapter,
       [`${quoteIdent("tenant_id")} = $1`],
@@ -427,30 +840,65 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
         LIMIT ${limitParam}`,
       params,
     );
-    const rows = res.rows.map((r) => rowToRecord(plan, r));
+    // A row this store cannot represent refuses the **page**, naming the row, rather than either
+    // dropping it or escaping as an unclassified throw. Dropping it would hand back a short page with
+    // a cursor that walks past a record nobody was told existed; the throw it used to be became the
+    // gateway's opaque 500 with nothing saying which row (ADR-0405 Q1). **No value node-postgres
+    // returns makes `rowToRecord` throw today** — measured: a `TIMESTAMPTZ` past year 275760 parses
+    // into an invalid `Date` that `isoInstant` renders as the string "Invalid Date" rather than
+    // raising, and the wire-type decorator one layer up is what refuses it — so this arm is a fence
+    // for a mapper guard that does not exist yet, not the live producer (an earlier version of this
+    // comment named that timestamp as the live member; it is the decorator's). The handler answers
+    // `page_unreadable` for either, and the ids go to the operator's log only. All rows are read
+    // first, so the refusal names every unreadable row on the page and not merely the first.
+    const read = readRowsWithUnreadable(
+      res.rows,
+      (r) => rowToRecord(plan, r),
+      (r) => textIdentity(r, "id"),
+    );
+    if (read.unreadable.length > 0) throw new ListRowUnreadable(entity, read.unreadable);
+    const rows = read.records;
     const hasMore = rows.length > query.limit;
     const records = hasMore ? rows.slice(0, query.limit) : rows;
     const lastRow = res.rows[records.length - 1];
     const last = records[records.length - 1];
     const nextCursor =
       hasMore && last !== undefined && lastRow !== undefined
-        ? encodeKeyset(cursorExprs.keyset(last, lastRow, query.sort))
+        ? encodeKeyset(
+            // A sort key this store could not express contributes no clause to the seek, so its
+            // component is read by nothing — and on this store the inexpressible keys are exactly
+            // the `encryptAtRest` ones, so leaving the record's value in it put decrypted PHI in a
+            // token handed to a caller whose body the gateway had just redacted (ADR-0376).
+            nullDroppedSortComponents(
+              cursorExprs.keyset(last, lastRow, query.sort),
+              query.sort,
+              unserveable,
+            ),
+          )
         : null;
-    return { records, nextCursor };
+    return searchNarrowedBy.length > 0
+      ? { records, nextCursor, searchNarrowedBy }
+      : { records, nextCursor };
   }
 
   async listPage(tenantId: string, entity: string, query: ListQuery): Promise<ListPage> {
     return this.scoped(tenantId, (tx) => this.listPageOn(tx, tenantId, entity, query));
   }
 
-  private async getOn(tx: PgConnection, tenantId: string, entity: string, id: string): Promise<EntityRecord | null> {
+  private async getOn(
+    tx: PgConnection,
+    tenantId: string,
+    entity: string,
+    id: string,
+    lock: RowLock | null = null,
+  ): Promise<EntityRecord | null> {
     const plan = this.planFor(entity);
     const qualified = qualifyTable(plan.schema, plan.table);
     const res = await tx.query<Record<string, unknown>>(
       `SELECT ${this.selectList(plan)}
          FROM ${qualified}
         WHERE ${quoteIdent("tenant_id")} = $1 AND ${quoteIdent("id")} = $2
-        LIMIT 1`,
+        LIMIT 1${lock === null ? "" : ` ${ROW_LOCK_CLAUSE[lock]}`}`,
       [tenantId, id],
     );
     const row = res.rows[0];
@@ -459,6 +907,16 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
 
   async get(tenantId: string, entity: string, id: string): Promise<EntityRecord | null> {
     return this.scoped(tenantId, (tx) => this.getOn(tx, tenantId, entity, id));
+  }
+
+  /** Outside `withTransaction` the lock ends with this call's own transaction. */
+  async getLocked(
+    tenantId: string,
+    entity: string,
+    id: string,
+    lock: RowLock,
+  ): Promise<EntityRecord | null> {
+    return this.scoped(tenantId, (tx) => this.getOn(tx, tenantId, entity, id, lock));
   }
 
   private async createOn(
@@ -481,8 +939,9 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
       placeholders.push(this.writePlaceholder(mapping, v, values));
       // The echo goes through the same reader a SELECT does. `create` does not round-trip the
       // row, so returning `v` verbatim made this store disagree with *itself*: a create answered
-      // `price: 10.25` and the following `get` answered `"10.25"`.
-      stored[mapping.field] = readColumn(mapping, v);
+      // `price: 10.25` and the following `get` answered `"10.25"`. A `null` is bound and not
+      // echoed, for the same reason: the row holds SQL NULL, which `rowToRecord` reads as absent.
+      if (v !== null) stored[mapping.field] = readColumn(mapping, v);
     }
     try {
       await tx.query(
@@ -490,6 +949,7 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
         values,
       );
     } catch (err) {
+      if (isPrimaryKeyViolation(err, plan.table)) throw new RecordIdConflict(entity, id);
       this.rethrowUniqueViolation(entity, err);
     }
     return stored;
@@ -505,6 +965,97 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
     entity: string,
     id: string,
     patch: EntityRecord,
+  ): Promise<EntityRecord | null> {
+    return this.updateWhere(tx, tenantId, entity, id, patch, null);
+  }
+
+  /**
+   * `updateOn` with the precondition in the `UPDATE`'s own `WHERE`. Under READ COMMITTED a row a
+   * concurrent transaction has updated is waited on and then re-checked against the predicate on
+   * its newest committed version, so a write whose precondition the winner invalidated matches no
+   * row — the compare and the set are one statement. A zero-row answer is then told apart from a
+   * missing record by one existence read, which is current as of that statement and so sees the
+   * winner's row.
+   */
+  private async updateIfOn(
+    tx: PgConnection,
+    tenantId: string,
+    entity: string,
+    id: string,
+    patch: EntityRecord,
+    expected: UpdatePrecondition,
+  ): Promise<ConditionalUpdate> {
+    const record = await this.updateWhere(tx, tenantId, entity, id, patch, expected);
+    if (record !== null) return { kind: "updated", record };
+    const plan = this.planFor(entity);
+    const exists = await tx.query(
+      `SELECT 1 FROM ${qualifyTable(plan.schema, plan.table)}
+        WHERE ${quoteIdent("tenant_id")} = $1 AND ${quoteIdent("id")} = $2`,
+      [tenantId, id],
+    );
+    return exists.rows.length > 0 ? { kind: "precondition_failed" } : { kind: "not_found" };
+  }
+
+  /**
+   * One `IS NOT DISTINCT FROM` per expected field, so an absent value (`null`, or a key the record
+   * omits) matches only a NULL column. A field the store cannot compare in SQL is refused rather
+   * than skipped: an encrypted column holds ciphertext, which no plaintext equals, and a field with
+   * no column has nothing to compare — dropping either would make the precondition silently weaker
+   * than the caller asked for.
+   */
+  private preconditionClauses(
+    entity: string,
+    expected: UpdatePrecondition,
+    params: unknown[],
+  ): string[] {
+    const idx = this.indexFor(entity);
+    const clauses: string[] = [];
+    for (const [field, value] of Object.entries(expected)) {
+      const mapping = idx.get(field);
+      if (mapping === undefined) {
+        throw new Error(
+          `cannot compare '${entity}.${field}' in a conditional update: it has no column`,
+        );
+      }
+      if (mapping.encryptAtRest) {
+        throw new Error(
+          `cannot compare '${entity}.${field}' in a conditional update: it is encrypted at rest`,
+        );
+      }
+      // An instant is compared as this store serves it — truncated to the millisecond — because the
+      // expected value was read through `get`, and a row whose column holds microseconds (written by
+      // a pre-ADR-0334 `now()` default) would otherwise fail every conditional update on it for good:
+      // the 409 hands back the same truncated value, so a client retrying with it loops.
+      const column =
+        mapping.sqlType === "TIMESTAMPTZ"
+          ? `date_trunc('milliseconds', ${quoteIdent(mapping.column)})`
+          : quoteIdent(mapping.column);
+      if (value === undefined || value === null) {
+        clauses.push(`${column} IS NULL`);
+        continue;
+      }
+      const bound = readColumn(mapping, value);
+      const json = jsonbBinding(mapping, bound);
+      if (json !== null) {
+        params.push(json.param);
+        clauses.push(`${column} IS NOT DISTINCT FROM $${params.length.toString()}::${json.cast}`);
+      } else {
+        params.push(bound);
+        clauses.push(
+          `${column} IS NOT DISTINCT FROM $${params.length.toString()}::${mapping.sqlType}`,
+        );
+      }
+    }
+    return clauses;
+  }
+
+  private async updateWhere(
+    tx: PgConnection,
+    tenantId: string,
+    entity: string,
+    id: string,
+    patch: EntityRecord,
+    expected: UpdatePrecondition | null,
   ): Promise<EntityRecord | null> {
     const plan = this.planFor(entity);
     const qualified = qualifyTable(plan.schema, plan.table);
@@ -523,12 +1074,14 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
     // value this store serves truncated, so a keyset cursor on it cannot round-trip and the page
     // walk does not terminate. Measured live.
     if (!stampsUpdatedAt) sets.push(`${quoteIdent("updated_at")} = ${MILLISECOND_NOW_SQL}`);
+    const where = [`${quoteIdent("tenant_id")} = $1`, `${quoteIdent("id")} = $2`];
+    if (expected !== null) where.push(...this.preconditionClauses(entity, expected, params));
     let res;
     try {
       res = await tx.query<Record<string, unknown>>(
         `UPDATE ${qualified}
           SET ${sets.join(", ")}
-        WHERE ${quoteIdent("tenant_id")} = $1 AND ${quoteIdent("id")} = $2
+        WHERE ${where.join(" AND ")}
         RETURNING ${this.selectList(plan)}`,
         params,
       );
@@ -551,18 +1104,95 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
     return this.scoped(tenantId, (tx) => this.updateOn(tx, tenantId, entity, id, patch));
   }
 
-  private async removeOn(tx: PgConnection, tenantId: string, entity: string, id: string): Promise<boolean> {
-    const plan = this.planFor(entity);
-    const qualified = qualifyTable(plan.schema, plan.table);
-    const res = await tx.query(
-      `DELETE FROM ${qualified} WHERE ${quoteIdent("tenant_id")} = $1 AND ${quoteIdent("id")} = $2`,
+  async updateIf(
+    tenantId: string,
+    entity: string,
+    id: string,
+    patch: EntityRecord,
+    expected: UpdatePrecondition,
+  ): Promise<ConditionalUpdate> {
+    return this.scoped(tenantId, (tx) =>
+      this.updateIfOn(tx, tenantId, entity, id, patch, expected),
+    );
+  }
+
+  private async removeOn(
+    tx: PgConnection,
+    tenantId: string,
+    entity: string,
+    id: string,
+  ): Promise<boolean> {
+    return this.removeWhere(
+      tx,
+      entity,
+      [`${quoteIdent("tenant_id")} = $1`, `${quoteIdent("id")} = $2`],
       [tenantId, id],
     );
+  }
+
+  private async removeWhere(
+    tx: PgConnection,
+    entity: string,
+    where: readonly string[],
+    params: readonly unknown[],
+  ): Promise<boolean> {
+    const plan = this.planFor(entity);
+    const qualified = qualifyTable(plan.schema, plan.table);
+    let res: PgQueryResult;
+    try {
+      res = await tx.query(`DELETE FROM ${qualified} WHERE ${where.join(" AND ")}`, [...params]);
+    } catch (err) {
+      // On a delete the violated key is the *referencing* table's `ON DELETE RESTRICT`.
+      if ((err as { readonly code?: unknown }).code === PG_FOREIGN_KEY_VIOLATION) {
+        const owner = this.foreignKeyOwner((err as { readonly constraint?: unknown }).constraint);
+        if (owner !== null) throw new ReferencedRecordInUse(entity, owner.entity, owner.field);
+      }
+      throw err;
+    }
     return res.rowCount > 0;
   }
 
   async remove(tenantId: string, entity: string, id: string): Promise<boolean> {
     return this.scoped(tenantId, (tx) => this.removeOn(tx, tenantId, entity, id));
+  }
+
+  /**
+   * `removeOn` with the precondition in the `DELETE`'s own `WHERE` — `updateIfOn`'s shape, and for
+   * its reason: under READ COMMITTED a row a concurrent transaction updated is waited on and the
+   * predicate re-checked against its newest committed version, so a delete decided on a state the
+   * winner moved matches nothing.
+   */
+  private async removeIfOn(
+    tx: PgConnection,
+    tenantId: string,
+    entity: string,
+    id: string,
+    expected: UpdatePrecondition,
+  ): Promise<ConditionalRemove> {
+    const plan = this.planFor(entity);
+    const params: unknown[] = [tenantId, id];
+    const where = [
+      `${quoteIdent("tenant_id")} = $1`,
+      `${quoteIdent("id")} = $2`,
+      ...this.preconditionClauses(entity, expected, params),
+    ];
+    const removed = await this.removeWhere(tx, entity, where, params);
+    if (removed) return { kind: "removed" };
+    const exists = await tx.query(
+      `SELECT 1 FROM ${qualifyTable(plan.schema, plan.table)}
+        WHERE ${quoteIdent("tenant_id")} = $1 AND ${quoteIdent("id")} = $2`,
+      [tenantId, id],
+    );
+    return exists.rows.length > 0 ? { kind: "precondition_failed" } : { kind: "not_found" };
+  }
+
+  async removeIf(
+    tenantId: string,
+    entity: string,
+    id: string,
+    expected: UpdatePrecondition,
+  ): Promise<ConditionalRemove> {
+    return this.scoped(tenantId, (tx) => this.removeIfOn(tx, tenantId, entity, id, expected));
   }
 
   /**
@@ -573,12 +1203,18 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
   withTransaction<T>(tenantId: string, fn: (tx: EntityStore) => Promise<T>): Promise<T> {
     return this.scoped(tenantId, (tx) => {
       const assertTenant = (t: string): void => {
-        if (t !== tenantId) throw new Error("cross-tenant access inside a transaction is not allowed");
+        if (t !== tenantId)
+          throw new Error("cross-tenant access inside a transaction is not allowed");
       };
       const bound: EntityStore = {
         list: (t, entity) => {
           assertTenant(t);
-          return this.listPageOn(tx, t, entity, { limit: 1_000_000, cursor: null, sort: [], filters: [] }).then((p) => p.records);
+          return this.listPageOn(tx, t, entity, {
+            limit: 1_000_000,
+            cursor: null,
+            sort: [],
+            filters: [],
+          }).then((p) => p.records);
         },
         listPage: (t, entity, query) => {
           assertTenant(t);
@@ -596,9 +1232,21 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
           assertTenant(t);
           return this.updateOn(tx, t, entity, id, patch);
         },
+        updateIf: (t, entity, id, patch, expected) => {
+          assertTenant(t);
+          return this.updateIfOn(tx, t, entity, id, patch, expected);
+        },
         remove: (t, entity, id) => {
           assertTenant(t);
           return this.removeOn(tx, t, entity, id);
+        },
+        removeIf: (t, entity, id, expected) => {
+          assertTenant(t);
+          return this.removeIfOn(tx, t, entity, id, expected);
+        },
+        getLocked: (t, entity, id, lock) => {
+          assertTenant(t);
+          return this.getOn(tx, t, entity, id, lock);
         },
       };
       return fn(bound);
@@ -710,7 +1358,10 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
           ORDER BY ${quoteIdent("created_at")}, left_id, right_id`,
         params,
       );
-      return res.rows.map((r) => ({ leftId: String(r["left_id"]), rightId: String(r["right_id"]) }));
+      return res.rows.map((r) => ({
+        leftId: String(r["left_id"]),
+        rightId: String(r["right_id"]),
+      }));
     });
   }
 
@@ -800,12 +1451,90 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
     // through `numeric` on the way out.
     const bound = readColumn(mapping, value);
     if (mapping.encryptAtRest) {
-      params.push(String(bound));
+      params.push(encryptedPlaintext(mapping, bound));
       return pgpSymEncryptExpr(`$${params.length.toString()}::text`, this.keyRef);
+    }
+    const json = jsonbBinding(mapping, bound);
+    if (json !== null) {
+      params.push(json.param);
+      return `$${params.length.toString()}::${json.cast}`;
     }
     params.push(bound);
     return `$${params.length.toString()}`;
   }
+}
+
+/**
+ * How a value is bound into a plaintext `JSONB` or `JSONB[]` column, or `null` when the column is
+ * neither or the value is SQL NULL.
+ *
+ * node-postgres serialises a parameter by its JS type, not by the column's: an object becomes JSON
+ * text, but a string is sent as bare text and an array as a Postgres array literal — so against a
+ * `JSONB` column `"a"`, `""` and `["a", 1]` all raised `22P02` (measured on PG 16 through this store
+ * and through `POST /v1/expenses` as a 500), while JSON-shaped string text such as `'{"a":1}'` was
+ * silently re-read as an object. The document store accepts all of them and hands each back
+ * unchanged. Serialising every value as JSON text is what makes a JSON value round-trip whatever its
+ * shape; a JSONB array column binds one JSON text per element so a string element survives too.
+ * A JS `null` stays SQL NULL rather than becoming JSON `null`, which is what it bound to before.
+ */
+function jsonbBinding(
+  mapping: ColumnMapping,
+  bound: unknown,
+): { readonly param: unknown; readonly cast: "jsonb" | "jsonb[]" } | null {
+  if (bound === null) return null;
+  if (mapping.sqlType === JSONB_SQL_TYPE) return { param: JSON.stringify(bound), cast: "jsonb" };
+  if (mapping.sqlType === `${JSONB_SQL_TYPE}[]` && Array.isArray(bound)) {
+    return { param: bound.map((element: unknown) => JSON.stringify(element)), cast: "jsonb[]" };
+  }
+  return null;
+}
+
+/** The SQL type the kernel's `fieldTypeToPostgresType` emits for `json`, `file` and `currency_amount`. */
+const JSONB_SQL_TYPE = "JSONB";
+
+/**
+ * Whether an encrypted column's plaintext travels as JSON text. Ciphertext is `pgp_sym_encrypt` over
+ * TEXT, so the value has to become one string and come back as the value it was. `String()` is
+ * invertible for every scalar column type except these: `String({a: 1})` is `"[object Object]"`,
+ * `String(["x"])` is `"x"` and `String(7)` reads back as `"7"` (ADR-0414 Q1, measured live). For a
+ * JSONB kind or an array the text is JSON; for the scalar types it stays `String()`, which is what
+ * every ciphertext already stored was written as — so no stored text changes meaning.
+ */
+function encryptsAsJson(mapping: ColumnMapping): boolean {
+  return mapping.sqlType === JSONB_SQL_TYPE || mapping.sqlType.endsWith("[]");
+}
+
+/**
+ * The text an encrypted column's value is encrypted as — see `encryptsAsJson`. A field with no value
+ * binds SQL NULL, which `pgp_sym_encrypt` (a strict function) keeps NULL: encrypting the text
+ * `"null"` instead stored a ciphertext that read back as a value — the string `"null"` on a text
+ * field, a JSON `null` on a json one — where every other column reads as absent.
+ */
+function encryptedPlaintext(mapping: ColumnMapping, bound: unknown): string | null {
+  if (bound === null || bound === undefined) return null;
+  return encryptsAsJson(mapping) ? JSON.stringify(bound) : String(bound);
+}
+
+/**
+ * A decrypted column's text back as the value `encryptedPlaintext` was given. `INTEGER` and
+ * `BOOLEAN` are rebuilt from their `String()` form, which is what the plaintext column store hands
+ * back for them. Text that does not parse — a value an earlier binary encrypted with `String()`,
+ * such as `"[object Object]"` — is returned as the text it is: the value it stood for is not
+ * recoverable from it, and inventing one would be worse than showing what is stored.
+ */
+function decryptedValue(mapping: ColumnMapping, text: unknown): unknown {
+  if (typeof text !== "string") return text;
+  if (encryptsAsJson(mapping)) {
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      return text;
+    }
+  }
+  if (mapping.sqlType === "INTEGER" && /^-?\d+$/.test(text)) return Number(text);
+  if (mapping.sqlType === "BOOLEAN" && (text === "true" || text === "false"))
+    return text === "true";
+  return text;
 }
 
 /**
@@ -999,7 +1728,6 @@ function columnComparableValue(mapping: ColumnMapping | undefined, text: string)
   return true;
 }
 
-
 /**
  * The temporal SQL types this store emits, keyed by the `sqlType` string `castSuffix` already
  * casts with — one source for "which columns are temporal", so a filter cast and a read conversion
@@ -1067,12 +1795,19 @@ function convertDecimal(value: unknown, spec: DecimalSpec, isArray: boolean): un
   return isArray && Array.isArray(value) ? value.map(one) : one(value);
 }
 
-/** Reconstructs an `EntityRecord` from a DB row, mapping each column back to its field (nulls omitted). */
+/**
+ * Reconstructs an `EntityRecord` from a DB row, mapping each column back to its field. A NULL
+ * column is **absent**, not `null`: a column cannot tell a field nobody wrote from one written
+ * `null`, so a contract promising that distinction would be false on this store. The document and
+ * in-memory stores drop a written `null` for the same reason, so all three answer one shape.
+ */
 function rowToRecord(plan: EntityTablePlan, row: Record<string, unknown>): EntityRecord {
   const out: EntityRecord = { id: row["id"] };
   for (const mapping of plan.columns) {
     const v = row[mapping.column];
-    if (v !== undefined && v !== null) out[mapping.field] = readColumn(mapping, v);
+    if (v === undefined || v === null) continue;
+    const value = mapping.encryptAtRest ? decryptedValue(mapping, v) : v;
+    if (value !== null) out[mapping.field] = readColumn(mapping, value);
   }
   return out;
 }

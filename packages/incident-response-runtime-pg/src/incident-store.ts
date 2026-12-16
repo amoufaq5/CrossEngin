@@ -1,8 +1,18 @@
-import type { PgConnection } from "@crossengin/kernel-pg";
+import {
+  isoInstant,
+  readRows,
+  readRowsWithUnreadable,
+  textIdentity,
+  type PgConnection,
+  type UnreadableRow,
+  type UnreadableRowReporter,
+} from "@crossengin/kernel-pg";
 import {
   formatIncidentId,
   type IncidentRecord,
+  type IncidentStatus,
   type PagedTimelineFacts,
+  type Severity,
 } from "@crossengin/incident-response";
 import { IncidentExecutor } from "@crossengin/incident-response-runtime";
 
@@ -23,6 +33,50 @@ const TABLE = "incidents";
 /** Serializes id allocation so two declarers cannot compute the same next sequence. */
 const INCIDENT_SEQUENCE_LOCK = 8_675_311n;
 
+/**
+ * The handle a refused incident row is reported under, for all three list reads.
+ *
+ * `incident_id` and not the surrogate `id`: it is what `formatIncidentId` produces, what every
+ * other finding in this package names an incident by, and what a `WHERE` clause an operator writes
+ * by hand would use. It carries `check: incident_id ~ '^INC-[0-9]{4}-[0-9]{4,8}$'`, so unlike the
+ * comms and runbook keys a blank handle is not storable and `textIdentity`'s `null` arm is
+ * unreachable here through the database — it stays because the helper's contract, not this table's
+ * CHECK, is what the reader of a finding relies on.
+ */
+function incidentIdentity(row: Record<string, unknown>): string | null {
+  return textIdentity(row, "incident_id");
+}
+
+/** Where a page of `listPage` resumes: the last row it **read**, readable or not. */
+export interface IncidentPagePosition {
+  readonly declaredAt: string;
+  readonly incidentId: string;
+}
+
+export interface IncidentPageQuery {
+  readonly status: IncidentStatus | null;
+  readonly severity: Severity | null;
+  readonly after: IncidentPagePosition | null;
+  readonly limit: number;
+}
+
+/**
+ * A page of incidents newest-first, with the rows the contract refused **beside** the records.
+ *
+ * The verifier shape and not a reporter (`read-rows.ts`): this page is what an operator reads to find
+ * the incidents that need a human, and an incident edited into a state the contract forbids is one of
+ * them — a page silently one short would read as "nothing else is open". `next` is derived from the
+ * last row read rather than the last record, because a refused row holds a position in the ordering
+ * too (`TombstoneScanPage`'s rule).
+ */
+export interface IncidentPage {
+  readonly records: readonly StoredIncident[];
+  readonly unreadable: readonly UnreadableRow[];
+  readonly next: IncidentPagePosition | null;
+}
+
+export const INCIDENT_PAGE_MAX_LIMIT = 200;
+
 export class IncidentRevisionConflictError extends Error {
   constructor(
     readonly incidentId: string,
@@ -40,6 +94,23 @@ export class IncidentNotFoundError extends Error {
   constructor(readonly incidentId: string) {
     super(`incident '${incidentId}' not found`);
     this.name = "IncidentNotFoundError";
+  }
+}
+
+/**
+ * A stored incident row the contract refuses (ADR-0486). Distinct from a refusal of the *new*
+ * state, which is what a `ZodError` out of `prepare` would otherwise read as: an operator told
+ * "the contract refuses this change" about a row that was edited into a forbidden state before
+ * they touched it would go looking at their request. `detail` is the field paths and issue codes
+ * and never a stored value (`unreadableDetail`'s rule).
+ */
+export class IncidentRowUnreadableError extends Error {
+  constructor(
+    readonly incidentId: string,
+    readonly detail: string,
+  ) {
+    super(`incident '${incidentId}' is stored in a state the incident contract refuses (${detail})`);
+    this.name = "IncidentRowUnreadableError";
   }
 }
 
@@ -291,7 +362,25 @@ export class PostgresIncidentStore {
     return row === undefined ? null : rowToIncident(row);
   }
 
-  async listOpen(limit = 100): Promise<readonly StoredIncident[]> {
+  /**
+   * Every incident that is still open, oldest first.
+   *
+   * `onUnreadable` is required and precedes `limit` — a required parameter cannot follow a
+   * defaulted one, and `limit` keeps its default. A reporter and not the pair: the consumer is an
+   * operator surface (two doc comments in other packages, `integrity-escalation.ts` and
+   * `enforcement.ts`, name this as what keeps showing a human an un-triaged incident), which is
+   * `read-rows.ts`' route case.
+   *
+   * **What a refused row here does not cost, because the obvious reading is wrong.** It does *not*
+   * make a restarting declarer re-declare: adoption goes through `findOpenFor`, a `LIMIT 2`
+   * single-row read whose refusal correctly throws and is a different site. What it costs is that
+   * one unreadable incident used to take every *other* open incident off the operator's list — the
+   * class, not the escalation path.
+   */
+  async listOpen(
+    onUnreadable: UnreadableRowReporter,
+    limit = 100,
+  ): Promise<readonly StoredIncident[]> {
     if (limit <= 0) throw new Error("limit must be positive");
     const result = await this.conn.query<Record<string, unknown>>(
       `SELECT ${INCIDENT_COLUMNS} FROM ${SCHEMA}.${TABLE}
@@ -300,10 +389,60 @@ export class PostgresIncidentStore {
        LIMIT $1`,
       [limit],
     );
-    return result.rows.map((row) => rowToIncident(row));
+    return readRows(result.rows, rowToIncident, incidentIdentity, onUnreadable);
   }
 
-  async listForTenant(tenantId: string, limit = 100): Promise<readonly StoredIncident[]> {
+  /**
+   * Incidents newest-first, optionally narrowed to one status and one severity, resumable after a
+   * position. One more row than asked for is read so `next` is exact: a page that happens to end the
+   * set says so rather than handing back a cursor to an empty page.
+   *
+   * The keyset is `(declared_at, incident_id)`, both NOT NULL and the second unique, so the order is
+   * total and a page boundary can neither repeat nor skip a row two incidents declared in the same
+   * millisecond would otherwise tie on.
+   */
+  async listPage(query: IncidentPageQuery): Promise<IncidentPage> {
+    if (!Number.isInteger(query.limit) || query.limit <= 0 || query.limit > INCIDENT_PAGE_MAX_LIMIT) {
+      throw new Error(`limit must be an integer in 1..${String(INCIDENT_PAGE_MAX_LIMIT)}`);
+    }
+    const result = await this.conn.query<Record<string, unknown>>(
+      `SELECT ${INCIDENT_COLUMNS} FROM ${SCHEMA}.${TABLE}
+       WHERE ($1::text IS NULL OR status = $1)
+         AND ($2::text IS NULL OR severity = $2)
+         AND ($3::timestamptz IS NULL OR (declared_at, incident_id) < ($3::timestamptz, $4::text))
+       ORDER BY declared_at DESC, incident_id DESC
+       LIMIT $5`,
+      [
+        query.status,
+        query.severity,
+        query.after?.declaredAt ?? null,
+        query.after?.incidentId ?? null,
+        query.limit + 1,
+      ],
+    );
+    const more = result.rows.length > query.limit;
+    const rows = more ? result.rows.slice(0, query.limit) : result.rows;
+    const read = readRowsWithUnreadable(rows, rowToIncident, incidentIdentity);
+    const last = rows.at(-1);
+    let next: IncidentPagePosition | null = null;
+    if (more && last !== undefined) {
+      const declaredAt = isoInstant(last["declared_at"]);
+      const incidentId = last["incident_id"];
+      if (declaredAt === null || typeof incidentId !== "string") {
+        // Both columns are NOT NULL, so this is a row the database should not hold; a cursor built
+        // from it would resume somewhere arbitrary, which is worse than refusing the page.
+        throw new Error("an incident row carries no declared_at or incident_id to resume after");
+      }
+      next = { declaredAt, incidentId };
+    }
+    return { records: read.records, unreadable: read.unreadable, next };
+  }
+
+  async listForTenant(
+    tenantId: string,
+    onUnreadable: UnreadableRowReporter,
+    limit = 100,
+  ): Promise<readonly StoredIncident[]> {
     if (limit <= 0) throw new Error("limit must be positive");
     const result = await this.conn.query<Record<string, unknown>>(
       `SELECT ${INCIDENT_COLUMNS} FROM ${SCHEMA}.${TABLE}
@@ -312,10 +451,13 @@ export class PostgresIncidentStore {
        LIMIT $2`,
       [tenantId, limit],
     );
-    return result.rows.map((row) => rowToIncident(row));
+    return readRows(result.rows, rowToIncident, incidentIdentity, onUnreadable);
   }
 
-  async listRecent(limit = 100): Promise<readonly StoredIncident[]> {
+  async listRecent(
+    onUnreadable: UnreadableRowReporter,
+    limit = 100,
+  ): Promise<readonly StoredIncident[]> {
     if (limit <= 0) throw new Error("limit must be positive");
     const result = await this.conn.query<Record<string, unknown>>(
       `SELECT ${INCIDENT_COLUMNS} FROM ${SCHEMA}.${TABLE}
@@ -323,7 +465,7 @@ export class PostgresIncidentStore {
        LIMIT $1`,
       [limit],
     );
-    return result.rows.map((row) => rowToIncident(row));
+    return readRows(result.rows, rowToIncident, incidentIdentity, onUnreadable);
   }
 
   async countSince(since: Date): Promise<number> {

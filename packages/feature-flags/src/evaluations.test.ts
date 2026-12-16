@@ -35,8 +35,8 @@ const baseEvaluation: FlagEvaluation = {
 };
 
 describe("constants", () => {
-  it("has 17 evaluation reasons", () => {
-    expect(EVALUATION_REASONS).toHaveLength(17);
+  it("has 19 evaluation reasons", () => {
+    expect(EVALUATION_REASONS).toHaveLength(19);
   });
   it("TERMINAL_REASONS includes default + error + kill", () => {
     expect(TERMINAL_REASONS.has("default_returned")).toBe(true);

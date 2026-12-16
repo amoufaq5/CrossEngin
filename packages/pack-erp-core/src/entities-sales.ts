@@ -8,7 +8,7 @@ export const LEAD_ENTITY: Entity = {
   fields: [
     { name: "full_name", type: { kind: "text", maxLength: 200 }, required: true, indexed: true, classification: "pii" },
     { name: "company", type: { kind: "text", maxLength: 200 } },
-    { name: "email", type: { kind: "email" }, indexed: true, classification: "pii" },
+    { name: "email", type: { kind: "email" }, indexed: true, classification: "pii", dataSubject: true },
     { name: "phone", type: { kind: "phone" }, classification: "pii" },
     {
       name: "source",

@@ -25,8 +25,7 @@ describe("FLAG_EVALUATION_REASON_PRODUCERS", () => {
   it("holds only values the producer union permits", () => {
     const permitted: ReadonlySet<FlagEvaluationProducer> = new Set<FlagEvaluationProducer>([
       "none",
-      "stored_flags",
-      "declared_flags",
+      "evaluate_flag",
     ]);
     for (const reason of EVALUATION_REASONS) {
       expect(permitted.has(FLAG_EVALUATION_REASON_PRODUCERS[reason])).toBe(true);
@@ -37,17 +36,11 @@ describe("FLAG_EVALUATION_REASON_PRODUCERS", () => {
     expect(Object.isFrozen(FLAG_EVALUATION_REASON_PRODUCERS)).toBe(true);
   });
 
-  /**
-   * The declaration, asserted rather than written in a comment: nothing evaluates a flag.
-   *
-   * This test is **expected to fail** the day an evaluator lands, and that is its job — it is the
-   * forcing function that makes whoever builds one update the map instead of leaving seventeen
-   * reasons reading as produced by something. Not a vacuity guard in the usual direction: the
-   * dangerous outcome here is the map quietly claiming a producer that does not exist.
-   */
-  it("reports every reason unproducible, because nothing evaluates a flag", () => {
-    expect(unproducibleEvaluationReasons()).toEqual(EVALUATION_REASONS);
-    expect(flagEvaluationIsImplemented()).toBe(false);
+  // Which reasons are produced is tested against the evaluator itself in `evaluate.test.ts`; this
+  // pins only that the two unproducible reasons are the two with no source in any deployment.
+  it("reports exactly the segment and predicate reasons unproducible", () => {
+    expect(unproducibleEvaluationReasons()).toEqual(["segment_match", "custom_predicate_match"]);
+    expect(flagEvaluationIsImplemented()).toBe(true);
   });
 
   it("derives the unproducible list from the map rather than restating it", () => {
@@ -57,15 +50,8 @@ describe("FLAG_EVALUATION_REASON_PRODUCERS", () => {
     expect(unproducibleEvaluationReasons()).toEqual(fromMap);
   });
 
-  it("preserves EVALUATION_REASONS order", () => {
-    const order = unproducibleEvaluationReasons();
-    expect(order[0]).toBe("default_returned");
-    expect(order[1]).toBe("kill_switch_active");
-    expect(order[order.length - 1]).toBe("expired_returned_default");
-  });
-
-  it("covers the seventeen reasons the catalog's CHECK constrains", () => {
-    expect(EVALUATION_REASONS).toHaveLength(17);
-    expect(Object.keys(FLAG_EVALUATION_REASON_PRODUCERS)).toHaveLength(17);
+  it("covers the nineteen reasons the catalog's CHECK constrains", () => {
+    expect(EVALUATION_REASONS).toHaveLength(19);
+    expect(Object.keys(FLAG_EVALUATION_REASON_PRODUCERS)).toHaveLength(19);
   });
 });

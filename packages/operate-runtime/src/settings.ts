@@ -47,12 +47,35 @@ export type OperationalDefaults = z.infer<typeof OperationalDefaultsSchema>;
 export const ACCOUNTING_STANDARDS = ["ifrs", "us_gaap", "local_gaap"] as const;
 export const ROUNDING_MODES = ["half_up", "half_even", "down", "up"] as const;
 
+/**
+ * What `TaxReturn.mark_paid` does to the ledger (ADR-0467). `manual_journal` posts nothing — the
+ * remittance is a journal entry the tenant writes by hand, which is what ADR-0466 told operators to
+ * do — and `on_mark_paid` posts it. Per tenant and opt-in, because switching an existing tenant on
+ * silently would post every remittance it had already journalled a second time.
+ */
+export const TAX_REMITTANCE_POSTING_MODES = ["manual_journal", "on_mark_paid"] as const;
+export type TaxRemittancePostingMode = (typeof TAX_REMITTANCE_POSTING_MODES)[number];
+
+/**
+ * How far from a bank statement line's booking date another line may be booked and still be offered
+ * as part of a spread of one recorded payment (ADR-0509, ADR-0519). The bounds are about what a bank
+ * does: one transfer split over two business days at the least, and three months at the outside —
+ * past that a set of lines adding up to a payment is a coincidence, not one transfer.
+ */
+export const BANK_SPREAD_WINDOW_DAYS_MIN = 1;
+export const BANK_SPREAD_WINDOW_DAYS_MAX = 90;
+
 /** Finance & tax posture an admin sets per tenant (drives accounting + tax behavior). */
 export const FinanceSettingsSchema = z
   .object({
     accountingStandard: z.enum(ACCOUNTING_STANDARDS).optional(),
     multiCurrencyEnabled: z.boolean().optional(),
     pricesIncludeTax: z.boolean().optional(),
+    /**
+     * A `TaxJurisdiction.code`. When set, invoice and bill recognition determine each line's tax from
+     * that jurisdiction's `TaxRule`s on the document's date, and refuse a posting they cannot
+     * determine (`tax-determination.ts`). Unset, codes are taken at face value.
+     */
     defaultTaxJurisdiction: z.string().max(32).optional(),
     defaultPaymentTermsDays: z.number().int().min(0).max(365).optional(),
     rounding: z.enum(ROUNDING_MODES).optional(),
@@ -70,6 +93,13 @@ export const FinanceSettingsSchema = z
     taxPayableAccountCode: z.string().max(32).optional(),
     /** LedgerAccount.account_code for input (purchase) tax — the tax line on bill recognition. */
     taxInputAccountCode: z.string().max(32).optional(),
+    /**
+     * LedgerAccount.account_code debited with a bank's fee on a payment (`Payment.fee_amount`, ADR-0505):
+     * what the bank kept from a receipt or charged on top of a transfer out. Unset, the fee is posted to
+     * `expenseAccountCode`, since a bank charge is an operating expense and a fee posted to an account
+     * nobody named would be a charge nobody can find.
+     */
+    bankChargesAccountCode: z.string().max(32).optional(),
     /** LedgerAccount.account_code for realized FX gain/loss on payment settlement. */
     fxGainLossAccountCode: z.string().max(32).optional(),
     /** LedgerAccount.account_code for unrealized FX gain/loss booked at period close (revaluation). */
@@ -79,15 +109,55 @@ export const FinanceSettingsSchema = z
     /** LedgerAccount.account_code for income tax recoverable — debited when a WHT certificate clears. */
     taxRecoverableAccountCode: z.string().max(32).optional(),
     /**
+     * LedgerAccount.account_code for tax this tenant withheld from a supplier and owes the authority —
+     * the credit a withholding line on a bill posts when its code names no account of its own. A
+     * liability: crediting input tax instead (the old fallback) made it read as tax the tenant could
+     * recover (ADR-0465).
+     */
+    whtPayableAccountCode: z.string().max(32).optional(),
+    /**
+     * LedgerAccount.account_code debited by the monthly depreciation run. Unlike the codes above it
+     * has no literal fallback: a depreciation entry posted to a code that names no account is a
+     * charge nobody can find, so the run refuses until both of these are set.
+     */
+    depreciationExpenseAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code (a contra-asset) credited by the monthly depreciation run. */
+    accumulatedDepreciationAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code for stock on hand, valued at standard cost (goods receipt, shipment, adjustment). */
+    inventoryAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code debited with the standard cost of goods shipped. */
+    cogsAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code credited at goods receipt and cleared when the matched bill is approved. */
+    grniAccountCode: z.string().max(32).optional(),
+    /** LedgerAccount.account_code for purchase price variance, stock adjustments and standard-cost revaluation. */
+    inventoryVarianceAccountCode: z.string().max(32).optional(),
+    /**
      * Per-jurisdiction default tax GL accounts: maps a TaxCode's `jurisdiction` to a
      * LedgerAccount.account_code. Sits between the per-code `gl_account_code` (most
      * specific) and the document default tax account (least specific) in recognition.
      */
     taxAccountsByJurisdiction: z.record(z.string().max(120), z.string().max(32)).optional(),
+    /**
+     * Days either side of a bank statement line's booking date within which other lines are searched
+     * for a spread of one recorded payment (ADR-0519). Absent is 14, the window ADR-0509 fixed.
+     */
+    bankSpreadWindowDays: z
+      .number()
+      .int()
+      .min(BANK_SPREAD_WINDOW_DAYS_MIN)
+      .max(BANK_SPREAD_WINDOW_DAYS_MAX)
+      .optional(),
+    /** Whether marking a tax return paid posts its remittance; absent is `manual_journal`. */
+    taxRemittancePosting: z.enum(TAX_REMITTANCE_POSTING_MODES).optional(),
   })
   .strict();
 
 export type FinanceSettings = z.infer<typeof FinanceSettingsSchema>;
+
+/** The tenant's remittance posting mode: absent is `manual_journal`, today's behaviour. */
+export function taxRemittancePostingMode(finance: FinanceSettings | undefined): TaxRemittancePostingMode {
+  return finance?.taxRemittancePosting ?? "manual_journal";
+}
 
 /**
  * Per-tenant audit-chain sampling/filter policy an admin can set without a redeploy — read live and
@@ -144,6 +214,23 @@ export const NotificationSettingsSchema = z
 
 export type NotificationSettings = z.infer<typeof NotificationSettingsSchema>;
 
+/**
+ * Per-tenant stock policy. Every field is optional and absent means the strict answer: no negative
+ * on-hand stock, and a bill line matched to an order line must agree with it exactly.
+ */
+export const InventorySettingsSchema = z
+  .object({
+    /** Lets a shipment or an issue take on-hand quantity below zero instead of refusing it. */
+    allowNegativeStock: z.boolean().optional(),
+    /** Percent by which billed quantity may exceed received quantity on a matched bill line. */
+    matchQuantityTolerancePct: z.number().min(0).max(100).optional(),
+    /** Percent by which a matched bill line's unit price may differ from its order line's. */
+    matchPriceTolerancePct: z.number().min(0).max(100).optional(),
+  })
+  .strict();
+
+export type InventorySettings = z.infer<typeof InventorySettingsSchema>;
+
 export const TenantSettingsSchema = z
   .object({
     company: CompanyProfileSchema.optional(),
@@ -157,6 +244,8 @@ export const TenantSettingsSchema = z
     auditSampling: AuditSamplingSettingsSchema.optional(),
     /** Quiet hours + digest batching, consulted by the notification delivery drain. */
     notifications: NotificationSettingsSchema.optional(),
+    /** Stock policy read by the inventory postings and the three-way match. */
+    inventory: InventorySettingsSchema.optional(),
   })
   .strict();
 
@@ -164,13 +253,122 @@ export type TenantSettings = z.infer<typeof TenantSettingsSchema>;
 
 export const EMPTY_TENANT_SETTINGS: TenantSettings = {};
 
+/**
+ * The finance settings that name a `LedgerAccount` by its `account_code`. A type derived from the
+ * schema rather than a list, so a map keyed on it (the starter chart's) is a compile error the day a
+ * posting effect gains a new account to resolve.
+ */
+export type FinanceAccountCodeKey = {
+  [K in keyof FinanceSettings]-?: K extends `${string}AccountCode` ? K : never;
+}[keyof FinanceSettings];
+
+/** The same set at runtime, read off the schema's own shape. */
+export const FINANCE_ACCOUNT_CODE_KEYS: readonly FinanceAccountCodeKey[] = Object.keys(
+  FinanceSettingsSchema.shape,
+).filter((k): k is FinanceAccountCodeKey => k.endsWith("AccountCode"));
+
+/**
+ * What a provisioning asks to fill: account codes, and optionally the remittance posting mode. One
+ * request, so both land in the one locked read-modify-write the settings store already performs.
+ */
+export type FinanceSettingsFillRequest = Readonly<Partial<Record<FinanceAccountCodeKey, string>>> & {
+  readonly taxRemittancePosting?: TaxRemittancePostingMode;
+};
+
+/** A finance key a fill can write. */
+export type FinanceSettingFillKey = FinanceAccountCodeKey | "taxRemittancePosting";
+
+/**
+ * `settings` with each given account code written into `finance` **only where that key is unset**,
+ * and which keys that filled. An account code an admin already chose is never replaced: the
+ * provisioning that calls this is filling a gap, not deciding the tenant's books for it.
+ *
+ * A requested `taxRemittancePosting` is written only where it is unset **and** the tenant declares
+ * `defaults.currency` — decided here, under the store's lock, because a remittance posted for a
+ * tenant with no functional currency would be refused on every return anyway, and a mode the store
+ * read as unset a moment before must not overwrite one an admin chose since.
+ */
+export function mergeUnsetFinanceAccountCodes(
+  settings: TenantSettings,
+  codes: FinanceSettingsFillRequest,
+): FinanceAccountCodeFill & { readonly settings: TenantSettings } {
+  const finance: Record<string, unknown> = { ...(settings.finance ?? {}) };
+  const filled: FinanceSettingFillKey[] = [];
+  for (const key of FINANCE_ACCOUNT_CODE_KEYS) {
+    const code = codes[key];
+    if (code === undefined || financeAccountCodeIsSet(finance[key])) continue;
+    finance[key] = code;
+    filled.push(key);
+  }
+  const mode = codes.taxRemittancePosting;
+  if (mode !== undefined && finance["taxRemittancePosting"] === undefined && functionalCurrencyOf(settings) !== null) {
+    finance["taxRemittancePosting"] = mode;
+    filled.push("taxRemittancePosting");
+  }
+  const merged = filled.length === 0 ? settings : TenantSettingsSchema.parse({ ...settings, finance });
+  return { settings: merged, filled, inEffect: financeAccountCodesOf(merged) };
+}
+
+/**
+ * A blank code is unset: the schema admits `""`, and `resolveAccountId` resolves nothing for it, so a
+ * fill that treated it as chosen would leave the tenant refused while reporting the setting as kept.
+ */
+export function financeAccountCodeIsSet(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+/** The tenant's functional currency, or null when `defaults.currency` is unset or blank. */
+export function functionalCurrencyOf(settings: TenantSettings): string | null {
+  const currency = settings.defaults?.currency;
+  return typeof currency === "string" && currency.trim().length > 0 ? currency.trim().toUpperCase() : null;
+}
+
+/** The finance account codes a settings document sets, blank ones omitted. */
+export function financeAccountCodesOf(
+  settings: TenantSettings,
+): Readonly<Partial<Record<FinanceAccountCodeKey, string>>> {
+  const finance: Record<string, unknown> = { ...(settings.finance ?? {}) };
+  const out: Partial<Record<FinanceAccountCodeKey, string>> = {};
+  for (const key of FINANCE_ACCOUNT_CODE_KEYS) {
+    const value = finance[key];
+    if (financeAccountCodeIsSet(value)) out[key] = value;
+  }
+  return out;
+}
+
+/** What a fill did, and every finance account code in effect once it had. */
+export interface FinanceAccountCodeFill {
+  /** Includes `taxRemittancePosting` when a requested mode was written, so a store writes the row for it alone. */
+  readonly filled: readonly FinanceSettingFillKey[];
+  /**
+   * Every set account code after the fill, including ones an admin chose. The caller checks these
+   * name an account: a code chosen by hand for an account nobody created leaves the first invoice
+   * refused, and a report saying "complete" over it would be false.
+   */
+  readonly inEffect: Readonly<Partial<Record<FinanceAccountCodeKey, string>>>;
+}
+
 /** Persists per-tenant operational settings (singleton document per tenant). */
 export interface SettingsStore {
   get(tenantId: string): Promise<TenantSettings>;
   put(tenantId: string, settings: TenantSettings, updatedBy?: string | null): Promise<TenantSettings>;
 }
 
-export class InMemorySettingsStore implements SettingsStore {
+/**
+ * Writes finance account codes — and a requested remittance posting mode, under the rule
+ * {@link mergeUnsetFinanceAccountCodes} applies — into keys that are unset, as one
+ * read-modify-write the store makes atomic, and answers which keys it filled. A get-then-put by the caller would replace a code an
+ * admin set between the two.
+ */
+export interface FinanceAccountCodeFiller {
+  fillUnsetFinanceAccountCodes(
+    tenantId: string,
+    codes: FinanceSettingsFillRequest,
+    updatedBy: string | null,
+  ): Promise<FinanceAccountCodeFill>;
+}
+
+export class InMemorySettingsStore implements SettingsStore, FinanceAccountCodeFiller {
   private readonly byTenant = new Map<string, TenantSettings>();
 
   get(tenantId: string): Promise<TenantSettings> {
@@ -181,6 +379,12 @@ export class InMemorySettingsStore implements SettingsStore {
     const parsed = TenantSettingsSchema.parse(settings);
     this.byTenant.set(tenantId, parsed);
     return Promise.resolve(parsed);
+  }
+
+  fillUnsetFinanceAccountCodes(tenantId: string, codes: FinanceSettingsFillRequest): Promise<FinanceAccountCodeFill> {
+    const merged = mergeUnsetFinanceAccountCodes(this.byTenant.get(tenantId) ?? EMPTY_TENANT_SETTINGS, codes);
+    if (merged.filled.length > 0) this.byTenant.set(tenantId, merged.settings);
+    return Promise.resolve({ filled: merged.filled, inEffect: merged.inEffect });
   }
 }
 

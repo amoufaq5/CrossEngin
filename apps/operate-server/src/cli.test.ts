@@ -1,10 +1,19 @@
 import { generateEd25519Keypair } from "@crossengin/crypto";
+import { DEFAULT_DELETION_GRACE_DAYS } from "@crossengin/tenant-lifecycle";
 import { describe, expect, it } from "vitest";
 
 import { COLUMN_KEY_TTL_BOUNDS, DEFAULT_COLUMN_KEY_TTL_MS } from "./data-key-envelope.js";
 import {
+  COLUMN_KEY_SURVEY_CEILING_BOUNDS,
+  COLUMN_KEY_SURVEY_CEILING_FLAG,
+  PER_TENANT_SURVEY_CEILING,
+} from "./column-key-consistency.js";
+import { ALLOW_UNCOVERED_SETTLEMENT_FLAG } from "./settlement-coverage-survey.js";
+import {
   CliUsageError,
   helpText,
+  parseColumnSchemaArgs,
+  parseDocumentIndexesArgs,
   parsePruneArgs,
   parseRekeyArgs,
   parseServeArgs,
@@ -115,6 +124,67 @@ describe("parseServeArgs", () => {
     expect(() => parseServeArgs(["--pack", "erp-core", "--per-tenant-manifests"])).toThrow(
       /require a Postgres store/,
     );
+  });
+
+  it("--require-design-review implies --design-review and defaults its role", () => {
+    const opts = parseServeArgs([
+      "--pack", "erp-core", "--store", "pg", "--ai-design", "--require-design-review",
+    ]);
+    expect(opts.requireDesignReview).toBe(true);
+    // The implication is the whole reason one flag is enough on the shipped compose: passing
+    // `--design-review` alone would mount the console over a queue nothing enrols into.
+    expect(opts.designReview).toBe(true);
+    expect(opts.designReviewRoles).toEqual(["platform_admin"]);
+
+    const bare = parseServeArgs(["--pack", "erp-core", "--store", "pg", "--ai-design", "--design-review"]);
+    expect(bare.designReview).toBe(true);
+    expect(bare.requireDesignReview).toBe(false);
+  });
+
+  it("--allow-design-self-approval is off by default and refused without the review routes", () => {
+    const off = parseServeArgs(["--pack", "erp-core", "--store", "pg", "--ai-design", "--require-design-review"]);
+    expect(off.allowDesignSelfApproval).toBe(false);
+    const on = parseServeArgs([
+      "--pack", "erp-core", "--store", "pg", "--ai-design", "--require-design-review",
+      "--allow-design-self-approval",
+    ]);
+    expect(on.allowDesignSelfApproval).toBe(true);
+    // Without the review routes nothing enforces four-eyes, so the hatch would read as a decision
+    // and change nothing.
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--ai-design", "--allow-design-self-approval"]),
+    ).toThrow(/--allow-design-self-approval requires --design-review/);
+  });
+
+  it("refuses a review gate that would be silently inert", () => {
+    // No Postgres: `reviewStore` is never built, so nothing enrols a proposal and `reviewGate` is
+    // never passed — the activation handler skips the check and every proposal activates unreviewed.
+    //
+    // WITH `--ai-design` the message is the Architect's own store refusal, which fires first and is
+    // the right thing to say: the operator needs Postgres for the Architect at all, so naming the
+    // review gate would send them to the narrower of two problems. That ordering is asserted rather
+    // than worked around, because it is why the review store arm below is only ever reached on a
+    // deployment that did not ask for the Architect.
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--ai-design", "--require-design-review"]),
+    ).toThrow(/--ai-design \/ --per-tenant-manifests require a Postgres store/);
+    expect(() => parseServeArgs(["--pack", "erp-core", "--design-review"])).toThrow(
+      /--design-review \/ --require-design-review require a Postgres store/,
+    );
+
+    // No producer: `source: "ai"` is the only thing that writes a proposal, so a reviewer without
+    // the Architect gets a console over a queue that can never be non-empty.
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--require-design-review"]),
+    ).toThrow(/require --ai-design/);
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--design-review"]),
+    ).toThrow(/require --ai-design/);
+
+    // Both arms are refusals of a *gate*, not of the Architect: --ai-design alone still parses.
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--ai-design"]).designReview,
+    ).toBe(false);
   });
 
   it("requires a value for a value-flag", () => {
@@ -309,11 +379,71 @@ describe("parseServeArgs", () => {
     ).toThrow(/requires --notification-drain-ms/);
   });
 
-  it("parses --pack-catalog with a pg store and defaults it to null", () => {
-    expect(parseServeArgs(["--pack", "erp-core", "--store", "pg", "--pack-catalog", "./catalog.json"]).packCatalogFile).toBe(
-      "./catalog.json",
-    );
+  it("parses --pack-catalog with a pg store and a registered publisher, and defaults it to null", () => {
+    const key = `com.acme:community:${generateEd25519Keypair().publicKeyBase64}`;
+    const opts = parseServeArgs([
+      "--pack", "erp-core", "--store", "pg", "--pack-catalog", "./catalog.json", "--pack-publisher-key", key,
+    ]);
+    expect(opts.packCatalogFile).toBe("./catalog.json");
+    expect(opts.packPublisherKeys).toEqual([key]);
+    expect(opts.packAdminRoles).toEqual(["erp_admin"]);
+    expect(opts.marketplacePlatformVersion).toBeNull();
     expect(parseServeArgs(["--pack", "erp-core"]).packCatalogFile).toBeNull();
+  });
+
+  it("refuses a marketplace surface with no registered publisher key, naming the flag", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--pack-catalog", "./catalog.json"])).toThrow(
+      /--pack-catalog requires at least one --pack-publisher-key/,
+    );
+    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--marketplace-authoring"])).toThrow(
+      /--marketplace-authoring requires at least one --pack-publisher-key/,
+    );
+  });
+
+  it("refuses a malformed publisher key, and two keys whose namespaces overlap", () => {
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--marketplace-authoring", "--pack-publisher-key", "com.acme:community"]),
+    ).toThrow(/invalid --pack-publisher-key/);
+    const a = `com.acme:community:${generateEd25519Keypair().publicKeyBase64}`;
+    const b = `com.acme.labs:community:${generateEd25519Keypair().publicKeyBase64}`;
+    expect(() =>
+      parseServeArgs([
+        "--pack", "erp-core", "--store", "pg", "--marketplace-authoring", "--pack-publisher-key", a, "--pack-publisher-key", b,
+      ]),
+    ).toThrow(/invalid --pack-publisher-key set: .*overlap/);
+  });
+
+  it("parses --marketplace-platform-version and --pack-admin-role, refusing a non-semver version", () => {
+    const key = `com.acme:community:${generateEd25519Keypair().publicKeyBase64}`;
+    const catalog = ["--store", "pg", "--pack-catalog", "./c.json", "--pack-publisher-key", key];
+    const opts = parseServeArgs([
+      "--pack", "erp-core", ...catalog, "--marketplace-platform-version", "1.4.0", "--pack-admin-role", "pack_admin",
+    ]);
+    expect(opts.marketplacePlatformVersion).toBe("1.4.0");
+    expect(opts.packAdminRoles).toEqual(["pack_admin"]);
+    expect(() => parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-platform-version", "latest"])).toThrow(
+      /invalid --marketplace-platform-version/,
+    );
+  });
+
+  it("refuses the marketplace's configuration flags when no surface reads them", () => {
+    const key = `com.acme:community:${generateEd25519Keypair().publicKeyBase64}`;
+    expect(() => parseServeArgs(["--pack", "erp-core", "--pack-admin-role", "pack_admin"])).toThrow(
+      /--pack-admin-role configures a marketplace surface and none is mounted/,
+    );
+    expect(() => parseServeArgs(["--pack", "erp-core", "--marketplace-platform-version", "1.4.0"])).toThrow(
+      /none is mounted/,
+    );
+    expect(() => parseServeArgs(["--pack", "erp-core", "--pack-publisher-key", key])).toThrow(
+      /--pack-publisher-key configures .* pass --pack-catalog or --marketplace-authoring/,
+    );
+    // Authoring reads the keys and nothing else: the platform version and the install role stay inert.
+    expect(() =>
+      parseServeArgs([
+        "--pack", "erp-core", "--store", "pg", "--marketplace-authoring", "--pack-publisher-key", key,
+        "--pack-admin-role", "pack_admin",
+      ]),
+    ).toThrow(/--pack-admin-role configures/);
   });
 
   it("rejects --pack-catalog with the memory store", () => {
@@ -545,15 +675,50 @@ describe("parseServeArgs", () => {
     expect(opts.planCatalogFile).toBe("./plans.json");
   });
 
-  it("rejects --plan-catalog without --stripe-webhook-secret", () => {
-    expect(() =>
-      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--plan-catalog", "./plans.json"]),
-    ).toThrow(/--plan-catalog requires --stripe-webhook-secret/);
+  it("admits --plan-catalog without --stripe-webhook-secret: the secret may come from STRIPE_WEBHOOK_SECRET, so boot decides", () => {
+    // The parser reads no environment, so this check moved to boot over the resolved secrets
+    // (stripeRequirementRefusal); refusing here refused every environment-only deployment.
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--plan-catalog", "./plans.json"]).planCatalogFile,
+    ).toBe("./plans.json");
   });
 
   it("parses --stripe-webhook-secret with a pg store", () => {
     const opts = parseServeArgs(["--pack", "erp-core", "--store", "pg", "--stripe-webhook-secret", "whsec_x"]);
     expect(opts.stripeWebhookSecret).toBe("whsec_x");
+  });
+
+  it("parses --stripe-entitlement-gate as off by default and on when passed (ADR-0485)", () => {
+    expect(parseServeArgs(["--pack", "erp-core", "--store", "pg"]).stripeEntitlementGate).toBe(false);
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--stripe-entitlement-gate"]).stripeEntitlementGate,
+    ).toBe(true);
+  });
+
+  it("does not arm the gate from the webhook secret alone (ADR-0485)", () => {
+    const opts = parseServeArgs(["--pack", "erp-core", "--store", "pg", "--stripe-webhook-secret", "whsec_x"]);
+    expect(opts.stripeEntitlementGate).toBe(false);
+  });
+
+  it("refuses --stripe-entitlement-gate on the memory store, naming the table it reads", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--stripe-entitlement-gate"])).toThrow(
+      /--stripe-entitlement-gate requires a Postgres store[\s\S]*meta\.billing_subscriptions/,
+    );
+  });
+
+  it("refuses --stripe-entitlement-gate beside --license, which would decide instead", () => {
+    expect(() =>
+      parseServeArgs([
+        "--pack", "erp-core", "--store", "pg", "--stripe-entitlement-gate",
+        "--license", "./lic", "--license-key", "AAAA",
+      ]),
+    ).toThrow(/--stripe-entitlement-gate and --license both arm the subscription gate/);
+  });
+
+  it("admits --stripe-entitlement-gate with no webhook-secret flag: STRIPE_WEBHOOK_SECRET may supply it, so boot decides", () => {
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--stripe-entitlement-gate"]),
+    ).not.toThrow();
   });
 
   it("rejects --stripe-webhook-secret with the memory store", () => {
@@ -619,7 +784,11 @@ describe("parseServeArgs", () => {
   });
 
   it("parses --marketplace-authoring (needs pg) and defaults it to false", () => {
-    expect(parseServeArgs(["--pack", "erp-core", "--store", "pg", "--marketplace-authoring"]).marketplaceAuthoring).toBe(true);
+    const key = `com.acme:community:${generateEd25519Keypair().publicKeyBase64}`;
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--marketplace-authoring", "--pack-publisher-key", key])
+        .marketplaceAuthoring,
+    ).toBe(true);
     expect(parseServeArgs(["--pack", "erp-core"]).marketplaceAuthoring).toBe(false);
   });
 
@@ -641,10 +810,11 @@ describe("parseServeArgs", () => {
     expect(parseServeArgs(["--pack", "erp-core"]).stripeUsageSyncConfig).toBeNull();
   });
 
-  it("rejects --stripe-usage-sync-config without --stripe-api-key", () => {
-    expect(() =>
-      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--stripe-usage-sync-config", "./s.json"]),
-    ).toThrow(/requires --stripe-api-key/);
+  it("admits --stripe-usage-sync-config without --stripe-api-key: STRIPE_API_KEY may supply it, so boot decides", () => {
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--stripe-usage-sync-config", "./s.json"])
+        .stripeUsageSyncConfig,
+    ).toBe("./s.json");
   });
 
   it("allows --stripe-api-key with --stripe-usage-sync-config (no billing-portal url needed)", () => {
@@ -776,10 +946,87 @@ describe("parseVerifyChainArgs", () => {
   });
 });
 
+describe("parseDocumentIndexesArgs", () => {
+  it("takes the pack the API serves, inline or separate", () => {
+    expect(parseDocumentIndexesArgs(["--pack", "erp-core"])).toEqual({
+      pack: "erp-core",
+      manifestPath: null,
+      schema: null,
+      help: false,
+    });
+    expect(parseDocumentIndexesArgs(["--pack=erp-core", "--schema=tenants"]).schema).toBe("tenants");
+  });
+
+  it("takes a manifest file instead", () => {
+    expect(parseDocumentIndexesArgs(["--manifest", "m.json"]).manifestPath).toBe("m.json");
+  });
+
+  it("requires exactly one manifest source, because the indexes are per manifest", () => {
+    expect(() => parseDocumentIndexesArgs([])).toThrow(/one of --pack or --manifest is required/);
+    expect(() => parseDocumentIndexesArgs(["--pack", "erp-core", "--manifest", "m.json"])).toThrow(
+      /mutually exclusive/,
+    );
+  });
+
+  it("refuses an unknown argument rather than ignoring it", () => {
+    expect(() => parseDocumentIndexesArgs(["--pack", "erp-core", "--store", "pg"])).toThrow(
+      /unknown argument: --store/,
+    );
+  });
+
+  it("answers --help without a source", () => {
+    expect(parseDocumentIndexesArgs(["--help"]).help).toBe(true);
+  });
+});
+
+describe("parseColumnSchemaArgs", () => {
+  it("takes the pack, the schema and every role to grant, de-duplicated", () => {
+    expect(
+      parseColumnSchemaArgs(["--pack", "erp-core", "--grant-to", "crossengin_app", "--grant-to=crossengin_app"]),
+    ).toEqual({ pack: "erp-core", manifestPath: null, schema: null, grantTo: ["crossengin_app"], help: false });
+    expect(parseColumnSchemaArgs(["--manifest=m.json", "--schema", "tenant_app"]).schema).toBe("tenant_app");
+  });
+
+  it("grants nothing when no role is named", () => {
+    expect(parseColumnSchemaArgs(["--pack", "erp-core"]).grantTo).toEqual([]);
+  });
+
+  it("refuses a role name that is not one, because it becomes a quoted identifier in a GRANT", () => {
+    expect(() => parseColumnSchemaArgs(["--pack", "erp-core", "--grant-to", "app; DROP"])).toThrow(
+      /not a role name/,
+    );
+  });
+
+  it("requires exactly one manifest source, and refuses an unknown argument", () => {
+    expect(() => parseColumnSchemaArgs([])).toThrow(/one of --pack or --manifest is required/);
+    expect(() => parseColumnSchemaArgs(["--pack", "a", "--manifest", "b"])).toThrow(/mutually exclusive/);
+    expect(() => parseColumnSchemaArgs(["--pack", "a", "--store", "pg"])).toThrow(/unknown argument: --store/);
+  });
+
+  it("answers --help without a source", () => {
+    expect(parseColumnSchemaArgs(["-h"]).help).toBe(true);
+  });
+});
+
 describe("parseRekeyArgs", () => {
   const TENANT = "00000000-0000-4000-8000-000000000001";
   const OTHER = "00000000-0000-4000-8000-000000000002";
   const REQUIRED = ["--tenant", TENANT, "--confirm-tenant", TENANT];
+
+  it("parses --rewrap-kek, off by default", () => {
+    expect(parseRekeyArgs(REQUIRED).rewrapKek).toBe(false);
+    expect(parseRekeyArgs([...REQUIRED, "--rewrap-kek"]).rewrapKek).toBe(true);
+  });
+
+  it("refuses --rewrap-kek with --allow-live-rekey, which has nothing to allow there", () => {
+    expect(() => parseRekeyArgs([...REQUIRED, "--rewrap-kek", "--allow-live-rekey"])).toThrow(
+      /nothing to allow/,
+    );
+  });
+
+  it("still requires the confirmation under --rewrap-kek", () => {
+    expect(() => parseRekeyArgs(["--tenant", TENANT, "--rewrap-kek"])).toThrow(/--confirm-tenant/);
+  });
 
   it("parses the required pair, the two schemas and the flags", () => {
     const opts = parseRekeyArgs([
@@ -974,22 +1221,28 @@ describe("parseServeArgs — the GDPR deletion handle", () => {
     expect(() => parseServeArgs(["--pack", "erp-core", "--deletion-runner-ms", "2000"])).toThrow(/Postgres/);
   });
 
-  it("checks four-eyes against the RESOLVED actor pair, not just the flags", () => {
-    // Passing only one of them, set to the other's default, would otherwise pass here and throw at
-    // the runner's construction — which is at boot.
-    expect(() =>
-      parseServeArgs([...PG, "--deletion-runner-executed-by", "system:retention-policy"]),
-    ).toThrow(/four-eyes/);
-    expect(() =>
-      parseServeArgs([...PG, "--deletion-runner-approved-by", "system:deletion-runner"]),
-    ).toThrow(/four-eyes/);
-    expect(() =>
-      parseServeArgs([...PG, "--deletion-runner-executed-by", "a", "--deletion-runner-approved-by", "a"]),
-    ).toThrow(/four-eyes/);
+  it("refuses --deletion-runner-approved-by by name: the approver is the request's verifier (H-05)", () => {
+    // It used to be a configured string standing in for an approval nobody gave; every value,
+    // including the former default, is refused rather than silently ignored.
+    for (const value of ["system:retention-policy", "b", "a"]) {
+      expect(() => parseServeArgs([...PG, "--deletion-runner-approved-by", value])).toThrow(
+        /principal who verified/,
+      );
+    }
     expect(
-      parseServeArgs([...PG, "--deletion-runner-executed-by", "a", "--deletion-runner-approved-by", "b"])
-        .deletionRunnerExecutedBy,
+      parseServeArgs([...PG, "--deletion-runner-executed-by", "a"]).deletionRunnerExecutedBy,
     ).toBe("a");
+  });
+
+  it("defaults the grace period and accepts 0..90 whole days, refusing the rest", () => {
+    expect(parseServeArgs([...PG]).deletionGraceDays).toBe(DEFAULT_DELETION_GRACE_DAYS);
+    expect(parseServeArgs([...PG, "--deletion-grace-days", "0"]).deletionGraceDays).toBe(0);
+    expect(parseServeArgs([...PG, "--deletion-grace-days=90"]).deletionGraceDays).toBe(90);
+    for (const bad of ["-1", "91", "1.5", "x"]) {
+      expect(() => parseServeArgs([...PG, "--deletion-grace-days", bad])).toThrow(
+        /--deletion-grace-days/,
+      );
+    }
   });
 });
 
@@ -1014,6 +1267,40 @@ describe("parseServeArgs — reconciling a stranded deletion", () => {
     // running" as "never committed".
     expect(() => parseServeArgs([...PG, "--deletion-stranded-after-ms", "5000"])).toThrow(/60000/);
     expect(() => parseServeArgs([...PG, "--deletion-stranded-after-ms", "nope"])).toThrow();
+  });
+
+  it("accepts --deletion-subject-scope tenant and defaults it to nothing", () => {
+    // No default, because neither value is safe to assume: `tenant` destroys every subject's data
+    // when one person asks, and `subject` cannot be performed at all. The runner refuses to mount
+    // without it (node.ts), where it used to answer the question by hardcoding the kind.
+    expect(parseServeArgs(PG).deletionSubjectScope).toBeNull();
+    expect(parseServeArgs([...PG, "--deletion-subject-scope", "tenant"]).deletionSubjectScope).toBe(
+      "tenant",
+    );
+    expect(parseServeArgs([...PG, "--deletion-subject-scope=tenant"]).deletionSubjectScope).toBe(
+      "tenant",
+    );
+  });
+
+  it("refuses --deletion-subject-scope subject by name, and says what is missing", () => {
+    // In the vocabulary and refused, rather than left out so the flag has one legal value: an
+    // operator who needs it has a declaration to reach for and a refusal naming the real blocker,
+    // where a single legal value would read as the platform's position on the question.
+    let message = "";
+    try {
+      parseServeArgs([...PG, "--deletion-subject-scope", "subject"]);
+    } catch (e) {
+      message = e instanceof Error ? e.message : String(e);
+    }
+    expect(message).toContain("cannot erase one data subject");
+    // Names the capability, not a field to supply — the remedy is a subsystem, and telling an
+    // operator to pass a subject identifier would have them manufacture a falsely-true proof.
+    expect(message).toContain("P1.4");
+    expect(message).not.toContain("subjectIdentifier");
+    // And an unknown value is an ordinary usage error rather than this one.
+    expect(() => parseServeArgs([...PG, "--deletion-subject-scope", "both"])).toThrow(
+      /tenant \| subject/,
+    );
   });
 });
 
@@ -1041,6 +1328,16 @@ describe("parseServeArgs — the reverse-direction audit cadence", () => {
     // exists to avoid.
     expect(() => parseServeArgs([...PG, "--deletion-audit-every-ticks", "0"])).toThrow();
     expect(() => parseServeArgs([...PG, "--deletion-audit-every-ticks", "1.5"])).toThrow();
+  });
+
+  it("takes an Article 12(3) warning horizon in days and refuses a non-positive integer", () => {
+    expect(parseServeArgs([...PG, "--deletion-warning-days=14"]).deletionWarningDays).toBe(14);
+    // Null and not a default: the reconciler owns `DEFAULT_DEADLINE_WARNING_DAYS`, so a flag that
+    // defaulted here would be a second spelling of one figure (ADR-0387).
+    expect(parseServeArgs([...PG]).deletionWarningDays).toBeNull();
+    // Days, so 0 would make the horizon the deadline itself — a warning that arrives as the breach.
+    expect(() => parseServeArgs([...PG, "--deletion-warning-days", "0"])).toThrow();
+    expect(() => parseServeArgs([...PG, "--deletion-warning-days", "7.5"])).toThrow();
   });
 });
 
@@ -1126,12 +1423,12 @@ describe("parseServeArgs — --audit-read-sensitive-class", () => {
 describe("parseServeArgs — --read-state-routes", () => {
   const PG = ["--pack", "erp-core", "--store", "pg"];
 
-  it("is off, ungranted and default-scanned unless asked for", () => {
+  it("is off and ungranted unless asked for", () => {
     const o = parseServeArgs([...PG]);
     expect(o.readStateRoutes).toBe(false);
     expect(o.readStateRoles).toEqual([]);
     expect(o.readStateBackfillRoles).toEqual([]);
-    expect(o.readStateUnreadScan).toBe(200);
+    expect("readStateUnreadScan" in o).toBe(false);
   });
 
   it("a role turns the routes on, the way every sibling flag does", () => {
@@ -1165,13 +1462,16 @@ describe("parseServeArgs — --read-state-routes", () => {
     expect(o.readStateBackfillRoles).toEqual(["migrator"]);
   });
 
-  it("takes a scan limit in band and refuses one out of it, rather than clamping", () => {
-    // ADR-0312's rule: a deployment that asked for 5000 and silently got 1000 would render a badge
-    // it believes is exact.
-    expect(parseServeArgs([...PG, "--read-state-unread-scan=750"]).readStateUnreadScan).toBe(750);
-    expect(() => parseServeArgs([...PG, "--read-state-unread-scan=0"])).toThrow(/1–1000/);
-    expect(() => parseServeArgs([...PG, "--read-state-unread-scan=5000"])).toThrow(/1–1000/);
-    expect(() => parseServeArgs([...PG, "--read-state-unread-scan=1.5"])).toThrow(/1–1000/);
+  it("refuses the removed scan flag by name, at every value it used to accept", () => {
+    // ADR-0476: the count is exact and reads no page, so the flag governs nothing. It accepted
+    // 1..1000 while the store returned at most 200; accepting it silently now would be that defect
+    // a second time. Every former value is refused, including the in-band 200 and 750.
+    for (const v of ["1", "200", "750", "1000"]) {
+      expect(() => parseServeArgs([...PG, `--read-state-unread-scan=${v}`])).toThrow(
+        /--read-state-unread-scan was removed \(ADR-0476\).*limit= \(1-200/,
+      );
+      expect(() => parseServeArgs([...PG, "--read-state-unread-scan", v])).toThrow(/was removed/);
+    }
   });
 });
 
@@ -1423,6 +1723,42 @@ describe("--workflow-workers", () => {
     expect(parseServeArgs([...PG, "--allow-cursor-disclosure"]).allowCursorDisclosure).toBe(true);
   });
 
+  it("defaults --allow-uncovered-settlement off, so an unpaid document cannot be marked paid", () => {
+    expect(parseServeArgs([...PG]).allowUncoveredSettlement).toBe(false);
+    expect(parseServeArgs([...PG, ALLOW_UNCOVERED_SETTLEMENT_FLAG]).allowUncoveredSettlement).toBe(
+      true,
+    );
+  });
+
+  it("defaults --segregation-of-duties off, because a one-person tenant could approve nothing", () => {
+    expect(parseServeArgs([...PG]).segregationOfDuties).toBe(false);
+    expect(parseServeArgs([...PG, "--segregation-of-duties"]).segregationOfDuties).toBe(true);
+    expect(parseServeArgs(["--pack", "erp-core", "--store", "memory", "--segregation-of-duties"]).segregationOfDuties).toBe(true);
+  });
+
+  it("parses --allow-uncovered-settlement on every store, because the question is not about one", () => {
+    // Unlike `--allow-plaintext-phi`, which is refused on `pg-columns` because that store cannot
+    // produce the outcome the flag accepts. Coverage is read through the `EntityStore` interface,
+    // so the divergence this accepts is reachable on all three and no store makes it redundant.
+    for (const store of ["memory", "pg", "pg-columns"]) {
+      expect(
+        parseServeArgs(["--pack", "erp-core", "--store", store, ALLOW_UNCOVERED_SETTLEMENT_FLAG])
+          .allowUncoveredSettlement,
+        store,
+      ).toBe(true);
+    }
+  });
+
+  it("documents the divergence the settlement flag accepts, not only that it exists", () => {
+    // The cursor entry's rule: an operator cannot tell whether accepting this is safe from the
+    // words "off by default". Both halves of the divergence have to be named, because the harm is
+    // that the two surfaces disagree rather than that either is wrong on its own.
+    expect(helpText).toContain(ALLOW_UNCOVERED_SETTLEMENT_FLAG);
+    expect(helpText).toContain("aging report");
+    expect(helpText).toContain("control account");
+    expect(helpText).toContain("recoverable");
+  });
+
   it("does not refuse --allow-cursor-disclosure beside a store, unlike --allow-plaintext-phi", () => {
     // The asymmetry is deliberate and is about *where the question can be answered*. Whether
     // plaintext PHI is even reachable is decidable from argv (`--store pg-columns` cannot produce
@@ -1525,15 +1861,40 @@ describe("--workflow-workers", () => {
 describe("--tenant-status-gate", () => {
   const PG = ["--pack", "erp-core", "--store", "pg"];
 
-  it("is off by default, which is what every deployment has had", () => {
-    const o = parseServeArgs([...PG]);
-    expect(o.tenantStatusGate).toBe(false);
-    expect(o.tenantStatusTtlMs).toBeNull();
+  it("is on by default on a Postgres store, and says it was a default", () => {
+    // It was opt-in until the default moved; this test pinned that and is rewritten rather than
+    // deleted, because the opt-in was the defect: a suspended or pending_deletion tenant kept writing
+    // on every deployment that did not know to pass the flag.
+    for (const store of ["pg", "pg-columns"]) {
+      const o = parseServeArgs(["--pack", "erp-core", "--store", store]);
+      expect(o.tenantStatusGate).toBe(true);
+      expect(o.tenantStatusGateSource).toBe("default");
+    }
+    expect(parseServeArgs([...PG]).tenantStatusTtlMs).toBeNull();
   });
 
-  it("mounts the gate", () => {
+  it("does not reach the memory store by default, which has no registry to gate on", () => {
+    const o = parseServeArgs(["--pack", "erp-core", "--store", "memory"]);
+    expect(o.tenantStatusGate).toBe(false);
+    expect(o.tenantStatusGateSource).toBe("not_applicable");
+  });
+
+  it("mounts the gate when asked explicitly", () => {
     const o = parseServeArgs([...PG, "--tenant-status-gate"]);
     expect(o.tenantStatusGate).toBe(true);
+    expect(o.tenantStatusGateSource).toBe("flag");
+  });
+
+  it("turns it off with the hatch, and records that it was turned off", () => {
+    const o = parseServeArgs([...PG, "--no-tenant-status-gate"]);
+    expect(o.tenantStatusGate).toBe(false);
+    expect(o.tenantStatusGateSource).toBe("disabled_by_flag");
+  });
+
+  it("refuses the two contradicting flags", () => {
+    expect(() =>
+      parseServeArgs([...PG, "--tenant-status-gate", "--no-tenant-status-gate"]),
+    ).toThrow(/contradict/);
   });
 
   it("takes a TTL in both spellings", () => {
@@ -1555,14 +1916,19 @@ describe("--tenant-status-gate", () => {
     ).toThrow(/requires a Postgres store/);
   });
 
-  it("refuses a TTL with no gate mounted", () => {
-    expect(() => parseServeArgs([...PG, "--tenant-status-ttl-ms", "5000"])).toThrow(
-      /no effect without --tenant-status-gate/,
-    );
+  it("takes a TTL for the default gate, and refuses one with no gate mounted", () => {
+    expect(parseServeArgs([...PG, "--tenant-status-ttl-ms", "5000"]).tenantStatusTtlMs).toBe(5000);
+    expect(() =>
+      parseServeArgs([...PG, "--no-tenant-status-gate", "--tenant-status-ttl-ms", "5000"]),
+    ).toThrow(/no effect without --tenant-status-gate/);
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "memory", "--tenant-status-ttl-ms", "5000"]),
+    ).toThrow(/no effect without --tenant-status-gate/);
   });
 
   it("documents the gate and its exemption in the help text", () => {
     expect(helpText).toContain("--tenant-status-gate");
+    expect(helpText).toContain("--no-tenant-status-gate");
     expect(helpText).toContain("--tenant-status-ttl-ms");
     expect(helpText).toContain("/v1/platform routes are exempt");
   });
@@ -1844,6 +2210,62 @@ describe("--idempotency-store", () => {
   });
 });
 
+describe("--retention-sweep / --retention", () => {
+  const PG = ["--pack", "erp-core", "--store", "pg"];
+
+  it("prunes nothing by default, because the sweep deletes rows a deployment keeps today", () => {
+    expect(parseServeArgs([...PG]).retention).toBeNull();
+  });
+
+  it("mounts the declared defaults under the sweep flag", () => {
+    expect(parseServeArgs([...PG, "--retention-sweep"]).retention).toEqual({
+      job_runs: 90,
+      gateway_pipeline_executions: 30,
+      rate_limit_decisions: 30,
+      notification_dispatches: 365,
+    });
+  });
+
+  it("takes an override in both spellings, and off", () => {
+    const retention = parseServeArgs([
+      ...PG,
+      "--retention-sweep",
+      "--retention",
+      "job_runs=14",
+      "--retention=notification_dispatches=off",
+    ]).retention;
+    expect(retention?.job_runs).toBe(14);
+    expect(retention?.notification_dispatches).toBeNull();
+    expect(retention?.gateway_pipeline_executions).toBe(30);
+  });
+
+  it("refuses an override with no sweep, which would be a policy nothing reads", () => {
+    expect(() => parseServeArgs([...PG, "--retention", "job_runs=14"])).toThrow(
+      /--retention requires --retention-sweep/,
+    );
+  });
+
+  it("refuses the memory store, which has no operational tables", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--retention-sweep"])).toThrow(
+      /--retention-sweep requires a Postgres store/,
+    );
+  });
+
+  it("surfaces the policy's own refusals as usage errors", () => {
+    expect(() =>
+      parseServeArgs([...PG, "--retention-sweep", "--retention", "audit_log=30"]),
+    ).toThrow(/the table must be one of/);
+    expect(() =>
+      parseServeArgs([
+        ...PG,
+        "--retention-sweep",
+        "--retention",
+        "rate_limit_decisions=7",
+      ]),
+    ).toThrow(/rate_limit_decisions/);
+  });
+});
+
 describe("--gateway-execution-capture", () => {
   const PG = ["--pack", "erp-core", "--store", "pg"];
 
@@ -2017,6 +2439,249 @@ describe("--credential-login", () => {
   });
 });
 
+describe("--mtls-client and --trusted-edge-client-cert", () => {
+  const base = ["--pack", "erp-core"];
+  const F1 = "a".repeat(64);
+  const P1 = "00000000-0000-4000-8000-000000000001";
+  const SPEC = `${F1}:erp_admin:tenant-a:${P1}`;
+
+  it("defaults to off, with no enrolment and no trust", () => {
+    const opts = parseServeArgs(base);
+    expect(opts.mtlsClients).toEqual([]);
+    expect(opts.trustedEdgeClientCert).toBe(false);
+  });
+
+  it("parses both, repeatably", () => {
+    const opts = parseServeArgs([
+      ...base,
+      "--trusted-edge-client-cert",
+      "--mtls-client",
+      SPEC,
+      `--mtls-client=${"b".repeat(64)}:hr_manager:tenant-b:${P1}`,
+    ]);
+    expect(opts.trustedEdgeClientCert).toBe(true);
+    expect(opts.mtlsClients).toHaveLength(2);
+  });
+
+  it("validates the spec at parse, so a usage error names the flag and exits 2", () => {
+    // Validated here as well as at boot, for `--hmac-key`'s stated reason: the parser can answer
+    // with the help text where `resolveMtlsClients` can only report an absence. This is also the
+    // one of the three credential specs whose first field has a shape, so an unmatchable enrolment
+    // is caught here rather than accepted into a registry that can never fire.
+    expect(() =>
+      parseServeArgs([...base, "--trusted-edge-client-cert", "--mtls-client", "nope:r:t:p"]),
+    ).toThrow(/--mtls-client/);
+    expect(() =>
+      parseServeArgs([...base, "--trusted-edge-client-cert", "--mtls-client", `${F1}:erp_admin:t`]),
+    ).toThrow(/principalId is required/);
+  });
+
+  /**
+   * The refusal that lets `mtlsClientLookupConfigured` be one gate key for a scheme needing two
+   * facts: without the declaration `buildIncomingRequest` drops the forwarded fingerprint, so a
+   * registry alone would report the scheme served while nothing could authenticate — ADR-0337's
+   * falsely-true direction.
+   */
+  it("refuses --mtls-client without --trusted-edge-client-cert", () => {
+    expect(() => parseServeArgs([...base, "--mtls-client", SPEC])).toThrow(
+      /requires --trusted-edge-client-cert/,
+    );
+    expect(() => parseServeArgs([...base, "--mtls-client", SPEC])).toThrow(/unmatchable/);
+  });
+
+  /**
+   * And the converse is **not** refused, which is the asymmetry worth pinning: the declaration
+   * governs every forwarded fact — `x-forwarded-for`, `x-forwarded-proto`, `x-forwarded-host` and
+   * the TLS version — so a deployment behind a trusted edge that serves no client certificates
+   * still wants its client IPs and its TLS floor believed. A symmetric refusal would make the
+   * broader capability unreachable without the narrower one.
+   */
+  it("accepts --trusted-edge-client-cert alone", () => {
+    const opts = parseServeArgs([...base, "--trusted-edge-client-cert"]);
+    expect(opts.trustedEdgeClientCert).toBe(true);
+    expect(opts.mtlsClients).toEqual([]);
+  });
+
+  it("documents both flags in --help", () => {
+    // The help text is the only place the *stripping* requirement reaches an operator who has not
+    // read the Caddyfile, and it is the half that makes the declaration true rather than merely
+    // permissive.
+    const help = helpText;
+    expect(help).toContain("--mtls-client");
+    expect(help).toContain("--trusted-edge-client-cert");
+    expect(help).toMatch(/OVERWRITES|overwrites/);
+  });
+
+  /**
+   * Each flag's continuation lines belong to **that** flag, which three `toContain`s cannot see.
+   *
+   * This exists because inserting these two entries split `--hmac-key`'s continuation from its own
+   * flag, so `--help` told an operator that a boolean taking no value was "repeatable; all four
+   * fields required" and needed `REQUEST_SIGNING_SECRET` — ADR-0364's addendum class, documentation
+   * that cannot be followed, and invisible to every order-independent assertion above.
+   *
+   * Read as blocks rather than as one string: a help entry is its `--flag` line plus every
+   * following line indented past the description column, which is structural and does not rest on
+   * the prose's wording.
+   */
+  // A flag *definition* sits at exactly two spaces of indent and a continuation at the description
+  // column, so the block boundary is `/^ {2}--/` and **not** `/^\s*--/`. That distinction is
+  // load-bearing rather than pedantic: `--mtls-client`'s own continuation names
+  // `--trusted-edge-client-cert`, so the lax pattern cuts its block two lines early — a defect in
+  // the first draft of this helper, which would have reported the fixed text as still broken.
+  //
+  // Hoisted out of the one `it` that first needed it, because a second insertion wanted the same
+  // rule and two copies of a boundary predicate is how the two come to disagree about where a
+  // block ends.
+  const FLAG_DEF = /^ {2}--/;
+  const blockFor = (flag: string): string => {
+    const lines = helpText.split("\n");
+    const start = lines.findIndex(
+      (l) => FLAG_DEF.test(l) && (l.trimStart().startsWith(`${flag} `) || l.trim() === flag),
+    );
+    expect(start, `${flag} is absent from --help`).toBeGreaterThanOrEqual(0);
+    const out = [lines[start] ?? ""];
+    for (const line of lines.slice(start + 1)) {
+      if (FLAG_DEF.test(line)) break;
+      out.push(line);
+    }
+    return out.join("\n");
+  };
+
+  it("keeps each flag's continuation under its own flag", () => {
+    const hmac = blockFor("--hmac-key");
+    const mtls = blockFor("--mtls-client");
+    const trust = blockFor("--trusted-edge-client-cert");
+
+    // The orphaned text, back where it belongs and nowhere else.
+    expect(hmac).toContain("REQUEST_SIGNING_SECRET");
+    expect(mtls).not.toContain("REQUEST_SIGNING_SECRET");
+    expect(trust).not.toContain("REQUEST_SIGNING_SECRET");
+    // A flag taking no value is never described as repeatable or as having fields.
+    expect(trust).not.toMatch(/repeatable|fields required/);
+    // And each block carries the fact only it is about, so none is an empty shell that would
+    // satisfy the three negatives above by saying nothing at all.
+    expect(mtls).toMatch(/sha256/);
+    expect(mtls).toContain("--trusted-edge-client-cert");
+    expect(trust).toMatch(/OVERWRITES|overwrites/);
+    for (const [name, block] of [
+      ["--hmac-key", hmac],
+      ["--mtls-client", mtls],
+      ["--trusted-edge-client-cert", trust],
+    ] as const) {
+      expect(block.split("\n").length, `${name}'s help block is a single line`).toBeGreaterThan(2);
+    }
+  });
+
+  it("keeps --admin-role's own block intact, and its neighbours' too", () => {
+    // Inserted between `--platform-admin-role` and `--ai-design`, which is exactly the position
+    // ADR-0394's addendum found a defect in: an inserted entry orphaned the *preceding* flag's
+    // continuation, so `--help` described a boolean as "repeatable; all four fields required".
+    // Measured here for all three, because the hazard is the neighbours and not the new entry.
+    const admin = blockFor("--admin-role");
+    const platform = blockFor("--platform-admin-role");
+    const ai = blockFor("--ai-design");
+
+    // Each block carries the fact only it is about.
+    expect(admin).toContain("/v1/admin/settings");
+    expect(admin).toContain("erp_admin");
+    expect(platform).toContain("/v1/platform");
+    expect(ai).toContain("AI Architect");
+
+    // And no block has absorbed a neighbour's subject.
+    expect(platform).not.toContain("/v1/admin/settings");
+    expect(ai).not.toContain("/v1/admin/settings");
+    expect(admin).not.toContain("AI Architect");
+
+    // The help entry has to carry the WARN-not-refuse decision, because that is the one thing an
+    // operator cannot infer: `platform_admin` is declared by none of the seven packs and is a
+    // correct value here, so an undeclared role is not a typo.
+    expect(admin).toMatch(/WARNED|warned/);
+    expect(admin).toContain("platform_admin");
+    // And the distinction from the flag beside it, which is the mistake the name invites.
+    expect(admin).toContain("--platform-admin-role");
+
+    for (const [name, block] of [
+      ["--admin-role", admin],
+      ["--platform-admin-role", platform],
+      ["--ai-design", ai],
+    ] as const) {
+      expect(block.split("\n").length, `${name}'s help block is a single line`).toBeGreaterThan(1);
+    }
+  });
+});
+
+describe("--job-actor-role", () => {
+  it("defaults to erp_admin, which every shipped pack declares and grants the jobs' writes", () => {
+    expect(parseServeArgs(["--pack", "erp-core"]).jobActorRoles).toEqual(["erp_admin"]);
+  });
+
+  it("is repeatable, primary first, and replaces the default", () => {
+    const opts = parseServeArgs(["--pack", "erp-core", "--job-actor-role", "controller", "--job-actor-role=erp_admin"]);
+    expect(opts.jobActorRoles).toEqual(["controller", "erp_admin"]);
+  });
+
+  it("refuses a missing value", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--job-actor-role"])).toThrow(CliUsageError);
+  });
+});
+
+describe("--fx-rates-source (ADR-0503)", () => {
+  it("is off unless named, and takes only a source this binary has a client for", () => {
+    expect(parseServeArgs(["--pack", "erp-core"]).fxRatesSource).toBeNull();
+    expect(parseServeArgs(["--pack", "erp-core", "--fx-rates-source", "ecb"]).fxRatesSource).toBe("ecb");
+    expect(() => parseServeArgs(["--pack", "erp-core", "--fx-rates-source", "oanda"])).toThrow(/one of ecb/);
+  });
+
+  it("takes a URL override only beside a source, and only https or loopback http", () => {
+    const ok = parseServeArgs(["--pack", "erp-core", "--fx-rates-source", "ecb", "--fx-rates-url", "http://127.0.0.1:8099/x.xml"]);
+    expect(ok.fxRatesUrl).toBe("http://127.0.0.1:8099/x.xml");
+    expect(() => parseServeArgs(["--pack", "erp-core", "--fx-rates-url", "https://rates.test/x.xml"])).toThrow(
+      /requires --fx-rates-source/,
+    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--fx-rates-source", "ecb", "--fx-rates-url", "http://rates.test/x.xml"]),
+    ).toThrow(/https/);
+  });
+});
+
+describe("--admin-role", () => {
+  it("defaults to erp_admin, so declaring nothing changes nothing", () => {
+    // `compileOperateServer`'s own `?? DEFAULT_ADMIN_ROLES` has always been `["erp_admin"]`, and
+    // every one of the seven packs declares that role — so the default is what every deployment
+    // already had. Widening it to the three-member exported `DEFAULT_ADMIN_ROLES` would silently
+    // hand `platform_admin` a tenant's settings everywhere, which is a privilege decision.
+    expect(parseServeArgs(["--pack", "erp-core"]).adminRoles).toEqual(["erp_admin"]);
+  });
+
+  it("is repeatable and replaces the default rather than adding to it", () => {
+    const opts = parseServeArgs([
+      "--pack", "erp-core",
+      "--admin-role", "erp_admin",
+      "--admin-role", "platform_admin",
+    ]);
+    expect(opts.adminRoles).toEqual(["erp_admin", "platform_admin"]);
+  });
+
+  it("accepts the --flag=value form", () => {
+    expect(parseServeArgs(["--pack", "erp-core", "--admin-role=ops"]).adminRoles).toEqual(["ops"]);
+  });
+
+  it("refuses a missing value", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--admin-role"])).toThrow(CliUsageError);
+  });
+
+  it("needs no companion flag, because the routes it grants are always mounted", () => {
+    // Deliberately unlike `--credential-admin-role`, which is refused without `--credential-login`
+    // because its routes would not be mounted. `/v1/admin/settings` is registered whenever a
+    // settings store exists, and `ResolvedStores.settingsStore` is non-optional — so this grant is
+    // never inert and has nothing to be refused against.
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--admin-role", "whoever"]),
+    ).not.toThrow();
+  });
+});
+
 describe("parseSetCredentialArgs", () => {
   const USER = "22222222-2222-4222-8222-222222222222";
 
@@ -2073,6 +2738,74 @@ describe("parseSetCredentialArgs", () => {
   });
 });
 
+describe("--min-password-length", () => {
+  const login = [
+    "--pack", "erp-core", "--store", "pg", "--jwt-issuer", "https://i.test", "--jwt-audience", "a",
+    "--credential-login",
+  ];
+
+  it("defaults to null (the route applies 12) and parses a declared floor at both bounds", () => {
+    expect(parseServeArgs(login).minPasswordLength).toBeNull();
+    expect(parseServeArgs([...login, "--min-password-length", "8"]).minPasswordLength).toBe(8);
+    expect(parseServeArgs([...login, "--min-password-length=1024"]).minPasswordLength).toBe(1024);
+  });
+
+  it("refuses a floor below 8, above the maximum length, or not an integer", () => {
+    for (const bad of ["7", "1025", "12.5", "twelve", "0"]) {
+      expect(() => parseServeArgs([...login, "--min-password-length", bad])).toThrow(
+        /invalid --min-password-length/,
+      );
+    }
+  });
+
+  it("is refused without --credential-login, where nothing sets a password", () => {
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--min-password-length", "16"]),
+    ).toThrow(/--min-password-length requires --credential-login/);
+  });
+
+  it("reaches set-credential too, and is absent from its result when not passed", () => {
+    const USER = "22222222-2222-4222-8222-222222222222";
+    expect(
+      parseSetCredentialArgs(["--user", USER, "--confirm-user", USER, "--min-password-length", "20"])
+        .minPasswordLength,
+    ).toBe(20);
+    expect("minPasswordLength" in parseSetCredentialArgs(["--user", USER, "--confirm-user", USER])).toBe(
+      false,
+    );
+  });
+});
+
+describe("--allow-weak-api-keys and --idp-platform-roles", () => {
+  const base = ["--pack", "erp-core", "--store", "pg"];
+
+  it("default off, so a weak key and a foreign platform role are refused unless asked", () => {
+    const opts = parseServeArgs(base);
+    expect(opts.allowWeakApiKeys).toBe(false);
+    expect(opts.idpPlatformRoles).toBe(false);
+  });
+
+  it("are booleans that take no value", () => {
+    const jwks = ["--jwks-key", `k:${JWKS_PUB}`, "--jwt-issuer", "https://idp.test", "--jwt-audience", "api"];
+    const opts = parseServeArgs([...base, ...jwks, "--allow-weak-api-keys", "--idp-platform-roles"]);
+    expect(opts.allowWeakApiKeys).toBe(true);
+    expect(opts.idpPlatformRoles).toBe(true);
+  });
+
+  it("refuses --idp-platform-roles with no JWKS, naming the three flags that would give it one (ADR-0479)", () => {
+    expect(() => parseServeArgs([...base, "--idp-platform-roles"])).toThrow(
+      "--idp-platform-roles requires a JWKS (--jwks-key, --jwks-file or --jwks-url): with none, no" +
+        " foreign token is verified, so there is no IdP scope for it to let through",
+    );
+  });
+
+  it("are documented in --help", () => {
+    expect(helpText).toContain("--allow-weak-api-keys");
+    expect(helpText).toContain("--idp-platform-roles");
+    expect(helpText).toContain("--min-password-length");
+  });
+});
+
 describe("--jwks-key validation", () => {
   it("refuses a value that is not a 32-byte Ed25519 public key, as a USAGE error", () => {
     // Exit 2 with the help text, rather than a boot stack trace. Until this increment nothing
@@ -2111,5 +2844,747 @@ describe("--jwks-key validation", () => {
       "a",
     ]);
     expect(opts.jwksKeys).toEqual([`k:${JWKS_PUB}`]);
+  });
+});
+
+describe("--deletion-capability (the inline route for an Article 17 proof's reach)", () => {
+  const HONEST: readonly [string, string][] = [
+    ["tenant_schema", "erases"],
+    ["shared_tables", "erases"],
+    ["object_storage", "absent"],
+    ["backups", "present_not_erased"],
+    ["search_indexes", "absent"],
+    ["caches", "absent"],
+  ];
+  const argv = (pairs: readonly (readonly [string, string])[]): string[] => [
+    "--pack=erp-core",
+    ...pairs.flatMap(([k, v]) => ["--deletion-capability", `${k}=${v}`]),
+  ];
+
+  it("accumulates a complete set, and is null when the flag is absent", () => {
+    expect(parseServeArgs(["--pack=erp-core"]).deletionCapabilityDeclarations).toBeNull();
+    expect(parseServeArgs(argv(HONEST)).deletionCapabilityDeclarations).toEqual(
+      Object.fromEntries(HONEST),
+    );
+  });
+
+  it("is equivalent to the file route over the same six values", () => {
+    // The two routes must produce the same declaration, which is why `node.ts` parses both through
+    // one `DeletionCapabilitiesSchema` rather than assembling the inline one.
+    const inline = parseServeArgs(argv(HONEST)).deletionCapabilityDeclarations;
+    expect(inline).toEqual(JSON.parse(JSON.stringify(Object.fromEntries(HONEST))));
+  });
+
+  it("refuses an incomplete set, naming every missing subsystem", () => {
+    // The decision ADR-0328 turns on: silence may not answer the reach of a proof, so a partial
+    // set is refused here — where the operator can read which subsystems are unanswered — rather
+    // than one layer in by six `invalid_type` issues naming neither the flag nor the remedy.
+    try {
+      parseServeArgs(argv(HONEST.slice(0, 4)));
+      throw new Error("expected a refusal");
+    } catch (err) {
+      expect(err).toBeInstanceOf(CliUsageError);
+      const msg = (err as Error).message;
+      expect(msg).toContain("2 of 6 subsystems undeclared");
+      expect(msg).toContain("caches");
+      expect(msg).toContain("search_indexes");
+      expect(msg).toContain("ADR-0328");
+    }
+  });
+
+  it("refuses an unknown subsystem and an unknown disposition, each against the real vocabulary", () => {
+    expect(() => parseServeArgs(argv([["backup", "absent"]]))).toThrow(/unknown subsystem 'backup'/);
+    expect(() => parseServeArgs(argv([["backups", "presnt_not_erased"]]))).toThrow(
+      /unknown disposition 'presnt_not_erased' for backups/,
+    );
+    // And the refusal lists what IS admissible, so an operator can act on it without the docs.
+    expect(() => parseServeArgs(argv([["backup", "absent"]]))).toThrow(/tenant_schema/);
+    expect(() => parseServeArgs(argv([["backups", "x"]]))).toThrow(/present_not_erased/);
+  });
+
+  it("refuses a repeated subsystem rather than taking the last one", () => {
+    // Every other repeatable flag here accumulates, because a role list is a set. A disposition is
+    // one decision, so last-wins would let argv order decide what a signed proof claims.
+    try {
+      parseServeArgs(argv([...HONEST, ["backups", "absent"]]));
+      throw new Error("expected a refusal");
+    } catch (err) {
+      expect(err).toBeInstanceOf(CliUsageError);
+      expect((err as Error).message).toMatch(
+        /backups declared twice \('present_not_erased' then 'absent'\)/,
+      );
+    }
+  });
+
+  it("refuses the grammar it shares with --audit-read-sensitive-class, naming the form", () => {
+    expect(() => parseServeArgs(["--pack=erp-core", "--deletion-capability", "backups"])).toThrow(
+      /expected <subsystem>=<disposition>/,
+    );
+    expect(() => parseServeArgs(["--pack=erp-core", "--deletion-capability", "=absent"])).toThrow(
+      /expected <subsystem>=<disposition>/,
+    );
+  });
+
+  it("is mutually exclusive with the file, because two declarations of one reach is precedence", () => {
+    expect(() =>
+      parseServeArgs([...argv(HONEST), "--deletion-capabilities", "/tmp/caps.json"]),
+    ).toThrow(/mutually exclusive/);
+  });
+
+  it("accepts the `=` form as well as the two-token form", () => {
+    const opts = parseServeArgs([
+      "--pack=erp-core",
+      ...HONEST.map(([k, v]) => `--deletion-capability=${k}=${v}`),
+    ]);
+    expect(opts.deletionCapabilityDeclarations).toEqual(Object.fromEntries(HONEST));
+  });
+
+  it("--help names the flag, its totality rule and why the file route was not enough", () => {
+    const help = helpText;
+    expect(help).toContain("--deletion-capability <subsystem>=<disposition>");
+    expect(help).toContain("All six or none");
+    expect(help).toContain("volumes:");
+  });
+});
+
+describe("--audit-chain-config's help names the environment route", () => {
+  it("names the variable, that the public half is derived, and the same-key rule", () => {
+    // The flag was the only route to the seed and `--help` was where an operator looked. A route
+    // nothing documents is a route nobody takes.
+    const help = helpText;
+    expect(help).toContain("AUDIT_CHAIN_SIGNING_KEY");
+    expect(help).toContain("public half is derived");
+    expect(help).toMatch(/state the SAME one/);
+  });
+});
+
+describe("--pg-* pool flags", () => {
+  const PG = ["--pack", "erp-core", "--store", "pg"];
+
+  it("overrides nothing by default, so the serving defaults apply", () => {
+    expect(parseServeArgs([...PG]).pgPool).toEqual({});
+  });
+
+  it("takes all six in both spellings, keyed by setting", () => {
+    const o = parseServeArgs([
+      ...PG,
+      "--pg-pool-max",
+      "25",
+      "--pg-connect-timeout-ms=5000",
+      "--pg-idle-timeout-ms",
+      "0",
+      "--pg-statement-timeout-ms=0",
+      "--pg-lock-timeout-ms",
+      "2000",
+      "--pg-idle-in-transaction-timeout-ms=120000",
+    ]);
+    expect(o.pgPool).toEqual({
+      maxConnections: 25,
+      connectTimeoutMs: 5000,
+      idleTimeoutMs: 0,
+      statementTimeoutMs: 0,
+      lockTimeoutMs: 2000,
+      idleInTransactionTimeoutMs: 120_000,
+    });
+  });
+
+  it("refuses an out-of-bounds or malformed value, naming the flag", () => {
+    for (const [flag, bad] of [
+      ["--pg-pool-max", "0"],
+      ["--pg-pool-max", "ten"],
+      ["--pg-statement-timeout-ms", "50"],
+      ["--pg-lock-timeout-ms", "-1"],
+      ["--pg-connect-timeout-ms", "1.5"],
+    ] as const) {
+      expect(() => parseServeArgs([...PG, flag, bad])).toThrow(`invalid ${flag}`);
+    }
+  });
+
+  it("refuses a flag given twice rather than letting argv order decide", () => {
+    expect(() =>
+      parseServeArgs([...PG, "--pg-lock-timeout-ms", "1000", "--pg-lock-timeout-ms=2000"]),
+    ).toThrow("--pg-lock-timeout-ms given more than once");
+  });
+
+  it("refuses the memory store, which opens no connection to bound", () => {
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "memory", "--pg-pool-max", "5"]),
+    ).toThrow(/need a Postgres store/);
+  });
+
+  it("documents every flag and the subcommands' exemption", () => {
+    for (const flag of [
+      "--pg-pool-max",
+      "--pg-connect-timeout-ms",
+      "--pg-idle-timeout-ms",
+      "--pg-statement-timeout-ms",
+      "--pg-lock-timeout-ms",
+      "--pg-idle-in-transaction-timeout-ms",
+    ]) {
+      expect(helpText).toContain(flag);
+    }
+    expect(helpText).toContain("migrate and the operator subcommands");
+  });
+});
+
+describe("parseServeArgs --allow-dangling-references", () => {
+  it("is off by default, so the document store enforces references", () => {
+    expect(parseServeArgs(["--pack", "erp-core", "--store", "pg"]).allowDanglingReferences).toBe(false);
+  });
+
+  it("turns the document store's reference check off when asked", () => {
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--allow-dangling-references"]).allowDanglingReferences,
+    ).toBe(true);
+  });
+
+  it("is refused by name on a store it would do nothing on", () => {
+    // `pg-columns` enforces references with foreign keys and `memory` checks nothing, so on either
+    // the flag would be accepted and inert, which reads as a choice the deployment made.
+    for (const store of ["pg-columns", "memory"]) {
+      expect(() =>
+        parseServeArgs(["--pack", "erp-core", "--store", store, "--allow-dangling-references"]),
+      ).toThrow(/--allow-dangling-references applies to --store pg only/);
+    }
+  });
+});
+
+describe("--integrity-proof-full-every (H-18)", () => {
+  const base = ["--pack", "erp-core", "--store", "pg"];
+
+  it("is null unless given, so the config's default decides", () => {
+    expect(parseServeArgs([...base, "--integrity-proof"]).integrityProofFullEvery).toBeNull();
+  });
+
+  it("takes a non-negative integer, 0 meaning never", () => {
+    expect(
+      parseServeArgs([...base, "--integrity-proof", "--integrity-proof-full-every", "6"]).integrityProofFullEvery,
+    ).toBe(6);
+    expect(
+      parseServeArgs([...base, "--integrity-proof", "--integrity-proof-full-every=0"]).integrityProofFullEvery,
+    ).toBe(0);
+    for (const bad of ["-1", "1.5", "x"]) {
+      expect(() =>
+        parseServeArgs([...base, "--integrity-proof", "--integrity-proof-full-every", bad]),
+      ).toThrow(/invalid --integrity-proof-full-every/);
+    }
+  });
+
+  it("refuses to be inert: it needs --integrity-proof, and the file route states it in the file", () => {
+    expect(() => parseServeArgs([...base, "--integrity-proof-full-every", "6"])).toThrow(
+      /needs --integrity-proof/,
+    );
+    expect(() =>
+      parseServeArgs([...base, "--integrity-proof-config", "p.json", "--integrity-proof-full-every", "6"]),
+    ).toThrow(/set fullFoldEveryPasses in the file/);
+  });
+});
+
+describe("parseServeArgs — AI provider timeout, price and residency (M-16, M-17)", () => {
+  const base = ["--pack", "erp-core", "--store", "pg", "--ai-design"];
+
+  it("defaults to the provider timeout, no declared price, no hatch and no provider ref", () => {
+    const o = parseServeArgs(base);
+    expect(o.aiProviderTimeoutMs).toBeNull();
+    expect(o.aiModelPrice).toBeNull();
+    expect(o.allowUnpricedModel).toBe(false);
+    expect(o.aiProviderRef).toBeNull();
+  });
+
+  it("reads all four", () => {
+    const o = parseServeArgs([
+      ...base,
+      "--ai-provider-timeout-ms",
+      "30000",
+      "--ai-model-price=2:8:0.5",
+      "--ai-allow-unpriced-model",
+      "--ai-provider-ref",
+      "anthropic:us",
+    ]);
+    expect(o.aiProviderTimeoutMs).toBe(30_000);
+    expect(o.aiModelPrice).toEqual({ inputUsdPerMillion: 2, outputUsdPerMillion: 8, cachedInputUsdPerMillion: 0.5 });
+    expect(o.allowUnpricedModel).toBe(true);
+    expect(o.aiProviderRef).toBe("anthropic:us");
+  });
+
+  it("reads --ai-max-output-tokens and refuses one outside 1024..32768", () => {
+    expect(parseServeArgs(base).aiMaxOutputTokens).toBeNull();
+    expect(parseServeArgs([...base, "--ai-max-output-tokens", "4096"]).aiMaxOutputTokens).toBe(4096);
+    expect(parseServeArgs([...base, "--ai-max-output-tokens=2048"]).aiMaxOutputTokens).toBe(2048);
+    expect(() => parseServeArgs([...base, "--ai-max-output-tokens", "512"])).toThrow(CliUsageError);
+    expect(() => parseServeArgs([...base, "--ai-max-output-tokens", "40000"])).toThrow(/--ai-max-output-tokens/);
+  });
+
+  it("refuses a malformed value of each", () => {
+    expect(() => parseServeArgs([...base, "--ai-provider-timeout-ms", "10"])).toThrow(CliUsageError);
+    expect(() => parseServeArgs([...base, "--ai-provider-timeout-ms", "1.5e9"])).toThrow(CliUsageError);
+    expect(() => parseServeArgs([...base, "--ai-model-price", "3"])).toThrow(/--ai-model-price/);
+    expect(() => parseServeArgs([...base, "--ai-model-price", "-1:2"])).toThrow(CliUsageError);
+    expect(() => parseServeArgs([...base, "--ai-provider-ref", "anthropic"])).toThrow(/--ai-provider-ref/);
+  });
+
+  it("documents each flag in --help", () => {
+    const help = helpText;
+    for (const flag of ["--ai-provider-timeout-ms", "--ai-model-price", "--ai-allow-unpriced-model", "--ai-provider-ref"]) {
+      expect(help).toContain(flag);
+    }
+  });
+});
+
+describe("parseServeArgs — --ai-document-extraction-vendor (ADR-0498)", () => {
+  const base = ["--pack", "erp-core", "--store", "pg", "--ai-design"];
+
+  it("defaults to false, so a vendor provider refuses every document until an operator says otherwise", () => {
+    expect(parseServeArgs(base).aiDocumentExtractionVendor).toBe(false);
+  });
+
+  it("reads the flag", () => {
+    expect(parseServeArgs([...base, "--ai-document-extraction-vendor"]).aiDocumentExtractionVendor).toBe(true);
+  });
+
+  it("refuses it without --ai-design, where it would acknowledge a provider nothing builds", () => {
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--ai-document-extraction-vendor"]),
+    ).toThrow(CliUsageError);
+  });
+
+  it("documents the flag in --help", () => {
+    expect(helpText).toContain("--ai-document-extraction-vendor");
+  });
+});
+
+describe("parseServeArgs — --column-key-survey-ceiling (ADR-0460)", () => {
+  const BASE = ["--pack", "erp-core", "--store", "pg-columns"];
+  const { min, max } = COLUMN_KEY_SURVEY_CEILING_BOUNDS;
+
+  it("defaults to today's constant, so an unchanged deployment boots exactly as before", () => {
+    expect(parseServeArgs(BASE).columnKeySurveyCeiling).toBe(PER_TENANT_SURVEY_CEILING);
+  });
+
+  it("parses both flag forms and accepts both bounds", () => {
+    expect(parseServeArgs([...BASE, COLUMN_KEY_SURVEY_CEILING_FLAG, "50000"]).columnKeySurveyCeiling).toBe(50_000);
+    expect(parseServeArgs([...BASE, `${COLUMN_KEY_SURVEY_CEILING_FLAG}=2500`]).columnKeySurveyCeiling).toBe(2_500);
+    expect(parseServeArgs([...BASE, COLUMN_KEY_SURVEY_CEILING_FLAG, String(min)]).columnKeySurveyCeiling).toBe(min);
+    expect(parseServeArgs([...BASE, COLUMN_KEY_SURVEY_CEILING_FLAG, String(max)]).columnKeySurveyCeiling).toBe(max);
+  });
+
+  it("refuses a value outside the bounds rather than clamping it, naming them", () => {
+    for (const bad of [String(min - 1), String(max + 1), "0"]) {
+      const thrown = (): unknown => parseServeArgs([...BASE, COLUMN_KEY_SURVEY_CEILING_FLAG, bad]);
+      expect(thrown).toThrow(CliUsageError);
+      expect(thrown).toThrow(new RegExp(`must be an integer between ${String(min)} and ${String(max)} tenants`));
+    }
+  });
+
+  it("refuses a spelling that merely parses as a number", () => {
+    // `Number()` would read every one of these as an in-range integer (or 0), so digits are required.
+    for (const bad of ["1e4", "10000.0", "0x2710", " 5000", "5000 ", "+5000", "abc", ""]) {
+      expect(() => parseServeArgs([...BASE, `${COLUMN_KEY_SURVEY_CEILING_FLAG}=${bad}`])).toThrow(
+        /must be an integer between/,
+      );
+    }
+  });
+
+  it("is in --help with its bounds and default", () => {
+    expect(helpText).toContain(COLUMN_KEY_SURVEY_CEILING_FLAG);
+    expect(helpText).toContain(`${String(min)}..${String(max)}, default ${String(PER_TENANT_SURVEY_CEILING)}`);
+  });
+});
+
+describe("rekeyHelpText — the column-key pre-flight (ADR-0460)", () => {
+  it("says the boot's check runs first, on --plan and --rewrap-kek too, and its exit code", () => {
+    expect(rekeyHelpText).toContain("the boot's column-key check runs for this");
+    expect(rekeyHelpText).toContain("on --plan and --rewrap-kek too");
+    expect(rekeyHelpText).toContain("1 when the column-key check or the survey refuses");
+  });
+});
+
+describe("--access-request-routes", () => {
+  const full = [
+    "--pack",
+    "erp-core",
+    "--store",
+    "pg",
+    "--jwt-issuer",
+    "https://i.test",
+    "--jwt-audience",
+    "a",
+    "--credential-login",
+    "--platform-admin",
+    "--platform-user-routes",
+    "--platform-user-role",
+    "platform_admin",
+    "--credential-admin-role",
+    "platform_admin",
+  ];
+  const without = (flag: string, takesValue = false): string[] => {
+    const i = full.indexOf(flag);
+    return [...full.slice(0, i), ...full.slice(i + (takesValue ? 2 : 1))];
+  };
+
+  it("parses with every grant an approval needs, and defaults the bounds", () => {
+    const opts = parseServeArgs([...full, "--access-request-routes"]);
+    expect(opts.accessRequestRoutes).toBe(true);
+    expect(opts.accessRequestMaxPending).toBe(200);
+    expect(opts.accessRequestTtlHours).toBe(72);
+    expect(opts.accessRequestRetentionDays).toBe(30);
+    expect(opts.accessRequestRole).toBe("erp_admin");
+  });
+
+  it("parses the bounds and the role", () => {
+    const opts = parseServeArgs([
+      ...full,
+      "--access-request-routes",
+      "--access-request-max-pending",
+      "10",
+      "--access-request-ttl-hours=24",
+      "--access-request-retention-days",
+      "7",
+      "--access-request-role",
+      "erp_viewer",
+    ]);
+    expect([opts.accessRequestMaxPending, opts.accessRequestTtlHours, opts.accessRequestRetentionDays]).toEqual([
+      10, 24, 7,
+    ]);
+    expect(opts.accessRequestRole).toBe("erp_viewer");
+  });
+
+  it.each([
+    ["--credential-login", false, /--credential-login/],
+    ["--platform-admin", false, /--platform-admin/],
+    ["--platform-user-routes", false, /--platform-user-routes/],
+  ])("refuses without %s, naming it", (flag, takesValue, message) => {
+    const argv = [...without(flag, takesValue), "--access-request-routes"];
+    // Removing the routes flag orphans its role flag; drop that too so the refusal is the one asked.
+    const cleaned =
+      flag === "--platform-user-routes"
+        ? argv.filter((a, i) => a !== "--platform-user-role" && argv[i - 1] !== "--platform-user-role")
+        : flag === "--credential-login"
+          ? argv.filter((a, i) => a !== "--credential-admin-role" && argv[i - 1] !== "--credential-admin-role")
+          : argv;
+    expect(() => parseServeArgs(cleaned)).toThrow(message);
+  });
+
+  it("refuses without --credential-admin-role", () => {
+    expect(() => parseServeArgs([...without("--credential-admin-role", true), "--access-request-routes"])).toThrow(
+      /--access-request-routes requires --credential-admin-role/,
+    );
+  });
+
+  it("refuses the memory store", () => {
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "memory", "--access-request-routes"]),
+    ).toThrow(/--access-request-routes requires a Postgres store/);
+  });
+
+  it("refuses out-of-range bounds rather than clamping, and orphaned tuning flags", () => {
+    expect(() => parseServeArgs([...full, "--access-request-routes", "--access-request-max-pending", "0"])).toThrow(
+      /invalid --access-request-max-pending/,
+    );
+    expect(() => parseServeArgs([...full, "--access-request-routes", "--access-request-ttl-hours", "721"])).toThrow(
+      /invalid --access-request-ttl-hours/,
+    );
+    expect(() => parseServeArgs([...full, "--access-request-retention-days", "5"])).toThrow(
+      /--access-request-retention-days requires --access-request-routes/,
+    );
+  });
+
+  it("documents every flag in the help", () => {
+    for (const flag of [
+      "--access-request-routes",
+      "--access-request-max-pending",
+      "--access-request-ttl-hours",
+      "--access-request-retention-days",
+      "--access-request-role",
+    ]) {
+      expect(helpText).toMatch(new RegExp(`^ {2}${flag} `, "m"));
+    }
+  });
+});
+
+describe("--flag-routes (ADR-0489)", () => {
+  const PG = ["--pack", "erp-core", "--store", "pg"];
+
+  it("is off and ungranted unless asked for", () => {
+    const o = parseServeArgs([...PG]);
+    expect(o.flagRoutes).toBe(false);
+    expect(o.flagEnvironment).toBeNull();
+    expect(o.flagEvaluateRoles).toEqual([]);
+    expect(o.flagAdminRoles).toEqual([]);
+  });
+
+  it("mounts with an environment and both grants, in both spellings", () => {
+    const o = parseServeArgs([
+      ...PG,
+      "--flag-routes",
+      "--flag-environment=staging",
+      "--flag-evaluate-role",
+      "erp_viewer",
+      "--flag-admin-role=platform_admin",
+    ]);
+    expect(o).toMatchObject({
+      flagRoutes: true,
+      flagEnvironment: "staging",
+      flagEvaluateRoles: ["erp_viewer"],
+      flagAdminRoles: ["platform_admin"],
+    });
+  });
+
+  it("refuses the routes with no environment, because no default is safe", () => {
+    expect(() => parseServeArgs([...PG, "--flag-routes"])).toThrow(/requires --flag-environment/);
+  });
+
+  it("refuses an environment no flag can be declared in", () => {
+    expect(() => parseServeArgs([...PG, "--flag-routes", "--flag-environment", "prod"])).toThrow(
+      /must be one of preview, staging, production, sandbox/,
+    );
+  });
+
+  it.each([
+    ["--flag-environment", "production"],
+    ["--flag-evaluate-role", "erp_viewer"],
+    ["--flag-admin-role", "platform_admin"],
+  ])("refuses %s with no surface mounted", (flag, value) => {
+    expect(() => parseServeArgs([...PG, flag, value])).toThrow(new RegExp(`${flag} requires --flag-routes`));
+  });
+
+  it("refuses the memory store, which has no flag tables", () => {
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--flag-routes", "--flag-environment", "production"]),
+    ).toThrow(/requires a Postgres store/);
+  });
+});
+
+describe("--subject-access-role (ADR-0488)", () => {
+  const LOGIN = [
+    "--pack",
+    "erp-core",
+    "--store",
+    "pg",
+    "--jwt-issuer",
+    "https://i.test",
+    "--jwt-audience",
+    "a",
+    "--credential-login",
+  ];
+
+  it("defaults to no grant and no ceiling, which mounts nothing", () => {
+    const o = parseServeArgs(LOGIN);
+    expect(o.subjectAccessRoles).toEqual([]);
+    expect(o.subjectAccessCeiling).toBeNull();
+  });
+
+  it("parses a repeatable grant and a ceiling, inline and spaced", () => {
+    const o = parseServeArgs([...LOGIN, "--subject-access-role=erp_admin", "--subject-access-role", "dpo", "--subject-access-ceiling", "2500"]);
+    expect(o.subjectAccessRoles).toEqual(["erp_admin", "dpo"]);
+    expect(o.subjectAccessCeiling).toBe(2500);
+  });
+
+  it("refuses the memory store, where no export could be recorded", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--subject-access-role=erp_admin"])).toThrow(
+      /--subject-access-role requires a Postgres store/,
+    );
+  });
+
+  it("refuses without --credential-login, whose pepper keys the recorded digest", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--subject-access-role=erp_admin"])).toThrow(
+      /--subject-access-role requires --credential-login/,
+    );
+  });
+
+  it("refuses a ceiling with no grant, and a ceiling out of range rather than clamping it", () => {
+    expect(() => parseServeArgs([...LOGIN, "--subject-access-ceiling=500"])).toThrow(/bounds an export no role is granted/);
+    for (const v of ["99", "100001", "1.5", "lots"]) {
+      expect(() => parseServeArgs([...LOGIN, "--subject-access-role=erp_admin", `--subject-access-ceiling=${v}`])).toThrow(
+        /--subject-access-ceiling must be an integer between 100 and 100000/,
+      );
+    }
+  });
+});
+
+describe("--unusual-entries-role (ADR-0499)", () => {
+  const BASE = ["--pack", "erp-core"];
+
+  it("is empty by default, repeatable, and takes a ceiling", () => {
+    expect(parseServeArgs(BASE).unusualEntriesRoles).toEqual([]);
+    const o = parseServeArgs([...BASE, "--unusual-entries-role=erp_admin", "--unusual-entries-role", "controller", "--unusual-entries-ceiling", "500"]);
+    expect(o.unusualEntriesRoles).toEqual(["erp_admin", "controller"]);
+    expect(o.unusualEntriesCeiling).toBe(500);
+  });
+
+  it("refuses a ceiling with no grant, and one out of range rather than clamping it", () => {
+    expect(() => parseServeArgs([...BASE, "--unusual-entries-ceiling=500"])).toThrow(/bounds a scan no role is granted/);
+    for (const v of ["99", "100001", "1.5", "lots"]) {
+      expect(() => parseServeArgs([...BASE, "--unusual-entries-role=erp_admin", `--unusual-entries-ceiling=${v}`])).toThrow(
+        /--unusual-entries-ceiling must be an integer between 100 and 100000/,
+      );
+    }
+  });
+});
+
+describe("--unusual-entries-scan-hours (ADR-0500)", () => {
+  const PG = ["--pack", "erp-core", "--store", "pg"];
+
+  it("is off by default and takes hours with a grant on a Postgres store", () => {
+    expect(parseServeArgs(PG).unusualEntriesScanHours).toBeNull();
+    const o = parseServeArgs([...PG, "--unusual-entries-role", "erp_admin", "--unusual-entries-scan-hours", "24"]);
+    expect(o.unusualEntriesScanHours).toBe(24);
+    expect(parseServeArgs([...PG, "--unusual-entries-role=erp_admin", "--unusual-entries-scan-hours=1"]).unusualEntriesScanHours).toBe(1);
+  });
+
+  it("refuses a schedule nobody may open, one on the memory store, and one out of range", () => {
+    expect(() => parseServeArgs([...PG, "--unusual-entries-scan-hours", "24"])).toThrow(
+      /schedules a scan whose findings nobody may open/,
+    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--unusual-entries-role", "erp_admin", "--unusual-entries-scan-hours", "24"]),
+    ).toThrow(/needs a Postgres store/);
+    for (const v of ["0", "169", "2.5", "daily"]) {
+      expect(() => parseServeArgs([...PG, "--unusual-entries-role=erp_admin", `--unusual-entries-scan-hours=${v}`])).toThrow(
+        /--unusual-entries-scan-hours must be an integer between 1 and 168/,
+      );
+    }
+  });
+});
+
+describe("--incident-role (ADR-0486)", () => {
+  const PG = ["--pack", "erp-core", "--store", "pg"];
+
+  it("is repeatable and empty by default, so nothing mounts unless granted", () => {
+    expect(parseServeArgs([...PG]).incidentRoles).toEqual([]);
+    expect(
+      parseServeArgs([...PG, "--incident-role", "platform_admin", "--incident-role=oncall"]).incidentRoles,
+    ).toEqual(["platform_admin", "oncall"]);
+  });
+
+  it("is refused on the memory store, naming both tables", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--incident-role", "oncall"])).toThrow(
+      /requires a Postgres store[\s\S]*meta\.incidents[\s\S]*meta\.incident_postmortems/,
+    );
+  });
+
+  it("is documented, as a block naming the attestation and the postmortem", () => {
+    const at = helpText.indexOf("  --incident-role <role>");
+    expect(at).toBeGreaterThanOrEqual(0);
+    const entry = helpText.slice(at, helpText.indexOf("\n  --", at + 3));
+    expect(entry).toContain("publiclyVisible");
+    expect(entry).toContain("postmortem");
+    expect(entry).toContain("meta.audit_log");
+  });
+});
+
+describe("--oidc-login (ADR-0490)", () => {
+  const base = [
+    "--pack", "erp-core", "--store", "pg", "--jwt-issuer", "https://i.test", "--jwt-audience", "https://a.test",
+  ];
+  const sso = ["--oidc-login", "--oidc-redirect-uri", "https://app.test/api/auth/oidc/callback"];
+
+  it("parses the three flags beside the login", () => {
+    const opts = parseServeArgs([...base, "--credential-login", ...sso, "--oidc-admin-role", "platform_admin"]);
+    expect(opts).toMatchObject({
+      oidcLogin: true,
+      oidcRedirectUri: "https://app.test/api/auth/oidc/callback",
+      oidcAdminRoles: ["platform_admin"],
+    });
+  });
+
+  it("defaults off with no redirect and no grant", () => {
+    expect(parseServeArgs(["--pack", "erp-core"])).toMatchObject({
+      oidcLogin: false,
+      oidcRedirectUri: null,
+      oidcAdminRoles: [],
+    });
+  });
+
+  it("refuses a repeated redirect URI rather than taking the last one", () => {
+    expect(() =>
+      parseServeArgs([...base, "--credential-login", ...sso, "--oidc-redirect-uri", "https://other.test/cb"]),
+    ).toThrow(/--oidc-redirect-uri was given twice/);
+  });
+
+  it("refuses each inert combination by name", () => {
+    expect(() => parseServeArgs([...base, ...sso])).toThrow(/--oidc-login requires --credential-login/);
+    expect(() => parseServeArgs([...base, "--credential-login", "--oidc-login"])).toThrow(
+      /--oidc-login requires --oidc-redirect-uri/,
+    );
+    expect(() =>
+      parseServeArgs([...base, "--credential-login", "--oidc-redirect-uri", "https://app.test/cb"]),
+    ).toThrow(/--oidc-redirect-uri requires --oidc-login/);
+    expect(() => parseServeArgs([...base, "--credential-login", "--oidc-admin-role", "x"])).toThrow(
+      /--oidc-admin-role requires --oidc-login/,
+    );
+  });
+});
+
+describe("--file-routes (ADR-0487)", () => {
+  it("is off by default", () => {
+    const opts = parseServeArgs(["--pack", "erp-core", "--store", "pg"]);
+    expect(opts.fileRoutes).toBe(false);
+  });
+
+  it("parses the policy flags beside it", () => {
+    const opts = parseServeArgs([
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--file-routes",
+      "--file-max-bytes",
+      "10mb",
+      "--file-content-type",
+      "application/pdf",
+      "--file-content-type",
+      "application/pdf",
+      "--file-url-ttl-seconds",
+      "120",
+    ]);
+    expect(opts.fileRoutes).toBe(true);
+    expect(opts.fileMaxBytes).toBe(10 * 1024 * 1024);
+    expect(opts.fileContentTypes).toEqual(["application/pdf"]);
+    expect(opts.fileUrlTtlSeconds).toBe(120);
+  });
+
+  it("refuses the routes on the memory store, where meta.files does not exist", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--file-routes"])).toThrow(/Postgres store/);
+  });
+
+  it("refuses a policy flag without the routes it configures", () => {
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--file-max-bytes", "1mb"]),
+    ).toThrow(/--file-routes, which is not on/);
+  });
+
+  it("refuses a repeated size and a malformed type by name", () => {
+    expect(() =>
+      parseServeArgs([
+        "--pack", "erp-core", "--store", "pg", "--file-routes",
+        "--file-max-bytes", "1mb", "--file-max-bytes", "2mb",
+      ]),
+    ).toThrow(/more than once/);
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--file-routes", "--file-content-type", "pdf"]),
+    ).toThrow(/--file-content-type/);
+  });
+});
+
+describe("--ai-feature-ceiling (ADR-0492)", () => {
+  it("collects repeated feature ceilings and defaults to none", () => {
+    expect(parseServeArgs(["--pack", "erp-core"]).aiFeatureCeilings).toEqual([]);
+    expect(
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--ai-feature-ceiling",
+        "record_query=0.2",
+        "--ai-feature-ceiling=import_mapping=1",
+      ]).aiFeatureCeilings,
+    ).toEqual(["record_query=0.2", "import_mapping=1"]);
+  });
+
+  it("refuses an unknown feature, a bad amount and a repeated feature as usage errors", () => {
+    for (const bad of [["nope=1"], ["record_query=x"], ["record_query=1", "record_query=2"]]) {
+      const argv = ["--pack", "erp-core", ...bad.flatMap((b) => ["--ai-feature-ceiling", b])];
+      expect(() => parseServeArgs(argv)).toThrow(CliUsageError);
+    }
   });
 });

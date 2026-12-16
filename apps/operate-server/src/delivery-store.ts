@@ -1,4 +1,9 @@
-import type { PgConnection } from "@crossengin/kernel-pg";
+import {
+  readRows,
+  textIdentity,
+  type PgConnection,
+  type UnreadableRowReporter,
+} from "@crossengin/kernel-pg";
 import {
   DISPATCH_STATUSES,
   DISPATCH_TRANSITIONS,
@@ -35,7 +40,21 @@ export interface DueRetry {
 
 export interface DeliveryStoreOptions {
   readonly schema?: string;
+  /**
+   * How long a claimed dispatch may sit in `rendering` before another drain may take it again. A
+   * claim moved the row out of `queued` and nothing ever moved it back, so a process that died
+   * between the claim and its last write left the dispatch stuck for ever.
+   */
+  readonly claimLeaseMs?: number;
+  /**
+   * How far a claimed retry's `next_retry_at` is pushed, so no other drain (and no later tick of this
+   * one) re-sends it while the send is in flight, and so a crash mid-send hands it back afterwards.
+   */
+  readonly retryLeaseMs?: number;
 }
+
+export const DEFAULT_CLAIM_LEASE_MS = 10 * 60 * 1000;
+export const DEFAULT_RETRY_LEASE_MS = 5 * 60 * 1000;
 
 /**
  * Written to the superseded attempt's `error_message` so the audit trail says
@@ -162,6 +181,14 @@ function audienceOf(value: unknown): Record<string, unknown> {
   return (value ?? {}) as Record<string, unknown>;
 }
 
+function positiveMs(value: number | undefined, fallback: number, name: string): number {
+  if (value === undefined) return fallback;
+  if (!Number.isInteger(value) || value < 1000) {
+    throw new Error(`${name} must be an integer of at least 1000 ms, got ${String(value)}`);
+  }
+  return value;
+}
+
 function clampLimit(limit: number | undefined): number {
   if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_LIMIT;
   const n = Math.floor(limit);
@@ -221,6 +248,9 @@ export function dispatchFromRow(row: Record<string, unknown>): NotificationDispa
 export class PostgresDeliveryStore {
   private readonly conn: PgConnection;
   private readonly schema: string;
+  /** Read by the drain to pace its heartbeat (`renewClaim`) at a third of the lease. */
+  readonly claimLeaseMs: number;
+  private readonly retryLeaseMs: number;
 
   constructor(conn: PgConnection, opts: DeliveryStoreOptions = {}) {
     const schema = opts.schema ?? "meta";
@@ -229,6 +259,8 @@ export class PostgresDeliveryStore {
     }
     this.conn = conn;
     this.schema = schema;
+    this.claimLeaseMs = positiveMs(opts.claimLeaseMs, DEFAULT_CLAIM_LEASE_MS, "claimLeaseMs");
+    this.retryLeaseMs = positiveMs(opts.retryLeaseMs, DEFAULT_RETRY_LEASE_MS, "retryLeaseMs");
   }
 
   private get dispatchTable(): string {
@@ -239,25 +271,94 @@ export class PostgresDeliveryStore {
     return `${this.schema}.notification_deliveries`;
   }
 
-  async claimQueued(tenantId: string, limit?: number): Promise<readonly ClaimedDispatch[]> {
+  /**
+   * Claims a batch of queued dispatches, **and claims exactly what the caller can act on**.
+   *
+   * Two things changed and the order of the two statements is the load-bearing one.
+   *
+   * The `.map` used to sit *after* the claiming `UPDATE`, so `dispatchFromRow`'s parse threw out of
+   * the read with every selected row already moved to `sending`. The transaction rolled back, so the
+   * rows were not left stuck — but the drain made no progress on the other recipients it had just
+   * locked, and every later tick failed the same way, so one unrepresentable dispatch stalled that
+   * tenant's delivery indefinitely with nothing naming the row.
+   *
+   * The mapping is therefore done **first**, and the `UPDATE` claims only the rows that mapped. A
+   * plain drop after the claim would be worse than the throw: the refused dispatch would sit in
+   * `sending` with nobody delivering it and no retry selecting it, which is the stuck state the old
+   * rollback avoided. Claiming only the readable rows leaves a refused one `queued`, so it is
+   * re-selected and **re-reported** on every tick — a standing condition reported repeatedly, which
+   * is ADR-0329's sweep-stall shape and the honest answer here: the row is unactionable until
+   * somebody repairs it, and `FOR UPDATE SKIP LOCKED` means it blocks nobody else meanwhile.
+   *
+   * `onUnreadable` precedes `limit`, which keeps its default: a required parameter may follow a
+   * *defaulted* one, so the position is chosen rather than forced, and it keeps the page size last
+   * where every other read in this file has it.
+   */
+  async claimQueued(
+    tenantId: string,
+    onUnreadable: UnreadableRowReporter,
+    limit?: number,
+  ): Promise<readonly ClaimedDispatch[]> {
     const batch = clampLimit(limit);
     return withTenantContext(this.conn, tenantId, async (tx) => {
+      // A `rendering` row with no `started_at` records no claim time at all — a pre-ADR-0451
+      // replica claimed it during a rolling upgrade, setting the status and nothing else. It used to
+      // be reclaimable **at once** (`started_at IS NULL OR …`), so a dispatch an old replica was
+      // fanning out that second was taken again and sent twice. Nor is there a column to age it
+      // from: `queued_at` is when it was queued, which for a backlog is long before the claim, so
+      // `COALESCE(started_at, queued_at)` would reclaim exactly the same rows (ADR-0476). What can
+      // be said is "the lease starts now": the clock is stamped here, under `SKIP LOCKED` so a
+      // claim in flight is not waited on, and the row becomes reclaimable one full lease later.
+      await tx.query(
+        `UPDATE ${this.dispatchTable} SET started_at = now()` +
+          ` WHERE id IN (SELECT id FROM ${this.dispatchTable}` +
+          ` WHERE tenant_id = $1 AND status = '${CLAIM_TO_STATUS}' AND started_at IS NULL` +
+          ` FOR UPDATE SKIP LOCKED)`,
+        [tenantId],
+      );
       const selectSql =
         `SELECT ${dispatchColumnList(null)} FROM ${this.dispatchTable}` +
-        ` WHERE tenant_id = $1 AND status = '${CLAIM_FROM_STATUS}'` +
+        ` WHERE tenant_id = $1 AND (status = '${CLAIM_FROM_STATUS}'` +
+        ` OR (status = '${CLAIM_TO_STATUS}'` +
+        ` AND started_at IS NOT NULL AND started_at < now() - ($3::bigint * interval '1 millisecond')))` +
         ` ORDER BY ${PRIORITY_RANK_SQL}, queued_at ASC, dispatch_id ASC` +
         ` LIMIT $2 FOR UPDATE SKIP LOCKED`;
-      const selected = await tx.query(selectSql, [tenantId, batch]);
+      const selected = await tx.query(selectSql, [tenantId, batch, this.claimLeaseMs]);
       if (selected.rows.length === 0) return [];
-      const rowIds = selected.rows.map((r) => String(r["id"]));
+      const claimed = readRows(
+        selected.rows,
+        (row) => ({ rowId: String(row["id"]), dispatch: dispatchFromRow(row) }),
+        (row) => textIdentity(row, "dispatch_id"),
+        onUnreadable,
+      );
+      if (claimed.length === 0) return [];
       const updateSql =
-        `UPDATE ${this.dispatchTable} SET status = '${CLAIM_TO_STATUS}'` +
+        `UPDATE ${this.dispatchTable} SET status = '${CLAIM_TO_STATUS}', started_at = now()` +
         ` WHERE tenant_id = $1 AND id = ANY($2::uuid[])`;
-      await tx.query(updateSql, [tenantId, rowIds]);
-      return selected.rows.map((row) => ({
-        rowId: String(row["id"]),
-        dispatch: dispatchFromRow(row),
-      }));
+      await tx.query(updateSql, [
+        tenantId,
+        claimed.map((c) => c.rowId),
+      ]);
+      return claimed;
+    });
+  }
+
+  /**
+   * Renews a claim's lease: the heartbeat a long fan-out sends so the claim it holds is not taken
+   * by another drain while it is still sending (ADR-0476).
+   *
+   * Only a row still `rendering` is renewed — a row that has advanced (or been reclaimed and
+   * advanced by another drain) is not this caller's to extend, and `false` says so. The lease is
+   * aged from `started_at`, so moving it to `now()` is the whole renewal.
+   */
+  async renewClaim(tenantId: string, rowId: string): Promise<boolean> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const result = await tx.query(
+        `UPDATE ${this.dispatchTable} SET started_at = now()` +
+          ` WHERE id = $2 AND tenant_id = $1 AND status = '${CLAIM_TO_STATUS}'`,
+        [tenantId, rowId],
+      );
+      return result.rowCount > 0;
     });
   }
 
@@ -323,28 +424,103 @@ export class PostgresDeliveryStore {
     });
   }
 
+  /**
+   * The retries whose time has come, with a report for every dispatch the contract refuses.
+   *
+   * It **claims** what it returns, which it did not. It was a bare `SELECT`, and nothing retired the
+   * row it had selected: a retry's new attempt is a new row, the old one kept its `next_retry_at`, and
+   * the parent stayed `sending` because nothing reconciled it — so a due retry was re-sent on every
+   * tick for ever, including after it had been delivered. Now only a recipient's **latest** attempt
+   * can be due (the rule `reconcile` already counts by), and the selected rows have their
+   * `next_retry_at` pushed by the retry lease in the same statement: no concurrent drain re-sends one
+   * while it is in flight, and a process that dies mid-send hands it back once the lease lapses. A
+   * refused row is leased too, so it is re-reported once per lease rather than once per tick.
+   *
+   * A dispatch appears once per due delivery row, so one page can report the same `dispatch_id`
+   * identity several times; de-duplicating across rows is the caller's problem, since
+   * `unreadableDetail` de-duplicates only the issues within one row.
+   */
   async dueRetries(
     tenantId: string,
     now: Date,
+    onUnreadable: UnreadableRowReporter,
     limit?: number,
   ): Promise<readonly DueRetry[]> {
     const batch = clampLimit(limit);
+    // The lease *is* the next retry time: if the send does not settle the row before it lapses, the
+    // row is due again then — so the value is what the column has always meant.
+    const nextRetryAt = new Date(now.getTime() + this.retryLeaseMs);
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const sql =
-        `SELECT ${dispatchColumnList("d")}, v.recipient_address_sha256, v.attempt_number` +
-        ` FROM ${this.deliveryTable} v` +
+        `WITH due AS (` +
+        `SELECT v.id AS delivery_row FROM ${this.deliveryTable} v` +
         ` JOIN ${this.dispatchTable} d ON d.id = v.dispatch_id AND d.tenant_id = v.tenant_id` +
         ` WHERE v.tenant_id = $1 AND v.next_retry_at IS NOT NULL AND v.next_retry_at <= $2` +
         ` AND v.outcome IN (${RETRYABLE_OUTCOME_LIST})` +
         ` AND d.status = '${RETRY_PARENT_STATUS}'` +
-        ` ORDER BY v.next_retry_at ASC, v.delivery_id ASC LIMIT $3`;
-      const result = await tx.query(sql, [tenantId, now, batch]);
-      return result.rows.map((row) => ({
-        rowId: String(row["id"]),
-        dispatch: dispatchFromRow(row),
-        recipientAddressSha256: String(row["recipient_address_sha256"]),
-        attemptNumber: Number(row["attempt_number"]),
-      }));
+        ` AND NOT EXISTS (SELECT 1 FROM ${this.deliveryTable} w` +
+        ` WHERE w.tenant_id = v.tenant_id AND w.dispatch_id = v.dispatch_id` +
+        ` AND w.recipient_address_sha256 = v.recipient_address_sha256` +
+        ` AND w.attempt_number > v.attempt_number)` +
+        ` ORDER BY v.next_retry_at ASC, v.delivery_id ASC LIMIT $3` +
+        ` FOR UPDATE OF v SKIP LOCKED),` +
+        ` leased AS (UPDATE ${this.deliveryTable} l SET next_retry_at = $4 FROM due` +
+        ` WHERE l.id = due.delivery_row` +
+        ` RETURNING l.dispatch_id, l.tenant_id, l.recipient_address_sha256, l.attempt_number,` +
+        ` l.delivery_id)` +
+        ` SELECT ${dispatchColumnList("d")}, leased.recipient_address_sha256, leased.attempt_number` +
+        ` FROM leased JOIN ${this.dispatchTable} d ON d.id = leased.dispatch_id` +
+        ` AND d.tenant_id = leased.tenant_id ORDER BY leased.delivery_id ASC`;
+      const result = await tx.query(sql, [tenantId, now, batch, nextRetryAt]);
+      return readRows(
+        result.rows,
+        (row) => ({
+          rowId: String(row["id"]),
+          dispatch: dispatchFromRow(row),
+          recipientAddressSha256: String(row["recipient_address_sha256"]),
+          attemptNumber: Number(row["attempt_number"]),
+        }),
+        (row) => textIdentity(row, "dispatch_id"),
+        onUnreadable,
+      );
+    });
+  }
+
+  /**
+   * Which recipients of a dispatch already have an attempt on record. A dispatch taken again after
+   * its claim lapsed may have sent to some of them before the previous holder died, and sending to
+   * them again would be the duplicate the claim exists to prevent.
+   */
+  async attemptedRecipients(tenantId: string, rowId: string): Promise<ReadonlySet<string>> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const sql =
+        `SELECT DISTINCT recipient_address_sha256 FROM ${this.deliveryTable}` +
+        ` WHERE tenant_id = $1 AND dispatch_id = $2`;
+      const result = await tx.query(sql, [tenantId, rowId]);
+      return new Set(result.rows.map((r) => String(r["recipient_address_sha256"])));
+    });
+  }
+
+  /**
+   * Dispatches still `sending` whose every recipient's latest attempt is settled — the state a retry
+   * that delivered leaves behind when nothing reconciles its parent, which is what kept such a
+   * dispatch selectable for retries for ever.
+   */
+  async unsettledSending(tenantId: string, limit?: number): Promise<readonly string[]> {
+    const batch = clampLimit(limit);
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const sql =
+        `SELECT d.id FROM ${this.dispatchTable} d` +
+        ` WHERE d.tenant_id = $1 AND d.status = '${RETRY_PARENT_STATUS}'` +
+        ` AND NOT EXISTS (SELECT 1 FROM ${this.deliveryTable} v` +
+        ` WHERE v.tenant_id = d.tenant_id AND v.dispatch_id = d.id AND v.next_retry_at IS NOT NULL` +
+        ` AND NOT EXISTS (SELECT 1 FROM ${this.deliveryTable} w` +
+        ` WHERE w.tenant_id = v.tenant_id AND w.dispatch_id = v.dispatch_id` +
+        ` AND w.recipient_address_sha256 = v.recipient_address_sha256` +
+        ` AND w.attempt_number > v.attempt_number))` +
+        ` ORDER BY d.queued_at ASC, d.id ASC LIMIT $2`;
+      const result = await tx.query(sql, [tenantId, batch]);
+      return result.rows.map((r) => String(r["id"]));
     });
   }
 
@@ -428,7 +604,19 @@ export class PostgresDeliveryStore {
         changed: false,
       });
 
-      if (pending > 0) return unchanged(pending);
+      if (pending > 0) {
+        // A dispatch with a retry outstanding is `sending`, whatever drain left it — a dispatch
+        // taken again after its claim lapsed arrives here still `rendering`, and only a `sending`
+        // parent has its retries selected.
+        const sendingSql =
+          `UPDATE ${this.dispatchTable} SET status = '${RETRY_PARENT_STATUS}'` +
+          ` WHERE id = $2 AND tenant_id = $1 AND status IN ('${CLAIM_TO_STATUS}', 'rendered')`;
+        const moved = await tx.query(sendingSql, [tenantId, rowId]);
+        if (moved.rowCount > 0) {
+          return { ...unchanged(pending), status: RETRY_PARENT_STATUS, changed: true };
+        }
+        return unchanged(pending);
+      }
 
       // `failed` means recipients genuinely failed, not that nobody was sent to: a dispatch whose
       // notices were all withheld by policy — a preference opt-out, or a digest that carried them

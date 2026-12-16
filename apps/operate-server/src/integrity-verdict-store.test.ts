@@ -5,7 +5,12 @@ import type { PgConnection } from "@crossengin/kernel-pg";
 import { describe, expect, it } from "vitest";
 
 import { AUDIT_ANCHOR_VERDICTS, type AuditAnchorVerdict } from "./audit-anchor.js";
-import { integrityVerdictPayload, type IntegrityProofReport } from "./integrity-proof.js";
+import { noWitnessMemory } from "./witness-memory.js";
+import {
+  integrityVerdictPayload,
+  noAnchorFindings,
+  type IntegrityProofReport,
+} from "./integrity-proof.js";
 
 /** Narrows the mirror's plain-string anchor verdict to the real enum, faithfully or not at all. */
 function anchorVerdictOf(verdict: string): AuditAnchorVerdict {
@@ -16,6 +21,8 @@ function anchorVerdictOf(verdict: string): AuditAnchorVerdict {
 
 import {
   PostgresIntegrityVerdictStore,
+  StoredVerdictUnreadable,
+  attestedWitnessFrom,
   canonicalStoredReport,
   integrityVerdictPayloadSha256,
   decodeIntegrityVerdictCursor,
@@ -24,6 +31,7 @@ import {
   integrityVerdictInputFor,
   storedIntegrityReportFor,
   storedReportMismatches,
+  storedVerdictClaimOf,
   withPlatformAudit,
   type IntegrityVerdictAnchor,
   type IntegrityProofReportLike,
@@ -63,7 +71,7 @@ function reportFor(overrides: Partial<IntegrityProofReportLike> = {}): Integrity
       mode: "from_checkpoint",
       checkpointSequence: 7,
       integrity: { valid: true, brokenAt: null },
-      signatures: { valid: true },
+      signatures: { valid: true, checked: 6 },
     },
     anchors: { checked: 4, verified: 4, unanchored: 0, tampered: [] },
     truncation: { checkpointSequence: 7, tailSequence: 9, truncated: false },
@@ -85,13 +93,18 @@ function fullReportFor(report: IntegrityProofReportLike): IntegrityProofReport {
       tenantId: report.scope,
       ok: report.chain.ok,
       mode: report.chain.mode === "full" ? "full" : "from_checkpoint",
+      // Null and never synthesized: the stored verdict does not commit to the reason, so it cannot
+      // be recovered from a row, and `requested` would claim a fold a caller asked for when it may
+      // have been a refused anchor.
+      fullBecause: null,
       checkpointSequence: report.chain.checkpointSequence,
       integrity: report.chain.integrity,
       signatures: {
         valid: report.chain.signatures.valid,
-        checked: 0,
+        checked: report.chain.signatures.checked,
         results: [],
         unresolvedFingerprints: [],
+        unreadable: [],
       },
     },
     anchors:
@@ -109,8 +122,24 @@ function fullReportFor(report: IntegrityProofReportLike): IntegrityProofReport {
               sequenceNumber: t.sequenceNumber,
             })),
             results: [],
+            unreadable: [],
           },
     truncation: report.truncation,
+    // The mirror omits both because the verdict payload does not commit to either, which is the
+    // parity check's whole subject: a refused chain row, a refused anchor and an anchor the chain
+    // contradicts all reach the stored record through `verdict` and not through a count of their own
+    // (ADR-0371's rule, and the trap that ADR reverted a field out of — four places would have to
+    // move together or the stored report stops being byte-identical to the committed payload). That
+    // held when `anchorAudit` replaced `anchorRowsRefused` (ADR-0375): the mirror names neither, so
+    // `integrityVerdictPayload`, `StoredIntegrityReportSchema`, `canonicalStoredReport` and
+    // `storedIntegrityReportFor` were untouched by an axis that grew a second dimension.
+    chainRowsRefused: [],
+    anchorAudit: noAnchorFindings(report.scope),
+    // And the memory axis, for the same reason and with the same consequence: the payload does not
+    // commit to it, so this increment left all four of those functions alone and the parity check
+    // below is what proves it. A *fourth* axis landing with the bytes unchanged is the strongest
+    // form of that evidence the suite can carry.
+    witnessMemory: noWitnessMemory(),
   };
 }
 
@@ -260,6 +289,16 @@ function fakeVerdictDb(): FakeDb {
       if (idMatch !== null) list = list.filter((r) => r["verdict_id"] === p[Number(idMatch[1]) - 1]);
       const vMatch = /\bverdict = \$(\d+)/.exec(sql);
       if (vMatch !== null) list = list.filter((r) => r["verdict"] === p[Number(vMatch[1]) - 1]);
+      // `latestBaseline`'s two clauses. Taught to the fake rather than left out, because the
+      // predicate is written as a **literal** (`verdict = 'verified'`) which the parameter regex
+      // above cannot see — so without these a test for that read would filter nothing and assert
+      // the ordering of a list it was never given. A fake that silently ignores a `WHERE` clause is
+      // worse than no fake (ADR-0333).
+      const literalVerdict = /\bverdict = '([a-z_]+)'/.exec(sql);
+      if (literalVerdict !== null) list = list.filter((r) => r["verdict"] === literalVerdict[1]);
+      if (sql.includes("chain_sequence_number IS NOT NULL")) {
+        list = list.filter((r) => r["chain_sequence_number"] !== null);
+      }
       if (sql.includes("tenant_id IS NULL")) list = list.filter((r) => r["tenant_id"] === null);
       const tMatch = /tenant_id = \$(\d+)/.exec(sql);
       if (tMatch !== null) list = list.filter((r) => r["tenant_id"] === p[Number(tMatch[1]) - 1]);
@@ -273,9 +312,23 @@ function fakeVerdictDb(): FakeDb {
           return at < cursorAt || (at === cursorAt && String(r["verdict_id"]) < cursorId);
         });
       }
+      // Two orderings, because the statement chooses between them and the choice is the security
+      // property: `verified_at` is writer-supplied, `chain_sequence_number` is assigned by the
+      // chain's own append under an advisory lock. A fake that modelled only the first would read
+      // `latestBaseline`'s rows in the order the attacker controls.
+      const bySequence = sql.includes("ORDER BY chain_sequence_number DESC");
+      // **NULLS FIRST on DESC**, which is Postgres's default and the opposite of what `Number(null)`
+      // gives. Measured on PG 16.15: `ORDER BY seq DESC` over `(6, NULL, 4)` answers `NULL, 6, 4`.
+      // The fake sorted NULLs *last*, which made `latestBaseline`'s `IS NOT NULL` clause untestable —
+      // its mutation passed — while against a real database dropping that clause would return an
+      // unanchored forgery **first**. A fake wrong about NULL ordering hides exactly the row the
+      // clause exists to skip.
+      const NULL_FIRST = Number.POSITIVE_INFINITY;
+      const seqKey = (r: Record<string, unknown>): number =>
+        r["chain_sequence_number"] === null ? NULL_FIRST : Number(r["chain_sequence_number"]);
       list.sort((a, b) => {
-        const av = (a["verified_at"] as Date).getTime();
-        const bv = (b["verified_at"] as Date).getTime();
+        const av = bySequence ? seqKey(a) : (a["verified_at"] as Date).getTime();
+        const bv = bySequence ? seqKey(b) : (b["verified_at"] as Date).getTime();
         if (av !== bv) return bv - av;
         return String(b["verdict_id"]).localeCompare(String(a["verdict_id"]));
       });
@@ -450,6 +503,60 @@ describe("integrity-verdict-store — projection and id", () => {
         sha256(integrityVerdictPayload(fullReportFor(report))),
       );
     }
+  });
+});
+
+describe("integrity-verdict-store — the census binding (ADR-0491)", () => {
+  it("binds a row to exactly the digest its chain entry committed to", () => {
+    // The census's whole premise: the recorded digest and the report's recomputed digest are both
+    // the chain entry's own `payloadSha256`, so a row can be asked of the chain by content.
+    const report = reportFor();
+    const stored = storedIntegrityReportFor(report);
+    const committed = sha256(integrityVerdictPayload(fullReportFor(report)));
+    expect(storedVerdictClaimOf(rowFor(stored))).toEqual({
+      verdictId: integrityVerdictIdFor(stored),
+      recordedDigest: committed,
+      reportDigest: committed,
+    });
+  });
+
+  it("is unmoved by the column edit that empties the baseline", () => {
+    // `verdict := 'unproven'` is what takes a row out of `latestBaseline`, and `rowToRecord` refuses
+    // such a row as disagreeing with its report. The census reads neither, so the row still speaks.
+    const stored = storedIntegrityReportFor(reportFor());
+    const flipped = storedVerdictClaimOf(rowFor(stored, { verdict: "unproven", chain_sequence_number: null, chain_entry_hash: null }));
+    expect(flipped).toEqual(storedVerdictClaimOf(rowFor(stored)));
+  });
+
+  it("keeps the two digests apart when one column was edited, and drops what is not a digest", () => {
+    const stored = storedIntegrityReportFor(reportFor());
+    const edited = storedVerdictClaimOf(rowFor(stored, { payload_sha256: "a".repeat(64) }));
+    expect(edited.recordedDigest).toBe("a".repeat(64));
+    expect(edited.reportDigest).toBe(integrityVerdictPayloadSha256(stored));
+    const garbage = storedVerdictClaimOf(rowFor(stored, { report: { kind: "x" }, payload_sha256: "not-hex" }));
+    expect(garbage).toMatchObject({ recordedDigest: null, reportDigest: null });
+  });
+
+  it("reads only the binding columns, every row in scope, under the scope's own context", async () => {
+    const stored = storedIntegrityReportFor(reportFor());
+    const sqls: string[] = [];
+    const conn: PgConnection = {
+      query: (async (sql: string, params?: unknown[]) => {
+        sqls.push(`${sql} ${JSON.stringify(params ?? [])}`);
+        if (sql.includes("set_config")) return { rows: [], rowCount: 0 };
+        return { rows: [rowFor(stored)], rowCount: 1 };
+      }) as PgConnection["query"],
+      transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
+      withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+      close: (async () => undefined) as PgConnection["close"],
+    };
+    const claims = await new PostgresIntegrityVerdictStore(conn).chainClaims({ kind: "tenant", tenantId: TENANT_A });
+    expect(claims).toHaveLength(1);
+    const select = sqls.find((q) => q.startsWith("SELECT verdict_id"));
+    expect(select).toContain("SELECT verdict_id, payload_sha256, report FROM meta.audit_integrity_verdicts");
+    expect(select).toContain("WHERE tenant_id = $1");
+    expect(select).not.toMatch(/LIMIT/);
+    expect(sqls.some((q) => q.includes("set_config") && q.includes(TENANT_A))).toBe(true);
   });
 });
 
@@ -652,6 +759,28 @@ describe("integrity-verdict-store — record", () => {
     ]);
   });
 
+  it("stores the committed bytes themselves, so `report` and `payload_sha256` are one content", async () => {
+    // `toVerdictView` tells a reader that `report` plus `payloadSha256` let them confirm the row's
+    // content *is* the committed content. That holds only while the stored JSONB is byte-identical
+    // to what the digest is taken over — so a field added to the projection and left out of
+    // `canonicalStoredReport` (or the reverse) falsifies that sentence for every row written after
+    // it, with no digest anywhere disagreeing.
+    const db = fakeVerdictDb();
+    const store = new PostgresIntegrityVerdictStore(db.conn);
+    const report = storedIntegrityReportFor(reportFor());
+    await store.record(integrityVerdictInputFor(reportFor(), anchorAt("c".repeat(64), 5)));
+    const insert = db.captured.find((c) => c.sql.startsWith("INSERT INTO"));
+    // Positions read off the statement's own column list, never written as literals: ADR-0370's
+    // fake modelled one numbering and silently stopped modelling anything once it changed.
+    const columns = (/\(([^)]*)\) VALUES/.exec(insert?.sql ?? "")?.[1] ?? "")
+      .split(",")
+      .map((c) => c.trim());
+    expect(columns).toEqual(expect.arrayContaining(["report", "payload_sha256"]));
+    const storedJson = insert?.params[columns.indexOf("report")];
+    expect(storedJson).toBe(canonicalStoredReport(report));
+    expect(insert?.params[columns.indexOf("payload_sha256")]).toBe(sha256(String(storedJson)));
+  });
+
   it("is idempotent on the content-addressed id: a replayed pass inserts nothing", async () => {
     const db = fakeVerdictDb();
     const store = new PostgresIntegrityVerdictStore(db.conn);
@@ -822,6 +951,77 @@ describe("integrity-verdict-store — list, counts, latest", () => {
     expect((await store.latest({ kind: "all" }))?.verifiedAt).toBe("2026-09-05T00:00:00.000Z");
   });
 
+  describe("latestBaseline", () => {
+    /** An anchored row of a given verdict, at a given chain sequence. */
+    const write = async (
+      store: PostgresIntegrityVerdictStore,
+      opts: { verdict: "verified" | "unproven" | "compromised"; seq: number | null; at: string },
+    ) =>
+      store.record(
+        integrityVerdictInputFor(
+          reportFor({ verdict: opts.verdict, verifiedAt: opts.at }),
+          opts.seq === null ? undefined : anchorAt(String(opts.seq).padStart(2, "e").repeat(32).slice(0, 64), opts.seq),
+        ),
+      );
+
+    it("skips a compromised row, so a finding does not erase its own baseline", async () => {
+      // Measured live as four consecutive passes with every anchor destroyed: pass 2 answered
+      // `compromised` and **recorded `checkpointSequence: null`**, so passes 3 and 4 read that row
+      // through `latest` and answered **`verified`** — the alarm fired once and the scope then read
+      // healthy for ever. This is the clause that makes the finding durable.
+      const db = fakeVerdictDb();
+      const store = new PostgresIntegrityVerdictStore(db.conn);
+      await write(store, { verdict: "verified", seq: 6, at: "2026-09-01T00:00:00.000Z" });
+      await write(store, { verdict: "compromised", seq: 7, at: "2026-09-02T00:00:00.000Z" });
+      expect((await store.latest({ kind: "all" }))?.verdict).toBe("compromised");
+      const baseline = await store.latestBaseline({ kind: "all" });
+      expect(baseline?.verdict).toBe("verified");
+      expect(baseline?.chainSequenceNumber).toBe(6);
+    });
+
+    it("skips an unproven row too, which established nothing", async () => {
+      const db = fakeVerdictDb();
+      const store = new PostgresIntegrityVerdictStore(db.conn);
+      await write(store, { verdict: "verified", seq: 6, at: "2026-09-01T00:00:00.000Z" });
+      await write(store, { verdict: "unproven", seq: 7, at: "2026-09-02T00:00:00.000Z" });
+      expect((await store.latestBaseline({ kind: "all" }))?.chainSequenceNumber).toBe(6);
+    });
+
+    it("skips an unanchored row, which no chain pins", async () => {
+      // The refuter's hole: a tenant-context session can INSERT its own tenant-scoped row here, so
+      // an unanchored forgery would shadow a baseline the chain pins. Skipping it loses no finding,
+      // because an unanchored row answers `prior_unanchored` → no claim anyway.
+      const db = fakeVerdictDb();
+      const store = new PostgresIntegrityVerdictStore(db.conn);
+      await write(store, { verdict: "verified", seq: 6, at: "2026-09-01T00:00:00.000Z" });
+      await write(store, { verdict: "verified", seq: null, at: "2099-01-01T00:00:00.000Z" });
+      const baseline = await store.latestBaseline({ kind: "all" });
+      expect(baseline?.chainSequenceNumber).toBe(6);
+      expect(baseline?.verifiedAt).toBe("2026-09-01T00:00:00.000Z");
+    });
+
+    it("orders by the chain's sequence and not by the writer's instant", async () => {
+      // `verified_at` is supplied by whoever wrote the row; `chain_sequence_number` is assigned by
+      // the chain's own append under an advisory lock. A fully self-consistent forged row carrying
+      // a future instant therefore cannot shadow the real baseline by its clock alone.
+      const db = fakeVerdictDb();
+      const store = new PostgresIntegrityVerdictStore(db.conn);
+      await write(store, { verdict: "verified", seq: 9, at: "2026-09-01T00:00:00.000Z" });
+      await write(store, { verdict: "verified", seq: 4, at: "2099-01-01T00:00:00.000Z" });
+      expect((await store.latest({ kind: "all" }))?.chainSequenceNumber).toBe(4);
+      expect((await store.latestBaseline({ kind: "all" }))?.chainSequenceNumber).toBe(9);
+    });
+
+    it("answers null for a scope whose verdicts are all findings, which is honest", async () => {
+      // The stated cost: nothing ever verified cleanly there, so there is no clean reading to
+      // compare against — and those verdicts are themselves the record.
+      const db = fakeVerdictDb();
+      const store = new PostgresIntegrityVerdictStore(db.conn);
+      await write(store, { verdict: "compromised", seq: 6, at: "2026-09-01T00:00:00.000Z" });
+      expect(await store.latestBaseline({ kind: "all" })).toBeNull();
+    });
+  });
+
   it("fetches one verdict by id within scope and refuses a malformed id without querying", async () => {
     const db = fakeVerdictDb();
     const store = new PostgresIntegrityVerdictStore(db.conn);
@@ -898,6 +1098,51 @@ describe("integrity-verdict-store — re-validation on read", () => {
     const row = rowFor(stored, { report: "{not json" });
     const store = new PostgresIntegrityVerdictStore(scriptedConn(row));
     await expect(store.getByVerdictId(String(row["verdict_id"]), { kind: "all" })).rejects.toThrow();
+  });
+
+  // ADR-0481. node-postgres hands a `TIMESTAMPTZ` of 'infinity' back as the number `Infinity`, and
+  // the old `isoOf` turned that into a bare `RangeError: Invalid time value` naming nothing.
+  it("refuses an infinite verified_at by name, field and code, never by value", async () => {
+    const stored = storedIntegrityReportFor(reportFor());
+    const row = rowFor(stored, { verified_at: Number.POSITIVE_INFINITY });
+    const store = new PostgresIntegrityVerdictStore(scriptedConn(row));
+    const err = await store
+      .getByVerdictId(String(row["verdict_id"]), { kind: "all" })
+      .then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(StoredVerdictUnreadable);
+    expect(err).not.toBeInstanceOf(RangeError);
+    const message = (err as Error).message;
+    expect(message).toContain(String(row["verdict_id"]));
+    expect(message).toContain("verifiedAt: invalid_string");
+    expect(message).not.toMatch(/Infinity/);
+    expect((err as StoredVerdictUnreadable).verdictId).toBe(row["verdict_id"]);
+  });
+
+  it("refuses an infinite created_at the same way, since the same mapper parses it", async () => {
+    const stored = storedIntegrityReportFor(reportFor());
+    const row = rowFor(stored, { created_at: Number.NEGATIVE_INFINITY });
+    const store = new PostgresIntegrityVerdictStore(scriptedConn(row));
+    await expect(store.getByVerdictId(String(row["verdict_id"]), { kind: "all" })).rejects.toThrow(
+      /createdAt: invalid_string/,
+    );
+  });
+
+  it("names the verdict as unidentified when the id column itself is not text", async () => {
+    const stored = storedIntegrityReportFor(reportFor());
+    const row = rowFor(stored, { verdict_id: 42, verified_at: Number.POSITIVE_INFINITY });
+    const store = new PostgresIntegrityVerdictStore(scriptedConn(row));
+    await expect(store.latest({ kind: "all" })).rejects.toThrow(/<unidentified>/);
+  });
+
+  it("routes an infinite baseline into the memory axis as unreadable rather than throwing", async () => {
+    const stored = storedIntegrityReportFor(reportFor());
+    const row = rowFor(stored, { verified_at: Number.POSITIVE_INFINITY });
+    const read = await attestedWitnessFrom(
+      { latestBaseline: () => new PostgresIntegrityVerdictStore(scriptedConn(row)).latest({ kind: "all" }) },
+      null,
+    );
+    expect(read.kind).toBe("unreadable");
+    expect(read.kind === "unreadable" ? read.detail : "").toContain("verifiedAt: invalid_string");
   });
 
   it("refuses a row carrying a verdict the CHECK constraint does not allow", async () => {

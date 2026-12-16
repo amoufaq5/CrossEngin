@@ -1,4 +1,13 @@
-import type { CompletionRequest, LlmMessage, LlmTool, Usage } from "@crossengin/ai-providers";
+import {
+  assertAttachmentsAccepted,
+  attachmentDataUri,
+  tenantPseudonymForWire,
+  type AttachmentSupport,
+  type CompletionRequest,
+  type LlmMessage,
+  type LlmTool,
+  type Usage,
+} from "@crossengin/ai-providers";
 
 import { localUsage } from "./pricing.js";
 
@@ -11,6 +20,11 @@ export interface LocalChatRequest {
   readonly response_format?: { readonly type: "json_object" };
   readonly stream?: boolean;
   readonly stream_options?: { readonly include_usage: true };
+  /**
+   * The OpenAI-compatible end-user identifier. Carries the tenant pseudonym and nothing else
+   * (ADR-0456); absent when the deployment configured none, never the raw tenant id.
+   */
+  readonly user?: string;
 }
 
 export interface LocalToolCall {
@@ -19,9 +33,14 @@ export interface LocalToolCall {
   readonly function: { readonly name: string; readonly arguments: string };
 }
 
+/** A user message's content when it carries an attachment (ADR-0498). */
+export type LocalContentPart =
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "image_url"; readonly image_url: { readonly url: string } };
+
 export interface LocalMessage {
   readonly role: "system" | "user" | "assistant" | "tool";
-  readonly content: string | null;
+  readonly content: string | null | readonly LocalContentPart[];
   readonly name?: string;
   readonly tool_call_id?: string;
   readonly tool_calls?: readonly LocalToolCall[];
@@ -60,6 +79,39 @@ export interface LocalResponse {
   readonly usage?: LocalUsage;
 }
 
+/**
+ * What an OpenAI-compatible server takes beside text (ADR-0498): PNG and JPEG as an `image_url`
+ * part carrying a data URI, which is what Ollama, vLLM and LM Studio read for a vision model. No
+ * `detail`, which not every such server accepts.
+ *
+ * Bounded only by the context window, because a self-hosted vision model tokenises an image however
+ * it was trained to — a fixed count for one, a resolution-dependent count for another — and nothing
+ * in this process can tell which model is behind the URL. That over-counts, and for a server priced
+ * at zero (the default) it costs nothing at all.
+ *
+ * A PDF is not offered: the OpenAI-compatible chat format has no document part these servers share.
+ * A model that is not a vision model will refuse or ignore an image; that is the server's answer to
+ * give, and it is not something a declaration made here could know.
+ */
+export const LOCAL_ATTACHMENT_SUPPORT: AttachmentSupport = {
+  "image/png": {
+    accepted: true,
+    inputTokenBound: "context_window",
+    basis: "a self-hosted model's image tokenisation is not knowable from its URL",
+  },
+  "image/jpeg": {
+    accepted: true,
+    inputTokenBound: "context_window",
+    basis: "a self-hosted model's image tokenisation is not knowable from its URL",
+  },
+  "application/pdf": {
+    accepted: false,
+    reason: "the OpenAI-compatible chat format has no document part self-hosted servers share",
+  },
+};
+
+const PROVIDER_LABEL = "local";
+
 export const DEFAULT_MAX_TOKENS = 2_048;
 
 export interface BuildRequestOptions {
@@ -81,6 +133,7 @@ export function buildLocalRequest(
   const maxTokens = req.maxTokens ?? opts.defaultMaxTokens ?? DEFAULT_MAX_TOKENS;
   const messages = req.messages.map(toLocalMessage);
   const tools = req.tools?.map(buildTool);
+  const pseudonym = tenantPseudonymForWire(req);
   return {
     model,
     messages,
@@ -93,10 +146,12 @@ export function buildLocalRequest(
       : opts.stream === false
         ? { stream: false }
         : {}),
+    ...(pseudonym !== undefined ? { user: pseudonym } : {}),
   };
 }
 
 function toLocalMessage(m: LlmMessage): LocalMessage {
+  assertAttachmentsAccepted(PROVIDER_LABEL, LOCAL_ATTACHMENT_SUPPORT, m.role, m.attachments);
   if (m.role === "tool") {
     return {
       role: "tool",
@@ -126,9 +181,17 @@ function toLocalMessage(m: LlmMessage): LocalMessage {
   if (m.role === "system") {
     return { role: "system", content: m.content };
   }
+  const attachments = m.attachments ?? [];
+  const content: string | readonly LocalContentPart[] =
+    attachments.length === 0
+      ? m.content
+      : [
+          ...(m.content.length > 0 ? [{ type: "text" as const, text: m.content }] : []),
+          ...attachments.map((att): LocalContentPart => ({ type: "image_url", image_url: { url: attachmentDataUri(att) } })),
+        ];
   return {
     role: "user",
-    content: m.content,
+    content,
     ...(m.name !== undefined ? { name: m.name } : {}),
   };
 }

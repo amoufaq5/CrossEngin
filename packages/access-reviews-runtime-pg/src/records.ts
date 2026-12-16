@@ -1,12 +1,57 @@
 import {
+  AccessReviewDecisionSchema,
   AccessReviewEvidenceSchema,
   type AccessReviewCampaign,
   type AccessReviewDecision,
   type AccessReviewEvidence,
   type AccessReviewItem,
 } from "@crossengin/access-reviews";
+import type { RowRead, UnreadableRow } from "@crossengin/kernel-pg";
 
 type Timestampish = string | Date | null | undefined;
+
+/**
+ * The refusal a read takes when its consumer cannot be handed a short list.
+ *
+ * It carries the `UnreadableRow`s rather than only a message, so a future caller can act on the
+ * fact where today's can only print it — and it carries **every** refused row, where the mapper's
+ * own throw named the first and stopped, so an operator repairing them one at a time needed a sweep
+ * per row.
+ *
+ * `message` is built from `identity` and `detail` alone, which is the whole of what may be said
+ * about a refused row: `detail` is a field path and an issue code, and no other column is reported
+ * because scoping a manual fix by one invites an operator to act on the value that may be the
+ * reason the row was refused.
+ */
+export class UnreadableRowsError extends Error {
+  readonly unreadable: readonly UnreadableRow[];
+
+  constructor(subject: string, unreadable: readonly UnreadableRow[]) {
+    super(
+      `${subject}: ${String(unreadable.length)} row(s) could not be represented — ` +
+        unreadable.map((u) => `${u.identity ?? "<unidentified>"} (${u.detail})`).join("; "),
+    );
+    this.name = "UnreadableRowsError";
+    this.unreadable = unreadable;
+  }
+}
+
+/**
+ * The records of a read, or a refusal naming every row that could not be represented.
+ *
+ * This is the *other* of the two legitimate answers, and which one a read gives is decided by its
+ * consumer and not by taste. A read whose only consumer is a verifier returns the pair, because
+ * there an unreadable row is part of the answer. A read a scheduler or a runtime also calls has to
+ * refuse: `PersistingAccessReviewRuntime` and `AccessReviewCampaignLifecycle` both decide whether a
+ * campaign is finished by counting the rows this returns against the campaign's own counters, so a
+ * row silently dropped under-counts and a campaign completes with an item unaccounted for. A read
+ * that cannot be trusted must not answer (ADR-0333's `IdempotencyStore.get` rule — not knowing
+ * whether something is there must not admit that it is not).
+ */
+export function recordsOrRefuse<T>(subject: string, read: RowRead<T>): readonly T[] {
+  if (read.unreadable.length > 0) throw new UnreadableRowsError(subject, read.unreadable);
+  return read.records;
+}
 
 export function toIso(value: Timestampish): string | null {
   if (value === null || value === undefined) return null;
@@ -169,6 +214,7 @@ export interface DecisionRow {
   readonly time_bound_extend_until: Timestampish;
   readonly modified_grant_attributes: Record<string, string> | null;
   readonly attestation_kind: AccessReviewDecision["attestation"]["kind"];
+  readonly attestation_phrase: string | null;
   readonly attestation_signature_sha256: string | null;
   readonly attestation_signing_key_fingerprint: string | null;
   readonly co_attesting_user_id: string | null;
@@ -182,8 +228,19 @@ export interface DecisionRow {
   readonly application_failure_reason: string | null;
 }
 
+/**
+ * Re-parses a stored decision row through `AccessReviewDecisionSchema`.
+ *
+ * `rowToEvidence`'s rule below, which this function used to be the standing violation of: it
+ * returned a bare object literal *typed* as the contract, so every one of the schema's
+ * `superRefine` clauses — the four-eyes pair among them — was checked on the write path and on no
+ * read. None of them is expressible as a CHECK, which is what makes this the only place a row
+ * edited into a shape the contract forbids is caught. Deliberately no count of the clauses here:
+ * two more landed in the increment that added this `parse`, which is how fast such a figure goes
+ * stale.
+ */
 export function rowToDecision(row: DecisionRow): AccessReviewDecision {
-  return {
+  return AccessReviewDecisionSchema.parse({
     id: row.decision_id,
     itemId: row.item_natural_id,
     campaignId: row.campaign_natural_id,
@@ -197,8 +254,24 @@ export function rowToDecision(row: DecisionRow): AccessReviewDecision {
     modifiedGrantAttributes: row.modified_grant_attributes,
     attestation: {
       kind: row.attestation_kind,
+      // There is no `attested_at` column, deliberately: three independent things treat the
+      // attestation and the decision as **one instant**, and this mapper is one of them. The only
+      // live producer (`buildRevokeDecision` in `access-reviews-runtime`'s `enforcement.ts`)
+      // computes one `nowIso` and uses it for both, and `EvidenceBundleDecisionRow` carries
+      // `decidedAt` and no `attestedAt` at all — so the sealed, hash-committed pack an auditor
+      // receives already names the field the row holds. Said rather than hidden: nothing here can
+      // recover a differing authored value, because the row carries none, so a signature over one
+      // cannot be recomputed from the row. Why that is *not* closed by a contract clause either is
+      // argued where such a clause would go, in `AccessReviewDecisionSchema`. Contrast
+      // `attestationPhrase` below, which duplicates no column and therefore gets one.
       attestedAt: requireIso(row.decided_at, "decided_at"),
+      // Borrowed from the same column and sound for a different reason, which is the distinction
+      // worth keeping: the schema's first clause *pins*
+      // `decidedByUserId === attestation.attestedByUserId`, so this reconstructs a value the
+      // contract guarantees rather than one it is silent about — and the `parse` above turns that
+      // guarantee from an assumption into a check.
       attestedByUserId: row.decided_by_user_id,
+      ...(row.attestation_phrase === null ? {} : { attestationPhrase: row.attestation_phrase }),
       signatureSha256: row.attestation_signature_sha256,
       signingKeyFingerprint: row.attestation_signing_key_fingerprint,
       coAttestingUserId: row.co_attesting_user_id,
@@ -211,7 +284,7 @@ export function rowToDecision(row: DecisionRow): AccessReviewDecision {
     appliedAt: toIso(row.applied_at),
     applicationFailedAt: toIso(row.application_failed_at),
     applicationFailureReason: row.application_failure_reason,
-  };
+  });
 }
 
 /**
@@ -265,7 +338,14 @@ export function requireNumeric(value: unknown, field: string): number {
         ? value
         : Number(value);
   if (!Number.isFinite(n)) {
-    throw new Error(`row column ${field} is not a finite number: ${JSON.stringify(value)}`);
+    // The field and no value, which is `unreadableDetail`'s rule reaching a **non-zod** guard: that
+    // function passes an `Error`'s own `message` through verbatim, on the stated ground that the
+    // messages in this repo name no row value — so a message that interpolates one is the
+    // disclosure, not an exception to it. It was the only such guard among the migrated mappers
+    // (`requireIso` and `requireStringArray` beside it already name a field alone), and it is
+    // latent rather than live only because `rowToEvidence`'s read is still declared `unmigrated`:
+    // it would travel into a finding on the day that backlog entry is worked (ADR-0367).
+    throw new Error(`row column ${field} is not a finite number`);
   }
   return n;
 }

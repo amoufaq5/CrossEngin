@@ -1,0 +1,537 @@
+import { sha256 } from "@crossengin/crypto";
+import { readRows, textIdentity, type PgConnection, type UnreadableRowReporter } from "@crossengin/kernel-pg";
+import type { UnusualEntriesReport, UnusualEntriesScan, UnusualFinding } from "@crossengin/operate-runtime";
+import { withTenantContext } from "@crossengin/operate-runtime-pg";
+import type { IntervalHandle, IntervalScheduler } from "./jwks.js";
+import type { DispatchInput } from "./notification-store.js";
+import type { TenantSource } from "./scheduler.js";
+
+/*
+ * Notices about work nobody watched happen (ADR-0500).
+ *
+ * Background jobs write into a tenant's books with no person in the loop, and until this module a
+ * job that could not do its work said so in exactly one place: a row in `meta.job_runs` that no page
+ * shows. The measured case is a fulfilled sales order on a tenant with no default payment terms —
+ * the order is left uninvoiced, and nothing anyone looks at says so. The unusual-entries review had
+ * the mirror-image gap: it answered when a person opened the page and never on its own.
+ *
+ * Both notices ride the platform's existing ledger (`meta.notification_dispatches`) and its drain,
+ * so they are delivered, counted unread and marked read exactly as a design decision is. The ledger
+ * stores no message text by design, only a hash of the variables, so each notice carries what its
+ * reader needs in its **correlation id**, in a grammar this module both writes and parses, and the
+ * inbox turns that into a sentence at read time. Nothing that could identify a record's contents is
+ * in it: a job id, a refusal code, a run id, a count and a fingerprint.
+ */
+
+export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
+  jobFailed: "automation.job_failed",
+  unusualEntries: "automation.unusual_entries",
+} as const);
+
+export type AutomationNoticeTemplate =
+  (typeof AUTOMATION_NOTICE_TEMPLATES)[keyof typeof AUTOMATION_NOTICE_TEMPLATES];
+
+export const AUTOMATION_NOTICE_TEMPLATE_VERSION = "1.0.0";
+
+/** How often the sweep looks for new failures. Due scans are run on the same tick. */
+export const AUTOMATION_NOTICE_TICK_MS = 60_000;
+
+/** A failure older than this when first seen is not announced: a notice is for something still worth acting on. */
+export const JOB_FAILURE_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+
+/** At most this many failures are announced per tenant per tick; the rest are announced on the next. */
+export const JOB_FAILURE_BATCH = 100;
+
+export const MIN_UNUSUAL_ENTRIES_SCAN_HOURS = 1;
+export const MAX_UNUSUAL_ENTRIES_SCAN_HOURS = 168;
+
+const REQUESTING_SYSTEM = "operate-server.automation";
+const DISPATCH_ID_HEX = 32;
+const FINGERPRINT_HEX = 16;
+const JOB_ID = /^[a-z0-9][a-z0-9_.-]{0,99}$/;
+const CODE = /^[a-z][a-z0-9_]{0,63}$/;
+const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const COUNT = /^[1-9][0-9]{0,6}$/;
+const FINGERPRINT = new RegExp(`^[0-9a-f]{${FINGERPRINT_HEX.toString()}}$`);
+
+/** A failure code the run did not state, or stated in a shape this module will not repeat to a reader. */
+export const UNSTATED_FAILURE_CODE = "unstated";
+
+export function isUnusualEntriesScanHoursInRange(n: number): boolean {
+  return Number.isInteger(n) && n >= MIN_UNUSUAL_ENTRIES_SCAN_HOURS && n <= MAX_UNUSUAL_ENTRIES_SCAN_HOURS;
+}
+
+/**
+ * The notified roles a person could hold and still be refused their own inbox. A notice raised for
+ * someone who cannot open the page that lists it is a notice nobody reads — measured on the shipped
+ * compose, where the scan notified the controller and the inbox was granted to two other roles.
+ */
+export function notifiedRolesWithoutInbox(
+  notified: readonly string[],
+  inboxRoles: readonly string[],
+): readonly string[] {
+  const inbox = new Set(inboxRoles);
+  return [...new Set(notified)].filter((r) => !inbox.has(r));
+}
+
+// ── Building the two notices ──────────────────────────────────────────────────────────────────────
+
+export interface FailedJobRun {
+  readonly runId: string;
+  readonly jobId: string;
+  readonly status: "failed" | "dead-lettered";
+  /** The handler's refusal code, or null when the run recorded none. */
+  readonly code: string | null;
+  readonly completedAt: string;
+}
+
+function baseDispatch(input: {
+  readonly tenantId: string;
+  readonly templateId: AutomationNoticeTemplate;
+  readonly idempotencyKey: string;
+  readonly correlationId: string;
+  readonly audience: Record<string, unknown>;
+  readonly priority: "high" | "normal";
+  readonly queuedAt: string;
+}): DispatchInput {
+  return {
+    // Deterministic, like the design notice's: the ledger's UNIQUE (tenant_id, idempotency_key) is
+    // what makes a second sweep over the same failure a no-op, and the id follows the key.
+    id: `disp_${sha256(input.idempotencyKey).slice(0, DISPATCH_ID_HEX)}`,
+    tenantId: input.tenantId,
+    templateId: input.templateId,
+    templateVersion: AUTOMATION_NOTICE_TEMPLATE_VERSION,
+    locale: "en",
+    channel: "in_app",
+    category: "system_notice",
+    priority: input.priority,
+    audienceJson: input.audience,
+    variablesSha256: sha256(JSON.stringify([input.templateId, input.correlationId])),
+    correlationId: input.correlationId,
+    idempotencyKey: input.idempotencyKey,
+    status: "queued",
+    queuedAt: input.queuedAt,
+    startedAt: null,
+    completedAt: null,
+    recipientCount: 1,
+    deliveredCount: 0,
+    failedCount: 0,
+    suppressedCount: 0,
+    cancelledReason: null,
+    // A notice background work raises names no person: `requested_by` references meta.users.
+    requestedBy: null,
+    requestingSystem: REQUESTING_SYSTEM,
+  };
+}
+
+export function jobFailureIdempotencyKey(runId: string): string {
+  return `${AUTOMATION_NOTICE_TEMPLATES.jobFailed}:${runId}`;
+}
+
+/** The code as a reader may be shown it: a code the grammar cannot carry becomes `unstated`, never a raw string. */
+export function displayableFailureCode(code: string | null): string {
+  return code !== null && CODE.test(code) ? code : UNSTATED_FAILURE_CODE;
+}
+
+/**
+ * One notice per failed run, to the tenant's administrators — the people who can change the setting
+ * most of these failures name. `tenant_admins` rather than the job role's holders, because the job
+ * role is what the work ran *as*, and fixing a tenant's settings is an administrator's act.
+ */
+export function buildJobFailureDispatch(tenantId: string, run: FailedJobRun, now: string): DispatchInput {
+  return baseDispatch({
+    tenantId,
+    templateId: AUTOMATION_NOTICE_TEMPLATES.jobFailed,
+    idempotencyKey: jobFailureIdempotencyKey(run.runId),
+    correlationId: `${run.jobId}:${displayableFailureCode(run.code)}:${run.runId}`,
+    audience: { kind: "tenant_admins", tenantId },
+    priority: "high",
+    queuedAt: now,
+  });
+}
+
+/**
+ * Which findings a report holds, independent of the order they were found in. Two scans that find
+ * the same records under the same rules have one fingerprint, so a notice is raised once per set of
+ * findings rather than once per scan; a new finding, or one gone, is a new set and a new notice.
+ */
+export function findingsFingerprint(findings: readonly UnusualFinding[]): string {
+  const lines = findings
+    .map((f) => `${f.detector}|${f.records.map((r) => `${r.entity}/${r.id}`).sort().join(",")}`)
+    .sort();
+  return sha256(lines.join("\n")).slice(0, FINGERPRINT_HEX);
+}
+
+/** One notice per reviewer per set of findings, addressed to that person only. */
+export function buildUnusualEntriesDispatch(
+  tenantId: string,
+  userId: string,
+  report: Pick<UnusualEntriesReport, "findings">,
+  now: string,
+): DispatchInput {
+  const fingerprint = findingsFingerprint(report.findings);
+  return baseDispatch({
+    tenantId,
+    templateId: AUTOMATION_NOTICE_TEMPLATES.unusualEntries,
+    idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.unusualEntries}:${userId}:${fingerprint}`,
+    correlationId: `${report.findings.length.toString()}:${fingerprint}`,
+    audience: { kind: "specific_user", userId },
+    priority: "normal",
+    queuedAt: now,
+  });
+}
+
+// ── What a reader is shown ────────────────────────────────────────────────────────────────────────
+
+export interface AutomationNoticeContent {
+  readonly title: string;
+  readonly detail: string;
+  /** Where the remedy is, or null when it is not on a page. */
+  readonly href: string | null;
+}
+
+/**
+ * What to do about each refusal the served jobs can report. A code not listed gets the generic
+ * sentence, which names the run so an operator can find it: saying less beats inventing a remedy
+ * (ADR-0334). Each entry says whether the work will be retried, because a reader who fixes the
+ * setting will otherwise wait for a retry that never comes.
+ */
+export const JOB_FAILURE_REMEDIES: Readonly<Record<string, { readonly detail: string; readonly href: string | null }>> =
+  Object.freeze({
+    payment_terms_unconfigured: {
+      detail:
+        "A fulfilled sales order was not invoiced because no default payment terms are set, and an invoice needs a due date. Set them under Settings → Finance. This order will not be retried: raise its invoice by hand.",
+      href: "/admin/settings",
+    },
+    nothing_fulfilled: {
+      detail:
+        "A sales order was marked fulfilled with no delivered quantity on any line, so there was nothing to invoice. Record what was delivered through a shipment, or raise the invoice by hand.",
+      href: null,
+    },
+    partial_fulfilment_tax_unallocable: {
+      detail:
+        "A partly fulfilled sales order carries an order-level tax that cannot be split across the delivered lines, so no invoice was raised. Raise it by hand.",
+      href: null,
+    },
+    depreciation_accounts_unconfigured: {
+      detail:
+        "Depreciation was not posted because the depreciation expense and accumulated depreciation account settings do not name real accounts. Set them under Settings → Finance; the next monthly run posts the missed month.",
+      href: "/admin/settings",
+    },
+    no_completed_quantity: {
+      detail:
+        "A work order was completed with no completed quantity recorded, so no stock was moved. Record the quantity and move the stock by hand.",
+      href: null,
+    },
+    work_order_has_no_warehouse: {
+      detail: "A completed work order names no warehouse, so no stock was moved. Set its warehouse and move the stock by hand.",
+      href: null,
+    },
+    work_order_has_no_bom: {
+      detail:
+        "A completed work order names no bill of materials, so no components were consumed. Set it and move the stock by hand.",
+      href: null,
+    },
+    bom_unusable: {
+      detail:
+        "A completed work order's bill of materials is missing or has no output quantity, so no stock was moved. Fix the bill of materials and move the stock by hand.",
+      href: null,
+    },
+    writes_refused: {
+      detail:
+        "The job did part of its work and some records refused a write. What was written stays written, and the run is not retried. The run's record in meta.job_runs names each refused record and its reason.",
+      href: null,
+    },
+    writes_failed: {
+      detail:
+        "The job did part of its work and some writes failed on the server's side; it was retried and gave up. What was written stays written. The run's record in meta.job_runs names each failed record.",
+      href: null,
+    },
+    tenant_not_writable: {
+      detail: "The job did not run because this workspace is suspended, archived or being deleted, and nothing may write to it.",
+      href: null,
+    },
+  });
+
+/**
+ * Turns a notice's template and correlation id into what the inbox shows, or null when the id does
+ * not parse — a notice this build cannot read is shown by its template name rather than guessed at.
+ */
+export function automationNoticeContent(
+  templateId: string,
+  correlationId: string | null,
+  jobName: (jobId: string) => string | null,
+): AutomationNoticeContent | null {
+  if (correlationId === null) return null;
+  const parts = correlationId.split(":");
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.jobFailed) {
+    if (parts.length !== 3) return null;
+    const [jobId, code, runId] = parts as [string, string, string];
+    if (!JOB_ID.test(jobId) || !CODE.test(code) || !RUN_ID.test(runId)) return null;
+    const name = jobName(jobId) ?? jobId;
+    const remedy = JOB_FAILURE_REMEDIES[code];
+    return {
+      title: `Background job failed: ${name}`,
+      detail:
+        remedy?.detail ??
+        `The run stopped with "${code}". Its record in meta.job_runs (run ${runId}) says what happened.`,
+      href: remedy?.href ?? null,
+    };
+  }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.unusualEntries) {
+    if (parts.length !== 2) return null;
+    const [count, fingerprint] = parts as [string, string];
+    if (!COUNT.test(count) || !FINGERPRINT.test(fingerprint)) return null;
+    const n = Number(count);
+    // Findings, not entries: one finding can name several records (a group of three duplicate bills
+    // is one finding), so counting "entries" undercounts what the page shows — found live.
+    const findings = `${n.toString()} ${n === 1 ? "finding" : "findings"}`;
+    return {
+      title: `Unusual entries: ${findings} to review`,
+      // The count is the scan's, read with the deployment's job role. A reviewer with narrower access
+      // sees their own share on the page, which is why the sentence promises the page and not the number.
+      detail: `The scheduled check flagged ${findings}; a finding can cover several records. Open Unusual entries to see the ones your access lets you review.`,
+      href: "/review",
+    };
+  }
+  return null;
+}
+
+// ── Where failures and reviewers come from ────────────────────────────────────────────────────────
+
+export interface FailedJobRunSource {
+  /** Terminal failures completed at or after `since` that no notice has been raised for yet, oldest first. */
+  unannounced(tenantId: string, since: string, limit: number): Promise<readonly FailedJobRun[]>;
+}
+
+interface FailedRunRow {
+  readonly run_id: unknown;
+  readonly job_id: unknown;
+  readonly status: unknown;
+  readonly code: unknown;
+  readonly completed_at: unknown;
+}
+
+function instant(value: unknown): string | null {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  return typeof value === "string" && !Number.isNaN(Date.parse(value)) ? new Date(value).toISOString() : null;
+}
+
+/** Throws on a row it cannot represent, so `readRows` reports it rather than announcing a malformed run. */
+function rowToFailedRun(row: FailedRunRow): FailedJobRun {
+  const completedAt = instant(row.completed_at);
+  if (typeof row.run_id !== "string" || typeof row.job_id !== "string") {
+    throw new Error("a failed job run row carries no run_id or job_id");
+  }
+  if (row.status !== "failed" && row.status !== "dead-lettered") {
+    throw new Error("a failed job run row carries a status outside failed and dead-lettered");
+  }
+  if (completedAt === null) throw new Error("a failed job run row carries no readable completed_at");
+  return {
+    runId: row.run_id,
+    jobId: row.job_id,
+    status: row.status,
+    code: typeof row.code === "string" ? row.code : null,
+    completedAt,
+  };
+}
+
+/**
+ * Reads `meta.job_runs` under the tenant's own context, so it works on the confined serving role.
+ * The NOT EXISTS against the ledger is what makes this exact across restarts and replicas: a run
+ * is unannounced until its notice row exists, and the notice row is the only record of announcing
+ * it — there is no cursor to lose, and a backlog larger than one batch is drained a batch per tick.
+ */
+export class PostgresFailedJobRunSource implements FailedJobRunSource {
+  /**
+   * `onUnreadable` is required: a run the reader cannot represent is never announced, and silence
+   * about it would make "no notice" mean both "nothing failed" and "a failure could not be read".
+   */
+  constructor(
+    private readonly conn: PgConnection,
+    private readonly onUnreadable: UnreadableRowReporter,
+    private readonly schema = "meta",
+  ) {
+    if (!/^[a-z_][a-z0-9_]*$/.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  }
+
+  async unannounced(tenantId: string, since: string, limit: number): Promise<readonly FailedJobRun[]> {
+    const sql =
+      `SELECT r.run_id, r.job_id, r.status, r.error ->> 'code' AS code, r.completed_at` +
+      ` FROM ${this.schema}.job_runs r` +
+      ` WHERE r.tenant_id = $1::uuid AND r.status IN ('failed', 'dead-lettered') AND r.completed_at >= $2::timestamptz` +
+      ` AND NOT EXISTS (SELECT 1 FROM ${this.schema}.notification_dispatches d` +
+      ` WHERE d.tenant_id = r.tenant_id AND d.idempotency_key = $3 || r.run_id::text)` +
+      ` ORDER BY r.completed_at, r.run_id LIMIT $4`;
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const result = await tx.query<FailedRunRow>(sql, [
+        tenantId,
+        since,
+        `${AUTOMATION_NOTICE_TEMPLATES.jobFailed}:`,
+        limit,
+      ]);
+      return readRows(result.rows, rowToFailedRun, (row) => textIdentity(row, "run_id"), this.onUnreadable);
+    });
+  }
+}
+
+export interface ReviewerSource {
+  /** The users of this tenant whose active membership holds any of these roles, each once. */
+  usersHolding(tenantId: string, roles: readonly string[]): Promise<readonly string[]>;
+}
+
+export interface NoticeRecorder {
+  /** True when the notice was new; false when its idempotency key was already recorded. */
+  record(dispatch: DispatchInput): Promise<boolean>;
+}
+
+// ── The sweep ─────────────────────────────────────────────────────────────────────────────────────
+
+export interface UnusualEntriesScanPlan {
+  /** The scan for this tenant, or null when its gateway serves no review (or cannot be resolved). */
+  readonly resolve: (tenantId: string) => Promise<UnusualEntriesScan | null>;
+  /** The roles the scan reads as: the deployment's job role, primary first. */
+  readonly actorRoles: readonly string[];
+  /** Who is told: holders of the roles granted the review. */
+  readonly reviewerRoles: readonly string[];
+  readonly reviewers: ReviewerSource;
+  readonly everyMs: number;
+}
+
+export interface AutomationNoticeEvent {
+  readonly tenantId: string;
+  readonly kind: "job_failed" | "unusual_entries";
+  /** The run id, or the findings fingerprint. */
+  readonly subject: string;
+  readonly recipients: number;
+}
+
+export interface AutomationNoticeSchedulerOptions {
+  readonly tenants: TenantSource;
+  readonly notices: NoticeRecorder;
+  readonly failures: FailedJobRunSource | null;
+  readonly scan: UnusualEntriesScanPlan | null;
+  readonly intervalMs?: number;
+  readonly now?: () => Date;
+  readonly scheduler?: IntervalScheduler;
+  readonly onNotice?: (event: AutomationNoticeEvent) => void;
+  readonly onScan?: (event: { readonly tenantId: string; readonly findings: number; readonly complete: boolean }) => void;
+  /** Required: a sweep that fails in silence is the defect this module exists to end. */
+  readonly onError: (err: unknown, where: { readonly tenantId: string | null; readonly pass: string }) => void;
+}
+
+const DEFAULT_SCHEDULER: IntervalScheduler = {
+  setInterval(handler, ms) {
+    const h = setInterval(handler, ms);
+    (h as { unref?: () => void }).unref?.();
+    return h;
+  },
+  clearInterval(handle) {
+    clearInterval(handle as ReturnType<typeof setInterval>);
+  },
+};
+
+export class AutomationNoticeScheduler {
+  /** Boxed, because `IntervalHandle` is `unknown` and a bare `| null` beside it says nothing. */
+  private handle: { readonly value: IntervalHandle } | null = null;
+  private inFlight = false;
+  /** When each tenant was last scanned by this process. A restart rescans at once, which the fingerprint makes harmless. */
+  private readonly lastScan = new Map<string, number>();
+  private sequence = 0;
+
+  constructor(private readonly opts: AutomationNoticeSchedulerOptions) {}
+
+  start(): void {
+    if (this.handle !== null) return;
+    void this.tick();
+    this.handle = {
+      value: (this.opts.scheduler ?? DEFAULT_SCHEDULER).setInterval(
+        () => void this.tick(),
+        this.opts.intervalMs ?? AUTOMATION_NOTICE_TICK_MS,
+      ),
+    };
+  }
+
+  stop(): void {
+    if (this.handle === null) return;
+    (this.opts.scheduler ?? DEFAULT_SCHEDULER).clearInterval(this.handle.value);
+    this.handle = null;
+  }
+
+  /** One pass over every tenant. A tick already running makes this a no-op, so a slow scan cannot stack. */
+  async tick(): Promise<void> {
+    if (this.inFlight) return;
+    this.inFlight = true;
+    try {
+      let tenantIds: readonly string[];
+      try {
+        tenantIds = await this.opts.tenants.activeTenantIds();
+      } catch (err) {
+        this.opts.onError(err, { tenantId: null, pass: "tenants" });
+        return;
+      }
+      for (const tenantId of tenantIds) {
+        if (this.opts.failures !== null) await this.announceFailures(tenantId, this.opts.failures);
+        if (this.opts.scan !== null) await this.scanIfDue(tenantId, this.opts.scan);
+      }
+    } finally {
+      this.inFlight = false;
+    }
+  }
+
+  private now(): Date {
+    return (this.opts.now ?? ((): Date => new Date()))();
+  }
+
+  private async announceFailures(tenantId: string, failures: FailedJobRunSource): Promise<void> {
+    const now = this.now();
+    try {
+      const since = new Date(now.getTime() - JOB_FAILURE_LOOKBACK_MS).toISOString();
+      const runs = await failures.unannounced(tenantId, since, JOB_FAILURE_BATCH);
+      for (const run of runs) {
+        const recorded = await this.opts.notices.record(buildJobFailureDispatch(tenantId, run, now.toISOString()));
+        if (recorded) this.opts.onNotice?.({ tenantId, kind: "job_failed", subject: run.runId, recipients: 1 });
+      }
+    } catch (err) {
+      this.opts.onError(err, { tenantId, pass: "job_failures" });
+    }
+  }
+
+  private async scanIfDue(tenantId: string, plan: UnusualEntriesScanPlan): Promise<void> {
+    const now = this.now();
+    const last = this.lastScan.get(tenantId);
+    if (last !== undefined && now.getTime() - last < plan.everyMs) return;
+    // Marked before the scan runs, so a scan that fails waits a whole interval rather than retrying
+    // every minute against a tenant whose reads are failing.
+    this.lastScan.set(tenantId, now.getTime());
+    try {
+      const scan = await plan.resolve(tenantId);
+      if (scan === null) return;
+      this.sequence += 1;
+      const report = await scan({
+        tenantId,
+        roles: plan.actorRoles,
+        requestId: `req_scan_${now.getTime().toString(36)}_${this.sequence.toString()}`,
+      });
+      this.opts.onScan?.({ tenantId, findings: report.findings.length, complete: report.complete });
+      if (report.findings.length === 0) return;
+      const users = await plan.reviewers.usersHolding(tenantId, plan.reviewerRoles);
+      let recorded = 0;
+      for (const userId of users) {
+        if (await this.opts.notices.record(buildUnusualEntriesDispatch(tenantId, userId, report, now.toISOString()))) {
+          recorded += 1;
+        }
+      }
+      if (recorded > 0) {
+        this.opts.onNotice?.({
+          tenantId,
+          kind: "unusual_entries",
+          subject: findingsFingerprint(report.findings),
+          recipients: recorded,
+        });
+      }
+    } catch (err) {
+      this.opts.onError(err, { tenantId, pass: "unusual_entries" });
+    }
+  }
+}

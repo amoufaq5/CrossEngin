@@ -9,6 +9,7 @@ import {
 
 import { FixedClock } from "./clock.js";
 import {
+  ExternalCommunicationAlreadyAttestedError,
   IncidentExecutor,
   NOTE_KINDS,
   RoleNotAssignedError,
@@ -345,15 +346,24 @@ describe("changeSeverity", () => {
       "executive_sponsor",
     ]);
     const triaged = exec.transition(full, { to: "triaged", at: T2, actorUserId: "u0" });
-    const upgraded = exec.changeSeverity(triaged, {
-      severity: "sev1",
+    const upgrade = {
+      severity: "sev1" as const,
       reason: "wider blast radius",
       actorUserId: "u0",
       at: T2,
-      publiclyVisible: true,
+    };
+    // Unattested, the upgrade is refused: a triaged sev1 demands the external-communication
+    // attestation, and a severity change cannot supply one (ADR-0486).
+    expect(() => exec.changeSeverity(triaged, upgrade)).toThrow(/publiclyVisible/);
+    const attested = exec.attestExternalCommunication(triaged, {
+      reference: "https://status.example.test/9",
+      actorUserId: "u0",
+      at: T2,
     });
+    const upgraded = exec.changeSeverity(attested, upgrade);
     expect(upgraded.severity).toBe("sev1");
     expect(upgraded.publiclyVisible).toBe(true);
+    expect(upgraded.externalCommunication?.attestedBy).toBe("u0");
   });
 
   it("allows a downgrade of an untriaged incident", () => {
@@ -418,6 +428,13 @@ describe("attachPostmortem", () => {
     expect(record.timeline[1]?.metadata).toEqual({ postmortemId: "PM-2026-0001" });
   });
 
+  it("refuses a postmortem id the postmortem table could never hold (ADR-0483)", () => {
+    const exec = executor();
+    expect(() =>
+      exec.attachPostmortem(exec.declare(BASE), { postmortemId: "anything", actorUserId: "alice", at: T1 }),
+    ).toThrow();
+  });
+
   it("unblocks closing a sev2 incident", () => {
     const exec = executor();
     const base = IncidentRecordSchema.parse({
@@ -428,6 +445,7 @@ describe("attachPostmortem", () => {
         { role: "comms_lead", userId: "c", assignedAt: T1 },
       ],
       publiclyVisible: true,
+      externalCommunication: { reference: "TICKET-7", attestedBy: "a", attestedAt: T1 },
       status: "resolved",
       ackedAt: T1,
       mitigatedAt: T1,
@@ -658,5 +676,48 @@ describe("notePage", () => {
 
   it("is not a NOTE_KIND — a page is stamped, not written by hand", () => {
     expect([...NOTE_KINDS]).not.toContain("paged");
+  });
+});
+
+describe("attestExternalCommunication (ADR-0486)", () => {
+  it("sets publiclyVisible with its evidence and stamps one comms_sent entry", () => {
+    const exec = executor();
+    const declared = exec.declare({ ...BASE, severity: "sev1" });
+    const attested = exec.attestExternalCommunication(declared, {
+      reference: "https://status.example.test/incidents/1",
+      actorUserId: "carol",
+      at: T1,
+    });
+    expect(attested.publiclyVisible).toBe(true);
+    expect(attested.externalCommunication).toEqual({
+      reference: "https://status.example.test/incidents/1",
+      attestedBy: "carol",
+      attestedAt: T1,
+    });
+    expect(attested.timeline).toHaveLength(declared.timeline.length + 1);
+    expect(attested.timeline.at(-1)).toMatchObject({
+      kind: "comms_sent",
+      actorUserId: "carol",
+      metadata: { reference: "https://status.example.test/incidents/1", attestation: true },
+    });
+  });
+
+  it("refuses a second attestation rather than overwriting who made the first", () => {
+    const exec = executor();
+    const once = exec.attestExternalCommunication(exec.declare(BASE), {
+      reference: "TICKET-1",
+      actorUserId: "carol",
+      at: T1,
+    });
+    expect(() =>
+      exec.attestExternalCommunication(once, { reference: "TICKET-2", actorUserId: "dave", at: T2 }),
+    ).toThrow(ExternalCommunicationAlreadyAttestedError);
+  });
+
+  it("refuses a blank reference through the contract", () => {
+    const exec = executor();
+    expect(() =>
+      exec.attestExternalCommunication(exec.declare(BASE), { reference: " ", actorUserId: "c", at: T1 }),
+    ).toThrow();
   });
 });

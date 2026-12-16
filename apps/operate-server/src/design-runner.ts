@@ -11,6 +11,7 @@
  */
 
 import type { AiManifestCreateInput, DesignResultLike } from "./ai-design-routes.js";
+import type { DesignRevision } from "./design-revision.js";
 
 export const DESIGN_JOB_MAX_ATTEMPTS = 3;
 
@@ -79,8 +80,10 @@ export interface DesignProgressLike {
 }
 
 export type ProgressingDesignerLike = (input: {
+  tenantId: string;
   description: string;
   name?: string;
+  revision?: DesignRevision;
   onProgress?: (progress: DesignProgressLike) => void;
 }) => Promise<DesignResultLike>;
 
@@ -93,13 +96,20 @@ export interface DesignRunnerOptions {
   readonly jobs: DesignJobStoreLike;
   readonly manifests: AiManifestStoreLike;
   readonly designer: ProgressingDesignerLike;
-  readonly budget?: { record(tenantId: string, costUsd: number): Promise<number> };
   readonly onError?: (err: unknown) => void;
 }
 
 export interface DesignRunnerInput {
   readonly description: string;
   readonly name: string;
+  /** The principal that requested the job, carried to the proposal it creates (H-28). */
+  readonly designedBy: string | null;
+  /**
+   * The proposal this job revises and what the model is shown of it (ADR-0493), or `null` for a
+   * design from a description. Required and nullable, so a caller cannot start a revision job that
+   * forgets to record what it revises.
+   */
+  readonly revision: (DesignRevision & { readonly revisesId: string }) | null;
 }
 
 const MAX_ERROR_CHARS = 500;
@@ -111,6 +121,12 @@ function errorMessage(err: unknown): string {
 }
 
 function failureMessage(result: DesignResultLike): string {
+  if (result.failure === "monthly_budget_exhausted") {
+    return result.issues[0] ?? "the monthly AI design budget cannot absorb this design";
+  }
+  // Refused before any call (a revision base that cannot be read or cannot come back whole):
+  // "failed after 0 attempts" names no cause, and the issue does.
+  if (result.attempts === 0 && result.issues[0] !== undefined) return result.issues[0];
   const plural = result.attempts === 1 ? "attempt" : "attempts";
   return `design failed after ${String(result.attempts)} ${plural}`;
 }
@@ -126,7 +142,7 @@ export async function runDesignJob(
   jobId: string,
   input: DesignRunnerInput,
 ): Promise<void> {
-  const { jobs, manifests, designer, budget, onError } = opts;
+  const { jobs, manifests, designer, onError } = opts;
 
   // Progress arrives synchronously from the designer but each write is async, so
   // the writes are chained on a tail promise: overlapping updates would let a
@@ -164,9 +180,14 @@ export async function runDesignJob(
   enqueue(async () => jobs.updateProgress(tenantId, jobId, { status: "running", phase: "generating" }));
 
   try {
+    const revision = input.revision;
     const result = await designer({
+      tenantId,
       description: input.description,
       name: input.name,
+      ...(revision !== null
+        ? { revision: { previous: revision.previous, allowRemovals: revision.allowRemovals } }
+        : {}),
       onProgress: (progress: DesignProgressLike): void => {
         enqueue(async () =>
           jobs.updateProgress(tenantId, jobId, {
@@ -180,14 +201,8 @@ export async function runDesignJob(
       },
     });
 
-    // Charge before branching: a failed design still burned the tokens.
-    if (budget !== undefined && result.usage !== null && result.usage.cost > 0) {
-      try {
-        await budget.record(tenantId, result.usage.cost);
-      } catch (err: unknown) {
-        onError?.(err);
-      }
-    }
+    // No charge here: the designer reserved each attempt against the month before calling the
+    // provider and settled it after, so recording `result.usage` again would charge it twice.
 
     if (!result.ok || result.manifest === null || result.manifestHash === null) {
       await settle(async () =>
@@ -207,6 +222,8 @@ export async function runDesignJob(
       manifestHash: result.manifestHash,
       source: "ai",
       providerLabel: result.providerLabel,
+      designedBy: input.designedBy,
+      revisesId: revision?.revisesId ?? null,
     });
     await settle(async () =>
       jobs.succeed(tenantId, jobId, { proposalId: proposal.id, providerLabel: result.providerLabel }),

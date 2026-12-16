@@ -3,6 +3,7 @@ import type {
   PackInstallation,
   PackInstallationSet,
   PackManifest,
+  PackPublisherRegistry,
   PackSignature,
   PermissionResolution,
   SecurityReviewStatus,
@@ -11,12 +12,20 @@ import type {
 
 /**
  * Why an install request was refused at admission. Ordered by the pipeline that
- * emits them: an already-installed pack short-circuits before signature, a bad
- * signature before compatibility, and so on — the first failing gate wins.
+ * emits them: an already-installed pack short-circuits before the publisher check, an
+ * unregistered or invalid signature before compatibility, and so on — the first failing gate wins.
  */
 export const INSTALL_REJECTION_REASONS = [
   "already_installed",
+  "legacy_signature_form",
+  "publisher_unregistered",
+  "pack_outside_publisher_namespace",
+  "author_kind_not_registered",
   "signature_invalid",
+  "release_pack_mismatch",
+  "release_manifest_mismatch",
+  "release_version_mismatch",
+  "release_bundle_mismatch",
   "incompatible",
   "review_required",
 ] as const;
@@ -30,12 +39,17 @@ export interface InstallRequest {
   readonly pack: PackManifest;
   /** The specific version being installed. */
   readonly version: string;
+  /** The digest of that version's bundle; the signed release must name it, as it must the version. */
+  readonly bundleSha256: string;
   /** The version's platform/region/plan/compliance compatibility envelope. */
   readonly compatibility: PackCompatibility;
-  /** The publisher's detached signature over the manifest. */
+  /** The publisher's detached signature over the release (pack, version, manifest and bundle digests). */
   readonly signature: PackSignature;
-  /** The publisher's Ed25519 public key (base64) the signature is verified against. */
-  readonly publisherPublicKeyBase64: string;
+  /**
+   * The platform's pinned publisher keys. The signature is verified against the registered key its
+   * fingerprint names, never against a key supplied with the pack, which any author can produce.
+   */
+  readonly publishers: PackPublisherRegistry;
   /** The version's security-review status (from its PackVersionRecord). */
   readonly securityReviewStatus: SecurityReviewStatus;
   /** The installing tenant's platform/region/plan/compliance context. */

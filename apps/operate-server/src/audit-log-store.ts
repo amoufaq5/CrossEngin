@@ -7,7 +7,13 @@ import type {
 } from "@crossengin/auth";
 import { canonicalAuditEntryPayload } from "@crossengin/auth";
 import type { ChainAppendInput, ChainedLogEntry } from "@crossengin/forensics-pg";
-import type { PgConnection } from "@crossengin/kernel-pg";
+import {
+  readRowsWithUnreadable,
+  textIdentity,
+  type PgConnection,
+  type UnreadableRow,
+} from "@crossengin/kernel-pg";
+import type { ChildRemovalQuery } from "@crossengin/operate-runtime";
 import { withTenantContext } from "@crossengin/operate-runtime-pg";
 import { z } from "zod";
 
@@ -25,6 +31,12 @@ export interface AuditLogStoreOptions {
 /** The slice of `PostgresChainLogStore` the emitter needs — an append into its own transaction. */
 export interface AuditAnchorChain {
   appendWithin(tx: PgConnection, input: ChainAppendInput): Promise<ChainedLogEntry>;
+}
+
+/** {@link PostgresAuditEmitter.childDetachments}' answer. */
+export interface ChildDetachmentRows {
+  readonly removers: readonly (string | null)[];
+  readonly withheld: boolean;
 }
 
 /** One audit row's stored anchor coordinates, as verification reads them back. */
@@ -132,9 +144,21 @@ const AuditLogEntrySchema = z
   })
   .strict();
 
+/**
+ * A `TIMESTAMPTZ` as the contract's instant. `occurredAt` can never be refused by zod from a stored
+ * row — `toISOString()` always emits a `Z` offset — so this guard is the *only* way that column
+ * reports itself unreadable, and `new Date("x").toISOString()` raises
+ * `RangeError: Invalid time value`, which names neither the column nor the table. That message
+ * would be the whole `detail` of the finding (`unreadableDetail` passes a non-zod `Error` through),
+ * so it says what the guard can and the primitive cannot.
+ */
 function isoOf(value: unknown): string {
   if (value instanceof Date) return value.toISOString();
-  return new Date(String(value)).toISOString();
+  const parsed = new Date(String(value));
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error("occurred_at: not a readable timestamp");
+  }
+  return parsed.toISOString();
 }
 
 function textOrNull(value: unknown): string | null {
@@ -193,7 +217,9 @@ export function auditEntry(input: {
   readonly operation: string;
   readonly entity: string;
   readonly entityId?: string | null;
+  readonly before?: Readonly<Record<string, unknown>> | null;
   readonly after?: Readonly<Record<string, unknown>> | null;
+  readonly diff?: Readonly<Record<string, unknown>> | null;
   readonly reason?: string;
 }): AuditLogEntry {
   const base: AuditLogEntry = {
@@ -204,15 +230,33 @@ export function auditEntry(input: {
     operation: input.operation,
     entity: input.entity,
     entityId: input.entityId ?? null,
-    before: null,
+    before: input.before ?? null,
     after: input.after ?? null,
-    diff: null,
+    diff: input.diff ?? null,
   };
   // The key is omitted, not set to undefined: an entry with `reason: undefined`
   // round-trips through JSON as a different shape than one without it.
   return input.reason === undefined ? base : { ...base, reason: input.reason };
 }
 
+/**
+ * What this emitter refuses to write, and why it ends in the read path's own parse.
+ *
+ * The four hand-written clauses come first because their messages name the field, where a
+ * `ZodError`'s path reads worse for the two mistakes a caller actually makes. The `parse` behind
+ * them is not a fifth clause — it is what makes the set of rows this emitter can write a **subset**
+ * of the rows `auditEntryFromRow` can read, and that is the premise `verifyAuditAnchors` rests on
+ * when it treats an unreadable row as disproven integrity rather than unproven.
+ *
+ * It was not a subset, and neither side contained the other. The guard checked four things while
+ * the reader parses through `AuditLogEntrySchema`, which is `.strict()` and refuses a stored
+ * `actor` carrying an extra key, a malformed `eSignature`, an `occurredAt` with no offset and any
+ * extra top-level key — none of which this guard saw. Meanwhile the guard refuses
+ * `operation: " "`, which `z.string().min(1)` admits. Two spellings of one rule with neither
+ * nesting the other is ADR-0353's `META_DEPLOYMENTS` shape, and it makes every "the writer is
+ * stricter" test structurally blind. The trims stay for that reason: they are the two clauses the
+ * schema genuinely does not cover.
+ */
 function assertEmittable(entry: AuditLogEntry): void {
   if (!UUID_RE.test(entry.id)) {
     throw new Error(`audit entry id must be a UUID: ${JSON.stringify(entry.id)}`);
@@ -229,6 +273,7 @@ function assertEmittable(entry: AuditLogEntry): void {
   if (entry.entity.trim().length === 0) {
     throw new Error("audit entry entity must be a non-empty string");
   }
+  AuditLogEntrySchema.parse(entry);
 }
 
 export function auditEntryFromRow(row: Record<string, unknown>): AuditLogEntry {
@@ -276,12 +321,17 @@ export function anchorFromRow(row: Record<string, unknown>): AuditAnchorRef | nu
   return { sequenceNumber, entryHash: String(hash) };
 }
 
-export function tryAuditEntryFromRow(row: Record<string, unknown>): AuditLogEntry | null {
-  try {
-    return auditEntryFromRow(row);
-  } catch {
-    return null;
-  }
+/**
+ * The scope's anchored rows, and the rows this reader refused.
+ *
+ * `ChainRead`'s shape, and for the same reason: the consumer is a **verifier**, so an unreadable
+ * row is not a note on the side — `verifyAuditAnchors` is the only detector there is for an edited
+ * audit row (ADR-0286), and a report computed over the readable rows alone is a report about a
+ * different set of rows than the one on disk.
+ */
+export interface AnchoredAuditRead {
+  readonly rows: readonly AnchoredAuditEntry[];
+  readonly unreadable: readonly UnreadableRow[];
 }
 
 /**
@@ -325,43 +375,64 @@ export class PostgresAuditEmitter implements AuditEmitter {
 
   async emit(entry: AuditLogEntry): Promise<void> {
     assertEmittable(entry);
-    await this.inScope(entry.tenantId, "write", async (tx) => {
-      // The anchor is appended BEFORE the row, so the row can be inserted with its chain
-      // coordinates already known — no UPDATE, which would give this append-only table a
-      // rewrite path. Both statements are in the caller's transaction: a failed anchor rolls
-      // the row back, so `emit` throwing means nothing was written, and ADR-0279's fail-closed
-      // caller (503 `audit_unavailable`) covers an unanchorable record too.
-      const anchor =
-        this.chain === null
-          ? null
-          : await this.chain.appendWithin(tx, {
-              tenantId: entry.tenantId,
-              kind: "audit_event",
-              actorReference: entry.actor.userId ?? "system",
-              recordedAt: entry.occurredAt,
-              payload: canonicalAuditEntryPayload(entry),
-            });
-      const sql = `INSERT INTO ${this.table} (${INSERT_COLUMNS}) VALUES (${INSERT_VALUES})`;
-      await tx.query(sql, [
-        entry.tenantId,
-        entry.id,
-        // The caller's clock is the event time. Defaulting to the database's
-        // `now()` would misdate a record queued or retried after the fact.
-        entry.occurredAt,
-        JSON.stringify(entry.actor),
-        entry.operation,
-        entry.entity,
-        entry.entityId,
-        entry.before === null ? null : JSON.stringify(entry.before),
-        entry.after === null ? null : JSON.stringify(entry.after),
-        entry.diff === null ? null : JSON.stringify(entry.diff),
-        entry.reason ?? null,
-        entry.eSignature === undefined ? null : JSON.stringify(entry.eSignature),
-        entry.regoDecisionTrace ?? null,
-        anchor === null ? null : anchor.sequenceNumber,
-        anchor === null ? null : anchor.entryHash,
-      ]);
-    });
+    await this.inScope(entry.tenantId, "write", (tx) => this.writeIn(tx, entry));
+  }
+
+  /**
+   * `emit`, inside a transaction the caller already holds — so the record shares the fate of
+   * whatever else that transaction writes (an entity write and its audit row commit together or not
+   * at all). `appendWithin`'s shape, one table across.
+   *
+   * Tenant scope only, and the caller's transaction must already carry that tenant's context: this
+   * sets none. Setting it here would re-scope every statement the caller issues after this one, and a
+   * platform-scope entry would need `app.platform_audit_write` claimed inside a transaction that is
+   * about some tenant's data — a write elevation the caller never asked for. A transaction scoped to
+   * another tenant is refused by the isolation policy (`42501`), which is the right answer.
+   */
+  async emitWithin(tx: PgConnection, entry: AuditLogEntry): Promise<void> {
+    assertEmittable(entry);
+    if (entry.tenantId === null) {
+      throw new Error("emitWithin records tenant-scope entries only; a platform entry uses emit");
+    }
+    await this.writeIn(tx, entry);
+  }
+
+  private async writeIn(tx: PgConnection, entry: AuditLogEntry): Promise<void> {
+    // The anchor is appended BEFORE the row, so the row can be inserted with its chain
+    // coordinates already known — no UPDATE, which would give this append-only table a
+    // rewrite path. Both statements are in the caller's transaction: a failed anchor rolls
+    // the row back, so `emit` throwing means nothing was written, and ADR-0279's fail-closed
+    // caller (503 `audit_unavailable`) covers an unanchorable record too.
+    const anchor =
+      this.chain === null
+        ? null
+        : await this.chain.appendWithin(tx, {
+            tenantId: entry.tenantId,
+            kind: "audit_event",
+            actorReference: entry.actor.userId ?? "system",
+            recordedAt: entry.occurredAt,
+            payload: canonicalAuditEntryPayload(entry),
+          });
+    const sql = `INSERT INTO ${this.table} (${INSERT_COLUMNS}) VALUES (${INSERT_VALUES})`;
+    await tx.query(sql, [
+      entry.tenantId,
+      entry.id,
+      // The caller's clock is the event time. Defaulting to the database's
+      // `now()` would misdate a record queued or retried after the fact.
+      entry.occurredAt,
+      JSON.stringify(entry.actor),
+      entry.operation,
+      entry.entity,
+      entry.entityId,
+      entry.before === null ? null : JSON.stringify(entry.before),
+      entry.after === null ? null : JSON.stringify(entry.after),
+      entry.diff === null ? null : JSON.stringify(entry.diff),
+      entry.reason ?? null,
+      entry.eSignature === undefined ? null : JSON.stringify(entry.eSignature),
+      entry.regoDecisionTrace ?? null,
+      anchor === null ? null : anchor.sequenceNumber,
+      anchor === null ? null : anchor.entryHash,
+    ]);
   }
 
   /**
@@ -399,6 +470,43 @@ export class PostgresAuditEmitter implements AuditEmitter {
     });
   }
 
+  /**
+   * Who took a child record away from its parent — a delete, or an update whose `after` names another
+   * parent — read from the rows {@link writeIn} wrote. Segregation of duties asks it, because a line
+   * the approver deleted leaves no line row carrying their name.
+   *
+   * `withheld` is true when a candidate row's parent reference is a redaction marker rather than an
+   * id: the trail then cannot say which parent the row belonged to, and the caller must treat the
+   * answer as unreadable rather than as "nobody removed anything". The read is bounded below by the
+   * parent's `created_at` less an hour — a child cannot have been taken from a parent that did not
+   * exist yet, and the hour absorbs clock skew between a replica's `occurred_at` and the database's
+   * stamp — so it rides `idx_audit_tenant_entity_occurred_at` rather than every row of the entity.
+   */
+  async childDetachments(query: ChildRemovalQuery): Promise<ChildDetachmentRows> {
+    return this.inScope(query.tenantId, "read", (tx) => this.childDetachmentsWithin(tx, query));
+  }
+
+  /** {@link childDetachments} in a transaction that already carries `query.tenantId`'s context. */
+  async childDetachmentsWithin(tx: PgConnection, query: ChildRemovalQuery): Promise<ChildDetachmentRows> {
+    const params: unknown[] = [query.tenantId, query.childEntity, query.parentField, query.parentId];
+    if (query.parentCreatedAt !== null) params.push(query.parentCreatedAt);
+    const sql =
+      `SELECT coalesce(array_agg(actor ->> 'userId') FILTER (WHERE before ->> $3 = $4` +
+      ` AND (after IS NULL OR after ->> $3 IS DISTINCT FROM $4)), '{}') AS removers,` +
+      ` coalesce(bool_or(jsonb_typeof(before -> $3) = 'object'), false) AS withheld` +
+      ` FROM ${this.table} WHERE tenant_id = $1::uuid AND entity = $2` +
+      (query.parentCreatedAt !== null ? ` AND occurred_at >= $5::timestamptz - interval '1 hour'` : "") +
+      ` AND (before ->> $3 = $4 OR jsonb_typeof(before -> $3) = 'object')`;
+    const row = (await tx.query(sql, params)).rows[0];
+    if (row === undefined) throw new Error("the child-removal read returned no row");
+    const removers: unknown = row["removers"];
+    const isRemover = (r: unknown): r is string | null => r === null || typeof r === "string";
+    if (!Array.isArray(removers) || !removers.every(isRemover)) {
+      throw new Error("the child-removal read returned a removers column that is not a text array");
+    }
+    return { removers, withheld: row["withheld"] === true };
+  }
+
   /** Shared filter construction for both list paths, so they can never drift apart. */
   private whereFor(scope: string | null, query: AuditLogQuery): {
     readonly conditions: readonly string[];
@@ -428,7 +536,7 @@ export class PostgresAuditEmitter implements AuditEmitter {
     query: AuditLogQuery = {},
   ): Promise<readonly AuditLogEntry[]> {
     const anchored = await this.listAnchoredForTenant(tenantId, query);
-    return anchored.map((a) => a.entry);
+    return anchored.rows.map((a) => a.entry);
   }
 
   /**
@@ -439,7 +547,7 @@ export class PostgresAuditEmitter implements AuditEmitter {
   async listAnchoredForTenant(
     tenantId: string,
     query: AuditLogQuery = {},
-  ): Promise<readonly AnchoredAuditEntry[]> {
+  ): Promise<AnchoredAuditRead> {
     return this.listAnchoredForScope(tenantId, query);
   }
 
@@ -455,7 +563,7 @@ export class PostgresAuditEmitter implements AuditEmitter {
   async listAnchoredForScope(
     scope: string | null,
     query: AuditLogQuery = {},
-  ): Promise<readonly AnchoredAuditEntry[]> {
+  ): Promise<AnchoredAuditRead> {
     const limit = clampLimit(query.limit);
     return this.inScope(scope, "read", async (tx) => {
       const { conditions, params } = this.whereFor(scope, query);
@@ -464,14 +572,19 @@ export class PostgresAuditEmitter implements AuditEmitter {
         `SELECT ${SELECT_COLUMNS} FROM ${this.table} WHERE ${conditions.join(" AND ")}` +
         ` ORDER BY occurred_at DESC, id DESC LIMIT $${params.length}`;
       const result = await tx.query(sql, params);
-      const out: AnchoredAuditEntry[] = [];
-      for (const row of result.rows) {
-        // A row the current contract cannot represent is dropped rather than
-        // failing the whole read: an old record must not hide every newer one.
-        const entry = tryAuditEntryFromRow(row);
-        if (entry !== null) out.push({ entry, anchor: anchorFromRow(row) });
-      }
-      return out;
+      // The old comment here was right about throwing and wrong about dropping: *"an old record
+      // must not hide every newer one"* argues against taking the page down, and then dropped the
+      // row, which is the same silence one layer in. This read's consumer is the anchor check — the
+      // only detector there is for an edited audit row — so a dropped row is a row the detector is
+      // never asked about, and rewriting one into a shape the contract refuses (blanking
+      // `operation`, which no CHECK constrains) was *easier* than rewriting it into a valid one
+      // that `hash_mismatch` catches. The refused rows come back beside the readable ones.
+      const read = readRowsWithUnreadable(
+        result.rows,
+        (row) => ({ entry: auditEntryFromRow(row), anchor: anchorFromRow(row) }),
+        (row) => textIdentity(row, "id"),
+      );
+      return { rows: read.records, unreadable: read.unreadable };
     });
   }
 

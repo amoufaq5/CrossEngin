@@ -16,8 +16,51 @@ export const SESSION_COOKIE = "operate_session";
 /** Where an unauthenticated request is sent. */
 export const LOGIN_PATH = "/login";
 
+/**
+ * The public access-request form (ADR-0464): the one page besides the login that a browser with no
+ * session must reach, because the person on it has no workspace yet. `middleware.ts` excludes it
+ * from the gate and `AppChrome` renders it without the authenticated shell.
+ */
+export const REQUEST_ACCESS_PATH = "/request-access";
+
 /** The query parameter carrying where an unauthenticated request was going. */
 export const NEXT_PARAM = "next";
+
+/**
+ * The query parameter the login page reads to say how the last sign-out ended (ADR-0448 Q8, closed
+ * by ADR-0478). `/api/auth/logout` always clears this browser's cookie and answers `{ok, ended}`,
+ * where `ended` is whether operate-server also revoked the session server-side. When it did not,
+ * the token is still valid until its TTL for anyone holding a copy — so a person who signed out on a
+ * shared machine is told, rather than shown a login form that reads as "you are fully signed out".
+ */
+export const SIGNED_OUT_PARAM = "signed_out";
+
+/** The one value `SIGNED_OUT_PARAM` carries: signed out here, the server session still open. */
+export const SIGNED_OUT_SESSION_OPEN = "session_open";
+
+export const SIGNED_OUT_SESSION_OPEN_NOTICE =
+  "You are signed out in this browser, but the server session could not be ended. It stays valid " +
+  "until it expires at its time limit, so if this was a shared computer, sign in and out again, or " +
+  "ask an administrator to revoke your sessions.";
+
+/**
+ * Where a sign-out goes, from the logout handler's body. Only an explicit `ended: false` adds the
+ * notice: a body this build cannot read says nothing either way, and inventing a warning from it
+ * would be a claim about the server nobody made. The handler also answers `false` when the browser
+ * held no session cookie at all; the sign-out button is only reachable signed in, so that arm is not
+ * one a person meets from the shell.
+ */
+export function signOutDestination(body: unknown): string {
+  const ended = typeof body === "object" && body !== null && "ended" in body ? body.ended : undefined;
+  return ended === false ? `${LOGIN_PATH}?${SIGNED_OUT_PARAM}=${SIGNED_OUT_SESSION_OPEN}` : LOGIN_PATH;
+}
+
+/** The notice the login page shows for a `location.search`, or `null`. */
+export function signOutNotice(search: string): string | null {
+  return new URLSearchParams(search).get(SIGNED_OUT_PARAM) === SIGNED_OUT_SESSION_OPEN
+    ? SIGNED_OUT_SESSION_OPEN_NOTICE
+    : null;
+}
 
 export interface SessionCookieOptions {
   readonly httpOnly: true;
@@ -63,20 +106,41 @@ export function sessionMaxAgeSeconds(expiresAt: string, now: Date = new Date()):
   return seconds > 0 ? seconds : null;
 }
 
+// A reserved name (RFC 2606) so no real origin can ever equal it: the parse only has to say
+// whether the input stayed relative to *some* origin, and which one does not matter.
+const NEXT_PATH_BASE = "https://next-path.invalid";
+const NEXT_PATH_BASE_ORIGIN = new URL(NEXT_PATH_BASE).origin;
+
 /**
  * The destination a `?next=` names, or `/`.
  *
  * A `?next=` is attacker-supplied input to a navigation this app performs, so only a path on
- * this origin is admitted. `//evil.test` and `/\evil.test` are both refused and neither is
- * theoretical: a browser reads a protocol-relative URL as absolute, and Chrome normalises the
- * backslash form into it. One definition because the middleware and the login form both
+ * this origin is admitted. One definition because the middleware and the login form both
  * decide where to send a browser, and a laxer copy in either is the whole hole.
+ *
+ * The decision is made on what a browser will do with the string, not on its first characters.
+ * The WHATWG URL parser deletes tab, CR and LF anywhere and reads `\` as `/`, so `/\t/evil.test`
+ * (which is what `?next=/%09/evil.test` decodes to) passed a check on `raw.charAt(1)` and
+ * navigated to `https://evil.test/` — and dot-segment removal turns `/.//evil.test` into the
+ * pathname `//evil.test`, which a check on the raw input cannot see at all. So the input is parsed
+ * with the same parser, the result must stay on the base origin, and what is returned is the
+ * parser's own serialization re-checked for a leading `//`: the caller hands a browser exactly the
+ * string that was judged. Any control character, space or backslash in the input is refused
+ * outright rather than normalised, because a legitimate `next` never carries one.
  */
 export function safeNextPath(raw: string | null | undefined): string {
   if (raw === undefined || raw === null) return "/";
   if (!raw.startsWith("/")) return "/";
-  const second = raw.charAt(1);
-  if (second === "/" || second === "\\") return "/";
-  if (raw.startsWith(LOGIN_PATH)) return "/";
-  return raw;
+  if (/[\u0000-\u0020\u007f\\]/.test(raw)) return "/";
+  let parsed: URL;
+  try {
+    parsed = new URL(raw, NEXT_PATH_BASE);
+  } catch {
+    return "/";
+  }
+  if (parsed.origin !== NEXT_PATH_BASE_ORIGIN) return "/";
+  const path = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  if (!path.startsWith("/") || path.startsWith("//")) return "/";
+  if (parsed.pathname.startsWith(LOGIN_PATH)) return "/";
+  return path;
 }

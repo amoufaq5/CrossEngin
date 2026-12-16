@@ -7,7 +7,9 @@ import {
   applyTenantManifestSchema,
   resolveTenantSchema,
   TENANT_SCHEMA_LOCK_SQL,
+  tenantSchemaServingGrants,
 } from "./tenant-schema-apply.js";
+import { SEARCH_FUNCTION_PRESENT_ROW, SEARCH_FUNCTION_PROBE_MATCH } from "./search-function.js";
 import { tenantSchemaName } from "./tenant-schema.js";
 
 const TENANT = "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8";
@@ -85,6 +87,18 @@ function capturePg(
       }
       if (sql.includes("pg_catalog.format_type")) {
         return { rows: introspectRows, rowCount: introspectRows.length };
+      }
+      // The search-function probe, matched on `to_regprocedure`, which no other statement on this
+      // path names. Answered as `matches`, which is the state a second activation is in.
+      //
+      // Needed because the fallback below is `{rows: []}`, and that is precisely how a real database
+      // reports *the function does not exist* — `to_regprocedure` answers NULL rather than raising.
+      // Without this arm `ensureColumnStoreExtensions` refuses before the transaction opens, so every
+      // test here would be exercising that refusal rather than the application it is about: a fake
+      // answering a statement it cannot really serve (ADR-0363). It sits after `failOn`, so a test
+      // that wants the refusal can still produce it.
+      if (sql.includes(SEARCH_FUNCTION_PROBE_MATCH)) {
+        return { rows: [SEARCH_FUNCTION_PRESENT_ROW], rowCount: 1 };
       }
       return { rows: [], rowCount: 0 };
     }) as PgConnection["query"],
@@ -184,10 +198,9 @@ describe("applyTenantManifestSchema", () => {
     const all = cap.sql();
     const begin = all.indexOf("BEGIN");
     const commit = all.indexOf("COMMIT");
-    const drop = all.findIndex((s) => s.startsWith("DROP POLICY"));
-    const policy = all.findIndex((s) => s.startsWith("CREATE POLICY"));
+    const policy = all.findIndex((s) => s.includes("CREATE POLICY"));
     expect(begin).toBeGreaterThanOrEqual(0);
-    expect(drop).toBeGreaterThan(begin);
+    expect(policy).toBeGreaterThan(begin);
     expect(policy).toBeLessThan(commit);
     expect(sqls).not.toBe(all);
   });
@@ -248,16 +261,21 @@ describe("applyTenantManifestSchema", () => {
     expect(b.changes).toEqual([]);
     expect(b.statements).toEqual(a.statements);
     // Every CREATE is guarded, and the two that are not (`CREATE POLICY`,
-    // `ADD CONSTRAINT`) are each preceded by their own `DROP … IF EXISTS`.
+    // `ADD CONSTRAINT`) each sit in one `DO` block behind their own `DROP … IF EXISTS`, so the
+    // pair is one statement and never two.
     for (const stmt of b.statements) {
       if (/^CREATE (SCHEMA|TABLE|INDEX)\b/.test(stmt) || stmt.includes("ADD COLUMN")) {
         expect(stmt, stmt).toContain("IF NOT EXISTS");
       }
     }
-    for (const [i, stmt] of b.statements.entries()) {
-      if (/^CREATE POLICY\b/.test(stmt)) expect(b.statements[i - 1]).toMatch(/^DROP POLICY IF EXISTS/);
+    for (const stmt of b.statements) {
+      if (stmt.includes("CREATE POLICY")) {
+        expect(stmt).toMatch(/^DO \$ce_policy\$/);
+        expect(stmt.indexOf("DROP POLICY IF EXISTS")).toBeLessThan(stmt.indexOf("CREATE POLICY"));
+      }
       if (stmt.includes("ADD CONSTRAINT")) {
-        expect(b.statements[i - 1]).toMatch(/DROP CONSTRAINT IF EXISTS/);
+        expect(stmt).toMatch(/^DO \$ce_fk\$/);
+        expect(stmt.indexOf("DROP CONSTRAINT IF EXISTS")).toBeLessThan(stmt.indexOf("ADD CONSTRAINT"));
       }
     }
   });
@@ -358,6 +376,56 @@ describe("applyTenantManifestSchema", () => {
  * `ColumnMappedEntityStore.ensureSchema` — so `unique: true` was enforced for one and not the
  * other, which is the increment's own class one applier over.
  */
+describe("applyTenantManifestSchema — a declared schema owner (ADR-0491)", () => {
+  it("becomes the owner first thing in the transaction, so the schema and every table are its", async () => {
+    const cap = capturePg();
+    await applyTenantManifestSchema(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]), {
+      ownerRole: "crossengin_tenant_schemas",
+    });
+    const all = cap.sql();
+    const begin = all.indexOf("BEGIN");
+    // SET LOCAL, so the role ends with the transaction and cannot leak onto a pooled connection.
+    expect(all[begin + 1]).toBe('SET LOCAL ROLE "crossengin_tenant_schemas"');
+    expect(all.indexOf('SET LOCAL ROLE "crossengin_tenant_schemas"')).toBeLessThan(
+      all.findIndex((s) => s.startsWith("CREATE SCHEMA")),
+    );
+  });
+
+  it("grants the session role what the store issues, after every table and index, inside the transaction", async () => {
+    const cap = capturePg();
+    const result = await applyTenantManifestSchema(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]), {
+      ownerRole: "crossengin_tenant_schemas",
+    });
+    const all = cap.sql();
+    const grants = tenantSchemaServingGrants(SCHEMA);
+    expect(grants).toEqual([
+      `GRANT USAGE ON SCHEMA "${SCHEMA}" TO SESSION_USER;`,
+      `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "${SCHEMA}" TO SESSION_USER;`,
+    ]);
+    const first = all.indexOf(grants[0] ?? "");
+    expect(first).toBeGreaterThan(all.findIndex((s) => s.includes("CREATE POLICY")));
+    expect(first).toBeLessThan(all.indexOf("COMMIT"));
+    expect(all.indexOf(grants[1] ?? "")).toBe(first + 1);
+    // What ran is what an operator reads back, so the grants are in it.
+    expect(result.statements.slice(-2)).toEqual(grants);
+  });
+
+  it("issues neither the role change nor the grants without one — the serving role owns, as before", async () => {
+    const cap = capturePg();
+    await applyTenantManifestSchema(cap.conn, TENANT, manifestOf([ACCOUNT]));
+    expect(cap.sql().some((s) => s.startsWith("SET LOCAL ROLE"))).toBe(false);
+    expect(cap.sql().some((s) => s.includes("TO SESSION_USER"))).toBe(false);
+  });
+
+  it("refuses an owner name it would have to quote into nonsense, before any statement", async () => {
+    const cap = capturePg();
+    await expect(
+      applyTenantManifestSchema(cap.conn, TENANT, manifestOf([ACCOUNT]), { ownerRole: 'x"; DROP' }),
+    ).rejects.toThrow();
+    expect(cap.sql()).toEqual([]);
+  });
+});
+
 describe("applyTenantManifestSchema — declared uniqueness", () => {
   const PRODUCT: Entity = {
     name: "Product",
@@ -405,7 +473,7 @@ describe("applyTenantManifestSchema — declared uniqueness", () => {
     // field added by a later manifest gets its column from the additive pass, so an index issued
     // before that pass would name a column that does not exist yet.
     const lastAddColumn = all.map((s) => s.includes("ADD COLUMN")).lastIndexOf(true);
-    const lastPolicy = all.map((s) => s.startsWith("CREATE POLICY")).lastIndexOf(true);
+    const lastPolicy = all.map((s) => s.includes("CREATE POLICY")).lastIndexOf(true);
     const firstUnique = all.findIndex((s) => s.startsWith("CREATE UNIQUE INDEX"));
     expect(lastAddColumn).toBeGreaterThanOrEqual(0);
     expect(firstUnique).toBeGreaterThan(lastAddColumn);
@@ -434,6 +502,27 @@ describe("applyTenantManifestSchema — declared uniqueness", () => {
     expect(result.uniqueIndexRefusals[0]?.entity).toBe("Product");
     expect(result.uniqueIndexRefusals[0]?.sql).toContain('"product_sku_uniq"');
     expect(result.uniqueIndexRefusals[0]?.detail).toContain("could not create unique index");
+    expect(result.uniqueIndexRefusals[0]?.field).toBe("sku");
+    expect(result.uniqueIndexRefusals[0]?.cause).toBe("duplicates");
+  });
+
+  it("calls a lock or statement timeout timed_out and anything else other, never duplicates", async () => {
+    // ADR-0474: every refusal used to be reported as duplicates, so an operator told to deduplicate
+    // a table that holds none. The cause comes from the SQLSTATE and only `23505` is duplicates.
+    const raising = (err: unknown) => (sql: string) =>
+      sql.startsWith("CREATE UNIQUE INDEX") && sql.includes('"sku"') ? (err as Error) : null;
+    const lock = Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" });
+    const stmt = Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
+    const other = Object.assign(new Error("permission denied for table product"), { code: "42501" });
+    for (const [err, cause] of [
+      [lock, "timed_out"],
+      [stmt, "timed_out"],
+      [other, "other"],
+    ] as const) {
+      const cap = capturePg([], raising(err));
+      const result = await applyTenantManifestSchema(cap.conn, TENANT, manifestOf([PRODUCT]));
+      expect(result.uniqueIndexRefusals.map((r) => [r.field, r.cause])).toEqual([["sku", cause]]);
+    }
   });
 
   it("rolls back to the savepoint, so the refusal does not abort the transaction", async () => {

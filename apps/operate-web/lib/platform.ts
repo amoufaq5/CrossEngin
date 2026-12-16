@@ -5,7 +5,28 @@
 
 import { handleUnauthorized } from "@/lib/unauthorized";
 
-export type TenantStatus = "active" | "suspended" | "archived" | "deleted";
+/**
+ * All five, which is what the server has had since ADR-0334 added `pending_deletion`.
+ *
+ * This was four, and the two consequences were live rather than cosmetic: the type was simply
+ * **false about the wire**, so a tenant awaiting an Article 17 erasure rendered its raw status
+ * through a `TenantStatus`-typed field that said it could not exist; and the list page's filter
+ * offered the four it knew, so such a tenant was **unfindable** — the one state in which an
+ * operator most wants to find a tenant is the one the console could not ask for.
+ *
+ * `pending_deletion` deliberately carries no action in the console. `TENANT_STATUS_TRANSITIONS` has
+ * no set targeting it and `CONSOLE_ACTION` has three non-null entries for that reason: a tenant
+ * reaches it through the deletion-request route and leaves it the same way, so a button here would
+ * be a second route to a state machine that already has one.
+ */
+export const TENANT_STATUSES = [
+  "active",
+  "suspended",
+  "archived",
+  "pending_deletion",
+  "deleted",
+] as const;
+export type TenantStatus = (typeof TENANT_STATUSES)[number];
 
 export interface Tenant {
   readonly id: string;
@@ -25,13 +46,14 @@ export interface TenantPage {
   readonly nextCursor: string | null;
 }
 
-export interface TenantCounts {
-  readonly active: number;
-  readonly suspended: number;
-  readonly archived: number;
-  readonly deleted: number;
-  readonly total: number;
-}
+/**
+ * Derived from `TENANT_STATUSES` rather than hand-listed, because the hand-listed version named
+ * four of the five and so had no figure for `pending_deletion` at all — the state ADR-0334 added to
+ * the lifecycle and ADR-0363 made the request path enforce. The server's `TenantStatusCounts` is
+ * `Readonly<Record<TenantStatus, number>> & {total}`, so it has always *sent* five, and the only
+ * thing missing was a type that admitted the fifth and a tile that read it.
+ */
+export type TenantCounts = Readonly<Record<TenantStatus, number>> & { readonly total: number };
 
 export type TenantAction = "suspend" | "archive" | "reactivate";
 
@@ -49,10 +71,13 @@ export interface CreateTenantBody {
  */
 export class PlatformError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** The body's `error` code, when it carried one — what tells a role refusal from another 403. */
+  readonly code: string | null;
+  constructor(status: number, message: string, code: string | null = null) {
     super(message);
     this.name = "PlatformError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -64,11 +89,19 @@ function apiPath(suffix = ""): string {
  * Reads a non-2xx response body and extracts the best human message from an
  * RFC 9457 problem document ({ detail | title | message }), falling back to the
  * raw text or status line. Throws a PlatformError carrying the status.
+ *
+ * Exported because `lib/users.ts` reads the *same* problem documents from the same API through the
+ * same proxy, and its routes answer the same `{error, detail}` shape. A second copy there would be
+ * the one place the two could disagree about which key carries the human message — and the
+ * 401-redirect side effect is the half that must not be forgotten, since a module that omitted it
+ * would leave an expired session rendering "Request failed (401)" on every panel instead of
+ * sending the viewer to the login.
  */
-async function throwProblem(res: Response): Promise<never> {
-  // The single error path of this module's three requests, so one call covers all of them.
+export async function throwProblem(res: Response): Promise<never> {
+  // The single error path of every request in this module and in lib/users.ts.
   handleUnauthorized(res);
   let message = res.statusText || `Request failed (${res.status})`;
+  let code: string | null = null;
   try {
     const text = await res.text();
     if (text !== "") {
@@ -79,6 +112,7 @@ async function throwProblem(res: Response): Promise<never> {
           message?: unknown;
           error?: unknown;
         };
+        if (typeof body.error === "string" && body.error.trim() !== "") code = body.error;
         const picked = body.detail ?? body.title ?? body.message ?? body.error;
         message = typeof picked === "string" && picked.trim() !== "" ? picked : text;
       } catch {
@@ -88,7 +122,7 @@ async function throwProblem(res: Response): Promise<never> {
   } catch {
     // keep the status-line fallback
   }
-  throw new PlatformError(res.status, message);
+  throw new PlatformError(res.status, message, code);
 }
 
 async function getJson<T>(suffix: string): Promise<T> {
@@ -151,4 +185,186 @@ export async function setTenantStatus(
 export async function platformStats(): Promise<TenantCounts> {
   const json = await getJson<{ counts: TenantCounts }>("/stats");
   return json.counts;
+}
+
+/** The server's `StarterChartReport` (ADR-0465), field for field. */
+export interface StarterChartReport {
+  readonly outcome: StarterChartOutcome;
+  readonly version: string;
+  readonly created: readonly string[];
+  readonly existing: readonly string[];
+  readonly refused: ReadonlyArray<{ readonly code: string; readonly status: number; readonly error: string }>;
+  readonly settingsFilled: readonly string[];
+  readonly settingsSkipped: ReadonlyArray<{
+    readonly key: string;
+    readonly code: string;
+    readonly reason: StarterSettingSkipReason;
+  }>;
+  /** `null` when the check could not run, which is not the same as having found none. */
+  readonly settingsDangling: ReadonlyArray<{ readonly key: string; readonly code: string }> | null;
+  /**
+   * What the run did about `finance.taxRemittancePosting` (ADR-0467). Optional because a server
+   * that predates that ADR sends nothing; `null` means nothing was decided.
+   */
+  readonly remittancePosting?: StarterRemittancePosting | null;
+  /** The error's name when the settings could not be written. */
+  readonly settingsError?: string;
+}
+
+export type StarterRemittancePosting =
+  | "filled"
+  | "already_set"
+  | "skipped_existing_tenant"
+  | "skipped_returns_outstanding"
+  | "skipped_functional_currency_undeclared"
+  | "skipped_unwired";
+
+const REMITTANCE_POSTING_SENTENCE: Record<StarterRemittancePosting, string> = {
+  filled: "Tax returns now post their remittance when marked paid.",
+  already_set: "Tax remittance posting was already chosen and was left as it is.",
+  skipped_existing_tenant:
+    "Tax remittance posting was left unchanged: this is not a new workspace, so its admin chooses it in Settings.",
+  skipped_returns_outstanding:
+    "Tax remittance posting was left unchanged: a return is already filed or paid outside a posting, so its remittance may have been journalled by hand.",
+  skipped_functional_currency_undeclared:
+    "Tax remittance posting was left unchanged: the workspace has no default currency.",
+  skipped_unwired: "Tax remittance posting is not available on this deployment.",
+};
+
+export type StarterChartOutcome =
+  | "complete"
+  | "partial"
+  | "refused"
+  | "not_served"
+  | "duplicates_present"
+  | "settings_unwritten";
+
+export type StarterSettingSkipReason = "type_mismatch" | "archived" | "not_postable" | "duplicated" | "absent";
+
+/** What a chart report says, in words. One reader for the approval banner and the tenant panel, so the two cannot disagree. */
+export interface StarterChartDescription {
+  readonly complete: boolean;
+  readonly headline: string;
+  readonly counts: string;
+  readonly details: readonly string[];
+}
+
+const SKIP_REASON_SENTENCE: Readonly<Record<StarterSettingSkipReason, (code: string) => string>> = {
+  type_mismatch: (code) => `the existing account ${code} is of a different type than the chart's`,
+  archived: (code) => `the existing account ${code} is archived`,
+  not_postable: (code) => `the existing account ${code} is not postable`,
+  duplicated: (code) => `more than one account carries code ${code}`,
+  absent: (code) => `the account ${code} was removed while the chart was being created`,
+};
+
+export function describeStarterChart(report: StarterChartReport): StarterChartDescription {
+  const counts =
+    `${report.created.length} created · ${report.existing.length} already present · ` +
+    `${report.refused.length} refused · ${report.settingsFilled.length} finance settings filled`;
+  const refusedLine =
+    report.refused.length === 0
+      ? []
+      : [`Refused: ${report.refused.map((r) => `${r.code} (${r.status} ${r.error})`).join(", ")}.`];
+  const allForbidden = report.refused.length > 0 && report.refused.every((r) => r.status === 403 && r.error === "forbidden");
+  // A per-account 403 is the write path refusing the role the chart is written as, not the
+  // operator: the route itself already admitted them.
+  const forbiddenCause =
+    "The role this deployment writes the chart as (--job-actor-role) may not create LedgerAccount; " +
+    "an operator fixes that flag.";
+  const skipped = report.settingsSkipped.map(
+    (s) => `${s.key} left unset: ${SKIP_REASON_SENTENCE[s.reason](s.code)}, so the setting was left for you to choose.`,
+  );
+  const dangling =
+    report.settingsDangling === null
+      ? ["Whether every finance setting names an existing account could not be checked."]
+      : report.settingsDangling.map((d) => `${d.key} names account ${d.code}, which does not exist.`);
+  const inPlace = report.created.length + report.existing.length;
+  const remittance =
+    report.remittancePosting === undefined || report.remittancePosting === null
+      ? []
+      : [REMITTANCE_POSTING_SENTENCE[report.remittancePosting]];
+
+  switch (report.outcome) {
+    case "complete":
+      return {
+        complete: true,
+        headline: `${inPlace} ledger accounts in place, finance settings set.`,
+        counts,
+        details: remittance,
+      };
+    case "partial":
+      return {
+        complete: false,
+        headline:
+          report.refused.length > 0
+            ? `The chart is only partly in place (${inPlace} accounts).`
+            : report.settingsSkipped.length === 0 && report.settingsDangling === null
+              ? `${inPlace} ledger accounts in place; whether every finance setting names an existing account could not be checked.`
+              : `${inPlace} ledger accounts in place; some finance settings need a choice.`,
+        counts,
+        details: [...refusedLine, ...(allForbidden ? [forbiddenCause] : []), ...skipped, ...dangling, ...remittance],
+      };
+    case "refused":
+      return {
+        complete: false,
+        headline: "No account was created: every account in the chart was refused.",
+        counts,
+        details: allForbidden
+          ? [`${forbiddenCause} Until then a second run gives the same answer.`]
+          : refusedLine,
+      };
+    case "not_served":
+      return {
+        complete: false,
+        headline: "Nothing was created: this deployment does not serve ledger accounts.",
+        counts,
+        details: [],
+      };
+    case "duplicates_present":
+      return {
+        complete: false,
+        headline:
+          (report.created.length > 0
+            ? `${report.created.length} accounts were created, then no finance setting was written`
+            : "Nothing was written") +
+          ": more than 1,000 accounts carry the chart's codes — duplicates; remove them first.",
+        counts,
+        details: [],
+      };
+    case "settings_unwritten":
+      return {
+        complete: false,
+        headline:
+          report.settingsError === "SettingsRowUnreadable"
+            ? `${inPlace} accounts are in place; this workspace's stored settings are unreadable — its admin ` +
+              "replaces them in Settings, signed in to the workspace, then Create starter chart of accounts " +
+              "is run again."
+            : `${inPlace} accounts are in place; the finance settings could not be written ` +
+              `(${report.settingsError ?? "unknown"}).`,
+        counts,
+        details: refusedLine,
+      };
+  }
+}
+
+export interface StarterChartProvisioning {
+  readonly tenantId: string;
+  readonly provisioningId: string;
+  readonly starterChart: StarterChartReport;
+}
+
+/**
+ * Creates the starter chart of accounts the tenant lacks and points its unset finance account codes
+ * at it (ADR-0465). Idempotent on the server, so it is also how a partly refused chart is finished.
+ * The body must be `{}`: the server parses it `.strict()` and the chart takes no options. A tenant
+ * that is not active is a 409 `tenant_not_active`, which the caller names rather than retries.
+ */
+export async function provisionStarterChart(id: string): Promise<StarterChartProvisioning> {
+  const res = await fetch(apiPath(`/tenants/${encodeURIComponent(id)}/starter-chart`), {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: "{}",
+  });
+  if (!res.ok) await throwProblem(res);
+  return (await res.json()) as StarterChartProvisioning;
 }

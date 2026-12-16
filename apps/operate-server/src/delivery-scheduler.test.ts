@@ -45,6 +45,15 @@ class FakeStore implements DeliveryStoreLike {
   claims: ClaimedDispatch[] = [];
   claimCalls = 0;
   readonly advances: DispatchAdvanceUpdate[] = [];
+  /** The lease the drain paces its heartbeat by; the default, as the real store's. */
+  claimLeaseMs = 600_000;
+  readonly renewals: string[] = [];
+  /** `true` unless a test says the claim was taken away. */
+  renewalOutcome = true;
+  async renewClaim(_t: string, rowId: string): Promise<boolean> {
+    this.renewals.push(rowId);
+    return this.renewalOutcome;
+  }
   async claimQueued(): Promise<readonly ClaimedDispatch[]> {
     this.claimCalls += 1;
     return this.claims;
@@ -59,12 +68,21 @@ class FakeStore implements DeliveryStoreLike {
   async dueRetries(): Promise<readonly DueRetry[]> {
     return [];
   }
+  async reconcile(): Promise<unknown> {
+    return undefined;
+  }
+  async attemptedRecipients(): Promise<ReadonlySet<string>> {
+    return new Set();
+  }
+  async unsettledSending(): Promise<readonly string[]> {
+    return [];
+  }
 }
 
 const resolver: RecipientResolverLike = {
   async resolveAudience() {
     return [
-      { userId: USER, email: "a@x.test", displayName: null, primaryRole: "erp_admin", secondaryRoles: [] },
+      { userId: USER, email: "a@x.test", phoneE164: null, displayName: null, primaryRole: "erp_admin", secondaryRoles: [] },
     ];
   },
   async preferencesFor() {
@@ -93,7 +111,16 @@ class FakeIntervalScheduler implements IntervalScheduler {
 }
 
 function drainOptions(store: DeliveryStoreLike): DeliveryDrainOptions {
-  return { store, resolver, senders: new SenderRegistry([new InAppSender()]), clock: () => NOW };
+  return {
+    store,
+    resolver,
+    senders: new SenderRegistry([new InAppSender()]),
+    clock: () => NOW,
+    // Discards the finding: this file's `FakeStore` hands back already-parsed records, so no row
+    // here can be refused. Named for `delivery-drain.test.ts`' reason — the parameter is required
+    // so a caller cannot forget it, and a test that discards a report should say so.
+    onUnreadable: () => undefined,
+  };
 }
 
 describe("delivery-scheduler", () => {
@@ -225,6 +252,10 @@ describe("delivery-scheduler", () => {
       recordAttempt: (t, r, a) => store.recordAttempt(t, r, a),
       advance: (t, r, u) => store.advance(t, r, u),
       dueRetries: () => store.dueRetries(),
+      reconcile: () => store.reconcile(),
+      attemptedRecipients: () => store.attemptedRecipients(),
+      unsettledSending: () => store.unsettledSending(),
+      renewClaim: (t, r) => store.renewClaim(t, r),
     };
     const s = new DeliveryScheduler({
       drain: drainOptions(slow),
@@ -278,6 +309,8 @@ describe("delivery-scheduler", () => {
 describe("delivery-scheduler — assembly", () => {
   function assemblyOptions(calls: string[]): DigestAssemblyOptions {
     return {
+      // Discards the finding: the fake `dueForAssembly` returns `[]`, so no row can be refused.
+      onUnreadable: () => undefined,
       digests: {
         async dueForAssembly() {
           calls.push("due");

@@ -3,10 +3,17 @@ import {
   encodeKeyset,
   keysetOf,
   ListSurfaceUnserveable,
+  RecordIdConflict,
+  preconditionHolds,
+  withoutNullFields,
+  type ConditionalRemove,
+  type ConditionalUpdate,
   type EntityRecord,
   type ListPage,
   type ListQuery,
   type ListValueType,
+  type RowLock,
+  type UpdatePrecondition,
 } from "@crossengin/operate-runtime";
 
 import {
@@ -17,8 +24,15 @@ import {
   sqlColumn,
   type ListSqlAdapter,
 } from "./list-sql.js";
+import { rawFoldCall } from "./search-function.js";
 import { guardedTimestamptzCast } from "./temporal-sql.js";
-import { mergeRecord, resolveRecordId, type DocumentRow } from "./records.js";
+import { documentRecord, mergeRecord, resolveRecordId, type DocumentRow } from "./records.js";
+import {
+  checkReferences,
+  removeWithReferences,
+  rethrowDocumentUniqueViolation,
+  type DocumentIntegrityPlan,
+} from "./document-integrity.js";
 
 const FIELD_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -39,7 +53,7 @@ export async function listOp(
     `SELECT document FROM ${table} WHERE tenant_id = $1 AND entity = $2 ORDER BY created_at, record_id`,
     [tenantId, entity],
   );
-  return res.rows.map((r) => r.document);
+  return res.rows.map((r) => documentRecord(r.document));
 }
 
 export async function listPageOp(
@@ -58,6 +72,14 @@ export async function listPageOp(
   const valueTypes = query.valueTypes;
   const valueTypeOf = (field: string): ListValueType => valueTypes?.get(field) ?? "text";
   const adapter: ListSqlAdapter = {
+    // No trigram index exists on `meta.operate_entity_records` — it declares one btree on
+    // `(tenant_id, entity)` and no GIN index of any kind — and `pg_trgm` is created nowhere for this
+    // store, so the wrapper's per-row call would be pure cost: measured 170.1 ms -> 715.5 ms for a
+    // 4-field `?q=` matching nothing over 200,000 rows. `rawFoldCall` is still the pinned
+    // two-argument form, and is itself faster than the one-argument `unaccent` it replaces
+    // (42.4 ms against 58.0 ms single-field). Whatever gives this store an index must delete this
+    // line in the same increment, because it is what makes the predicate unindexable.
+    foldText: (sql) => rawFoldCall(sql),
     columnExpr: (field) => {
       // The JSONB store holds plaintext, so there is no encryption arm here: a field it cannot
       // express is one whose name cannot be interpolated into a JSON path at all. Note what it
@@ -115,7 +137,7 @@ export async function listPageOp(
     `SELECT document FROM ${table} WHERE ${where} ORDER BY ${orderBy} LIMIT ${limitParam}`,
     params,
   );
-  const rows = res.rows.map((r) => r.document);
+  const rows = res.rows.map((r) => documentRecord(r.document));
   const hasMore = rows.length > query.limit;
   const records = hasMore ? rows.slice(0, query.limit) : rows;
   const last = records[records.length - 1];
@@ -134,7 +156,35 @@ export async function getOp(
     `SELECT document FROM ${table} WHERE tenant_id = $1 AND entity = $2 AND record_id = $3 LIMIT 1`,
     [tenantId, entity, id],
   );
-  return res.rows[0]?.document ?? null;
+  const document = res.rows[0]?.document;
+  return document === undefined ? null : documentRecord(document);
+}
+
+/**
+ * The row-lock clause for each mode. `exclusive` is `FOR NO KEY UPDATE` rather than `FOR UPDATE`:
+ * it is the lock the transition's own `UPDATE` takes, it conflicts with `FOR SHARE`, and unlike
+ * `FOR UPDATE` it does not block the `FOR KEY SHARE` another transaction's reference check takes —
+ * a payment naming an invoice need not wait for that invoice's transition.
+ */
+export const ROW_LOCK_CLAUSE: Readonly<Record<RowLock, string>> = {
+  share: "FOR SHARE",
+  exclusive: "FOR NO KEY UPDATE",
+};
+
+export async function getLockedOp(
+  tx: PgConnection,
+  table: string,
+  tenantId: string,
+  entity: string,
+  id: string,
+  lock: RowLock,
+): Promise<EntityRecord | null> {
+  const res = await tx.query<DocumentRow>(
+    `SELECT document FROM ${table} WHERE tenant_id = $1 AND entity = $2 AND record_id = $3 ${ROW_LOCK_CLAUSE[lock]}`,
+    [tenantId, entity, id],
+  );
+  const document = res.rows[0]?.document;
+  return document === undefined ? null : documentRecord(document);
 }
 
 export async function createOp(
@@ -143,14 +193,42 @@ export async function createOp(
   tenantId: string,
   entity: string,
   record: EntityRecord,
+  integrity: DocumentIntegrityPlan | null = null,
 ): Promise<EntityRecord> {
   const id = resolveRecordId(record);
-  const stored: EntityRecord = { ...record, id };
-  await tx.query(
-    `INSERT INTO ${table} (tenant_id, entity, record_id, document) VALUES ($1, $2, $3, $4::jsonb)`,
-    [tenantId, entity, id, JSON.stringify(stored)],
-  );
+  const stored: EntityRecord = withoutNullFields({ ...record, id });
+  await checkReferences(tx, table, integrity, tenantId, entity, stored, null);
+  try {
+    await tx.query(
+      `INSERT INTO ${table} (tenant_id, entity, record_id, document) VALUES ($1, $2, $3, $4::jsonb)`,
+      [tenantId, entity, id, JSON.stringify(stored)],
+    );
+  } catch (err) {
+    if (isDocumentRecordKeyViolation(err)) throw new RecordIdConflict(entity, id);
+    rethrowDocumentUniqueViolation(integrity, err);
+  }
   return stored;
+}
+
+/**
+ * The catalog's unique constraint on `(tenant_id, entity, record_id)` — the record's own key on this
+ * store, since `meta.operate_entity_records`' primary key is a surrogate `id` that no caller names.
+ * Spelled here because this package does not import the catalog at runtime; `entity-ops.test.ts`
+ * asserts it against `META_OPERATE_ENTITY_RECORDS`, so a rename there fails a test rather than
+ * turning the race's 409 back into a 500.
+ */
+export const DOCUMENT_RECORD_KEY_CONSTRAINT = "operate_entity_records_tenant_entity_record_key";
+
+/**
+ * Whether `err` is a `23505` on the record key: a second create of an id the tenant already holds
+ * for this entity. The create handler's pre-flight `get` cannot see an uncommitted row, so the loser
+ * of two concurrent creates arrives here (ADR-0417 Q2) and is told `id_conflict` rather than 500.
+ */
+export function isDocumentRecordKeyViolation(err: unknown): boolean {
+  return (
+    (err as { readonly code?: unknown } | null)?.code === "23505" &&
+    (err as { readonly constraint?: unknown }).constraint === DOCUMENT_RECORD_KEY_CONSTRAINT
+  );
 }
 
 export async function updateOp(
@@ -160,6 +238,7 @@ export async function updateOp(
   entity: string,
   id: string,
   patch: EntityRecord,
+  integrity: DocumentIntegrityPlan | null = null,
 ): Promise<EntityRecord | null> {
   const existing = await tx.query<DocumentRow>(
     `SELECT document FROM ${table} WHERE tenant_id = $1 AND entity = $2 AND record_id = $3 FOR UPDATE`,
@@ -167,12 +246,82 @@ export async function updateOp(
   );
   const current = existing.rows[0]?.document;
   if (current === undefined) return null;
-  const merged = mergeRecord(current, patch, id);
-  await tx.query(
-    `UPDATE ${table} SET document = $4::jsonb, updated_at = now() WHERE tenant_id = $1 AND entity = $2 AND record_id = $3`,
-    [tenantId, entity, id, JSON.stringify(merged)],
+  return writeMerged(tx, table, tenantId, entity, id, current, patch, integrity);
+}
+
+/**
+ * `updateOp` with a precondition, compared against the document this statement holds `FOR UPDATE`.
+ * Under READ COMMITTED a `SELECT … FOR UPDATE` that waited on a concurrent writer returns that
+ * writer's committed version, not the one this transaction saw earlier — so the comparison is
+ * against the newest row and the write cannot interleave with another, which is the whole point.
+ */
+export async function updateIfOp(
+  tx: PgConnection,
+  table: string,
+  tenantId: string,
+  entity: string,
+  id: string,
+  patch: EntityRecord,
+  expected: UpdatePrecondition,
+  integrity: DocumentIntegrityPlan | null = null,
+): Promise<ConditionalUpdate> {
+  const existing = await tx.query<DocumentRow>(
+    `SELECT document FROM ${table} WHERE tenant_id = $1 AND entity = $2 AND record_id = $3 FOR UPDATE`,
+    [tenantId, entity, id],
   );
+  const current = existing.rows[0]?.document;
+  if (current === undefined) return { kind: "not_found" };
+  if (!preconditionHolds(current, expected)) return { kind: "precondition_failed" };
+  return { kind: "updated", record: await writeMerged(tx, table, tenantId, entity, id, current, patch, integrity) };
+}
+
+async function writeMerged(
+  tx: PgConnection,
+  table: string,
+  tenantId: string,
+  entity: string,
+  id: string,
+  current: EntityRecord,
+  patch: EntityRecord,
+  integrity: DocumentIntegrityPlan | null,
+): Promise<EntityRecord> {
+  const merged = mergeRecord(current, patch, id);
+  await checkReferences(tx, table, integrity, tenantId, entity, merged, current);
+  try {
+    await tx.query(
+      `UPDATE ${table} SET document = $4::jsonb, updated_at = now() WHERE tenant_id = $1 AND entity = $2 AND record_id = $3`,
+      [tenantId, entity, id, JSON.stringify(merged)],
+    );
+  } catch (err) {
+    rethrowDocumentUniqueViolation(integrity, err);
+  }
   return merged;
+}
+
+/**
+ * `removeOp` with a precondition, compared against the document held `FOR UPDATE` — `updateIfOp`'s
+ * shape, and for its reason: a `SELECT … FOR UPDATE` that waited on a concurrent writer returns that
+ * writer's committed version, so a delete decided on a state another transaction has since moved
+ * matches nothing.
+ */
+export async function removeIfOp(
+  tx: PgConnection,
+  table: string,
+  tenantId: string,
+  entity: string,
+  id: string,
+  expected: UpdatePrecondition,
+  integrity: DocumentIntegrityPlan | null = null,
+): Promise<ConditionalRemove> {
+  const existing = await tx.query<DocumentRow>(
+    `SELECT document FROM ${table} WHERE tenant_id = $1 AND entity = $2 AND record_id = $3 FOR UPDATE`,
+    [tenantId, entity, id],
+  );
+  const current = existing.rows[0]?.document;
+  if (current === undefined) return { kind: "not_found" };
+  if (!preconditionHolds(current, expected)) return { kind: "precondition_failed" };
+  const removed = await removeOp(tx, table, tenantId, entity, id, integrity);
+  return removed ? { kind: "removed" } : { kind: "not_found" };
 }
 
 export async function removeOp(
@@ -181,7 +330,11 @@ export async function removeOp(
   tenantId: string,
   entity: string,
   id: string,
+  integrity: DocumentIntegrityPlan | null = null,
 ): Promise<boolean> {
+  if (integrity !== null && integrity.enforceReferences) {
+    return removeWithReferences(tx, table, integrity, tenantId, entity, id);
+  }
   const res = await tx.query(
     `DELETE FROM ${table} WHERE tenant_id = $1 AND entity = $2 AND record_id = $3`,
     [tenantId, entity, id],

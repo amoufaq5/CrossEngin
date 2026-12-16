@@ -2,8 +2,10 @@ import {
   PASSWORD_OUTCOME_ADMITS,
   PASSWORD_SCRYPT_DEFAULTS,
   type PasswordScryptParams,
+  type PepperSource,
   type PasswordVerifyOutcome,
   hashPassword,
+  parsePasswordHash,
   passwordHashIsStale,
   spendPasswordWork,
   verifyPassword,
@@ -12,6 +14,13 @@ import { z } from "zod";
 
 import type { CredentialRecord, PostgresCredentialStore } from "./credential-store.js";
 import type { RawHttpRequest, RawHttpResponse } from "./http.js";
+import {
+  LOGIN_ADMISSION_REFUSAL_STATUS,
+  type LoginAdmission,
+  type LoginAdmissionRefusal,
+} from "./login-admission.js";
+import { normalizeEmail } from "./platform-users.js";
+import { dedupedSessionRoles, roleNameIsScopeSafe, type SessionRoles } from "./token-mint.js";
 
 /**
  * `POST /v1/auth/token` -- the one surface that turns a password into a session token.
@@ -31,7 +40,15 @@ import type { RawHttpRequest, RawHttpResponse } from "./http.js";
  * Of those the first is the one that matters, and the KDF cost is **not** an acceptable substitute:
  * scrypt at the shipped parameters is ~130 ms on a libuv pool of 4 shared with fs and dns, so
  * treating the derivation as the limiter is a denial of service against the rest of the process.
- * Hence the per-user lockout, counted in SQL.
+ * Hence two bounds, both decided before any derivation: `LoginAdmission` caps how many
+ * verifications run at once across the process and per account, and the per-user lockout counts
+ * each attempt in SQL *before* evaluating it, so a burst of parallel guesses cannot outrun it.
+ *
+ * Neither is protection against credential stuffing. Behind the shipped Caddy every request
+ * arrives from one peer address and the edge is not declared trusted, so there is no per-source
+ * fact to key on: the lockout is per account, which means anyone who knows an address can lock it
+ * by spending the threshold of guesses each window. What the window buys is that the lock lapses
+ * and an attempt made while locked does not extend it.
  *
  * ## The one rule the whole module is built around
  *
@@ -75,11 +92,31 @@ export const LOGIN_REFUSALS = [
   "password_mismatch",
   "account_locked",
   "no_active_membership",
+  /**
+   * The membership exists, is active, and names a role the `scope` claim cannot carry.
+   *
+   * `no_active_membership`'s sibling and ADR-0369's only new refusal. It exists because the
+   * backstop it replaces was **worse than the fault it guarded**: `sessionScope` throws, the
+   * throw escaped `ctx.mint(outcome)` uncaught, and the login answered a **500 carrying the
+   * exception's message** -- on the one route whose entire design is that every refusal looks
+   * identical, and as a status clients retry for a condition no retry can fix. Found by the live
+   * run and not by a test, because every test supplies a well-formed role list.
+   *
+   * So the check moves into `verifyLogin`, where it takes the uniform 401 body like every other
+   * refusal and the detail reaches the operator through `onRefusal`. The mint's throw stays as a
+   * pure backstop that this path can no longer reach -- `dischargeAbac`'s shape, where the refusal
+   * sits before the call so a caller that forgets cannot get it wrong.
+   */
+  "membership_role_unusable",
 ] as const;
 export type LoginRefusal = (typeof LOGIN_REFUSALS)[number];
 
 /**
  * Whether a refusal should count against the lockout.
+ *
+ * Read by `verifyLogin` when it settles a reservation: the attempt is counted before its password
+ * is verified, and a refusal this map answers `false` for gives the reservation back. Only a
+ * refusal reached *after* the reservation is settled through it; the earlier ones never reserve.
  *
  * A total map rather than a condition, because the two that answer `false` are the two a condition
  * would get wrong. `credential_unreadable` must not count: a corrupt or foreign-format row would
@@ -103,6 +140,10 @@ export const REFUSAL_COUNTS_AGAINST_LOCKOUT: Readonly<Record<LoginRefusal, boole
     password_mismatch: true,
     account_locked: false,
     no_active_membership: false,
+    // The password was correct. This is a malformed membership, so counting it would lock a user
+    // out of an account whose credential they hold for a defect they cannot fix —
+    // `credential_unreadable`'s reasoning on the other side of the verification.
+    membership_role_unusable: false,
   });
 
 export type LoginOutcome =
@@ -110,20 +151,37 @@ export type LoginOutcome =
       readonly ok: true;
       readonly userId: string;
       readonly tenantId: string;
-      readonly role: string;
+      readonly roles: SessionRoles;
       /**
        * A hash re-derived under the deployment's current parameters, when the stored one was
        * produced under weaker ones -- `null` when there is nothing to upgrade. The caller stores
-       * it; see `verifyLogin` for why this is a correctness fix and not an optimisation.
+       * it; see `verifyLogin` for why this is a correctness fix and not an optimisation. `from` is
+       * the hash it replaces, so the store can refuse to overwrite a password changed in between.
        */
-      readonly rehashTo: string | null;
+      readonly rehash: { readonly from: string; readonly to: string } | null;
+      /** The session generation the row held when this login read it; the token carries it. */
+      readonly sessionEpoch: number;
     }
   | {
       readonly ok: false;
       readonly refusal: LoginRefusal;
       readonly userId: string | null;
       readonly detail: string;
+      /**
+       * Set on a counted wrong password, and only there: the attempt against a real account in a
+       * real tenant that the audit trail records. The figures are the reservation's own, so the
+       * record and the lockout cannot disagree about how many attempts there were.
+       */
+      readonly countedAttempt?: CountedLoginAttempt;
     };
+
+/** What the trail records about a wrong password. Never the password, never the hash. */
+export interface CountedLoginAttempt {
+  readonly tenantId: string;
+  readonly failedAttempts: number;
+  /** Non-null exactly when this attempt is the one that locked the account. */
+  readonly lockedUntil: string | null;
+}
 
 /* ------------------------------------------------------------------- lockout */
 
@@ -166,16 +224,24 @@ export function parseLoginLockout(attempts: number, seconds: number): LoginLocko
 
 /* ------------------------------------------------------------------ the check */
 
-/** Resolves the one role a session carries. Returns null when no active membership exists. */
+/**
+ * Resolves the roles a session carries. Returns null when no active membership exists.
+ *
+ * It answered one `string` until ADR-0369, which is where the membership's `secondary_roles` was
+ * dropped on the way to the token -- the first of the two truncations that made that column reach
+ * no authorization decision. The resolver returns the pair the row holds; the mint turns it into
+ * one `scope` claim and `principalRoles` reads it back.
+ */
 export type MembershipRoleResolver = (
   tenantId: string,
   userId: string,
-) => Promise<string | null>;
+) => Promise<SessionRoles | null>;
 
 export interface VerifyLoginInput {
   readonly request: AuthTokenRequest;
   readonly store: PostgresCredentialStore;
-  readonly pepper: string;
+  /** The current pepper and any retired ones a stored hash may still be keyed with. */
+  readonly pepper: PepperSource;
   readonly roleFor: MembershipRoleResolver;
   readonly lockout: LoginLockoutPolicy;
   readonly now: Date;
@@ -240,7 +306,7 @@ export async function verifyLogin(input: VerifyLoginInput): Promise<LoginOutcome
       detail: `user ${record.userId} has no password; set one with 'operate-server set-credential'`,
     };
   }
-  if (isLocked(record, input.now)) {
+  if (credentialIsLocked(record, input.now)) {
     // The work is spent even though the answer is already known, and that is the deliberate
     // choice. Short-circuiting here would make a locked account answer in a millisecond where an
     // unknown email takes ~130 ms, which is an enumeration oracle a caller can *create* on
@@ -256,37 +322,116 @@ export async function verifyLogin(input: VerifyLoginInput): Promise<LoginOutcome
     };
   }
 
+  if (parsePasswordHash(record.credentialHash) === null) {
+    // Settled before the reservation, so an attempt that cannot be verified is never counted:
+    // `REFUSAL_COUNTS_AGAINST_LOCKOUT.credential_unreadable` is false because a corrupt row must
+    // not lock out a user whose password was correct.
+    //
+    // The work is still spent, and this was the seventh equaliser site (ADR-0398): a refusal that
+    // derives nothing answered in **7 ms** on this route against **79-81 ms** for every other
+    // refusal, ~11x -- the route's ratio, which is what an unauthenticated caller samples. On a
+    // route whose design is that every refusal is byte-identical, that is a channel saying *this
+    // account's stored hash is one this build cannot read*. `users_credential_hash_check` refuses a
+    // foreign format outright, so what reaches here is a `scrypt$`-shaped row whose numeric
+    // parameters the CHECK admits and `passwordParamsAreDerivable` refuses.
+    await spendPasswordWork(password, input.pepper, params);
+    return unreadable(record.userId);
+  }
+
+  // The attempt is counted BEFORE it is evaluated. See `reserveAttempt` for the measurement: counted
+  // afterwards, N concurrent guesses were all evaluated whatever the threshold.
+  const reservation = await input.store.reserveAttempt(
+    record.userId,
+    input.lockout.attempts,
+    input.lockout.seconds,
+  );
+  if (!reservation.reserved) {
+    // Locked between the read above and now, by a concurrent attempt -- the race the read alone
+    // could not close. Same answer and same cost as the read-time lock.
+    await spendPasswordWork(password, input.pepper, params);
+    return {
+      ok: false,
+      refusal: "account_locked",
+      userId: record.userId,
+      detail: `user ${record.userId} was locked by a concurrent attempt`,
+    };
+  }
+  // Every refusal past the reservation goes through here, and `REFUSAL_COUNTS_AGAINST_LOCKOUT` is
+  // what decides whether its reservation is kept -- so that map is the policy rather than a
+  // description of one. A release that fails is swallowed: the refusal is already decided, and the
+  // cost is one attempt counted that should not have been, bounded by the window, where a throw
+  // would turn a correct password's refusal into a retryable 503.
+  const settle = async (refusal: Extract<LoginOutcome, { ok: false }>): Promise<LoginOutcome> => {
+    if (!REFUSAL_COUNTS_AGAINST_LOCKOUT[refusal.refusal]) {
+      try {
+        await input.store.releaseAttempt(record.userId, input.lockout.attempts);
+      } catch {
+        /* see above */
+      }
+    }
+    return refusal;
+  };
+
   const outcome: PasswordVerifyOutcome = await verifyPassword(
     password,
     record.credentialHash,
     input.pepper,
   );
+  if (outcome === "unreadable_hash") {
+    // The hash was replaced between the parse above and now.
+    await spendPasswordWork(password, input.pepper, params);
+    return settle(unreadable(record.userId));
+  }
   if (!PASSWORD_OUTCOME_ADMITS[outcome]) {
-    return {
+    return settle({
       ok: false,
-      refusal: outcome === "unreadable_hash" ? "credential_unreadable" : "password_mismatch",
+      refusal: "password_mismatch",
       userId: record.userId,
+      countedAttempt: {
+        tenantId: tenant.tenantId,
+        failedAttempts: reservation.failedAttempts,
+        lockedUntil: reservation.lockedUntil,
+      },
       detail:
-        outcome === "unreadable_hash"
-          ? `user ${record.userId} has a credential this build cannot read`
-          : "password did not match",
-    };
+        reservation.lockedUntil === null
+          ? `password did not match (${reservation.failedAttempts.toString()} consecutive)`
+          : `password did not match; account locked until ${reservation.lockedUntil} after` +
+            ` ${reservation.failedAttempts.toString()} consecutive failures`,
+    });
   }
 
-  const role = await input.roleFor(tenant.tenantId, record.userId);
-  if (role === null || role === "") {
-    return {
+  const roles = await input.roleFor(tenant.tenantId, record.userId);
+  // The **primary** is what makes a membership a session: a row carrying secondary roles and an
+  // empty primary names no role the mint can put first, and `principalRoles` would read the first
+  // secondary as the primary -- promoting a role nobody granted as such.
+  if (roles === null || roles.primaryRole === "") {
+    return settle({
       ok: false,
       refusal: "no_active_membership",
       userId: record.userId,
       detail: `user ${record.userId} has no active membership in tenant ${tenant.tenantId}`,
-    };
+    });
+  }
+  // Asked here rather than left to `sessionScope`'s throw: that throw escapes the interceptor as a
+  // 500 carrying its own message, which on this route is both a disclosure and a retryable status
+  // for a permanent fault. `roleNameIsScopeSafe` is imported rather than restated, so the grant's
+  // 400 and this 401 cannot come to disagree about which names are usable.
+  const unusable = [roles.primaryRole, ...roles.secondaryRoles].find((r) => !roleNameIsScopeSafe(r));
+  if (unusable !== undefined) {
+    return settle({
+      ok: false,
+      refusal: "membership_role_unusable",
+      userId: record.userId,
+      detail:
+        `user ${record.userId} has a membership in tenant ${tenant.tenantId} naming role` +
+        ` ${JSON.stringify(unusable)}, which the session scope claim cannot carry`,
+    });
   }
   return {
     ok: true,
     userId: record.userId,
     tenantId: tenant.tenantId,
-    role,
+    roles,
     // The one moment the plaintext is in hand, which is the only moment a re-derivation is
     // possible. It closes a timing oracle rather than merely strengthening an old hash:
     // `spendPasswordWork` has to derive under *some* parameters and the only honest choice is the
@@ -294,13 +439,33 @@ export async function verifyLogin(input: VerifyLoginInput): Promise<LoginOutcome
     // than an unknown email does -- an enumeration oracle that appears the moment an operator
     // raises `n` and widens with every account that has not logged in since. Re-hashing on
     // success is what makes the equaliser's assumption true over time.
-    rehashTo: passwordHashIsStale(record.credentialHash, params)
-      ? await hashPassword(password, input.pepper, { params })
+    sessionEpoch: record.sessionEpoch,
+    // Stale on parameters **or** on the pepper: a hash keyed with a retired pepper is re-keyed here,
+    // which is what lets a rotation drain without asking anybody to change a password.
+    rehash: passwordHashIsStale(record.credentialHash, params, input.pepper)
+      ? { from: record.credentialHash, to: await hashPassword(password, input.pepper, { params }) }
       : null,
   };
 }
 
-function isLocked(record: CredentialRecord, now: Date): boolean {
+function unreadable(userId: string): Extract<LoginOutcome, { ok: false }> {
+  return {
+    ok: false,
+    refusal: "credential_unreadable",
+    userId,
+    detail: `user ${userId} has a credential this build cannot read`,
+  };
+}
+
+/**
+ * Whether this account's lock is still in force.
+ *
+ * Exported because the credential routes ask the same question (ADR-0364's follow-up) and a second
+ * spelling of *is this account locked* is how two of them come to disagree -- which here would mean
+ * one surface honouring a lock the other ignores, so the slower one is bypassed through the faster.
+ * The login is the only caller that may *mint* on a false answer; the other reads it to refuse.
+ */
+export function credentialIsLocked(record: CredentialRecord, now: Date): boolean {
   if (record.lockedUntil === null) return false;
   const until = Date.parse(record.lockedUntil);
   // An unparseable lock reads as *locked*, not as unlocked: the column is written by one statement
@@ -321,19 +486,61 @@ export const LOGIN_REFUSED_PROBLEM = Object.freeze({
   detail: "The tenant, email address or password was not accepted.",
 });
 
+/** What the mint hands back. Named so the handler can hold it across a `try`. */
+export interface MintedToken {
+  readonly token: string;
+  readonly expiresAt: string;
+}
+
+/**
+ * Where sign-ins are recorded. Two arms because the two are recorded under different rules — see
+ * {@link AuthTokenRouteContext.audit}. Neither receives the password, the hash or the token.
+ */
+export interface LoginAuditRecorder {
+  succeeded(input: {
+    readonly userId: string;
+    readonly tenantId: string;
+    readonly roles: readonly string[];
+  }): Promise<void>;
+  failed(input: { readonly userId: string; readonly attempt: CountedLoginAttempt }): Promise<void>;
+}
+
 export interface AuthTokenRouteContext {
   readonly verify: (request: AuthTokenRequest) => Promise<LoginOutcome>;
-  readonly mint: (outcome: Extract<LoginOutcome, { ok: true }>) => {
-    readonly token: string;
-    readonly expiresAt: string;
-  };
+  readonly mint: (outcome: Extract<LoginOutcome, { ok: true }>) => MintedToken;
   /**
-   * Clears the attempt counter, stamps `last_login_at`, and -- when `rehashTo` is non-null --
-   * replaces the stored hash. One call rather than two, so a caller cannot reset the counter and
+   * Clears the attempt counter, stamps `last_login_at`, and -- when `rehash` is non-null --
+   * replaces the stored hash (conditionally on it still being `rehash.from`). One call rather than two, so a caller cannot reset the counter and
    * forget the upgrade.
    */
-  readonly onSuccess: (userId: string, rehashTo: string | null) => Promise<void>;
-  readonly onFailure: (userId: string, refusal: LoginRefusal) => Promise<void>;
+  readonly onSuccess: (
+    userId: string,
+    rehash: { readonly from: string; readonly to: string } | null,
+  ) => Promise<void>;
+  /**
+   * Bounds how many verifications run at once, before any of them starts. **Required**: an optional
+   * cap defaulting to none is the pre-auth CPU exhaustion this exists to close, restated as a
+   * default. There is no `onFailure` beside it any more -- a wrong password is counted by the
+   * reservation `verifyLogin` takes before verifying, which is what makes the count bound
+   * concurrent guesses rather than report them afterwards.
+   */
+  readonly admission: LoginAdmission;
+  /** Told each time a request is shed. Never receives the email or the password. */
+  readonly onShed?: (refusal: LoginAdmissionRefusal) => void;
+  /**
+   * The audit trail's record of a sign-in. **Required, and `null` is the claim** that this deployment
+   * has no audit table (`--store memory`): an optional recorder defaulting to silence would make
+   * "logins are audited" unfalsifiable from the wiring (ADR-0364's rule).
+   *
+   * A success is recorded **before** the token is returned and a failure to record it refuses the
+   * login with the same 503 an unreachable directory gets — a session nobody can account for is
+   * the login-side form of a write reported as done without its record. A counted wrong password is
+   * recorded **after** the response, not awaited, and a failure is only reported: awaiting it would
+   * make a wrong password for a real account measurably slower than one for an unknown email, which
+   * is the enumeration oracle every refusal arm here is equalised against, and a 503 in its place
+   * would be the same oracle louder.
+   */
+  readonly audit: LoginAuditRecorder | null;
   /** The deployment's own record. Must never receive the password or the minted token. */
   readonly onRefusal?: (info: { readonly refusal: LoginRefusal; readonly detail: string }) => void;
   readonly onError?: (err: unknown) => void;
@@ -349,6 +556,28 @@ function json(status: number, body: unknown): RawHttpResponse {
     },
     body: new TextEncoder().encode(JSON.stringify(body)),
   };
+}
+
+/** The admission refusal's body. Names the condition, never the account or the request. */
+function shed(refusal: LoginAdmissionRefusal, retryAfterSeconds: number): RawHttpResponse {
+  const status = LOGIN_ADMISSION_REFUSAL_STATUS[refusal];
+  const res = json(
+    status,
+    refusal === "saturated"
+      ? {
+          type: "https://crossengin.io/errors/login-unavailable",
+          title: "Login unavailable",
+          status,
+          detail: "Too many sign-ins are being verified right now. Retry shortly.",
+        }
+      : {
+          type: "https://crossengin.io/errors/too-many-sign-ins",
+          title: "Too many sign-ins",
+          status,
+          detail: "Too many sign-ins for this email address are already in progress. Retry shortly.",
+        },
+  );
+  return { ...res, headers: { ...res.headers, "retry-after": retryAfterSeconds.toString() } };
 }
 
 export function isAuthTokenPath(url: string): boolean {
@@ -392,6 +621,15 @@ export function buildAuthTokenInterceptor(
       });
     }
 
+    // After the parse, so a malformed body costs nothing, and before `verify`, so a shed request
+    // has done no password work. Keyed on the normalised email the caller typed and never on the
+    // account it resolves to: the decision must not depend on whether that account exists.
+    const admission = await ctx.admission.enter(normalizeEmail(parsed.email));
+    if (!admission.admitted) {
+      ctx.onShed?.(admission.refusal);
+      return shed(admission.refusal, admission.retryAfterSeconds);
+    }
+
     let outcome: LoginOutcome;
     try {
       outcome = await ctx.verify(parsed);
@@ -412,28 +650,69 @@ export function buildAuthTokenInterceptor(
         status: 503,
         detail: "The credential directory could not be reached. Retry shortly.",
       });
+    } finally {
+      // Every derivation is inside `verify`, including a success's re-hash, so the slot is held
+      // exactly as long as password work can be running.
+      admission.release();
     }
 
     if (!outcome.ok) {
       ctx.onRefusal?.({ refusal: outcome.refusal, detail: outcome.detail });
-      if (outcome.userId !== null && REFUSAL_COUNTS_AGAINST_LOCKOUT[outcome.refusal]) {
-        try {
-          await ctx.onFailure(outcome.userId, outcome.refusal);
-        } catch (err) {
-          // Reported and swallowed: the refusal has already been decided and raising here would
-          // turn a correctly-refused login into a 503, which is the one answer that invites a
-          // retry. The cost is an uncounted attempt, which is the failure direction a counter can
-          // afford -- unlike `put` in the idempotency store, nothing has been committed that a
-          // retry would duplicate.
-          ctx.onError?.(err);
-        }
+      const attempt = outcome.countedAttempt;
+      if (ctx.audit !== null && attempt !== undefined && outcome.userId !== null) {
+        const userId = outcome.userId;
+        const audit = ctx.audit;
+        // Scheduled behind the response and never awaited here; see `audit` for why.
+        setImmediate(() => {
+          audit.failed({ userId, attempt }).catch((err: unknown) => ctx.onError?.(err));
+        });
       }
       return json(401, LOGIN_REFUSED_PROBLEM);
     }
 
-    const minted = ctx.mint(outcome);
+    // Wrapped for the same reason `ctx.verify` is, and the gap was found by review after ADR-0369
+    // had closed the one defect that travelled through it. `mintSessionToken` throws for two
+    // reasons: a role name the scope claim cannot carry, which `verifyLogin` now refuses before
+    // reaching here, and a `lifetimeSeconds` outside its bounds — which `cli.ts` validates against
+    // the same constants, so the shipped binary cannot produce it, and a programmatic `serve()`
+    // can. Uncaught, either escapes to the listener's generic catch, which puts `err.message` in
+    // a **500** problem document: the disclosure-plus-retryable-status pair this route exists not
+    // to have. Closing the member and leaving the channel open is what the review caught, so the
+    // channel is closed — the 503 its sibling returns, because a login that cannot be minted is
+    // exactly "unavailable" and the password was correct.
+    let minted: MintedToken;
     try {
-      await ctx.onSuccess(outcome.userId, outcome.rehashTo);
+      minted = ctx.mint(outcome);
+    } catch (err) {
+      ctx.onError?.(err);
+      return json(503, {
+        type: "https://crossengin.io/errors/login-unavailable",
+        title: "Login unavailable",
+        status: 503,
+        detail: "The session token could not be minted. Retry shortly.",
+      });
+    }
+    if (ctx.audit !== null) {
+      try {
+        await ctx.audit.succeeded({
+          userId: outcome.userId,
+          tenantId: outcome.tenantId,
+          roles: [outcome.roles.primaryRole, ...dedupedSessionRoles(outcome.roles).secondaryRoles],
+        });
+      } catch (err) {
+        // The token was minted and is discarded unreturned: a stateless token nobody holds is no
+        // session. The attempt counter is not cleared, which is `onSuccess`'s own residual below.
+        ctx.onError?.(err);
+        return json(503, {
+          type: "https://crossengin.io/errors/login-unavailable",
+          title: "Login unavailable",
+          status: 503,
+          detail: "The sign-in could not be recorded. Retry shortly.",
+        });
+      }
+    }
+    try {
+      await ctx.onSuccess(outcome.userId, outcome.rehash);
     } catch (err) {
       // Also swallowed, and this is the sharper of the two: the password was correct, so refusing
       // now would deny a legitimate login to protect a counter reset and a `last_login_at` stamp.
@@ -445,7 +724,19 @@ export function buildAuthTokenInterceptor(
       token: minted.token,
       expiresAt: minted.expiresAt,
       tenantId: outcome.tenantId,
-      role: outcome.role,
+      role: outcome.roles.primaryRole,
+      // `role` keeps its name and its meaning -- the primary -- and the list rides beside it
+      // rather than replacing it. Since ADR-0369 a session carries more than one role, so a body
+      // naming only the primary would *understate* what it had just minted: this is an existing
+      // field completed, not a speculative one added (the client does not need it -- `/account`
+      // reads the same list off `UiViewer.roles`, which is derived from the token).
+      //
+      // Read back out of the minted claim rather than echoed from the row, which is the whole
+      // point and was wrong on the first pass: `sessionScope` de-duplicates and the row does not,
+      // so a membership naming its primary in `secondary_roles` got a body claiming a secondary
+      // the token does not carry. A field added so the body would not understate the session
+      // cannot be allowed to misstate it, so it reports what was actually signed.
+      secondaryRoles: dedupedSessionRoles(outcome.roles).secondaryRoles,
     });
   };
 }

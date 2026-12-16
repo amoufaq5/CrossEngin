@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { ProposalDesignSummary } from "@/components/DesignSummary";
 import { DiffView } from "@/components/DiffView";
+import { RevisionNotice } from "@/components/RevisionNotice";
 import { SchemaView } from "@/components/SchemaView";
 import { Topbar } from "@/components/Topbar";
 import {
@@ -11,6 +13,7 @@ import {
   DesignError,
   getDesignJob,
   listProposals,
+  reviseProposal,
   startDesignJob,
   type DesignJob,
   type DesignResult,
@@ -20,12 +23,13 @@ import {
 import {
   decidedAtOf,
   decisionOf,
-  listNotifications,
+  listSetupNotices,
   reviewDecisions,
   type ReviewDecision,
   type TenantNotification,
   digestNotices,
 } from "@/lib/notifications";
+import { requestFailureSentence } from "@/lib/request-failure";
 
 const MAX_DESCRIPTION = 4000;
 const POLL_INTERVAL_MS = 1200;
@@ -52,6 +56,12 @@ export default function SetupPage() {
   const [activating, setActivating] = useState(false);
   const [activateError, setActivateError] = useState<string | null>(null);
 
+  // A revision (ADR-0493): the proposal being revised, the person's instruction, and whether they
+  // said it removes or renames something — which is theirs to say, so it starts unchecked.
+  const [revising, setRevising] = useState<Proposal | null>(null);
+  const [instruction, setInstruction] = useState("");
+  const [allowRemovals, setAllowRemovals] = useState(false);
+
   const [proposals, setProposals] = useState<ReadonlyArray<Proposal>>([]);
   const [listBusy, setListBusy] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -67,20 +77,22 @@ export default function SetupPage() {
     setListError(null);
     listProposals()
       .then((page) => setProposals(page.data))
-      .catch((e: unknown) => setListError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => setListError(requestFailureSentence(e)))
       .finally(() => setListBusy(false));
   }, []);
 
   // Never allowed to throw into the wizard: a notification failure degrades to a
   // muted line under the heading and leaves every other section working.
   const refreshDecisions = useCallback(() => {
-    listNotifications({ channel: "in_app", limit: DECISION_LIMIT })
-      .then((page) => {
-        setDecisions(reviewDecisions(page.data));
-        setDigests(digestNotices(page.data));
+    // One page per template rather than the newest page filtered here: on a busy tenant a decision
+    // fell off a 50-notice page before it was rendered (ADR-0418 Q5, closed by ADR-0478).
+    listSetupNotices(DECISION_LIMIT)
+      .then((notices) => {
+        setDecisions(reviewDecisions(notices));
+        setDigests(digestNotices(notices));
         setDecisionsError(null);
       })
-      .catch((e: unknown) => setDecisionsError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => setDecisionsError(requestFailureSentence(e)))
       .finally(() => setDecisionsBusy(false));
   }, []);
 
@@ -132,7 +144,9 @@ export default function SetupPage() {
               summary: poll.summary,
               schema: poll.schema ?? undefined,
               diff: poll.diff ?? undefined,
+              revision: poll.revision,
             });
+            setRevising(null);
             setActivateError(null);
             setStep("review");
             refreshList();
@@ -182,6 +196,32 @@ export default function SetupPage() {
       }
     };
   }, [jobId, refreshList]);
+
+  function startRevise(p: Proposal) {
+    setRevising(p);
+    setInstruction("");
+    setAllowRemovals(false);
+    setDesignError(null);
+    setResult(null);
+    setStep("describe");
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function revise() {
+    if (revising === null || instruction.trim() === "" || inFlight) return;
+    setSubmitting(true);
+    setDesignError(null);
+    setJob(null);
+    try {
+      const started = await reviseProposal(revising.id, { instruction: instruction.trim(), allowRemovals });
+      setJob(started);
+      setJobId(started.id);
+    } catch (e) {
+      setDesignError(toDesignError(e));
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   function cancelJob() {
     // Client-side only: this abandons this browser's view of the job. The
@@ -259,15 +299,110 @@ export default function SetupPage() {
           <DesignProgress job={job} onCancel={cancelJob} />
         )}
 
-        {step === "describe" && !inFlight && (
+        {step === "describe" && !inFlight && revising !== null && (
+          <section className="tile mt-6 p-8">
+            <h2 className="text-2xl font-black tracking-tight text-ink">Revise {revising.name}</h2>
+            <p className="mt-1 max-w-2xl text-sm text-ink-muted">
+              Say what to change. The AI rewrites this design with your change and saves the result
+              as a new draft — {revising.status === "active" ? "your live system" : "this draft"} is
+              not changed. You review the new draft before activating it, as with any design.
+            </p>
+            <div className="mt-6">
+              <label htmlFor="revision-instruction" className="label">
+                What should change?
+              </label>
+              <textarea
+                id="revision-instruction"
+                className="field resize-y"
+                rows={4}
+                maxLength={MAX_DESCRIPTION}
+                placeholder="Add a due date to rentals, and let staff record the deposit paid."
+                value={instruction}
+                onChange={(e) => setInstruction(e.target.value)}
+                disabled={submitting}
+              />
+              <p className="mt-1 text-right text-xs text-ink-faint">
+                {instruction.length.toLocaleString()} / {MAX_DESCRIPTION.toLocaleString()}
+              </p>
+            </div>
+            <label className="mt-2 flex max-w-2xl items-start gap-2 text-sm text-ink">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={allowRemovals}
+                onChange={(e) => setAllowRemovals(e.target.checked)}
+                disabled={submitting}
+              />
+              <span>
+                This change removes or renames something.{" "}
+                <span className="text-ink-muted">
+                  Leave it unticked and a revision that drops an entity, field, role, workflow or
+                  view is refused rather than saved.
+                </span>
+              </span>
+            </label>
+
+            {designError !== null && (
+              <div className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+                <p className="font-semibold">{designError.message}</p>
+                {designError.issues.length > 0 && (
+                  <ul className="mt-2 list-disc space-y-1 pl-5">
+                    {designError.issues.map((issue, i) => (
+                      <li key={i}>{issue}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            <div className="mt-6 flex items-center gap-3">
+              <button
+                onClick={() => void revise()}
+                disabled={inFlight || instruction.trim() === ""}
+                className="btn-primary"
+              >
+                Revise design
+              </button>
+              <button onClick={() => setRevising(null)} disabled={submitting} className="btn-ghost">
+                Cancel
+              </button>
+            </div>
+          </section>
+        )}
+
+        {step === "describe" && !inFlight && revising === null && (
           <section className="tile mt-6 p-8">
             <h2 className="text-2xl font-black tracking-tight text-ink">
               Describe your company — AI builds your system
             </h2>
+            {/*
+              This paragraph used to read "designs the entities, roles, and workflows, and you
+              review everything before anything goes live", and two of those three claims were
+              false. `workflows` was absent from the Architect's own spec and its worked example,
+              so every design had zero transitions — fixed in the same increment as this copy.
+              "everything" is still not true and is not claimed: the reviewer's diff covers five
+              of the manifest's sixteen sections and has no `jobs` and no `views` layer, so a
+              change that alters what a request gets can pass unseen. Five and not four — the
+              figure the batch plan carried counted the four layer FUNCTIONS in `manifest-diff.ts`
+              and missed that relations and roles ride on other layers, and that `lifecycleLayer`
+              covers an `entityLifecycle` workflow. Measured on the real `diffManifests`: adding a
+              lifecycle reports `lifecycle added with 3 states` and narrowing one is `breaking`, so
+              a workflow this increment teaches the Architect to emit IS shown to the reviewer.
+              What is NOT shown is `meta.extends` — zero counts, zero warnings — so the reviewer
+              cannot see which pack a design builds on, even though the build refuses any parent
+              but this deployment's own.
+
+              It also no longer says WHO approves. Whether a platform reviewer must sign off is a
+              property of the deployment (`--require-design-review`), not of this page, and the
+              activation route is what reports it — a 403 carrying `review_required` and the
+              proposal's own `reviewStatus`. Asserting it here would be a promise this bundle
+              cannot keep on a deployment that did not pass the flag.
+            */}
             <p className="mt-1 max-w-2xl text-sm text-ink-muted">
               Explain what your business does and what you need to manage. The AI Architect
-              designs the entities, roles, and workflows, and you review everything before
-              anything goes live.
+              designs the entities, roles, permissions and workflows, and builds on top of the
+              system you already have rather than replacing it. You review the design before
+              activating it, and your platform operator may also have to approve it first.
             </p>
 
             <div className="mt-6 space-y-5">
@@ -406,6 +541,11 @@ export default function SetupPage() {
               <p className="mt-1 text-sm text-ink-muted">
                 Review what the AI designed. Nothing is live until you activate it.
               </p>
+              {result.revision !== undefined && (
+                <div className="mt-3">
+                  <RevisionNotice revision={result.revision} />
+                </div>
+              )}
 
               <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
                 <Stat label="Entities" value={result.summary.entityCount} accent />
@@ -427,6 +567,9 @@ export default function SetupPage() {
                   </div>
                 ))}
               </div>
+
+              {/* The change in plain language (ADR-0494); loads its own field. */}
+              <ProposalDesignSummary proposalId={result.proposal.id} />
 
               {result.diff !== undefined && (
                 <div className="mt-6 border-t border-line pt-5">
@@ -547,7 +690,7 @@ export default function SetupPage() {
           )}
           {listError && (
             <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
-              Could not load proposals: {listError}. Is operate-server running?
+              Could not load proposals: {listError}
             </div>
           )}
 
@@ -581,6 +724,7 @@ export default function SetupPage() {
                   <tr key={p.id}>
                     <td>
                       <span className="font-semibold text-ink">{p.name}</span>
+                      {typeof p.revisesId === "string" && <span className="chip ml-2">revision</span>}
                       {p.description.trim() !== "" && (
                         <span className="mt-0.5 block max-w-md truncate text-xs text-ink-faint">
                           {p.description}
@@ -601,6 +745,15 @@ export default function SetupPage() {
                             className="text-sm font-medium text-brand-600 hover:text-brand-700 disabled:opacity-50"
                           >
                             {rowBusy === p.id ? "Working…" : "Activate"}
+                          </button>
+                        )}
+                        {(p.status === "draft" || p.status === "active") && (
+                          <button
+                            onClick={() => startRevise(p)}
+                            disabled={rowBusy !== null || inFlight}
+                            className="text-sm font-medium text-brand-600 hover:text-brand-700 disabled:opacity-50"
+                          >
+                            Revise
                           </button>
                         )}
                         {(p.status === "draft" || p.status === "active") && (
@@ -841,7 +994,8 @@ function DigestRow({ notification }: { notification: TenantNotification }) {
         <span className="ml-auto text-xs tabular-nums text-ink-faint">{label}</span>
       </div>
       {/* The body is rendered server-side from the digest's own pool, with every substituted
-          value HTML-escaped by the template renderer before it reaches this component. */}
+          value HTML-escaped by the template renderer, and a tenant's override re-checked against
+          the authoring allowlist at render time (the platform default renders if it fails). */}
       <div
         className="prose-digest mt-2 text-sm text-ink-muted"
         dangerouslySetInnerHTML={{ __html: digest.body }}

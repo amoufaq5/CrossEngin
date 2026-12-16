@@ -1,13 +1,21 @@
 import type { PgConnection, PgQueryResult } from "@crossengin/kernel-pg";
+import { assertBindArity } from "@crossengin/testing";
 import { describe, expect, it } from "vitest";
 
 import {
+  JOB_CLAIM_EXCLUDED_TENANT_STATUSES,
+  JOB_CLAIM_TENANT_SAVEPOINT,
   JOB_QUEUE_VISIBILITY,
+  JOB_RUN_STATUSES_WRITTEN,
+  type TenantClaimFailure,
   claimDueJobs,
+  claimDueJobsPerTenant,
+  listJobClaimTenants,
   probeJobQueueVisibility,
   releaseJobClaim,
   renewJobClaim,
 } from "./job-claim.js";
+import { SET_TENANT_CONTEXT_SQL } from "./tenant-context.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const NOW = "2026-05-17T12:00:00.000Z";
@@ -16,15 +24,20 @@ function mockConnection(
   rows: readonly Record<string, unknown>[],
   capture?: Array<{ sql: string; params: readonly unknown[] | undefined }>,
 ): PgConnection {
-  return {
+  const conn: PgConnection = {
     query: (async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
       if (capture !== undefined) capture.push({ sql, params });
+      if (sql === SET_TENANT_CONTEXT_SQL) return { rows: [], rowCount: 1 };
       return { rows, rowCount: rows.length };
     }) as PgConnection["query"],
-    transaction: (async () => undefined) as unknown as PgConnection["transaction"],
+    // Runs the callback: a fake that discards it makes every statement inside a transaction
+    // unobservable (ADR-0389), which is exactly where the scoped release and renew now live.
+    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+      fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
+  return conn;
 }
 
 const jobRow = {
@@ -77,24 +90,344 @@ describe("claimDueJobs", () => {
 });
 
 describe("releaseJobClaim", () => {
-  it("clears the claim for this worker + a still-pending job", async () => {
+  it("clears the claim for this worker + a still-pending job, under the run's own tenant", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
-    await releaseJobClaim(mockConnection([], capture), { jobId: "00000000-0000-4000-8000-0000000009a1", workerId: "worker-A" });
-    const { sql, params } = capture[0]!;
+    await releaseJobClaim(mockConnection([], capture), {
+      jobId: "00000000-0000-4000-8000-0000000009a1",
+      workerId: "worker-A",
+      tenantId: TENANT,
+    });
+    // The context first, in the same transaction: unscoped, a session the policy confines matched
+    // 0 rows and the release silently did nothing.
+    expect(capture[0]).toEqual({ sql: SET_TENANT_CONTEXT_SQL, params: [TENANT] });
+    const { sql, params } = capture[1]!;
     expect(sql).toContain("SET claimed_by = NULL, claim_expires_at = NULL");
-    expect(sql).toContain("claimed_by = $2 AND status = 'pending'");
-    expect(params).toEqual(["00000000-0000-4000-8000-0000000009a1", "worker-A"]);
+    expect(sql).toContain("claimed_by = $2 AND status = 'pending' AND tenant_id = $3::uuid");
+    expect(params).toEqual(["00000000-0000-4000-8000-0000000009a1", "worker-A", TENANT]);
+  });
+
+  it("refuses a malformed tenant before any statement", async () => {
+    const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    await expect(
+      releaseJobClaim(mockConnection([], capture), { jobId: "r", workerId: "w", tenantId: "x'; --" }),
+    ).rejects.toThrow(/invalid tenantId/);
+    expect(capture).toEqual([]);
   });
 });
 
 describe("renewJobClaim", () => {
   it("extends the lease, returning true on a row update and false when lost", async () => {
-    expect(
-      await renewJobClaim(mockConnection([{}]), { jobId: "00000000-0000-4000-8000-0000000009a1", workerId: "w", now: NOW }),
-    ).toBe(true);
-    expect(
-      await renewJobClaim(mockConnection([]), { jobId: "00000000-0000-4000-8000-0000000009a1", workerId: "w", now: NOW }),
-    ).toBe(false);
+    const ids = { jobId: "00000000-0000-4000-8000-0000000009a1", workerId: "w", tenantId: TENANT, now: NOW };
+    expect(await renewJobClaim(mockConnection([{}]), ids)).toBe(true);
+    expect(await renewJobClaim(mockConnection([]), ids)).toBe(false);
+  });
+
+  it("renews under the run's own tenant, so a held lease is not reported lost", async () => {
+    const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    await renewJobClaim(mockConnection([{}], capture), {
+      jobId: "00000000-0000-4000-8000-0000000009a1",
+      workerId: "w",
+      tenantId: TENANT,
+      now: NOW,
+    });
+    expect(capture[0]).toEqual({ sql: SET_TENANT_CONTEXT_SQL, params: [TENANT] });
+    expect(capture[1]!.sql).toContain("tenant_id = $4::uuid");
+    expect(capture[1]!.params?.[3]).toBe(TENANT);
+  });
+});
+
+describe("claimDueJobs confined to one tenant", () => {
+  it("adds the tenant predicate inside the due CTE, before LIMIT", async () => {
+    const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    await claimDueJobs(mockConnection([], capture), { workerId: "w", now: NOW, tenantId: TENANT });
+    const { sql, params } = capture[0]!;
+    expect(sql).toContain("AND tenant_id = $5::uuid");
+    expect(sql.indexOf("tenant_id = $5")).toBeLessThan(sql.indexOf("LIMIT $2"));
+    expect(params?.[4]).toBe(TENANT);
+  });
+
+  it("numbers the served arrays after the tenant", async () => {
+    const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    await claimDueJobs(mockConnection([], capture), {
+      workerId: "w",
+      now: NOW,
+      tenantId: TENANT,
+      serves: { jobIds: ["a"] },
+    });
+    expect(capture[0]!.sql).toContain("job_id = ANY($6::text[]) OR job_kind = ANY($7::text[])");
+  });
+});
+
+describe("listJobClaimTenants", () => {
+  it("reads every tenant but a deleted one, in id order", async () => {
+    const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    const ids = await listJobClaimTenants(mockConnection([{ id: TENANT }], capture));
+    expect(ids).toEqual([TENANT]);
+    expect(capture[0]!.sql).toContain("FROM meta.tenants WHERE status <> ALL($1::text[]) ORDER BY id");
+    expect(capture[0]!.params).toEqual([JOB_CLAIM_EXCLUDED_TENANT_STATUSES]);
+    expect(JOB_CLAIM_EXCLUDED_TENANT_STATUSES).toEqual(["deleted"]);
+  });
+});
+
+describe("claimDueJobsPerTenant", () => {
+  const T = (n: number): string => `00000000-0000-4000-8000-${n.toString().padStart(12, "0")}`;
+  const unexpected = (f: TenantClaimFailure): void => {
+    throw new Error(`no tenant should fail here: ${f.tenantId} ${String(f.error)}`);
+  };
+
+  const SAVEPOINT_RE = /^(SAVEPOINT|RELEASE SAVEPOINT|ROLLBACK TO SAVEPOINT) [a-z_]+$/;
+
+  /**
+   * A queue of due runs per tenant; each claim takes from the head of the tenant it is confined to.
+   * `failing` names tenants whose claim raises, and the fake then models Postgres' aborted
+   * transaction: every statement but a `ROLLBACK TO SAVEPOINT` raises `25P02` until one runs — so a
+   * claimer that does not roll back to a savepoint loses every later tenant, as the real one did.
+   */
+  function queueConnection(
+    due: Record<string, number>,
+    log: string[],
+    failing: ReadonlySet<string> = new Set(),
+  ): PgConnection {
+    let current: string | null = null;
+    let seq = 0;
+    let aborted = false;
+    const conn: PgConnection = {
+      query: (async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
+        assertBindArity(sql, params);
+        if (SAVEPOINT_RE.test(sql)) {
+          log.push(sql);
+          if (sql.startsWith("ROLLBACK TO")) aborted = false;
+          else if (aborted) throw new Error("25P02 current transaction is aborted");
+          return { rows: [], rowCount: 0 };
+        }
+        if (aborted) throw new Error("25P02 current transaction is aborted");
+        if (sql === SET_TENANT_CONTEXT_SQL) {
+          current = String(params?.[0]);
+          log.push(`ctx ${current}`);
+          return { rows: [], rowCount: 1 };
+        }
+        if (!sql.includes("FOR UPDATE SKIP LOCKED")) throw new Error(`unexpected statement: ${sql}`);
+        const limit = Number(params?.[1]);
+        const tenant = String(params?.[4]);
+        if (tenant !== current) throw new Error(`claim for ${tenant} under context ${String(current)}`);
+        if (failing.has(tenant)) {
+          aborted = true;
+          log.push(`claim ${tenant} raised`);
+          throw new Error(`claim refused for ${tenant}`);
+        }
+        const take = Math.min(limit, due[tenant] ?? 0);
+        due[tenant] = (due[tenant] ?? 0) - take;
+        log.push(`claim ${tenant} ${limit.toString()} -> ${take.toString()}`);
+        const rows = Array.from({ length: take }, () => ({ ...jobRow, run_id: `r${(seq += 1).toString()}`, tenant_id: tenant }));
+        return { rows, rowCount: rows.length };
+      }) as PgConnection["query"],
+      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
+        log.push("BEGIN");
+        const out = await fn(conn);
+        log.push("COMMIT");
+        return out;
+      }) as PgConnection["transaction"],
+      withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
+      close: (async () => undefined) as PgConnection["close"],
+    };
+    return conn;
+  }
+
+  it("sets each tenant's context before claiming its runs, all in one transaction", async () => {
+    const log: string[] = [];
+    const result = await claimDueJobsPerTenant(queueConnection({ [T(1)]: 1, [T(2)]: 1 }, log), {
+      onTenantClaimFailed: unexpected,
+      workerId: "w",
+      now: NOW,
+      limit: 10,
+      tenantIds: [T(1), T(2)],
+    });
+    expect(result.claimed.map((j) => j.tenantId)).toEqual([T(1), T(2)]);
+    expect(log[0]).toBe("BEGIN");
+    expect(log.at(-1)).toBe("COMMIT");
+    expect(log.filter((l) => l === "BEGIN")).toHaveLength(1);
+    const sp = JOB_CLAIM_TENANT_SAVEPOINT;
+    expect(log.slice(1, 9)).toEqual([
+      `SAVEPOINT ${sp}`,
+      `ctx ${T(1)}`,
+      `claim ${T(1)} 5 -> 1`,
+      `RELEASE SAVEPOINT ${sp}`,
+      `SAVEPOINT ${sp}`,
+      `ctx ${T(2)}`,
+      `claim ${T(2)} 5 -> 1`,
+      `RELEASE SAVEPOINT ${sp}`,
+    ]);
+    expect(result.tenantsVisited).toBe(2);
+    expect(result.failedTenants).toEqual([]);
+  });
+
+  it("caps each tenant at its share, so one backlog cannot fill every slot", async () => {
+    const log: string[] = [];
+    const result = await claimDueJobsPerTenant(queueConnection({ [T(1)]: 100, [T(2)]: 100 }, log), {
+      onTenantClaimFailed: unexpected,
+      workerId: "w",
+      now: NOW,
+      limit: 4,
+      tenantIds: [T(1), T(2)],
+    });
+    const counts = result.claimed.reduce<Record<string, number>>((m, j) => ({ ...m, [j.tenantId]: (m[j.tenantId] ?? 0) + 1 }), {});
+    expect(counts).toEqual({ [T(1)]: 2, [T(2)]: 2 });
+  });
+
+  it("gives leftover capacity to the tenants that filled their share", async () => {
+    const log: string[] = [];
+    const result = await claimDueJobsPerTenant(queueConnection({ [T(1)]: 100, [T(2)]: 0, [T(3)]: 0 }, log), {
+      onTenantClaimFailed: unexpected,
+      workerId: "w",
+      now: NOW,
+      limit: 9,
+      tenantIds: [T(1), T(2), T(3)],
+    });
+    expect(result.claimed).toHaveLength(9);
+    expect(result.claimed.every((j) => j.tenantId === T(1))).toBe(true);
+  });
+
+  it("rotates the starting tenant and resumes after the last one asked", async () => {
+    const log: string[] = [];
+    const conn = queueConnection({ [T(1)]: 100, [T(2)]: 100, [T(3)]: 100 }, log);
+    const first = await claimDueJobsPerTenant(conn, {
+      onTenantClaimFailed: unexpected,
+      workerId: "w",
+      now: NOW,
+      limit: 1,
+      tenantIds: [T(1), T(2), T(3)],
+    });
+    expect(first.claimed.map((j) => j.tenantId)).toEqual([T(1)]);
+    expect(first.nextStartIndex).toBe(1);
+    const second = await claimDueJobsPerTenant(conn, {
+      onTenantClaimFailed: unexpected,
+      workerId: "w",
+      now: NOW,
+      limit: 1,
+      tenantIds: [T(1), T(2), T(3)],
+      startIndex: first.nextStartIndex,
+    });
+    expect(second.claimed.map((j) => j.tenantId)).toEqual([T(2)]);
+    expect(second.nextStartIndex).toBe(2);
+  });
+
+  it("opens no transaction for an empty tenant list", async () => {
+    const log: string[] = [];
+    const result = await claimDueJobsPerTenant(queueConnection({}, log), {
+      onTenantClaimFailed: unexpected,
+      workerId: "w",
+      now: NOW,
+      tenantIds: [],
+    });
+    expect(result).toEqual({ claimed: [], failedTenants: [], nextStartIndex: 0, tenantsVisited: 0 });
+    expect(log).toEqual([]);
+  });
+
+  it("refuses a malformed tenant id before opening the transaction", async () => {
+    const log: string[] = [];
+    await expect(
+      claimDueJobsPerTenant(queueConnection({}, log), {
+        onTenantClaimFailed: unexpected,
+        workerId: "w",
+        now: NOW,
+        tenantIds: ["bad tenant"],
+      }),
+    ).rejects.toThrow(/invalid tenantId/);
+    expect(log).toEqual([]);
+  });
+
+  it("rolls one tenant's failed visit back to its savepoint and still claims for the others", async () => {
+    const log: string[] = [];
+    const failures: TenantClaimFailure[] = [];
+    const result = await claimDueJobsPerTenant(
+      queueConnection({ [T(1)]: 1, [T(2)]: 1, [T(3)]: 1 }, log, new Set([T(2)])),
+      {
+        onTenantClaimFailed: (f) => failures.push(f),
+        workerId: "w",
+        now: NOW,
+        limit: 9,
+        tenantIds: [T(1), T(2), T(3)],
+      },
+    );
+    expect(result.claimed.map((j) => j.tenantId)).toEqual([T(1), T(3)]);
+    expect(result.failedTenants).toEqual([T(2)]);
+    expect(failures.map((f) => f.tenantId)).toEqual([T(2)]);
+    expect(String(failures[0]?.error)).toContain(`claim refused for ${T(2)}`);
+    const sp = JOB_CLAIM_TENANT_SAVEPOINT;
+    const b = log.indexOf(`claim ${T(2)} raised`);
+    // ROLLBACK TO and then RELEASE: the savepoint survives a rollback to it (ADR-0360).
+    expect(log.slice(b, b + 3)).toEqual([`claim ${T(2)} raised`, `ROLLBACK TO SAVEPOINT ${sp}`, `RELEASE SAVEPOINT ${sp}`]);
+    expect(log.at(-1)).toBe("COMMIT");
+  });
+
+  it("marks a pass-two failure as not the first visit, and keeps what the first visit claimed", async () => {
+    const log: string[] = [];
+    const failures: TenantClaimFailure[] = [];
+    // T1 fills its share in pass one and raises only when pass two asks it again.
+    const failing = {
+      has: (t: string) => t === T(1) && log.some((l) => l.startsWith(`claim ${T(1)} `) && l.includes("->")),
+    } as unknown as ReadonlySet<string>;
+    const result = await claimDueJobsPerTenant(queueConnection({ [T(1)]: 100, [T(2)]: 0 }, log, failing), {
+      onTenantClaimFailed: (f) => failures.push(f),
+      workerId: "w",
+      now: NOW,
+      limit: 4,
+      tenantIds: [T(1), T(2)],
+    });
+    expect(failures.map((f) => [f.tenantId, f.firstVisit])).toEqual([[T(1), false]]);
+    expect(result.claimed.filter((j) => j.tenantId === T(1))).toHaveLength(2);
+  });
+
+  it("does not ask a failed tenant again in the second pass", async () => {
+    const log: string[] = [];
+    const failures: TenantClaimFailure[] = [];
+    await claimDueJobsPerTenant(queueConnection({ [T(1)]: 100, [T(2)]: 100 }, log, new Set([T(1)])), {
+      onTenantClaimFailed: (f) => failures.push(f),
+      workerId: "w",
+      now: NOW,
+      limit: 4,
+      tenantIds: [T(1), T(2)],
+    });
+    expect(failures).toHaveLength(1);
+    expect(log.filter((l) => l === `claim ${T(1)} raised`)).toHaveLength(1);
+  });
+
+  it("runs beforeClaim once per tenant under that tenant's context", async () => {
+    const log: string[] = [];
+    const conn = queueConnection({ [T(1)]: 100 }, log);
+    const seen: string[] = [];
+    await claimDueJobsPerTenant(conn, {
+      onTenantClaimFailed: unexpected,
+      workerId: "w",
+      now: NOW,
+      limit: 4,
+      tenantIds: [T(1), T(2)],
+      beforeClaim: async (_tx, tenantId) => {
+        seen.push(`${tenantId} after ${log.at(-1) ?? ""}`);
+      },
+    });
+    // T(1) fills its share and is asked again in pass two, without running beforeClaim twice.
+    expect(seen).toEqual([`${T(1)} after ctx ${T(1)}`, `${T(2)} after ctx ${T(2)}`]);
+  });
+});
+
+describe("JOB_RUN_STATUSES_WRITTEN", () => {
+  it("is exactly the set of status values the queue's modules write", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const read = (f: string) => readFile(new URL(`./${f}`, import.meta.url), "utf8");
+    const [engine, cancellation, enqueue] = await Promise.all([
+      read("job-engine.ts"),
+      read("job-cancellation.ts"),
+      read("job-enqueue.ts"),
+    ]);
+    const literal = [...`${engine}\n${cancellation}`.matchAll(/SET status = '([a-z-]+)'/g)].map((m) => m[1]);
+    // `finalizeFailure` binds its status as a parameter, from this one union.
+    const bound = /disposition: "failed" \| "dead-lettered"/.test(engine) ? ["failed", "dead-lettered"] : [];
+    const inserted = [...enqueue.matchAll(/'(pending)',\s*\n/g)].map((m) => m[1]);
+    expect(literal.length).toBeGreaterThan(0);
+    expect(bound).toHaveLength(2);
+    expect(inserted.length).toBeGreaterThan(0);
+    expect(new Set([...literal, ...bound, ...inserted])).toEqual(new Set(JOB_RUN_STATUSES_WRITTEN));
   });
 });
 
@@ -183,11 +516,44 @@ describe("claimDueJobs and the served filter", () => {
 });
 
 describe("probeJobQueueVisibility", () => {
+  /**
+   * Completes a fake visibility row the way a database would, and refuses one a database could not
+   * produce.
+   *
+   * The probe's verdict is `row_security_active` since ADR-0362, which is a column no fake row here
+   * declared — and an absent one reads as `false`, i.e. *not confined*, the permissive direction.
+   * So every refusal in this suite stopped firing while every assertion about the SQL kept passing,
+   * which is this repo's fake-connection blind spot arriving one column later: the boundary is the
+   * statement, and what the statement *answers* is the author's own fixture.
+   *
+   * Deriving rather than demanding is deliberate — a caller writing out all five can write out an
+   * inconsistent five — and a declared verdict that contradicts the four facts **throws**, on
+   * `crypto-pg`'s rule that a fake answering a statement it could not really serve is a test
+   * asserting the wrong thing. A superuser without BYPASSRLS is outside what these facts can
+   * express, and nothing here claims one.
+   */
+  function withVerdict(row: Record<string, unknown>): Record<string, unknown> {
+    const enabled = row["rls_enabled"] === true;
+    const forced = row["rls_forced"] === true;
+    const exempt = row["bypasses_rls"] === true || (row["is_owner"] === true && !forced);
+    const derived = enabled && !exempt;
+    const declared = row["policies_active"];
+    if (declared !== undefined && declared !== derived) {
+      throw new Error(
+        `fake visibility row declares policies_active=${String(declared)} but its facts imply ` +
+          `${String(derived)} (rls_enabled=${enabled} rls_forced=${forced} ` +
+          `is_owner=${row["is_owner"] === true} bypasses_rls=${row["bypasses_rls"] === true})`,
+      );
+    }
+    return { rls_forced: forced, ...row, policies_active: derived };
+  }
+
   function catalogConnection(row: Record<string, unknown> | undefined, capture?: Array<{ sql: string; params: readonly unknown[] | undefined }>): PgConnection {
+    const completed = row === undefined ? undefined : withVerdict(row);
     return {
       query: (async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
         if (capture !== undefined) capture.push({ sql, params });
-        return { rows: row === undefined ? [] : [row], rowCount: row === undefined ? 0 : 1 };
+        return { rows: completed === undefined ? [] : [completed], rowCount: completed === undefined ? 0 : 1 };
       }) as PgConnection["query"],
       transaction: (async () => undefined) as unknown as PgConnection["transaction"],
       withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
@@ -215,7 +581,51 @@ describe("probeJobQueueVisibility", () => {
     );
     expect(report.visibility).toBe("visible");
     expect(report.isOwner).toBe(true);
-    expect(report.detail).toContain("owns");
+    // Names the exemption rather than asserting "owns": ownership is one reason Postgres exempts a
+    // session and not the definition of being exempt, which is the distinction that made the
+    // FORCE case below answer wrongly for as long as the detail said "owns".
+    expect(report.detail).toContain("owner_exempt");
+  });
+
+  it("answers confined_by_rls for an owner of a FORCEd table, and says ownership is not enough", async () => {
+    // The live defect this increment closed, and a cell this suite could not express before: the
+    // probe composed its verdict from ownership and bypass, so an owner of a table carrying
+    // FORCE ROW LEVEL SECURITY read `visible` while Postgres showed it none of the table's rows.
+    // Measured on PG 16.13 as the one divergent cell of six, and confirmed destructively — that
+    // owner's `DELETE … WHERE tenant_id IS NOT NULL` removed nothing, the confirm-absence count
+    // also reported 0 because it reads through the same policy, and a BYPASSRLS role then counted
+    // both rows still present.
+    const report = await probeJobQueueVisibility(
+      catalogConnection({
+        role: "postgres",
+        bypasses_rls: false,
+        is_owner: true,
+        rls_enabled: true,
+        rls_forced: true,
+      }),
+    );
+    expect(report.visibility).toBe("confined_by_rls");
+    expect(report.isOwner).toBe(true);
+    expect(report.detail).toContain("forced_on_owner");
+    // "Connect as the table's owner" is what this branch used to say, and it is advice they have
+    // already taken.
+    expect(report.detail).toContain("Owning the table is not enough here");
+    expect(report.detail).not.toContain("Connect as the table's owner");
+  });
+
+  it("refuses a fake row whose verdict contradicts its own facts", () => {
+    // The fake's own fence, asserted so it cannot quietly stop fencing: a fixture declaring an
+    // exempt owner on a FORCEd table describes a database that does not exist.
+    expect(() =>
+      catalogConnection({
+        role: "r",
+        bypasses_rls: false,
+        is_owner: true,
+        rls_enabled: true,
+        rls_forced: true,
+        policies_active: false,
+      }),
+    ).toThrow(/declares policies_active=false but its facts imply true/);
   });
 
   it("answers visible for a BYPASSRLS role that does not own the table", async () => {
@@ -226,13 +636,18 @@ describe("probeJobQueueVisibility", () => {
     expect(report.bypassesRls).toBe(true);
   });
 
-  it("answers confined_by_rls for an ordinary role, and names the remedy", async () => {
+  it("answers confined_by_rls for an ordinary role, and does not prescribe BYPASSRLS", async () => {
+    // It used to end "Connect as the table's owner, or grant the role BYPASSRLS" — a remedy that
+    // undoes the serving role's confinement (ADR-0424), for a queue the per-tenant claim now serves.
     const report = await probeJobQueueVisibility(
       catalogConnection({ role: "app", bypasses_rls: false, is_owner: false, rls_enabled: true }),
     );
     expect(report.visibility).toBe("confined_by_rls");
     expect(report.detail).toContain("matches nothing");
-    expect(report.detail).toContain("BYPASSRLS");
+    expect(report.detail).toContain("claims per tenant");
+    expect(report.detail).not.toContain("Connect as the table's owner");
+    expect(report.detail).not.toMatch(/grant (the role )?BYPASSRLS/);
+    expect(report.detail).not.toContain("Owning the table is not enough");
   });
 
   it("answers unguarded when RLS is off, which is its own finding", async () => {

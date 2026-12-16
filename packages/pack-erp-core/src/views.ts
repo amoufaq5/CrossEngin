@@ -191,6 +191,21 @@ export const PAYMENT_LIST_VIEW: ListView = listView({
   pageSize: 100,
 });
 
+export const BANK_STATEMENT_LINE_LIST_VIEW: ListView = listView({
+  entity: "BankStatementLine",
+  label: "Bank statement lines",
+  sortField: "booking_date",
+  sortDir: "desc",
+  columns: [
+    { field: "booking_date", label: "Booked" },
+    { field: "amount", label: "Amount" },
+    { field: "currency", label: "Currency" },
+    { field: "description", label: "Description" },
+    { field: "reference", label: "Reference" },
+  ],
+  pageSize: 100,
+});
+
 export const EXPENSE_LIST_VIEW: ListView = listView({
   entity: "Expense",
   label: "Expenses",
@@ -290,6 +305,7 @@ export const ERP_CORE_VIEWS: Readonly<Record<string, ViewDeclaration>> = {
   "ledger_account.list": LEDGER_ACCOUNT_LIST_VIEW,
   "journal_entry.list": JOURNAL_ENTRY_LIST_VIEW,
   "payment.list": PAYMENT_LIST_VIEW,
+  "bank_statement_line.list": BANK_STATEMENT_LINE_LIST_VIEW,
   "expense.list": EXPENSE_LIST_VIEW,
   "bill.list": BILL_LIST_VIEW,
   "department.list": DEPARTMENT_LIST_VIEW,

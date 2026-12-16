@@ -1,10 +1,10 @@
 # ADR index
 
-356 records. Generated from the ADR files themselves — regenerate rather than
+514 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 277  **Proposed:** 79
+- **Accepted:** 435  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -368,3 +368,161 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0359](0359-a-surface-that-cannot-be-served.md) | A surface that cannot be served is ignored rather than refused | — | Accepted | 2026-10-12 |
 | [0360](0360-a-declaration-read-by-nobody-at-either-end.md) | A declaration read by nobody at either end | — | Accepted | 2026-10-12 |
 | [0361](0361-a-reader-whose-aperture-is-narrower-than-the-writers.md) | A reader whose aperture is narrower than the writer's | — | Accepted | 2026-10-12 |
+| [0362](0362-a-predicate-deciding-from-a-subset-of-its-own-facts.md) | A predicate deciding from a proper subset of its own facts | — | Accepted | 2026-10-12 |
+| [0363](0363-a-guard-asking-a-proxy-for-its-own-question.md) | A guard asking a proxy for its own question | — | Accepted | 2026-10-13 |
+| [0364](0364-an-argument-that-expired-and-nothing-noticed.md) | An argument that expired, and nothing noticed | — | Accepted | 2026-10-13 |
+| [0365](0365-a-route-that-accepts-what-it-neither-serves-nor-adjudicates.md) | A route that accepts what it neither serves nor adjudicates | — | Accepted | 2026-10-14 |
+| [0366](0366-superseded-code-is-not-inert.md) | Superseded code is not inert | — | Accepted | 2026-10-14 |
+| [0367](0367-a-prefix-is-not-the-set.md) | A prefix is not the set | — | Accepted | 2026-10-14 |
+| [0368](0368-inheritance-ran-where-the-lineage-was-already-known.md) | Inheritance ran where the lineage was already known | — | Accepted | 2026-10-17 |
+| [0369](0369-a-reader-that-truncated-the-list-it-was-given.md) | A reader that truncated the list it was given | — | Accepted | 2026-10-18 |
+| [0370](0370-refused-before-the-planner.md) | Refused before the planner | — | Accepted | 2026-10-19 |
+| [0371](0371-an-anchor-nobody-verified.md) | An anchor nobody verified | — | Accepted | 2026-10-19 |
+| [0372](0372-a-claim-with-no-evidence.md) | A claim with no evidence, and a fact with no claim | — | Accepted | 2026-10-19 |
+| [0373](0373-a-sweep-one-bad-row-stops.md) | A sweep one bad row stops | — | Accepted | 2026-10-19 |
+| [0374](0374-the-tamper-that-buries-the-finding.md) | The tamper that buries the finding | — | Accepted | 2026-10-19 |
+| [0375](0375-one-witness-read-and-never-compared.md) | One witness read, and never compared | — | Accepted | 2026-10-20 |
+| [0376](0376-a-default-that-is-not-a-default.md) | A default that is not a default | — | Accepted | 2026-10-20 |
+| [0377](0377-a-cursor-carries-what-the-ordering-does-not.md) | A cursor carries what the ordering does not | — | Accepted | 2026-10-20 |
+| [0378](0378-a-cent-that-balances.md) | A cent that balances | — | Accepted | 2026-10-20 |
+| [0379](0379-a-claim-the-erasure-cannot-make.md) | A claim the erasure cannot make | — | Accepted | 2026-10-20 |
+| [0380](0380-a-verdict-over-nothing.md) | A verdict over nothing | — | Accepted | 2026-10-20 |
+| [0381](0381-a-revocation-already-read.md) | A revocation already read | — | Accepted | 2026-10-20 |
+| [0382](0382-a-rule-nothing-runs.md) | A rule nothing runs | — | Accepted | 2026-10-26 |
+| [0383](0383-an-index-no-query-reads.md) | An index no query reads | — | Accepted | 2026-10-26 |
+| [0384](0384-a-credential-presented-and-recorded-as-absent.md) | A credential presented and recorded as absent | — | Accepted | 2026-10-26 |
+| [0385](0385-a-badge-that-counts-what-nothing-can-show.md) | A badge that counts what nothing can show | — | Accepted | 2026-10-26 |
+| [0386](0386-a-required-claim-is-required.md) | A required claim is required | — | Accepted | 2026-10-27 |
+| [0387](0387-a-deadline-nobody-asked-about.md) | A deadline nobody asked about | — | Accepted | 2026-10-27 |
+| [0388](0388-a-diff-that-covers-five-of-seventeen.md) | A diff that covers five of seventeen | — | Accepted | 2026-10-27 |
+| [0389](0389-a-queue-no-non-owner-could-write.md) | A queue no non-owner could write | — | Accepted | 2026-10-28 |
+| [0390](0390-the-backup-the-documentation-destroys.md) | The backup the documentation destroys | — | Accepted | 2026-10-28 |
+| [0391](0391-the-subledger-and-the-ledger-disagree.md) | The subledger and the ledger disagree | — | Accepted | 2026-10-28 |
+| [0392](0392-the-contract-nobody-could-read.md) | The contract nobody could read | — | Accepted | 2026-10-30 |
+| [0393](0393-the-credential-the-wire-could-not-name.md) | The credential the wire could not name | — | Accepted | 2026-10-31 |
+| [0394](0394-the-fact-the-gateway-could-not-establish.md) | The fact the gateway could not establish | — | Accepted | 2026-10-31 |
+| [0395](0395-a-refusal-that-was-not-true.md) | A refusal that was not true | — | Accepted | 2026-10-31 |
+| [0396](0396-a-grant-with-no-flag-and-a-viewer-with-no-name.md) | A grant with no flag, and a viewer with no name | — | Accepted | 2026-11-02 |
+| [0397](0397-the-manifest-nobody-surveyed.md) | The manifest nobody surveyed | — | Accepted | 2026-11-02 |
+| [0398](0398-a-ceiling-with-no-floor-and-a-refusal-with-no-name.md) | A ceiling with no floor, and a refusal with no name | — | Accepted | 2026-11-03 |
+| [0399](0399-a-check-that-was-single-pass.md) | A check that was single-pass | — | Accepted | 2026-11-03 |
+| [0400](0400-a-policy-that-governs-every-command.md) | A policy that governs every command because nobody chose one | — | Accepted | 2026-11-03 |
+| [0401](0401-the-half-of-the-retention-set-nobody-fenced.md) | The half of the retention set nobody fenced | — | Accepted | 2026-11-04 |
+| [0402](0402-a-contract-refinement-with-no-sql-counterpart.md) | A contract refinement with no SQL counterpart | — | Accepted | 2026-11-04 |
+| [0403](0403-a-loop-that-accepts-a-typed-row-and-helpers-that-refuse-it.md) | A loop that accepts a typed row and helpers that refuse it | — | Accepted | 2026-11-04 |
+| [0405](0405-a-page-one-bad-row-takes-with-it.md) | A page one bad row takes with it | — | Accepted | 2026-11-09 |
+| [0406](0406-a-flag-whose-only-route-an-operator-must-not-take.md) | A flag whose only route an operator must not take | — | Accepted | 2026-11-09 |
+| [0407](0407-a-read-placed-where-its-value-was-needed.md) | A read placed where its value was needed | — | Accepted | 2026-11-09 |
+| [0408](0408-a-cross-row-check-its-own-caller-made-unreachable.md) | A cross-row check its own caller made unreachable | — | Accepted | 2026-11-09 |
+| [0409](0409-a-grant-ored-into-a-policy-that-governs-every-command.md) | A grant ORed into a policy that governs every command | — | Accepted | 2026-11-09 |
+| [0410](0410-a-trigger-narrower-than-its-own-edge.md) | A trigger narrower than its own edge | — | Accepted | 2026-11-09 |
+| [0411](0411-a-loop-that-could-not-find-a-duplicate.md) | A loop that could not find a duplicate | — | Accepted | 2026-11-09 |
+| [0412](0412-a-member-that-never-fails-a-test.md) | A member that never fails a test | — | Accepted | 2026-11-09 |
+| [0413](0413-a-producer-the-survey-assumed.md) | A producer the survey assumed | — | Accepted | 2026-11-09 |
+| [0414](0414-a-value-bound-by-its-own-type.md) | A value bound by its own type | — | Accepted | 2026-11-16 |
+| [0415](0415-a-rollback-that-cost-the-page.md) | A rollback that cost the page | — | Accepted | 2026-11-16 |
+| [0416](0416-a-boot-line-that-read-as-working.md) | A boot line that read as working | — | Accepted | 2026-11-16 |
+| [0417](0417-a-path-the-documents-describe-and-nothing-serves.md) | A path the documents describe and nothing serves | — | Accepted | 2026-11-16 |
+| [0418](0418-a-diagnosis-the-console-had-not-measured.md) | A diagnosis the console had not measured | — | Accepted | 2026-11-16 |
+| [0419](0419-a-documents-lock-and-its-state-are-one-rule.md) | A document's lock and its state are one rule | — | Accepted | 2026-11-16 |
+| [0420](0420-a-committed-secret-and-the-reader-that-was-missing.md) | A committed secret, and the reader that was missing | — | Accepted | 2026-11-16 |
+| [0421](0421-a-write-names-only-what-the-caller-may-write.md) | A write names only what the caller may write, and the server says who wrote it | — | Accepted | 2026-11-17 |
+| [0422](0422-a-transition-is-decided-against-the-state-it-writes.md) | A transition is decided against the state it writes, and a balance is exact | — | Accepted | 2026-11-17 |
+| [0423](0423-the-document-store-enforces-unique-and-reference.md) | The document store enforces `unique` and `reference` | — | Accepted | 2026-11-17 |
+| [0424](0424-the-api-connects-as-a-role-rls-confines.md) | The API connects as a role row-level security confines | — | Accepted | 2026-11-17 |
+| [0425](0425-the-serving-pool-is-bounded-and-survives-a-dropped-connection.md) | The serving pool is bounded, and survives a dropped connection | — | Accepted | 2026-11-17 |
+| [0426](0426-an-expression-default-is-looked-up-never-written.md) | An expression default is looked up in a closed table, never written into SQL | — | Accepted | 2026-11-17 |
+| [0427](0427-a-sign-in-is-admitted-before-it-is-verified.md) | A sign-in is admitted before it is verified, and counted before it is judged | — | Accepted | 2026-11-17 |
+| [0428](0428-an-entity-write-is-recorded-in-the-transaction-that-makes-it.md) | An entity write is recorded in the transaction that makes it | — | Accepted | 2026-11-17 |
+| [0429](0429-a-posting-is-reversed-by-what-it-posted-in-the-period-it-lands-in.md) | A posting is reversed by what it posted, in the period it lands in | — | Accepted | 2026-11-17 |
+| [0430](0430-a-job-writes-through-the-request-path-as-a-system-actor.md) | A job writes through the request path, as a system actor | — | Accepted | 2026-11-17 |
+| [0431](0431-stock-moves-only-through-a-movement-and-a-bill-is-matched-to-what-was-received.md) | Stock moves only through a movement, at standard cost, and a bill is matched to what was received | — | Accepted | 2026-11-17 |
+| [0432](0432-tax-is-determined-by-the-rule-in-force-and-a-refused-create-spends-no-number.md) | Tax is determined by the rule in force, and a refused create spends no number | — | Accepted | 2026-11-17 |
+| [0433](0433-a-transition-holds-the-row-it-decided-from-and-an-approver-wrote-nothing-it-approves.md) | A transition holds the row it decided from, and an approver wrote nothing it approves | — | Accepted | 2026-11-17 |
+| [0434](0434-a-request-is-routed-by-the-tenant-its-credential-proves.md) | A request is routed by the tenant its credential proves, and a refused re-activation keeps the last applied manifest | — | Accepted | 2026-11-17 |
+| [0435](0435-a-reviewer-sees-what-a-design-changes-and-did-not-design-it.md) | A reviewer sees what a design changes, and is not the person who designed it | — | Accepted | 2026-11-17 |
+| [0436](0436-a-chat-file-tool-reaches-only-its-root-and-a-write-is-approved-over-its-bytes.md) | A chat file tool reaches only its root, and a write is approved over the bytes it writes | — | Accepted | 2026-11-17 |
+| [0437](0437-a-chain-is-checked-against-its-content-and-a-key-it-pins.md) | A chain is checked against its content, its signer is pinned, and its anchors are signed | — | Accepted | 2026-11-17 |
+| [0438](0438-a-migration-waits-a-bounded-time-and-a-plan-takes-no-lock.md) | A migration waits a bounded time for a lock, a plan takes none, and a flag it does not know is refused | — | Accepted | 2026-11-17 |
+| [0439](0439-the-web-is-patched-the-image-is-unprivileged-and-every-backup-is-test-restored.md) | The web is patched, the image is unprivileged, and every backup is test-restored | — | Accepted | 2026-11-17 |
+| [0440](0440-a-confined-role-claims-each-tenants-jobs-and-verifies-a-schema-the-owner-applied.md) | A confined role claims each tenant's jobs and verifies a schema the owner applied | — | Accepted | 2026-11-19 |
+| [0441](0441-money-is-converted-at-a-resolved-rate-in-exact-cents-and-a-reversal-reverses-only-what-stands.md) | Money is converted at a resolved rate in exact cents, and a reversal reverses only what still stands | — | Accepted | 2026-11-19 |
+| [0442](0442-a-workflow-undoes-only-what-completed-and-a-claim-is-reaffirmed-before-its-item-runs.md) | A workflow undoes only what completed, and a claim is reaffirmed before its item runs | — | Accepted | 2026-11-19 |
+| [0443](0443-a-manifest-is-bounded-and-collision-free-and-a-field-holds-only-its-declared-type.md) | A manifest is bounded and collision-free, and a field holds only its declared type | — | Accepted | 2026-11-19 |
+| [0444](0444-the-channel-is-negotiated-as-libpq-does-boot-ddl-changes-only-what-differs-and-declared-indexes-are-built.md) | The channel is negotiated as libpq does, boot DDL changes only what differs, and declared indexes are built | — | Accepted | 2026-11-19 |
+| [0445](0445-a-column-secret-rotates-a-write-waits-on-the-rekey-and-a-fenced-table-refuses-a-tenant-delete-by-name.md) | A column secret rotates, a write waits on the rekey, and a fenced table refuses a tenant delete by name | — | Accepted | 2026-11-19 |
+| [0446](0446-a-deletion-is-approved-by-its-verifier-after-a-grace-period-and-a-late-breach-notice-is-stored-with-its-reason.md) | A deletion is approved by its verifier after a grace period, and a late breach notice is stored with its reason | — | Accepted | 2026-11-19 |
+| [0447](0447-the-console-accepts-writes-and-redirects-only-from-its-own-origin-and-every-response-carries-its-headers.md) | The console accepts writes and redirects only from its own origin, and every response carries its headers | — | Accepted | 2026-11-19 |
+| [0448](0448-a-token-names-its-subject-and-tenant-a-grant-cannot-exceed-its-granter-and-a-session-ends-with-its-standing.md) | A token names its subject and tenant, a grant cannot exceed its granter, and a session ends with its standing | — | Accepted | 2026-11-19 |
+| [0449](0449-a-failure-is-logged-under-the-id-the-caller-holds-a-replay-returns-what-was-sent-and-the-listener-is-bounded.md) | A failure is logged under the id the caller holds, a replay returns what was sent, and the listener is bounded | — | Accepted | 2026-11-19 |
+| [0450](0450-an-ai-design-is-priced-reserved-and-bounded-before-it-is-sent-and-its-transcript-is-written-in-its-tenants-scope.md) | An AI design is priced, reserved and bounded before it is sent, and its transcript is written in its tenant's scope | — | Accepted | 2026-11-19 |
+| [0451](0451-a-usage-window-is-billed-once-a-notice-goes-only-where-it-can-arrive-and-residency-is-checked-on-the-proven-tenant.md) | A usage window is billed once, a notice goes only where it can arrive, and residency is checked on the proven tenant | — | Accepted | 2026-11-19 |
+| [0452](0452-a-pack-is-trusted-by-a-registered-publisher-and-admitted-against-its-tenants-own-facts.md) | A pack is trusted by a registered publisher and admitted against its tenant's own facts | — | Accepted | 2026-11-19 |
+| [0453](0453-an-article-17-deletion-runs-on-its-own-owner-connection-and-a-proven-refusal-the-deployment-can-fix-is-released-for-retry.md) | An Article 17 deletion runs on its own owner connection, and a proven refusal the deployment can fix is released for retry | — | Accepted | 2026-11-20 |
+| [0454](0454-a-pack-signature-covers-the-release-not-the-manifest.md) | A pack signature covers the release, not the manifest | — | Accepted | 2026-11-20 |
+| [0455](0455-a-column-key-configuration-that-cannot-open-the-stored-keys-refuses-to-boot.md) | A column-key configuration that cannot open the stored keys refuses to boot | — | Accepted | 2026-11-20 |
+| [0456](0456-an-ai-provider-is-sent-a-keyed-per-tenant-pseudonym-and-never-the-tenant-id.md) | An AI provider is sent a keyed per-tenant pseudonym, and never the tenant id | — | Accepted | 2026-11-20 |
+| [0457](0457-a-residency-refusal-has-one-shape-whichever-check-answers-it.md) | A residency refusal has one shape, whichever check answers it | — | Accepted | 2026-11-20 |
+| [0458](0458-the-article-17-pipeline-runs-as-a-dedicated-eraser-role-and-a-released-request-backs-off-before-it-is-reclaimed.md) | The Article 17 pipeline runs as a dedicated eraser role, and a released request backs off before it is reclaimed | — | Accepted | 2026-11-20 |
+| [0459](0459-a-stored-pack-release-is-re-verified-against-its-signer-and-a-publisher-signs-with-a-tool.md) | A stored pack release is re-verified against its signer, and a publisher signs with a tool | — | Accepted | 2026-11-20 |
+| [0460](0460-a-rekey-asks-the-boots-column-key-question-first-and-the-boot-survey-ceiling-is-a-bounded-flag.md) | A rekey asks the boot's column-key question first, and the boot survey's ceiling is a bounded flag | — | Accepted | 2026-11-20 |
+| [0461](0461-the-pseudonym-field-follows-the-endpoint-has-its-own-switch-and-a-lookup-tool.md) | The tenant pseudonym's field follows the endpoint, it has its own switch, and a vendor report can be mapped back | — | Accepted | 2026-11-20 |
+| [0462](0462-the-api-description-declares-the-residency-gate-it-is-served-behind-and-the-ai-provider-refusal-is-a-registered-problem.md) | The API description declares the residency gate it is served behind, and the AI provider's residency refusal is a registered problem | — | Accepted | 2026-11-20 |
+| [0463](0463-a-design-must-extend-the-pack-the-deployment-serves-and-every-ai-provider-path-is-reachable-from-env.md) | A design must extend the pack the deployment serves, and every AI provider path is reachable from `.env` | — | Accepted | 2026-11-22 |
+| [0464](0464-sign-up-is-a-request-an-operator-approves-in-one-transaction.md) | Sign-up is a request an operator approves, and approval creates the workspace in one transaction | — | Accepted | 2026-11-23 |
+| [0465](0465-an-approved-workspace-gets-a-starter-chart-of-accounts.md) | An approved workspace gets a starter chart of accounts, written through the create handler after the approval commits | — | Accepted | 2026-11-23 |
+| [0466](0466-a-withheld-bill-is-owed-and-settles-at-the-net.md) | A withheld bill is owed, aged, revalued and settled at the net, and legacy bills are stamped from their own ledger entry | — | Accepted | 2026-11-23 |
+| [0467](0467-a-tax-return-marked-paid-posts-its-remittance-bounded-by-the-books.md) | A tax return marked paid posts its remittance, typed and bounded by the books, per tenant and opt-in | — | Accepted | 2026-11-24 |
+| [0468](0468-a-payment-settles-only-the-document-its-direction-posts-to.md) | A payment settles only the document its direction posts to, once, in that document's currency, and never by a negative amount | — | Accepted | 2026-11-24 |
+| [0469](0469-a-job-writes-only-into-a-tenant-whose-state-admits-a-write.md) | A job writes only into a tenant whose state admits a write, and the queue around it says what it does | — | Accepted | 2026-11-25 |
+| [0470](0470-a-design-is-decided-once-activated-only-if-it-can-be-served-and-reviewed-over-the-manifest-it-is.md) | A design is decided once, activated only if it can be served, and reviewed over the manifest it is | — | Accepted | 2026-11-25 |
+| [0471](0471-the-api-description-declares-the-tenant-gate-the-write-audit-and-the-handler-refusals.md) | The API description declares the tenant-status gate, the write audit and the handler's own refusals, on exactly the operations that can answer them | — | Accepted | 2026-11-25 |
+| [0472](0472-the-boot-surveys-describe-the-session-and-the-tenant-they-run-for.md) | The boot surveys describe the session and the tenant they run for | — | Accepted | 2026-11-25 |
+| [0473](0473-every-response-leaves-through-one-finalizer-and-an-unreadable-directory-is-a-503.md) | Every response leaves through one finalizer, and a principal directory that cannot answer is a 503 | — | Accepted | 2026-11-25 |
+| [0474](0474-a-fixed-500-body-has-its-cause-in-the-log-and-a-race-or-an-unreadable-row-has-its-own-code.md) | A fixed 500 body has its cause in the log, and a create race or an unreadable row has its own code | — | Accepted | 2026-11-25 |
+| [0475](0475-a-money-effect-locks-what-it-decides-from-converts-what-it-posts-and-a-report-refuses-a-question-it-cannot-answer.md) | A money effect locks what it decides from, converts what it posts, and a report refuses a question it cannot answer | — | Accepted | 2026-11-25 |
+| [0476](0476-the-unread-badge-is-an-exact-count-the-inbox-list-has-its-own-grant-and-a-claim-lease-starts-when-it-is-seen.md) | The unread badge is an exact count, the inbox list has its own grant, and a claim lease starts when it is seen | — | Accepted | 2026-11-25 |
+| [0477](0477-article-12-17-hygiene-deadlines-late-completions-verify-body-person-credentials-retryable-pre-destruction-refusals.md) | Article 12(3)/17 hygiene — an unreadable deadline is said, a late completion is found, the verify body is the contract's, a person signs both halves, and a deployment-fixable refusal before destruction is released | — | Accepted | 2026-11-25 |
+| [0478](0478-operate-web-runs-its-own-tests-and-the-console-stops-answering-small-questions-wrongly.md) | operate-web runs its own tests, and the console stops answering small questions wrongly | — | Accepted | 2026-11-25 |
+| [0479](0479-an-operator-cannot-take-an-authority-by-setting-its-holders-password.md) | An operator cannot take an authority by setting its holder's password, and seven identity seams say what they do | — | Accepted | 2026-11-25 |
+| [0480](0480-a-posting-decides-from-the-period-it-locked-and-six-finance-declarations-become-checked.md) | A posting decides from the period it locked, and six finance declarations become checked | — | Accepted | 2026-11-25 |
+| [0481](0481-verify-chain-reads-the-deployments-own-memory-and-five-durable-records-say-what-they-cannot.md) | `verify-chain` reads the deployment's own memory, and five durable records say what they cannot | — | Accepted | 2026-11-25 |
+| [0482](0482-rotation-the-subscription-gate-and-backups-are-documented-where-an-operator-looks.md) | Rotation, the subscription gate and backups are documented where an operator looks, and the CI workflow declares its token, its concurrency and its timeouts | — | Accepted | 2026-11-25 |
+| [0483](0483-an-slo-declaration-cannot-be-silent-a-replay-default-can-pass-and-one-refused-usage-record-no-longer-stops-billing.md) | An SLO declaration cannot fail silently, a replay default can pass, and one refused usage record no longer stops billing | — | Accepted | 2026-11-25 |
+| [0484](0484-the-architect-cli-refuses-what-it-cannot-show-and-the-secret-rule-reads-what-it-names.md) | The Architect CLI refuses what it cannot show, and the secret rule reads the part of a value it names | — | Accepted | 2026-11-25 |
+| [0485](0485-the-subscription-gate-is-its-own-flag-the-takeover-refusals-are-in-the-api-description-and-a-refused-edit-is-said-to-the-person.md) | The subscription gate is its own flag, the takeover refusals are in the API description, and a refused manifest edit is said to the person | — | Accepted | 2026-12-12 |
+| [0486](0486-incidents-have-a-lifecycle-surface-and-publicly-visible-is-an-attestation.md) | Incidents have a lifecycle surface, and `publiclyVisible` is an attestation of external communication | — | Accepted | 2026-12-12 |
+| [0487](0487-object-storage-files-and-their-article-17-erasure.md) | Object storage — uploaded files, the `file` field, and their Article 17 erasure | — | Accepted | 2026-12-12 |
+| [0488](0488-a-subject-access-export-for-the-controller-found-by-a-declared-identifier.md) | A subject-access export for the controller, found by a declared identifier | — | Accepted | 2026-12-12 |
+| [0489](0489-feature-flags-evaluate-and-a-kill-switch-changes-an-answer.md) | Feature flags evaluate, and a recorded kill switch changes an answer | — | Accepted | 2026-12-12 |
+| [0490](0490-single-sign-on-is-an-oidc-sign-in-exchanged-for-this-deployments-own-session.md) | Single sign-on is an OIDC sign-in exchanged for this deployment's own session | — | Accepted | 2026-12-12 |
+| [0491](0491-a-destroyed-scope-is-a-finding-per-tenant-schemas-have-a-narrow-owner-and-batch-b-is-verified-live.md) | A destroyed scope is a finding, per-tenant schemas have a narrow owner, and batch B is verified live | — | Accepted | 2026-12-12 |
+| [0492](0492-one-guarded-model-call-for-every-ai-assist-feature.md) | One guarded model call for every AI assist feature | — | Accepted | 2026-12-13 |
+| [0493](0493-revise-a-design-and-design-its-list-views.md) | Revise a design instead of starting over, and design its list views | — | Accepted | 2026-12-13 |
+| [0494](0494-a-design-is-said-in-plain-language-from-its-diff-and-the-ai-only-restates-it.md) | A design is said in plain language from its diff, and the AI only restates it | — | Accepted | 2026-12-13 |
+| [0495](0495-a-refusal-is-explained-to-the-person-who-met-it.md) | A refusal is explained to the person who met it | — | Accepted | 2026-12-13 |
+| [0496](0496-a-record-question-is-translated-into-the-persons-own-list-query.md) | A record question is translated into the person's own list query | — | Accepted | 2026-12-13 |
+| [0497](0497-a-spreadsheet-import-is-a-preview-and-the-persons-own-creates.md) | A spreadsheet import is a preview and the person's own creates | — | Accepted | 2026-12-13 |
+| [0498](0498-a-supplier-bill-is-read-into-a-proposal-the-person-submits.md) | A supplier bill is read into a proposal the person submits | — | Accepted | 2026-12-13 |
+| [0499](0499-unusual-entries-are-flagged-for-review-by-fixed-rules-read-as-the-person.md) | Unusual entries are flagged for review by fixed rules, read as the person | — | Accepted | 2026-12-13 |
+| [0500](0500-a-failed-job-and-a-scheduled-review-tell-someone.md) | A failed job and a scheduled review tell someone | — | Accepted | 2026-12-13 |
+| [0501](0501-agents-have-their-own-identity-and-the-server-decides-what-they-may-do-alone.md) | Agents have their own identity, and the server decides what they may do alone | — | Accepted | 2026-12-13 |
+| [0502](0502-agents-file-requests-a-person-approves-and-run-their-own-tasks.md) | Agents file requests a person approves, and run their own tasks | — | Accepted | 2026-12-13 |
+| [0503](0503-exchange-rates-from-the-european-central-bank.md) | Exchange rates from the European Central Bank | — | Accepted | 2026-12-13 |
+| [0504](0504-bank-statement-import-and-matching.md) | Bank statement import and matching | — | Accepted | 2026-12-13 |
+| [0505](0505-bank-line-splits-and-fees.md) | Bank line splits, part payments and fee-netted transfers | — | Accepted | 2026-12-14 |
+| [0506](0506-bank-account-ledger-accounts.md) | Each bank account's cash goes to its own ledger account | — | Accepted | 2026-12-14 |
+| [0507](0507-link-statement-line-to-existing-payment.md) | A bank statement line can be matched to a payment already recorded | — | Accepted | 2026-12-14 |
+| [0508](0508-one-payment-several-bank-lines.md) | One payment can be matched to several bank statement lines | — | Accepted | 2026-12-14 |
+| [0509](0509-suggest-spreading-a-payment.md) | Match suggestions propose spreading a recorded payment over several lines | — | Accepted | 2026-12-14 |
+| [0510](0510-suggest-combining-payments-for-a-line.md) | Match suggestions propose several recorded payments making up one line | — | Accepted | 2026-12-14 |
+| [0511](0511-a-combine-is-one-transaction.md) | A combine is one transaction | — | Accepted | 2026-12-15 |
+| [0512](0512-splits-and-spreads-are-one-transaction.md) | Splits and spreads are one transaction | — | Accepted | 2026-12-15 |
+| [0513](0513-the-spread-search-says-when-it-stops.md) | The spread search says when it stops at its line pool | — | Accepted | 2026-12-16 |
+| [0514](0514-the-combine-search-says-when-it-stops.md) | The combine search says when it stops at its payment pool | — | Accepted | 2026-12-16 |
+| [0515](0515-a-wider-search-for-one-line.md) | A person can ask for a wider search for one line | — | Accepted | 2026-12-16 |
+| [0516](0516-the-wide-search-reads-more-lines.md) | The wide search reads more lines around the date, and shares its budget | — | Accepted | 2026-12-16 |
+| [0517](0517-the-read-takes-the-nearest-lines-first.md) | The read around a bank line takes the nearest lines first | — | Accepted | 2026-12-16 |
+| [0518](0518-the-read-skips-lines-going-the-other-way.md) | The read around a bank line skips lines going the other way | — | Accepted | 2026-12-16 |
+| [0519](0519-a-workspace-sets-its-spread-window.md) | A workspace sets how far apart a spread's lines may be | — | Accepted | 2026-12-16 |
+| [0520](0520-the-application-moves-one-level-down.md) | The application can move one level down, and a website takes the apex | — | Accepted | 2026-12-16 |

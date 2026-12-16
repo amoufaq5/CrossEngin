@@ -37,7 +37,27 @@ export interface CredentialRecord {
   readonly credentialHash: string | null;
   readonly failedAttempts: number;
   readonly lockedUntil: string | null;
+  /** `meta.users.session_epoch`: the generation a session minted now is stamped with. */
+  readonly sessionEpoch: number;
 }
+
+/**
+ * What a request needs to know about the person a session names: whether they may still act, and
+ * which generation of sessions is current. Deliberately narrower than `CredentialRecord`, because
+ * this is read on the request path and must not carry the hash.
+ */
+export interface SessionStanding {
+  readonly status: string;
+  readonly sessionEpoch: number;
+}
+
+/**
+ * `reserved: false` is *this account is locked* (or the row is gone): nothing was counted and the
+ * attempt must not be evaluated.
+ */
+export type AttemptReservation =
+  | { readonly reserved: true; readonly failedAttempts: number; readonly lockedUntil: string | null }
+  | { readonly reserved: false };
 
 export interface TenantRef {
   readonly tenantId: string;
@@ -45,7 +65,20 @@ export interface TenantRef {
 }
 
 const CREDENTIAL_COLUMNS =
-  "id, status, credential_hash, credential_failed_attempts, credential_locked_until";
+  "id, status, credential_hash, credential_failed_attempts, credential_locked_until, session_epoch";
+
+function rowToCredentialRecord(row: Record<string, unknown>): CredentialRecord {
+  const hash = row["credential_hash"];
+  const locked = row["credential_locked_until"];
+  return {
+    userId: String(row["id"]),
+    status: String(row["status"]),
+    credentialHash: typeof hash === "string" && hash !== "" ? hash : null,
+    failedAttempts: Number(row["credential_failed_attempts"] ?? 0),
+    lockedUntil: locked === null || locked === undefined ? null : isoInstant(locked),
+    sessionEpoch: Number(row["session_epoch"] ?? 0),
+  };
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -120,55 +153,101 @@ export class PostgresCredentialStore {
       [normalizeEmail(email)],
     );
     const row = result.rows[0];
-    if (row === undefined) return null;
-    const hash = row["credential_hash"];
+    return row === undefined ? null : rowToCredentialRecord(row);
+  }
+
+  /**
+   * The same row by id rather than by email, for a caller that already knows who it is talking to.
+   *
+   * Both credential routes need this and neither can use `findByEmail`: the self-service change
+   * identifies its subject from `principal.principalId`, which *is* `meta.users.id`, and asking
+   * the caller for their email to look up the row they are already authenticated as would make the
+   * subject a request field -- which is the one thing that route must not have.
+   *
+   * There is deliberately **no** `spendPasswordWork` obligation on a miss here, which is the one
+   * way this differs from its sibling. `findByEmail` is reached by an unauthenticated login where
+   * an early return is an account enumerator; every caller of this one is already past the auth
+   * stage and is naming its own id or one it holds a grant over, so there is nothing to enumerate
+   * and a constant-time miss would buy nothing.
+   */
+  async findById(userId: string): Promise<CredentialRecord | null> {
+    if (!UUID_RE.test(userId.trim())) return null;
+    const result = await this.conn.query<Record<string, unknown>>(
+      `SELECT ${CREDENTIAL_COLUMNS} FROM ${this.users} WHERE id = $1::uuid`,
+      [userId.trim().toLowerCase()],
+    );
+    const row = result.rows[0];
+    return row === undefined ? null : rowToCredentialRecord(row);
+  }
+
+  /**
+   * Counts an attempt **before** its password is verified, and refuses it when the account is
+   * locked -- one statement, so the count is a reservation rather than a report.
+   *
+   * It used to be counted *after* the verification (`recordFailure`), and that ordering is the
+   * whole of the parallel bypass: N concurrent guesses each read an unlocked row, each spent a
+   * derivation, and only then each advanced the counter. Measured on PG 16 as the non-owner, 40
+   * concurrent wrong passwords were **all 40 evaluated** against a threshold of 10. Here the `WHERE`
+   * admits a row only while it is unlocked, and a concurrent `UPDATE` re-checks that predicate
+   * against the row the earlier one committed, so once the threshold-th reservation sets the lock
+   * every later one matches nothing: at most `lockAfterAttempts` guesses are evaluated per window.
+   *
+   * A lock that has **expired** restarts the count at 1 rather than continuing it. Continuing it was
+   * the persistent re-lock: the counter never fell below the threshold, so after the window lapsed a
+   * single wrong guess locked the account again, and one guess per window kept any known address
+   * locked for ever -- correct password included. Now re-locking an account costs the full
+   * threshold of guesses per window. An attempt made *while* locked changes nothing, so hammering a
+   * locked account cannot extend its lock.
+   *
+   * The caller releases the reservation when the attempt turns out not to count (`releaseAttempt`),
+   * and a success clears the counter outright (`recordSuccess`). Both clocks are the database's.
+   */
+  async reserveAttempt(
+    userId: string,
+    lockAfterAttempts: number,
+    lockSeconds: number,
+  ): Promise<AttemptReservation> {
+    const next =
+      "CASE WHEN credential_locked_until IS NULL THEN credential_failed_attempts + 1 ELSE 1 END";
+    const result = await this.conn.query<Record<string, unknown>>(
+      `UPDATE ${this.users} SET` +
+        ` credential_failed_attempts = ${next},` +
+        ` credential_locked_until = CASE WHEN ${next} >= $2` +
+        " THEN now() + make_interval(secs => $3) ELSE NULL END," +
+        " updated_at = now()" +
+        " WHERE id = $1::uuid" +
+        " AND (credential_locked_until IS NULL OR credential_locked_until <= now())" +
+        " RETURNING credential_failed_attempts, credential_locked_until",
+      [userId, lockAfterAttempts, lockSeconds],
+    );
+    const row = result.rows[0];
+    if (row === undefined) return { reserved: false };
     const locked = row["credential_locked_until"];
     return {
-      userId: String(row["id"]),
-      status: String(row["status"]),
-      credentialHash: typeof hash === "string" && hash !== "" ? hash : null,
+      reserved: true,
       failedAttempts: Number(row["credential_failed_attempts"] ?? 0),
       lockedUntil: locked === null || locked === undefined ? null : isoInstant(locked),
     };
   }
 
   /**
-   * Advances the failure counter and locks the account when it crosses the threshold, in **one**
-   * statement.
+   * Gives back a reservation whose attempt does not count -- a correct password the login refused
+   * for another reason, or a hash this build cannot read.
    *
-   * Read-modify-write is what this must not be: the losing side of that race is the one that
-   * *admits* an attempt, so two concurrent wrong guesses would each read the same count and each
-   * write it plus one -- advancing by one where two attempts happened. That is
-   * `meta.notification_fax_observations`' reasoning (ADR-0332) about a counter whose whole job is
-   * to stop something, and it is why the arithmetic is in SQL and the threshold is a parameter
-   * rather than a branch in TypeScript.
-   *
-   * The lock is set from the database clock and not the process's, for the same reason the
-   * kill-switch active predicate uses it: a drifted worker must not unlock an account early.
+   * The lock is lifted only when the count falls back below the threshold, because under
+   * `reserveAttempt` a lock is in force exactly when the window's count reached it: releasing the
+   * one reservation that tripped it is what undoes it, and releasing one among many does not.
    */
-  async recordFailure(
-    userId: string,
-    lockAfterAttempts: number,
-    lockSeconds: number,
-  ): Promise<{ readonly failedAttempts: number; readonly lockedUntil: string | null }> {
-    const result = await this.conn.query<Record<string, unknown>>(
+  async releaseAttempt(userId: string, lockAfterAttempts: number): Promise<void> {
+    await this.conn.query(
       `UPDATE ${this.users} SET` +
-        " credential_failed_attempts = credential_failed_attempts + 1," +
-        " credential_locked_until = CASE" +
-        "   WHEN credential_failed_attempts + 1 >= $2 THEN now() + make_interval(secs => $3)" +
-        "   ELSE credential_locked_until END," +
+        " credential_failed_attempts = GREATEST(credential_failed_attempts - 1, 0)," +
+        " credential_locked_until = CASE WHEN credential_failed_attempts - 1 < $2" +
+        " THEN NULL ELSE credential_locked_until END," +
         " updated_at = now()" +
-        " WHERE id = $1::uuid" +
-        " RETURNING credential_failed_attempts, credential_locked_until",
-      [userId, lockAfterAttempts, lockSeconds],
+        " WHERE id = $1::uuid",
+      [userId, lockAfterAttempts],
     );
-    const row = result.rows[0];
-    if (row === undefined) return { failedAttempts: 0, lockedUntil: null };
-    const locked = row["credential_locked_until"];
-    return {
-      failedAttempts: Number(row["credential_failed_attempts"] ?? 0),
-      lockedUntil: locked === null || locked === undefined ? null : isoInstant(locked),
-    };
   }
 
   /**
@@ -203,13 +282,96 @@ export class PostgresCredentialStore {
    * Returns whether a row matched, so a caller naming a user who does not exist is told rather
    * than reporting a success it did not have.
    */
+  /**
+   * Stamps `last_login_at` for a sign-in that did not use the password (ADR-0490), and nothing else.
+   *
+   * Not `recordSuccess`, which also clears the password's failure counter and lock. A sign-in at an
+   * identity provider proves who the person is and says nothing about who has been guessing their
+   * password here, so clearing the counter would hand whoever was guessing a fresh allowance every
+   * time the real person signed in another way.
+   */
+  async recordFederatedLogin(userId: string): Promise<void> {
+    await this.conn.query(
+      `UPDATE ${this.users} SET last_login_at = now(), updated_at = now() WHERE id = $1::uuid`,
+      [userId],
+    );
+  }
+
   async setCredential(userId: string, credentialHash: string): Promise<boolean> {
-    const result = await this.conn.query(
+    return this.setCredentialWithin(this.conn, userId, credentialHash);
+  }
+
+  /**
+   * `setCredential` on a connection the caller holds, for a write that must commit with others
+   * (an approved access request creates the user and sets its first password in one
+   * transaction). `meta.users` carries no RLS, so no context needs setting first.
+   */
+  async setCredentialWithin(
+    tx: PgConnection,
+    userId: string,
+    credentialHash: string,
+  ): Promise<boolean> {
+    // `session_epoch` advances in the same statement: a password set is the moment every session
+    // minted under the previous one must stop working, and a second statement could land between
+    // two requests that would then disagree about which sessions are current.
+    const result = await tx.query(
       `UPDATE ${this.users} SET credential_hash = $2, credential_updated_at = now(),` +
-        " credential_failed_attempts = 0, credential_locked_until = NULL, updated_at = now()" +
+        " credential_failed_attempts = 0, credential_locked_until = NULL," +
+        " session_epoch = session_epoch + 1, updated_at = now()" +
         " WHERE id = $1::uuid",
       [userId, credentialHash],
     );
     return (result.rowCount ?? 0) > 0;
+  }
+
+  /**
+   * Replaces a hash with the same password re-hashed under current parameters or the current
+   * pepper -- which is **not** a password change, so it ends no session.
+   *
+   * It is `setCredential`'s sibling rather than a flag on it for that reason, and it is conditional
+   * on the hash it is replacing: a login that verified the old password and a password change
+   * landing in the window between that verification and this write must not have the re-hash of
+   * the old password overwrite the new one. Answers whether it landed.
+   */
+  async rehashCredential(
+    userId: string,
+    replacedHash: string,
+    credentialHash: string,
+  ): Promise<boolean> {
+    const result = await this.conn.query(
+      `UPDATE ${this.users} SET credential_hash = $3, updated_at = now()` +
+        " WHERE id = $1::uuid AND credential_hash = $2",
+      [userId, replacedHash, credentialHash],
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  /**
+   * Ends every session this user holds by advancing the generation a session must carry. Answers
+   * the new generation, or `null` when no row matched.
+   */
+  async endSessions(userId: string): Promise<number | null> {
+    const result = await this.conn.query<Record<string, unknown>>(
+      `UPDATE ${this.users} SET session_epoch = session_epoch + 1, updated_at = now()` +
+        " WHERE id = $1::uuid RETURNING session_epoch",
+      [userId],
+    );
+    const row = result.rows[0];
+    return row === undefined ? null : Number(row["session_epoch"]);
+  }
+
+  /**
+   * The two facts a request checks a session against, by id, with no hash. `null` when the id is
+   * not a uuid or names no row.
+   */
+  async sessionStanding(userId: string): Promise<SessionStanding | null> {
+    if (!UUID_RE.test(userId.trim())) return null;
+    const result = await this.conn.query<Record<string, unknown>>(
+      `SELECT status, session_epoch FROM ${this.users} WHERE id = $1::uuid`,
+      [userId.trim().toLowerCase()],
+    );
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    return { status: String(row["status"]), sessionEpoch: Number(row["session_epoch"] ?? 0) };
   }
 }

@@ -36,6 +36,16 @@ export const canTransitionFlag = (
 export const FLAG_RISK_LEVELS = ["low", "medium", "high", "critical"] as const;
 export type FlagRiskLevel = (typeof FLAG_RISK_LEVELS)[number];
 
+/**
+ * The environments a flag may be declared in, and the one a deployment evaluates in.
+ *
+ * Named so a deployment can declare its own environment against the same list a flag is declared
+ * against (`--flag-environment`, ADR-0489); it was an inline `z.enum` on `environments` and nothing
+ * else could read it.
+ */
+export const FLAG_ENVIRONMENTS = ["preview", "staging", "production", "sandbox"] as const;
+export type FlagEnvironment = (typeof FLAG_ENVIRONMENTS)[number];
+
 export const HIGH_RISK_FLAG_KINDS: ReadonlySet<FlagKind> = new Set([
   "kill_switch",
 ]);
@@ -64,9 +74,7 @@ export const FlagDefinitionSchema = z
     defaultValueJson: z.string().min(1).max(10_000),
     killedValueJson: z.string().min(1).max(10_000).nullable(),
     variants: z.array(FlagVariantSchema).default([]),
-    environments: z.array(
-      z.enum(["preview", "staging", "production", "sandbox"]),
-    ).min(1),
+    environments: z.array(z.enum(FLAG_ENVIRONMENTS)).min(1),
     riskLevel: z.enum(FLAG_RISK_LEVELS),
     ownerUserId: z.string().uuid(),
     ownerTeam: z.string().min(1).max(120),
@@ -207,7 +215,7 @@ export const isFlagActive = (
 
 export const isFlagInEnvironment = (
   flag: FlagDefinition,
-  environment: "preview" | "staging" | "production" | "sandbox",
+  environment: FlagEnvironment,
 ): boolean => flag.environments.includes(environment);
 
 export const isHighRiskFlag = (flag: FlagDefinition): boolean =>

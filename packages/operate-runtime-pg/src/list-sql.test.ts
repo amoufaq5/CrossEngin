@@ -1,27 +1,39 @@
-import { MIN_POSTGRES_MAJOR } from "@crossengin/kernel-pg";
+import { MIN_POSTGRES_MAJOR, type PgConnection } from "@crossengin/kernel-pg";
 import { encodeKeyset, type ListQuery, type ListValueType } from "@crossengin/operate-runtime";
 import { describe, expect, it } from "vitest";
 
+import { listPageOp } from "./entity-ops.js";
 import {
   buildListSql,
   columnUnavailable,
   guardedNumericCast,
   isSqlSafeNumericText,
+  nullDroppedSortComponents,
   MAX_SQL_NUMERIC_TEXT_LENGTH,
   refusableSurfaces,
   SQL_NUMERIC_TEXT_PATTERN,
   sqlColumn,
   UNSERVEABLE_SURFACE_REFUSES,
   type ListSqlAdapter,
+  type UnserveableListSurface,
 } from "./list-sql.js";
+import {
+  rawFoldCall,
+  SEARCH_DICTIONARY,
+  SEARCH_FUNCTION_BODY,
+  searchFunctionCall,
+} from "./search-function.js";
 
-// A JSONB-style adapter: fields read from `document ->> 'field'`, text compares.
+// A JSONB-style adapter: fields read from `document ->> 'field'`, text compares. It declares the
+// indexable fold — the column store's declaration — so the fold tests below compare the two folds a
+// store can choose, now that the choice is required rather than defaulted (ADR-0474).
 const adapter: ListSqlAdapter = {
   columnExpr: (field) =>
     field === "unknown" ? columnUnavailable("not_a_column") : sqlColumn(`document ->> '${field}'`),
   castSuffix: () => "",
   valueType: () => "text",
   idExpr: "record_id",
+  foldText: (sql) => searchFunctionCall(sql),
 };
 
 /** The JSONB adapter `entity-ops` builds when the manifest declares `amount`/`qty` numeric. */
@@ -36,6 +48,7 @@ function typedAdapter(types: Readonly<Record<string, ListValueType>>): ListSqlAd
     castSuffix: (field) => (of(field) === "numeric" ? "::numeric" : ""),
     valueType: of,
     idExpr: "record_id",
+    foldText: (sql) => searchFunctionCall(sql),
   };
 }
 
@@ -118,6 +131,18 @@ describe("UNSERVEABLE_SURFACE_REFUSES", () => {
     expect(r.unserveable).toEqual([]);
     expect(r.where).toContain("ILIKE");
     expect(r.where).not.toContain("unknown");
+    // Narrowing is not widening, and it is still not silent: the field left out is returned so the
+    // response can say a match there was not looked for.
+    expect(r.searchNarrowedBy).toEqual(["unknown"]);
+  });
+
+  it("names no narrowed field for a fully-expressible search, or for one that refuses", () => {
+    expect(
+      buildListSql(query({ search: { term: "x", fields: ["name", "notes"] } }), adapter, [], []).searchNarrowedBy,
+    ).toEqual([]);
+    expect(
+      buildListSql(query({ search: { term: "x", fields: ["unknown"] } }), adapter, [], []).searchNarrowedBy,
+    ).toEqual([]);
   });
 
   it("reports nothing at all for a query it can express in full", () => {
@@ -168,7 +193,8 @@ describe("buildListSql — filters", () => {
       params,
     );
     expect(parts.where).toBe(
-      "tenant_id = $1 AND unaccent(document ->> 'name'::text) ILIKE ('%' || unaccent($2) || '%')",
+      "tenant_id = $1 AND public.ce_unaccent(document ->> 'name'::text) ILIKE" +
+        " ('%' || public.ce_unaccent($2) || '%')",
     );
     expect(params).toEqual(["tenant-1", "acme"]);
   });
@@ -196,7 +222,9 @@ describe("buildListSql — filters", () => {
       params,
     );
     expect(parts.where).toBe(
-      "tenant_id = $1 AND (unaccent(document ->> 'name'::text) ILIKE ('%' || unaccent($2) || '%') OR unaccent(document ->> 'notes'::text) ILIKE ('%' || unaccent($2) || '%'))",
+      "tenant_id = $1 AND (public.ce_unaccent(document ->> 'name'::text) ILIKE" +
+        " ('%' || public.ce_unaccent($2) || '%') OR public.ce_unaccent(document ->> 'notes'::text)" +
+        " ILIKE ('%' || public.ce_unaccent($2) || '%'))",
     );
     expect(params).toEqual(["tenant-1", "milk"]); // one bound value shared across the OR
   });
@@ -204,7 +232,9 @@ describe("buildListSql — filters", () => {
   it("skips unresolved columns in a search and drops an all-unknown search", () => {
     const p1: unknown[] = [];
     const some = buildListSql(query({ search: { term: "x", fields: ["name", "unknown"] } }), adapter, [], p1);
-    expect(some.where).toBe("(unaccent(document ->> 'name'::text) ILIKE ('%' || unaccent($1) || '%'))");
+    expect(some.where).toBe(
+      "(public.ce_unaccent(document ->> 'name'::text) ILIKE ('%' || public.ce_unaccent($1) || '%'))",
+    );
     const p2: unknown[] = [];
     const none = buildListSql(query({ search: { term: "x", fields: ["unknown"] } }), adapter, [], p2);
     expect(none.where).toBe("");
@@ -478,7 +508,9 @@ describe("buildListSql — numeric filters", () => {
   it("still substring-matches a numeric field through the rendered cast", () => {
     const params: unknown[] = [];
     const parts = buildListSql(query({ filters: [{ field: "amount", op: "contains", value: "10" }] }), NUM, [], params);
-    expect(parts.where).toBe(`unaccent(${AMOUNT}::text) ILIKE ('%' || unaccent($1) || '%')`);
+    expect(parts.where).toBe(
+      `public.ce_unaccent(${AMOUNT}::text) ILIKE ('%' || public.ce_unaccent($1) || '%')`,
+    );
   });
 
   it("leaves a text filter on the same adapter untouched", () => {
@@ -486,5 +518,184 @@ describe("buildListSql — numeric filters", () => {
     const parts = buildListSql(query({ filters: [{ field: "status", op: "eq", value: "active" }] }), NUM, [], params);
     expect(parts.where).toBe("document ->> 'status' = $1");
     expect(params).toEqual(["active"]);
+  });
+});
+
+describe("nullDroppedSortComponents", () => {
+  const sort = [
+    { field: "mrn", direction: "asc" as const },
+    { field: "family_name", direction: "asc" as const },
+  ];
+  const dropped: readonly UnserveableListSurface[] = [
+    { surface: "sort", field: "mrn", reason: "encrypted_at_rest" },
+  ];
+
+  it("blanks the dropped key's component and leaves the rest alone", () => {
+    // The value is decrypted PHI on the column store, in a token handed to a caller whose response
+    // body the gateway redacted on their own grants (ADR-0376).
+    expect(
+      nullDroppedSortComponents({ k: ["MRN-1", "Smith"], id: "rec_1" }, sort, dropped),
+    ).toEqual({ k: [null, "Smith"], id: "rec_1" });
+  });
+
+  it("nulls IN PLACE and never shortens the array", () => {
+    // The one thing to get right: `seekPredicate` indexes `cursor.k` by the key's DECLARED
+    // position, and that indexing is ADR-0359's own fix for the `?sort=mrn,family_name`
+    // mis-comparison. A shifted array compares `family_name`'s cursor value against `mrn`'s column.
+    const out = nullDroppedSortComponents({ k: ["MRN-1", "Smith"], id: "rec_1" }, sort, dropped);
+    expect(out.k).toHaveLength(sort.length);
+    expect(out.k[1]).toBe("Smith");
+  });
+
+  it("is the identity when nothing was dropped, so the JSONB store pays nothing", () => {
+    // `document ->> '<field>'` expresses every field, so that store reports no dropped sort key
+    // and this must not touch its cursor — the same object is returned, not a copy.
+    const cursor = { k: ["MRN-1", "Smith"], id: "rec_1" };
+    expect(nullDroppedSortComponents(cursor, sort, [])).toBe(cursor);
+  });
+
+  it("ignores a filter or search surface, which the store refuses rather than serving", () => {
+    // `UNSERVEABLE_SURFACE_REFUSES` already stops those reaching a cursor at all; reading them here
+    // would blank a component for a key whose ORDER BY was applied.
+    const cursor = { k: ["MRN-1", "Smith"], id: "rec_1" };
+    expect(
+      nullDroppedSortComponents(cursor, sort, [
+        { surface: "filter", field: "mrn", reason: "encrypted_at_rest" },
+        { surface: "search", field: "family_name", reason: "encrypted_at_rest" },
+      ] as readonly UnserveableListSurface[]),
+    ).toBe(cursor);
+  });
+
+  it("leaves the id, because a page boundary is still a position", () => {
+    // Withholding the id would not withhold anything — it is in every record the caller was shown —
+    // and it is the only component the seek reads once every sort key is dropped.
+    expect(
+      nullDroppedSortComponents({ k: ["MRN-1"], id: "rec_1" }, [sort[0]!], dropped).id,
+    ).toBe("rec_1");
+  });
+
+  it("drops a key named in the sort but absent from the cursor without inventing a component", () => {
+    const out = nullDroppedSortComponents({ k: ["MRN-1"], id: "rec_1" }, sort, dropped);
+    expect(out.k).toEqual([null]);
+  });
+});
+
+describe("ListSqlAdapter.foldText — the declared accent fold", () => {
+  const raw: ListSqlAdapter = {
+    ...adapter,
+    foldText: (sql) => rawFoldCall(sql),
+  };
+
+  it("uses the indexable wrapper when the store declares it", () => {
+    // There is no default to fall back to any more: a store says which fold it wants, and an
+    // adapter without `foldText` is a compile error (see the `@ts-expect-error` below).
+    const params: unknown[] = [];
+    const parts = buildListSql(query({ filters: [{ field: "name", op: "contains", value: "x" }] }), adapter, [], params);
+    expect(parts.where).toContain("public.ce_unaccent(");
+  });
+
+  it("uses the declared fold on the contains predicate", () => {
+    const params: unknown[] = [];
+    const parts = buildListSql(query({ filters: [{ field: "name", op: "contains", value: "x" }] }), raw, [], params);
+    expect(parts.where).toBe(
+      "public.unaccent('public.unaccent'::regdictionary, document ->> 'name'::text) ILIKE" +
+        " ('%' || public.unaccent('public.unaccent'::regdictionary, $1) || '%')",
+    );
+    expect(parts.where).not.toContain("ce_unaccent");
+  });
+
+  it("uses the declared fold on the ?q= OR group, and both sides of each disjunct", () => {
+    const params: unknown[] = [];
+    const parts = buildListSql(query({ search: { term: "x", fields: ["name", "notes"] } }), raw, [], params);
+    expect(parts.where).not.toContain("ce_unaccent");
+    // Two disjuncts, each folding the column and the needle: four calls.
+    expect(parts.where.split("public.unaccent(").length - 1).toBe(4);
+  });
+
+  it("folds both surfaces the same way within one query", () => {
+    // One `foldOf` reader, because a `contains` filter and a `?q=` group folding differently would
+    // make a row match through one surface and not the other.
+    const params: unknown[] = [];
+    const parts = buildListSql(
+      query({ filters: [{ field: "name", op: "contains", value: "a" }], search: { term: "b", fields: ["notes"] } }),
+      raw,
+      [],
+      params,
+    );
+    expect(parts.where).not.toContain("ce_unaccent");
+    expect(parts.where.split("public.unaccent(").length - 1).toBe(4);
+  });
+
+  it("pins the same dictionary in both folds, so the two stores agree about which rows match", () => {
+    expect(rawFoldCall("x")).toContain(`'${SEARCH_DICTIONARY}'::regdictionary`);
+    expect(SEARCH_FUNCTION_BODY).toContain(`'${SEARCH_DICTIONARY}'::regdictionary`);
+  });
+
+  it("cannot be omitted: an adapter with no fold does not typecheck", () => {
+    // Evaluated by `tsconfig.typecheck.json` and not by vitest (ADR-0307's split): removing the
+    // `foldText` requirement makes this directive unused, which is `TS2578` and a red typecheck.
+    // @ts-expect-error — `foldText` is required on `ListSqlAdapter`.
+    const omitted: ListSqlAdapter = { columnExpr: adapter.columnExpr, castSuffix: () => "", idExpr: "id" };
+    expect(typeof omitted.columnExpr).toBe("function");
+  });
+
+  it("binds the needle exactly once however the fold is declared", () => {
+    for (const a of [adapter, raw]) {
+      const params: unknown[] = [];
+      buildListSql(query({ search: { term: "milk", fields: ["name", "notes"] } }), a, [], params);
+      expect(params).toEqual(["milk"]);
+    }
+  });
+});
+
+describe("the real document-store adapter's fold", () => {
+  /**
+   * Driven through `listPageOp` rather than through a synthetic adapter, because the claim being
+   * fenced is about the adapter `entity-ops.ts` really builds — and before this, every `foldText`
+   * test used a hand-written one, so the shipped `--store pg` fold was asserted by nothing. The
+   * claim is load-bearing twice over: `searchFunctionLine` tells an operator that `--store pg` names
+   * `public.ce_unaccent` nowhere and is unaffected by six of its seven states — in
+   * `dictionary_absent` this fold, which pins `'public.unaccent'::regdictionary`, raises exactly as
+   * the wrapper would — and `ADR-0383` calls the declaration the one thing without which the
+   * increment is incomplete.
+   */
+  async function documentStoreWhere(q: ListQuery): Promise<string> {
+    let seen = "";
+    const tx = {
+      query: (async (sql: string) => {
+        seen = sql;
+        return { rows: [], rowCount: 0 };
+      }) as PgConnection["query"],
+      transaction: (async <T,>(fn: (t: PgConnection) => Promise<T>) => fn(tx)) as PgConnection["transaction"],
+      withAdvisoryLock: (() => {
+        throw new Error("unused");
+      }) as unknown as PgConnection["withAdvisoryLock"],
+      close: (async () => undefined) as PgConnection["close"],
+    } as PgConnection;
+    await listPageOp(tx, "meta.operate_entity_records", "t1", "Vendor", q);
+    return seen;
+  }
+
+  it("names public.ce_unaccent nowhere, which is what makes --store pg unaffected by its state", async () => {
+    const sql = await documentStoreWhere(
+      query({ filters: [{ field: "name", op: "contains", value: "x" }], search: { term: "y", fields: ["notes"] } }),
+    );
+    expect(sql).not.toContain("ce_unaccent");
+    // Not a vacuous absence: the raw pinned two-argument form is there, four times — the column and
+    // the needle of each of the two surfaces.
+    expect(sql.split(`public.unaccent('${SEARCH_DICTIONARY}'::regdictionary,`).length - 1).toBe(4);
+  });
+
+  it("would name it under the column store's fold, so the assertion above is not vacuous", () => {
+    // The same two surfaces built through the indexable fold, which is what `entity-ops.ts` would
+    // get by declaring the column store's choice. Four wrapper calls where the real store has none.
+    const params: unknown[] = [];
+    const parts = buildListSql(
+      query({ filters: [{ field: "name", op: "contains", value: "x" }], search: { term: "y", fields: ["notes"] } }),
+      adapter,
+      ["tenant_id = $1"],
+      params,
+    );
+    expect(parts.where.split("public.ce_unaccent(").length - 1).toBe(4);
   });
 });

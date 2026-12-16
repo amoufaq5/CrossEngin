@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { ApiError, requestFailureSentence } from "@/lib/request-failure";
 import { handleUnauthorized } from "@/lib/unauthorized";
 
 export type UiInputType =
@@ -90,9 +91,51 @@ export interface UiRoleSchema {
   readonly description?: string;
 }
 
+/**
+ * Mirrors `UiViewer` in `@crossengin/operate-runtime`, and nothing compares the two.
+ *
+ * This app declares **no** `@crossengin/*` dependency — the only two files that mention one do so
+ * in a comment — so it cannot import the real interface and the mirror cannot be fenced by a type.
+ * Every field here is optional-or-nullable for that reason: a server a build behind simply sends
+ * fewer keys, and the fallbacks below are what this app rendered before they existed.
+ */
 export interface UiViewer {
   readonly primaryRole: string;
   readonly roles: readonly string[];
+  /** The signed-in person's user id, or `null` when the credential names no person (an api-key). */
+  readonly userId?: string | null;
+  readonly principalKind?: string | null;
+  /** Absent when nothing resolved an identity; `null` when the row carries no name. */
+  readonly displayName?: string | null;
+  readonly email?: string;
+}
+
+/** What to call the viewer: their name, else their email, else `null` — never a role. */
+export function viewerName(schema: UiSchema | null): string | null {
+  const v = schema?.viewer;
+  if (v === undefined) return null;
+  // The name may be absent (nothing resolved it) or null (the row has none); the email is present
+  // only when something resolved the row, and `meta.users.email` is NOT NULL, so it is the honest
+  // second choice. Falling back to the role is what this app used to do and is the thing being
+  // fixed — a role is not a person.
+  return v.displayName ?? v.email ?? null;
+}
+
+/**
+ * What the chrome calls the viewer: the person when the server resolved one, else the role they
+ * signed in with — still the right answer for a machine credential and for a deployment with no user
+ * directory. `null` only when the schema carries no viewer. The one spelling of that fallback, because
+ * the shell bar and the sidebar each spelled it once and only one of them was updated for ADR-0396.
+ */
+export function viewerLabel(schema: UiSchema | null): string | null {
+  const v = schema?.viewer;
+  if (v === undefined) return null;
+  return viewerName(schema) ?? roleLabel(schema, v.primaryRole);
+}
+
+/** Whether a person is signed in, as opposed to a machine credential. */
+export function viewerIsPerson(schema: UiSchema | null): boolean {
+  return typeof schema?.viewer?.userId === "string";
 }
 
 export interface UiFormatting {
@@ -130,7 +173,10 @@ export async function fetchSchema(): Promise<UiSchema> {
     // This module's only request, and the one the whole app waits on — so a 401 here is the
     // first thing an expired session hits, and the redirect has to start from here too.
     handleUnauthorized(res);
-    if (!res.ok) throw new Error(`schema ${res.status}: ${await res.text().catch(() => res.statusText)}`);
+    if (!res.ok) {
+      const body = await res.text().catch(() => res.statusText);
+      throw new ApiError(res.status, body, `schema ${res.status}: ${body}`);
+    }
     const schema = (await res.json()) as UiSchema;
     cache = schema;
     activeFormatting = schema.formatting ?? {};
@@ -146,6 +192,7 @@ export async function fetchSchema(): Promise<UiSchema> {
 export interface SchemaState {
   readonly schema: UiSchema | null;
   readonly loading: boolean;
+  /** Already a sentence (`requestFailureSentence`), so a reader renders it rather than diagnosing it. */
   readonly error: string | null;
 }
 
@@ -170,7 +217,7 @@ export function useSchema(): SchemaState {
       })
       .catch((e: unknown) => {
         if (alive) {
-          setError(e instanceof Error ? e.message : String(e));
+          setError(requestFailureSentence(e));
           setLoading(false);
         }
       });
@@ -331,7 +378,9 @@ export interface InboxEntitySpec {
 
 /** Entities with at least one lifecycle transition the viewer's role may fire. */
 export function inboxEntitySpecs(schema: UiSchema | null): readonly InboxEntitySpec[] {
-  const roles = viewerRoles(schema);
+  // No role filter here: `viewerActions` already keeps only the transitions the viewer's roles may
+  // fire. A `roles` binding this function computed and never read (ADR-0478, found by
+  // `noUnusedLocals`) read as a second filter that was not there.
   const byEntity = new Map<string, { entity: UiEntitySchema; transitions: UiTransitionSchema[] }>();
   for (const { entity, transition } of viewerActions(schema)) {
     if (entity.stateField === null) continue;

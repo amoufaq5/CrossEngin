@@ -47,11 +47,34 @@ export class PostgresTenantCostStore {
   }
 
   /**
-   * Atomically adds `dollars` to the tenant's monthly total and returns the new
-   * total. `INSERT … ON CONFLICT DO UPDATE SET dollars_used = existing + delta`,
-   * so concurrent nodes accumulate correctly without a read-modify-write race.
+   * Atomically adds the signed delta `dollars` to the tenant's monthly total and returns the new
+   * total. A non-negative delta is `INSERT … ON CONFLICT DO UPDATE SET dollars_used = existing +
+   * delta`, so concurrent nodes accumulate without a read-modify-write race. A negative delta — a
+   * settlement refunding part of a reservation — updates an existing row only, floored at zero,
+   * and answers 0 when no row exists: a refund to a month with no charge is dropped rather than
+   * recorded as a negative month.
    */
   async addMonthly(tenantId: string, periodKey: string, dollars: number): Promise<number> {
+    if (!Number.isFinite(dollars)) {
+      throw new Error(`addMonthly: dollars must be finite, got ${String(dollars)}`);
+    }
+    if (dollars < 0) {
+      // A negative delta is a settlement refunding part of a reservation, and it must not go
+      // through the INSERT: Postgres checks the *proposed* row's `dollars_used >= 0` CHECK
+      // before conflict resolution, so `INSERT … VALUES (…, -x) ON CONFLICT DO UPDATE` raises
+      // even when the row exists — measured live, which left every reservation charged in full.
+      // The reservation row always exists by the time a settlement runs, so this is an UPDATE,
+      // floored at zero; a missing row answers 0 rather than inventing a negative month.
+      return withTenantContext(this.conn, tenantId, async (tx) => {
+        const res = await tx.query<{ dollars_used: string | number }>(
+          `UPDATE ${this.table} SET dollars_used = GREATEST(0, dollars_used + $3::numeric), updated_at = now()
+           WHERE tenant_id = $1 AND period_key = $2
+           RETURNING dollars_used`,
+          [tenantId, periodKey, dollars],
+        );
+        return Number(res.rows[0]?.dollars_used ?? "0");
+      });
+    }
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const res = await tx.query<{ dollars_used: string | number }>(
         `INSERT INTO ${this.table} (tenant_id, period_key, dollars_used) VALUES ($1, $2, $3::numeric)
@@ -61,6 +84,47 @@ export class PostgresTenantCostStore {
         [tenantId, periodKey, dollars],
       );
       return Number(res.rows[0]?.dollars_used ?? "0");
+    });
+  }
+
+  /**
+   * Charges `dollars` against the tenant's month **only if** the total stays within
+   * `limitDollars`, in one statement: the conditional `INSERT … SELECT … WHERE` covers the
+   * tenant's first charge of the month, and the `DO UPDATE … WHERE` every later one. A refusal
+   * is zero rows and no error. This is what closes the check-then-spend race: a separate read
+   * followed by a call lets N concurrent requests each read the same headroom and all spend it,
+   * while a reservation is decided by the row the increment holds the lock on.
+   *
+   * The reservation is an *estimate* and is settled afterwards with `addMonthly(actual -
+   * reserved)`, which is unconditional on purpose — the money is already spent, and a
+   * ledger that refused to record it would understate the month.
+   */
+  async reserveMonthly(
+    tenantId: string,
+    periodKey: string,
+    dollars: number,
+    limitDollars: number,
+  ): Promise<{ readonly reserved: boolean; readonly dollarsUsed: number | null }> {
+    if (!Number.isFinite(dollars) || dollars < 0) {
+      throw new Error(`reserveMonthly: dollars must be a finite non-negative number, got ${String(dollars)}`);
+    }
+    if (!Number.isFinite(limitDollars) || limitDollars < 0) {
+      throw new Error(`reserveMonthly: limit must be a finite non-negative number, got ${String(limitDollars)}`);
+    }
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const res = await tx.query<{ dollars_used: string | number }>(
+        `INSERT INTO ${this.table} (tenant_id, period_key, dollars_used)
+         SELECT $1, $2, $3::numeric WHERE $3::numeric <= $4::numeric
+         ON CONFLICT (tenant_id, period_key)
+         DO UPDATE SET dollars_used = ${this.tableName}.dollars_used + EXCLUDED.dollars_used, updated_at = now()
+         WHERE ${this.tableName}.dollars_used + EXCLUDED.dollars_used <= $4::numeric
+         RETURNING dollars_used`,
+        [tenantId, periodKey, dollars, limitDollars],
+      );
+      const row = res.rows[0];
+      return row === undefined
+        ? { reserved: false, dollarsUsed: null }
+        : { reserved: true, dollarsUsed: Number(row.dollars_used) };
     });
   }
 }

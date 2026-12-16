@@ -1,8 +1,17 @@
-import { ManifestSchema, tryValidateManifest, type Manifest } from "@crossengin/kernel/manifest";
+import { API_KEY_HEADER } from "@crossengin/api-gateway";
+import { canonicalTenantId, DEFAULT_JWT_CLOCK_SKEW_SECONDS, verifyBearerJwt } from "@crossengin/api-gateway-runtime";
+import {
+  ManifestSchema,
+  resolveManifest,
+  tryValidateManifest,
+  type Manifest,
+} from "@crossengin/kernel/manifest";
 
 import type { RawHttpRequest, RawHttpResponse } from "./http.js";
-import type { ApiKeySpec } from "./principals.js";
+import { preAuthLimitedResponse, type PreAuthLimiter } from "./pre-auth-limit.js";
+import type { ApiKeySpec, JwtVerifyConfig } from "./principals.js";
 import type { OperateHttpServer } from "./server.js";
+import { permittedParentSentence, type TenantManifestLineage } from "./tenant-manifest-lineage.js";
 
 const DEFAULT_TTL_MS = 30_000;
 const DEFAULT_REFUSAL_RETRY_MS = 60_000;
@@ -20,41 +29,141 @@ function headerValue(headers: RawHttpRequest["headers"], name: string): string |
   return null;
 }
 
-function requestToken(raw: RawHttpRequest): string | null {
-  const apiKey = headerValue(raw.headers, "x-api-key");
-  if (apiKey !== null) return apiKey;
+/**
+ * The Bearer token the gateway will authenticate, by the gateway's own rule: `parseAuthHeader`
+ * takes `Authorization` first and reads a Bearer only where the trimmed value starts with
+ * `bearer ` and a literal space. Routing has to pick the credential the gateway will pick, or a
+ * request is compiled under one tenant's manifest and authenticated as another — measured, an
+ * `x-api-key` for one tenant beside a valid session for a second was served the first tenant's
+ * gateway with a 200 as the second. A looser match (`\s+`, which admits a tab) would reopen it the
+ * other way round, since the gateway reads `Bearer<TAB>…` as no Bearer and falls to the api key.
+ */
+function bearerToken(raw: RawHttpRequest): string | null {
   const auth = headerValue(raw.headers, "authorization");
   if (auth === null) return null;
-  const match = /^bearer\s+(.+)$/i.exec(auth);
-  const token = match?.[1]?.trim();
-  return token === undefined || token === "" ? null : token;
+  const trimmed = auth.trim();
+  if (!trimmed.toLowerCase().startsWith("bearer ")) return null;
+  const token = trimmed.slice(7).trim();
+  return token === "" ? null : token;
 }
 
 /**
- * Resolves the tenant an incoming raw request belongs to. The authenticated
- * credential is authoritative: a registered API key token (`x-api-key` or
- * `authorization: Bearer <token>`) resolves to its bound tenant. The spoofable
- * `x-tenant-id` header is honored only for requests carrying a Bearer
- * credential the key set does not know (a JWT, whose tenant the gateway's
- * P1.18 cross-check will verify against the claim) and only when it is a
- * canonical UUID — so an unauthenticated flood of random tenant headers never
- * reaches the manifest source or the cache.
+ * What a Bearer credential establishes about the tenant a request belongs to.
+ *
+ * `verified` carries the token's own `tenant_id` claim, or `null` when the token names no tenant —
+ * which is a different fact from `unverified`, and the routing below treats them differently: a
+ * verified token naming no tenant may still pick one with `x-tenant-id` (the gateway's own rule,
+ * ADR-0098), while an unverified one routes nowhere.
  */
-export function resolveRequestTenant(raw: RawHttpRequest, apiKeys: readonly ApiKeySpec[]): string | null {
-  const token = requestToken(raw);
-  if (token !== null) {
-    const spec = apiKeys.find((k) => k.key === token);
-    if (spec !== undefined) return spec.tenantId;
-  }
-  const bearer = headerValue(raw.headers, "authorization");
-  if (bearer === null || !/^bearer\s/i.test(bearer)) return null;
-  const hint = headerValue(raw.headers, "x-tenant-id");
-  if (hint === null || !UUID_RE.test(hint)) return null;
-  return hint.toLowerCase();
+export type BearerTenantVerdict =
+  | { readonly kind: "verified"; readonly tenantId: string | null }
+  | { readonly kind: "unverified" };
+
+export type BearerTenantVerifier = (token: string) => Promise<BearerTenantVerdict>;
+
+/**
+ * Verifies a Bearer JWT with the **same** `JwtVerifyConfig` the tenant's gateway authenticates it
+ * with — the same JWKS provider object, issuer, audience and required claims — so the tenant a
+ * request is routed by is a fact the routing has checked rather than a claim it read.
+ *
+ * Why verify here rather than route by the principal after authentication: authentication is one of
+ * the seventeen stages *inside* a compiled gateway, and which gateway's pipeline a request enters is
+ * the decision being made, so there is no authenticated principal yet and no seam for re-entering
+ * another gateway's pipeline at stage six. Verifying twice costs one more Ed25519 verify per request
+ * against one shared key set; the chosen gateway's verification stays authoritative, and the two can
+ * disagree only when a clock tick or a JWKS change lands between two calls microseconds apart. Not
+ * only in the safe direction: an `exp` passing in between leaves the tenant's gateway refusing a
+ * token the routing accepted, but an `nbf` arriving, or a key the remote provider fetches only on
+ * the gateway's call, has the routing refuse a token the deployment's gateway then accepts — that
+ * one request served the deployment's manifest, which is this function's defect for the width of
+ * the window rather than a new one.
+ *
+ * A throw from the JWKS provider reads as `unverified`, which sends the request to the deployment's
+ * gateway where the same provider is consulted again; it throws there too unless it has recovered,
+ * which is the window above.
+ */
+export function bearerTenantVerifier(
+  jwt: JwtVerifyConfig,
+  now: () => number = Date.now,
+): BearerTenantVerifier {
+  return async (token: string): Promise<BearerTenantVerdict> => {
+    try {
+      const result = await verifyBearerJwt({
+        token,
+        jwks: jwt.jwksProvider,
+        opts: {
+          expectedIssuer: jwt.issuer,
+          expectedAudience: jwt.audience,
+          requiredClaims: jwt.requiredClaims,
+          // The runtime's own constant, imported (ADR-0473, closing ADR-0434 Q5): it used to be
+          // restated here at 30 because the runtime did not export it, and a stricter copy would
+          // route a token the gateway accepts to the deployment's manifest.
+          clockSkewSeconds: DEFAULT_JWT_CLOCK_SKEW_SECONDS,
+          nowSeconds: Math.floor(now() / 1000),
+        },
+      });
+      if (result.outcome !== "authenticated" || result.jwt === undefined) return { kind: "unverified" };
+      // The runtime's own reading of the claim (`typeof … === "string"`), so a token the gateway
+      // treats as naming no tenant is treated so here too.
+      const claim: unknown = result.jwt.payload.tenant_id;
+      return { kind: "verified", tenantId: typeof claim === "string" ? claim : null };
+    } catch {
+      return { kind: "unverified" };
+    }
+  };
 }
 
 /**
- * Why a tenant's own manifest parsed, validated, and still could not be compiled into a gateway.
+ * Resolves the tenant an incoming raw request belongs to, from facts this process has checked.
+ *
+ * The credential is the one the gateway will authenticate (`bearerToken`): a Bearer when there is
+ * one, else `x-api-key`. A registered API key token resolves to its bound tenant — in the Bearer
+ * position too, though the gateway reads every Bearer as a JWT and refuses that one 401, so the
+ * routing there only decides which gateway says so. Any other Bearer credential is verified as a JWT with the deployment's own key set
+ * (`verifyBearer`), and a verified token resolves to its `tenant_id` claim — or, when it carries
+ * none, to the `x-tenant-id` header, which is the gateway's own rule for such a token.
+ *
+ * It used to answer `null` for every JWT that did not also send `x-tenant-id`, which is every
+ * browser session: `operate-web`'s proxy deliberately sends no tenant header because the token's
+ * claim is authoritative. So under per-tenant manifests — on the shipped compose, where
+ * `--ai-design` implies them — a tenant's own users were served the **deployment's** manifest while
+ * an api-key caller for the same tenant was served the tenant's. And the header it did honour was
+ * honoured for a Bearer nothing had verified, so an unauthenticated caller could aim the manifest
+ * source and the gateway cache at any tenant, and read a refused tenant's 503 where everyone else
+ * got a 401.
+ *
+ * `verifyBearer` is required and `null` means *no JWT verifier is configured*: then no Bearer that
+ * is not an api key can authenticate anywhere, so none is routed. The header is read only as a
+ * canonical UUID, so a flood of random values never reaches the manifest source.
+ */
+export async function resolveRequestTenant(
+  raw: RawHttpRequest,
+  apiKeys: readonly ApiKeySpec[],
+  verifyBearer: BearerTenantVerifier | null,
+): Promise<string | null> {
+  const bearer = bearerToken(raw);
+  if (bearer === null) {
+    // No Bearer, so the gateway authenticates `x-api-key` if anything — and only then.
+    const apiKey = headerValue(raw.headers, API_KEY_HEADER);
+    const tenant = apiKey === null ? undefined : apiKeys.find((k) => k.key === apiKey.trim())?.tenantId;
+    return tenant === undefined ? null : canonicalTenantId(tenant);
+  }
+  // Canonical, the gateway's own spelling (ADR-0473): a spec naming an uppercase uuid used to route
+  // by the spec's spelling while the gateway keyed the request on it verbatim too — agreeing only by
+  // accident, and disagreeing the moment either side lowercased.
+  const spec = apiKeys.find((k) => k.key === bearer);
+  if (spec !== undefined) return canonicalTenantId(spec.tenantId);
+  if (verifyBearer === null) return null;
+  const verdict = await verifyBearer(bearer);
+  if (verdict.kind === "unverified") return null;
+  const tenant = verdict.tenantId ?? headerValue(raw.headers, "x-tenant-id");
+  if (tenant === null || !UUID_RE.test(tenant)) return null;
+  return canonicalTenantId(tenant);
+}
+
+/**
+ * Why a tenant's own manifest parsed and still could not be served: either its `meta.extends`
+ * lineage could not be resolved, or the resolved manifest validated and would not compile.
  *
  * `unknown` is a member rather than a fall-through, so the map below has no hole: a throw this
  * module does not recognise has to be *classified* somewhere, and naming it makes the
@@ -63,6 +172,10 @@ export function resolveRequestTenant(raw: RawHttpRequest, apiKeys: readonly ApiK
 export const GATEWAY_BUILD_REFUSAL_KINDS = [
   "abac_obligation_unevaluable",
   "column_encryption_unavailable",
+  "lineage_cycle",
+  "lineage_override_undeclared",
+  "lineage_parent_unknown",
+  "tenant_schema_stranded",
   "unknown",
 ] as const;
 
@@ -93,6 +206,18 @@ export const GATEWAY_BUILD_REFUSALS: Record<
 > = {
   abac_obligation_unevaluable: { permanent: true },
   column_encryption_unavailable: { permanent: true },
+  // The three lineage refusals are permanent for a reason the other two do not share: they are
+  // properties of the *stored manifest* read against this deployment's permitted parent, and
+  // neither half can change under a running process — an operator who changes `--pack` restarts
+  // it, and a tenant who edits their manifest has to re-activate, which `ManifestActivationPoller`
+  // answers by invalidating the entry outright.
+  lineage_cycle: { permanent: true },
+  lineage_override_undeclared: { permanent: true },
+  lineage_parent_unknown: { permanent: true },
+  // Permanent for the two build refusals' reason: it clears only when an operator runs the SQL the
+  // schema refusal reported or re-activates the manifest that built the tables, and the activation
+  // poller invalidates the entry on either.
+  tenant_schema_stranded: { permanent: true },
   unknown: { permanent: false },
 };
 
@@ -100,6 +225,29 @@ export const GATEWAY_BUILD_REFUSALS: Record<
 const REFUSAL_BY_ERROR_NAME: Readonly<Record<string, GatewayBuildRefusalKind>> = {
   AbacObligationsUnevaluable: "abac_obligation_unevaluable",
   ColumnEncryptionUnavailable: "column_encryption_unavailable",
+  ExtendsCycleError: "lineage_cycle",
+  UndeclaredEntityOverrideError: "lineage_override_undeclared",
+  UnknownParentManifestError: "lineage_parent_unknown",
+  TenantSchemaStranded: "tenant_schema_stranded",
+};
+
+/**
+ * Whether a refusal's logged detail carries the permitted-parent clause.
+ *
+ * A total map rather than a test for a `lineage_` name prefix, so a seventh kind has to say
+ * whether the clause is true of it instead of inheriting an answer from how it was spelled.
+ * `unknown` is `false` because nothing is known about it — a resolve throw that is not one of the
+ * three classifies there, and naming a permitted parent beside a cause nobody identified would
+ * assert a diagnosis.
+ */
+const REFUSAL_NAMES_PERMITTED_PARENT: Record<GatewayBuildRefusalKind, boolean> = {
+  abac_obligation_unevaluable: false,
+  column_encryption_unavailable: false,
+  lineage_cycle: true,
+  lineage_override_undeclared: true,
+  lineage_parent_unknown: true,
+  tenant_schema_stranded: false,
+  unknown: false,
 };
 
 /**
@@ -136,6 +284,20 @@ export type GatewayResolution =
 
 export interface TenantGatewayCacheOptions {
   source: { activeManifestFor(tenantId: string): Promise<Record<string, unknown> | null> };
+  /**
+   * The parent manifest a tenant's `meta.extends` may name, and the slug a refusal may report.
+   *
+   * **Required, not optional.** `meta.extends` on a stored manifest was parsed and never followed
+   * for the whole life of the per-tenant-manifest feature, so an activated design *replaced* the
+   * deployment's pack for that tenant rather than extending it — the inheritance mechanism was
+   * applied at boot, to the built-in packs whose lineage is known at build time, and withheld from
+   * the only input whose lineage is a runtime question. An optional option defaulting to "do not
+   * resolve" would keep that answer as the default, reachable by anyone who forgets the argument.
+   *
+   * Resolution runs unconditionally: a manifest with no `extends` resolves to itself with zero
+   * registry lookups, so there is nothing to gate on and no flag to get wrong.
+   */
+  lineage: TenantManifestLineage;
   /**
    * Compiles the tenant's gateway. It receives the tenant id, and may be async, because a build
    * can have to *provision* before it can serve: the per-tenant column store applies this
@@ -180,10 +342,11 @@ interface CacheEntry {
  * A TTL cache of per-tenant compiled `OperateHttpServer`s built from each tenant's stored active
  * manifest, answering a three-way `GatewayResolution` per tenant.
  *
- * A tenant with no stored manifest, or one that fails `ManifestSchema` or kernel
+ * A tenant with no stored manifest, or one whose *resolved* form fails `ManifestSchema` or kernel
  * cross-validation, resolves `none` and is cached until ttl expiry — the caller falls back to the
  * deployment's gateway, which is the per-tenant-manifest feature behaving as designed. A manifest
- * that passes both gates and cannot be *compiled* resolves `refused`, which the caller answers
+ * whose `meta.extends` lineage cannot be resolved against this deployment's permitted parent, and
+ * one that passes both gates and cannot be *compiled*, resolve `refused`, which the caller answers
  * rather than falling back: serving a tenant the deployment's entities, roles and permissions is
  * not a degraded form of serving their own, and on the shipped `--store pg` the fallback store is
  * the same object holding the same `(tenant_id, entity, record_id)` rows, so it is the tenant's
@@ -196,6 +359,7 @@ interface CacheEntry {
 export class TenantGatewayCache {
   private readonly source: TenantGatewayCacheOptions["source"];
   private readonly build: TenantGatewayCacheOptions["build"];
+  private readonly lineage: TenantManifestLineage;
   private readonly ttlMs: number;
   private readonly refusalRetryMs: number;
   private readonly now: () => number;
@@ -209,6 +373,7 @@ export class TenantGatewayCache {
   constructor(opts: TenantGatewayCacheOptions) {
     this.source = opts.source;
     this.build = opts.build;
+    this.lineage = opts.lineage;
     this.ttlMs = opts.ttlMs ?? DEFAULT_TTL_MS;
     this.refusalRetryMs = opts.refusalRetryMs ?? DEFAULT_REFUSAL_RETRY_MS;
     this.now = opts.now ?? Date.now;
@@ -224,11 +389,31 @@ export class TenantGatewayCache {
     let stored: Record<string, unknown> | null;
     try {
       stored = await this.source.activeManifestFor(tenantId);
-    } catch {
-      // A source failure is transient *and* leaves nothing to refuse from — it is not known
-      // whether this tenant has a manifest at all — so it falls back for this call without being
-      // cached, and the next request re-asks the source.
-      return { kind: "none" };
+    } catch (err) {
+      /*
+       * A source failure is transient *and* leaves nothing to refuse from — it is not known
+       * whether this tenant has a manifest at all. It used to answer `{kind:"none"}`, which
+       * **falls back to the deployment's gateway**: on `--store pg` that is the same store object,
+       * so the tenant was served their own data under the boot manifest's rules, with their field
+       * grants, classification and any obligation absent (ADR-0359's finding, which fixed the two
+       * *validation* fallbacks and left this one). A read that did not happen is not evidence that
+       * a tenant has no manifest.
+       *
+       * It refuses now, and the register's prescription — *"the honest answer is a third
+       * disposition"* — is **refuted**: `GATEWAY_BUILD_REFUSAL_KINDS` already carries `unknown`
+       * with `permanent: false`, which is exactly a refusal that cannot be memoised. So this needs
+       * no fourth `GatewayResolution` arm and no new member; it needs the existing one. `remember`
+       * holds the permanence decision, so a non-permanent refusal is returned **unremembered** and
+       * the next request re-asks the source — the property this arm's old comment wanted and got
+       * by falling back instead of by refusing.
+       *
+       * Reported through `reportBuildRefused`, which it was not: a source failure logged nothing,
+       * so a deployment whose manifest store was down served every tenant the wrong manifest in
+       * silence.
+       */
+      const resolution = this.refusal("unknown");
+      this.reportBuildRefused(tenantId, "unknown", this.detailFor("unknown", err));
+      return this.remember(tenantId, resolution);
     }
     if (stored === null) return this.remember(tenantId, { kind: "none" });
 
@@ -240,7 +425,29 @@ export class TenantGatewayCache {
       );
       return this.remember(tenantId, { kind: "none" });
     }
-    const validated = tryValidateManifest(parsed.data);
+    // POSITION, which is the whole point of this step: it sits between the schema parse and
+    // cross-validation because an unresolved child referencing a parent's entity *fails*
+    // standalone validation — a relation to an inherited `Patient` reads as
+    // `relation references unknown entity 'Patient'`. Validating first would send every
+    // legitimately-extending manifest down the `reportInvalid` path, which is precisely how the
+    // unresolved behaviour stayed invisible: it looked like the tenant's manifest being wrong.
+    let resolved: Manifest;
+    try {
+      resolved = await resolveManifest(parsed.data, { registry: this.lineage.registry });
+    } catch (err) {
+      // A lineage failure is `refused`, never the `none` fallback, and that is a decision rather
+      // than a convenience. `none` serves this tenant the *deployment's* gateway, so a tenant
+      // whose activated manifest cannot be interpreted would be served the base pack with nothing
+      // saying their activation did nothing — ADR-0314's "their data is in a different place than
+      // they think". Both of the outcomes this manifest used to get are wrong: silent replacement
+      // of the pack it meant to extend, or silent fallback to the pack it meant to replace. A
+      // named 503 is the only honest one.
+      const reason = refusalKindOf(err);
+      this.reportBuildRefused(tenantId, reason, this.detailFor(reason, err));
+      return this.remember(tenantId, this.refusal(reason));
+    }
+
+    const validated = tryValidateManifest(resolved);
     if (!validated.ok) {
       this.reportInvalid(
         tenantId,
@@ -250,7 +457,10 @@ export class TenantGatewayCache {
     }
     let built: OperateHttpServer;
     try {
-      built = await this.build(parsed.data, tenantId);
+      // The resolved manifest and not `parsed.data`: handing the unresolved child to the builder
+      // is the original defect restated, since the inherited entities, roles, workflows and
+      // transitions would be absent from the gateway that is actually compiled.
+      built = await this.build(resolved, tenantId);
     } catch (err) {
       // ORDERING, which is the one thing here that must not be got wrong: the refusal above —
       // `refused` instead of a fallback — has to land *before* or *with* this memo, never after.
@@ -260,7 +470,7 @@ export class TenantGatewayCache {
       // sense the uncached version was the lesser of the two bugs, and the memo is only safe
       // because the caller now refuses.
       const reason = refusalKindOf(err);
-      this.reportBuildRefused(tenantId, reason, err instanceof Error ? err.message : String(err));
+      this.reportBuildRefused(tenantId, reason, this.detailFor(reason, err));
       return this.remember(tenantId, this.refusal(reason));
     }
     return this.remember(tenantId, { kind: "server", server: built });
@@ -272,6 +482,17 @@ export class TenantGatewayCache {
 
   invalidateAll(): void {
     this.entries.clear();
+  }
+
+  /**
+   * The log detail for a refusal: the thrown message, plus what this deployment permitted where
+   * that is the fact an operator is missing. One method and not a composition at each catch, so
+   * the two call sites cannot report one cause two ways.
+   */
+  private detailFor(kind: GatewayBuildRefusalKind, err: unknown): string {
+    const message = err instanceof Error ? err.message : String(err);
+    if (!REFUSAL_NAMES_PERMITTED_PARENT[kind]) return message;
+    return `${message} — ${permittedParentSentence(this.lineage.permittedParentSlug)}`;
   }
 
   /** A refusal carrying the window this cache will actually hold it for. */
@@ -341,8 +562,8 @@ export class TenantGatewayCache {
  * `ColumnEncryptionUnavailable` enumerates classified column labels, so the detail that makes the
  * log useful is exactly the detail a caller may not have — it goes to `onBuildRefused` instead.
  *
- * Constructed here rather than through the pipeline, following `regionProblem` in `server.ts`,
- * which refuses pre-auth the same way: there is no compiled gateway to route this through.
+ * Constructed here rather than through the pipeline, as `server.ts`' pre-auth residency refusal is
+ * (`preAuthResidencyResponse`): there is no compiled gateway to route this through.
  */
 function gatewayUnavailableProblem(
   tenantId: string,
@@ -377,6 +598,24 @@ function gatewayUnavailableProblem(
 }
 
 /**
+ * Requests a pre-authentication decision has already been spent on, by object identity.
+ *
+ * A `WeakSet` and not a header, because a header is something a caller can send: `x-pre-auth-counted`
+ * on an inbound request would skip the limiter. The raw object this process built is the one thing
+ * a caller cannot forge, and the set holds no request past its own lifetime.
+ */
+const PRE_AUTH_COUNTED = new WeakSet<RawHttpRequest>();
+
+export function markPreAuthCounted(raw: RawHttpRequest): void {
+  PRE_AUTH_COUNTED.add(raw);
+}
+
+/** Whether an outer layer already spent this request's pre-authentication decision. */
+export function preAuthAlreadyCounted(raw: RawHttpRequest): boolean {
+  return PRE_AUTH_COUNTED.has(raw);
+}
+
+/**
  * Wraps a default dispatch with per-tenant routing: the request's tenant is resolved
  * (`resolveRequestTenant`), that tenant's resolution is looked up in the cache, and the request
  * dispatches to their own compiled server.
@@ -394,9 +633,29 @@ export function buildPerTenantDispatch(opts: {
   defaultDispatch: (raw: RawHttpRequest, body: Uint8Array | null) => Promise<RawHttpResponse>;
   cache: TenantGatewayCache;
   apiKeys: readonly ApiKeySpec[];
+  /**
+   * Required, `null` when no JWT verifier is configured. Optional would let a call site drop it with
+   * the type still valid and route every session to the deployment's manifest again, which is the
+   * defect this parameter closes.
+   */
+  verifyBearer: BearerTenantVerifier | null;
+  /**
+   * Checked **before** `resolveRequestTenant`, which is what verifies a Bearer's Ed25519 signature
+   * (ADR-0473, closing ADR-0449 Q6). The limiter used to run only inside whichever server the
+   * request reached, so under per-tenant manifests — implied by `--ai-design`, which the shipped
+   * compose passes — every unauthenticated request paid a signature verification before anything
+   * throttled it. Optional because a deployment with no limiter has nothing to check; when it is
+   * given, the request is marked counted so the server it reaches does not spend a second decision.
+   */
+  preAuthLimiter?: PreAuthLimiter;
 }): (raw: RawHttpRequest, body: Uint8Array | null) => Promise<RawHttpResponse> {
   return async (raw: RawHttpRequest, body: Uint8Array | null): Promise<RawHttpResponse> => {
-    const tenantId = resolveRequestTenant(raw, opts.apiKeys);
+    if (opts.preAuthLimiter !== undefined && !preAuthAlreadyCounted(raw)) {
+      const decision = opts.preAuthLimiter.check(raw);
+      markPreAuthCounted(raw);
+      if (!decision.allowed) return preAuthLimitedResponse(decision.retryAfterSeconds);
+    }
+    const tenantId = await resolveRequestTenant(raw, opts.apiKeys, opts.verifyBearer);
     if (tenantId === null) return opts.defaultDispatch(raw, body);
     const resolved = await opts.cache.serverFor(tenantId);
     // Switched rather than tested for a sentinel, so a fourth resolution arm fails to compile here

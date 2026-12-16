@@ -334,8 +334,10 @@ describe("collectModuleBindings", () => {
   });
 
   it("does not invent a value for an undefaulted parameter", () => {
-    // `entity-ops.ts` takes a tenant's own table as an argument; guessing would turn a genuinely
-    // dynamic statement into a confident wrong finding.
+    // `entity-ops.ts` takes its table as an argument; guessing would turn an unresolved statement
+    // into a confident wrong finding. Not "a tenant's own table", which this said until ADR-0401:
+    // the caller passes `${schema}.operate_entity_records`, a catalogued table, so what makes it
+    // unresolvable here is the parameter and not the target.
     expect(bind("function f(table: string) {}").strings.has("table")).toBe(false);
   });
 });
@@ -687,8 +689,17 @@ describe("the real workspace", () => {
         byTarget.set(column.references, (byTarget.get(column.references) ?? 0) + 1);
       }
     }
-    expect(byTarget.get("meta.tenants.id")).toBe(99);
-    expect(byTarget.get("meta.users.id")).toBe(97);
+    // 99, unchanged by ADR-0464: `meta.access_requests.approved_tenant_id` deliberately carries no
+    // reference (SET NULL would contradict that table's decision pairing check). 101 since ADR-0490
+    // added the two single sign-on tables, both of which are the tenant's own data. 102 since
+    // ADR-0501 added `meta.agents`, a tenant's own workers, and ADR-0502 their proposals and runs.
+    expect(byTarget.get("meta.tenants.id")).toBe(104);
+    // 96 and not 97 since ADR-0370 dropped `notification_templates.approved_by`'s, which is this
+    // assertion doing its job rather than a figure to carry: the edit that removed the reference
+    // failed here, naming the count, before anything else in the sweep noticed. 96: ADR-0490 added
+    // `tenant_oidc_subjects.user_id` (a person's own sign-in link, cascading with them) and ADR-0487
+    // dropped `files.uploaded_by`'s on ADR-0335's actor rule (an api-key upload names no person).
+    expect(byTarget.get("meta.users.id")).toBe(96);
     expect(byTarget.get("meta.sso_providers.id")).toBe(4);
     expect(catalog.every((t) => t.columns.every((c) => c.type !== null))).toBe(true);
     // A column-level `unique` is how this catalog marks a row's own business key; a table-level

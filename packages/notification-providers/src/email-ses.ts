@@ -1,4 +1,4 @@
-import { hmacSha256Hex, sha256 } from "@crossengin/crypto";
+import { signAwsV4, type AwsCredentials } from "@crossengin/crypto";
 import type {
   DeliveryOutcome,
   NotificationChannel,
@@ -78,166 +78,25 @@ export type FetchLike = (
  * complaints to the endpoint `bounce-webhook.ts` serves.
  */
 
-export const AWS_SIGV4_ALGORITHM = "AWS4-HMAC-SHA256";
 export const SES_SERVICE_NAME = "ses";
 export const SES_SEND_EMAIL_PATH = "/v2/email/outbound-emails";
 
-/** `Buffer` is the only way to turn crypto's hex digest back into the key bytes of the next HMAC. */
-function hexToBytes(hex: string): Uint8Array {
-  return new Uint8Array(Buffer.from(hex, "hex"));
-}
-
-export interface AwsCredentials {
-  readonly accessKeyId: string;
-  readonly secretAccessKey: string;
-  readonly sessionToken?: string;
-}
-
-export interface AmzDateStamps {
-  /** `20260101T091500Z` — the `x-amz-date` header and the second line of the string to sign. */
-  readonly amzDate: string;
-  /** `20260101` — the first element of the credential scope. */
-  readonly dateStamp: string;
-}
-
-export function amzDateStamps(now: Date): AmzDateStamps {
-  const iso = now.toISOString();
-  const amzDate = `${iso.slice(0, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}T${iso.slice(11, 13)}${iso.slice(14, 16)}${iso.slice(17, 19)}Z`;
-  return { amzDate, dateStamp: amzDate.slice(0, 8) };
-}
-
-export function credentialScope(
-  dateStamp: string,
-  region: string,
-  service: string,
-): string {
-  return `${dateStamp}/${region}/${service}/aws4_request`;
-}
-
-export interface CanonicalHeaders {
-  readonly canonical: string;
-  readonly signed: string;
-}
-
-/**
- * SigV4 signs headers lowercased, trimmed, and sorted by name — not in the order we happen to
- * send them. Getting the order wrong is the classic `SignatureDoesNotMatch`.
- */
-export function canonicalizeHeaders(
-  headers: Readonly<Record<string, string>>,
-): CanonicalHeaders {
-  const names = Object.keys(headers)
-    .map((name) => name.toLowerCase())
-    .sort();
-  const lowered = new Map<string, string>();
-  for (const [name, value] of Object.entries(headers)) {
-    lowered.set(name.toLowerCase(), value.trim().replace(/\s+/g, " "));
-  }
-  const canonical = names
-    .map((name) => `${name}:${lowered.get(name) ?? ""}\n`)
-    .join("");
-  return { canonical, signed: names.join(";") };
-}
-
-export function buildCanonicalRequest(input: {
-  readonly method: string;
-  readonly path: string;
-  readonly query: string;
-  readonly headers: Readonly<Record<string, string>>;
-  readonly payload: string;
-}): { readonly canonicalRequest: string; readonly signedHeaders: string } {
-  const { canonical, signed } = canonicalizeHeaders(input.headers);
-  const canonicalRequest = [
-    input.method.toUpperCase(),
-    input.path,
-    input.query,
-    canonical,
-    signed,
-    sha256(input.payload),
-  ].join("\n");
-  return { canonicalRequest, signedHeaders: signed };
-}
-
-export function buildStringToSign(input: {
-  readonly amzDate: string;
-  readonly scope: string;
-  readonly canonicalRequest: string;
-}): string {
-  return [
-    AWS_SIGV4_ALGORITHM,
-    input.amzDate,
-    input.scope,
-    sha256(input.canonicalRequest),
-  ].join("\n");
-}
-
-export function deriveSigningKeyHex(input: {
-  readonly secretAccessKey: string;
-  readonly dateStamp: string;
-  readonly region: string;
-  readonly service: string;
-}): string {
-  const kSecret = new TextEncoder().encode(`AWS4${input.secretAccessKey}`);
-  const kDate = hmacSha256Hex(kSecret, input.dateStamp);
-  const kRegion = hmacSha256Hex(hexToBytes(kDate), input.region);
-  const kService = hmacSha256Hex(hexToBytes(kRegion), input.service);
-  return hmacSha256Hex(hexToBytes(kService), "aws4_request");
-}
-
-export interface SignAwsV4Input {
-  readonly method: string;
-  readonly path: string;
-  readonly query?: string;
-  readonly host: string;
-  readonly payload: string;
-  readonly region: string;
-  readonly service: string;
-  readonly credentials: AwsCredentials;
-  readonly now: Date;
-  readonly contentType?: string;
-}
-
-/**
- * Returns the full header set for one signed request, including `authorization`. The headers it
- * signs are exactly the headers it returns, so a caller cannot accidentally sign a set it does
- * not send.
- */
-export function signAwsV4(input: SignAwsV4Input): Record<string, string> {
-  const { amzDate, dateStamp } = amzDateStamps(input.now);
-  const payloadHash = sha256(input.payload);
-  const signable: Record<string, string> = {
-    "content-type": input.contentType ?? "application/json",
-    host: input.host,
-    "x-amz-content-sha256": payloadHash,
-    "x-amz-date": amzDate,
-  };
-  if (input.credentials.sessionToken !== undefined) {
-    // A session token must be signed, not merely sent, or STS-issued credentials never verify.
-    signable["x-amz-security-token"] = input.credentials.sessionToken;
-  }
-  const { canonicalRequest, signedHeaders } = buildCanonicalRequest({
-    method: input.method,
-    path: input.path,
-    query: input.query ?? "",
-    headers: signable,
-    payload: input.payload,
-  });
-  const scope = credentialScope(dateStamp, input.region, input.service);
-  const stringToSign = buildStringToSign({ amzDate, scope, canonicalRequest });
-  const signingKey = deriveSigningKeyHex({
-    secretAccessKey: input.credentials.secretAccessKey,
-    dateStamp,
-    region: input.region,
-    service: input.service,
-  });
-  const signature = hmacSha256Hex(hexToBytes(signingKey), stringToSign);
-  return {
-    ...signable,
-    authorization:
-      `${AWS_SIGV4_ALGORITHM} Credential=${input.credentials.accessKeyId}/${scope}, ` +
-      `SignedHeaders=${signedHeaders}, Signature=${signature}`,
-  };
-}
+// The signer moved to `@crossengin/crypto` when object storage needed it a second time (ADR-0487);
+// re-exported so this module's callers and tests keep one import, and there is still one spelling.
+export {
+  AWS_SIGV4_ALGORITHM,
+  amzDateStamps,
+  buildCanonicalRequest,
+  buildStringToSign,
+  canonicalizeHeaders,
+  credentialScope,
+  deriveSigningKeyHex,
+  signAwsV4,
+  type AmzDateStamps,
+  type AwsCredentials,
+  type CanonicalHeaders,
+  type SignAwsV4Input,
+} from "@crossengin/crypto";
 
 // ---------------------------------------------------------------------------
 // Composing the message
@@ -280,8 +139,9 @@ export const SES_PERMANENT_RECIPIENT_TYPES: readonly string[] = [
 
 /**
  * SES exception names that mean *our* configuration is wrong, not the recipient's address. These
- * become retryable `failed`, following ADR-0274's rule for `no_sender_configured`: fixing the
- * configuration and re-draining should deliver, so the dispatch must still be alive to deliver.
+ * become retryable `failed`, following ADR-0274's rule for `no_sender_configured`: the dispatch stays
+ * alive for the drain's retry ladder, so a configuration fixed within it delivers. Only within it —
+ * the drain records the last attempt `dropped` (about 450s of backoff at operate-server's defaults).
  */
 export const SES_CONFIGURATION_TYPES: readonly string[] = [
   "AccountSuspendedException",

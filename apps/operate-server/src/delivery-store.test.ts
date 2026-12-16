@@ -1,14 +1,24 @@
-import type { PgConnection } from "@crossengin/kernel-pg";
+import type { PgConnection, UnreadableRow, UnreadableRowReporter } from "@crossengin/kernel-pg";
 import { NotificationDispatchSchema, type DeliveryAttempt } from "@crossengin/notifications";
+import { assertBindArity } from "@crossengin/testing";
 import { describe, expect, it } from "vitest";
 
 import {
+  DEFAULT_RETRY_LEASE_MS,
   PostgresDeliveryStore,
   SUPERSEDED_ERROR_MESSAGE,
   dispatchFromRow,
   priorityRank,
   type DispatchAdvanceUpdate,
 } from "./delivery-store.js";
+
+/**
+ * A reporter for the tests that are not about reporting.
+ *
+ * Named rather than `() => {}` inline: the parameter is required precisely so a caller cannot
+ * forget it, and a test that quietly discards a report should say that is what it is doing.
+ */
+const noUnreadable: UnreadableRowReporter = () => undefined;
 
 const TENANT_A = "00000000-0000-4000-8000-000000000001";
 const TENANT_B = "00000000-0000-4000-8000-000000000002";
@@ -96,6 +106,11 @@ function advanceUpdate(overrides: Partial<DispatchAdvanceUpdate> = {}): Dispatch
   };
 }
 
+/** The claim's flip to `rendering` — distinct from the ADR-0476 stamp UPDATE that precedes it. */
+function isClaimFlip(captured: Captured): boolean {
+  return captured.sql.startsWith("UPDATE") && captured.sql.includes("ANY($2::uuid[])");
+}
+
 /** The tenant-context `SELECT set_config(...)` also starts with SELECT. */
 function isSelect(captured: Captured): boolean {
   return captured.sql.startsWith("SELECT ") && !captured.sql.includes("set_config");
@@ -131,6 +146,7 @@ function fakeDeliveryDb(): {
     inTx: boolean,
   ): Promise<{ rows: Row[]; rowCount: number }> => {
     const p = params ?? [];
+    assertBindArity(sql, p);
     captured.push({ sql, params: p, inTx });
 
     if (sql.includes("set_config")) {
@@ -142,14 +158,41 @@ function fakeDeliveryDb(): {
     const visible = (r: Row): boolean =>
       r["tenant_id"] === currentTenant && r["tenant_id"] === tenantId;
 
-    if (sql.includes("FOR UPDATE SKIP LOCKED")) {
+    if (sql.startsWith("UPDATE") && sql.includes("started_at IS NULL FOR UPDATE SKIP LOCKED")) {
+      // ADR-0476: a `rendering` row with no claim time gets one now, so its lease starts here
+      // rather than reading as already lapsed.
+      let n = 0;
+      for (const row of dispatches) {
+        if (visible(row) && row["status"] === "rendering" && row["started_at"] == null) {
+          row["started_at"] = new Date().toISOString();
+          n += 1;
+        }
+      }
+      return { rows: [], rowCount: n };
+    }
+
+    if (sql.startsWith("UPDATE") && sql.includes("SET started_at = now() WHERE id = $2")) {
+      const target = dispatches.find(
+        (r) => visible(r) && r["id"] === String(p[1]) && r["status"] === "rendering",
+      );
+      if (target === undefined) return { rows: [], rowCount: 0 };
+      target["started_at"] = new Date().toISOString();
+      return { rows: [], rowCount: 1 };
+    }
+
+    if (sql.startsWith("SELECT") && sql.includes("FOR UPDATE SKIP LOCKED")) {
       const columns = sql
         .slice("SELECT ".length, sql.indexOf(" FROM "))
         .split(",")
         .map((c) => c.trim());
       const limit = Number(p[1]);
+      const leaseMs = Number(p[2]);
+      const lapsed = (r: Row): boolean =>
+        r["status"] === "rendering" &&
+        r["started_at"] != null &&
+        toMillis(r["started_at"]) < Date.now() - leaseMs;
       const matched = dispatches
-        .filter((r) => visible(r) && r["status"] === "queued")
+        .filter((r) => visible(r) && (r["status"] === "queued" || lapsed(r)))
         .sort((a, b) => {
           const pr = priorityRank(String(a["priority"])) - priorityRank(String(b["priority"]));
           if (pr !== 0) return pr;
@@ -165,6 +208,81 @@ function fakeDeliveryDb(): {
           return projected;
         });
       return { rows: matched, rowCount: matched.length };
+    }
+
+    const isLatest = (d: Row): boolean =>
+      !deliveries.some(
+        (w) =>
+          w["tenant_id"] === d["tenant_id"] &&
+          w["dispatch_id"] === d["dispatch_id"] &&
+          w["recipient_address_sha256"] === d["recipient_address_sha256"] &&
+          Number(w["attempt_number"]) > Number(d["attempt_number"]),
+      );
+
+    if (sql.startsWith("WITH due AS")) {
+      const retryable = new Set(["deferred", "bounced_soft", "failed", "rate_limited"]);
+      const cutoff = toMillis(p[1]);
+      const limit = Number(p[2]);
+      const leased = deliveries
+        .filter((d) => visible(d))
+        .filter((d) => d["next_retry_at"] != null && toMillis(d["next_retry_at"]) <= cutoff)
+        .filter((d) => retryable.has(String(d["outcome"])))
+        .filter((d) => isLatest(d))
+        .map((d) => ({
+          delivery: d,
+          parent: dispatches.find(
+            (r) => r["id"] === d["dispatch_id"] && r["tenant_id"] === d["tenant_id"],
+          ),
+        }))
+        .filter((pair) => pair.parent !== undefined && pair.parent["status"] === "sending")
+        .sort((a, b) => toMillis(a.delivery["next_retry_at"]) - toMillis(b.delivery["next_retry_at"]))
+        .slice(0, limit);
+      for (const pair of leased) pair.delivery["next_retry_at"] = p[3];
+      const rows = leased
+        .sort((a, b) =>
+          String(a.delivery["delivery_id"]).localeCompare(String(b.delivery["delivery_id"])),
+        )
+        .map((pair) => ({
+          ...(pair.parent as Row),
+          recipient_address_sha256: pair.delivery["recipient_address_sha256"],
+          attempt_number: pair.delivery["attempt_number"],
+        }));
+      return { rows, rowCount: rows.length };
+    }
+
+    if (sql.startsWith("SELECT DISTINCT recipient_address_sha256")) {
+      const rows = deliveries
+        .filter((d) => visible(d) && d["dispatch_id"] === String(p[1]))
+        .map((d) => d["recipient_address_sha256"])
+        .filter((v, i, all) => all.indexOf(v) === i)
+        .map((v) => ({ recipient_address_sha256: v }));
+      return { rows, rowCount: rows.length };
+    }
+
+    if (sql.startsWith("SELECT d.id FROM")) {
+      const rows = dispatches
+        .filter((r) => visible(r) && r["status"] === "sending")
+        .filter(
+          (r) =>
+            !deliveries.some(
+              (d) => d["dispatch_id"] === r["id"] && d["next_retry_at"] != null && isLatest(d),
+            ),
+        )
+        .slice(0, Number(p[1]))
+        .map((r) => ({ id: r["id"] }));
+      return { rows, rowCount: rows.length };
+    }
+
+    if (sql.startsWith("UPDATE") && sql.includes("SET status = 'sending'")) {
+      const target = dispatches.find(
+        (r) =>
+          visible(r) &&
+          r["id"] === String(p[1]) &&
+          (r["status"] === "rendering" || r["status"] === "rendered"),
+      );
+      if (target === undefined) return { rows: [], rowCount: 0 };
+      target["status"] = "sending";
+      return { rows: [], rowCount: 1 };
     }
 
     if (sql.includes("ROW_NUMBER() OVER (PARTITION BY recipient_address_sha256")) {
@@ -262,6 +380,7 @@ function fakeDeliveryDb(): {
       for (const row of dispatches) {
         if (visible(row) && ids.includes(String(row["id"]))) {
           row["status"] = "rendering";
+          row["started_at"] = new Date().toISOString();
           n += 1;
         }
       }
@@ -392,7 +511,7 @@ describe("delivery-store — claimQueued", () => {
     const { conn, dispatches } = fakeDeliveryDb();
     dispatches.push(dispatchRow({ id: "aaaa1111-1111-4111-8111-000000000001" }));
     const store = new PostgresDeliveryStore(conn);
-    const claimed = await store.claimQueued(TENANT_A);
+    const claimed = await store.claimQueued(TENANT_A, noUnreadable);
     expect(claimed).toHaveLength(1);
     expect(claimed[0]?.rowId).toBe("aaaa1111-1111-4111-8111-000000000001");
     expect(claimed[0]?.dispatch.templateId).toBe("delivery_receipt");
@@ -403,10 +522,10 @@ describe("delivery-store — claimQueued", () => {
     const { conn, captured, dispatches } = fakeDeliveryDb();
     dispatches.push(dispatchRow());
     const store = new PostgresDeliveryStore(conn);
-    await store.claimQueued(TENANT_A);
+    await store.claimQueued(TENANT_A, noUnreadable);
     const select = captured.find((c) => isSelect(c));
     expect(select?.sql).toContain("FOR UPDATE SKIP LOCKED");
-    expect(select?.sql).toContain("WHERE tenant_id = $1 AND status = 'queued'");
+    expect(select?.sql).toContain("WHERE tenant_id = $1 AND (status = 'queued'");
     expect(select?.inTx).toBe(true);
   });
 
@@ -418,7 +537,7 @@ describe("delivery-store — claimQueued", () => {
       dispatchRow({ priority: "high", queued_at: "2026-08-03T00:00:00.000Z" }),
     );
     const store = new PostgresDeliveryStore(conn);
-    const claimed = await store.claimQueued(TENANT_A);
+    const claimed = await store.claimQueued(TENANT_A, noUnreadable);
     expect(claimed.map((c) => c.dispatch.priority)).toEqual(["critical", "high", "normal"]);
     const select = captured.find((c) => isSelect(c));
     expect(select?.sql).toContain("ORDER BY CASE priority WHEN 'critical' THEN 0");
@@ -433,7 +552,7 @@ describe("delivery-store — claimQueued", () => {
       dispatchRow({ status: "completed", completed_at: "2026-08-01T00:01:00.000Z" }),
     );
     const store = new PostgresDeliveryStore(conn);
-    const claimed = await store.claimQueued(TENANT_A);
+    const claimed = await store.claimQueued(TENANT_A, noUnreadable);
     expect(claimed).toHaveLength(1);
     expect(claimed[0]?.dispatch.status).toBe("queued");
   });
@@ -442,13 +561,13 @@ describe("delivery-store — claimQueued", () => {
     const { conn, captured, dispatches } = fakeDeliveryDb();
     dispatches.push(dispatchRow(), dispatchRow());
     const store = new PostgresDeliveryStore(conn);
-    const claimed = await store.claimQueued(TENANT_A);
+    const claimed = await store.claimQueued(TENANT_A, noUnreadable);
     expect(claimed.map((c) => c.dispatch.status)).toEqual(["queued", "queued"]);
     expect(dispatches.map((r) => r["status"])).toEqual(["rendering", "rendering"]);
-    const update = captured.find((c) => c.sql.startsWith("UPDATE"));
+    const update = captured.find((c) => isClaimFlip(c));
     expect(update?.sql).toContain("SET status = 'rendering'");
     expect(update?.inTx).toBe(true);
-    const second = await store.claimQueued(TENANT_A);
+    const second = await store.claimQueued(TENANT_A, noUnreadable);
     expect(second).toEqual([]);
   });
 
@@ -456,8 +575,8 @@ describe("delivery-store — claimQueued", () => {
     const { conn, captured, dispatches } = fakeDeliveryDb();
     dispatches.push(dispatchRow({ id: "aaaa1111-1111-4111-8111-000000000009" }));
     const store = new PostgresDeliveryStore(conn);
-    await store.claimQueued(TENANT_A);
-    const update = captured.find((c) => c.sql.startsWith("UPDATE"));
+    await store.claimQueued(TENANT_A, noUnreadable);
+    const update = captured.find((c) => isClaimFlip(c));
     expect(update?.sql).toContain("WHERE tenant_id = $1 AND id = ANY($2::uuid[])");
     expect(update?.params).toEqual([TENANT_A, ["aaaa1111-1111-4111-8111-000000000009"]]);
     expect(update?.sql).not.toContain("aaaa1111");
@@ -467,29 +586,29 @@ describe("delivery-store — claimQueued", () => {
     const { conn, captured, dispatches } = fakeDeliveryDb();
     dispatches.push(dispatchRow());
     const store = new PostgresDeliveryStore(conn);
-    await store.claimQueued(TENANT_A);
-    await store.claimQueued(TENANT_A, 5000);
-    await store.claimQueued(TENANT_A, 0);
-    await store.claimQueued(TENANT_A, 2.9);
+    await store.claimQueued(TENANT_A, noUnreadable);
+    await store.claimQueued(TENANT_A, noUnreadable, 5000);
+    await store.claimQueued(TENANT_A, noUnreadable, 0);
+    await store.claimQueued(TENANT_A, noUnreadable, 2.9);
     const selects = captured.filter((c) => isSelect(c));
     expect(selects.map((s) => s.params[1])).toEqual([25, 200, 1, 2]);
   });
 
-  it("issues no UPDATE when nothing is queued", async () => {
+  it("issues no claiming UPDATE when nothing is queued", async () => {
     const { conn, captured } = fakeDeliveryDb();
     const store = new PostgresDeliveryStore(conn);
-    expect(await store.claimQueued(TENANT_A)).toEqual([]);
-    expect(captured.some((c) => c.sql.startsWith("UPDATE"))).toBe(false);
+    expect(await store.claimQueued(TENANT_A, noUnreadable)).toEqual([]);
+    expect(captured.some((c) => isClaimFlip(c))).toBe(false);
   });
 
   it("never claims another tenant's queued dispatches", async () => {
     const { conn, dispatches } = fakeDeliveryDb();
     dispatches.push(dispatchRow(), dispatchRow({ tenant_id: TENANT_B }));
     const store = new PostgresDeliveryStore(conn);
-    const a = await store.claimQueued(TENANT_A);
+    const a = await store.claimQueued(TENANT_A, noUnreadable);
     expect(a).toHaveLength(1);
     expect(a[0]?.dispatch.tenantId).toBe(TENANT_A);
-    const b = await store.claimQueued(TENANT_B);
+    const b = await store.claimQueued(TENANT_B, noUnreadable);
     expect(b.map((c) => c.dispatch.tenantId)).toEqual([TENANT_B]);
   });
 
@@ -497,7 +616,7 @@ describe("delivery-store — claimQueued", () => {
     const { conn, captured, dispatches } = fakeDeliveryDb();
     dispatches.push(dispatchRow());
     const store = new PostgresDeliveryStore(conn);
-    await store.claimQueued(TENANT_A);
+    await store.claimQueued(TENANT_A, noUnreadable);
     const setConfig = captured.find((c) => c.sql.includes("set_config"));
     expect(setConfig?.sql).toContain("app.current_tenant_id");
     expect(setConfig?.params).toEqual([TENANT_A]);
@@ -506,6 +625,57 @@ describe("delivery-store — claimQueued", () => {
       expect(c.inTx).toBe(true);
       expect(c.params[0]).toBe(TENANT_A);
     }
+  });
+
+  it("reports a dispatch row the contract refuses and still claims the rest", async () => {
+    const { conn, dispatches } = fakeDeliveryDb();
+    dispatches.push(
+      dispatchRow({ id: "aaaa1111-1111-4111-8111-00000000000a", dispatch_id: "disp_claim_ok_1" }),
+      dispatchRow({
+        id: "aaaa1111-1111-4111-8111-00000000000b",
+        dispatch_id: "disp_claim_refused",
+        channel: "carrier_pigeon",
+      }),
+      dispatchRow({ id: "aaaa1111-1111-4111-8111-00000000000c", dispatch_id: "disp_claim_ok_2" }),
+    );
+    const seen: UnreadableRow[] = [];
+    const store = new PostgresDeliveryStore(conn);
+    const claimed = await store.claimQueued(TENANT_A, (row) => seen.push(row));
+
+    // The other two recipients keep their tick: before ADR-0373 one refused row ended the whole
+    // claimed batch, so the drain made no progress on dispatches it had just locked.
+    expect(claimed.map((c) => c.rowId)).toEqual([
+      "aaaa1111-1111-4111-8111-00000000000a",
+      "aaaa1111-1111-4111-8111-00000000000c",
+    ]);
+    expect(seen).toHaveLength(1);
+    // The business key and never the surrogate `id`: a `disp_…` is what an operator can look up.
+    expect(seen[0]?.identity).toBe("disp_claim_refused");
+    expect(seen[0]?.detail).toBe("channel: invalid_enum_value");
+    // The stored value never travels in the detail — only the field path and the issue code.
+    expect(seen[0]?.detail).not.toContain("carrier_pigeon");
+  });
+
+  it("claims only the rows it could read, so a refused one is left for the next tick", async () => {
+    // The ordering that makes the fix safe rather than merely non-fatal: the mapping runs *before*
+    // the claiming UPDATE, so a refused row is never moved to `sending`. Mapped afterwards it
+    // would be locked into a state with nobody to deliver it and no retry selecting it — worse
+    // than the throw-and-rollback this replaced.
+    const { conn, captured, dispatches } = fakeDeliveryDb();
+    dispatches.push(
+      dispatchRow({ id: "aaaa1111-1111-4111-8111-00000000000d" }),
+      dispatchRow({ id: "aaaa1111-1111-4111-8111-00000000000e", channel: "carrier_pigeon" }),
+    );
+    const store = new PostgresDeliveryStore(conn);
+    await store.claimQueued(TENANT_A, noUnreadable);
+
+    const update = captured.find((c) => isClaimFlip(c));
+    expect(update).toBeDefined();
+    expect(JSON.stringify(update?.params)).toContain("aaaa1111-1111-4111-8111-00000000000d");
+    expect(JSON.stringify(update?.params)).not.toContain("aaaa1111-1111-4111-8111-00000000000e");
+    // And the refused row is still `queued`, so the next tick sees it again.
+    expect(dispatches.find((r) => r["id"] === "aaaa1111-1111-4111-8111-00000000000e")?.["status"])
+      .toBe("queued");
   });
 });
 
@@ -734,7 +904,7 @@ describe("delivery-store — dueRetries", () => {
     const { conn, dispatches, deliveries } = fakeDeliveryDb();
     const parent = seedRetry(dispatches, deliveries);
     const store = new PostgresDeliveryStore(conn);
-    const due = await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"));
+    const due = await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"), noUnreadable);
     expect(due).toHaveLength(1);
     expect(due[0]?.rowId).toBe(parent["id"]);
     expect(due[0]?.recipientAddressSha256).toBe(RECIPIENT_SHA);
@@ -746,7 +916,7 @@ describe("delivery-store — dueRetries", () => {
     const { conn, dispatches, deliveries } = fakeDeliveryDb();
     seedRetry(dispatches, deliveries, { next_retry_at: "2026-08-01T01:00:00.000Z" });
     const store = new PostgresDeliveryStore(conn);
-    expect(await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"))).toEqual([]);
+    expect(await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"), noUnreadable)).toEqual([]);
   });
 
   it("excludes non-retryable outcomes", async () => {
@@ -754,7 +924,7 @@ describe("delivery-store — dueRetries", () => {
     seedRetry(dispatches, deliveries, { outcome: "bounced_hard" });
     seedRetry(dispatches, deliveries, { outcome: "rate_limited" });
     const store = new PostgresDeliveryStore(conn);
-    const due = await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"));
+    const due = await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"), noUnreadable);
     expect(due).toHaveLength(1);
   });
 
@@ -762,7 +932,7 @@ describe("delivery-store — dueRetries", () => {
     const { conn, dispatches, deliveries } = fakeDeliveryDb();
     seedRetry(dispatches, deliveries, {}, { status: "cancelled", cancelled_reason: "opt out" });
     const store = new PostgresDeliveryStore(conn);
-    expect(await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"))).toEqual([]);
+    expect(await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"), noUnreadable)).toEqual([]);
   });
 
   it("binds now as a Date parameter and never formats it into the SQL", async () => {
@@ -770,10 +940,18 @@ describe("delivery-store — dueRetries", () => {
     seedRetry(dispatches, deliveries);
     const store = new PostgresDeliveryStore(conn);
     const now = new Date("2026-08-01T00:10:00.000Z");
-    await store.dueRetries(TENANT_A, now, 7);
-    const select = captured.find((c) => isSelect(c));
-    expect(select?.sql).toContain("v.next_retry_at IS NOT NULL AND v.next_retry_at <= $2");
-    expect(select?.params).toEqual([TENANT_A, now, 7]);
+    await store.dueRetries(TENANT_A, now, noUnreadable, 7);
+    // The retries are leased in the statement that selects them, so no plain SELECT is issued.
+    expect(captured.find((c) => isSelect(c))).toBeUndefined();
+    const lease = captured.find((c) => c.sql.startsWith("WITH due AS"));
+    expect(lease?.sql).toContain("v.next_retry_at IS NOT NULL AND v.next_retry_at <= $2");
+    expect(lease?.params).toEqual([
+      TENANT_A,
+      now,
+      7,
+      new Date(now.getTime() + DEFAULT_RETRY_LEASE_MS),
+    ]);
+    const select = lease;
     expect(select?.sql).not.toContain("2026-08-01");
     expect(select?.sql).toContain(
       "v.outcome IN ('deferred', 'bounced_soft', 'failed', 'rate_limited')",
@@ -782,14 +960,44 @@ describe("delivery-store — dueRetries", () => {
     expect(select?.sql).toContain(
       "JOIN meta.notification_dispatches d ON d.id = v.dispatch_id AND d.tenant_id = v.tenant_id",
     );
+    // The fake above answers latest-only whatever the statement says, so the statement has to be
+    // asserted to ask it: without the clause every superseded attempt is due again on every tick.
+    expect(select?.sql).toMatch(/AND NOT EXISTS \(SELECT 1 FROM \S+ w WHERE w\.tenant_id = v\.tenant_id AND w\.dispatch_id = v\.dispatch_id AND w\.recipient_address_sha256 = v\.recipient_address_sha256 AND w\.attempt_number > v\.attempt_number\)/);
   });
 
   it("never returns another tenant's due retries", async () => {
     const { conn, dispatches, deliveries } = fakeDeliveryDb();
     seedRetry(dispatches, deliveries, { tenant_id: TENANT_B }, { tenant_id: TENANT_B });
     const store = new PostgresDeliveryStore(conn);
-    expect(await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"))).toEqual([]);
-    expect(await store.dueRetries(TENANT_B, new Date("2026-08-01T00:10:00.000Z"))).toHaveLength(1);
+    expect(await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"), noUnreadable)).toEqual([]);
+    expect(await store.dueRetries(TENANT_B, new Date("2026-08-01T00:10:00.000Z"), noUnreadable)).toHaveLength(1);
+  });
+
+  it("reports a refused retry row and still returns the rest of the batch", async () => {
+    const { conn, dispatches, deliveries } = fakeDeliveryDb();
+    // The 4th argument overrides the *dispatch*, which is what the mapper parses; `dispatch_id`
+    // is the business key `dueRetries` identifies a refused row by (never the surrogate `id`).
+    seedRetry(dispatches, deliveries, {}, { dispatch_id: "disp_retry_readable" });
+    seedRetry(
+      dispatches,
+      deliveries,
+      {},
+      { dispatch_id: "disp_retry_refused", channel: "carrier_pigeon" },
+    );
+    const seen: UnreadableRow[] = [];
+    const store = new PostgresDeliveryStore(conn);
+    const due = await store.dueRetries(
+      TENANT_A,
+      new Date("2026-08-01T00:10:00.000Z"),
+      (row) => seen.push(row),
+    );
+
+    // Before ADR-0373 one refused row stopped every other due retry in the batch.
+    expect(due).toHaveLength(1);
+    expect(due[0]?.dispatch.id).toBe("disp_retry_readable");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.identity).toBe("disp_retry_refused");
+    expect(seen[0]?.detail).toBe("channel: invalid_enum_value");
   });
 });
 
@@ -901,10 +1109,10 @@ describe("delivery-store — supersedeDeferred", () => {
     dispatches.push(parent);
     deliveries.push(deliveryRow(parent, { attempt_kind: "retry", attempt_number: 2 }));
     const store = new PostgresDeliveryStore(conn);
-    expect(await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"))).toHaveLength(1);
+    expect(await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"), noUnreadable)).toHaveLength(1);
     await store.supersedeDeferred(TENANT_A, String(parent["id"]), RECIPIENT_SHA, AT);
     expect(deliveries[0]?.["next_retry_at"]).toBeNull();
-    expect(await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"))).toEqual([]);
+    expect(await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"), noUnreadable)).toEqual([]);
   });
 
   it("is a single conditional UPDATE guarded on deferred + a live next_retry_at", async () => {
@@ -1387,7 +1595,7 @@ describe("delivery-store — identifier + parameter discipline", () => {
     const row = dispatchRow();
     dispatches.push(row);
     const store = new PostgresDeliveryStore(conn, { schema: "ops" });
-    await store.claimQueued(TENANT_A);
+    await store.claimQueued(TENANT_A, noUnreadable);
     await store.recordAttempt(TENANT_A, String(row["id"]), attempt());
     expect(captured.find((c) => isSelect(c))?.sql).toContain("FROM ops.notification_dispatches");
     expect(captured.find((c) => c.sql.startsWith("INSERT INTO"))?.sql).toContain(
@@ -1399,10 +1607,10 @@ describe("delivery-store — identifier + parameter discipline", () => {
     const { conn, captured } = fakeDeliveryDb();
     const store = new PostgresDeliveryStore(conn);
     const evil = "robert'); DROP TABLE tenants;--";
-    await expect(store.claimQueued(evil)).rejects.toThrow(/invalid tenantId/);
+    await expect(store.claimQueued(evil, noUnreadable)).rejects.toThrow(/invalid tenantId/);
     await expect(store.recordAttempt(evil, "row", attempt())).rejects.toThrow(/invalid tenantId/);
     await expect(store.advance(evil, "row", advanceUpdate())).rejects.toThrow(/invalid tenantId/);
-    await expect(store.dueRetries(evil, new Date())).rejects.toThrow(/invalid tenantId/);
+    await expect(store.dueRetries(evil, new Date(), noUnreadable)).rejects.toThrow(/invalid tenantId/);
     await expect(store.countByStatus(evil)).rejects.toThrow(/invalid tenantId/);
     expect(captured).toHaveLength(0);
   });
@@ -1422,10 +1630,10 @@ describe("delivery-store — identifier + parameter discipline", () => {
       next_retry_at: "2026-08-01T00:05:00.000Z",
     });
     const store = new PostgresDeliveryStore(conn);
-    await store.claimQueued(TENANT_A);
+    await store.claimQueued(TENANT_A, noUnreadable);
     await store.recordAttempt(TENANT_A, String(parent["id"]), attempt());
     await store.advance(TENANT_A, String(parent["id"]), advanceUpdate());
-    await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"));
+    await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"), noUnreadable);
     await store.countByStatus(TENANT_A);
     expect(captured.length).toBeGreaterThan(5);
     for (const c of captured) {
@@ -1441,13 +1649,153 @@ describe("delivery-store — identifier + parameter discipline", () => {
     const row = dispatchRow({ status: "sending" });
     dispatches.push(row);
     const store = new PostgresDeliveryStore(conn);
-    await store.claimQueued(TENANT_A);
+    await store.claimQueued(TENANT_A, noUnreadable);
     await store.recordAttempt(TENANT_A, String(row["id"]), attempt());
     await store.advance(TENANT_A, String(row["id"]), advanceUpdate());
-    await store.dueRetries(TENANT_A, new Date());
+    await store.dueRetries(TENANT_A, new Date(), noUnreadable);
     await store.countByStatus(TENANT_A);
     expect(captured.filter((c) => c.sql.includes("set_config"))).toHaveLength(5);
     expect(captured.every((c) => c.inTx)).toBe(true);
     for (const c of captured) expect(c.params[0]).toBe(TENANT_A);
+  });
+});
+
+describe("delivery-store — crash recovery and retry leases (H-31)", () => {
+  it("reclaims a dispatch whose claim lapsed and leaves a freshly claimed one alone", async () => {
+    const { conn, dispatches } = fakeDeliveryDb();
+    const lapsed = dispatchRow({ status: "rendering", started_at: "2020-01-01T00:00:00.000Z" });
+    const fresh = dispatchRow({ status: "rendering", started_at: new Date().toISOString() });
+    dispatches.push(lapsed, fresh);
+    const store = new PostgresDeliveryStore(conn);
+    const claimed = await store.claimQueued(TENANT_A, noUnreadable);
+    expect(claimed.map((c) => c.rowId)).toEqual([String(lapsed["id"])]);
+    expect(toMillis(lapsed["started_at"])).toBeGreaterThan(Date.parse("2020-01-02T00:00:00Z"));
+  });
+
+  it("does not reclaim a rendering row with no claim time; it stamps one so its lease starts now (ADR-0476)", async () => {
+    const { conn, captured, dispatches } = fakeDeliveryDb();
+    const unstamped = dispatchRow({ status: "rendering", started_at: null });
+    dispatches.push(unstamped);
+    const store = new PostgresDeliveryStore(conn, { claimLeaseMs: 60_000 });
+    expect(await store.claimQueued(TENANT_A, noUnreadable)).toEqual([]);
+    expect(unstamped["started_at"]).not.toBeNull();
+    const stamp = captured.find((c) => c.sql.includes("started_at IS NULL FOR UPDATE SKIP LOCKED"));
+    expect(stamp?.params).toEqual([TENANT_A]);
+    // and once the stamped lease has lapsed it is reclaimed like any other
+    unstamped["started_at"] = "2020-01-01T00:00:00.000Z";
+    const later = await store.claimQueued(TENANT_A, noUnreadable);
+    expect(later.map((c) => c.rowId)).toEqual([String(unstamped["id"])]);
+  });
+
+  it("the claim predicate requires a claim time before it calls a lease lapsed", async () => {
+    const { conn, captured, dispatches } = fakeDeliveryDb();
+    dispatches.push(dispatchRow());
+    await new PostgresDeliveryStore(conn).claimQueued(TENANT_A, noUnreadable);
+    const select = captured.find(
+      (c) => c.sql.startsWith("SELECT") && c.sql.includes("FOR UPDATE SKIP LOCKED"),
+    );
+    expect(select?.sql).toContain("started_at IS NOT NULL AND started_at < now()");
+    expect(select?.sql).not.toContain("started_at IS NULL OR");
+  });
+
+  it("renewClaim moves the lease of a rendering row and refuses one that is no longer rendering", async () => {
+    const { conn, dispatches } = fakeDeliveryDb();
+    const rendering = dispatchRow({ status: "rendering", started_at: "2020-01-01T00:00:00.000Z" });
+    const sending = dispatchRow({ status: "sending", started_at: "2020-01-01T00:00:00.000Z" });
+    dispatches.push(rendering, sending);
+    const store = new PostgresDeliveryStore(conn);
+    expect(await store.renewClaim(TENANT_A, String(rendering["id"]))).toBe(true);
+    expect(toMillis(rendering["started_at"])).toBeGreaterThan(Date.parse("2025-01-01T00:00:00Z"));
+    expect(await store.renewClaim(TENANT_A, String(sending["id"]))).toBe(false);
+    expect(sending["started_at"]).toBe("2020-01-01T00:00:00.000Z");
+    // a renewal is tenant-scoped: another tenant's id renews nothing
+    expect(await store.renewClaim(TENANT_B, String(rendering["id"]))).toBe(false);
+  });
+
+  it("stamps started_at in the claim so the lease can lapse", async () => {
+    const { conn, captured, dispatches } = fakeDeliveryDb();
+    dispatches.push(dispatchRow());
+    const store = new PostgresDeliveryStore(conn, { claimLeaseMs: 60_000 });
+    await store.claimQueued(TENANT_A, noUnreadable);
+    const select = captured.find(
+      (c) => c.sql.startsWith("SELECT") && c.sql.includes("FOR UPDATE SKIP LOCKED"),
+    );
+    expect(select?.params).toEqual([TENANT_A, 25, 60_000]);
+    const update = captured.find((c) => c.sql.includes("ANY($2::uuid[])"));
+    expect(update?.sql).toContain("SET status = 'rendering', started_at = now()");
+  });
+
+  it("refuses a lease shorter than a second", () => {
+    const { conn } = fakeDeliveryDb();
+    expect(() => new PostgresDeliveryStore(conn, { claimLeaseMs: 10 })).toThrow();
+    expect(() => new PostgresDeliveryStore(conn, { retryLeaseMs: 0 })).toThrow();
+  });
+
+  it("returns a due retry once, then not again until its lease lapses", async () => {
+    const { conn, dispatches, deliveries } = fakeDeliveryDb();
+    const parent = dispatchRow({ status: "sending" });
+    dispatches.push(parent);
+    deliveries.push(deliveryRow(parent, { outcome: "failed" }));
+    const store = new PostgresDeliveryStore(conn);
+    const now = new Date("2026-08-01T00:10:00.000Z");
+    expect(await store.dueRetries(TENANT_A, now, noUnreadable)).toHaveLength(1);
+    expect(await store.dueRetries(TENANT_A, now, noUnreadable)).toEqual([]);
+    const later = new Date(now.getTime() + DEFAULT_RETRY_LEASE_MS + 1);
+    expect(await store.dueRetries(TENANT_A, later, noUnreadable)).toHaveLength(1);
+  });
+
+  it("never returns a superseded attempt once a later attempt for that recipient exists", async () => {
+    const { conn, captured, dispatches, deliveries } = fakeDeliveryDb();
+    const parent = dispatchRow({ status: "sending" });
+    dispatches.push(parent);
+    deliveries.push(
+      deliveryRow(parent, { outcome: "failed", attempt_number: 1 }),
+      deliveryRow(parent, { outcome: "delivered", attempt_number: 2, next_retry_at: null }),
+    );
+    const store = new PostgresDeliveryStore(conn);
+    expect(
+      await store.dueRetries(TENANT_A, new Date("2026-08-01T00:10:00.000Z"), noUnreadable),
+    ).toEqual([]);
+    const sql = captured.find((c) => c.sql.startsWith("WITH due AS"))?.sql ?? "";
+    expect(sql).toContain("AND w.attempt_number > v.attempt_number");
+    expect(sql).toContain("FOR UPDATE OF v SKIP LOCKED");
+  });
+
+  it("moves a reclaimed dispatch with an outstanding retry to sending, so its retry is selectable", async () => {
+    const { conn, dispatches, deliveries } = fakeDeliveryDb();
+    const parent = dispatchRow({ status: "rendering" });
+    dispatches.push(parent);
+    deliveries.push(deliveryRow(parent));
+    const store = new PostgresDeliveryStore(conn);
+    const result = await store.reconcile(TENANT_A, String(parent["id"]), AT);
+    expect(result).toMatchObject({ status: "sending", changed: true, pending: 1 });
+    expect(parent["status"]).toBe("sending");
+  });
+
+  it("names the recipients a dispatch already attempted", async () => {
+    const { conn, dispatches, deliveries } = fakeDeliveryDb();
+    const parent = dispatchRow({ status: "rendering" });
+    dispatches.push(parent);
+    deliveries.push(
+      deliveryRow(parent),
+      deliveryRow(parent, { recipient_address_sha256: "c".repeat(64), attempt_number: 2 }),
+    );
+    const store = new PostgresDeliveryStore(conn);
+    const seen = await store.attemptedRecipients(TENANT_A, String(parent["id"]));
+    expect([...seen].sort()).toEqual([RECIPIENT_SHA, "c".repeat(64)].sort());
+  });
+
+  it("lists sending dispatches with nothing pending, and only those", async () => {
+    const { conn, dispatches, deliveries } = fakeDeliveryDb();
+    const settled = dispatchRow({ status: "sending" });
+    const waiting = dispatchRow({ status: "sending" });
+    dispatches.push(settled, waiting);
+    deliveries.push(
+      deliveryRow(settled, { attempt_number: 1 }),
+      deliveryRow(settled, { attempt_number: 2, outcome: "delivered", next_retry_at: null }),
+      deliveryRow(waiting),
+    );
+    const store = new PostgresDeliveryStore(conn);
+    expect(await store.unsettledSending(TENANT_A)).toEqual([String(settled["id"])]);
   });
 });

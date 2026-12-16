@@ -3,6 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
+import { buildChainEntry, GENESIS_HASH, verifyChainIntegrity } from "@crossengin/forensics";
+import {
+  ed25519PublicKeyFingerprint,
+  generateEd25519Keypair,
+  signEd25519,
+} from "@crossengin/crypto";
+import { pinnedKeyResolver } from "@crossengin/forensics-pg";
 import type { PgConnection, PgQueryResult } from "@crossengin/kernel-pg";
 import {
   FixedClock,
@@ -23,6 +30,8 @@ import {
   drReadinessSource,
   encryptionCoverageSource,
   forensicChainSource,
+  CHAIN_SIGNATURES_UNVERIFIED_REASON,
+  defaultLiveSources,
   loadCertificationConfig,
   parseCertificationConfig,
   type EvidenceSource,
@@ -42,6 +51,31 @@ function chainEntry(seq: number, prior: string, hash: string) {
     signingKeyFingerprint: "e".repeat(64),
     signature: "sig",
   };
+}
+
+/** A chain whose hashes are the ones its content commits to, as the real writer builds it. */
+async function realChain(count: number, key = generateEd25519Keypair()) {
+  const entries = [];
+  let prior = GENESIS_HASH;
+  const fingerprint = ed25519PublicKeyFingerprint(key.publicKeyBase64);
+  for (let seq = 0; seq < count; seq += 1) {
+    const sealed = await buildChainEntry({
+      sequenceNumber: seq,
+      priorEntryHash: prior,
+      entry: { kind: "audit_event", recordedAt: AT, actorReference: "svc", payloadBytes: `p${seq.toString()}` },
+      signingKeyFingerprint: fingerprint,
+      sign: async (bytes) => signEd25519(key.privateKeyBase64, key.publicKeyBase64, bytes),
+    });
+    entries.push(sealed.entry);
+    prior = sealed.entry.entryHash;
+  }
+  return entries;
+}
+
+function pinned(key: { readonly publicKeyBase64: string }) {
+  return pinnedKeyResolver(
+    new Map([[ed25519PublicKeyFingerprint(key.publicKeyBase64), key.publicKeyBase64]]),
+  );
 }
 
 const AT = "2026-06-01T00:00:00.000Z";
@@ -83,6 +117,7 @@ describe("parseCertificationConfig", () => {
     expect(c.tenantId).toBeNull();
     expect(c.intervalMs).toBe(86_400_000);
     expect(c.schema).toBe("meta");
+    expect(c.encryptionSchema).toBe("public");
     expect(c.frameworks).toEqual(["soc2_type2", "hipaa_security_rule"]);
     expect(c.drReadiness).toBe(true);
     expect(c.accessReviews).toBe(true);
@@ -107,6 +142,22 @@ describe("parseCertificationConfig", () => {
     expect(() => parseCertificationConfig({ frameworks: ["nope"] })).toThrow();
     expect(() => parseCertificationConfig({ bogus: 1 })).toThrow();
     expect(() => parseCertificationConfig({ schema: "Bad-Schema" })).toThrow();
+    expect(() => parseCertificationConfig({ encryptionSchema: "Bad-Schema" })).toThrow();
+  });
+
+  it("asks the encryption control about the entity schema and never the meta catalog (H-19)", async () => {
+    const captured: { sql: string; params: readonly unknown[] | undefined }[] = [];
+    const config = parseCertificationConfig({
+      drReadiness: false,
+      accessReviews: false,
+      forensicChain: false,
+    });
+    const [encryption] = defaultLiveSources(fakeConn(captured), config);
+    const [ev] = (await encryption?.collect("soc2_type2", AT)) ?? [];
+    expect(ev?.sourceKind).toBe("encryption_coverage");
+    const asked = captured.flatMap((c) => c.params ?? []);
+    expect(asked).toContain("public");
+    expect(asked).not.toContain("meta");
   });
 });
 
@@ -140,7 +191,18 @@ describe("evidence sources", () => {
 
   it("drReadinessSource maps the latest snapshot", async () => {
     const src = drReadinessSource(
-      { latest: async () => ({ report: { ready: true, counts: { totalIssues: 0 } } }) },
+      {
+        latest: async () => ({
+          report: {
+            ready: true,
+            counts: { totalIssues: 0 },
+            // Both axis lists are `[]` rather than omitted, for the reason the fields are required:
+            // an absent one would certify this control by omission (ADR-0372, ADR-0373).
+            unevidencedAxes: [],
+            unreadableEvidenceAxes: [],
+          },
+        }),
+      },
       null,
     );
     const [ev] = await src.collect("soc2_type2", AT);
@@ -149,31 +211,107 @@ describe("evidence sources", () => {
   });
 
   it("forensicChainSource yields nothing for an empty chain (not a vacuous pass)", async () => {
-    const src = forensicChainSource({ loadChain: async () => [] });
+    const src = forensicChainSource({ loadChain: async () => ({ entries: [], unreadable: [] }) });
     expect(await src.collect("soc2_type2", AT)).toEqual([]);
   });
 
-  it("forensicChainSource verifies an intact chain from genesis", async () => {
-    const h1 = "1".repeat(64);
-    const h2 = "2".repeat(64);
-    const src = forensicChainSource({
-      loadChain: async () => [chainEntry(0, G, h1), chainEntry(1, h1, h2)],
+  it("forensicChainSource reports a chain whose every row is refused, where an empty chain yields nothing", async () => {
+    const refused = forensicChainSource({
+      loadChain: async () => ({
+        entries: [],
+        unreadable: [{ identity: "0", detail: "kind: invalid_enum_value" }],
+      }),
     });
+    const items = await refused.collect("soc2_type2", AT);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.sourceKind).toBe("forensic_chain");
+    expect(items[0]?.satisfied).toBe(false);
+    expect(items[0]?.findings[0]).toContain("the contract refuses");
+
+    const empty = forensicChainSource({ loadChain: async () => ({ entries: [], unreadable: [] }) });
+    expect(await empty.collect("soc2_type2", AT)).toEqual([]);
+  });
+
+  it("forensicChainSource satisfies the control only when the chain folds and its signatures verify under a pinned key", async () => {
+    const key = generateEd25519Keypair();
+    const entries = await realChain(2, key);
+    const src = forensicChainSource(
+      { loadChain: async () => ({ entries, unreadable: [] }) },
+      "audit.tamper_evident_log",
+      pinned(key),
+    );
     const [ev] = await src.collect("soc2_type2", AT);
     expect(ev?.sourceKind).toBe("forensic_chain");
     expect(ev?.satisfied).toBe(true);
   });
 
+  it("forensicChainSource does not satisfy the control over an intact fold whose signatures nobody checked (H-19)", async () => {
+    // This was the "intact chain" fixture's verdict: satisfied over links and content alone, which
+    // a database writer who re-hashes a chain end to end reproduces exactly.
+    const entries = await realChain(2);
+    const src = forensicChainSource({ loadChain: async () => ({ entries, unreadable: [] }) });
+    const [ev] = await src.collect("soc2_type2", AT);
+    expect(ev?.satisfied).toBe(false);
+    expect(ev?.findings[0]).toContain(CHAIN_SIGNATURES_UNVERIFIED_REASON);
+  });
+
+  it("forensicChainSource refuses a chain signed under a key this deployment does not pin", async () => {
+    const entries = await realChain(2, generateEd25519Keypair());
+    const src = forensicChainSource(
+      { loadChain: async () => ({ entries, unreadable: [] }) },
+      "audit.tamper_evident_log",
+      pinned(generateEd25519Keypair()),
+    );
+    const [ev] = await src.collect("soc2_type2", AT);
+    expect(ev?.satisfied).toBe(false);
+    expect(ev?.findings[0]).toBe("chain broken at sequence 0: signature untrusted_key (2 checked)");
+  });
+
   it("forensicChainSource flags a broken chain", async () => {
-    const h1 = "1".repeat(64);
-    const h2 = "2".repeat(64);
+    const [e0, e1] = await realChain(2);
     const src = forensicChainSource({
       // entry 1 claims a wrong priorEntryHash → chain broken at 1
-      loadChain: async () => [chainEntry(0, G, h1), chainEntry(1, "9".repeat(64), h2)],
+      loadChain: async () => ({
+        entries: [e0!, { ...e1!, priorEntryHash: "9".repeat(64) }],
+        unreadable: [],
+      }),
     });
     const [ev] = await src.collect("soc2_type2", AT);
     expect(ev?.satisfied).toBe(false);
     expect(ev?.findings[0]).toContain("1");
+  });
+
+  it("forensicChainSource does not certify a chain whose links agree and whose hashes are not its content (H-18)", async () => {
+    // These two entries used to be this file's *intact* fixture: the links fold, and nothing the
+    // control asked recomputed a hash. An `entry_hash` rewritten at a tail looks exactly like this.
+    const h1 = "1".repeat(64);
+    const h2 = "2".repeat(64);
+    const entries = [chainEntry(0, G, h1), chainEntry(1, h1, h2)];
+    expect(verifyChainIntegrity(entries).valid).toBe(true);
+    const src = forensicChainSource({ loadChain: async () => ({ entries, unreadable: [] }) });
+    const [ev] = await src.collect("soc2_type2", AT);
+    expect(ev?.satisfied).toBe(false);
+  });
+
+  it("forensicChainSource takes the refused row over a fold that would have passed", async () => {
+    const h1 = "1".repeat(64);
+    const h2 = "2".repeat(64);
+    const entries = [chainEntry(0, G, h1), chainEntry(1, h1, h2)];
+    // The fold's own answer over these same entries, so the verdict below is the refused row's.
+    expect(verifyChainIntegrity(entries).valid).toBe(true);
+
+    const src = forensicChainSource({
+      loadChain: async () => ({
+        entries,
+        unreadable: [{ identity: "2", detail: "kind: invalid_enum_value" }],
+      }),
+    });
+    const [ev] = await src.collect("soc2_type2", AT);
+    expect(ev?.satisfied).toBe(false);
+    expect(ev?.findings[0]).toBe(
+      "chain broken at sequence 2: 1 entry the contract refuses (first: kind: invalid_enum_value)",
+    );
+    expect(ev?.findings[0]).not.toContain("sequence gap");
   });
 
   it("accessReviewSource is framework-aware and skips a missing pack", async () => {
@@ -186,6 +324,9 @@ describe("evidence sources", () => {
                 framework: fw,
                 status: "sealed",
                 sealedSha256: "a".repeat(64),
+                // Non-zero on purpose: this fixture's subject is a SATISFIED control, and `0` now
+                // reads as `scope_absent` — a pack that sealed over nothing reviewed.
+                totalItemsAcrossCampaigns: 12,
                 completionRate: 1,
                 strongAttestationRate: 1,
                 controlMappings: ["CC6.1"],
@@ -274,6 +415,9 @@ describe("PostgresAccessReviewEvidenceReader", () => {
     framework: "soc2_type2",
     status: "sealed",
     sealed_sha256: "f".repeat(64),
+    // INTEGER arrives as a number; non-zero, because 0 is what makes the control `scope_absent`
+    // (ADR-0372) and these tests' subject is the rate parsing rather than the scope guard.
+    total_items_across_campaigns: 12,
     // NUMERIC arrives as a string from node-postgres, which is what the live row looks like.
     completion_rate: "0.8333",
     strong_attestation_rate: "0.5000",
@@ -352,6 +496,19 @@ describe("PostgresAccessReviewEvidenceReader", () => {
     await expect(reader.latestSealed("soc2_type2")).rejects.toThrow(/completion_rate/);
   });
 
+  it("refuses an unreadable item count rather than reporting it as an empty scope", async () => {
+    // `0` is the value that makes this control `scope_absent` (ADR-0372), so defaulting an
+    // unreadable column to it would assert the finding instead of reporting that nothing could be
+    // read — the same hole `requireRate`'s own comment records for `?? 0`, one column across.
+    const reader = new PostgresAccessReviewEvidenceReader(
+      recordingConn([{ ...sealedRow, total_items_across_campaigns: null }], []),
+      TENANT,
+    );
+    await expect(reader.latestSealed("soc2_type2")).rejects.toThrow(
+      /total_items_across_campaigns/,
+    );
+  });
+
   it("rejects a schema identifier that is not a bare identifier", () => {
     expect(
       () => new PostgresAccessReviewEvidenceReader(recordingConn([], []), TENANT, "me ta"),
@@ -420,7 +577,18 @@ describe("buildCertificationLifecycle", () => {
     const captured: { sql: string; params: readonly unknown[] | undefined }[] = [];
     const conn = fakeConn(captured);
     const drSource = drReadinessSource(
-      { latest: async () => ({ report: { ready: true, counts: { totalIssues: 0 } } }) },
+      {
+        latest: async () => ({
+          report: {
+            ready: true,
+            counts: { totalIssues: 0 },
+            // Both axis lists are `[]` rather than omitted, for the reason the fields are required:
+            // an absent one would certify this control by omission (ADR-0372, ADR-0373).
+            unevidencedAxes: [],
+            unreadableEvidenceAxes: [],
+          },
+        }),
+      },
       null,
     );
     const arSource = accessReviewSource({
@@ -430,6 +598,8 @@ describe("buildCertificationLifecycle", () => {
           framework: fw,
           status: "sealed",
           sealedSha256: "c".repeat(64),
+          // Non-zero: this lifecycle test asserts a sealed, certifiable report per framework.
+          totalItemsAcrossCampaigns: 12,
           completionRate: 1,
           strongAttestationRate: 1,
           controlMappings: ["X"],

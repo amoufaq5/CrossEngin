@@ -1,12 +1,18 @@
 import {
   assertScopeTenantId,
   classifyScopedWriteRefusal,
+  readRowsWithUnreadable,
   scopeFilter,
   scopeFilterWithPlatform,
   setPlatformWriteSql,
+  textIdentity,
+  unreadableDetail,
   type PgConnection,
+  type RowRead,
   type ScopeFilter,
   type ScopedWriteRefusal,
+  type UnreadableRow,
+  type UnreadableRowReporter,
 } from "@crossengin/kernel-pg";
 import {
   DEFINITION_STATUSES,
@@ -28,9 +34,61 @@ import type { WorkflowDefinitionIdResolver } from "./id-mapping.js";
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
 const TABLE = "workflow_definitions";
 
-/** Mirrors `feature-flags-pg`'s helpers rather than importing them: this package has no edge to it. */
-export const SET_TENANT_CONTEXT_SQL =
-  "SELECT set_config('app.current_tenant_id', $1, true)";
+/**
+ * The refusal a publication takes when any stored version of its key cannot be represented.
+ *
+ * Modelled on `UnreadableEventRowsError` in `event-log.ts`, which made the same split in this
+ * package for the same reason: a read whose consumer *folds* the list may not be handed a short
+ * one, and `planDefinitionPublication` is a fold — it computes `definition_id_reused`,
+ * `version_not_monotonic`, `version_id_differs`, `version_content_differs` and
+ * `key_shadows_platform_definition` over every row sharing the key, so a dropped row admits a
+ * publication the full set would have refused. A non-monotonic version published is a stored
+ * history that reads as monotonic.
+ *
+ * It names **every** unreadable row rather than the first the mapper reached, so an operator
+ * repairing them needs one pass rather than one per row; and `listByKey` hands the pair on instead,
+ * for a consumer whose question is which rows are unreadable.
+ *
+ * It is deliberately not a `DefinitionWriteResult` with `decision: "refused"`. That channel is for
+ * answers about the **proposal** — "this version is already published with different content" is
+ * something the caller fixes by sending different content — and this cause is another row the
+ * caller neither authored nor can reach.
+ */
+export class UnreadableDefinitionRowsError extends Error {
+  readonly definitionKey: string;
+  readonly unreadable: readonly UnreadableRow[];
+
+  constructor(definitionKey: string, unreadable: readonly UnreadableRow[]) {
+    super(
+      `workflow definition key ${definitionKey}: ${String(unreadable.length)} stored row(s) ` +
+        "could not be represented, so a publication cannot be planned against them — " +
+        unreadable.map((u) => `${u.identity ?? "<unidentified>"} (${u.detail})`).join("; "),
+    );
+    this.name = "UnreadableDefinitionRowsError";
+    this.definitionKey = definitionKey;
+    this.unreadable = unreadable;
+  }
+}
+
+/**
+ * One spelling per package, and this is no longer it: the constant moved to `tenant-context.ts`
+ * when the job producers needed the same statement, because two declarations in one package is the
+ * drift this file's own comment was guarding against one scope out. Re-exported here so an importer
+ * of this module keeps resolving it.
+ *
+ * Its old comment read "mirrors `feature-flags-pg`'s helpers rather than importing them: this
+ * package has no edge to it" — true of that edge and the wrong conclusion, because the statement is
+ * declared in **fifteen** packages and every one of them already depends on `@crossengin/kernel-pg`,
+ * where `assertScopeTenantId` and `setPlatformWriteSql` already live. `PLATFORM_WRITE_GRANTS`' doc
+ * there makes the argument in so many words: a transaction-local `set_config` is a fact about the
+ * session `PgConnection` describes. Converging all fifteen is its own increment and is not the
+ * mechanical move it looks like — the fifteen hold three different wrappers over this one string;
+ * `tenant-context.ts` carries the census and why one of them cannot take a non-null parameter.
+ *
+ * Imported rather than re-exported: `index.ts` spreads both modules, so a second `export *` path to
+ * one binding is how this package earned a `TS2308` the first time.
+ */
+import { SET_TENANT_CONTEXT_SQL } from "./tenant-context.js";
 
 /**
  * The elevation a platform-wide definition write needs.
@@ -344,6 +402,29 @@ export interface PostgresWorkflowDefinitionStoreOptions {
 export interface LoadEngineDefinitionsOptions {
   readonly tenantId?: string | null;
   readonly limit?: number;
+  /**
+   * What to do with a stored row `WorkflowDefinitionSchema` refuses.
+   *
+   * **Required**, and the options object loses its default for it: a reporter defaulting to "drop it
+   * silently" is the defect restated as a default, and required means the compiler names the call
+   * site rather than letting a new caller inherit an answer nobody chose.
+   *
+   * It is a reporter and not a returned pair because this read's consumer is neither a verifier nor
+   * a scheduler but a **boot**: `node.ts` builds the engine's map from it once and already decides
+   * between two volumes of boot line — a loud warning at `size === 0`, a count otherwise. An
+   * unreadable row is a third state it could not express, because before this it never received a
+   * map at all.
+   *
+   * The two throws beside it **stay**, and the distinction is what a report can name. Hitting the
+   * row limit means an unknown number of definitions are missing and nothing can say which; two
+   * rows claiming one `definition.id` means the key the engine looks up by is ambiguous, so neither
+   * row can be trusted. Both are facts about the **map**. One unreadable row names itself, and
+   * dropping it costs exactly the instances of that one definition — which go quiet rather than
+   * wrong, since a missing definition makes the engine skip a due timer and decline a signal — where
+   * throwing costs *every* instance in the deployment its engine. Narrowing the blast radius is only
+   * honest if the absence is said, which is what this reports.
+   */
+  readonly onUnreadable: UnreadableRowReporter;
 }
 
 /**
@@ -489,7 +570,7 @@ export class PostgresWorkflowDefinitionStore {
   async listByKey(
     definitionKey: string,
     tenantId: string | null = null,
-  ): Promise<readonly StoredDefinitionSummary[]> {
+  ): Promise<RowRead<StoredDefinitionSummary>> {
     return this.scoped(tenantId, (tx, scopeOf) =>
       this.summariesForKey(tx, definitionKey, scopeOf),
     );
@@ -514,10 +595,11 @@ export class PostgresWorkflowDefinitionStore {
    * so; it does not belong to the loader, which cannot.
    *
    * Hitting `limit` **raises**. A truncated map is the same failure as a narrowed one, except
-   * nothing would report it.
+   * nothing would report it. A row the contract *refuses* is reported instead, and
+   * `LoadEngineDefinitionsOptions.onUnreadable` argues the difference.
    */
   async loadEngineDefinitions(
-    options: LoadEngineDefinitionsOptions = {},
+    options: LoadEngineDefinitionsOptions,
   ): Promise<ReadonlyMap<string, WorkflowDefinition>> {
     const limit = options.limit ?? DEFAULT_DEFINITION_LOAD_LIMIT;
     throwUnless(limit > 0, "limit must be positive");
@@ -538,7 +620,19 @@ export class PostgresWorkflowDefinitionStore {
       }
       const map = new Map<string, WorkflowDefinition>();
       for (const row of result.rows) {
-        const definition = rowToWorkflowDefinition(row);
+        let definition: WorkflowDefinition;
+        try {
+          definition = rowToWorkflowDefinition(row);
+        } catch (err) {
+          // Reported and skipped, never thrown: one unreadable row used to cost every instance in
+          // the deployment its engine. `definition_id` is the row's business key and the only
+          // column a report may name — see `UnreadableRow`.
+          options.onUnreadable({
+            identity: textIdentity(row, "definition_id"),
+            detail: unreadableDetail(err),
+          });
+          continue;
+        }
         const previous = map.get(definition.id);
         if (previous !== undefined) {
           throw new Error(
@@ -562,11 +656,23 @@ export class PostgresWorkflowDefinitionStore {
     return definition;
   }
 
+  /**
+   * Every stored version of one key, with a report for every row the contract refuses.
+   *
+   * It returns the pair rather than forwarding a reporter or refusing here, because its two
+   * consumers want opposite things and only one of them is a reporter's caller: `listByKey` hands
+   * the pair on, and `gatherForPublication` **discharges** it by refusing (see
+   * `UnreadableDefinitionRowsError`). Deciding here would make one of the two wrong.
+   *
+   * It used to `.map`, so `rowToWorkflowDefinition`'s parse threw out of the read and took every
+   * other version of the key with it — which on the publication path is the dangerous direction,
+   * since the planner's whole input is this list.
+   */
   private async summariesForKey(
     tx: PgConnection,
     definitionKey: string,
     scopeOf: ScopeFactory,
-  ): Promise<readonly StoredDefinitionSummary[]> {
+  ): Promise<RowRead<StoredDefinitionSummary>> {
     const scope = scopeOf(2);
     const result = await tx.query<Record<string, unknown>>(
       `SELECT id, ${WORKFLOW_DEFINITION_COLUMNS} FROM ${this.schema}.${TABLE}
@@ -574,7 +680,11 @@ export class PostgresWorkflowDefinitionStore {
        ORDER BY tenant_id NULLS LAST, version`,
       [definitionKey, ...scope.params],
     );
-    return result.rows.map((row) => summarizeDefinition(rowToWorkflowDefinition(row)));
+    return readRowsWithUnreadable(
+      result.rows,
+      (row) => summarizeDefinition(rowToWorkflowDefinition(row)),
+      (row) => textIdentity(row, "definition_id"),
+    );
   }
 
   /**
@@ -591,7 +701,20 @@ export class PostgresWorkflowDefinitionStore {
     proposed: WorkflowDefinition,
     scopeOf: ScopeFactory,
   ): Promise<readonly StoredDefinitionSummary[]> {
-    const byKey = await this.summariesForKey(tx, proposed.definitionKey, scopeOf);
+    const read = await this.summariesForKey(tx, proposed.definitionKey, scopeOf);
+    // The pair is **discharged** here rather than carried, and the refusal is a throw rather than a
+    // `decision: "refused"`, which is this method's own documented line one case further out:
+    // `publish` reports a planned refusal because that is an answer about the *proposal* a caller
+    // acts on, and raises on a broken premise. An unreadable stored row is a broken premise — the
+    // planner's five findings (`definition_id_reused`, `version_not_monotonic`, `version_id_differs`,
+    // `version_content_differs`, `key_shadows_platform_definition`) are each computed over this
+    // list, so a short one admits a publication the full one would have refused, and the cause is
+    // another version's row that the caller neither authored nor can repair by sending different
+    // content. The throw leaves the transaction rolled back, so nothing is written.
+    if (read.unreadable.length > 0) {
+      throw new UnreadableDefinitionRowsError(proposed.definitionKey, read.unreadable);
+    }
+    const byKey = read.records;
     if (byKey.some((s) => s.id === proposed.id)) return byKey;
     // Scoped like every other read, and that narrows `definition_id_reused` to the scope doing the
     // publishing. It is the right narrowing: the rule reproduces what a non-owner would see, and a

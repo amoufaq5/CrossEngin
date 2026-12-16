@@ -1,5 +1,6 @@
 # Automatic HTTPS (Let's Encrypt) for the UI and the API. Requires DNS A/AAAA
-# records for both {$DOMAIN} and api.{$DOMAIN} pointing at this VM, ports 80+443 open.
+# records for both {$DOMAIN} and api.{$DOMAIN} pointing at this VM, ports 80+443 open,
+# plus {$SITE_DOMAIN} (and {$SITE_WWW_DOMAIN}) when the website block below is on.
 {
 	email {$ACME_EMAIL}
 }
@@ -10,9 +11,128 @@
 	reverse_proxy web:3000
 }
 
+# The API upstream, shared by the API's own domain and the optional legacy alias below, so the
+# header strip it carries cannot be present on one and missing on the other.
+(api_upstream) {
+	encode zstd gzip
+	reverse_proxy api:8787 {
+		# Strip the two headers the API reads as facts about the TLS connection, ALWAYS and
+		# unconditionally — including on this deployment, which declares no trusted edge and
+		# therefore drops them at the gateway too.
+		#
+		# This is the belt to that braces, and the two are not redundant: the gateway's check is
+		# "did my operator declare this hop trustworthy", and this one is "did a client set this
+		# header". A deployment that later passes --trusted-edge-client-cert turns the gateway's
+		# check off, and then THIS is the only thing standing between a caller and a forged client
+		# certificate. It is here rather than in the commented block below so that enabling mutual
+		# TLS is adding one block, not editing two.
+		header_up -CrossEngin-Client-Cert-Sha256
+		header_up -CrossEngin-Tls-Version
+	}
+}
+
 # The API directly — for integrations, webhooks, and JWT clients. The browser UI
 # does NOT use this; it talks to the web app's own /api proxy over the internal net.
 api.{$DOMAIN} {
-	encode zstd gzip
-	reverse_proxy api:8787
+	import api_upstream
 }
+
+# The API at the domain it had before DOMAIN moved (ADR-0520), e.g. api.crossengin.com after
+# moving to cloud.crossengin.com. A proxy rather than a redirect: Stripe does not follow a
+# redirect, and an HTTP client drops the Authorization header on a cross-host one, so a 308
+# would break exactly the callers this exists for. Remove it once every integration is moved;
+# and remove it BEFORE enabling mutual TLS below, which guards only api.{$DOMAIN}.
+{$LEGACY_API_DOMAIN:http://legacy-api.site.invalid} {
+	import api_upstream
+}
+
+# The public website, at a domain of its own (ADR-0520). Off until SITE_DOMAIN is set.
+#
+# The usual layout puts the application one level down and the website at the apex:
+#   DOMAIN=cloud.crossengin.com   -> this file's two blocks above: the UI and api.cloud...
+#   SITE_DOMAIN=crossengin.com    -> this block: static files from ./site on the VM
+#
+# Unset, the address falls back to `http://site.invalid`: a plain-HTTP site for a host name
+# no request can carry, so Caddy serves nothing new and asks Let's Encrypt for nothing. An
+# empty `{$SITE_DOMAIN}` would instead be a parse error that keeps Caddy from starting, which
+# is why the fallback is an inert address rather than nothing.
+{$SITE_DOMAIN:http://site.invalid} {
+	encode zstd gzip
+
+	# The application used to be served here. A bookmark, an emailed link or a sign-in page
+	# saved under this domain is sent to the same path on the application's own domain, with
+	# 308 so a POST stays a POST. These are operate-web's top-level routes; a path the website
+	# does not have and that is not one of these is the website's 404, not a redirect, so a
+	# mistyped website link is not silently turned into an application sign-in.
+	@app path /login /login/* /api/* /e/* /platform /platform/* /admin /admin/* /account /account/* /notifications /notifications/* /inbox /inbox/* /reports /reports/* /setup /setup/* /bank /bank/* /import /import/* /review /review/* /agent-requests /agent-requests/* /request-access /request-access/*
+	redir @app https://{$DOMAIN}{uri} 308
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+		-Server
+	}
+
+	root * /srv/site
+	try_files {path} {path}/ {path}.html
+	file_server
+	handle_errors 404 {
+		rewrite * /404.html
+		file_server
+	}
+}
+
+# Optional: send www.<SITE_DOMAIN> to the apex. Same inert fallback when unset.
+{$SITE_WWW_DOMAIN:http://www.site.invalid} {
+	redir https://{$SITE_DOMAIN}{uri} 308
+}
+
+# ---------------------------------------------------------------------------
+# Mutual TLS (client certificates), which this stack does NOT enable.
+#
+# Not a default because `require_and_verify` refuses every client that presents no
+# certificate — including the browser UI's own proxy and every existing integration —
+# so turning it on is a deployment decision about who may reach the API at all.
+#
+# Enabling it is three steps and the order matters:
+#
+#   1. Replace the `api.{$DOMAIN}` block above with the one below.
+#   2. Pass `--trusted-edge-client-cert` to the `api` service's command.
+#   3. Enrol each certificate: `--mtls-client <sha256>:<role>:<tenant>:<principalId>`,
+#      where the sha256 is `openssl x509 -in client.crt -outform der |
+#      openssl dgst -sha256 -r | cut -d" " -f1` — the fingerprint of the DER
+#      certificate, which is what Caddy's placeholder emits.
+#
+# Step 2 without step 1 is the dangerous order and is why this comment spells it out:
+# the flag tells the gateway to believe a forwarded fingerprint, so declaring it while
+# Caddy is not setting one leaves the API trusting a header anything upstream can send.
+# The gateway cannot detect that — a header its edge set and a header a caller set are
+# the same bytes — which is the whole reason the trust is declared rather than inferred.
+#
+# Also note: `docker-compose.yml` publishes `127.0.0.1:8787` so the documented bootstrap
+# curls work. That port BYPASSES Caddy, so with `--trusted-edge-client-cert` declared, a
+# process on the VM can reach the API directly and forge any fingerprint. That is bounded
+# by the population that can already `docker compose exec`, but if this deployment enables
+# mutual TLS and treats a client certificate as an authorization boundary, remove the
+# `ports:` key from the `api` service and run the bootstrap through `docker compose exec`.
+#
+#   api.{$DOMAIN} {
+#   	encode zstd gzip
+#   	tls {
+#   		client_auth {
+#   			mode require_and_verify
+#   			trust_pool file /etc/caddy/client-ca.crt
+#   		}
+#   	}
+#   	reverse_proxy api:8787 {
+#   		# SET, not append: this overwrites whatever the client sent, which is what makes
+#   		# the fingerprint the edge's assertion rather than the caller's claim. With
+#   		# `require_and_verify` the placeholder is never empty, because a request with no
+#   		# valid certificate does not reach the proxy at all.
+#   		header_up CrossEngin-Client-Cert-Sha256 {http.request.tls.client.fingerprint}
+#   		header_up CrossEngin-Tls-Version {http.request.tls.version}
+#   	}
+#   }
+# ---------------------------------------------------------------------------

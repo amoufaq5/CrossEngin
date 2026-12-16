@@ -1,3 +1,11 @@
+import { DOCUMENT_EXTRACTION_VENDOR_FLAG } from "./ai-document-extraction.js";
+import {
+  isUnusualEntriesScanHoursInRange,
+  MAX_UNUSUAL_ENTRIES_SCAN_HOURS,
+  MIN_UNUSUAL_ENTRIES_SCAN_HOURS,
+} from "./automation-notices.js";
+import { FLAG_ENVIRONMENTS, type FlagEnvironment } from "@crossengin/feature-flags";
+import { AiFeatureCeilingInvalid, parseAiFeatureCeilings } from "./ai-assist.js";
 import {
   RateLimitPolicyDeclarationError,
   declareRateLimitPolicies,
@@ -5,14 +13,57 @@ import {
   type DeclaredRateLimitPolicy,
   type RateLimitPolicyDeclaration,
 } from "@crossengin/api-gateway-pg";
+import { REQUIRED_JWT_CLAIMS } from "@crossengin/api-gateway-runtime";
+import {
+  isSubjectAccessCeilingInRange,
+  MAX_SUBJECT_ACCESS_CEILING,
+  MIN_SUBJECT_ACCESS_CEILING,
+} from "@crossengin/operate-runtime";
+import {
+  isUnusualEntriesCeilingInRange,
+  MAX_UNUSUAL_ENTRIES_CEILING,
+  MIN_UNUSUAL_ENTRIES_CEILING,
+} from "@crossengin/operate-runtime";
 import { REGIONS } from "@crossengin/residency";
+import { PackCompatibilitySchema, PackPublisherRegistry, parsePackPublisherSpec } from "@crossengin/marketplace";
+import {
+  DEFAULT_DEADLINE_WARNING_DAYS,
+  DEFAULT_DELETION_GRACE_DAYS,
+  DELETION_SUBSYSTEMS,
+  SUBSYSTEM_DISPOSITIONS,
+} from "@crossengin/tenant-lifecycle";
+import {
+  parsePgPoolSetting,
+  pgPoolSettingForFlag,
+  type PgPoolSettings,
+} from "@crossengin/kernel-pg";
 import {
   SENSITIVE_DATA_CLASSIFICATIONS,
   type DataClassification,
 } from "@crossengin/types/meta-schema";
 
 import { COLUMN_ENCRYPTION_SECRET_VAR } from "./column-encryption.js";
+import { DEFAULT_DEADLINE_DAYS } from "./deletion-request-routes.js";
+import {
+  httpListenerSettingForFlag,
+  parseHttpListenerSetting,
+  resolveHttpListenerSettings,
+  type HttpListenerSettings,
+} from "./http-listener.js";
+import { PRE_AUTH_LIMIT_FLAG, parsePreAuthLimitPolicy, type PreAuthLimitPolicy } from "./pre-auth-limit.js";
 import { ALLOW_CURSOR_DISCLOSURE_FLAG } from "./cursor-encryption.js";
+import { ALLOW_UNCOVERED_SETTLEMENT_FLAG } from "./settlement-coverage-survey.js";
+import type { DeclaredModelPrice } from "./ai-design.js";
+import { AiModelPriceInvalid, parseDeclaredModelPrice } from "./ai-design-pricing.js";
+import { AiSettingInvalid, parseAiMaxOutputTokens, parseAiProviderTimeoutMs } from "./ai-model-source.js";
+import {
+  AI_TENANT_PSEUDONYM_FLAG,
+  AI_TENANT_PSEUDONYM_MODES,
+  DEFAULT_AI_TENANT_PSEUDONYM_MODE,
+  isAiTenantPseudonymMode,
+  type AiTenantPseudonymMode,
+} from "./ai-tenant-pseudonym.js";
+import { parseAiProviderRef } from "./ai-provider-residency.js";
 import {
   COLUMN_KEY_MODES,
   COLUMN_KEY_MODE_FLAG,
@@ -21,15 +72,16 @@ import {
   DEFAULT_COLUMN_KEY_TTL_MS,
   type ColumnKeyMode,
 } from "./data-key-envelope.js";
+import {
+  COLUMN_KEY_SURVEY_CEILING_BOUNDS,
+  COLUMN_KEY_SURVEY_CEILING_FLAG,
+  PER_TENANT_SURVEY_CEILING,
+} from "./column-key-consistency.js";
 import { ABAC_POLICY_FLAG } from "./abac-policy.js";
 import {
   SENSITIVE_FIELD_CLASS_FLAG,
   SENSITIVE_FIELD_ROLE_FLAG,
 } from "./sensitive-field-policy.js";
-import {
-  DEFAULT_DELETION_APPROVED_BY,
-  DEFAULT_DELETION_EXECUTED_BY,
-} from "./deletion-scheduler.js";
 import {
   MIN_LOGIN_LOCKOUT_ATTEMPTS,
   MIN_LOGIN_LOCKOUT_SECONDS,
@@ -42,16 +94,34 @@ import {
   DEFAULT_SESSION_TOKEN_SECONDS,
 } from "./token-mint.js";
 import { CREDENTIAL_PEPPER_VAR, TOKEN_SIGNING_KEY_VAR } from "./credential-auth-env.js";
+import {
+  DEFAULT_MIN_PASSWORD_LENGTH,
+  MAX_PASSWORD_LENGTH,
+  MIN_MIN_PASSWORD_LENGTH,
+} from "./credential-routes.js";
 import type { SetCredentialOptions } from "./set-credential.js";
 import { NEW_PASSWORD_VAR } from "./set-credential.js";
-import { parseJwksKeySpec } from "./principals.js";
+import { parseHmacKeySpec, parseJwksKeySpec, parseMtlsClientSpec } from "./principals.js";
 import { BUILTIN_PACK_NAMES } from "./manifest-source.js";
+import {
+  RETENTION_FLAG,
+  RetentionPolicyError,
+  resolveRetentionPolicy,
+  type RetentionPolicy,
+} from "./operational-retention.js";
 import { DEFAULT_ADMIN_ROLES } from "./recipient-resolver.js";
 import { MIN_FAX_SUPPRESSION_THRESHOLD } from "@crossengin/notification-providers";
-import { DEFAULT_UNREAD_SCAN_LIMIT, MAX_UNREAD_SCAN_LIMIT } from "./read-state-routes.js";
+import { UNREAD_PARTITION_WINDOW_MAX } from "./read-state-routes.js";
 import { parseRequestBodyLimit, parseRouteBodyLimits } from "./request-body-limit.js";
 import type { RekeyOptions } from "./rekey.js";
+import type { BillWithholdingBackfillOptions } from "./bill-withholding-backfill.js";
 import { REPLAY_SUBSYSTEMS, type ReplaySubsystem } from "./replay.js";
+import { FX_RATES_SOURCES, type FxRatesSourceName, validateFxRatesUrl } from "./fx-rates.js";
+import {
+  parseFileContentType,
+  parseFileMaxBytes,
+  parseFileUrlTtlSeconds,
+} from "./file-route-options.js";
 import {
   GatewayExecutionCaptureConfigSchema,
   type GatewayExecutionCaptureConfig,
@@ -94,6 +164,41 @@ export interface ServeOptions {
    */
   readonly allowCursorDisclosure: boolean;
   /**
+   * Accepts knowingly that a document may be marked settled while completed payments do not cover
+   * its total — the state in which the aging subledger reports nothing open and the GL control
+   * account still carries the residual, with nothing reconciling the two.
+   *
+   * `--allow-plaintext-phi`'s shape and deliberately not ADR-0340's no-hatch shape, and the
+   * distinction is the same one `allowCursorDisclosure` draws two fields up: an unevaluated ABAC
+   * obligation is the *opposite* of what the manifest declares and nothing a tenant does repairs
+   * it, while an uncovered settlement is degraded-but-**recoverable** — record the payment and the
+   * two views reconcile — so it is a state an operator may reasonably accept.
+   *
+   * It does not suppress the boot survey: a deployment that passes it is still told which of its
+   * settleable documents are now unguarded, because the defect being closed was the silence.
+   */
+  readonly allowUncoveredSettlement: boolean;
+  /**
+   * Keeps `--store pg` storing a reference to a record that does not exist and deleting a record
+   * others reference — the document store's behaviour before it enforced references.
+   *
+   * Off by default, on ADR-0338's rule read carefully: what the enforcement refuses is a write whose
+   * reference names no record (the general ledger's fallback account code, measured to post journal
+   * lines naming no account) and a delete that would leave references dangling, and neither of
+   * those was a correct answer. But one of them is a workflow a deployment runs today — sending an
+   * invoice before the tenant's ledger accounts are configured — so the old behaviour stays one
+   * announced flag away. Uniqueness is not affected by it. Refused on any store but `pg`, because
+   * the column store's foreign keys are DDL that no flag removes, and a flag that changed nothing
+   * there would read as having done something.
+   */
+  readonly allowDanglingReferences: boolean;
+  /**
+   * Refuse an approve-class transition (approve, post, mark_paid, reimburse, Payment.complete)
+   * fired by the person recorded as the record's creator. Off by default, because a single-user
+   * tenant has nobody else to approve with — on there, every bill would be unapprovable.
+   */
+  readonly segregationOfDuties: boolean;
+  /**
    * How the at-rest column key is obtained (ADR-0347): `derived` recomputes it from
    * `COLUMN_ENCRYPTION_SECRET` on demand and stores nothing, `envelope` stores a wrapped per-tenant
    * data key so it can be **destroyed**.
@@ -114,14 +219,56 @@ export interface ServeOptions {
    * TTL bounds the window and does not close it.
    */
   readonly columnKeyTtlMs: number | null;
+  /**
+   * How many tenants the boot column-key survey reads one by one on a confined session before it
+   * reports the rest as unexamined (ADR-0455, ADR-0460). Defaulted at parse to
+   * `PER_TENANT_SURVEY_CEILING`, so it is always a number here and the boot line can state it.
+   */
+  readonly columnKeySurveyCeiling: number;
   readonly schema: string | null;
   readonly apiKeys: readonly string[];
+  /**
+   * `--hmac-key keyId:role:tenant[:principalId]`, repeatable.
+   *
+   * On argv and **not** behind an environment variable, which is the one place in this file that
+   * departs from ADR-0301 deliberately rather than by omission: the first field is a key *id*, not
+   * a credential — it travels in the clear in every signed request's header — so publishing it via
+   * `ps` discloses nothing. The secret it derives from is `REQUEST_SIGNING_SECRET`, read from the
+   * environment by `request-signing.ts` and reachable through no flag at all.
+   */
+  readonly hmacKeys: readonly string[];
+  /**
+   * `--mtls-client fingerprint:role:tenant:principalId`, repeatable.
+   *
+   * Carries **nothing secret**, which is a stronger statement than `--hmac-key`'s and is why there
+   * is no environment route beside it: a certificate's sha256 is derived from material the client
+   * presents to everyone it connects to, so there is no value here `ps` could disclose.
+   */
+  readonly mtlsClients: readonly string[];
+  /**
+   * Whether the hop in front of this process performs mutual TLS and **overwrites**
+   * `CrossEngin-Client-Cert-Sha256`, `CrossEngin-Tls-Version` and the `x-forwarded-*` headers.
+   *
+   * The declaration every forwarded fact is read under. It is a statement about the *network*, which
+   * is why it is a flag and not something the gateway could establish: nothing in this process can
+   * tell a header its edge set from one a caller set.
+   */
+  readonly trustedEdgeClientCert: boolean;
   readonly jwksKeys: readonly string[];
   readonly jwksFile: string | null;
   readonly jwksUrl: string | null;
   readonly jwksRefreshMs: number | null;
   readonly jwtIssuer: string | null;
   readonly jwtAudience: string | null;
+  /**
+   * JWT claims this deployment will accept a token **without**, declared per claim.
+   *
+   * The relaxation is what is declared, so the default is strict: before ADR-0386 every claim guard
+   * was *present and wrong*, so a token carrying none of `exp`/`iss`/`aud` verified as
+   * `authenticated`. Per claim and not one boolean because the three costs differ, and an operator
+   * who must accept one absence has not thereby accepted the others.
+   */
+  readonly jwtOptionalClaims: readonly string[];
   /**
    * Mounts `POST /v1/auth/token`, which turns a password into a session token the gateway's own
    * JWKS stage verifies. Needs a Postgres store, `CREDENTIAL_PEPPER` and
@@ -134,12 +281,37 @@ export interface ServeOptions {
   /** Consecutive failed passwords before an account locks. Refused below the floor, not clamped. */
   readonly loginLockoutAttempts: number | null;
   readonly loginLockoutSeconds: number | null;
+  /**
+   * The shortest password the credential routes and `set-credential` accept (H-07). Null is
+   * `DEFAULT_MIN_PASSWORD_LENGTH`. Checked when a password is SET, never at login, so an existing
+   * hash under a shorter password keeps working until its holder changes it.
+   */
+  readonly minPasswordLength: number | null;
+  /**
+   * Boot with an `--api-key` / `OPERATE_API_KEY_SPECS` token whose estimated entropy is under the
+   * floor, which otherwise refuses the boot (M-28). Announced at boot; a short token is a guessable
+   * credential, so the hatch exists for a deployment rotating keys rather than as a default.
+   */
+  readonly allowWeakApiKeys: boolean;
+  /**
+   * Let a bearer token signed by a key this deployment does not mint with carry a platform role
+   * (H-04). Off, such a token has every platform-authority role removed from its scopes, so an
+   * IdP's `scope` cannot grant tenant provision or deletion. Announced at boot either way.
+   */
+  readonly idpPlatformRoles: boolean;
   /** Path to an offline Ed25519 license token file (on-prem subscription entitlement). */
   readonly licenseFile: string | null;
   /** The licensor's Ed25519 public key (base64) used to verify the license. */
   readonly licenseKey: string | null;
   /** Stripe webhook signing secret — enables POST /v1/webhooks/stripe (needs a pg store). */
   readonly stripeWebhookSecret: string | null;
+  /**
+   * Whether the Stripe snapshots in `meta.billing_subscriptions` gate a tenant's entity routes
+   * (ADR-0485). Separate from the webhook secret, which mounts only the route that writes those
+   * rows: one variable doing both left no setup order without a 402 window for every tenant whose
+   * first subscription event had not arrived yet.
+   */
+  readonly stripeEntitlementGate: boolean;
   /** Path to a plan-catalog JSON ({plans:[...]}) — resolves record caps for webhook events. */
   readonly planCatalogFile: string | null;
   /** Stripe secret API key (sk_…) — enables POST /v1/meta/billing-portal (needs a pg store). */
@@ -216,14 +388,26 @@ export interface ServeOptions {
    * Enforce `meta.tenants.status` on the request path (ADR-0334): a `suspended` / `archived` /
    * `pending_deletion` tenant is read-only and a `deleted` one is refused outright.
    *
-   * Opt-in, because the gate refuses a credential whose tenant has no `meta.tenants` row and
-   * `--api-key 'key:role:tenant'` specs name arbitrary UUIDs that nothing requires to exist. A boot
-   * survey names those tenants before the first request rather than leaving an operator to infer it
-   * from a 403.
+   * **On by default on a Postgres store**, with `--no-tenant-status-gate` as the announced hatch.
+   * ADR-0334 left it opt-in because the gate refuses a credential whose tenant has no
+   * `meta.tenants` row — and ADR-0376 measured what that "working" request was: a 200 writing
+   * records under a `tenant_id` with no parent, while a suspended or `pending_deletion` tenant went
+   * on writing into data about to be destroyed. Serving an unprovisioned tenant is not a correct
+   * answer, so refusing it breaks nothing that worked (ADR-0338's rule); the shipped compose has
+   * passed the flag since ADR-0376, so the binary default now agrees with the deployment. A boot
+   * survey still names unprovisioned API-key tenants before the first request.
    */
   readonly tenantStatusGate: boolean;
+  /** How the gate's setting was reached, so the boot line can say a default is a default. */
+  readonly tenantStatusGateSource: "flag" | "default" | "disabled_by_flag" | "not_applicable";
   /** How long a resolved tenant status is cached (ms). Default 30s. */
   readonly tenantStatusTtlMs: number | null;
+  /**
+   * A per-process bound on requests before authentication, keyed on address and credential shape.
+   * `null` is off, the default — on the shipped stack every caller reaches the API from the proxy's
+   * one address, so a per-address bound is a single shared budget there (see `pre-auth-limit.ts`).
+   */
+  readonly preAuthRateLimit: PreAuthLimitPolicy | null;
   /**
    * Mount the platform **user registry** (`meta.users` + `meta.user_tenant_membership`).
    *
@@ -252,12 +436,17 @@ export interface ServeOptions {
    * second tombstone id and then answers `409 scope_empty` for a request that had succeeded.
    *
    * The guarantee it buys is bounded and stated rather than implied (`IDEMPOTENCY_GUARANTEE`):
-   * there is no reserve step between the read at stage 10 and the write after the handler commits,
-   * so two *concurrent* retries of one key can still both execute. What Postgres buys is the
-   * **sequential** case — a timeout, then a retry seconds later, anywhere in the fleet — which is
-   * what clients actually produce.
+   * the gateway reserves the key before the handler runs, so a concurrent retry is answered `409`
+   * in progress across the fleet, and a handler outliving the reservation's lease is the bound.
    */
   readonly pgIdempotencyStore: boolean;
+  /**
+   * The operational-table retention policy, or `null` when `--retention-sweep` is absent and
+   * nothing is pruned. Opt-in because the sweep deletes rows a working deployment keeps today —
+   * an old in-app notice disappears from its reader's inbox — so it is an operator's decision and
+   * not an upgrade's (ADR-0338's rule read the other way). The boot line says either way.
+   */
+  readonly retention: RetentionPolicy | null;
   /**
    * Persist this fraction of `PipelineExecution` rows — the writer
    * `meta.gateway_pipeline_executions` never had, and the only thing that gives `GatewayReplayer`
@@ -278,16 +467,97 @@ export interface ServeOptions {
    * identities inside them.
    */
   readonly platformUserRoles: readonly string[];
+  /**
+   * Roles permitted to set **another** user's password, over
+   * `POST /v1/platform/users/{id}/credential`.
+   *
+   * Separate from `--platform-user-role` for a reason stronger than the tenants/identities split
+   * above: `meta.users` has no `tenant_id`, no RLS and no policies, so for a write to that table
+   * the route's role check is the *entire* authorisation — there is no policy behind it that would
+   * refuse a session which got past the handler, which is the belt every tenant-scoped write here
+   * has. Provisioning a principal and taking over its credential are different privileges, and the
+   * second has nothing underneath it.
+   *
+   * There is deliberately no `--credential-routes` boolean beside this. The **self**-service change
+   * (`POST /v1/account/password`) mounts whenever `--credential-login` does, because a deployment
+   * that can log in must be able to change the password it logs in with, and putting that behind a
+   * second opt-in is a feature with a trap in it (`--idempotency-store`'s reaper argument).
+   */
+  readonly credentialAdminRoles: readonly string[];
+  /**
+   * Roles permitted to manage incidents under `/v1/platform/incidents` — declare, assign roles,
+   * change severity, move the lifecycle, note, attest external communication, and write and attach
+   * the postmortem a sev1/sev2 closes on (ADR-0486). Repeatable; the routes mount only when a role is
+   * granted. A platform authority: `meta.incidents` is platform-wide, so the role check is the whole
+   * authorisation with no tenant policy behind it.
+   */
+  readonly incidentRoles: readonly string[];
+  /**
+   * Mount OpenID Connect sign-in (ADR-0490): `GET /v1/auth/oidc/start` and
+   * `POST /v1/auth/oidc/callback`, which exchange a verified IdP sign-in for this deployment's own
+   * session token. Requires `--credential-login` (its mint, its session material and its user
+   * store), `--oidc-redirect-uri`, and `OIDC_SSO_SECRET` in the environment.
+   */
+  readonly oidcLogin: boolean;
+  /** The web app's callback URL every tenant's provider registers. Required with `--oidc-login`. */
+  readonly oidcRedirectUri: string | null;
+  /** Roles permitted to configure a tenant's provider. Fail-closed: empty mounts no route. */
+  readonly oidcAdminRoles: readonly string[];
+  /**
+   * Mount the public access-request intake and the operator's approval routes (ADR-0464). Refused
+   * at parse without every grant an approval needs, because an approval creates a tenant,
+   * provisions a user and sets a password, and a queue nobody can approve is a promise to customers
+   * the deployment cannot keep.
+   */
+  readonly accessRequestRoutes: boolean;
+  /** Pending requests the intake accepts before answering 503 `queue_full` (1..10000). */
+  readonly accessRequestMaxPending: number;
+  /** Hours a pending request stays approvable (1..720). */
+  readonly accessRequestTtlHours: number;
+  /** Days a decided request is kept before the sweep deletes it (1..3650). */
+  readonly accessRequestRetentionDays: number;
+  /** The primary role an approved request's first user is granted unless the approver names one. */
+  readonly accessRequestRole: string;
   /** Mount the per-user notification preference routes (`meta.notification_preferences`). */
   readonly preferenceRoutes: boolean;
   /** Roles permitted to read and set one's own preferences. Fail-closed on empty. */
   readonly preferenceRoles: readonly string[];
   /** Additive grant for setting another user's preferences, recorded before the write. */
   readonly preferenceAdminRoles: readonly string[];
+  /** Mount the feature-flag routes: evaluation, and (under `flagAdminRoles`) authoring (ADR-0489). */
+  readonly flagRoutes: boolean;
+  /** The environment this deployment evaluates flags in. Required with `flagRoutes`; no default. */
+  readonly flagEnvironment: FlagEnvironment | null;
+  /** Roles permitted to evaluate flags for their own context. Fail-closed on empty. */
+  readonly flagEvaluateRoles: readonly string[];
+  /** Platform grant for authoring flags, rules and kill switches. Empty ⇒ the routes are not mounted. */
+  readonly flagAdminRoles: readonly string[];
+  /**
+   * Roles that may create and manage a tenant's agents at /v1/admin/agents (ADR-0501). Empty ⇒ no
+   * agent can be created, and no agent token is accepted.
+   */
+  readonly agentAdminRoles: readonly string[];
+  /**
+   * Run agents' tasks on their schedules (ADR-0502). Off ⇒ a task runs only when a person presses Run.
+   * Needs --agent-admin-role and an AI provider.
+   */
+  readonly agentRuns: boolean;
+  /** Hours an agent's proposal waits for a person before it expires (ADR-0502). */
+  readonly agentProposalTtlHours: number;
   /** Path to a marketplace pack-catalog JSON ({packs:[...]}) — enables the /v1/admin/packs routes (needs pg). */
   readonly packCatalogFile: string | null;
   /** Enable the third-party authoring routes (/v1/authoring/packs — submit/review/publish pack versions). Needs pg. */
   readonly marketplaceAuthoring: boolean;
+  /**
+   * The platform's pinned publisher keys, each `<namespace>:<authorKind>:<publicKeyBase64>`. A pack is
+   * verified against the registered key its signature names, never a key supplied with it; both
+   * marketplace surfaces refuse to mount with none.
+   */
+  readonly packPublisherKeys: readonly string[];
+  /** The platform version a pack's compatibility envelope is compared against; unknown when absent. */
+  readonly marketplacePlatformVersion: string | null;
+  /** Roles allowed to install and uninstall catalog packs for their tenant (default erp_admin). */
+  readonly packAdminRoles: readonly string[];
   /** This instance's serving region id (from @crossengin/residency) — enables residency edge routing with --residency-file. */
   readonly region: string | null;
   /** Path to a residency file ({tenants:[{tenantId, profile}]}) — the tenant→region directory (requires --region). */
@@ -312,14 +582,57 @@ export interface ServeOptions {
   readonly auditChainConfig: string | null;
   /** Path to a JSON checkpoint config ({schema?, intervalMs?, checkpointedBy?, tenants?, includePlatform?, allTenants?, tenantStatuses?}) — periodically anchors a chain checkpoint per tenant (or every active tenant when allTenants) so verification stays bounded (needs --store pg + --audit-chain-config). */
   readonly checkpointConfig: string | null;
+  /**
+   * Mount the checkpoint scheduler over `DEFAULT_CHECKPOINT_CONFIG` — the schema's own defaults
+   * plus `allTenants` — with no file.
+   *
+   * A boolean rather than a documented `{}` because the file's natural content is a trap: an empty
+   * config resolves to the platform chain alone, which on a deployment with no escalation flag is
+   * empty, and an empty scope's report is discarded (ADR-0399) — so the pass anchors nothing,
+   * verifies nothing and prints nothing. Mutually exclusive with `--checkpoint-config`.
+   */
+  readonly checkpoints: boolean;
   /** Path to a JSON integrity-proof config ({schema?, intervalMs?, verifiedBy?, tenants?, includePlatform?, allTenants?, tenantStatuses?, auditRowLimit?, fromCheckpoint?, recordVerdict?, escalation?}) — periodically runs BOTH halves of the audit-integrity proof (row↔anchor and the chain's own links + signatures) per tenant, records the verdict in the chain, and with `escalation` declares an incident + pages once per compromised episode (needs --store pg + --audit-chain-config). */
   readonly integrityProofConfig: string | null;
+  /** `--checkpoints`' sibling for the integrity proof; same literal shape, same reason. */
+  readonly integrityProof: boolean;
+  /**
+   * `--integrity-proof`'s `fullFoldEveryPasses` (H-18): fold the whole chain on the first pass and
+   * every Nth, 0 never. Null keeps the default. The file route states it in the file.
+   */
+  readonly integrityProofFullEvery: number | null;
   /** Refresh interval (ms) for live per-tenant audit sampling read from meta.operate_tenant_settings; enables the live policy cache (needs --store pg + --audit-chain-config). Null disables it. */
   readonly auditSamplingRefreshMs: number | null;
   /** Expose the platform super-admin tenant-management routes under /v1/platform (list/create/suspend/archive/reactivate tenants + stats over meta.tenants; needs --store pg|pg-columns). */
   readonly platformAdmin: boolean;
   /** Roles allowed to call the platform-admin routes (repeatable; default platform_admin). */
   readonly platformAdminRoles: readonly string[];
+  /**
+   * Roles allowed to read and write this tenant's own settings (`/v1/admin/settings`), which
+   * includes the document-numbering overrides and the formatting defaults the UI renders from.
+   *
+   * Deliberately NOT `platformAdminRoles`: that grant is cross-tenant and administers the tenant
+   * *registry*, while this one is a tenant administering its own row — so a deployment can grant
+   * one without the other, which is the split `--notification-admin-role` and
+   * `--credential-admin-role` already draw. Repeatable; defaults to `erp_admin`, which is what
+   * every deployment got when the role was hardcoded, so declaring nothing changes nothing.
+   */
+  readonly adminRoles: readonly string[];
+  /**
+   * The role(s) background jobs act as when they write — the primary first. A job's write goes
+   * through the same handler a request is served by, so these roles are checked against the
+   * manifest's own grants exactly as a person's are: a job may do what this role may do, and a
+   * reviewer reads that off the manifest rather than out of handler code. Repeatable; defaults to
+   * `erp_admin`, which every shipped pack declares and grants the writes the shipped handlers make.
+   */
+  readonly jobActorRoles: readonly string[];
+  /**
+   * The outside source `erp-core-fx-rate-refresh` reads its daily rates from (ADR-0503), or null for
+   * none — in which case that job is declined by name and never enqueued.
+   */
+  readonly fxRatesSource: FxRatesSourceName | null;
+  /** Override of the rates document's URL (https, or http to a loopback host). Null ⇒ the source's own. */
+  readonly fxRatesUrl: string | null;
   /** Expose the in-product AI Architect routes under /v1/ai — describe a business, get a validated manifest proposal, activate it (over meta.operate_tenant_manifests; needs --store pg|pg-columns; the designer needs ANTHROPIC_API_KEY or OPENAI_API_KEY [+ optional OPENAI_BASE_URL]). Implies per-tenant manifest serving. */
   readonly aiDesign: boolean;
   /** Roles allowed to call the AI-design routes (repeatable; default erp_admin + platform_admin). */
@@ -341,12 +654,33 @@ export interface ServeOptions {
   readonly designReviewRoles: readonly string[];
   /** Require platform approval before a tenant can activate an AI proposal. */
   readonly requireDesignReview: boolean;
+  /** Let the principal that requested a design approve it (H-28's hatch; off by default). */
+  readonly allowDesignSelfApproval: boolean;
   /** Path to a JSON metering config ({meter?, source?, tenantSubscriptions, countStatuses?, flushIntervalMs?}) — meters the live request stream into billing usage (needs --store pg). */
   readonly meteringConfig: string | null;
   /** Path to a JSON Stripe usage-sync config ({intervalMs?, tenants, subscriptionItems}) — periodically reports persisted usage records to Stripe (needs --store pg + --stripe-api-key). */
   readonly stripeUsageSyncConfig: string | null;
   /** Per-request USD ceiling on AI design spend; null leaves the per-request gate off (the monthly one still applies). */
   readonly aiMaxRequestDollars: number | null;
+  /** Raw `<feature>=<usd>` per-request ceilings for the AI assist features (ADR-0492); parsed in `node.ts` by `parseAiFeatureCeilings`. */
+  readonly aiFeatureCeilings: readonly string[];
+  /** How long a provider call may go without sending a byte before it is aborted; null is the provider default. */
+  readonly aiProviderTimeoutMs: number | null;
+  /** `--ai-max-output-tokens`: each design attempt's output budget, or null for the default 8192. */
+  readonly aiMaxOutputTokens: number | null;
+  /** A declared per-token price for the configured model, which the ceilings are computed from. */
+  readonly aiModelPrice: DeclaredModelPrice | null;
+  /** Serve a model with no catalogue or declared price, whose ceilings then bound nothing. */
+  readonly allowUnpricedModel: boolean;
+  /**
+   * `--ai-document-extraction-vendor`: the operator's declaration that a supplier document may be
+   * sent whole to a model outside the deployment (ADR-0498). Without it a vendor endpoint refuses.
+   */
+  readonly aiDocumentExtractionVendor: boolean;
+  /** Where the AI provider runs, as a residency profile's allowedLlmProviders names it. */
+  readonly aiProviderRef: string | null;
+  /** Whether AI design requests carry the keyed per-tenant pseudonym (ADR-0456) or none (ADR-0461). */
+  readonly aiTenantPseudonym: AiTenantPseudonymMode;
   /** Expose the notification-template authoring routes under /v1/notification-templates (draft/review/approve/retire over meta.notification_templates; needs --store pg). */
   readonly notificationTemplateRoutes: boolean;
   /** Roles permitted to draft and submit a template (repeatable; default erp_admin). */
@@ -427,8 +761,34 @@ export interface ServeOptions {
    * the write; it therefore also requires an audit emitter, i.e. `--store pg`.
    */
   readonly readStateBackfillRoles: readonly string[];
-  /** How many dispatches the unread count examines in one page (default 200, 1–1000). The response reports `examined` and `truncated` rather than a quietly wrong total. */
-  readonly readStateUnreadScan: number;
+  /**
+   * Roles granted the GDPR Article 15/20 export, `POST /v1/meta/subject-access/export` (ADR-0488).
+   * Repeatable; empty mounts nothing. Needs a Postgres store, because each export is recorded in
+   * `meta.audit_log` before it is served, and `--credential-login`, because the recorded identifier is
+   * a digest keyed by the credential pepper.
+   */
+  readonly subjectAccessRoles: readonly string[];
+  /** Rows one export reads at most, `null` for the default. Refused outside 100..100000. */
+  readonly subjectAccessCeiling: number | null;
+  /**
+   * Roles granted the unusual-entries review, `GET /v1/meta/unusual-entries` and its AI narrative
+   * (ADR-0499). Repeatable; empty mounts nothing. The grant is who may run the scan: every row it
+   * reads is read through the caller's own entity and field grants, so it widens nothing.
+   */
+  readonly unusualEntriesRoles: readonly string[];
+  /** Rows one entity read takes at most, `null` for the default. Refused outside 100..100000. */
+  readonly unusualEntriesCeiling: number | null;
+  /**
+   * Hours between scheduled unusual-entries scans, `null` for none (ADR-0500). The scan reads as
+   * `--job-actor-role` and notifies holders of the review roles once per set of findings.
+   * Refused outside 1..168, without `--unusual-entries-role`, and without a Postgres store.
+   */
+  readonly unusualEntriesScanHours: number | null;
+  /**
+   * Mount the spreadsheet import routes, `POST /v1/meta/import/{analyze,suggest,preview}`
+   * (ADR-0497). None of them writes: rows are written by the person's own create requests.
+   */
+  readonly recordImport: boolean;
   /** Maximum queryable time range in days; null uses the route default. */
   readonly auditReadMaxRangeDays: number | null;
   /** Expose the tenant-schema survey and erasure under /v1/platform/tenants/{id} — the step that makes a tenant deletion true, since ADR-0314's per-tenant schema was never removed (needs --store pg + --audit-chain-config). */
@@ -465,6 +825,31 @@ export interface ServeOptions {
    * deployment the proof covered.
    */
   readonly deletionCapabilities: string | null;
+  /**
+   * The same six-value declaration, stated inline through repeatable `--deletion-capability`
+   * `<subsystem>=<disposition>` pairs, or null when none was passed.
+   *
+   * A second route and not a replacement: the file keeps working and the two are mutually
+   * exclusive, because two configs for one declaration is the precedence question again and this
+   * declaration decides the reach of a cryptographic proof. The inline route exists because the
+   * file had **no route at all** on a shipped deployment — the `api` service declares no
+   * `volumes:` key, so the only way a file reached the container was a commit baked into an image
+   * layer, which costs a full `pnpm install && pnpm -r build` to change one word. Inline, the
+   * declaration is in `docker-compose.yml` where a diff shows it and
+   * `deployment-defaults.test.ts` can fence it; a mounted file's content is outside every
+   * workspace rule and every test by construction.
+   */
+  readonly deletionCapabilityDeclarations: Readonly<Record<string, string>> | null;
+  /**
+   * Whether a verified Article 17 request erases one data subject or the whole tenant.
+   *
+   * REQUIRED by the deletion runner, and there is no default because neither value is safe to
+   * assume: `tenant` destroys every subject's data when one person asks, which is honest only where
+   * a tenant is one subject, and the alternative is refused at parse because nothing can perform it.
+   * Before this the runner hardcoded `data_subject_erasure` over a tenant-wide erasure, so the
+   * question was answered — wrongly, and in the signed proof.
+   */
+  readonly deletionSubjectScope: "tenant" | null;
   /** Run the reverse-direction audit (completed requests whose proof no longer stands up) every Nth deletion-runner tick. Default 0 = never; it re-hashes every completed request's tombstone, so it is far more expensive than the forward pass. */
   readonly deletionAuditEveryTicks: number | null;
   /**
@@ -477,18 +862,56 @@ export interface ServeOptions {
    * here "off" is the silence this exists to end — so refusing it here is belt-and-braces.
    */
   readonly deletionSweepStallAfter: number | null;
+  /**
+   * How many days before an Article 12(3) deadline a still-unanswered request becomes a finding
+   * (default 7, ADR-0387).
+   *
+   * The one policy in that increment nothing else can set: the cadence is derived from the runner's
+   * interval and needs no flag, while this decides *which* requests the sweep reports and would
+   * otherwise be a constant in a package an operator cannot edit. It moves the warning horizon
+   * only — a breach is a breach at any setting — and every finding names the horizon it was judged
+   * under, so a report read later cannot be ambiguous about which value produced it.
+   */
+  readonly deletionWarningDays: number | null;
   /** Days from submission to the Article 12(3) deadline (default 30, cap 90). Set per deployment rather than per request. */
   readonly deletionRequestDeadlineDays: number | null;
   /** Run verified deletion requests out of band every N ms (needs --tenant-deletion-routes' wiring). Off unless set; the first tick is one interval after boot, never at boot. */
   readonly deletionRunnerMs: number | null;
   /** The actor unattended deletions execute as (default `system:deletion-runner`). */
   readonly deletionRunnerExecutedBy: string | null;
-  /** Who authorised unattended execution (default `system:retention-policy`). Must differ from the executor — four-eyes still applies. */
-  readonly deletionRunnerApprovedBy: string | null;
+  /**
+   * Days a verified deletion request waits before the runner may execute it (default
+   * `DEFAULT_DELETION_GRACE_DAYS`, 0 to run at the next tick). The wait is the window in which a
+   * verify can still be rejected — the cancellation — and it yields to the Article 12(3) deadline,
+   * so it can never cause a breach.
+   */
+  readonly deletionGraceDays: number;
   /** Requests the runner may take per tick (default 5). Each one is a whole tenant's data. */
   readonly deletionRunnerBatchSize: number | null;
+  /**
+   * Mount `/v1/files` over the object storage `OBJECT_STORAGE_*` configures (ADR-0487). Needs a
+   * Postgres store. Without it a `file` field refuses every value, since no upload can exist.
+   */
+  readonly fileRoutes: boolean;
+  /** The largest upload `/v1/files` presigns, in bytes (default `DEFAULT_FILE_MAX_BYTES`). */
+  readonly fileMaxBytes: number | null;
+  /** The content types `/v1/files` accepts; empty means `DEFAULT_FILE_CONTENT_TYPES`. */
+  readonly fileContentTypes: readonly string[];
+  /** How long a presigned upload or download URL lives (default `DEFAULT_FILE_URL_TTL_SECONDS`). */
+  readonly fileUrlTtlSeconds: number | null;
   /** Maximum buffered request body, as bytes or a size like 25mb (default 10mb, floor 1kb, ceiling 1gb). */
   readonly maxRequestBodyBytes: number | null;
+  /**
+   * Overrides of the serving pool's bounds and per-session limits (`SERVING_POOL_SETTINGS` in
+   * `@crossengin/kernel-pg`); a key absent here takes that default. Only the serving connection
+   * reads these — migrate and the operator subcommands run unbounded on purpose.
+   */
+  readonly pgPool: Partial<PgPoolSettings>;
+  /**
+   * Overrides of the HTTP listener's bounds and the shutdown grace (`DEFAULT_HTTP_LISTENER_SETTINGS`
+   * in `http-listener.ts`); a key absent here takes that default.
+   */
+  readonly httpListener: Partial<HttpListenerSettings>;
   /**
    * Per-route body-size overrides as `<path-prefix>=<size>` (repeatable), longest prefix winning.
    *
@@ -508,6 +931,37 @@ export interface ServeOptions {
 export class CliUsageError extends Error {}
 
 const DEFAULT_PORT = 8787;
+
+/** One of the `--access-request-*` integer bounds; out of range is refused, never clamped. */
+export function parseBoundedAccessRequestInt(
+  flag: string,
+  raw: string,
+  min: number,
+  max: number,
+): number {
+  const n = Number(raw);
+  if (!/^\d+$/.test(raw.trim()) || !Number.isInteger(n) || n < min || n > max) {
+    throw new CliUsageError(
+      `invalid ${flag}: ${raw} (integer ${min.toString()}..${max.toString()}; refused rather than clamped)`,
+    );
+  }
+  return n;
+}
+
+/**
+ * Refused and never clamped (ADR-0332): a floor of 1 is the defect restated, and raising it for the
+ * operator would leave the deployment believing it had configured something it had not.
+ */
+export function parseMinPasswordLength(raw: string): number {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < MIN_MIN_PASSWORD_LENGTH || n > MAX_PASSWORD_LENGTH) {
+    throw new CliUsageError(
+      `invalid --min-password-length: ${raw} (integer ${MIN_MIN_PASSWORD_LENGTH.toString()}..` +
+        `${MAX_PASSWORD_LENGTH.toString()}; a lower floor is refused rather than raised for you)`,
+    );
+  }
+  return n;
+}
 
 function takeValue(arg: string, next: string | undefined, flag: string): string {
   if (arg.includes("=")) return arg.slice(arg.indexOf("=") + 1);
@@ -532,24 +986,36 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let store: StoreKind = "memory";
   let allowPlaintextPhi = false;
   let allowCursorDisclosure = false;
+  let allowUncoveredSettlement = false;
+  let allowDanglingReferences = false;
+  let segregationOfDuties = false;
   let columnKeyMode: ColumnKeyMode = "derived";
   let columnKeyTtlMs: number | null = null;
+  let columnKeySurveyCeiling = PER_TENANT_SURVEY_CEILING;
   let schema: string | null = null;
   let defaultScheme: "http" | "https" = "http";
   const apiKeys: string[] = [];
+  const hmacKeys: string[] = [];
+  const mtlsClients: string[] = [];
+  let trustedEdgeClientCert = false;
   const jwksKeys: string[] = [];
   let jwksFile: string | null = null;
   let jwksUrl: string | null = null;
   let jwksRefreshMs: number | null = null;
   let jwtIssuer: string | null = null;
   let jwtAudience: string | null = null;
+  const jwtOptionalClaims: string[] = [];
   let credentialLogin = false;
   let sessionTokenTtl: number | null = null;
   let loginLockoutAttempts: number | null = null;
+  let minPasswordLength: number | null = null;
+  let allowWeakApiKeys = false;
+  let idpPlatformRoles = false;
   let loginLockoutSeconds: number | null = null;
   let licenseFile: string | null = null;
   let licenseKey: string | null = null;
   let stripeWebhookSecret: string | null = null;
+  let stripeEntitlementGate = false;
   let planCatalogFile: string | null = null;
   let stripeApiKey: string | null = null;
   let billingPortalReturnUrl: string | null = null;
@@ -576,18 +1042,41 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const rateLimitPolicySpecs: string[] = [];
   let rateLimitDefaultPolicyId: string | null = null;
   let idempotencyStoreKind: string | null = null;
+  let retentionSweep = false;
+  const retentionSpecs: string[] = [];
   let gatewayCaptureRate: string | null = null;
   const gatewayCaptureOperations: string[] = [];
   let platformUserRoutes = false;
   const platformUserRoles: string[] = [];
+  const credentialAdminRoles: string[] = [];
+  const incidentRoles: string[] = [];
+  let oidcLogin = false;
+  let oidcRedirectUri: string | null = null;
+  const oidcAdminRoles: string[] = [];
+  let accessRequestRoutes = false;
+  let accessRequestMaxPending: number | null = null;
+  let accessRequestTtlHours: number | null = null;
+  let accessRequestRetentionDays: number | null = null;
+  let accessRequestRole: string | null = null;
   let preferenceRoutes = false;
   const preferenceRoles: string[] = [];
   const preferenceAdminRoles: string[] = [];
-  let tenantStatusGate = false;
+  let flagRoutes = false;
+  let flagEnvironment: ServeOptions["flagEnvironment"] = null;
+  const flagEvaluateRoles: string[] = [];
+  const flagAdminRoles: string[] = [];
+  const agentAdminRoles: string[] = [];
+  let agentRuns = false;
+  let agentProposalTtlHours = 168;
+  let tenantStatusGateFlag: "on" | "off" | null = null;
   let tenantStatusTtlMs: number | null = null;
+  let preAuthRateLimit: PreAuthLimitPolicy | null = null;
   const jobInvokeActionRoles: string[] = [];
   let packCatalogFile: string | null = null;
   let marketplaceAuthoring = false;
+  const packPublisherKeys: string[] = [];
+  let marketplacePlatformVersion: string | null = null;
+  const packAdminRoles: string[] = [];
   let region: string | null = null;
   let residencyFile: string | null = null;
   let residencyStore = false;
@@ -601,9 +1090,16 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let auditChainConfig: string | null = null;
   let checkpointConfig: string | null = null;
   let integrityProofConfig: string | null = null;
+  let checkpoints = false;
+  let integrityProof = false;
+  let integrityProofFullEvery: number | null = null;
   let auditSamplingRefreshMs: number | null = null;
   let platformAdmin = false;
   const platformAdminRoles: string[] = [];
+  const adminRoles: string[] = [];
+  const jobActorRoles: string[] = [];
+  let fxRatesSource: FxRatesSourceName | null = null;
+  let fxRatesUrl: string | null = null;
   let aiDesign = false;
   const aiDesignRoles: string[] = [];
   let perTenantManifests = false;
@@ -616,9 +1112,19 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const integrityVerdictTenantRoles: string[] = [];
   const designReviewRoles: string[] = [];
   let requireDesignReview = false;
+  let allowDesignSelfApproval = false;
   let meteringConfig: string | null = null;
   let stripeUsageSyncConfig: string | null = null;
   let aiMaxRequestDollars: number | null = null;
+  const aiFeatureCeilings: string[] = [];
+  let aiProviderTimeoutMs: number | null = null;
+  let aiMaxOutputTokens: number | null = null;
+  let aiModelPrice: DeclaredModelPrice | null = null;
+  let allowUnpricedModel = false;
+  let aiDocumentExtractionVendor = false;
+  let aiProviderRef: string | null = null;
+  let aiTenantPseudonym: AiTenantPseudonymMode = DEFAULT_AI_TENANT_PSEUDONYM_MODE;
+  let aiTenantPseudonymGiven = false;
   let notificationTemplateRoutes = false;
   const notificationTemplateAuthorRoles: string[] = [];
   const notificationTemplateApproverRoles: string[] = [];
@@ -636,7 +1142,12 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let readStateRoutes = false;
   const readStateRoles: string[] = [];
   const readStateBackfillRoles: string[] = [];
-  let readStateUnreadScan = DEFAULT_UNREAD_SCAN_LIMIT;
+  const subjectAccessRoles: string[] = [];
+  let subjectAccessCeiling: number | null = null;
+  const unusualEntriesRoles: string[] = [];
+  let unusualEntriesCeiling: number | null = null;
+  let unusualEntriesScanHours: number | null = null;
+  let recordImport = false;
   let tenantErasureRoutes = false;
   const tenantErasureRoles: string[] = [];
   let tenantDeletionRoutes = false;
@@ -650,14 +1161,23 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let deletionStrandedAfterMs: number | null = null;
   let deletionEscalationConfig: string | null = null;
   let deletionCapabilities: string | null = null;
+  const deletionCapabilityDeclarations: Record<string, string> = {};
+  let deletionSubjectScope: "tenant" | null = null;
   let deletionAuditEveryTicks: number | null = null;
+  let deletionWarningDays: number | null = null;
   let deletionSweepStallAfter: number | null = null;
   let deletionRequestDeadlineDays: number | null = null;
   let deletionRunnerMs: number | null = null;
   let deletionRunnerExecutedBy: string | null = null;
-  let deletionRunnerApprovedBy: string | null = null;
+  let deletionGraceDays: number = DEFAULT_DELETION_GRACE_DAYS;
   let deletionRunnerBatchSize: number | null = null;
   let maxRequestBodyBytes: number | null = null;
+  let fileRoutes = false;
+  let fileMaxBytes: number | null = null;
+  const fileContentTypes: string[] = [];
+  let fileUrlTtlSeconds: number | null = null;
+  const pgPool: { -readonly [K in keyof PgPoolSettings]?: number } = {};
+  const httpListener: { -readonly [K in keyof HttpListenerSettings]?: number } = {};
   const maxRequestBodyRouteSpecs: string[] = [];
   let help = false;
   let version = false;
@@ -703,6 +1223,38 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--api-key" || arg.startsWith("--api-key=")) {
       apiKeys.push(takeValue(arg, next, "--api-key"));
       i += consumed();
+    } else if (arg === "--hmac-key" || arg.startsWith("--hmac-key=")) {
+      {
+        // Validated here as well as at boot, for `--jwks-key`'s stated reason: the parser can answer
+        // with a usage error and the help text (exit 2) where `resolveRequestSigning` can only
+        // report an absence, and `parseHmacKeySpec` is pure so there is nothing to defer.
+        const spec = takeValue(arg, next, "--hmac-key");
+        try {
+          parseHmacKeySpec(spec);
+        } catch (err) {
+          throw new CliUsageError(err instanceof Error ? err.message : String(err));
+        }
+        hmacKeys.push(spec);
+      }
+      i += consumed();
+    } else if (arg === "--mtls-client" || arg.startsWith("--mtls-client=")) {
+      {
+        // Validated here as well as at boot, for `--hmac-key`'s stated reason: the parser can answer
+        // with a usage error and the help text (exit 2) where `resolveMtlsClients` can only report an
+        // absence, and `parseMtlsClientSpec` is pure so there is nothing to defer. It is the one of
+        // the three credential specs whose first field has a *shape* to check, so this is also where
+        // an unmatchable enrolment is caught rather than accepted into a registry that cannot fire.
+        const spec = takeValue(arg, next, "--mtls-client");
+        try {
+          parseMtlsClientSpec(spec);
+        } catch (err) {
+          throw new CliUsageError(err instanceof Error ? err.message : String(err));
+        }
+        mtlsClients.push(spec);
+      }
+      i += consumed();
+    } else if (arg === "--trusted-edge-client-cert") {
+      trustedEdgeClientCert = true;
     } else if (arg === "--jwks-key" || arg.startsWith("--jwks-key=")) {
       {
         // Validated here as well as at boot, and that is not redundancy: the parser can answer
@@ -733,6 +1285,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--jwt-issuer" || arg.startsWith("--jwt-issuer=")) {
       jwtIssuer = takeValue(arg, next, "--jwt-issuer");
+      i += consumed();
+    } else if (arg === "--jwt-optional-claim" || arg.startsWith("--jwt-optional-claim=")) {
+      jwtOptionalClaims.push(takeValue(arg, next, "--jwt-optional-claim"));
       i += consumed();
     } else if (arg === "--jwt-audience" || arg.startsWith("--jwt-audience=")) {
       jwtAudience = takeValue(arg, next, "--jwt-audience");
@@ -780,6 +1335,13 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       loginLockoutSeconds = n;
       i += consumed();
+    } else if (arg === "--min-password-length" || arg.startsWith("--min-password-length=")) {
+      minPasswordLength = parseMinPasswordLength(takeValue(arg, next, "--min-password-length"));
+      i += consumed();
+    } else if (arg === "--allow-weak-api-keys") {
+      allowWeakApiKeys = true;
+    } else if (arg === "--idp-platform-roles") {
+      idpPlatformRoles = true;
     } else if (arg === "--license" || arg.startsWith("--license=")) {
       licenseFile = takeValue(arg, next, "--license");
       i += consumed();
@@ -789,6 +1351,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--stripe-webhook-secret" || arg.startsWith("--stripe-webhook-secret=")) {
       stripeWebhookSecret = takeValue(arg, next, "--stripe-webhook-secret");
       i += consumed();
+    } else if (arg === "--stripe-entitlement-gate") {
+      stripeEntitlementGate = true;
     } else if (arg === "--plan-catalog" || arg.startsWith("--plan-catalog=")) {
       planCatalogFile = takeValue(arg, next, "--plan-catalog");
       i += consumed();
@@ -879,6 +1443,12 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       allowPlaintextPhi = true;
     } else if (arg === ALLOW_CURSOR_DISCLOSURE_FLAG) {
       allowCursorDisclosure = true;
+    } else if (arg === ALLOW_UNCOVERED_SETTLEMENT_FLAG) {
+      allowUncoveredSettlement = true;
+    } else if (arg === "--allow-dangling-references") {
+      allowDanglingReferences = true;
+    } else if (arg === "--segregation-of-duties") {
+      segregationOfDuties = true;
     } else if (arg === COLUMN_KEY_MODE_FLAG || arg.startsWith(`${COLUMN_KEY_MODE_FLAG}=`)) {
       const raw = takeValue(arg, next, COLUMN_KEY_MODE_FLAG);
       if (!(COLUMN_KEY_MODES as readonly string[]).includes(raw)) {
@@ -906,6 +1476,31 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         );
       }
       columnKeyTtlMs = n;
+      i += consumed();
+    } else if (
+      arg === COLUMN_KEY_SURVEY_CEILING_FLAG ||
+      arg.startsWith(`${COLUMN_KEY_SURVEY_CEILING_FLAG}=`)
+    ) {
+      const raw = takeValue(arg, next, COLUMN_KEY_SURVEY_CEILING_FLAG);
+      // `Number("")` is 0 and `Number("1e4")` is 10000, so the digits are required before the
+      // number is read: a ceiling is a count an operator types, and a spelling that merely parses
+      // is not one. Refused rather than clamped, either way out of band (ADR-0460): below the floor
+      // a handful of tenants at the head of the id order decide a whole-deployment refusal, above
+      // the ceiling the confined boot outlasts the healthcheck, and moving the value silently would
+      // make the boot line state a ceiling the operator did not choose.
+      const n = /^[0-9]+$/.test(raw) ? Number(raw) : Number.NaN;
+      if (
+        !Number.isSafeInteger(n) ||
+        n < COLUMN_KEY_SURVEY_CEILING_BOUNDS.min ||
+        n > COLUMN_KEY_SURVEY_CEILING_BOUNDS.max
+      ) {
+        throw new CliUsageError(
+          `${COLUMN_KEY_SURVEY_CEILING_FLAG} must be an integer between ` +
+            `${COLUMN_KEY_SURVEY_CEILING_BOUNDS.min.toString()} and ` +
+            `${COLUMN_KEY_SURVEY_CEILING_BOUNDS.max.toString()} tenants, got '${raw}'`,
+        );
+      }
+      columnKeySurveyCeiling = n;
       i += consumed();
     } else if (arg === "--classified-write-mask") {
       classifiedWriteMask = true;
@@ -971,8 +1566,38 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     ) {
       rateLimitDefaultPolicyId = takeValue(arg, next, "--rate-limit-default-policy");
       i += consumed();
+    } else if (arg === "--file-routes") {
+      fileRoutes = true;
+    } else if (arg === "--file-max-bytes" || arg.startsWith("--file-max-bytes=")) {
+      if (fileMaxBytes !== null) throw new CliUsageError("--file-max-bytes given more than once");
+      try {
+        fileMaxBytes = parseFileMaxBytes(takeValue(arg, next, "--file-max-bytes"));
+      } catch (err) {
+        throw new CliUsageError(err instanceof Error ? err.message : String(err));
+      }
+      i += consumed();
+    } else if (arg === "--file-content-type" || arg.startsWith("--file-content-type=")) {
+      try {
+        fileContentTypes.push(parseFileContentType(takeValue(arg, next, "--file-content-type")));
+      } catch (err) {
+        throw new CliUsageError(err instanceof Error ? err.message : String(err));
+      }
+      i += consumed();
+    } else if (arg === "--file-url-ttl-seconds" || arg.startsWith("--file-url-ttl-seconds=")) {
+      if (fileUrlTtlSeconds !== null) throw new CliUsageError("--file-url-ttl-seconds given more than once");
+      try {
+        fileUrlTtlSeconds = parseFileUrlTtlSeconds(takeValue(arg, next, "--file-url-ttl-seconds"));
+      } catch (err) {
+        throw new CliUsageError(err instanceof Error ? err.message : String(err));
+      }
+      i += consumed();
     } else if (arg === "--idempotency-store" || arg.startsWith("--idempotency-store=")) {
       idempotencyStoreKind = takeValue(arg, next, "--idempotency-store");
+      i += consumed();
+    } else if (arg === "--retention-sweep") {
+      retentionSweep = true;
+    } else if (arg === RETENTION_FLAG || arg.startsWith(`${RETENTION_FLAG}=`)) {
+      retentionSpecs.push(takeValue(arg, next, RETENTION_FLAG));
       i += consumed();
     } else if (
       arg === "--gateway-execution-capture" ||
@@ -991,6 +1616,72 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--platform-user-role" || arg.startsWith("--platform-user-role=")) {
       platformUserRoles.push(takeValue(arg, next, "--platform-user-role"));
       i += consumed();
+    } else if (
+      arg === "--credential-admin-role" ||
+      arg.startsWith("--credential-admin-role=")
+    ) {
+      credentialAdminRoles.push(takeValue(arg, next, "--credential-admin-role"));
+      i += consumed();
+    } else if (arg === "--incident-role" || arg.startsWith("--incident-role=")) {
+      incidentRoles.push(takeValue(arg, next, "--incident-role"));
+      i += consumed();
+    } else if (arg === "--oidc-login") {
+      oidcLogin = true;
+    } else if (arg === "--oidc-redirect-uri" || arg.startsWith("--oidc-redirect-uri=")) {
+      // Refused when repeated rather than last-wins: every tenant's provider registers this exact
+      // URL, so which of two values the code exchange sends must not depend on argv order.
+      if (oidcRedirectUri !== null) {
+        throw new CliUsageError("--oidc-redirect-uri was given twice; pass the web app's callback URL once");
+      }
+      oidcRedirectUri = takeValue(arg, next, "--oidc-redirect-uri");
+      i += consumed();
+    } else if (arg === "--oidc-admin-role" || arg.startsWith("--oidc-admin-role=")) {
+      oidcAdminRoles.push(takeValue(arg, next, "--oidc-admin-role"));
+      i += consumed();
+    } else if (arg === "--access-request-routes") {
+      accessRequestRoutes = true;
+    } else if (
+      arg === "--access-request-max-pending" ||
+      arg.startsWith("--access-request-max-pending=")
+    ) {
+      accessRequestMaxPending = parseBoundedAccessRequestInt(
+        "--access-request-max-pending",
+        takeValue(arg, next, "--access-request-max-pending"),
+        1,
+        10_000,
+      );
+      i += consumed();
+    } else if (
+      arg === "--access-request-ttl-hours" ||
+      arg.startsWith("--access-request-ttl-hours=")
+    ) {
+      accessRequestTtlHours = parseBoundedAccessRequestInt(
+        "--access-request-ttl-hours",
+        takeValue(arg, next, "--access-request-ttl-hours"),
+        1,
+        720,
+      );
+      i += consumed();
+    } else if (
+      arg === "--access-request-retention-days" ||
+      arg.startsWith("--access-request-retention-days=")
+    ) {
+      accessRequestRetentionDays = parseBoundedAccessRequestInt(
+        "--access-request-retention-days",
+        takeValue(arg, next, "--access-request-retention-days"),
+        1,
+        3650,
+      );
+      i += consumed();
+    } else if (arg === "--access-request-role" || arg.startsWith("--access-request-role=")) {
+      const role = takeValue(arg, next, "--access-request-role").trim();
+      if (role === "" || /\s/.test(role)) {
+        throw new CliUsageError(
+          "invalid --access-request-role: a role name is non-empty and carries no whitespace",
+        );
+      }
+      accessRequestRole = role;
+      i += consumed();
     } else if (arg === "--preference-routes") {
       preferenceRoutes = true;
     } else if (arg === "--preference-role" || arg.startsWith("--preference-role=")) {
@@ -999,8 +1690,56 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--preference-admin-role" || arg.startsWith("--preference-admin-role=")) {
       preferenceAdminRoles.push(takeValue(arg, next, "--preference-admin-role"));
       i += consumed();
-    } else if (arg === "--tenant-status-gate") {
-      tenantStatusGate = true;
+    } else if (arg === "--flag-routes") {
+      flagRoutes = true;
+    } else if (arg === "--flag-environment" || arg.startsWith("--flag-environment=")) {
+      const value = takeValue(arg, next, "--flag-environment");
+      const environment = FLAG_ENVIRONMENTS.find((e) => e === value);
+      if (environment === undefined) {
+        throw new CliUsageError(
+          `--flag-environment must be one of ${FLAG_ENVIRONMENTS.join(", ")}; got ${JSON.stringify(value)}`,
+        );
+      }
+      flagEnvironment = environment;
+      i += consumed();
+    } else if (arg === "--flag-evaluate-role" || arg.startsWith("--flag-evaluate-role=")) {
+      flagEvaluateRoles.push(takeValue(arg, next, "--flag-evaluate-role"));
+      i += consumed();
+    } else if (arg === "--flag-admin-role" || arg.startsWith("--flag-admin-role=")) {
+      flagAdminRoles.push(takeValue(arg, next, "--flag-admin-role"));
+      i += consumed();
+    } else if (arg === "--agent-admin-role" || arg.startsWith("--agent-admin-role=")) {
+      agentAdminRoles.push(takeValue(arg, next, "--agent-admin-role"));
+      i += consumed();
+    } else if (arg === "--agent-runs") {
+      agentRuns = true;
+    } else if (arg === "--agent-proposal-ttl-hours" || arg.startsWith("--agent-proposal-ttl-hours=")) {
+      const raw = takeValue(arg, next, "--agent-proposal-ttl-hours");
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1 || n > 720) {
+        throw new CliUsageError(`--agent-proposal-ttl-hours must be an integer between 1 and 720, got '${raw}'`);
+      }
+      agentProposalTtlHours = n;
+      i += consumed();
+    } else if (arg === "--tenant-status-gate" || arg === "--no-tenant-status-gate") {
+      const wanted = arg === "--tenant-status-gate" ? "on" : "off";
+      if (tenantStatusGateFlag !== null && tenantStatusGateFlag !== wanted) {
+        throw new CliUsageError(
+          "--tenant-status-gate and --no-tenant-status-gate contradict each other; pass one",
+        );
+      }
+      tenantStatusGateFlag = wanted;
+    } else if (arg === PRE_AUTH_LIMIT_FLAG || arg.startsWith(`${PRE_AUTH_LIMIT_FLAG}=`)) {
+      if (preAuthRateLimit !== null) {
+        throw new CliUsageError(`${PRE_AUTH_LIMIT_FLAG} given twice; pass it once`);
+      }
+      const raw = takeValue(arg, next, PRE_AUTH_LIMIT_FLAG);
+      try {
+        preAuthRateLimit = parsePreAuthLimitPolicy(raw);
+      } catch (err) {
+        throw new CliUsageError(err instanceof Error ? err.message : String(err));
+      }
+      i += consumed();
     } else if (arg === "--tenant-status-ttl-ms" || arg.startsWith("--tenant-status-ttl-ms=")) {
       const raw = takeValue(arg, next, "--tenant-status-ttl-ms");
       const n = Number(raw);
@@ -1021,6 +1760,25 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--marketplace-authoring") {
       marketplaceAuthoring = true;
+    } else if (arg === "--pack-publisher-key" || arg.startsWith("--pack-publisher-key=")) {
+      const raw = takeValue(arg, next, "--pack-publisher-key");
+      try {
+        parsePackPublisherSpec(raw);
+      } catch (err) {
+        throw new CliUsageError(`invalid --pack-publisher-key: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      packPublisherKeys.push(raw);
+      i += consumed();
+    } else if (arg === "--marketplace-platform-version" || arg.startsWith("--marketplace-platform-version=")) {
+      const raw = takeValue(arg, next, "--marketplace-platform-version");
+      if (!PackCompatibilitySchema.safeParse({ minPlatformVersion: raw }).success) {
+        throw new CliUsageError(`invalid --marketplace-platform-version: ${raw} (a semver such as 1.4.0)`);
+      }
+      marketplacePlatformVersion = raw;
+      i += consumed();
+    } else if (arg === "--pack-admin-role" || arg.startsWith("--pack-admin-role=")) {
+      packAdminRoles.push(takeValue(arg, next, "--pack-admin-role"));
+      i += consumed();
     } else if (arg === "--region" || arg.startsWith("--region=")) {
       const raw = takeValue(arg, next, "--region");
       if (!(REGIONS as readonly string[]).includes(raw)) {
@@ -1061,6 +1819,18 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--integrity-proof-config" || arg.startsWith("--integrity-proof-config=")) {
       integrityProofConfig = takeValue(arg, next, "--integrity-proof-config");
       i += consumed();
+    } else if (arg === "--checkpoints") {
+      checkpoints = true;
+    } else if (arg === "--integrity-proof") {
+      integrityProof = true;
+    } else if (arg === "--integrity-proof-full-every" || arg.startsWith("--integrity-proof-full-every=")) {
+      const raw = takeValue(arg, next, "--integrity-proof-full-every");
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0) {
+        throw new CliUsageError(`invalid --integrity-proof-full-every: ${raw} (an integer >= 0; 0 never)`);
+      }
+      integrityProofFullEvery = n;
+      i += consumed();
     } else if (arg === "--audit-sampling-refresh-ms" || arg.startsWith("--audit-sampling-refresh-ms=")) {
       const raw = takeValue(arg, next, "--audit-sampling-refresh-ms");
       const n = Number(raw);
@@ -1073,6 +1843,28 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       platformAdmin = true;
     } else if (arg === "--platform-admin-role" || arg.startsWith("--platform-admin-role=")) {
       platformAdminRoles.push(takeValue(arg, next, "--platform-admin-role"));
+      i += consumed();
+    } else if (arg === "--admin-role" || arg.startsWith("--admin-role=")) {
+      adminRoles.push(takeValue(arg, next, "--admin-role"));
+      i += consumed();
+    } else if (arg === "--job-actor-role" || arg.startsWith("--job-actor-role=")) {
+      jobActorRoles.push(takeValue(arg, next, "--job-actor-role"));
+      i += consumed();
+    } else if (arg === "--fx-rates-source" || arg.startsWith("--fx-rates-source=")) {
+      const raw = takeValue(arg, next, "--fx-rates-source");
+      if (!(FX_RATES_SOURCES as readonly string[]).includes(raw)) {
+        throw new CliUsageError(`--fx-rates-source must be one of ${FX_RATES_SOURCES.join(", ")}, got '${raw}'`);
+      }
+      fxRatesSource = raw as FxRatesSourceName;
+      i += consumed();
+    } else if (arg === "--fx-rates-url" || arg.startsWith("--fx-rates-url=")) {
+      const raw = takeValue(arg, next, "--fx-rates-url");
+      try {
+        validateFxRatesUrl(raw);
+      } catch (err) {
+        throw new CliUsageError((err as Error).message);
+      }
+      fxRatesUrl = raw;
       i += consumed();
     } else if (arg === "--ai-design") {
       aiDesign = true;
@@ -1108,6 +1900,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--require-design-review") {
       requireDesignReview = true;
       designReview = true;
+    } else if (arg === "--allow-design-self-approval") {
+      allowDesignSelfApproval = true;
     } else if (arg === "--manifest-refresh-ms" || arg.startsWith("--manifest-refresh-ms=")) {
       const raw = takeValue(arg, next, "--manifest-refresh-ms");
       const n = Number(raw);
@@ -1127,6 +1921,66 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         throw new CliUsageError(`invalid --ai-max-request-dollars: ${raw} (> 0)`);
       }
       aiMaxRequestDollars = n;
+      i += consumed();
+    } else if (arg === "--ai-feature-ceiling" || arg.startsWith("--ai-feature-ceiling=")) {
+      aiFeatureCeilings.push(takeValue(arg, next, "--ai-feature-ceiling"));
+      // Validated as the list grows, so a malformed or repeated feature is a usage error naming the
+      // flag rather than a boot failure later; `node.ts` parses the same list again to use it.
+      try {
+        parseAiFeatureCeilings(aiFeatureCeilings);
+      } catch (err) {
+        if (err instanceof AiFeatureCeilingInvalid) throw new CliUsageError(err.message);
+        throw err;
+      }
+      i += consumed();
+    } else if (arg === "--ai-provider-timeout-ms" || arg.startsWith("--ai-provider-timeout-ms=")) {
+      const raw = takeValue(arg, next, "--ai-provider-timeout-ms");
+      try {
+        aiProviderTimeoutMs = parseAiProviderTimeoutMs(raw, "--ai-provider-timeout-ms");
+      } catch (err) {
+        if (err instanceof AiSettingInvalid) throw new CliUsageError(err.message);
+        throw err;
+      }
+      i += consumed();
+    } else if (arg === "--ai-max-output-tokens" || arg.startsWith("--ai-max-output-tokens=")) {
+      const raw = takeValue(arg, next, "--ai-max-output-tokens");
+      try {
+        aiMaxOutputTokens = parseAiMaxOutputTokens(raw, "--ai-max-output-tokens");
+      } catch (err) {
+        if (err instanceof AiSettingInvalid) throw new CliUsageError(err.message);
+        throw err;
+      }
+      i += consumed();
+    } else if (arg === "--ai-model-price" || arg.startsWith("--ai-model-price=")) {
+      const raw = takeValue(arg, next, "--ai-model-price");
+      try {
+        aiModelPrice = parseDeclaredModelPrice(raw);
+      } catch (err) {
+        if (err instanceof AiModelPriceInvalid) throw new CliUsageError(err.message);
+        throw err;
+      }
+      i += consumed();
+    } else if (arg === "--ai-allow-unpriced-model") {
+      allowUnpricedModel = true;
+    } else if (arg === DOCUMENT_EXTRACTION_VENDOR_FLAG) {
+      aiDocumentExtractionVendor = true;
+    } else if (arg === AI_TENANT_PSEUDONYM_FLAG || arg.startsWith(`${AI_TENANT_PSEUDONYM_FLAG}=`)) {
+      const raw = takeValue(arg, next, AI_TENANT_PSEUDONYM_FLAG);
+      if (!isAiTenantPseudonymMode(raw)) {
+        throw new CliUsageError(
+          `invalid ${AI_TENANT_PSEUDONYM_FLAG}: ${raw} (${AI_TENANT_PSEUDONYM_MODES.join("|")})`,
+        );
+      }
+      aiTenantPseudonym = raw;
+      aiTenantPseudonymGiven = true;
+      i += consumed();
+    } else if (arg === "--ai-provider-ref" || arg.startsWith("--ai-provider-ref=")) {
+      const raw = takeValue(arg, next, "--ai-provider-ref");
+      try {
+        aiProviderRef = parseAiProviderRef(raw);
+      } catch (err) {
+        throw new CliUsageError(err instanceof Error ? err.message : String(err));
+      }
       i += consumed();
     } else if (arg === "--notification-template-routes") {
       notificationTemplateRoutes = true;
@@ -1218,6 +2072,49 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--read-state-routes") {
       readStateRoutes = true;
+    } else if (arg === "--unusual-entries-role" || arg.startsWith("--unusual-entries-role=")) {
+      unusualEntriesRoles.push(takeValue(arg, next, "--unusual-entries-role"));
+      i += consumed();
+    } else if (arg === "--unusual-entries-ceiling" || arg.startsWith("--unusual-entries-ceiling=")) {
+      const raw = takeValue(arg, next, "--unusual-entries-ceiling");
+      const n = Number(raw);
+      if (!isUnusualEntriesCeilingInRange(n)) {
+        throw new CliUsageError(
+          `--unusual-entries-ceiling must be an integer between ${MIN_UNUSUAL_ENTRIES_CEILING.toString()} ` +
+            `and ${MAX_UNUSUAL_ENTRIES_CEILING.toString()}, got '${raw}'`,
+        );
+      }
+      unusualEntriesCeiling = n;
+      i += consumed();
+    } else if (arg === "--unusual-entries-scan-hours" || arg.startsWith("--unusual-entries-scan-hours=")) {
+      const raw = takeValue(arg, next, "--unusual-entries-scan-hours");
+      const n = Number(raw);
+      if (!isUnusualEntriesScanHoursInRange(n)) {
+        throw new CliUsageError(
+          `--unusual-entries-scan-hours must be an integer between ${MIN_UNUSUAL_ENTRIES_SCAN_HOURS.toString()} ` +
+            `and ${MAX_UNUSUAL_ENTRIES_SCAN_HOURS.toString()}, got '${raw}'`,
+        );
+      }
+      unusualEntriesScanHours = n;
+      i += consumed();
+    } else if (arg === "--subject-access-role" || arg.startsWith("--subject-access-role=")) {
+      subjectAccessRoles.push(takeValue(arg, next, "--subject-access-role"));
+      i += consumed();
+    } else if (arg === "--subject-access-ceiling" || arg.startsWith("--subject-access-ceiling=")) {
+      const raw = takeValue(arg, next, "--subject-access-ceiling");
+      const n = Number(raw);
+      // Refused rather than clamped: a ceiling is how far an Article 15 answer looks before it says
+      // it stopped, and silently moving it would make the deployment believe a reach it did not choose.
+      if (!isSubjectAccessCeilingInRange(n)) {
+        throw new CliUsageError(
+          `--subject-access-ceiling must be an integer between ${MIN_SUBJECT_ACCESS_CEILING.toString()} ` +
+            `and ${MAX_SUBJECT_ACCESS_CEILING.toString()}, got '${raw}'`,
+        );
+      }
+      subjectAccessCeiling = n;
+      i += consumed();
+    } else if (arg === "--record-import") {
+      recordImport = true;
     } else if (arg === "--read-state-role" || arg.startsWith("--read-state-role=")) {
       readStateRoles.push(takeValue(arg, next, "--read-state-role"));
       i += consumed();
@@ -1230,18 +2127,15 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
       readStateRoutes = true;
     } else if (arg === "--read-state-unread-scan" || arg.startsWith("--read-state-unread-scan=")) {
-      const raw = takeValue(arg, next, "--read-state-unread-scan");
-      const n = Number(raw);
-      // Refused out of band rather than clamped, which is ADR-0312's rule: a deployment that asked
-      // for 5000 and silently got 1000 would render a badge it believes is exact.
-      if (!Number.isInteger(n) || n < 1 || n > MAX_UNREAD_SCAN_LIMIT) {
-        throw new CliUsageError(
-          `invalid --read-state-unread-scan: ${raw} (1–${MAX_UNREAD_SCAN_LIMIT.toString()})`,
-        );
-      }
-      readStateUnreadScan = n;
-      i += consumed();
-      readStateRoutes = true;
+      // Removed by name rather than ignored (ADR-0476). It sized a page the unread count was read
+      // from, and accepted 1..1000 while the store returns at most 200 — so 201..1000 did nothing.
+      // The count is an exact store-side anti-join now and examines no page; silently accepting the
+      // flag would tell an operator their setting still governs something.
+      throw new CliUsageError(
+        `--read-state-unread-scan was removed (ADR-0476): the unread count is exact and reads no ` +
+          `page, and the partition window is GET /v1/notifications/unread?detail=partition&limit= ` +
+          `(1-${UNREAD_PARTITION_WINDOW_MAX.toString()}, paged with &cursor=)`,
+      );
     } else if (arg === "--tenant-erasure-routes") {
       tenantErasureRoutes = true;
     } else if (arg === "--tenant-erasure-role" || arg.startsWith("--tenant-erasure-role=")) {
@@ -1333,6 +2227,83 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       deletionCapabilities = takeValue(arg, next, "--deletion-capabilities");
       i += consumed();
     } else if (
+      arg === "--deletion-capability" ||
+      arg.startsWith("--deletion-capability=")
+    ) {
+      // Deliberately byte-for-byte the grammar of `--audit-read-sensitive-class`, including the
+      // `eq < 1` test and the "expected <k>=<v>" wording, because an operator who has written one
+      // of this binary's `k=v` flags has written them all. What differs is the three refusals
+      // below, and each of them is a decision rather than validation hygiene.
+      const raw = takeValue(arg, next, "--deletion-capability");
+      const eq = raw.indexOf("=");
+      if (eq < 1) {
+        throw new CliUsageError(
+          `invalid --deletion-capability: ${raw} (expected <subsystem>=<disposition>)`,
+        );
+      }
+      const subsystem = raw.slice(0, eq).trim();
+      const disposition = raw.slice(eq + 1).trim();
+      // Checked against the REAL vocabularies, not copies: a typo'd subsystem would otherwise be
+      // accepted, satisfy nothing, and leave the completeness check below refusing the subsystem
+      // the operator believes they declared — while a typo'd disposition would silently answer a
+      // different question about the same subsystem.
+      if (!(DELETION_SUBSYSTEMS as readonly string[]).includes(subsystem)) {
+        throw new CliUsageError(
+          `invalid --deletion-capability: unknown subsystem '${subsystem}' (one of ` +
+            `${[...DELETION_SUBSYSTEMS].sort().join(", ")})`,
+        );
+      }
+      if (!(SUBSYSTEM_DISPOSITIONS as readonly string[]).includes(disposition)) {
+        throw new CliUsageError(
+          `invalid --deletion-capability: unknown disposition '${disposition}' for ${subsystem}` +
+            ` (one of ${[...SUBSYSTEM_DISPOSITIONS].sort().join(", ")})`,
+        );
+      }
+      // A repeated subsystem is REFUSED rather than accumulated, which is where this departs from
+      // every other repeatable flag here: a role list is a set and a disposition is one decision,
+      // so last-wins would let argv order decide what a signed Article 17 proof claims about a
+      // subsystem (ADR-0357's refusal of precedence, one declaration across).
+      const already = deletionCapabilityDeclarations[subsystem];
+      if (already !== undefined) {
+        throw new CliUsageError(
+          `invalid --deletion-capability: ${subsystem} declared twice ('${already}' then` +
+            ` '${disposition}') — a disposition is one decision, so state it once`,
+        );
+      }
+      deletionCapabilityDeclarations[subsystem] = disposition;
+      i += consumed();
+    } else if (
+      arg === "--deletion-subject-scope" ||
+      arg.startsWith("--deletion-subject-scope=")
+    ) {
+      const raw = takeValue(arg, next, "--deletion-subject-scope");
+      /*
+       * `subject` is in the vocabulary and refused by name, rather than left out so the flag has one
+       * legal value. An operator whose deployment really does need to erase one person has a
+       * declaration to reach for and a refusal naming what is missing; leaving it out would make
+       * them read the single legal value as the platform's position on the question.
+       *
+       * Refused at parse rather than at boot because nothing about the deployment changes the
+       * answer: no code anywhere can scope an erasure to a subject, so the refusal is a property of
+       * this binary (ADR-0340's shape, not ADR-0338's — there is no degraded-but-coherent version).
+       */
+      if (raw === "subject") {
+        throw new CliUsageError(
+          "--deletion-subject-scope subject: this platform cannot erase one data subject's data." +
+            " Nothing scopes an erasure to a subject — the deletion pipeline destroys every table" +
+            " carrying the tenant's id and drops its schema — so declaring it would make every" +
+            " verified request refuse. Declare 'tenant' if a request here means the whole tenant," +
+            " and see register P1.4 (GDPR Article 15/20 and per-subject erasure are unbuilt).",
+        );
+      }
+      if (raw !== "tenant") {
+        throw new CliUsageError(
+          `invalid --deletion-subject-scope: ${raw} (tenant | subject)`,
+        );
+      }
+      deletionSubjectScope = raw;
+      i += consumed();
+    } else if (
       arg === "--deletion-audit-every-ticks" ||
       arg.startsWith("--deletion-audit-every-ticks=")
     ) {
@@ -1342,6 +2313,17 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         throw new CliUsageError(`invalid --deletion-audit-every-ticks: ${raw} (>= 1)`);
       }
       deletionAuditEveryTicks = n;
+      i += consumed();
+    } else if (
+      arg === "--deletion-warning-days" ||
+      arg.startsWith("--deletion-warning-days=")
+    ) {
+      const raw = takeValue(arg, next, "--deletion-warning-days");
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1) {
+        throw new CliUsageError(`invalid --deletion-warning-days: ${raw} (>= 1)`);
+      }
+      deletionWarningDays = n;
       i += consumed();
     } else if (
       arg === "--deletion-sweep-stall-after" ||
@@ -1372,7 +2354,22 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       arg === "--deletion-runner-approved-by" ||
       arg.startsWith("--deletion-runner-approved-by=")
     ) {
-      deletionRunnerApprovedBy = takeValue(arg, next, "--deletion-runner-approved-by");
+      // Refused by name rather than ignored (H-05): the approver of an unattended deletion is the
+      // principal who verified the request, recorded when they did it. A configured string was a
+      // claim that somebody approved, typed by the operator who started the binary.
+      takeValue(arg, next, "--deletion-runner-approved-by");
+      throw new CliUsageError(
+        "--deletion-runner-approved-by is no longer accepted: the runner's approver is the " +
+          "principal who verified each request, and the runner refuses a request whose verifier " +
+          "is its own executor. Remove the flag",
+      );
+    } else if (arg === "--deletion-grace-days" || arg.startsWith("--deletion-grace-days=")) {
+      const raw = takeValue(arg, next, "--deletion-grace-days");
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0 || n > 90) {
+        throw new CliUsageError(`invalid --deletion-grace-days: ${raw} (0..90)`);
+      }
+      deletionGraceDays = n;
       i += consumed();
     } else if (
       arg === "--deletion-runner-batch-size" ||
@@ -1397,6 +2394,32 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       if (!parsed.ok) throw new CliUsageError(`invalid --max-request-body: ${parsed.reason}`);
       maxRequestBodyBytes = parsed.bytes;
       i += consumed();
+    } else if (httpListenerSettingForFlag(arg.split("=")[0] ?? "") !== undefined) {
+      const flag = arg.split("=")[0] ?? "";
+      const key = httpListenerSettingForFlag(flag);
+      const raw = takeValue(arg, next, flag);
+      if (key === undefined) throw new CliUsageError(`unknown flag: ${flag}`);
+      if (httpListener[key] !== undefined) throw new CliUsageError(`${flag} given more than once`);
+      try {
+        httpListener[key] = parseHttpListenerSetting(key, raw);
+      } catch (err) {
+        throw new CliUsageError(err instanceof Error ? err.message : String(err));
+      }
+      i += consumed();
+    } else if (pgPoolSettingForFlag(arg.split("=")[0] ?? "") !== undefined) {
+      const flag = arg.split("=")[0] ?? "";
+      const key = pgPoolSettingForFlag(flag);
+      const raw = takeValue(arg, next, flag);
+      if (key === undefined) throw new CliUsageError(`unknown flag: ${flag}`);
+      // Refused rather than last-wins: which of two values bounds every statement must not depend
+      // on argv order.
+      if (pgPool[key] !== undefined) throw new CliUsageError(`${flag} given more than once`);
+      try {
+        pgPool[key] = parsePgPoolSetting(key, raw);
+      } catch (err) {
+        throw new CliUsageError(err instanceof Error ? err.message : String(err));
+      }
+      i += consumed();
     } else if (arg === "--metering-config" || arg.startsWith("--metering-config=")) {
       meteringConfig = takeValue(arg, next, "--metering-config");
       i += consumed();
@@ -1411,11 +2434,71 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   if (licenseFile !== null && licenseKey === null) {
     throw new CliUsageError("--license requires --license-key (the licensor's base64 Ed25519 public key)");
   }
+  if (allowDanglingReferences && store !== "pg") {
+    throw new CliUsageError(
+      `--allow-dangling-references applies to --store pg only: --store ${store} ` +
+        (store === "pg-columns"
+          ? "enforces references with foreign keys in its DDL, which no flag removes"
+          : "keeps no durable records whose references could dangle"),
+    );
+  }
   if (platformAdmin && store === "memory") {
     throw new CliUsageError("--platform-admin requires a Postgres store (--store pg or pg-columns)");
   }
   if ((aiDesign || perTenantManifests) && store === "memory") {
     throw new CliUsageError("--ai-design / --per-tenant-manifests require a Postgres store (--store pg or pg-columns)");
+  }
+  // Both of these refuse a flag that would otherwise be SILENTLY INERT, which is the one thing
+  // worse than not having it: an operator who asked for an approval gate and got none believes
+  // their tenants' designs are reviewed. `--require-design-review` sets `designReview` too, so one
+  // condition covers both spellings.
+  //
+  // The store arm: `reviewStore` is built only inside `options.designReview && conn !== undefined`,
+  // so without Postgres the review routes do not mount, nothing enrols a proposal as `pending`,
+  // and `reviewGate` is never passed to the design routes — the activation handler skips the check
+  // entirely and every proposal activates unreviewed. It is reached only on a deployment that did
+  // NOT pass `--ai-design`, because that flag's own store refusal above fires first and is the
+  // better sentence there; it is kept as its own condition rather than left to that entailment, so
+  // removing the producer arm below cannot silently take the store requirement with it.
+  if (designReview && store === "memory") {
+    throw new CliUsageError(
+      "--design-review / --require-design-review require a Postgres store (--store pg or pg-columns)",
+    );
+  }
+  // The producer arm: a review queue has exactly one thing that can fill it. `source: "ai"` in
+  // `buildDesignRoutes` is the only proposal producer in the workspace — `MANIFEST_PROPOSAL_SOURCES`
+  // declares `manual` and nothing writes it — so a reviewer without `--ai-design` is handed a
+  // console over a queue that can never be non-empty, and "nothing pending" is indistinguishable
+  // from "nothing to approve".
+  // Nothing reads the mode without the Architect, so naming it there is a declaration that changes
+  // nothing — and `off` would read as a privacy decision the deployment had taken.
+  if (aiTenantPseudonymGiven && !aiDesign) {
+    throw new CliUsageError(
+      `${AI_TENANT_PSEUDONYM_FLAG} requires --ai-design: it decides what an AI design request ` +
+        "carries, and without --ai-design no request is made",
+    );
+  }
+  // The declaration governs a route mounted only with the Architect, so without it the flag would
+  // read as a decision about where documents go and change nothing (ADR-0498).
+  if (aiDocumentExtractionVendor && !aiDesign) {
+    throw new CliUsageError(
+      `${DOCUMENT_EXTRACTION_VENDOR_FLAG} requires --ai-design: it decides whether a supplier document ` +
+        "may be sent to a vendor model, and without --ai-design no document is read",
+    );
+  }
+  if (designReview && !aiDesign) {
+    throw new CliUsageError(
+      "--design-review / --require-design-review require --ai-design: the only producer of a" +
+        " reviewable proposal is the Architect, so the queue would never be non-empty",
+    );
+  }
+  // The hatch relaxes a rule only the review routes enforce, so without them it would be a flag
+  // that reads as a decision and changes nothing.
+  if (allowDesignSelfApproval && !designReview) {
+    throw new CliUsageError(
+      "--allow-design-self-approval requires --design-review or --require-design-review: it relaxes a" +
+        " rule only the review routes enforce",
+    );
   }
   if (tenantDeletionRoutes && store === "memory") {
     throw new CliUsageError(
@@ -1430,18 +2513,6 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   if ((deletionRequestRoutes || deletionRunnerMs !== null) && store === "memory") {
     throw new CliUsageError(
       "--deletion-request-routes / --deletion-runner-ms require a Postgres store (--store pg or pg-columns)",
-    );
-  }
-  if (
-    (deletionRunnerExecutedBy ?? DEFAULT_DELETION_EXECUTED_BY) ===
-    (deletionRunnerApprovedBy ?? DEFAULT_DELETION_APPROVED_BY)
-  ) {
-    // Compared against the *resolved* pair, not the flags: passing only
-    // `--deletion-runner-executed-by system:retention-policy` would otherwise pass here and throw at
-    // the runner's construction, which is at boot. Four-eyes holds for an unattended deletion exactly
-    // as it does for a human one.
-    throw new CliUsageError(
-      "--deletion-runner-executed-by must differ from --deletion-runner-approved-by (four-eyes principle)",
     );
   }
   if ((auditReadRoutes || notificationTemplateRoutes) && store === "memory") {
@@ -1476,12 +2547,60 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       );
     }
   }
+  if (subjectAccessRoles.length > 0 && store === "memory") {
+    throw new CliUsageError(
+      "--subject-access-role requires a Postgres store (--store pg or pg-columns): each export is " +
+        "recorded in meta.audit_log before it is served, and an unrecordable export is refused",
+    );
+  }
+  if (subjectAccessRoles.length > 0 && !credentialLogin) {
+    throw new CliUsageError(
+      "--subject-access-role requires --credential-login: the recorded subject identifier is an " +
+        "HMAC under a key derived from the credential pepper, and the export is a tenant " +
+        "administrator's act, which needs a person's session",
+    );
+  }
+  if (subjectAccessCeiling !== null && subjectAccessRoles.length === 0) {
+    throw new CliUsageError(
+      "--subject-access-ceiling bounds an export no role is granted; pass --subject-access-role too",
+    );
+  }
+  if (unusualEntriesCeiling !== null && unusualEntriesRoles.length === 0) {
+    throw new CliUsageError(
+      "--unusual-entries-ceiling bounds a scan no role is granted; pass --unusual-entries-role too",
+    );
+  }
+  if (unusualEntriesScanHours !== null && unusualEntriesRoles.length === 0) {
+    throw new CliUsageError(
+      "--unusual-entries-scan-hours schedules a scan whose findings nobody may open; pass --unusual-entries-role too",
+    );
+  }
+  if (unusualEntriesScanHours !== null && store === "memory") {
+    throw new CliUsageError(
+      "--unusual-entries-scan-hours notifies through the notification ledger, which needs a Postgres store (--store pg or pg-columns)",
+    );
+  }
   if (stripeWebhookSecret !== null && store === "memory") {
     throw new CliUsageError("--stripe-webhook-secret requires a Postgres store (--store pg or pg-columns)");
   }
-  if (planCatalogFile !== null && stripeWebhookSecret === null) {
-    throw new CliUsageError("--plan-catalog requires --stripe-webhook-secret (it feeds webhook record caps)");
+  // ADR-0485. The webhook-secret half of the requirement is decided at boot
+  // (`stripeRequirementRefusal`), because the secret may arrive through STRIPE_WEBHOOK_SECRET, which
+  // this parser cannot see; these two are visible here.
+  if (stripeEntitlementGate && store === "memory") {
+    throw new CliUsageError(
+      "--stripe-entitlement-gate requires a Postgres store (--store pg or pg-columns): it reads" +
+        " meta.billing_subscriptions, which the memory store does not have",
+    );
   }
+  if (stripeEntitlementGate && licenseFile !== null) {
+    throw new CliUsageError(
+      "--stripe-entitlement-gate and --license both arm the subscription gate and the license would" +
+        " decide, so the Stripe gate would do nothing; pass one",
+    );
+  }
+  // `--plan-catalog` without a webhook secret, and `--stripe-usage-sync-config` without an API key,
+  // are refused at BOOT now (`stripeRequirementRefusal`), over the resolved secrets: the secret may
+  // arrive through STRIPE_WEBHOOK_SECRET / STRIPE_API_KEY, which this parser cannot see by design.
   if (stripeApiKey !== null && billingPortalReturnUrl === null && stripeUsageSyncConfig === null) {
     throw new CliUsageError(
       "--stripe-api-key requires --billing-portal-return-url or --stripe-usage-sync-config (nothing would use the key)",
@@ -1489,9 +2608,6 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   }
   if (stripeApiKey !== null && store === "memory") {
     throw new CliUsageError("--stripe-api-key requires a Postgres store (--store pg or pg-columns)");
-  }
-  if (stripeUsageSyncConfig !== null && stripeApiKey === null) {
-    throw new CliUsageError("--stripe-usage-sync-config requires --stripe-api-key");
   }
   if (scheduleMs !== null && store === "memory") {
     throw new CliUsageError("--schedule-ms requires a Postgres store (--store pg or pg-columns)");
@@ -1561,6 +2677,16 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   }
   if (jobInvokeActionRoles.length > 0 && !enableJobInvoke) {
     throw new CliUsageError("--job-invoke-action-role requires --enable-job-invoke");
+  }
+  // The incident record lives in meta.incidents and its postmortems in meta.incident_postmortems,
+  // neither of which the memory store has — a route answering 404 for every incident would read as
+  // "no incidents" rather than "this server cannot hold one" (ADR-0486).
+  if (incidentRoles.length > 0 && store === "memory") {
+    throw new CliUsageError(
+      "--incident-role requires a Postgres store (--store pg or pg-columns): incidents live in" +
+        " meta.incidents and their postmortems in meta.incident_postmortems, which the memory store" +
+        " does not have.",
+    );
   }
   // ADR-0329 refused this flag outright, because the premise it names was true: the binary
   // instantiated no `WorkflowEngine` and `meta.workflow_definitions` had no writer, so there was no
@@ -1694,6 +2820,29 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       );
     }
   }
+  let retention: RetentionPolicy | null = null;
+  if (retentionSpecs.length > 0 && !retentionSweep) {
+    // The specs alone would be parsed and then read by nothing — an operator who wrote
+    // `--retention job_runs=30` believes their queue is bounded.
+    throw new CliUsageError(
+      `${RETENTION_FLAG} requires --retention-sweep: the policy is read only by the sweep, so` +
+        " without it nothing is pruned",
+    );
+  }
+  if (retentionSweep) {
+    if (store === "memory") {
+      throw new CliUsageError(
+        "--retention-sweep requires a Postgres store (--store pg or pg-columns): there are no" +
+          " operational tables to prune under --store memory",
+      );
+    }
+    try {
+      retention = resolveRetentionPolicy(retentionSpecs);
+    } catch (err) {
+      if (err instanceof RetentionPolicyError) throw new CliUsageError(err.message);
+      throw err;
+    }
+  }
   let gatewayExecutionCapture: GatewayExecutionCaptureConfig | null = null;
   if (gatewayCaptureRate !== null) {
     const rate = Number(gatewayCaptureRate);
@@ -1735,6 +2884,86 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         " surface mounted is silently inert",
     );
   }
+  // The same inert-grant rule one surface across, and the surface it names is `--credential-login`
+  // rather than a routes flag: the credential routes are built from the material
+  // `resolveCredentialAuth` returns, so without a login there is no pepper to hash under and the
+  // grant would reach a route that was never mounted.
+  // Single sign-on mints through the password login's own material and reads its user store, so
+  // without the login there is nothing to exchange an IdP sign-in for (ADR-0490). The two satellite
+  // flags are the inert-grant rule: each is silently meaningless without the routes it configures.
+  if (oidcLogin && !credentialLogin) {
+    throw new CliUsageError(
+      "--oidc-login requires --credential-login: a single sign-on is exchanged for the session token" +
+        " the login mints, under the login's signing key, for a user the login's store resolves",
+    );
+  }
+  if (oidcLogin && oidcRedirectUri === null) {
+    throw new CliUsageError(
+      "--oidc-login requires --oidc-redirect-uri: the web app's callback URL, which every tenant's" +
+        " identity provider registers and which is never taken from a request",
+    );
+  }
+  if (!oidcLogin && oidcRedirectUri !== null) {
+    throw new CliUsageError("--oidc-redirect-uri requires --oidc-login, or it configures nothing");
+  }
+  if (!oidcLogin && oidcAdminRoles.length > 0) {
+    throw new CliUsageError(
+      "--oidc-admin-role requires --oidc-login: a provider configured with no sign-in route mounted" +
+        " would be a grant to change something nothing reads",
+    );
+  }
+  if (credentialAdminRoles.length > 0 && !credentialLogin) {
+    throw new CliUsageError(
+      "--credential-admin-role requires --credential-login: the credential routes hash under the" +
+        " same pepper the login verifies with, so a grant with no login mounted is silently inert",
+    );
+  }
+  // The refusal that lets `mtlsClientLookupConfigured` be **one** gate key for a scheme that needs
+  // two facts. Without the edge declaration `buildIncomingRequest` drops the forwarded fingerprint,
+  // so no request can carry an mtls credential and a registry alone would report the scheme served
+  // while nothing could authenticate — the falsely-true direction (ADR-0337). Refused at parse
+  // rather than reported at boot because the remedy is a flag the operator is already typing, which
+  // is where `--credential-admin-role`'s refusal above draws the same line.
+  //
+  // One-directional on purpose: `--trusted-edge-client-cert` **without** `--mtls-client` is
+  // legitimate and not refused. The declaration governs every forwarded fact — `x-forwarded-for`,
+  // `x-forwarded-proto`, `x-forwarded-host` and the TLS version — so a deployment behind a trusted
+  // edge that serves no client certificates still wants its client IPs and its TLS floor believed.
+  if (mtlsClients.length > 0 && !trustedEdgeClientCert) {
+    throw new CliUsageError(
+      "--mtls-client requires --trusted-edge-client-cert: a forwarded client-certificate" +
+        " fingerprint is dropped unless the edge is declared trusted, so an enrolment with no" +
+        " declaration is silently unmatchable",
+    );
+  }
+  // Each refusal names the one missing flag, because an approval performs every act those flags
+  // separately authorise and a queue nobody can approve is the inert-grant shape one surface out.
+  if (accessRequestRoutes) {
+    const missing: readonly (readonly [boolean, string])[] = [
+      [store === "memory", "a Postgres store (--store pg or pg-columns): requests live in meta.access_requests"],
+      [!credentialLogin, "--credential-login: an approval sets the first user's password under the login's pepper"],
+      [!platformAdmin, "--platform-admin (and its --platform-admin-role): an approval creates a tenant"],
+      [!platformUserRoutes, "--platform-user-routes: an approval provisions a user and grants a membership"],
+      [
+        credentialAdminRoles.length === 0,
+        "--credential-admin-role: an approval sets another user's password",
+      ],
+    ];
+    for (const [absent, what] of missing) {
+      if (absent) throw new CliUsageError(`--access-request-routes requires ${what}`);
+    }
+  } else {
+    for (const [flag, value] of [
+      ["--access-request-max-pending", accessRequestMaxPending],
+      ["--access-request-ttl-hours", accessRequestTtlHours],
+      ["--access-request-retention-days", accessRequestRetentionDays],
+      ["--access-request-role", accessRequestRole],
+    ] as const) {
+      if (value !== null) {
+        throw new CliUsageError(`${flag} requires --access-request-routes`);
+      }
+    }
+  }
   if (platformUserRoutes && store === "memory") {
     throw new CliUsageError(
       "--platform-user-routes requires a Postgres store (--store pg or pg-columns): the registry is" +
@@ -1758,21 +2987,102 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         " meta.notification_preferences has no in-memory equivalent",
     );
   }
+  // ADR-0489. Each refusal is a flag that would otherwise be silently inert, or — the environment —
+  // one whose default would be a claim: a staging deployment defaulted to `production` would serve
+  // every production-only flag as on.
+  if (!flagRoutes) {
+    for (const [given, name] of [
+      [flagEnvironment !== null, "--flag-environment"],
+      [flagEvaluateRoles.length > 0, "--flag-evaluate-role"],
+      [flagAdminRoles.length > 0, "--flag-admin-role"],
+    ] as const) {
+      if (given) {
+        throw new CliUsageError(`${name} requires --flag-routes: with no surface mounted it is silently inert`);
+      }
+    }
+  }
+  if (fxRatesUrl !== null && fxRatesSource === null) {
+    throw new CliUsageError("--fx-rates-url requires --fx-rates-source: with no source the URL is never read");
+  }
+  if (agentRuns && agentAdminRoles.length === 0) {
+    throw new CliUsageError(
+      "--agent-runs requires --agent-admin-role: with nobody able to create an agent or give it a task," +
+        " there is nothing for the scheduler to run",
+    );
+  }
+  if (agentAdminRoles.length > 0 && store === "memory") {
+    throw new CliUsageError(
+      "--agent-admin-role requires a Postgres store (--store pg or pg-columns): agents live in" +
+        " meta.agents, which the memory store has no table for",
+    );
+  }
+  if (flagRoutes && store === "memory") {
+    throw new CliUsageError(
+      "--flag-routes requires a Postgres store (--store pg or pg-columns): flags, targeting rules and" +
+        " kill switches live in meta.feature_flags*, which the memory store has no tables for",
+    );
+  }
+  if (flagRoutes && flagEnvironment === null) {
+    throw new CliUsageError(
+      "--flag-routes requires --flag-environment <preview|staging|production|sandbox>: a flag is" +
+        " declared per environment, and no default is safe — assuming production would serve every" +
+        " production-only flag on a staging deployment",
+    );
+  }
+  // A pool bound with no pool is a setting read, validated and ignored, which reads to an operator
+  // as tuned.
+  try {
+    resolveHttpListenerSettings(httpListener);
+  } catch (err) {
+    throw new CliUsageError(err instanceof Error ? err.message : String(err));
+  }
+  const pgPoolFlagsGiven = Object.keys(pgPool);
+  if (pgPoolFlagsGiven.length > 0 && store === "memory") {
+    throw new CliUsageError(
+      "the --pg-* pool flags need a Postgres store (--store pg or pg-columns): --store memory " +
+        "opens no database connection, so they would bound nothing.",
+    );
+  }
+  // `meta.files` does not exist under `--store memory`, and the file sub-flags configure a surface
+  // that is not there without `--file-routes` — both refused rather than left inert (ADR-0368).
+  if (fileRoutes && store === "memory") {
+    throw new CliUsageError(
+      "--file-routes requires a Postgres store (--store pg or pg-columns): an upload's record lives in meta.files",
+    );
+  }
+  if (!fileRoutes && (fileMaxBytes !== null || fileContentTypes.length > 0 || fileUrlTtlSeconds !== null)) {
+    throw new CliUsageError(
+      "--file-max-bytes, --file-content-type and --file-url-ttl-seconds configure --file-routes, which is not on",
+    );
+  }
   // The gate reads `meta.tenants`, which the memory store does not have — and unlike a scheduler
   // that would merely go quiet, a gate whose directory throws refuses *every* request with a 503.
-  if (tenantStatusGate && store === "memory") {
+  if (tenantStatusGateFlag === "on" && store === "memory") {
     throw new CliUsageError(
       "--tenant-status-gate requires a Postgres store (--store pg or pg-columns): the gate reads" +
         " meta.tenants, which the memory store has no registry for, so every request would be" +
         " refused 503 rather than gated.",
     );
   }
+  // The memory store has no registry to gate on, so a default does not reach it; only an explicit
+  // request is refused above.
+  const tenantStatusGate =
+    tenantStatusGateFlag === "on" || (tenantStatusGateFlag === null && store !== "memory");
+  const tenantStatusGateSource: ServeOptions["tenantStatusGateSource"] =
+    tenantStatusGateFlag === "on"
+      ? "flag"
+      : tenantStatusGateFlag === "off"
+        ? "disabled_by_flag"
+        : store === "memory"
+          ? "not_applicable"
+          : "default";
   // A TTL for a gate that is not mounted is the same silence as `--workflow-worker-config` without
   // workers: read, validated, ignored, and the operator believes they tuned something.
   if (tenantStatusTtlMs !== null && !tenantStatusGate) {
     throw new CliUsageError(
       "--tenant-status-ttl-ms has no effect without --tenant-status-gate: it tunes how long the" +
-        " gate caches a tenant's status, and no gate is mounted.",
+        " gate caches a tenant's status, and no gate is mounted (--no-tenant-status-gate, or a" +
+        " memory store).",
     );
   }
   for (const spec of jobInvokeActionRoles) {
@@ -1786,6 +3096,35 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   }
   if (packCatalogFile !== null && store === "memory") {
     throw new CliUsageError("--pack-catalog requires a Postgres store (--store pg or pg-columns)");
+  }
+  // Without a registered publisher key the only key a pack's signature could be checked against is
+  // one supplied beside it, which proves nothing — so a marketplace surface with no key refuses
+  // rather than verifying a signature against its own signer. The registry is also built here so an
+  // overlapping or ambiguous set is refused at parse rather than at the first install.
+  if ((packCatalogFile !== null || marketplaceAuthoring) && packPublisherKeys.length === 0) {
+    throw new CliUsageError(
+      `${packCatalogFile !== null ? "--pack-catalog" : "--marketplace-authoring"} requires at least one --pack-publisher-key <namespace>:<authorKind>:<publicKeyBase64>: a pack is verified against a key the platform registered, never one shipped with it`,
+    );
+  }
+  // These configure a surface; given without one they would be read by nothing (ADR-0368's rule).
+  if (packCatalogFile === null) {
+    const inert = [
+      ...(packAdminRoles.length > 0 ? ["--pack-admin-role"] : []),
+      ...(marketplacePlatformVersion !== null ? ["--marketplace-platform-version"] : []),
+      ...(packPublisherKeys.length > 0 && !marketplaceAuthoring ? ["--pack-publisher-key"] : []),
+    ];
+    if (inert.length > 0) {
+      throw new CliUsageError(
+        `${inert.join(", ")} configure${inert.length === 1 ? "s" : ""} a marketplace surface and none is mounted: pass --pack-catalog${inert.includes("--pack-publisher-key") ? " or --marketplace-authoring" : ""}`,
+      );
+    }
+  }
+  if (packPublisherKeys.length > 0) {
+    try {
+      new PackPublisherRegistry(packPublisherKeys.map(parsePackPublisherSpec));
+    } catch (err) {
+      throw new CliUsageError(`invalid --pack-publisher-key set: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
   if (residencyFile !== null && region === null) {
     throw new CliUsageError("--residency-file requires --region (this instance's serving region)");
@@ -1809,11 +3148,88 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     throw new CliUsageError("--access-reviews-live-grants requires --access-reviews-config");
   }
 
+  // Two configs for one mount is the precedence question again, and here it decides what a
+  // tamper-evidence pass covers — so it is refused rather than resolved by a rule nobody reads.
+  if (checkpoints && checkpointConfig !== null) {
+    throw new CliUsageError("--checkpoints and --checkpoint-config are mutually exclusive");
+  }
+  if (integrityProof && integrityProofConfig !== null) {
+    throw new CliUsageError("--integrity-proof and --integrity-proof-config are mutually exclusive");
+  }
+  // Refused rather than ignored: on the file route the cadence is the file's `fullFoldEveryPasses`,
+  // and with no proof mounted at all the flag would be inert while reading as configured.
+  if (integrityProofFullEvery !== null && !integrityProof) {
+    throw new CliUsageError(
+      integrityProofConfig !== null
+        ? "--integrity-proof-full-every applies to --integrity-proof; with --integrity-proof-config set fullFoldEveryPasses in the file"
+        : "--integrity-proof-full-every needs --integrity-proof",
+    );
+  }
+
+  const declaredCapabilities = Object.keys(deletionCapabilityDeclarations);
+  if (declaredCapabilities.length > 0 && deletionCapabilities !== null) {
+    throw new CliUsageError(
+      "--deletion-capability and --deletion-capabilities are mutually exclusive (two declarations" +
+        " of one proof's reach — state it once, inline or in the file)",
+    );
+  }
+  if (declaredCapabilities.length > 0) {
+    // An INCOMPLETE set is refused naming what is missing, which is what preserves ADR-0328's rule
+    // that silence may not answer the reach of an Article 17 proof. `DeletionCapabilitiesSchema` is
+    // a total `z.object` with all six keys required for exactly this reason, so a partial inline
+    // set would be refused one layer in with six `invalid_type` issues naming neither the flag nor
+    // the remedy — this says which subsystems are unanswered, at the layer the operator typed.
+    const missing = DELETION_SUBSYSTEMS.filter(
+      (s) => deletionCapabilityDeclarations[s] === undefined,
+    );
+    if (missing.length > 0) {
+      throw new CliUsageError(
+        `--deletion-capability: ${missing.length.toString()} of ` +
+          `${DELETION_SUBSYSTEMS.length.toString()} subsystems undeclared ` +
+          `(${[...missing].sort().join(", ")}) — the reach of an Article 17 proof is total or it` +
+          " is nothing (ADR-0328), so every subsystem states its disposition",
+      );
+    }
+  }
+
   if (
     (jwksKeys.length > 0 || jwksFile !== null || jwksUrl !== null) &&
     (jwtIssuer === null || jwtAudience === null)
   ) {
     throw new CliUsageError("--jwt-issuer and --jwt-audience are required when a JWKS is configured");
+  }
+
+  // ADR-0479. Silently inert is worse than absent: with no JWKS no foreign token is verified, so
+  // there is no IdP scope for the flag to let through, and an operator who passed it believes an
+  // IdP's platform roles are honoured.
+  if (idpPlatformRoles && jwksKeys.length === 0 && jwksFile === null && jwksUrl === null) {
+    throw new CliUsageError(
+      "--idp-platform-roles requires a JWKS (--jwks-key, --jwks-file or --jwks-url): with none, no" +
+        " foreign token is verified, so there is no IdP scope for it to let through",
+    );
+  }
+
+  if (jwtOptionalClaims.length > 0) {
+    // Refused for an unknown name rather than ignored, because the flag's whole effect is to
+    // *remove* a check: a typo would be read as "relaxed nothing", which is the safe answer by
+    // accident and silently not the one the operator asked for.
+    const unknown = jwtOptionalClaims.filter((c) => !(REQUIRED_JWT_CLAIMS as readonly string[]).includes(c));
+    if (unknown.length > 0) {
+      throw new CliUsageError(
+        `--jwt-optional-claim: unknown claim(s) ${unknown.join(", ")}; this binary can relax only ` +
+          `${REQUIRED_JWT_CLAIMS.join(", ")} (nbf is never required, because its absence means valid from issuance)`,
+      );
+    }
+    // Refused when nothing verifies a JWT at all, on the rule that a flag which is silently inert
+    // is worse than absent: an operator who relaxed a claim believes they changed what is accepted.
+    // Both token paths verify through the same guards -- `--credential-login` mints and verifies its
+    // own, a JWKS verifies a foreign one -- so either makes the flag live.
+    if (!credentialLogin && jwksKeys.length === 0 && jwksFile === null && jwksUrl === null) {
+      throw new CliUsageError(
+        "--jwt-optional-claim requires --credential-login or a JWKS (--jwks-key/--jwks-file/--jwks-url): " +
+          "with neither, no JWT is verified and relaxing a claim changes nothing",
+      );
+    }
   }
 
   if (credentialLogin) {
@@ -1850,10 +3266,25 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       ["--session-token-ttl", sessionTokenTtl],
       ["--login-lockout-attempts", loginLockoutAttempts],
       ["--login-lockout-seconds", loginLockoutSeconds],
+      ["--min-password-length", minPasswordLength],
     ] as const) {
       if (value !== null) {
         throw new CliUsageError(`${flag} requires --credential-login`);
       }
+    }
+  }
+
+  // ADR-0477: a warning horizon at or past the deadline window makes every pending request read
+  // `approaching` from the moment it is submitted, so the sweep's warning says nothing.
+  {
+    const warning = deletionWarningDays ?? DEFAULT_DEADLINE_WARNING_DAYS;
+    const deadline = deletionRequestDeadlineDays ?? DEFAULT_DEADLINE_DAYS;
+    if (warning >= deadline - 1) {
+      throw new CliUsageError(
+        `--deletion-warning-days (${warning.toString()}) must be less than ` +
+          `--deletion-request-deadline-days (${deadline.toString()}) minus 1, or every request ` +
+          "reads approaching from submission",
+      );
     }
   }
 
@@ -1873,19 +3304,27 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     store,
     schema,
     apiKeys,
+    hmacKeys,
+    mtlsClients,
+    trustedEdgeClientCert,
     jwksKeys,
     jwksFile,
     jwksUrl,
     jwksRefreshMs,
     jwtIssuer,
     jwtAudience,
+    jwtOptionalClaims,
     credentialLogin,
     sessionTokenTtl,
     loginLockoutAttempts,
     loginLockoutSeconds,
+    minPasswordLength,
+    allowWeakApiKeys,
+    idpPlatformRoles,
     licenseFile,
     licenseKey,
     stripeWebhookSecret,
+    stripeEntitlementGate,
     planCatalogFile,
     stripeApiKey,
     billingPortalReturnUrl,
@@ -1909,8 +3348,12 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     workflowCancelRoles,
     allowPlaintextPhi,
     allowCursorDisclosure,
+    allowUncoveredSettlement,
+    allowDanglingReferences,
+    segregationOfDuties,
     columnKeyMode,
     columnKeyTtlMs,
+    columnKeySurveyCeiling,
     sensitiveFieldRoles,
     abacPolicies,
     sensitiveFieldClasses,
@@ -1920,17 +3363,40 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     workflowDeferActivities,
     rateLimitPolicies,
     pgIdempotencyStore,
+    retention,
     gatewayExecutionCapture,
     platformUserRoutes,
     platformUserRoles,
+    credentialAdminRoles,
+    incidentRoles,
+    oidcLogin,
+    oidcRedirectUri,
+    oidcAdminRoles,
+    accessRequestRoutes,
+    accessRequestMaxPending: accessRequestMaxPending ?? 200,
+    accessRequestTtlHours: accessRequestTtlHours ?? 72,
+    accessRequestRetentionDays: accessRequestRetentionDays ?? 30,
+    accessRequestRole: accessRequestRole ?? "erp_admin",
     preferenceRoutes,
     preferenceRoles,
     preferenceAdminRoles,
+    flagRoutes,
+    flagEnvironment,
+    flagEvaluateRoles,
+    flagAdminRoles,
+    agentAdminRoles,
+    agentRuns,
+    agentProposalTtlHours,
     tenantStatusGate,
+    tenantStatusGateSource,
     tenantStatusTtlMs,
+    preAuthRateLimit,
     jobInvokeActionRoles,
     packCatalogFile,
     marketplaceAuthoring,
+    packPublisherKeys,
+    marketplacePlatformVersion,
+    packAdminRoles: packAdminRoles.length > 0 ? packAdminRoles : ["erp_admin"],
     region,
     residencyFile,
     residencyStore,
@@ -1944,9 +3410,20 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     auditChainConfig,
     checkpointConfig,
     integrityProofConfig,
+    checkpoints,
+    integrityProof,
+    integrityProofFullEvery,
     auditSamplingRefreshMs,
     platformAdmin,
     platformAdminRoles: platformAdminRoles.length > 0 ? platformAdminRoles : ["platform_admin"],
+    // `erp_admin` is what `compileOperateServer`'s own default has always been, so a deployment
+    // declaring nothing keeps exactly the grant it had. Widening it here would silently hand
+    // `platform_admin` a tenant's settings on every deployment, which is a privilege decision
+    // rather than a default.
+    adminRoles: adminRoles.length > 0 ? adminRoles : ["erp_admin"],
+    jobActorRoles: jobActorRoles.length > 0 ? jobActorRoles : ["erp_admin"],
+    fxRatesSource,
+    fxRatesUrl,
     aiDesign,
     aiDesignRoles: aiDesignRoles.length > 0 ? aiDesignRoles : ["erp_admin", "platform_admin"],
     perTenantManifests: perTenantManifests || aiDesign,
@@ -1959,9 +3436,18 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     integrityVerdictTenantRoles,
     designReviewRoles: designReviewRoles.length > 0 ? designReviewRoles : ["platform_admin"],
     requireDesignReview,
+    allowDesignSelfApproval,
     meteringConfig,
     stripeUsageSyncConfig,
     aiMaxRequestDollars,
+    aiFeatureCeilings,
+    aiProviderTimeoutMs,
+    aiMaxOutputTokens,
+    aiModelPrice,
+    allowUnpricedModel,
+    aiDocumentExtractionVendor,
+    aiProviderRef,
+    aiTenantPseudonym,
     notificationTemplateRoutes,
     notificationTemplateAuthorRoles:
       notificationTemplateAuthorRoles.length > 0 ? notificationTemplateAuthorRoles : ["erp_admin"],
@@ -1984,7 +3470,12 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     readStateRoutes,
     readStateRoles,
     readStateBackfillRoles,
-    readStateUnreadScan,
+    subjectAccessRoles,
+    subjectAccessCeiling,
+    unusualEntriesRoles,
+    unusualEntriesCeiling,
+    unusualEntriesScanHours,
+    recordImport,
     tenantErasureRoutes,
     // No default: irreversibly destroying a tenant's business data is nobody's privilege until it is
     // granted by name, not even the platform admin's by inheritance.
@@ -2006,14 +3497,24 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     deletionStrandedAfterMs,
     deletionEscalationConfig,
     deletionCapabilities,
+    deletionCapabilityDeclarations:
+      Object.keys(deletionCapabilityDeclarations).length > 0 ? deletionCapabilityDeclarations : null,
+    deletionSubjectScope,
     deletionAuditEveryTicks,
+    deletionWarningDays,
     deletionSweepStallAfter,
     deletionRequestDeadlineDays,
     deletionRunnerMs,
     deletionRunnerExecutedBy,
-    deletionRunnerApprovedBy,
+    deletionGraceDays,
     deletionRunnerBatchSize,
     maxRequestBodyBytes,
+    fileRoutes,
+    fileMaxBytes,
+    fileContentTypes: [...new Set(fileContentTypes)],
+    fileUrlTtlSeconds,
+    pgPool,
+    httpListener,
     maxRequestBodyRoutes: parsedRouteLimits.limits,
     defaultScheme,
     help,
@@ -2103,6 +3604,180 @@ export function parsePruneArgs(argv: readonly string[]): PruneOptions {
 
   return { pack, manifestPath, schema, tenantId, allTenants, dryRun, help };
 }
+
+/**
+ * Options for the `document-indexes` maintenance subcommand: build the JSONB store's per-manifest
+ * unique indexes **as the table's owner**, before the API boots.
+ *
+ * It exists because of a measured interaction between two fixes. ADR-0423 enforces a declared
+ * `unique` field on `--store pg` with one partial unique expression index per field on the shared
+ * `meta.operate_entity_records`, created from the served manifest; ADR-0424 connects the API as a
+ * confined role that owns nothing. Postgres refuses `CREATE INDEX` to a non-owner — and refuses
+ * `CREATE INDEX IF NOT EXISTS` too, even when the index exists, because the ownership check comes
+ * first. So on the shipped stack the API alone could never build one, and every declared unique
+ * field read `index_not_owner` at boot. The owner already runs two one-shots before the API
+ * (`migrate`, `app-role`); this is the third, and it is the only step that reads the manifest.
+ */
+export interface DocumentIndexesOptions {
+  readonly pack: string | null;
+  readonly manifestPath: string | null;
+  readonly schema: string | null;
+  readonly help: boolean;
+}
+
+/** Parses the argv *after* the `document-indexes` token. */
+export function parseDocumentIndexesArgs(argv: readonly string[]): DocumentIndexesOptions {
+  let pack: string | null = null;
+  let manifestPath: string | null = null;
+  let schema: string | null = null;
+  let help = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === undefined) continue;
+    const next = argv[i + 1];
+    const consumed = (): number => (isInline(arg) ? 0 : 1);
+    if (arg === "--help" || arg === "-h") {
+      help = true;
+    } else if (arg === "--pack" || arg.startsWith("--pack=")) {
+      pack = takeValue(arg, next, "--pack");
+      i += consumed();
+    } else if (arg === "--manifest" || arg.startsWith("--manifest=")) {
+      manifestPath = takeValue(arg, next, "--manifest");
+      i += consumed();
+    } else if (arg === "--schema" || arg.startsWith("--schema=")) {
+      schema = takeValue(arg, next, "--schema");
+      i += consumed();
+    } else {
+      throw new CliUsageError(`unknown argument: ${arg}`);
+    }
+  }
+  if (!help) {
+    if (pack === null && manifestPath === null) {
+      throw new CliUsageError("one of --pack or --manifest is required");
+    }
+    if (pack !== null && manifestPath !== null) {
+      throw new CliUsageError("--pack and --manifest are mutually exclusive");
+    }
+  }
+  return { pack, manifestPath, schema, help };
+}
+
+export const documentIndexesHelpText = `operate-server document-indexes — build the JSONB store's unique indexes as the owner
+
+Usage:
+  operate-server document-indexes --pack <name> [--schema <name>]
+  operate-server document-indexes --manifest <file.json> [--schema <name>]
+
+Creates one partial unique index per declared unique field of the manifest on
+meta.operate_entity_records, the table --store pg serves from. Run it as the
+table's OWNER (the role that ran migrate), before the API boots: the API's own
+role owns nothing, and Postgres refuses CREATE INDEX to a non-owner even when the
+index already exists. Idempotent. Uses standard PG* env vars for the connection.
+
+A field whose existing rows already hold duplicates is reported and skipped,
+never fixed: deduplicate, then re-run. Exits 1 when an index could not be built
+for a reason other than duplicates (most often: this is not the owner), 2 on a
+usage error, 0 otherwise.
+
+Options:
+  --pack <name>        Built-in vertical pack: ${BUILTIN_PACK_NAMES.join(", ")}
+  --manifest <file>    Path to a resolved manifest JSON document
+  --schema <name>      Schema holding operate_entity_records (default meta)
+  -h, --help           Show this help
+`;
+
+/**
+ * Options for the `column-schema` maintenance subcommand: apply `--store pg-columns`' DDL **as the
+ * schema's owner** and grant the serving role its DML, before the API boots.
+ *
+ * `document-indexes`' reason one store over (ADR-0423). Measured on PG 16 as the shipped serving
+ * role, the column store's boot DDL raised at its first statement (`CREATE SCHEMA IF NOT EXISTS`,
+ * `permission denied for database`), and every later statement is refused to a non-owner even when
+ * its object exists — `CREATE TABLE IF NOT EXISTS` by schema privilege, `ADD COLUMN IF NOT EXISTS`
+ * and `CREATE INDEX IF NOT EXISTS` by ownership — so the API cannot apply it and only verifies.
+ */
+export interface ColumnSchemaOptions {
+  readonly pack: string | null;
+  readonly manifestPath: string | null;
+  readonly schema: string | null;
+  /** Roles granted USAGE on the schema and the four DML privileges on every planned table. */
+  readonly grantTo: readonly string[];
+  readonly help: boolean;
+}
+
+const ROLE_NAME = /^[A-Za-z_][A-Za-z0-9_$]{0,62}$/;
+
+/** Parses the argv *after* the `column-schema` token. */
+export function parseColumnSchemaArgs(argv: readonly string[]): ColumnSchemaOptions {
+  let pack: string | null = null;
+  let manifestPath: string | null = null;
+  let schema: string | null = null;
+  const grantTo: string[] = [];
+  let help = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === undefined) continue;
+    const next = argv[i + 1];
+    const consumed = (): number => (isInline(arg) ? 0 : 1);
+    if (arg === "--help" || arg === "-h") {
+      help = true;
+    } else if (arg === "--pack" || arg.startsWith("--pack=")) {
+      pack = takeValue(arg, next, "--pack");
+      i += consumed();
+    } else if (arg === "--manifest" || arg.startsWith("--manifest=")) {
+      manifestPath = takeValue(arg, next, "--manifest");
+      i += consumed();
+    } else if (arg === "--schema" || arg.startsWith("--schema=")) {
+      schema = takeValue(arg, next, "--schema");
+      i += consumed();
+    } else if (arg === "--grant-to" || arg.startsWith("--grant-to=")) {
+      const role = takeValue(arg, next, "--grant-to");
+      if (!ROLE_NAME.test(role)) {
+        throw new CliUsageError(`--grant-to: '${role}' is not a role name (letters, digits, _ and $)`);
+      }
+      if (!grantTo.includes(role)) grantTo.push(role);
+      i += consumed();
+    } else {
+      throw new CliUsageError(`unknown argument: ${arg}`);
+    }
+  }
+  if (!help) {
+    if (pack === null && manifestPath === null) {
+      throw new CliUsageError("one of --pack or --manifest is required");
+    }
+    if (pack !== null && manifestPath !== null) {
+      throw new CliUsageError("--pack and --manifest are mutually exclusive");
+    }
+  }
+  return { pack, manifestPath, schema, grantTo, help };
+}
+
+export const columnSchemaHelpText = `operate-server column-schema — apply --store pg-columns' tables as the owner
+
+Usage:
+  operate-server column-schema --pack <name> [--schema <name>] [--grant-to <role>]...
+  operate-server column-schema --manifest <file.json> [--schema <name>] [--grant-to <role>]...
+
+Creates and migrates the per-entity tables --store pg-columns serves from (the
+same DDL the API applied at boot before it connected as a role that owns
+nothing), then grants each --grant-to role USAGE on the schema and SELECT,
+INSERT, UPDATE and DELETE on every planned table. Run it as the schema's OWNER
+(the role that runs migrate), before the API boots, for the pack the API
+serves: Postgres refuses CREATE TABLE IF NOT EXISTS and ADD COLUMN IF NOT EXISTS
+to a non-owner even when the object exists, so the API only verifies the schema
+and refuses at boot, naming what is missing, when it does not match the
+manifest. Idempotent. Uses standard PG* env vars for the connection.
+
+Exits 1 when the DDL or a grant fails, 2 on a usage error, 0 otherwise. A unique
+index that existing duplicate rows prevent is reported and does not fail it.
+
+Options:
+  --pack <name>        Built-in vertical pack: ${BUILTIN_PACK_NAMES.join(", ")}
+  --manifest <file>    Path to a resolved manifest JSON document
+  --schema <name>      Schema holding the entity tables (default public)
+  --grant-to <role>    A role to grant DML to (repeatable); none grants nothing
+  -h, --help           Show this help
+`;
 
 export const pruneHelpText = `operate-server prune-links — remove a tenant's dangling m2m association links
 
@@ -2201,13 +3876,31 @@ Usage:
 
 Reads the scope's meta.forensic_chain_entries with a signer-free reader, folds the
 hash chain from genesis, and verifies each entry's Ed25519 signature against the
-public key resolved from the crypto-pg key registry (meta.crypto_keys). Read-only;
-exits 0 when valid, 1 when integrity or a signature fails. Uses standard PG* env vars.
+public key resolved from the crypto-pg key registry (meta.crypto_keys). Read-only.
+
+It also audits the scope's whole anchor table, meta.forensic_chain_checkpoints, and
+reports that beneath the chain's own verdict — every row, not the newest one, so a
+checkpoint row the contract refuses is found wherever it sits (ADR-0375). Exits 0
+only when the chain verifies AND that audit found nothing AND it read the whole
+table; a scan the ceiling stopped did not read everything, and an exit code has no
+third answer for that.
 
 With --from-checkpoint, verifies only the suffix after the scope's latest persisted
 checkpoint (bounded cost for long chains) — integrity anchored at the checkpoint's
-root hash, signatures over just the suffix; falls back to a full verify when no
-checkpoint exists yet.
+root hash, signatures over just the suffix. It falls back to a full verify in four
+cases, not one: no checkpoint for this scope yet, an anchor recording no verified
+prefix, an anchor predating the provenance column, and an anchor this binary cannot
+read. The header names which.
+
+Whether a checkpoint's root hash is compared against the chain entry at its
+sequence turns on one thing: was the prefix read? A fold from genesis reads it and
+asks, so the full mode asks — and so do all four of the --from-checkpoint fallbacks
+above, since each of them folds from genesis. The one path that does not ask is a
+bounded verify over an anchor it admitted, which by definition did not read the
+prefix. A full fold over a chain holding a row this binary cannot read does not ask
+either, because a correspondence computed from an incomplete chain would blame the
+wrong table (ADR-0375). The audit says which case it is on its own line rather than
+going quiet.
 
 Options:
   --tenant <uuid>      Tenant chain to verify (one of this or --platform)
@@ -2226,10 +3919,14 @@ Usage:
 
 Subcommands (each takes --help):
   prune-links          Remove a tenant's dangling m2m links
+  document-indexes     Build --store pg's unique indexes as the table owner (before the API)
+  column-schema        Apply --store pg-columns' tables and grants as the owner (before the API)
   verify-chain         Verify the audit chain's links, signatures and anchors
   replay               Re-derive each subsystem's projections from its log and report drift
   rekey                Move one tenant's at-rest column key to a fresh random data key
+  backfill-bill-withholding  Stamp legacy bills' withholding from their posted -GL entries
   set-credential       Set a user's login password (the bootstrap path; no mail channel)
+  ai-pseudonym-lookup  Name the tenant an AI provider's report means by its ctp_ pseudonym
 
 Manifest source (exactly one):
   --pack <name>        Built-in vertical pack: ${BUILTIN_PACK_NAMES.join(", ")}
@@ -2247,6 +3944,14 @@ Options:
                        says otherwise. Not applicable to pg-columns, which
                        encrypts (set COLUMN_ENCRYPTION_SECRET in the
                        environment -- never argv, which ps can read).
+  --allow-dangling-references
+                       On --store pg, keep storing a reference to a record that
+                       does not exist and deleting a record others reference.
+                       Off by default: such a write is refused 422 (or 500 when
+                       the server wrote the reference), a restrict delete 409,
+                       and cascade / set_null deletes apply as the column
+                       store's foreign keys do. Declared unique fields stay
+                       enforced either way.
   --allow-cursor-disclosure
                        Serve plaintext keyset cursors on a list whose abac
                        policy filters rows. Off by default: nextCursor is
@@ -2257,6 +3962,25 @@ Options:
                        the environment (never argv) to seal them instead; this
                        flag only accepts the disclosure, and does not suppress
                        sealing when a secret is set.
+  ${ALLOW_UNCOVERED_SETTLEMENT_FLAG}
+                       Let a document be marked paid while completed payments do
+                       not cover its total. Off by default: the aging report
+                       drops a document that is not open, so it then shows
+                       nothing owed while the GL control account still carries
+                       the residual, and nothing reconciles the two. An
+                       uncovered document is recoverable -- record the payment
+                       and the two views agree -- which is why this is a flag
+                       and not a refusal with no way past it. The boot survey
+                       reports which documents are unguarded either way.
+  --segregation-of-duties
+                       Refuse an approve-class transition (approve, post,
+                       mark_paid, reimburse, Payment.complete) fired by the
+                       person recorded as the record's creator (422
+                       maker_cannot_approve). A record with no recorded creator
+                       -- created before creators were stamped, or by an api-key
+                       naming no person -- is refused too, because nothing shows
+                       a second person checked it. Off by default: a single-user
+                       tenant has no second person.
   --column-key-mode <m>
                        How the at-rest column key is obtained: derived | envelope
                        (default derived). derived recomputes it per tenant from
@@ -2279,18 +4003,56 @@ Options:
                        'Wrong key or corrupt data' and its WRITES would store
                        new values under the old key. Lower it before a rekey,
                        or quiesce the tenant for the window.
+  ${COLUMN_KEY_SURVEY_CEILING_FLAG} <n>
+                       How many tenants the boot column-key survey reads one at
+                       a time when this role is confined by row-level security
+                       (${COLUMN_KEY_SURVEY_CEILING_BOUNDS.min.toString()}..${COLUMN_KEY_SURVEY_CEILING_BOUNDS.max.toString()}, default ${PER_TENANT_SURVEY_CEILING.toString()}). Past it the rest are
+                       reported as unexamined, never as consistent, and the line
+                       says where it stopped. Each tenant costs up to four round
+                       trips (two for the key survey, two for the ciphertext
+                       scan; ~3.5 s per 10,000 tenants on loopback), so raising
+                       it lengthens every pg-columns boot.
   --schema <name>      Postgres schema for the entity store (default meta;
                        public for pg-columns)
   --scheme <proto>     Default request scheme: http | https (default http)
   --api-key <spec>     API key binding key:role:tenant[:principalId] (repeatable;
                        the token IS a credential and argv is readable via ps, so
                        prefer OPERATE_API_KEY_SPECS — newline/comma-separated)
+  --hmac-key <spec>    HMAC request-signing key keyId:role:tenant:principalId
+                       (repeatable; all four fields required). The key id is NOT
+                       a credential — it travels in the clear in every signed
+                       request — so argv is fine; the secret is
+                       REQUEST_SIGNING_SECRET in the environment. Declaring a
+                       key with no secret set refuses the boot. principalId must
+                       be a provisioned meta.users UUID: unlike --api-key there
+                       is no bare form and no shared placeholder principal.
+  --mtls-client <spec> Enrolled client certificate
+                       fingerprint:role:tenant:principalId (repeatable; all four
+                       fields required). The fingerprint is the certificate's
+                       sha256 as 64 hex chars — openssl x509 -outform der |
+                       openssl dgst -sha256. Nothing here is secret, so there is
+                       no environment route: a fingerprint is derived from what
+                       the client presents to everyone. Requires
+                       --trusted-edge-client-cert, without which the forwarded
+                       fingerprint is dropped and the enrolment cannot match.
+  --trusted-edge-client-cert
+                       Believe this request's forwarded facts: the edge performs
+                       mutual TLS and OVERWRITES CrossEngin-Client-Cert-Sha256,
+                       CrossEngin-Tls-Version and x-forwarded-*. Without it those
+                       headers are dropped, because a caller can set any of them.
+                       Legitimate on its own: it governs client IPs and the TLS
+                       floor whether or not any certificate is enrolled.
   --jwks-key <spec>    JWKS public key kid:base64-ed25519-pubkey (repeatable)
   --jwks-file <file>   JSON [{kid, publicKeyBase64}, ...] of the IdP's keys
   --jwks-url <url>     Remote JWKS endpoint (cached, refetched on kid rotation)
   --jwks-refresh-ms <n> Background JWKS refresh interval (with --jwks-url; >=1000)
   --jwt-issuer <iss>   Expected JWT issuer (required with a JWKS)
   --jwt-audience <aud> Expected JWT audience (required with a JWKS)
+  --jwt-optional-claim <claim>
+                       Accept a bearer token that OMITS this claim (repeatable; one of
+                       ${REQUIRED_JWT_CLAIMS.join(", ")}). Every one is required by default, and a
+                       present-but-unusable value is refused either way. The boot line
+                       names what each relaxation costs. Needs --credential-login or a JWKS
   --credential-login   Mount POST /v1/auth/token, which turns a password into a session
                        token the gateway's own JWKS stage verifies. Needs a Postgres
                        store, --jwt-issuer, --jwt-audience, and ${CREDENTIAL_PEPPER_VAR}
@@ -2309,14 +4071,34 @@ Options:
                        for you: a threshold of 1 locks a real user out on one typo
   --login-lockout-seconds <n>
                        How long that lock lasts (>= ${MIN_LOGIN_LOCKOUT_SECONDS.toString()}, default ${DEFAULT_LOGIN_LOCKOUT_SECONDS.toString()})
+  --min-password-length <n>
+                       Shortest password a credential route or set-credential accepts
+                       (${MIN_MIN_PASSWORD_LENGTH.toString()}..${MAX_PASSWORD_LENGTH.toString()}, default ${DEFAULT_MIN_PASSWORD_LENGTH.toString()}; requires --credential-login).
+                       Checked when a password is set, never at login, so an
+                       existing shorter password works until it is changed
+  --allow-weak-api-keys
+                       Boot although an api-key token's estimated entropy is under
+                       the floor (refused otherwise; announced at boot)
+  --idp-platform-roles Let a bearer token signed by a key this deployment does not
+                       mint with (--jwks-key/--jwks-file/--jwks-url) carry a platform
+                       role. Off, such a token's platform roles are removed, so an
+                       IdP's scope cannot grant tenant provision or deletion
   --license <file>     Offline Ed25519 license token file (on-prem entitlement)
   --license-key <b64>  Licensor Ed25519 public key, base64 (required with --license)
   --stripe-webhook-secret <s>  Enable POST /v1/webhooks/stripe → billing_subscriptions
-                       (needs --store pg|pg-columns; also enforces the subscription gate)
+                       (needs --store pg|pg-columns). Writes snapshots and gates nothing;
+                       see --stripe-entitlement-gate. Prefer STRIPE_WEBHOOK_SECRET in the
+                       environment: argv is readable via ps. Both may be set only if they
+                       agree
+  --stripe-entitlement-gate  Gate every tenant's entity requests, reads included, on its
+                       meta.billing_subscriptions row (402 no_subscription when absent).
+                       Needs the webhook secret and a pg store, and not --license. Turn it
+                       on once the [entitlement] boot line counts 0 tenants without a row
   --plan-catalog <file>  Plan-catalog JSON {plans:[...]} resolving webhook record caps
-                       by plan/price id (requires --stripe-webhook-secret)
+                       by plan/price id (requires a webhook secret, flag or environment)
   --stripe-api-key <sk>  Stripe secret key — enables POST /v1/meta/billing-portal
-                       (needs --store pg|pg-columns + --billing-portal-return-url)
+                       (needs --store pg|pg-columns + --billing-portal-return-url).
+                       Prefer STRIPE_API_KEY in the environment, for the same reason
   --billing-portal-return-url <url>  Where Stripe returns the customer after the portal
   --schedule-ms <n>    Cron scheduler tick interval (ms, >=1000) — enqueues the
                        manifest's scheduled jobs into job_runs (needs --store pg|pg-columns)
@@ -2402,6 +4184,23 @@ Options:
                        pg deduplicates a sequential retry fleet-wide; two CONCURRENT retries of one
                        key can still both execute (there is no reserve step). Needs --store pg or
                        pg-columns
+  --file-routes        Mount /v1/files over the S3-compatible bucket OBJECT_STORAGE_* names: request
+                       a presigned upload for an entity's file field, complete it, download, list,
+                       delete. Authorised by that field's grants. Needs --store pg or pg-columns and
+                       object storage configured; without it a file field refuses every value
+  --file-max-bytes <size>  Largest upload presigned (default 25mb, ceiling 5gib)
+  --file-content-type <type>  An accepted upload type; repeatable (default pdf, jpeg, png, webp,
+                       csv, plain text)
+  --file-url-ttl-seconds <n>  Lifetime of a presigned URL, 60..3600 (default 300)
+  --retention-sweep    Prune operational tables hourly, per tenant, in batches: terminal job_runs
+                       older than 90 days (the newest run of each job is kept: it is the cron
+                       scheduler's memory), gateway_pipeline_executions and rate_limit_decisions
+                       older than 30, and finished notification_dispatches older than 365 -- which
+                       removes an old in-app notice from its reader's inbox, which is why this is
+                       opt-in. Never touches a retained or audit table. Needs a Postgres store
+  --retention <table>=<days|off>  Override one table's period (repeatable, 1..36500 days). Needs
+                       --retention-sweep. rate_limit_decisions may not be pruned sooner than
+                       gateway_pipeline_executions, which names its decision rows
   --gateway-execution-capture <rate>  Persist this fraction of PipelineExecution rows, which is what
                        gives GatewayReplayer anything to read. No default: ~2100 B/row incl. indexes
                        is ~6.6 TB/yr at 100 req/s and ~66 TB/yr at 1,000 req/s unsampled, so the
@@ -2419,6 +4218,62 @@ Options:
                        audience resolved to the empty set. Needs --store pg|pg-columns
   --platform-user-role <role>  Role permitted to administer the registry (repeatable, fail-closed).
                        Separate from --platform-admin-role, which administers tenants
+  --credential-admin-role <role>  Role permitted to set ANOTHER user's password, over
+                       POST /v1/platform/users/{id}/credential (repeatable, fail-closed: with no
+                       role the route is not mounted at all). Until this existed, setting a password
+                       needed shell access — 'set-credential' is a subcommand because there is no
+                       mail channel, which is right about the FIRST password and does not generalise
+                       past it, so onboarding broke at step 3 of 4. Its own grant and not
+                       --platform-user-role's: meta.users has no RLS, so this route's role check is
+                       the entire authorisation with no policy behind it. Requires
+                       --credential-login. The route refuses being aimed at the caller — changing
+                       your own password is POST /v1/account/password, which needs no grant and
+                       mounts with --credential-login
+  --incident-role <role>  Role permitted to manage incidents under /v1/platform/incidents (repeatable,
+                       fail-closed: with no role the routes are not mounted). Declare, assign roles,
+                       change severity, move the lifecycle, add notes, attest that an incident was
+                       communicated externally (which is what publiclyVisible means, and the
+                       attester is the credential), and draft, review, publish and attach the
+                       postmortem a sev1/sev2 closes on. Every write is recorded in meta.audit_log
+                       before it lands and needs a credential naming a person. Needs --store pg or
+                       pg-columns
+  --oidc-login         Mount OpenID Connect single sign-on (authorization code + PKCE):
+                       GET /v1/auth/oidc/start and POST /v1/auth/oidc/callback. The IdP's ID token
+                       (RS256, ES256 or EdDSA) is verified once at sign-in and exchanged for THIS
+                       deployment's own session token, so the gateway still accepts only its own
+                       tokens. Nobody is provisioned by a sign-in: the IdP subject must resolve to
+                       an existing active user (by a recorded link, else by an email_verified
+                       address in the tenant's allowed domains) with an active membership. Requires
+                       --credential-login, --oidc-redirect-uri and OIDC_SSO_SECRET in the
+                       environment (never argv). SAML and SCIM are not built
+  --oidc-redirect-uri <url>  The web app's SSO callback, e.g.
+                       https://app.example.com/api/auth/oidc/callback — register exactly this at
+                       every tenant's IdP. https, or http only to a loopback host
+  --oidc-admin-role <role>  Role permitted to configure a tenant's identity provider over
+                       GET/PUT/DELETE /v1/platform/tenants/{id}/oidc-provider (repeatable,
+                       fail-closed: with no role no route is mounted). Its own grant: whoever
+                       controls a tenant's issuer can sign in as any member it vouches for.
+                       Requires --oidc-login
+  --access-request-routes  Mount the public access-request intake (POST /v1/public/access-requests
+                       and GET /v1/public/access-requests/terms, unauthenticated) and the operator's
+                       routes under /v1/platform/access-requests. A request creates NOTHING; an
+                       approval creates the tenant, its first user, the membership, the password and
+                       the default settings in one transaction. Requires a Postgres store,
+                       --credential-login, --platform-admin, --platform-user-routes and
+                       --credential-admin-role, since an approval performs every act those grant.
+                       The intake opens only when ACCESS_REQUEST_TERMS_URL,
+                       ACCESS_REQUEST_PRIVACY_URL and ACCESS_REQUEST_TERMS_VERSION are all set in
+                       the environment; none set keeps it closed, some set refuses the boot
+  --access-request-max-pending <n>  Pending requests accepted before the intake answers 503
+                       queue_full (1..10000; default 200)
+  --access-request-ttl-hours <n>  Hours a pending request stays approvable before it expires
+                       (1..720; default 72)
+  --access-request-retention-days <n>  Days a decided request is kept before the hourly sweep
+                       deletes it (1..3650; default 30). The accepted terms outlive it in the
+                       tenant-creation audit row
+  --access-request-role <role>  Primary role an approved request's first user is granted unless
+                       the approver names one (default erp_admin); refused at approval unless the
+                       deployment's manifest declares it
   --preference-routes  Mount the per-user notification preference routes. Without them every user's
                        preferences are the built-in defaults for ever, so the consent half of
                        computeDispatchEligibility was unreachable. Needs --store pg|pg-columns
@@ -2426,30 +4281,111 @@ Options:
                        fail-closed). A body naming another user is refused, not ignored
   --preference-admin-role <role>  Additive on --preference-role: may set another user's preference,
                        recorded before the write so an unrecordable privileged write is refused
+  --flag-routes        Mount the feature-flag routes (ADR-0489): POST /v1/meta/flags/evaluate, which
+                       evaluates flag keys for the caller's own tenant and principal — the context
+                       comes from the credential, never the body — and applies an active kill switch,
+                       including one the SLO loop recorded. Needs --store pg|pg-columns and
+                       --flag-environment. meta.feature_flag_evaluations is never written
+  --flag-environment <env>  The environment this deployment evaluates in: preview, staging,
+                       production or sandbox. Required with --flag-routes; no default
+  --flag-evaluate-role <role>  Role permitted to evaluate flags for its own context (repeatable,
+                       fail-closed: none ⇒ every evaluation is refused)
+  --flag-admin-role <role>  Platform grant (repeatable) for /v1/platform/flags and
+                       /v1/platform/kill-switches: author flags and targeting rules, change status,
+                       arm, trigger and release kill switches. Every write is recorded in
+                       meta.audit_log before it lands and refused when it cannot be. Absent ⇒ those
+                       routes are not mounted
+  --agent-admin-role <role>  Role (repeatable) that may create and manage a tenant's agents at
+                       /v1/admin/agents (ADR-0501). An agent is an identity of its own with a token
+                       (x-api-key: cea_…), roles no wider than its creator's, and a server-side
+                       autonomy rule: reads run, creates and updates need a person's approval unless
+                       granted per agent and per entity, deletes and transitions always need a person,
+                       and every other route is person-only. Needs --store pg|pg-columns. Absent ⇒ no
+                       agent can be created and no agent token is accepted. Also mounts the approval
+                       inbox (/v1/approvals, ADR-0502): an agent files what it may not do alone, and a
+                       person whose own roles allow it approves (it then runs as that person) or rejects
+  --agent-runs         Run each agent's task on its schedule (ADR-0502): the server asks the AI model
+                       for one action at a time and carries it out as the agent, within the agent's
+                       step limit and monthly budget. Without it a task runs only when a person presses
+                       Run. Needs --agent-admin-role and an AI provider (--ai-design)
+  --agent-proposal-ttl-hours <n>  Hours an agent's proposal waits for a person before it expires
+                       (1-720; default 168)
   --tenant-status-gate  Enforce meta.tenants.status on EVERY request: a suspended, archived or
                        pending_deletion tenant is read-only and a deleted one is refused outright.
                        Without it the status is a column nothing on the request path reads, so a
                        tenant whose Article 17 erasure is queued goes on accepting writes into data
                        about to be destroyed. /v1/platform routes are exempt — they act on the
-                       deployment, not on the caller's tenant. Opt-in: a credential whose tenant has
-                       no meta.tenants row is refused 403, and a boot survey names those tenants
-                       before the first request. Needs --store pg|pg-columns
+                       deployment, not on the caller's tenant. ON by default on --store pg and
+                       pg-columns: a credential whose tenant has no meta.tenants row is refused 403,
+                       and a boot survey names those tenants before the first request. Explicitly
+                       passing it under --store memory is refused
+  --no-tenant-status-gate  Turn the gate off, announced at boot. Every tenant status is then
+                       unenforced on the request path
   --tenant-status-ttl-ms <ms>  How long a resolved tenant status is cached (1000..300000, default
                        30000). This is how long a state change takes to bite; the floor keeps the
                        gate off the per-request query path. With --tenant-status-gate
+  --pre-auth-rate-limit <requests>/<seconds>  Bound requests per (address, credential shape)
+                       BEFORE authentication, the login route included, per process; over it is
+                       429 with retry-after. Off by default: behind a proxy the address is the
+                       proxy's unless --trusted-edge-client-cert is passed (then the rightmost
+                       x-forwarded-for entry), so without it this is one budget shared by every
+                       caller
   --pack-catalog <file>  Marketplace pack-catalog JSON ({packs:[...]}) — enables the admin pack
                        routes GET /v1/admin/packs, POST /v1/admin/packs/install,
                        POST /v1/admin/packs/{id}/uninstall (needs --store pg|pg-columns)
   --marketplace-authoring  Enable the third-party authoring routes under /v1/authoring/packs —
-                       submit a signed pack version, review it, publish/withdraw (needs --store pg)
+                       submit a signed pack version, review it, publish/withdraw (needs --store pg).
+                       A submitted version is immutable: re-submitting one is 409 version_exists
+  --pack-publisher-key <namespace>:<authorKind>:<publicKeyBase64>  A publisher key the platform
+                       pins (repeatable; required by --pack-catalog and --marketplace-authoring).
+                       A pack must be signed by a registered key whose namespace covers its id, and
+                       its manifest may claim only the author kind registered with that key
+  --marketplace-platform-version <semver>  The platform version pack compatibility is checked
+                       against. Unknown without it, which refuses every pack whose envelope
+                       constrains the platform version
+  --pack-admin-role <role>  Role allowed to install and uninstall catalog packs for its tenant
+                       (repeatable; default erp_admin)
   --platform-admin     Expose the platform super-admin routes under /v1/platform — list/create/suspend/
                        archive/reactivate tenants + stats over meta.tenants (needs --store pg|pg-columns)
   --platform-admin-role <role>  Role allowed to call the /v1/platform routes (repeatable; default
                        platform_admin). Fail-closed: only these roles reach tenant management
+  --admin-role <role>  Role allowed to read and write THIS tenant's settings at
+                       GET/PUT /v1/admin/settings — the document-numbering overrides and the
+                       formatting defaults the UI renders from (repeatable; default erp_admin,
+                       which is the grant every deployment had when the role was hardcoded, so
+                       declaring nothing changes nothing). Separate from --platform-admin-role,
+                       which is cross-tenant and administers the tenant REGISTRY: a deployment can
+                       grant either without the other. Fail-closed — a caller holding none of
+                       these roles is 403 'admin role required' — and the settings routes are
+                       mounted on every deployment and deliberately outside the subscription gate,
+                       so a lapsed tenant can still open its billing screen. A declared role the
+                       served manifest does not define is WARNED about at boot and not refused:
+                       platform_admin is such a role on all seven packs and is a legitimate value
+                       here, so a refusal would refuse a correct deployment
+  --job-actor-role <role>  Role background job handlers act as when they write (repeatable, primary
+                       first; default erp_admin). A job's write runs through the same handler a
+                       request does — the manifest's grants, the write guards, the effects, the
+                       lifecycle rule and the audit row — so this role is authorized exactly as a
+                       person holding it would be; the audit row names the job run, never a person.
+                       A role the served manifest does not declare registers no job handler at all,
+                       said at boot. It is also the role the starter chart of accounts is written as
+                       (an approved access request, or POST
+                       /v1/platform/tenants/{id}/starter-chart), so it needs LedgerAccount create:
+                       erp_admin or controller in the shipped packs
+  --fx-rates-source ecb  Record daily exchange rates for erp-core-fx-rate-refresh (ADR-0503): the
+                       European Central Bank's reference rates, from each active currency into the
+                       tenant's functional currency (defaults.currency), as spot rates dated the
+                       ECB's own date. A date that already has a rate for the pair is left alone,
+                       and a currency the ECB does not quote is reported, never derived. Absent ⇒
+                       that job has no handler and is never enqueued
+  --fx-rates-url <url>  Read the rates document from this URL instead (https, or http to a loopback
+                       host). Needs --fx-rates-source
   --ai-design          Expose the in-product AI Architect under /v1/ai — POST a business description,
                        get a validated manifest proposal, activate it as the tenant's live system
-                       (needs --store pg|pg-columns + ANTHROPIC_API_KEY or OPENAI_API_KEY, optional
-                       OPENAI_BASE_URL for a self-hosted OSS model). Implies --per-tenant-manifests
+                       (needs --store pg|pg-columns and a provider, tried in this order:
+                       LOCAL_LLM_BASE_URL / OLLAMA_BASE_URL for a self-hosted model, then
+                       ANTHROPIC_API_KEY, then OPENAI_API_KEY with optional OPENAI_BASE_URL for any
+                       OpenAI-compatible host). Implies --per-tenant-manifests
   --ai-design-role <role>  Role allowed to call the /v1/ai routes (repeatable; default erp_admin +
                        platform_admin). Fail-closed
   --ai-model <id>      Model override for the AI designer (defaults per provider; passed through
@@ -2466,6 +4402,35 @@ Options:
   --ai-max-request-dollars <n>  Per-REQUEST USD ceiling, refused before the call rather than
                        discovered after it. The monthly ceiling still applies; this bounds one
                        prompt. Off by default
+  --ai-feature-ceiling <feature>=<usd>  Per-request USD ceiling for one AI assist feature
+                       (design_summary, refusal_explanation, record_query, import_mapping,
+                       document_extraction, anomaly_narrative, agent_step); repeatable. Each has a built-in
+                       default well below a design's; this overrides one
+  --ai-provider-timeout-ms <n>  Abort a provider call that sends nothing for this long (ms,
+                       1000-3600000; default 120000; or OPERATE_AI_PROVIDER_TIMEOUT_MS). An
+                       inactivity deadline, so a slow stream that keeps sending is never cut off
+  --ai-max-output-tokens <n>  Output budget of each design attempt (1024-32768; default 8192; or
+                       OPERATE_AI_MAX_OUTPUT_TOKENS). Lower it for a host whose per-minute token
+                       allowance counts max tokens; a design that does not fit fails truncated_json
+  --ai-model-price <in>:<out>[:<cachedIn>]  Declare the configured model's price, USD per million
+                       tokens; both ceilings are computed from it. Needed for a model the built-in
+                       catalogue does not price, and to correct a stale catalogue price (or
+                       OPERATE_AI_MODEL_PRICE; 0:0 declares a free model)
+  --ai-allow-unpriced-model  Serve a model with no catalogue or declared price. Its ceilings then
+                       admit every request; refused at boot without this flag or --ai-model-price
+  --ai-document-extraction-vendor  Declare that a supplier bill or receipt may be sent whole to the
+                       AI model when it runs outside this deployment (a vendor API or an unplaced
+                       base URL). Everything printed on it goes too: tax ids, bank details. Without
+                       it, reading a document is refused unless the model is self-hosted
+  --ai-provider-ref <provider:qualifier>  Where the AI provider runs, as a tenant residency
+                       profile's allowedLlmProviders names it (e.g. anthropic:us). A tenant whose
+                       profile does not list it is refused AI design; undeclared, every profiled
+                       tenant is refused
+  --ai-tenant-pseudonym keyed|off  What an AI design request carries to identify its tenant
+                       (default keyed): an opaque per-tenant id derived from
+                       CURSOR_ENCRYPTION_SECRET, or nothing. off keeps sealed cursors and lets the
+                       provider see no per-tenant identifier; the raw tenant id is never sent
+                       either way. Needs --ai-design
   --notification-template-routes  Expose template authoring under /v1/notification-templates —
                        draft, submit, approve/reject, retire (needs --store pg)
   --notification-template-author-role <r>  Role permitted to draft and submit (repeatable;
@@ -2518,15 +4483,44 @@ Options:
                        is ALWAYS the credential — a body naming one is refused, not ignored. Closes
                        ADR-0309's gap, where the web badge stood in recency for unread. Needs --store pg
   --read-state-role <r>  Role permitted to record its own read state and read its own unread count
-                       (repeatable). Default none ⇒ the routes refuse everyone
+                       (repeatable). Default none ⇒ the routes refuse everyone. Also grants listing
+                       one's OWN notices (GET /v1/meta/notifications), so the inbox and its badge
+                       share one grant; with none given, that list falls back to --ai-design-role
+                       and the boot line says so. The tenant-wide list stays --notification-audit-role
   --read-state-backfill-role <r>  Role permitted to assert source=system_backfill on the watermark
                        route (repeatable). Default none ⇒ nobody. ADDITIVE on top of
                        --read-state-role, which is checked first. A backfill marks a whole backlog
                        read in one call, so it is recorded BEFORE the write and an unrecordable one
                        is refused. Watermark only: a row-wise backfill is unbounded
-  --read-state-unread-scan <n>  Notices one unread answer may examine (1-${MAX_UNREAD_SCAN_LIMIT.toString()}, default ${DEFAULT_UNREAD_SCAN_LIMIT.toString()}).
-                       The answer reports examined + truncated, so a client renders "200+" rather
-                       than a quietly wrong total; an exact count needs a store-side anti-join
+  --subject-access-role <r>  Role permitted to export everything this tenant holds about one data
+                       subject (GDPR Art. 15 access / Art. 20 portability): POST
+                       /v1/meta/subject-access/export {entity, field, value}, where the field is
+                       marked dataSubject in the manifest. Repeatable; default none mounts nothing.
+                       The export never withholds: it refuses, naming them, when the role cannot read
+                       an entity or a classified field it would include. Needs --store pg or
+                       pg-columns and --credential-login; each export is recorded first, with the
+                       identifier as a keyed digest
+  --subject-access-ceiling <n>  Rows one export reads before it stops and says so (100..100000,
+                       default 10000)
+  --unusual-entries-role <r>  Role permitted to review unusual entries: GET /v1/meta/unusual-entries
+                       runs fixed rules (likely duplicate bills, manual journals posted off-hours or
+                       for large round amounts, overpaid invoices and bills, over-credited invoices)
+                       over records read through the caller's own grants, and POST .../narrative
+                       adds an AI-written summary (needs --ai-design). Read-only. Repeatable;
+                       default none mounts nothing
+  --unusual-entries-ceiling <n>  Rows one entity read takes before it stops and says so
+                       (100..100000, default 20000)
+  --unusual-entries-scan-hours <n>  Run the unusual-entries scan on its own every n hours
+                       (1..168) as --job-actor-role, and send each holder of an
+                       --unusual-entries-role one inbox notice per new set of findings; the notice
+                       carries a count and links to the review page. Needs --unusual-entries-role
+                       and a Postgres store; default none
+  --record-import      Mount POST /v1/meta/import/{analyze,suggest,preview}: read a CSV (comma-
+                       separated, up to 1 MiB and 2,000 rows; .xlsx is refused, export as CSV),
+                       propose a column-to-field mapping, and preview every row through the create
+                       handler's own checks. Nothing is written: the console posts each row as the
+                       signed-in person's own create. suggest asks the AI model about unmapped
+                       columns when --ai-design has a provider, and answers 503 otherwise
   --tenant-erasure-routes  Expose GET /v1/platform/tenants/{id}/schema and POST .../erase-schema —
                        survey exactly what a tenant's own schema holds, then drop it. ADR-0314 gave a
                        tenant its own schema and nothing removed it, so a GDPR Article 17 tombstone
@@ -2562,12 +4556,44 @@ Options:
   --deletion-stranded-after-ms <n>  How long a request must sit in_progress before an ABSENCE of
                        evidence is read as "never committed" (>=60000, default 3600000). A tombstone
                        naming the request is conclusive at any age; an absence never is
-  --deletion-capabilities <file>  JSON: one of "erases" | "retains" | "absent" for every one of the
-                       six deletion subsystems. REQUIRED by the deletion routes and the runner,
-                       because every default is wrong: "absent" signs an Article 17 proof that is
-                       silent about a place the tenant's data may still be, and that silence is the
-                       defect ADR-0317 was written for. It replaced a field read from the request
-                       BODY with [] as its default, so a remote caller chose the proof's reach
+  --deletion-subject-scope <s>  tenant | subject. What a verified Article 17 request erases.
+                       REQUIRED by --deletion-request-routes, with no default, because neither
+                       value is safe to assume. "tenant" says a request here means the whole
+                       tenant: every table carrying its id is emptied and its schema dropped, and
+                       the proof says tenant_deletion referencing the request — honest only where a
+                       tenant is one data subject, since otherwise one person's request destroys
+                       everyone else's data. "subject" is REFUSED: nothing in this platform scopes
+                       an erasure to a subject (register P1.4), so declaring it would make every
+                       verified request refuse. Before this flag the runner hardcoded
+                       data_subject_erasure over the tenant-wide erasure, so the question was
+                       answered wrongly inside the signed proof
+  --deletion-capabilities <file>  JSON: one of "erases" | "retains" | "absent" |
+                       "present_not_erased" for every one of the six deletion subsystems. REQUIRED
+                       by the deletion routes and the runner, because every default is wrong:
+                       "absent" signs an Article 17 proof that is silent about a place the tenant's
+                       data may still be, and that silence is the defect ADR-0317 was written for.
+                       It replaced a field read from the request BODY with [] as its default, so a
+                       remote caller chose the proof's reach.
+                       "present_not_erased" is what a deployment holding BACKUPS should declare.
+                       The other three forced it to lie: "erases" and "retains" keep the subsystem
+                       in scope and nothing in this binary can attest for backups, so every
+                       deletion refuses; "absent" is the only runnable value and it says "this
+                       deployment does not take backups" inside a cryptographic proof. The fourth
+                       leaves the attester requirement WITHOUT claiming the subsystem is not there,
+                       which is ADR-0317 inverted rather than an instance of it: it is a positive
+                       signed statement that the data is still held. Its horizon — "we hold it for
+                       35 days" — is deliberately not expressible yet; see the boot line
+  --deletion-capability <subsystem>=<disposition>  The same six-value declaration, inline and
+                       repeatable, mutually exclusive with --deletion-capabilities. Exists because
+                       the FILE had no route on a shipped deployment: the compose declares no
+                       volumes: key, so the only way one reached the container was a commit baked
+                       into an image layer, which costs a full install+build to change one word.
+                       Inline, the declaration sits in docker-compose.yml where a diff shows it and
+                       a test can fence it. All six or none — an incomplete set is refused naming
+                       what is missing, because silence may not answer the reach of an Article 17
+                       proof (ADR-0328) — and a repeated subsystem is refused rather than
+                       last-wins, since a disposition is one decision and argv order must not
+                       decide what a signed proof claims
   --deletion-escalation-config <file>  JSON ({severity?, category?, declaredBy?, alertPolicy}) —
                        declares an incident and pages when a deletion proof does not verify or two
                        tombstones name one request. These are the findings the forensic chain
@@ -2580,8 +4606,10 @@ Options:
                        irreversible and a boot is when a misconfiguration is most likely
   --deletion-runner-executed-by <a>  Actor unattended deletions execute as (default
                        system:deletion-runner)
-  --deletion-runner-approved-by <a>  Who authorised unattended execution (default
-                       system:retention-policy). Must differ from the executor
+  --deletion-grace-days <n>  Days a verified deletion request waits before the runner may
+                       execute it (0..90, default ${DEFAULT_DELETION_GRACE_DAYS.toString()}). Rejecting the request inside the window
+                       cancels it; the wait shortens itself so it can never cross the Article
+                       12(3) deadline. The approver is the principal who verified the request
   --deletion-runner-batch-size <n>  Requests the runner may take per tick (1..100, default 5).
                        Each one is a whole tenant's data, and they run serially
   --max-request-body-route <prefix>=<size>  Per-route override, longest path prefix winning
@@ -2592,10 +4620,37 @@ Options:
   --max-request-body <size>  Largest buffered request body — bytes or a size like 25mb (default
                        10mb, floor 1kb, ceiling 1gb). Not disableable; out-of-band values are
                        refused at boot rather than clamped
+  --pg-pool-max <n>    Database connections the serving pool holds (1..1000, default 10)
+  --pg-connect-timeout-ms <ms>  How long to wait to open a connection or for a free one in a full
+                       pool (1000..600000, or 0 to wait for ever; default 30000)
+  --pg-idle-timeout-ms <ms>  Close a pooled connection idle this long (1000..3600000, or 0 for
+                       never; default 10000)
+  --pg-statement-timeout-ms <ms>  Per-session statement_timeout (1000..86400000, or 0 to leave the
+                       server's default; default 300000). An Article 17 erasure of a very large
+                       tenant runs single DELETEs that can exceed it — raise it or set 0
+  --pg-lock-timeout-ms <ms>  Per-session lock_timeout (100..86400000, or 0; default 60000)
+  --pg-idle-in-transaction-timeout-ms <ms>  Per-session idle_in_transaction_session_timeout
+                       (1000..86400000, or 0; default 60000). All six bound the serving connection
+                       only and are printed at boot; migrate and the operator subcommands
+                       (rekey, replay, verify-chain, prune-links, set-credential) run unbounded
+  --http-headers-timeout-ms <ms>  How long a client may take to send the request head (1000..600000,
+                       default 60000)
+  --http-request-timeout-ms <ms>  How long a client may take to send the whole request (1000..3600000,
+                       default 300000; must not be below the headers timeout)
+  --http-keep-alive-timeout-ms <ms>  Idle keep-alive before the server closes a socket (1000..600000,
+                       default 125000, longer than Caddy's 2-minute upstream idle so the proxy never
+                       reuses a socket this server is closing)
+  --http-max-connections <n>  Open sockets the listener accepts (1..1000000, default 4096)
+  --shutdown-grace-ms <ms>  On SIGTERM, how long in-flight requests may finish before their sockets
+                       are closed (0..300000, default 8000, inside Docker's 10 s stop timeout); the
+                       database pool is closed after them. All five are printed at boot
   --design-review      Expose the platform design-review queue (/v1/platform/design-reviews)
   --design-review-role <r>  Role permitted to decide reviews (repeatable; default platform_admin)
   --require-design-review   Require platform approval before a tenant activates a proposal
                        (implies --design-review)
+  --allow-design-self-approval  Let the principal that requested a design approve it. Off by
+                       default: the requester is refused 403 designer_cannot_approve. For a
+                       deployment run by one person; said at boot either way
   --per-tenant-manifests  Serve each tenant's activated custom manifest (meta.operate_tenant_manifests),
                        falling back to the boot pack for tenants without one (needs --store pg|pg-columns)
   --region <id>        This instance's serving region (e.g. eu-central) — with --residency-file,
@@ -2627,11 +4682,20 @@ Options:
                        framework (SOC 2 / HIPAA / …) from live control-evidence (encryption coverage, DR
                        readiness, sealed access reviews, tamper-evident audit chain) and persists a sealed
                        report per framework (needs --store pg)
-  --audit-chain-config <file>  JSON audit-chain config ({schema?, actorReference?, privateKeyBase64,
-                       publicKeyBase64, outcomes?, operations?, sampleRate?, tenantOverrides?}) — appends a
-                       signed, hash-linked audit-log entry per (sampled/filtered) request into the
-                       tamper-evident chain and registers its sealing key in the key registry (needs
-                       --store pg)
+  --audit-chain-config <file>  JSON audit-chain POLICY, with the keypair now optional ({schema?,
+                       actorReference?, privateKeyBase64?, publicKeyBase64?, outcomes?, operations?,
+                       sampleRate?, tenantOverrides?}) — appends a signed, hash-linked audit-log
+                       entry per (sampled/filtered) request into the tamper-evident chain and
+                       registers its sealing key in the key registry (needs --store pg).
+                       The signing key's own route is the ENVIRONMENT: set AUDIT_CHAIN_SIGNING_KEY
+                       to a base64 Ed25519 seed and the public half is derived, so there is one
+                       value and not two and nothing can state the pair inconsistently. The
+                       variable alone turns the chain on, so no file is needed for the defaults.
+                       Until it existed this flag was the only route to the seed, and no shipped
+                       compose could pass a file — so nothing was anchored anywhere. Both sources
+                       may carry a key only if they state the SAME one (compared by fingerprint);
+                       a disagreement is refused by name, because whichever won would decide the
+                       fingerprint every entry announces
   --checkpoint-config <file>  JSON checkpoint config ({schema?, intervalMs?, checkpointedBy?, tenants?,
                        includePlatform?, allTenants?, tenantStatuses?}) — periodically anchors a chain
                        checkpoint per tenant (allTenants: every active tenant from the live registry,
@@ -2639,6 +4703,13 @@ Options:
                        includePlatform defaults to TRUE and is paired with the integrity proof's: the
                        proof's truncation check has no witness without a checkpoint
                        (needs --store pg + --audit-chain-config)
+  --checkpoints        Mount the checkpoint scheduler with no file: the schema's own defaults plus
+                       allTenants, over every tenant status rather than only 'active'. A boolean
+                       rather than a documented empty file because an empty config resolves to the
+                       PLATFORM chain alone — and on a deployment with no escalation flag that
+                       chain is empty, so the pass anchors nothing, verifies nothing and prints
+                       nothing. Measured live: 0 anchors / 0 verdicts / 0 log lines against
+                       4 / 4 / 8 with allTenants. Mutually exclusive with --checkpoint-config
   --integrity-proof-config <file>  JSON integrity-proof config ({schema?, intervalMs?, verifiedBy?,
                        tenants?, includePlatform?, allTenants?, tenantStatuses?, auditRowLimit?,
                        fromCheckpoint?, recordVerdict?, escalation?}) — periodically runs BOTH
@@ -2650,6 +4721,14 @@ Options:
                        includePlatform defaults to TRUE: three escalators write platform-scope rows,
                        so leaving it off meant writing rows nothing verified
                        (needs --store pg + --audit-chain-config)
+  --integrity-proof    Mount the integrity proof with no file: --checkpoints' sibling, same
+                       literal, same reason. No escalation block, so a deployment that wants a page
+                       declares the alert policy itself. Mutually exclusive with
+                       --integrity-proof-config
+  --integrity-proof-full-every <n>  Fold the whole chain on the first pass after boot and every
+                       Nth pass per scope, even where a signed checkpoint would keep the pass
+                       bounded (default 24, a day at the hourly interval; 0 never). Needs
+                       --integrity-proof; the config file's field is fullFoldEveryPasses
   --audit-sampling-refresh-ms <n>  Refresh interval (ms, >=1000) for live per-tenant audit sampling read
                        from meta.operate_tenant_settings (overrides the config map without a redeploy);
                        enables the live policy cache (needs --store pg + --audit-chain-config)
@@ -2797,7 +4876,7 @@ Scope (exactly one, no default):
   --all-tenants        Every active tenant from meta.tenants, one pass each, plus the platform
   --platform           The platform (null-tenant) scope only
 
-Subsystems (repeatable; default is every subsystem the chosen scope can serve):
+Subsystems (repeatable; default is every wired subsystem the chosen scope can serve — an explicit --subsystem runs as asked):
   dr, slo, access_reviews, gateway, incidents, workflow
 
   Not every subsystem can serve every scope, and this is read off the catalog rather than chosen:
@@ -2840,6 +4919,7 @@ export function parseRekeyArgs(argv: readonly string[]): RekeyOptions {
   let schema: string | null = null;
   let dataSchema: string | null = null;
   let allowLiveRekey = false;
+  let rewrapKek = false;
   let columnKeyTtlMs: number | null = null;
   let format: "human" | "json" = "human";
   let help = false;
@@ -2867,6 +4947,8 @@ export function parseRekeyArgs(argv: readonly string[]): RekeyOptions {
       i += consumed();
     } else if (arg === "--allow-live-rekey") {
       allowLiveRekey = true;
+    } else if (arg === "--rewrap-kek") {
+      rewrapKek = true;
     } else if (arg === COLUMN_KEY_TTL_FLAG || arg.startsWith(`${COLUMN_KEY_TTL_FLAG}=`)) {
       const raw = takeValue(arg, next, COLUMN_KEY_TTL_FLAG);
       const n = Number(raw);
@@ -2909,6 +4991,13 @@ export function parseRekeyArgs(argv: readonly string[]): RekeyOptions {
     if (confirmTenantId.toLowerCase() !== tenantId.toLowerCase()) {
       throw new CliUsageError("--confirm-tenant must equal --tenant");
     }
+    // A re-wrap changes no column key, so the hatch for a live rekey has nothing to admit there;
+    // accepting it silently would let an operator believe the two runs are one.
+    if (rewrapKek && allowLiveRekey) {
+      throw new CliUsageError(
+        "--rewrap-kek changes no column key, so --allow-live-rekey has nothing to allow; drop it",
+      );
+    }
   }
 
   return {
@@ -2918,11 +5007,171 @@ export function parseRekeyArgs(argv: readonly string[]): RekeyOptions {
     schema,
     dataSchema,
     allowLiveRekey,
+    rewrapKek,
     columnKeyTtlMs,
     format,
     help,
   };
 }
+
+/**
+ * Parses the argv *after* the `backfill-bill-withholding` token.
+ *
+ * `--store` and the scope have **no default**. Both decide which rows the pass examines, and a wrong
+ * one does not fail: the document store's table and the column store's tables are both present on a
+ * deployment that has switched, so the wrong store answers "no bill to stamp" having read the wrong
+ * rows (ADR-0328's rule — silence must not decide what a maintenance pass covers).
+ */
+export function parseBillWithholdingBackfillArgs(argv: readonly string[]): BillWithholdingBackfillOptions {
+  let pack: string | null = null;
+  let manifestPath: string | null = null;
+  let store: "pg" | "pg-columns" | null = null;
+  let schema: string | null = null;
+  let tenantId: string | null = null;
+  let allTenants = false;
+  let plan = false;
+  let auditChainConfig: string | null = null;
+  let format: "human" | "json" = "human";
+  let help = false;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === undefined) continue;
+    const next = argv[i + 1];
+    const consumed = (): number => (isInline(arg) ? 0 : 1);
+    if (arg === "--help" || arg === "-h") {
+      help = true;
+    } else if (arg === "--pack" || arg.startsWith("--pack=")) {
+      pack = takeValue(arg, next, "--pack");
+      i += consumed();
+    } else if (arg === "--manifest" || arg.startsWith("--manifest=")) {
+      manifestPath = takeValue(arg, next, "--manifest");
+      i += consumed();
+    } else if (arg === "--store" || arg.startsWith("--store=")) {
+      const raw = takeValue(arg, next, "--store");
+      if (raw !== "pg" && raw !== "pg-columns") {
+        throw new CliUsageError(`invalid --store: ${raw} (pg|pg-columns; the in-memory store holds no legacy bill)`);
+      }
+      store = raw;
+      i += consumed();
+    } else if (arg === "--schema" || arg.startsWith("--schema=")) {
+      schema = takeValue(arg, next, "--schema");
+      i += consumed();
+    } else if (arg === "--tenant" || arg.startsWith("--tenant=")) {
+      tenantId = takeValue(arg, next, "--tenant");
+      i += consumed();
+    } else if (arg === "--all-tenants") {
+      allTenants = true;
+    } else if (arg === "--plan") {
+      plan = true;
+    } else if (arg === "--audit-chain-config" || arg.startsWith("--audit-chain-config=")) {
+      auditChainConfig = takeValue(arg, next, "--audit-chain-config");
+      i += consumed();
+    } else if (arg === "--format" || arg.startsWith("--format=")) {
+      const raw = takeValue(arg, next, "--format");
+      if (raw !== "human" && raw !== "json") {
+        throw new CliUsageError(`invalid --format: ${raw} (human|json)`);
+      }
+      format = raw;
+      i += consumed();
+    } else {
+      throw new CliUsageError(`unknown argument: ${arg}`);
+    }
+  }
+
+  if (!help) {
+    if (pack === null && manifestPath === null) {
+      throw new CliUsageError("one of --pack or --manifest is required: the pack the serving API runs");
+    }
+    if (pack !== null && manifestPath !== null) {
+      throw new CliUsageError("--pack and --manifest are mutually exclusive");
+    }
+    if (store === null) {
+      throw new CliUsageError("backfill-bill-withholding requires --store pg|pg-columns: the store the API serves from");
+    }
+    if (tenantId === null && !allTenants) {
+      throw new CliUsageError("backfill-bill-withholding requires exactly one of --tenant <uuid> or --all-tenants");
+    }
+    if (tenantId !== null && allTenants) {
+      throw new CliUsageError("--tenant and --all-tenants are mutually exclusive");
+    }
+    if (tenantId !== null && !TENANT_ID_RE.test(tenantId)) {
+      throw new CliUsageError(`invalid --tenant: ${tenantId}`);
+    }
+  }
+
+  return {
+    pack,
+    manifestPath,
+    store: store ?? "pg",
+    schema,
+    tenantId,
+    allTenants,
+    plan,
+    auditChainConfig,
+    format,
+    help,
+  };
+}
+
+export const billWithholdingBackfillHelpText = `operate-server backfill-bill-withholding — stamp legacy bills' withholding from their posted -GL entries
+
+Usage:
+  operate-server backfill-bill-withholding --pack <name> --store pg|pg-columns --tenant <uuid> [--plan] [options]
+  operate-server backfill-bill-withholding --pack <name> --store pg|pg-columns --all-tenants [--plan] [options]
+
+Why: bill recognition has always posted accounts payable net of withholding, and a bill approved
+before the server stamped withholding_total records the withheld amount nowhere, so a bill paid at
+the net never settles. The field is server-owned, so no client and no transition can supply it.
+This pass reads each approved, overdue or paid bill's posted <bill_number>-GL entry and stamps
+withholding_total = total - the accounts-payable control line, accepted only when that equals the
+sum of the entry's "Withholding (...)" lines. Amounts are read in the bill's own currency (debit and
+credit, never the functional columns), and lines are matched by description, never by account: an
+older server posted uncoded withholding to the input-tax account.
+
+Each bill is stamped in its own transaction under its row lock, with one meta.audit_log row in the
+same transaction; if the row cannot be written the stamp rolls back. A refused bill is named with
+the reason and the pass goes on. A bill already carrying the same figure is left alone, so re-running
+is safe and catches bills approved while the upgrade rolled out. It never settles a bill: it reports
+whether completed payments now cover what is owed, and mark_paid then does the rest.
+
+Bills whose withholding was entered by a manual journal carry no "Withholding (...)" lines and are
+left alone (reported as nothing to stamp, never stamped with a guess). So is a bill whose total is
+zero, for which recognition posted nothing.
+
+A payment completed while the pass runs is judged against the unstamped bill, because payment
+application does not wait on the pass's row lock; re-run to re-check the coverage of bills paid
+meanwhile.
+
+Required:
+  --pack <name>            Built-in vertical pack the API serves: ${BUILTIN_PACK_NAMES.join(", ")}
+  --manifest <file>        ...or a resolved manifest JSON document (exactly one of the two)
+  --store pg|pg-columns    The store the API serves from (no default: the wrong store reads the
+                           wrong rows and reports nothing to stamp)
+  --tenant <uuid>          One tenant, or
+  --all-tenants            every tenant in meta.tenants that is active, suspended or archived
+
+Options:
+  --plan                   Report what would be stamped and write nothing
+  --schema <name>          The --schema the API runs with (default: meta for the document store,
+                           public for the column store, meta for the audit trail)
+  --audit-chain-config <file>  The API's chain file, if it uses one; otherwise AUDIT_CHAIN_SIGNING_KEY
+                           anchors the audit rows. With neither they are written unanchored and the
+                           report says so
+  --format human|json      Output format (default human)
+
+Run it as the role the API serves as (crossengin_app): every read and write sets the bill's tenant
+context. On --store pg-columns, run 'operate-server column-schema' as the owner first, or this
+refuses schema_not_provisioned; a pack whose Bill, JournalEntry, JournalLine or Payment carries an
+at-rest-encrypted column is refused encrypted_column_unsupported. A tenant serving its own activated manifest is refused rather
+than read through the deployment's pack: those tenants are NOT covered by this pass, their legacy
+bills stay unstamped, and they are refused on every run. Postgres: standard PG* env vars.
+
+Exit: 0 when nothing was refused (a plan or a clean pass, including a re-run with nothing left to
+do); 1 when the run, a tenant or any bill was refused, which includes every --all-tenants run on a
+deployment with a tenant serving its own manifest (a --tenant run reports only the tenant it names);
+2 on a usage error.
+`;
 
 /**
  * Parses the argv *after* the `set-credential` token.
@@ -2939,6 +5188,7 @@ export function parseSetCredentialArgs(argv: readonly string[]): SetCredentialOp
   let schema: string | null = null;
   let format: "human" | "json" = "human";
   let help = false;
+  let minPasswordLength: number | null = null;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -2947,6 +5197,9 @@ export function parseSetCredentialArgs(argv: readonly string[]): SetCredentialOp
     const consumed = (): number => (isInline(arg) ? 0 : 1);
     if (arg === "--help" || arg === "-h") {
       help = true;
+    } else if (arg === "--min-password-length" || arg.startsWith("--min-password-length=")) {
+      minPasswordLength = parseMinPasswordLength(takeValue(arg, next, "--min-password-length"));
+      i += consumed();
     } else if (arg === "--user" || arg.startsWith("--user=")) {
       userId = takeValue(arg, next, "--user");
       i += consumed();
@@ -2991,7 +5244,14 @@ export function parseSetCredentialArgs(argv: readonly string[]): SetCredentialOp
       `--user and --confirm-user differ (${userId} vs ${confirmUserId})`,
     );
   }
-  return { userId, confirmUserId, schema, format, help: false };
+  return {
+    userId,
+    confirmUserId,
+    schema,
+    format,
+    help: false,
+    ...(minPasswordLength !== null ? { minPasswordLength } : {}),
+  };
 }
 
 export const setCredentialCliHelpText = `operate-server set-credential — set a user's login password
@@ -3010,6 +5270,9 @@ Options:
   --user <uuid>          The meta.users row to set a password on
   --confirm-user <uuid>  The same id again (required; there is no --yes)
   --schema <name>        Meta-schema name (default meta)
+  --min-password-length <n>
+                         The floor the server's credential routes enforce (default
+                         ${DEFAULT_MIN_PASSWORD_LENGTH.toString()}); pass the same value as the server's flag
   --format human|json    Output format (default human)
 
 Exit: 0 when the credential was set; 1 when refused; 2 on a usage error.
@@ -3048,11 +5311,21 @@ Options:
                            A serving process holding the previous key in cache would write new
                            values under it, splitting this tenant's data across two keys with
                            nothing recording which — the one outcome here that cannot be undone.
+  --rewrap-kek             Re-wrap the tenant's current data key under the current
+                           key-encryption-key generation instead of rekeying it: the secret-rotation
+                           step. No column is re-encrypted and no write gate applies. Needs
+                           COLUMN_ENCRYPTION_SECRET_PREVIOUS while rows still name the old one.
   --format human|json      Output format (default human)
 
-The deployment secret is read from COLUMN_ENCRYPTION_SECRET and never from argv. Postgres: standard
+The deployment secret is read from COLUMN_ENCRYPTION_SECRET (with COLUMN_ENCRYPTION_SECRET_PREVIOUS
+and COLUMN_ENCRYPTION_SECRET_GENERATION during a rotation) and never from argv. Postgres: standard
 PG* env vars; run as a role row-level security does not confine, because a confined session's
 "0 rows re-encrypted" is indistinguishable from "this tenant holds no ciphertext".
 
-Exit: 0 on a completed rekey or a clean plan; 1 when the survey refuses; 2 on a usage error.
+Before anything else — on --plan and --rewrap-kek too — the boot's column-key check runs for this
+tenant: a secret ring that cannot open its stored data key (or the ciphertext its first key would be
+seeded from) is refused with the condition and its remedy, and nothing past it runs.
+
+Exit: 0 on a completed rekey or a clean plan; 1 when the column-key check or the survey refuses;
+2 on a usage error.
 `;

@@ -13,6 +13,7 @@ import {
   ENTITY_FIELD_APERTURE,
   FIELD_APERTURE_DIRECTIONS,
   PROJECTED_MANIFEST_READERS,
+  RESOLVING_MANIFEST_READERS,
   READER_ACCOUNTINGS,
   REFUSED_ANCHORS,
   RESOLUTION_CALLS,
@@ -398,7 +399,7 @@ describe("the scanner — the anchor rejects what it should", () => {
   });
 
   it("reads an optional-chained `entity?.fields`", () => {
-    // `manifest-diff.ts` writes both of its reads this way, and a matcher without the `?.` arm
+    // `manifest-diff.ts` wrote both of its reads this way (until ADR-0470), and a matcher without the `?.` arm
     // missed two members the brief had named by line number.
     const text = [
       'import type { Manifest } from "@crossengin/kernel/manifest";',
@@ -542,9 +543,15 @@ describe("the real workspace", () => {
     // it arrives as an `undeclared` storm.
     expect(scan.unhandledGlobs).toEqual([]);
     expect(scan.files).toBeGreaterThanOrEqual(900);
-    expect(scan.readers.length).toBeGreaterThanOrEqual(14);
+    // 13 and not 14: ADR-0484 moved refusal.ts::detectEncryptionWeakening onto the resolver.
+    expect(scan.readers.length).toBeGreaterThanOrEqual(13);
     expect(scan.readers.length).toBeLessThanOrEqual(40);
-    expect(raw.length).toBeGreaterThanOrEqual(10);
+    // 8 and not 10: ADR-0470 moved two raw readers onto the resolver (`manifest-diff.ts`'
+    // `fieldIndex` and `fieldNameByColumn`); `design-review.ts` also moved, but out of the separate
+    // projected population, which this count never included. The population shrank for the reason
+    // the rule exists. The floor
+    // still guards a matcher that stopped matching, which would take it to zero.
+    expect(raw.length).toBeGreaterThanOrEqual(8);
     // The rejected bucket is three times the population, so it is where a break shows up first. A
     // collapse here means the read matcher stopped examining and the population survived by luck.
     expect(scan.rejected.length).toBeGreaterThanOrEqual(45);
@@ -623,16 +630,31 @@ describe("the real workspace", () => {
     }
   });
 
-  it("ranks the three open failures, and each says whether it is live", () => {
+  it("keeps a reader that left the projected population on the resolver (ADR-0470)", () => {
+    for (const file of RESOLVING_MANIFEST_READERS) {
+      expect(PROJECTED_MANIFEST_READERS, file).not.toContain(file);
+      const text = readFileSync(join(REPO_ROOT, file), "utf8");
+      expect(text, file).toMatch(/ManifestSchema\.safeParse\(/);
+      expect(text, file).toMatch(/resolvedClassifiedFields\(/);
+      expect(scan.readers.filter((r) => r.file === file && r.accounting === "raw"), file).toEqual([]);
+    }
+  });
+
+  it("ranks the open failures, and each says whether it is live", () => {
     const open = openFailures(ENTITY_FIELD_APERTURE);
-    expect(open.length).toBe(3);
+    // Three until H-28, which took the design review's classification layer onto the kernel's
+    // trait-resolving reader — the rule reported that declaration `overtaken`, which is the fence
+    // working, and it was deleted rather than weakened.
+    // 1 and not 2: ADR-0484 resolved `detectEncryptionWeakening`'s read, so its fails_open
+    // declaration went `overtaken` and was deleted.
+    expect(open.length).toBe(1);
     for (const member of open) {
       expect(member.consequence, readerSubjectOf(member)).toBeDefined();
-      // Every `fails_open` member states its liveness, because two of the three are latent — their
-      // own callers do not exist — and a reader deciding what to fix first needs that in the note.
+      // Every `fails_open` member states its liveness — neither harms a shipped deployment, for two
+      // different reasons — and a reader deciding what to fix first needs that in the note.
       expect(member.note, readerSubjectOf(member)).toMatch(/\b(?:[Ll]ive|[Ll]atent)\b/);
     }
-    expect(open.map(readerSubjectOf)).toContain(
+    expect(open.map(readerSubjectOf)).not.toContain(
       "apps/architect-cli/src/refusal.ts::detectEncryptionWeakening",
     );
   });

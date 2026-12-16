@@ -603,6 +603,31 @@ const JOB_CANCEL = "packages/workflow-runtime-pg/src/job-cancellation.ts";
  * back** and the six kinds above are what they collapse onto.
  */
 export const RECORD_READ_DIVERGENCES: readonly RecordReadDivergence[] = Object.freeze([
+  {
+    file: "packages/operate-runtime-pg/src/document-integrity.ts",
+    field: "id",
+    column: "record_id",
+    kind: "qualifier_differs",
+    note:
+      "`removeWithReferences` builds a `RowRef {entity, id}` from `SELECT record_id … FOR UPDATE` " +
+      "over `meta.operate_entity_records`, the same table `PostgresEntityStore` maps `record_id` " +
+      "onto `EntityRecord.id`. The `record_` qualifier exists because the row also carries " +
+      "`entity` and `tenant_id`; `id` is what every `EntityStore` caller names that column, and " +
+      "the ref is fed back into `record_id = $3` in the same function, so the round trip closes on " +
+      "the value. The row type is an inline literal, which is why no derivation was available (ADR-0423).",
+  },
+  {
+    file: "apps/operate-server/src/access-requests.ts",
+    field: "c",
+    column: "created_at",
+    kind: "qualifier_differs",
+    note:
+      "Not a record field but the keyset cursor's wire key: `list` encodes " +
+      "`{c: created_at, i: id}` as base64url JSON, and `decodeListCursor` reads `c` back into " +
+      "`(created_at, id) < ($n::timestamptz, $m::uuid)` over the same `meta.access_requests` " +
+      "ordering, so the round trip closes on the value. The one-letter key keeps an opaque token " +
+      "short; it names the same instant the column holds (ADR-0464).",
+  },
   /* ------------------------------------------------- nested_record (6) */
   {
     file: ACCESS_REVIEWS,
@@ -696,16 +721,18 @@ export const RECORD_READ_DIVERGENCES: readonly RecordReadDivergence[] = Object.f
     note:
       "The same borrowing one field across and the weaker of the two: there is no " +
       "`attestation_attested_at` column — the attestation columns are `attestation_kind`, " +
-      "`_signature_sha256`, `_signing_key_fingerprint`, `co_attesting_user_id` and " +
+      "`_phrase`, `_signature_sha256`, `_signing_key_fingerprint`, `co_attesting_user_id` and " +
       "`co_attested_at` — so `decided_at` is the only source the row carries, and the writer binds " +
-      "neither `att.attestedAt` nor `att.attestationPhrase` (23 columns, 23 params, both absent). " +
-      "What makes it weaker than its neighbour is that nothing *enforces* the equality: the " +
-      "contract constrains `timeBoundExtendUntil` and `appliedAt` against `decidedAt` and says " +
-      "nothing about `attestedAt`, so this rests on producer behaviour — `buildRevokeDecision` " +
-      "sets both from one `nowIso`, and every construction site in the workspace does the same. " +
-      "The gap is therefore in `decision-store.ts` (an unbound field with no column) and " +
-      "`decisions.ts` (a missing refinement) rather than in this read, which is the only read " +
-      "available. See *What's actually left*.",
+      "no `att.attestedAt` (24 columns, 24 params, absent from both). ADR-0362 split the pair this " +
+      "note used to report together: `att.attestationPhrase` was unbound for the same reason and " +
+      "is now bound, because a phrase duplicates no other column while an attestation instant " +
+      "duplicates `decided_at`. What makes this one weaker than its neighbour is that nothing " +
+      "*enforces* the equality: the contract constrains `timeBoundExtendUntil`, `appliedAt` and " +
+      "`coAttestedAt` and deliberately says nothing about `attestedAt`, so this rests on producer " +
+      "behaviour — `buildRevokeDecision` sets both from one `nowIso`, and every construction site " +
+      "in the workspace does the same. The remaining gap is a column rather than a refinement: a " +
+      "clause over a field the mapper fills from the column it is compared against could never " +
+      "fire, which `AccessReviewDecisionSchema` now argues in place. See *What's actually left*.",
   },
 
   /* --------------------------------------------- qualifier_differs (5) */

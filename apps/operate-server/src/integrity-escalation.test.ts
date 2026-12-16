@@ -5,13 +5,16 @@ import type {
   IncidentDeclarationRequest,
   IncidentDeclarer,
 } from "@crossengin/incident-response-runtime";
+import type { UnreadableRow } from "@crossengin/kernel-pg";
 import type { AlertPolicy } from "@crossengin/observability";
 import type { PageDirective } from "@crossengin/observability-runtime";
 import { describe, expect, it } from "vitest";
 
+import type { AnchorAuditReport } from "./anchor-audit.js";
 import type { AuditAnchorReport, AuditAnchorResult } from "./audit-anchor.js";
 import type { ChainVerificationReport } from "./chain-verify.js";
 import {
+  COMPROMISE_CAUSE_PAYLOAD_KEY,
   INCIDENT_DISPOSITIONS,
   INTEGRITY_ESCALATIONS,
   INTEGRITY_INCIDENT_OPERATION,
@@ -21,7 +24,16 @@ import {
   dispositionFromCloseOut,
   formatIntegrityEscalation,
 } from "./integrity-escalation.js";
-import type { ChainTruncationCheck, IntegrityProofReport } from "./integrity-proof.js";
+import {
+  COMPROMISE_CAUSES,
+  compromiseCauses,
+  noAnchorFindings,
+  type ChainTruncationCheck,
+  type CompromiseCause,
+  type IntegrityProofReport,
+} from "./integrity-proof.js";
+import { noStoredVerdictCensus } from "./stored-verdict-census.js";
+import { noWitnessMemory } from "./witness-memory.js";
 
 const TENANT_A = "11111111-1111-1111-1111-111111111111";
 const TENANT_B = "22222222-2222-2222-2222-222222222222";
@@ -45,14 +57,17 @@ const tamperedResult: AuditAnchorResult = {
 };
 
 function report(over: Partial<IntegrityProofReport> = {}): IntegrityProofReport {
+  // No cast: the fixture is complete, so the compiler keeps checking this construction site when
+  // `ChainVerificationReport` gains a field. It gained `fullBecause`, and the cast hid it.
   const chain: ChainVerificationReport = {
     tenantId: TENANT_A,
     ok: true,
     mode: "full",
+    fullBecause: "requested",
     checkpointSequence: null,
     integrity: { valid: true, brokenAt: null },
-    signatures: { valid: true, checked: 3, results: [], unresolvedFingerprints: [] },
-  } as ChainVerificationReport;
+    signatures: { valid: true, checked: 3, results: [], unresolvedFingerprints: [], unreadable: [] },
+  };
   const anchors: AuditAnchorReport = {
     tenantId: TENANT_A,
     ok: false,
@@ -61,6 +76,7 @@ function report(over: Partial<IntegrityProofReport> = {}): IntegrityProofReport 
     unanchored: 0,
     tampered: [tamperedResult],
     results: [],
+    unreadable: [],
   };
   const truncation: ChainTruncationCheck = {
     checkpointSequence: 3,
@@ -73,9 +89,23 @@ function report(over: Partial<IntegrityProofReport> = {}): IntegrityProofReport 
     verifiedAt: AT,
     chain,
     anchors,
+    chainRowsRefused: [],
+    anchorAudit: noAnchorFindings(TENANT_A),
     truncation,
+    witnessMemory: noWitnessMemory(),
     ...over,
   };
+}
+
+/**
+ * An anchor audit over this scope, clean unless a field is overridden. `disagreeingCount` is derived
+ * after the spread so overriding `disagreeing` cannot leave the count — which the verdict reads — at
+ * zero; an explicit override still wins.
+ */
+function anchorAudit(over: Partial<AnchorAuditReport> = {}): AnchorAuditReport {
+  const base: AnchorAuditReport = { ...noAnchorFindings(TENANT_A), ...over };
+  if (over.disagreeingCount !== undefined) return base;
+  return { ...base, disagreeingCount: base.disagreeing === null ? null : base.disagreeing.length };
 }
 
 /** Records what the emitter was asked to write, without a database. */
@@ -320,6 +350,480 @@ describe("IntegrityEscalator — failure handling", () => {
     const e = new IntegrityEscalator({ config: config(), now: () => new Date(AT) });
     const out = await e.observe(report({ scope: null, anchors: null }));
     expect(out.audited).toBe(false);
+  });
+});
+
+/**
+ * The anchored row has to say **why**.
+ *
+ * `integrityVerdictFor` answered `compromised` for six conditions and this row named two of them, so
+ * a paging sev1 driven by any of the other four asserted that the trail was provably altered and
+ * then named nothing — which is the one shape an operator cannot act on, and is the reason ADR-0373
+ * gave for printing them in `formatIntegrityProof`.
+ *
+ * The claim that used to sit here, that there is one test per branch *"so a seventh cause arriving
+ * with no key is a failure here"*, was false in both halves. It was refuted by mutation in an
+ * isolated worktree: adding a seventh `compromised` branch to `integrityVerdictFor`, with no key in
+ * the `after` payload, passed **83 of 83**. Nothing enumerated the branches, so nothing could notice
+ * a seventh; ADR-0288's maintained list, and ADR-0351's documented hazard that checked nothing.
+ *
+ * A seventh cause has since arrived for real (`checkpoint_disagrees_with_chain`, ADR-0375) and the
+ * enumeration below is what demanded its key, which is the first time that fence has been exercised
+ * by anything but a mutation.
+ *
+ * The block after this one is that enumeration, walked from `COMPROMISE_CAUSES`. These five stay
+ * beside it because each carries an argument the derived walk cannot: which table an identity
+ * belongs to, why a refusal is not softer than a tamper, and what the cap on recorded identities
+ * buys.
+ */
+describe("IntegrityEscalator — the audit row names the cause", () => {
+  const cleanAnchors = (over: Partial<AuditAnchorReport> = {}): AuditAnchorReport => ({
+    tenantId: TENANT_A,
+    ok: true,
+    checked: 2,
+    verified: 2,
+    unanchored: 0,
+    tampered: [],
+    results: [],
+    unreadable: [],
+    ...over,
+  });
+  const refusedAuditRow: UnreadableRow = {
+    identity: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    detail: "operation: too_small",
+  };
+  const refusedChainRow: UnreadableRow = { identity: "2", detail: "kind: invalid_enum_value" };
+  const refusedCheckpointRow: UnreadableRow = {
+    identity: "3",
+    detail: "checkpointedBy: too_small",
+  };
+
+  const auditedAfter = async (over: Partial<IntegrityProofReport>): Promise<unknown> => {
+    const { audit, emitted } = fakeAudit();
+    const e = new IntegrityEscalator({ config: config(), audit, now: () => new Date(AT) });
+    await e.observe(report(over));
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]?.operation).toBe(INTEGRITY_INCIDENT_OPERATION);
+    return emitted[0]?.after;
+  };
+
+  it("names the refused audit row that drove the verdict", async () => {
+    // The whole defect: before this, these three keys read `truncated: false, tampered: []` and
+    // nothing else, for a sev1 whose only cause is the row named here.
+    expect(
+      await auditedAfter({ anchors: cleanAnchors({ ok: false, unreadable: [refusedAuditRow] }) }),
+    ).toMatchObject({
+      verdict: "compromised",
+      truncated: false,
+      tampered: [],
+      chain: { ok: true },
+      unreadable: {
+        auditRows: { count: 1, identities: [refusedAuditRow.identity] },
+        chainRows: { count: 0, identities: [] },
+      },
+    });
+  });
+
+  it("names the refused chain row that drove the verdict", async () => {
+    // The other refusal axis, and the one the bounded chain half cannot see: it comes from the
+    // whole-chain read the anchor half performs, so `chain.ok` is legitimately true beside it.
+    expect(
+      await auditedAfter({ anchors: cleanAnchors(), chainRowsRefused: [refusedChainRow] }),
+    ).toMatchObject({
+      verdict: "compromised",
+      chain: { ok: true },
+      unreadable: {
+        chainRows: { count: 1, identities: [refusedChainRow.identity] },
+        auditRows: { count: 0, identities: [] },
+      },
+    });
+  });
+
+  it("names the refused checkpoint that drove the verdict", async () => {
+    // The third refusal axis and a third table, which is why it is a third list rather than a
+    // merge: a checkpoint's identity is `(scope, sequence)`, so putting it beside a chain sequence
+    // and a `meta.audit_log` id would hand an operator a list they cannot act on from. It is also
+    // the axis that fires with everything else clean — a refused anchor leaves `chain.ok` true,
+    // `truncated` false and nothing tampered, so before this it was a page that named nothing.
+    expect(
+      await auditedAfter({
+        anchors: cleanAnchors(),
+        anchorAudit: anchorAudit({
+          scanned: 1,
+          refused: [refusedCheckpointRow],
+          refusedCount: 1,
+        }),
+      }),
+    ).toMatchObject({
+      verdict: "compromised",
+      truncated: false,
+      tampered: [],
+      chain: { ok: true },
+      unreadable: {
+        checkpointRows: { count: 1, identities: [refusedCheckpointRow.identity] },
+        chainRows: { count: 0, identities: [] },
+        auditRows: { count: 0, identities: [] },
+      },
+    });
+  });
+
+  it("reports the whole refusal count when the audit's own cap already sliced the list", async () => {
+    // Two caps compose — the audit's `MAX_REPORTED_ANCHOR_REFUSALS` and this row's
+    // `MAX_RECORDED_UNREADABLE_IDENTITIES` — and only the deepest list may be sliced. Reading
+    // `refused.length` for the count would have reported the audit's cap as the figure and
+    // understated by a slice applied one module upstream, which is why the checkpoint axis has its
+    // own function rather than sharing `recordedRefusal`.
+    const fifty: UnreadableRow[] = Array.from({ length: 50 }, (_, i) => ({
+      identity: `cp-${String(i)}`,
+      detail: "checkpointedBy: too_small",
+    }));
+    expect(
+      await auditedAfter({
+        anchors: cleanAnchors(),
+        anchorAudit: anchorAudit({ scanned: 900, refused: fifty, refusedCount: 900 }),
+      }),
+    ).toMatchObject({
+      unreadable: {
+        checkpointRows: {
+          count: 900,
+          identities: Array.from({ length: 20 }, (_, i) => `cp-${String(i)}`),
+        },
+      },
+    });
+  });
+
+  it("names each anchor the chain contradicts, with no stored column value beside it", async () => {
+    // The seventh cause's own key, and the one finding on this row that is not a row somebody could
+    // not parse. `root_hash` and `checkpointed_by` are deliberately absent: a checkpoint the chain
+    // disagrees with is of unestablished trustworthiness, so the kind, the sequence and `matchedAt`
+    // are the whole of what a durable, anchored row may carry (ADR-0310).
+    const after = await auditedAfter({
+      anchors: cleanAnchors(),
+      anchorAudit: anchorAudit({
+        scanned: 2,
+        disagreeing: [
+          { kind: "sequence_relocated", sequenceNumber: 99, matchedAt: 4 },
+          { kind: "root_hash_mismatch", sequenceNumber: 2, matchedAt: null },
+        ],
+      }),
+    });
+    expect(after).toMatchObject({
+      verdict: "compromised",
+      truncated: false,
+      tampered: [],
+      chain: { ok: true },
+      anchorDisagreements: {
+        count: 2,
+        anchors: [
+          { kind: "sequence_relocated", sequenceNumber: 99, matchedAt: 4 },
+          { kind: "root_hash_mismatch", sequenceNumber: 2, matchedAt: null },
+        ],
+      },
+      unreadable: { checkpointRows: { count: 0, identities: [] } },
+    });
+    expect(JSON.stringify(after)).not.toContain("rootHash");
+    expect(JSON.stringify(after)).not.toContain("checkpointedBy");
+  });
+
+  it("distinguishes a correspondence nobody asked from one that found nothing", async () => {
+    // ADR-0331 inside one key: `null` says the audit withheld the comparison — which on this path
+    // means the chain reader refused a row, so a comparison could only have been got wrong — and
+    // `{count: 0}` says every anchor was checked and agreed. Flattening the first to the second
+    // would let a row that proves nothing read as a row that proves the anchors are sound.
+    expect(
+      await auditedAfter({
+        anchors: cleanAnchors(),
+        chainRowsRefused: [refusedChainRow],
+        anchorAudit: anchorAudit({ scanned: 3, disagreeing: null }),
+      }),
+    ).toMatchObject({ anchorDisagreements: null });
+    expect(await auditedAfter({ anchors: cleanAnchors(), chainRowsRefused: [refusedChainRow] })).toMatchObject(
+      { anchorDisagreements: { count: 0, anchors: [] } },
+    );
+  });
+
+  it("carries no detail from a refused row, only its identity", async () => {
+    // `unreadableDetail`'s non-zod arm passes a mapper's own `Error.message` through, on a
+    // convention nothing fences (ADR-0373's own open question), so the durable row must not carry
+    // it. Asserted over the serialized row rather than key by key, because a key added later would
+    // otherwise reintroduce it silently.
+    const after = await auditedAfter({
+      anchors: cleanAnchors({ ok: false, unreadable: [refusedAuditRow] }),
+      chainRowsRefused: [refusedChainRow],
+    });
+    expect(JSON.stringify(after)).not.toContain("too_small");
+    expect(JSON.stringify(after)).not.toContain("invalid_enum_value");
+    expect(JSON.stringify(after)).toContain(refusedAuditRow.identity);
+  });
+
+  it("bounds the identities it names and still reports the whole count", async () => {
+    // `chainRowsRefused` comes from a whole-chain read, so uncapped a scope whose entries the
+    // contract refuses writes its entire chain into one JSONB column inside the escalation path.
+    // The count is the full figure and the identities are the **first** of them, so
+    // `count > identities.length` is the cap with no flag to interpret, and the names kept are the
+    // ones ADR-0373's `brokenAt` points at.
+    const many: UnreadableRow[] = Array.from({ length: 25 }, (_, i) => ({
+      identity: `seq-${String(i)}`,
+      detail: "kind: invalid_enum_value",
+    }));
+    expect(
+      await auditedAfter({ anchors: cleanAnchors(), chainRowsRefused: many }),
+    ).toMatchObject({
+      unreadable: {
+        chainRows: {
+          count: 25,
+          identities: Array.from({ length: 20 }, (_, i) => `seq-${String(i)}`),
+        },
+      },
+    });
+  });
+
+  it("leaves a tamper-driven verdict reading exactly as it did", async () => {
+    // The negative control for the pair: the two causes that were already named must keep naming
+    // themselves, and the refusal axes must report zero rather than absence (ADR-0331 — a count of
+    // 0 is the claim that nothing was refused, where a missing key says nobody looked).
+    expect(await auditedAfter({})).toMatchObject({
+      verdict: "compromised",
+      truncated: false,
+      tampered: [{ auditId: tamperedResult.auditId, verdict: "hash_mismatch" }],
+      unreadable: {
+        chainRows: { count: 0, identities: [] },
+        auditRows: { count: 0, identities: [] },
+        checkpointRows: { count: 0, identities: [] },
+      },
+    });
+  });
+
+  it("names a truncated chain and a broken one, the two causes a refusal does not explain", async () => {
+    expect(
+      await auditedAfter({
+        anchors: cleanAnchors(),
+        truncation: { checkpointSequence: 9, tailSequence: 4, truncated: true },
+      }),
+    ).toMatchObject({ truncated: true });
+    // A broken or unsigned chain is ADR-0286's original `compromised` cause and was the one this
+    // row explained least: `truncated: false, tampered: []`, with nothing saying the fold failed.
+    expect(
+      await auditedAfter({
+        anchors: cleanAnchors(),
+        chain: {
+          tenantId: TENANT_A,
+          ok: false,
+          mode: "full",
+          fullBecause: "requested",
+          checkpointSequence: null,
+          integrity: { valid: false, brokenAt: 3 },
+          signatures: {
+            valid: true,
+            checked: 3,
+            results: [],
+            unresolvedFingerprints: [],
+            unreadable: [],
+          },
+        },
+      }),
+    ).toMatchObject({
+      chain: { ok: false, integrityValid: false, brokenAt: 3, signaturesValid: true },
+    });
+  });
+});
+
+/**
+ * The fence the block above claimed to be.
+ *
+ * Three things are derived from `COMPROMISE_CAUSES` and nothing is hand-listed, which is what makes
+ * a seventh cause a failure here rather than a 03:00 page that explains nothing:
+ *
+ * 1. the fixture map is total, so a seventh member does not compile until somebody writes a report
+ *    that exhibits it;
+ * 2. each fixture is asserted to exhibit **exactly** its own cause, through the same
+ *    `compromiseCauses` the verdict is computed from — so a fixture that drifted into exhibiting
+ *    two, or none, fails rather than quietly testing the wrong thing;
+ * 3. the value at `COMPROMISE_CAUSE_PAYLOAD_KEY[cause]` is asserted to **discriminate**: it differs
+ *    from what every *other* cause's report puts at that same path. That is the checkable form of
+ *    "this key explains that cause", and it is why a key naming the wrong path fails — two absent
+ *    values compare equal.
+ *
+ * Deliberately not a 128-way truth table compared against the old `if` sequence rewritten in the
+ * test. That is ADR-0362's retired test exactly: a rule compared against a derivation of itself,
+ * calling the one disagreement a property. The golden for "the verdict is unchanged" is the
+ * `integrityVerdictFor` call sites in `integrity-proof.test.ts`, which were written against the
+ * sequence of `if`s — and whose **assertions** are untouched, though their fifth argument moved
+ * when ADR-0375 retyped it. Do not read "untouched" as "unedited": the edit was mechanical and the
+ * expected verdicts are the ones that were written against the `if`s.
+ */
+describe("IntegrityEscalator — every compromise cause has a key that explains it", () => {
+  const cleanAnchors = (over: Partial<AuditAnchorReport> = {}): AuditAnchorReport => ({
+    tenantId: TENANT_A,
+    ok: true,
+    checked: 2,
+    verified: 2,
+    unanchored: 0,
+    tampered: [],
+    results: [],
+    unreadable: [],
+    ...over,
+  });
+  const brokenChain: ChainVerificationReport = {
+    tenantId: TENANT_A,
+    ok: false,
+    mode: "full",
+    fullBecause: "requested",
+    checkpointSequence: null,
+    integrity: { valid: false, brokenAt: 3 },
+    signatures: { valid: true, checked: 3, results: [], unresolvedFingerprints: [], unreadable: [] },
+  };
+  const refused = (identity: string): UnreadableRow => ({
+    identity,
+    detail: "kind: invalid_enum_value",
+  });
+
+  /**
+   * One report per cause, exhibiting that cause and no other — which assertion (2) proves rather
+   * than this comment claiming. Every entry overrides `anchors`, because the shared `report()`
+   * fixture carries a tampered row by default and would otherwise exhibit two causes everywhere.
+   */
+  const EXHIBITS: Record<CompromiseCause, Partial<IntegrityProofReport>> = {
+    chain_truncated: {
+      anchors: cleanAnchors(),
+      truncation: { checkpointSequence: 9, tailSequence: 4, truncated: true },
+    },
+    chain_broken_or_unsigned: { anchors: cleanAnchors(), chain: brokenChain },
+    chain_row_refused: { anchors: cleanAnchors(), chainRowsRefused: [refused("2")] },
+    checkpoint_row_refused: {
+      anchors: cleanAnchors(),
+      anchorAudit: anchorAudit({ scanned: 1, refused: [refused("3")], refusedCount: 1 }),
+    },
+    checkpoint_disagrees_with_chain: {
+      anchors: cleanAnchors(),
+      anchorAudit: anchorAudit({
+        scanned: 1,
+        disagreeing: [{ kind: "sequence_relocated", sequenceNumber: 99, matchedAt: 4 }],
+      }),
+    },
+    checkpoint_signature_invalid: {
+      anchors: cleanAnchors(),
+      anchorAudit: anchorAudit({
+        scanned: 1,
+        signatures: {
+          signed: 0,
+          unsigned: 0,
+          missigned: [{ kind: "untrusted_key", sequenceNumber: 3 }],
+          missignedCount: 1,
+        },
+      }),
+    },
+    audit_row_tampered: { anchors: cleanAnchors({ ok: false, tampered: [tamperedResult] }) },
+    audit_row_refused: {
+      anchors: cleanAnchors({
+        ok: false,
+        unreadable: [refused("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")],
+      }),
+    },
+    // The memory axis. Both share one payload key (`witnessMemory`), which is the first time two
+    // causes do — see `COMPROMISE_CAUSE_PAYLOAD_KEY` for why the key names where the explanation
+    // is rather than which cause produced it.
+    witness_regressed: {
+      anchors: cleanAnchors(),
+      witnessMemory: {
+        outcome: "witness_regressed",
+        attestedWitness: 5,
+        attestedTail: 5,
+        attestedAt: AT,
+        detail: null,
+        census: noStoredVerdictCensus(),
+      },
+    },
+    verdict_disagrees_with_chain: {
+      anchors: cleanAnchors(),
+      witnessMemory: {
+        outcome: "prior_verdict_contradicted",
+        attestedWitness: 5,
+        attestedTail: 5,
+        attestedAt: AT,
+        detail: null,
+        census: noStoredVerdictCensus(),
+      },
+    },
+    // The census half (ADR-0491): its own key, because its evidence is rows and not one baseline.
+    stored_verdict_absent_from_chain: {
+      anchors: cleanAnchors(),
+      witnessMemory: {
+        ...noWitnessMemory(),
+        census: {
+          outcome: "absent_from_chain",
+          rows: 3,
+          absent: 1,
+          unbound: 0,
+          absentVerdictIds: ["aiv_0123456789abcdef0123456789abcdef"],
+        },
+      },
+    },
+  };
+
+  /** Walks a dotted path, because the three refusal axes are grouped under one `unreadable` key. */
+  function valueAt(payload: unknown, path: string): unknown {
+    let cursor: unknown = payload;
+    for (const key of path.split(".")) {
+      if (typeof cursor !== "object" || cursor === null) return undefined;
+      cursor = (cursor as Record<string, unknown>)[key];
+    }
+    return cursor;
+  }
+
+  async function emittedAfter(cause: CompromiseCause): Promise<unknown> {
+    const { audit, emitted } = fakeAudit();
+    const e = new IntegrityEscalator({ config: config(), audit, now: () => new Date(AT) });
+    await e.observe(report(EXHIBITS[cause]));
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]?.operation).toBe(INTEGRITY_INCIDENT_OPERATION);
+    return emitted[0]?.after;
+  }
+
+  it("has a fixture exhibiting exactly one cause for every member", () => {
+    for (const cause of COMPROMISE_CAUSES) {
+      expect(compromiseCauses(report(EXHIBITS[cause]))).toEqual([cause]);
+    }
+  });
+
+  it("names every cause by name in the row", async () => {
+    for (const cause of COMPROMISE_CAUSES) {
+      expect(await emittedAfter(cause)).toMatchObject({ verdict: "compromised", causes: [cause] });
+    }
+  });
+
+  it("carries evidence at the key declared for every cause, and nowhere else", async () => {
+    const afters = new Map<CompromiseCause, unknown>();
+    for (const cause of COMPROMISE_CAUSES) afters.set(cause, await emittedAfter(cause));
+
+    for (const cause of COMPROMISE_CAUSES) {
+      const path = COMPROMISE_CAUSE_PAYLOAD_KEY[cause];
+      const mine = valueAt(afters.get(cause), path);
+      // A declared path that resolves to nothing would otherwise pass the comparison below for
+      // every pair, since two absent values are equal and `not.toEqual` would fail — this says
+      // which of the two went wrong.
+      expect(mine, `${cause} -> ${path}`).not.toBeUndefined();
+      for (const other of COMPROMISE_CAUSES) {
+        if (other === cause) continue;
+        expect(valueAt(afters.get(other), path), `${other} at ${path}`).not.toEqual(mine);
+      }
+    }
+  });
+
+  it("claims no cause on the recovery row, rather than omitting the key", async () => {
+    // `[]` is the claim that none holds; a missing key would say nobody looked (ADR-0331). The
+    // recovery row is emitted with a `verified` verdict, so this is the one place the empty list is
+    // the honest answer rather than a gap.
+    const { audit, emitted } = fakeAudit();
+    const e = new IntegrityEscalator({ config: config(), audit, now: () => new Date(AT) });
+    await e.observe(report(EXHIBITS.chain_truncated));
+    await e.observe(report({ ...EXHIBITS.chain_truncated, verdict: "verified", truncation: {
+      checkpointSequence: 9,
+      tailSequence: 9,
+      truncated: false,
+    } }));
+    expect(emitted[1]).toMatchObject({ operation: INTEGRITY_RECOVERY_OPERATION });
+    expect(emitted[1]?.after).toMatchObject({ verdict: "verified", causes: [] });
   });
 });
 

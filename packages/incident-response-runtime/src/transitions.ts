@@ -37,8 +37,6 @@ export interface TransitionIncidentInput {
   readonly rootCause?: string;
   readonly cancelledReason?: string;
   readonly customerImpactSummary?: string;
-  /** Flipped on the way out of `declared` for severities that require a status page. */
-  readonly publiclyVisible?: boolean;
   readonly postmortemId?: string;
   readonly metadata?: Record<string, unknown>;
 }
@@ -67,7 +65,6 @@ export function draftTransition(
     ...record,
     ...stamps,
     status: input.to,
-    publiclyVisible: input.publiclyVisible ?? record.publiclyVisible,
     rootCause: input.rootCause ?? record.rootCause,
     cancelledReason: input.cancelledReason ?? record.cancelledReason,
     customerImpactSummary: input.customerImpactSummary ?? record.customerImpactSummary,

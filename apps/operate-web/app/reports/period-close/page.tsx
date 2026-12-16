@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 
 import { Topbar } from "@/components/Topbar";
-import { formatCell } from "@/lib/format";
+import { formatCell, functionalCurrency } from "@/lib/format";
+import { classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
 import {
   closePeriod,
   fetchPeriods,
@@ -15,12 +16,14 @@ import {
 
 export default function PeriodClosePage() {
   const [periods, setPeriods] = useState<readonly FiscalPeriodRow[] | null>(null);
+  const [periodsComplete, setPeriodsComplete] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
 
   const [selected, setSelected] = useState<FiscalPeriodRow | null>(null);
   const [entry, setEntry] = useState<RevaluationEntry | null>(null);
+  const [entryError, setEntryError] = useState<string | null>(null);
   const [entryLoading, setEntryLoading] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -29,14 +32,16 @@ export default function PeriodClosePage() {
     setError(null);
     setForbidden(false);
     fetchPeriods()
-      .then((rows) => {
-        setPeriods(rows);
+      .then((read) => {
+        setPeriods(read.periods);
+        setPeriodsComplete(read.complete);
         setLoading(false);
       })
       .catch((e: unknown) => {
-        const msg = e instanceof Error ? e.message : String(e);
-        if (msg.startsWith("403")) setForbidden(true);
-        else setError(msg);
+        // The role panel only for a role refusal: a tenant-status-gate 403 ("Workspace unavailable")
+        // used to read as one, because this matched `message.startsWith("403")` (ADR-0478).
+        if (classifyRequestFailure(e).kind === "role_refused") setForbidden(true);
+        else setError(`Could not load the fiscal periods: ${requestFailureSentence(e)}`);
         setLoading(false);
       });
   }
@@ -46,13 +51,20 @@ export default function PeriodClosePage() {
   function view(period: FiscalPeriodRow) {
     setSelected(period);
     setEntry(null);
+    setEntryError(null);
     setEntryLoading(true);
     fetchRevaluationEntry(period.id)
       .then((e) => {
         setEntry(e);
         setEntryLoading(false);
       })
-      .catch(() => setEntryLoading(false));
+      .catch((e: unknown) => {
+        // A null entry renders "no FX revaluation was posted for this period", which is a claim
+        // about the period's exposure and not about the read — so a failed read must not take that
+        // arm. It used to: the error was swallowed here and the panel asserted the negative.
+        setEntryError(e instanceof Error ? e.message : String(e));
+        setEntryLoading(false);
+      });
   }
 
   async function close(period: FiscalPeriodRow) {
@@ -66,7 +78,7 @@ export default function PeriodClosePage() {
       load();
       view({ ...period, status: "closed" });
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(`Could not close ${period.name}: ${requestFailureSentence(e)}`);
     } finally {
       setBusy(false);
     }
@@ -90,6 +102,12 @@ export default function PeriodClosePage() {
           </div>
         )}
 
+        {periods && !forbidden && !periodsComplete && (
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            This tenant has more fiscal periods than this screen reads ({periods.length} were read), so some
+            periods are missing from the list below.
+          </div>
+        )}
         {periods && !forbidden && (
           <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
             <PeriodList
@@ -99,7 +117,7 @@ export default function PeriodClosePage() {
               onView={view}
               onClose={close}
             />
-            <EntryPanel period={selected} entry={entry} loading={entryLoading} />
+            <EntryPanel period={selected} entry={entry} error={entryError} loading={entryLoading} />
           </div>
         )}
       </div>
@@ -195,10 +213,12 @@ function PeriodList({
 function EntryPanel({
   period,
   entry,
+  error,
   loading,
 }: {
   period: FiscalPeriodRow | null;
   entry: RevaluationEntry | null;
+  error: string | null;
   loading: boolean;
 }) {
   if (period === null) {
@@ -214,7 +234,13 @@ function EntryPanel({
         FX revaluation — {period.name}
       </h2>
       {loading && <p className="text-sm text-ink-muted">Loading entry…</p>}
-      {!loading && entry === null && (
+      {!loading && error !== null && (
+        <div className="rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+          This period&apos;s FX revaluation entry could not be read, so nothing is shown about it:{" "}
+          {error}
+        </div>
+      )}
+      {!loading && error === null && entry === null && (
         <div className="rounded-xl border border-line bg-surface-soft px-4 py-8 text-center text-sm text-ink-muted">
           No FX revaluation was posted for this period (no open foreign-currency exposure at close).
         </div>
@@ -228,6 +254,13 @@ function EntryPanel({
               {entry.memo ? ` · ${entry.memo}` : ""}
             </div>
           </div>
+          {entry.linesTruncated && (
+            <div className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
+              This entry has more lines than this screen reads. The totals below are over the{" "}
+              {entry.lines.length} lines shown and say nothing about the rest, so the balance is not
+              asserted from them — open the entry in the journal to see it whole.
+            </div>
+          )}
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-line bg-surface-soft text-left text-[11px] font-semibold uppercase tracking-wider text-ink-faint">
@@ -242,19 +275,27 @@ function EntryPanel({
                   <td className="px-4 py-2.5">
                     <div className="text-ink">{l.accountName ?? l.ledgerAccountId ?? "—"}</div>
                     {l.description && <div className="text-xs text-ink-faint">{l.description}</div>}
+                    {l.currency && <div className="text-xs text-ink-faint">revalues {l.currency}</div>}
                   </td>
-                  <td className="px-4 py-2.5 text-right text-ink">{l.debit ? formatCell(l.debit, "money") : "—"}</td>
-                  <td className="px-4 py-2.5 text-right text-ink">{l.credit ? formatCell(l.credit, "money") : "—"}</td>
+                  <td className="px-4 py-2.5 text-right text-ink">{l.debit !== "0.00" ? formatCell(l.debit, "money", functionalCurrency()) : "—"}</td>
+                  <td className="px-4 py-2.5 text-right text-ink">{l.credit !== "0.00" ? formatCell(l.credit, "money", functionalCurrency()) : "—"}</td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr className="border-t-2 border-line bg-surface-soft font-semibold text-ink">
                 <td className="px-4 py-2.5 text-right">
-                  Totals {entry.balanced ? <span className="text-emerald-600">✓ balanced</span> : <span className="text-brand-700">⚠ unbalanced</span>}
+                  Totals{" "}
+                  {entry.balanced === null ? (
+                    <span className="font-normal text-amber-700">balance not determined</span>
+                  ) : entry.balanced ? (
+                    <span className="text-emerald-600">✓ balanced</span>
+                  ) : (
+                    <span className="text-brand-700">⚠ unbalanced</span>
+                  )}
                 </td>
-                <td className="px-4 py-2.5 text-right">{formatCell(entry.totalDebit, "money")}</td>
-                <td className="px-4 py-2.5 text-right">{formatCell(entry.totalCredit, "money")}</td>
+                <td className="px-4 py-2.5 text-right">{formatCell(entry.totalDebit, "money", functionalCurrency())}</td>
+                <td className="px-4 py-2.5 text-right">{formatCell(entry.totalCredit, "money", functionalCurrency())}</td>
               </tr>
             </tfoot>
           </table>

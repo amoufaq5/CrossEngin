@@ -346,8 +346,12 @@ export const BINDING_NAME_DIVERGENCES: readonly BindingNameDivergence[] = Object
       "total — used as both on purpose: on the INSERT arm the row does not exist so the first " +
       "increment *is* the total, and on conflict the same value is re-read through " +
       "`EXCLUDED.dollars_used` and added, which is an atomic accumulate with no read-modify-write " +
-      "race across nodes. Both callers pass a per-call cost and the wrapper returns early at or " +
-      "below zero, so the `dollars_used >= 0` CHECK holds.",
+      "race across nodes. The delta is signed: the CLI passes a per-turn cost (never negative), " +
+      "while operate-server's `SpendReservation.settle` passes `actual - reserved`, which is " +
+      "negative whenever a design cost less than its reservation. A negative delta goes through " +
+      "`UPDATE … SET dollars_used = GREATEST(0, dollars_used + $3)` and never the INSERT, because " +
+      "Postgres checks the proposed INSERT row against the `dollars_used >= 0` CHECK before " +
+      "conflict resolution — that arm and the non-negative INSERT are what keep the CHECK.",
   },
   {
     table: "job_runs",
@@ -455,20 +459,7 @@ export const BINDING_NAME_DIVERGENCES: readonly BindingNameDivergence[] = Object
       "`claimed_by IS NULL OR claim_expires_at < $1` predicate.",
   },
 
-  /* --------------------------------------------- qualifier_differs (10) */
-  {
-    table: "billing_usage_records",
-    column: "synced_to_stripe_at",
-    property: "syncedAt",
-    kind: "qualifier_differs",
-    note:
-      "The snake_case of `UsageRecord.syncedToStripeAt` *is* this column's name, and the only " +
-      "reader — `listUnsynced`'s `WHERE synced_to_stripe_at IS NULL`, backed by " +
-      "`idx_billing_usage_records_unsynced` — fixes the meaning as the instant the record was " +
-      "reported to Stripe. The local is `markSynced`'s parameter, whose sole call site passes " +
-      "`this.now().toISOString()` immediately after `createUsageRecord` returns; it drops only the " +
-      "`_to_stripe` qualifier the Stripe-specific method already carries.",
-  },
+  /* ---------------------------------------------- qualifier_differs (9) */
   {
     table: "crypto_keys",
     column: "fingerprint_sha256",

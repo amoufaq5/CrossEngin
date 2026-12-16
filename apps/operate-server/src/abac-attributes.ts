@@ -1,5 +1,15 @@
-import type { ResolvedPrincipal } from "@crossengin/api-gateway";
-import type { PrincipalResolver, PrincipalResolverInput } from "@crossengin/api-gateway-runtime";
+import {
+  isPrincipalRefused,
+  principalNamesAPerson,
+  type PrincipalRefused,
+  type ResolvedPrincipal,
+} from "@crossengin/api-gateway";
+import {
+  PrincipalDirectoryUnavailable,
+  isPrincipalDirectoryUnavailable,
+  type PrincipalResolver,
+  type PrincipalResolverInput,
+} from "@crossengin/api-gateway-runtime";
 import { DEFAULT_MAX_STALE_MS } from "./tenant-status-gate.js";
 
 /**
@@ -229,7 +239,12 @@ export class CachedAbacAttributeDirectory implements AbacAttributeDirectory {
       const servable = cached !== undefined && nowMs - cached.readAtMs <= this.maxStaleMs;
       this.onRefreshError?.(tenantId, userId, err, servable);
       if (servable) return cached.attributes;
-      throw err;
+      // Typed, so the gateway answers 503 with retry-after rather than an unclassified 500
+      // (ADR-0473, closing ADR-0341 Q2): nothing about this principal could be established, which
+      // is ADR-0334's could-not-establish status, while the cause stays in the log and out of the
+      // body. Covers the first lookup and a refresh past `maxStaleMs` alike, since both are the
+      // same fact — no answer this directory may serve.
+      throw isPrincipalDirectoryUnavailable(err) ? err : new PrincipalDirectoryUnavailable("membership directory", err);
     }
   }
 
@@ -268,18 +283,14 @@ export type PrincipalWithAbacAttributes = ResolvedPrincipal & {
  * an operator means it as a service account — that is the operator's own declaration, and the id
  * they named is the one the membership is keyed on.
  */
-export const PRINCIPAL_KIND_NAMES_A_PERSON: Readonly<
-  Record<ResolvedPrincipal["principalKind"], boolean>
-> = Object.freeze({
-  user: true,
-  service_account: false,
-  ai_architect: false,
-  system: false,
-});
-
-export function principalNamesAPerson(principal: ResolvedPrincipal): boolean {
-  return PRINCIPAL_KIND_NAMES_A_PERSON[principal.principalKind];
-}
+// Re-exported rather than redeclared: the map moved to `@crossengin/api-gateway`, beside the
+// `ResolvedPrincipal` whose `principalKind` it is about, so that `packages/operate-runtime` could
+// read it too — which is what let the UI-schema handler stop discarding the principal id. The
+// re-export keeps this module's own importers unchanged and keeps the *local* rationale (the
+// `meta.user_tenant_membership` lookup this directory performs) where a reader of this package
+// looks, which is the convention `scopeFilter` and `feature-flags-pg` already follow.
+export { PRINCIPAL_KIND_NAMES_A_PERSON } from "@crossengin/api-gateway";
+export { principalNamesAPerson };
 
 /**
  * Decorates a resolver so a resolved principal carries its ABAC attributes.
@@ -299,11 +310,24 @@ export function withAbacAttributes(
   directory: AbacAttributeDirectory,
 ): PrincipalResolver {
   return {
-    async resolve(input: PrincipalResolverInput): Promise<ResolvedPrincipal | null> {
+    async resolve(
+      input: PrincipalResolverInput,
+    ): Promise<ResolvedPrincipal | PrincipalRefused | null> {
       const resolved = await resolver.resolve(input);
       // No principal, so nothing to decorate — and returning the same `null` keeps the fail-closed
       // 401 the wrapped resolver decided on.
       if (resolved === null) return null;
+      // A refusal passes straight through, undecorated: there is nothing to attach attributes to
+      // and the wrapped resolver's verdict is final (ADR-0398).
+      //
+      // Reachable since ADR-0479: `server.ts` composes the revocation check *inside* this
+      // decoration, so a revoked principal arrives here already refused and passes through with no
+      // directory call and no attributes. (Before that increment the order was the other way round,
+      // and this arm was unreachable because nothing beneath it refused.)
+      //
+      // The compiler insists regardless: `principalNamesAPerson` reads `principalKind`, which a
+      // refusal has not got.
+      if (isPrincipalRefused(resolved)) return resolved;
       if (!principalNamesAPerson(resolved)) return resolved;
       // A membership is keyed `(user_id, tenant_id)`, so with no tenant there is no scope to read in
       // and no row to read. The gateway already decided whether such a request may proceed.
@@ -315,6 +339,79 @@ export function withAbacAttributes(
       // it would attach one request's attributes to every later resolution of that credential.
       const decorated: PrincipalWithAbacAttributes = { ...resolved, abacAttributes: attributes };
       return decorated;
+    },
+  };
+}
+
+/**
+ * Decorates a resolver so a session whose membership is no longer active is **refused**.
+ *
+ * The fact this reads was already being read, already correct, and thrown away. A session token
+ * carries the roles the login resolved at mint time (ADR-0369) and nothing on the request path
+ * re-consulted the membership — so revoking one, or suspending the user, took effect only at the
+ * next login, within `--session-token-ttl`, which is **one hour** on the shipped compose because
+ * that flag is not passed and `DEFAULT_SESSION_TOKEN_SECONDS` is 3600. Meanwhile
+ * `abacAttributeDirectoryFromStore` has answered `null` for exactly that condition since ADR-0341,
+ * and the only consumer of that `null` was `dischargeAbac` — which refuses `undischargeable` for a
+ * grant carrying an obligation, of which the measured count across the seven packs is **zero**. So
+ * the revocation was detected in the auth stage and the detection reached nothing.
+ *
+ * **`null` is a sound refusal signal, and that rests on a measurement rather than on the type.**
+ * `attributesFor` answers `null` in exactly two cases — no membership row, or a row whose status is
+ * not `active` — and never for an active membership with no attributes, because
+ * `MembershipRecord.abacAttributes` is `z.record(z.unknown())` (not optional, not nullable) over a
+ * column declared `NOT NULL DEFAULT '{}'::jsonb`. Were it nullable, this gate would refuse active
+ * members whose attributes column is empty, which is most of them. The property is pinned by a test
+ * beside this function, because the whole decoration rests on it.
+ *
+ * It is a **sibling** of `withAbacAttributes` rather than a flag on it, because the two are gated by
+ * different declarations — this one by `--credential-login`, that one by `--abac-policy` — and a
+ * boolean switching whether a refusal happens would make one function mean two things. Composed
+ * revocation-first in `server.ts` since ADR-0479 — this decoration inside `withAbacAttributes` — so
+ * a revoked principal is refused after **one** `attributesFor` call and is never handed attributes,
+ * and an active one costs two calls of which the second is a cache hit by construction. (This
+ * sentence claimed that order for three increments while `server.ts` composed the opposite one,
+ * ADR-0398's measurement.)
+ *
+ * Scoped to a principal that **names a person** for `withAbacAttributes`' reasons, which are
+ * stronger here: a bare api-key shares one `DEFAULT_PRINCIPAL_ID` across the deployment (ADR-0331),
+ * so reading that id would refuse every service credential the moment any one placeholder membership
+ * lapsed. And it is only ever mounted alongside `--credential-login`, which is **mutually exclusive
+ * with `--jwks-url`** (refused twice in `cli.ts`) — so every Bearer session it sees was minted by
+ * this deployment from a membership it read, which is what makes an *absent* row a revocation here
+ * rather than a foreign subject this platform knows nothing about.
+ *
+ * Returning `null` and not throwing: the gateway's auth stage turns that into the same 401 a bad
+ * signature gets, which is the right answer — a caller learns their session is no longer good and
+ * nothing about why. The reason reaches the operator through `onRefused`.
+ */
+export function withMembershipRevocationCheck(
+  resolver: PrincipalResolver,
+  directory: AbacAttributeDirectory,
+  onRefused?: (tenantId: string, userId: string) => void,
+): PrincipalResolver {
+  return {
+    async resolve(
+      input: PrincipalResolverInput,
+    ): Promise<ResolvedPrincipal | PrincipalRefused | null> {
+      const resolved = await resolver.resolve(input);
+      if (resolved === null) return null;
+      // Already refused by something inside, so there is no membership question left to ask.
+      if (isPrincipalRefused(resolved)) return resolved;
+      if (!principalNamesAPerson(resolved)) return resolved;
+      // No tenant means no `(user_id, tenant_id)` row to read, so there is no membership to have
+      // been revoked. The gateway already decided whether such a request may proceed.
+      if (resolved.tenantId === null) return resolved;
+      const attributes = await directory.attributesFor(resolved.tenantId, resolved.principalId);
+      if (attributes !== null) return resolved;
+      onRefused?.(resolved.tenantId, resolved.principalId);
+      // `principal_disabled` and not `null`, which the gateway maps to `principal_not_found`
+      // (ADR-0398). The caller's answer is unchanged -- one 401, nothing about why, which is this
+      // function's own decision two paragraphs up -- and the **record** stops saying that a
+      // principal who exists does not. A revoked membership was aggregated beside genuinely unknown
+      // principals in `idx_gateway_pipeline_auth_outcome`, so the one query an operator would run to
+      // tell a revocation from a bad subject could not separate them.
+      return { refusedAs: "principal_disabled" };
     },
   };
 }

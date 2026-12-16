@@ -6,7 +6,7 @@ import {
   WorkflowDefinitionIdResolver,
   WorkflowInstanceIdResolver,
 } from "./id-mapping.js";
-import { WorkflowReplayer, timerProjectionSignature } from "./replayer.js";
+import { RESYNC_REFUSALS, SNAPSHOT_SQL, WorkflowReplayer, timerProjectionSignature } from "./replayer.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const INSTANCE_UUID = "00000000-0000-4000-8000-000000000111";
@@ -33,6 +33,12 @@ interface MockState {
    */
   rlsEnabled: boolean;
   isOwner: boolean;
+  /**
+   * Every statement issued inside a transaction, in order, so the snapshot a verification reads
+   * under is observable. The transaction runs its callback — a fake that discarded it would make the
+   * whole verification unobservable (ADR-0389) and every report `undefined`.
+   */
+  txStatements: string[];
 }
 
 function fixtureDefinition(): WorkflowDefinition {
@@ -166,17 +172,24 @@ function signalReceivedEvent(): WorkflowEvent {
 }
 
 function buildMockConnection(state: MockState): PgConnection {
-  return {
-    query: vi.fn(async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
+  const query = vi.fn(async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
       void params;
       if (sql.includes("FROM pg_class c")) {
+        // `policies_active` is derived here, not taken from `MockState`, because the probe's
+        // verdict is `row_security_active` since ADR-0362 and an absent column reads as *not
+        // confined* — so every RLS refusal in this suite would stop firing while every other
+        // assertion kept passing. The derivation is Postgres's semantics over the facts this mock
+        // models; it has no FORCE flag, so `rls_forced` is false and an owner is exempt.
+        const exempt = state.isOwner;
         return {
           rows: [
             {
               role: "app",
+              policies_active: state.rlsEnabled && !exempt,
               bypasses_rls: false,
               is_owner: state.isOwner,
               rls_enabled: state.rlsEnabled,
+              rls_forced: false,
             },
           ],
           rowCount: 1,
@@ -257,11 +270,23 @@ function buildMockConnection(state: MockState): PgConnection {
         return { rows: [], rowCount: 1 };
       }
       return { rows: [], rowCount: 0 };
-    }) as PgConnection["query"],
-    transaction: vi.fn() as PgConnection["transaction"],
+    });
+  const conn: PgConnection = {
+    query: query as PgConnection["query"],
+    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
+      const tx: PgConnection = {
+        ...conn,
+        query: (async (sql: string, params?: readonly unknown[]) => {
+          state.txStatements.push(sql);
+          return query(sql, params);
+        }) as PgConnection["query"],
+      };
+      return fn(tx);
+    }) as PgConnection["transaction"],
     withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
   };
+  return conn;
 }
 
 function buildReplayer(
@@ -289,6 +314,7 @@ function emptyState(events: WorkflowEvent[] = []): MockState {
     updates: [],
     rlsEnabled: true,
     isOwner: true,
+    txStatements: [],
   };
 }
 
@@ -555,6 +581,23 @@ describe("WorkflowReplayer.resyncInstance", () => {
 });
 
 describe("WorkflowReplayer.verifyInstance", () => {
+  it("reads the log and every projection inside one read-only repeatable-read snapshot", async () => {
+    const state = emptyState([startedEvent(), signalReceivedEvent()]);
+    state.signals = [{ signal_id: "wfs_sig00001", status: "matched_to_instance" }];
+    const replayer = buildReplayer(state);
+    await replayer.verifyInstance("wfi_inst0001");
+    // The isolation level is the transaction's first statement: Postgres refuses it after any query.
+    expect(state.txStatements[0]).toBe(SNAPSHOT_SQL);
+    expect(SNAPSHOT_SQL).toBe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const inSnapshot = (fragment: string): boolean => state.txStatements.some((q) => q.includes(fragment));
+    // Both sides of every comparison come from the snapshot — the log and all four projections.
+    expect(inSnapshot("FROM meta.workflow_events")).toBe(true);
+    expect(inSnapshot("SELECT instance_id, status, current_state")).toBe(true);
+    expect(inSnapshot("FROM meta.workflow_activities")).toBe(true);
+    expect(inSnapshot("FROM meta.workflow_signals")).toBe(true);
+    expect(inSnapshot("FROM meta.workflow_timers")).toBe(true);
+  });
+
   it("returns hasEvents=false + drifted=false when there are no events", async () => {
     const replayer = buildReplayer(emptyState());
     const report = await replayer.verifyInstance("wfi_inst0001");
@@ -858,6 +901,99 @@ const CANCELLED_ROW_BASE = {
   compensation_started_at: null,
   compensation_completed_at: null,
 } as const;
+
+describe("WorkflowReplayer and a log row it cannot represent", () => {
+  /**
+   * An event whose `kind` no `EVENT_KINDS` member matches.
+   *
+   * The cast is the fixture's whole point: the contract forbids this value and
+   * `meta.workflow_events.kind`'s CHECK forbids it too, so only a hand-edit or a future binary
+   * produces one — and it is exactly the row that used to be cast through `rowToEvent` and folded
+   * away in silence, because `projectInstance` ignores a kind it does not recognise.
+   */
+  function unknownKindEvent(): WorkflowEvent {
+    return {
+      ...signalReceivedEvent(),
+      id: "wfe_bad00001",
+      sequenceNumber: 2,
+      kind: "instance_teleported" as WorkflowEvent["kind"],
+    };
+  }
+
+  it("verifyInstance reports the row instead of propagating, and counts it as drift", async () => {
+    // The whole increment: `listByInstance` throws on such a row, so `verifyInstance` used to die
+    // on the one instance whose log is damaged — and a sweep over the tenant died with it.
+    const state = emptyState([startedEvent(), unknownKindEvent()]);
+    state.instanceRow = storedRow();
+    const report = await buildReplayer(state).verifyInstance("wfi_inst0001");
+    expect(report.unreadableEvents).toEqual([
+      {
+        identity: "wfe_bad00001",
+        detail: "row column kind is not a declared workflow event kind",
+      },
+    ]);
+    expect(report.drifted).toBe(true);
+    expect(report.hasEvents).toBe(true);
+  });
+
+  it("discloses no value from the refused row beyond its business key", async () => {
+    const state = emptyState([
+      startedEvent(),
+      { ...unknownKindEvent(), correlationId: "po-88731" },
+    ]);
+    state.instanceRow = storedRow();
+    const report = await buildReplayer(state).verifyInstance("wfi_inst0001");
+    const rendered = JSON.stringify(report.unreadableEvents);
+    expect(rendered).toContain("wfe_bad00001");
+    expect(rendered).not.toContain("instance_teleported");
+    expect(rendered).not.toContain("po-88731");
+  });
+
+  it("a log whose every row is refused is not an orphaned instance", async () => {
+    // `hasEvents: false` with a non-empty `unreadableEvents` is a third state: the log has rows and
+    // none could be read, which is the opposite of `instanceOrphaned` — an instance row with no
+    // log at all — and would otherwise have been reported as it.
+    const state = emptyState([unknownKindEvent()]);
+    state.instanceRow = storedRow();
+    const report = await buildReplayer(state).verifyInstance("wfi_inst0001");
+    expect(report.hasEvents).toBe(false);
+    expect(report.instance.instanceOrphaned).toBe(false);
+    expect(report.unreadableEvents).toHaveLength(1);
+    expect(report.drifted).toBe(true);
+  });
+
+  it("an instance with a genuinely empty log is still reported orphaned", async () => {
+    const state = emptyState([]);
+    state.instanceRow = storedRow();
+    const report = await buildReplayer(state).verifyInstance("wfi_inst0001");
+    expect(report.instance.instanceOrphaned).toBe(true);
+    expect(report.unreadableEvents).toEqual([]);
+  });
+
+  it("resyncInstance refuses by name and writes nothing", async () => {
+    // A refusal and not a throw, which is `RESYNC_REFUSALS`' own reason for existing: a typed
+    // refusal is a fact `bulkResync` can carry past this instance.
+    const state = emptyState([startedEvent(), unknownKindEvent()]);
+    state.instanceRow = storedRow();
+    const report = await buildReplayer(state).resyncInstance("wfi_inst0001");
+    expect(report.refusal).toBe("log_has_unreadable_rows");
+    expect(report.hadEvents).toBe(true);
+    expect(report.upserts).toEqual({ instance: false, activities: 0, signals: 0, timers: 0 });
+    expect(state.updates).toEqual([]);
+  });
+
+  it("the resync refusal names the row and nothing the row held", async () => {
+    const state = emptyState([startedEvent(), unknownKindEvent()]);
+    state.instanceRow = storedRow();
+    const report = await buildReplayer(state).resyncInstance("wfi_inst0001");
+    expect(report.detail).toContain("wfe_bad00001");
+    expect(report.detail).not.toContain("instance_teleported");
+  });
+
+  it("log_has_unreadable_rows is in the declared refusal vocabulary", () => {
+    expect([...RESYNC_REFUSALS]).toContain("log_has_unreadable_rows");
+  });
+});
 
 describe("WorkflowReplayer.verifyInstance — the cancellation fence", () => {
   async function fieldsFor(
@@ -1287,6 +1423,23 @@ describe("WorkflowReplayer.probeVisibility", () => {
     for (const table of ["workflow_events", "workflow_instances", "workflow_timers"]) {
       expect(report.detail).toContain(table);
     }
+  });
+
+  it("speaks about the replay and its own remedy, never the job worker's (ADR-0469)", async () => {
+    const state = emptyState();
+    state.isOwner = false;
+    const report = await buildReplayer(state).probeVisibility();
+    expect(report.detail).toContain("a cross-tenant replay of the workflow projections");
+    expect(report.detail).toContain("no per-tenant path");
+    // The borrowed sentence named a subsystem these tables are not served by.
+    expect(report.detail).not.toContain("job worker");
+    expect(report.detail).not.toContain("claimDueJobsPerTenant");
+    expect(report.detail).not.toContain("serves the queue");
+  });
+
+  it("names the replay in the exempt sentence too", async () => {
+    const report = await buildReplayer(emptyState()).probeVisibility();
+    expect(report.tables[0]?.report.detail).toContain("a cross-tenant replay of the workflow projections sees every tenant's rows");
   });
 
   it("reports a table with RLS switched off as unguarded rather than as visible", async () => {

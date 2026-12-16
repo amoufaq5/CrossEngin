@@ -1,7 +1,19 @@
 import { sha256 } from "@crossengin/crypto";
-import { type PgConnection, setPlatformWriteSql } from "@crossengin/kernel-pg";
+import {
+  readRowsWithUnreadable,
+  requireIsoInstant,
+  setPlatformWriteSql,
+  textIdentity,
+  unreadableDetail,
+  type PgConnection,
+} from "@crossengin/kernel-pg";
 import { withTenantContext } from "@crossengin/operate-runtime-pg";
 import { z } from "zod";
+
+import type { StoredVerdictCensus, StoredVerdictClaim } from "./stored-verdict-census.js";
+import type { AttestedWitnessRead } from "./witness-memory.js";
+
+export type { StoredVerdictCensus } from "./stored-verdict-census.js";
 
 /**
  * The readable projection of an audit-integrity verdict (ADR-0287 follow-up).
@@ -174,9 +186,19 @@ export interface IntegrityProofReportLike {
   readonly chain: {
     readonly ok: boolean;
     readonly mode: string;
+    // Deliberately no `fullBecause` beside `mode` (ADR-0371). This is the shape
+    // `storedIntegrityReportFor` projects *from*, the stored bytes commit to the mode and not to
+    // the reason, and nothing else here reads it — so declaring it would be a field written by a
+    // test fixture and read nowhere, which is the class this increment exists to close. It lands
+    // when the versioned decision to commit the reason does, and not as a fence for it.
     readonly checkpointSequence: number | null;
     readonly integrity: { readonly valid: boolean; readonly brokenAt: number | null };
-    readonly signatures: { readonly valid: boolean };
+    /**
+     * A **diagnostic and not evidence**: the count is rendered where diagnostics are read and is
+     * committed to no durable record, so there is no absent-versus-zero question to answer here.
+     * Required because the caller always holds a `ChainSignatureVerdict`, which carries it.
+     */
+    readonly signatures: { readonly valid: boolean; readonly checked: number };
   };
   readonly anchors: {
     readonly checked: number;
@@ -261,6 +283,11 @@ const SELECT_COLUMNS =
  * The bytes a verdict's id is derived from. Key order is fixed by construction here, so the same
  * verdict always hashes to the same id and re-recording a pass is idempotent against the
  * `verdict_id` unique constraint rather than duplicating the row.
+ *
+ * These bytes commit to the chain's `mode` and deliberately not to `fullBecause`, so the reason a
+ * pass folded from genesis is a diagnostic on the log line and in `verify-chain` rather than
+ * evidence: adding it would change the bytes every stored verdict is already checked against, and
+ * so would need a second domain tag beside `audit_integrity_proof`.
  */
 export function canonicalStoredReport(report: StoredIntegrityReport): string {
   return JSON.stringify({
@@ -397,9 +424,29 @@ export function decodeIntegrityVerdictCursor(
   return { verifiedAt, verdictId };
 }
 
-function isoOf(value: unknown): string {
-  if (value instanceof Date) return value.toISOString();
-  return new Date(String(value)).toISOString();
+// `isoOf` stood here — `new Date(String(value)).toISOString()` — and it was the one read in this
+// store that could fail with no name. node-postgres hands back a `TIMESTAMPTZ` of `'infinity'` as the
+// **number** `Infinity`, so `String()` gave `"Infinity"`, `new Date("Infinity")` is an invalid date
+// and `toISOString()` threw a bare `RangeError: Invalid time value` naming neither the verdict nor the
+// column, out of every read of the row (ADR-0374 named it the sharpest remainder of the temporal
+// class). `requireIsoInstant` renders such a value as text, so it reaches `IntegrityVerdictRecordSchema`
+// and is refused there **by field**, and `StoredVerdictUnreadable` below names the verdict.
+
+/**
+ * A stored verdict this binary's contract refuses, named by its verdict id and by the field path and
+ * issue code of each refusal — never by a value (`unreadableDetail`, ADR-0373), because the message
+ * reaches an HTTP body through `--audit-verdict-routes` and an operator log through the witness-memory
+ * axis. A throw and not a dropped row: a verdict that disappears from a page is the shape a tamper
+ * would take (`integrity-verdict-routes.ts`' `guardStoreRead`).
+ */
+export class StoredVerdictUnreadable extends Error {
+  constructor(
+    readonly verdictId: string | null,
+    readonly detail: string,
+  ) {
+    super(`stored integrity verdict ${verdictId ?? "<unidentified>"} is unreadable (${detail})`);
+    this.name = "StoredVerdictUnreadable";
+  }
 }
 
 function intOf(value: unknown, fallback: number): number {
@@ -514,12 +561,29 @@ export class PostgresIntegrityVerdictStore {
    * constraints see one column at a time. A mismatch throws, so the row is not served.
    */
   private rowToRecord(row: Record<string, unknown>): IntegrityVerdictRecord {
-    const record = IntegrityVerdictRecordSchema.parse({
+    const verdictId = typeof row["verdict_id"] === "string" ? row["verdict_id"] : null;
+    let record: IntegrityVerdictRecord;
+    try {
+      record = this.parseRow(row);
+    } catch (err) {
+      throw new StoredVerdictUnreadable(verdictId, unreadableDetail(err));
+    }
+    const mismatches = storedReportMismatches(record);
+    if (mismatches.length > 0) {
+      throw new Error(
+        `stored integrity verdict ${record.verdictId} disagrees with its report: ${mismatches.join(", ")}`,
+      );
+    }
+    return record;
+  }
+
+  private parseRow(row: Record<string, unknown>): IntegrityVerdictRecord {
+    return IntegrityVerdictRecordSchema.parse({
       id: String(row["id"]),
       verdictId: String(row["verdict_id"]),
       scope: row["tenant_id"] == null ? null : String(row["tenant_id"]),
       verdict: String(row["verdict"]),
-      verifiedAt: isoOf(row["verified_at"]),
+      verifiedAt: requireIsoInstant(row["verified_at"], "verified_at"),
       anchorsChecked: intOf(row["anchors_checked"], -1),
       anchorsVerified: intOf(row["anchors_verified"], -1),
       anchorsTampered: intOf(row["anchors_tampered"], -1),
@@ -531,15 +595,8 @@ export class PostgresIntegrityVerdictStore {
       chainSequenceNumber:
         row["chain_sequence_number"] == null ? null : intOf(row["chain_sequence_number"], -1),
       payloadSha256: row["payload_sha256"] == null ? null : String(row["payload_sha256"]),
-      createdAt: isoOf(row["created_at"]),
+      createdAt: requireIsoInstant(row["created_at"], "created_at"),
     });
-    const mismatches = storedReportMismatches(record);
-    if (mismatches.length > 0) {
-      throw new Error(
-        `stored integrity verdict ${record.verdictId} disagrees with its report: ${mismatches.join(", ")}`,
-      );
-    }
-    return record;
   }
 
   /**
@@ -718,6 +775,80 @@ export class PostgresIntegrityVerdictStore {
     });
   }
 
+  /**
+   * The newest verdict a scope stored that is a **baseline** — anchored, and `verified`.
+   *
+   * A separate read from `latest` rather than a narrowing of it, because `latest` serves
+   * `--audit-verdict-routes`, where *the newest verdict* genuinely means the newest and an operator
+   * asking "what did the last pass say" must be shown a `compromised` one.
+   *
+   * Three clauses, each closing a measured hole:
+   *
+   *   - **`verdict = 'verified'`**, because the memory axis reading `latest` erased its own baseline.
+   *     Measured live as four consecutive passes with every anchor destroyed: pass 2 answered
+   *     `compromised / witness_regressed` and **recorded `checkpointSequence: null`**, so passes 3
+   *     and 4 compared against *that* and answered **`verified`** — the alarm fired once and the
+   *     scope then read healthy for ever, with an operator who missed one `onFinding` given no
+   *     second chance. A `compromised` row is the record of a finding and an `unproven` one
+   *     established nothing; only a `verified` row is this deployment's own statement that it looked
+   *     and found nothing wrong, which is what a baseline is.
+   *   - **`chain_sequence_number IS NOT NULL`**, because an unanchored row answers
+   *     `prior_unanchored` → no claim anyway, so skipping it loses no finding — and it stops an
+   *     unanchored forgery shadowing a baseline the chain pins. A tenant-context session can
+   *     `INSERT` its own tenant-scoped row here (that table's isolation arm is `ALL`-scope, so its
+   *     `USING` doubles as its `WITH CHECK`), which is how that was reachable.
+   *   - **`ORDER BY chain_sequence_number DESC`** and not `verified_at DESC`: the sequence is
+   *     assigned by the chain's own append under an advisory lock, while `verified_at` is supplied
+   *     by whoever wrote the row. `storedReportMismatches` compares that column against the
+   *     report's own `verifiedAt`, so a *one-column* bump is already caught — but a fully
+   *     self-consistent forged row is not, and ordering on a figure the writer does not choose is
+   *     what makes the shadow need the chain's cooperation rather than a clock.
+   *
+   * The cost is stated rather than hidden: a scope whose verdicts are **all** `compromised` or
+   * `unproven` has no baseline and the memory answers `no_prior_verdict` — honest, because nothing
+   * ever verified cleanly there, and those verdicts are themselves the record.
+   */
+  async latestBaseline(scope: IntegrityVerdictReadScope): Promise<IntegrityVerdictRecord | null> {
+    return this.read(scope, async (tx, base) => {
+      const result = await tx.query(
+        `SELECT ${SELECT_COLUMNS} FROM ${this.table} WHERE ${base.conditions.join(" AND ")}` +
+          " AND verdict = 'verified' AND chain_sequence_number IS NOT NULL" +
+          " ORDER BY chain_sequence_number DESC, verdict_id DESC LIMIT 1",
+        base.params,
+      );
+      const row = result.rows[0];
+      return row === undefined ? null : this.rowToRecord(row);
+    });
+  }
+
+  /**
+   * Every row in scope, as `storedVerdictClaimOf` binds it — the census (ADR-0491). Unbounded, which
+   * is a measured choice and not an oversight: each row was stored after appending one entry to this
+   * scope's chain, so the rows are at most the chain's length, and every caller of this already
+   * loads that chain whole. A `LIMIT` would make the census a sample, and a sample's silence is not
+   * evidence.
+   */
+  async chainClaims(scope: IntegrityVerdictReadScope): Promise<readonly StoredVerdictClaim[]> {
+    return this.read(scope, async (tx, base) => {
+      const result = await tx.query(
+        `SELECT verdict_id, payload_sha256, report FROM ${this.table}` +
+          ` WHERE ${base.conditions.join(" AND ")} ORDER BY verdict_id`,
+        base.params,
+      );
+      // Through the verifier primitive, though the mapper refuses nothing it can foresee: a row it
+      // throws on anyway is a row this census still holds, and as a claim with no digest it reads
+      // `unbound` — `unproven` — rather than shortening the census, which would let it read
+      // `consistent` about fewer rows than the scope holds (ADR-0373's rule).
+      const read = readRowsWithUnreadable(result.rows, storedVerdictClaimOf, (row) =>
+        textIdentity(row, "verdict_id"),
+      );
+      return [
+        ...read.records,
+        ...read.unreadable.map((u) => ({ verdictId: u.identity, recordedDigest: null, reportDigest: null })),
+      ];
+    });
+  }
+
   private filters(
     query: Pick<IntegrityVerdictListQuery, "verdict" | "from" | "to">,
     params: unknown[],
@@ -816,4 +947,106 @@ export function storedReportMismatches(record: IntegrityVerdictRecord): readonly
     issues.push("chain anchor is half-present");
   }
   return issues;
+}
+
+/**
+ * The newest **baseline** verdict a scope has stored, projected onto the figures the memory axis
+ * compares — and with this read's **refusal routed rather than thrown**.
+ *
+ * It reads `latestBaseline` and not `latest`, which is the correction an adversarial pass over this
+ * increment's own live measurement forced: `latest` returns the newest row of any kind, and a pass
+ * that *finds* the regression records `checkpointSequence: null`, so the next pass compared against
+ * that and answered `verified`. See `latestBaseline` for the measurement and for the two other
+ * clauses it carries.
+ *
+ * `rowToRecord` ends in `storedReportMismatches` and throws for a row the contract refuses *or* one
+ * that disagrees with its own digest, which is right for every caller it had: a route must not
+ * serve a verdict it cannot stand behind. It is wrong for the integrity pass, which is a new caller
+ * on the hourly path — an escaping throw there makes the pass file `outcome: "error"`, and that is
+ * no verdict, no finding, no stored row and no page. ADR-0374's defect precisely, and the increment
+ * that adds this read is the one that exists to close its sibling, so the catch lives here at the
+ * seam rather than wherever the pass happens to call it.
+ *
+ * Both causes collapse to one `unreadable`, carrying the message rather than the row: the two are
+ * not separable from here, their remedy is the same (look at that row), and the figures a tampered
+ * row carries are exactly what must not be believed. `storedReportMismatches` names the field that
+ * disagrees, which is what makes a corrupted memory *evidence* rather than a clean exit.
+ *
+ * This is the reader the module's own opening paragraph has specified since it was written — *"so a
+ * reader can go to the chain and confirm the two agree, and notice when a row names no entry at
+ * all"* — and had no implementation of. The comparison against the chain is `witness-memory.ts`'s,
+ * because that needs the entries and this needs the connection.
+ */
+export async function attestedWitnessFrom(
+  store: Pick<PostgresIntegrityVerdictStore, "latestBaseline">,
+  scope: string | null,
+): Promise<AttestedWitnessRead> {
+  try {
+    const record = await store.latestBaseline(
+      scope === null ? { kind: "platform" } : { kind: "tenant", tenantId: scope },
+    );
+    if (record === null) return { kind: "none" };
+    return {
+      kind: "attested",
+      attested: {
+        witnessSequence: record.report.truncation.checkpointSequence,
+        tailSequence: record.report.truncation.tailSequence,
+        verifiedAt: record.verifiedAt,
+        payloadSha256: record.payloadSha256,
+        chainEntryHash: record.chainEntryHash,
+        chainSequenceNumber: record.chainSequenceNumber,
+      },
+    };
+  } catch (err) {
+    return {
+      kind: "unreadable",
+      detail: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+/**
+ * Every verdict row this deployment stored for a scope, as the two digests that bind it to the
+ * chain — the census both `verify-chain` and the hourly pass compare against the chain
+ * (`stored-verdict-census.ts`, ADR-0491).
+ *
+ * It replaced a **count** (ADR-0481's review), which was right about the empty chain and silent about
+ * a chain cut short: a row's existence proves the chain once held an entry, and its digest says
+ * *which* one, so asking each row is strictly stronger and costs a read of the same rows.
+ *
+ * `unreadable` is its own answer rather than an empty census, for `attestedWitnessFrom`'s reason: a
+ * census that did not happen is not a census of nothing. The catch lives here at the seam for the
+ * same reason that one's does — an escaping throw on the hourly path is `outcome: "error"`, which is
+ * no verdict, no finding and no page (ADR-0374).
+ */
+export async function storedVerdictCensusFrom(
+  store: Pick<PostgresIntegrityVerdictStore, "chainClaims">,
+  scope: string | null,
+): Promise<StoredVerdictCensus> {
+  try {
+    const claims = await store.chainClaims(
+      scope === null ? { kind: "platform" } : { kind: "tenant", tenantId: scope },
+    );
+    return { kind: "read", claims };
+  } catch (err) {
+    return { kind: "unreadable", detail: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+const DIGEST_RE = /^[0-9a-f]{64}$/;
+
+/**
+ * One row's binding, built **without** refusing the row: a row the contract refuses is not a reason
+ * to stop reading the others, and its recorded digest is still a claim the chain can be asked about.
+ * Only the three columns that bind a row to the chain are read — see `stored-verdict-census.ts` for
+ * why the projection columns beside them are not.
+ */
+export function storedVerdictClaimOf(row: Record<string, unknown>): StoredVerdictClaim {
+  const recorded = row["payload_sha256"];
+  const parsed = StoredIntegrityReportSchema.safeParse(jsonOf(row["report"]));
+  return {
+    verdictId: typeof row["verdict_id"] === "string" ? row["verdict_id"] : null,
+    recordedDigest: typeof recorded === "string" && DIGEST_RE.test(recorded) ? recorded : null,
+    reportDigest: parsed.success ? integrityVerdictPayloadSha256(parsed.data) : null,
+  };
 }

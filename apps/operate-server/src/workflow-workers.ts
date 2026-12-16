@@ -182,6 +182,12 @@ export interface WorkflowWorkerEvents {
   onLeaseLost?(kind: WorkflowWorkerKind, id: string): void;
   onJobCancelObserved?(runId: string): void;
   onJobsReaped?(runs: readonly ReapedJobRun[]): void;
+  /**
+   * One tenant's job claim raised. The claim rolls that tenant back to a savepoint and claims the
+   * others (ADR-0469), so without this the tenant's runs simply never arrive and nothing says why.
+   * Throttled per tenant, since a failing tenant fails again on every poll.
+   */
+  onJobTenantClaimFailed?(tenantId: string, err: unknown, suppressed: number): void;
   onDrained?(report: WorkflowWorkerDrainReport): void;
 }
 
@@ -381,6 +387,7 @@ export class WorkflowWorkerSupervisor {
   private readonly workerId: string;
   /** One per kind, so a failing timer claim does not consume the activity claim's window. */
   private readonly claimThrottles: Partial<Record<WorkflowWorkerKind, NoticeThrottle>> = {};
+  private readonly tenantClaimThrottles = new Map<string, NoticeThrottle>();
   private readonly clockMs: () => number;
   private stopping: readonly Promise<void>[] | null = null;
   private started = false;
@@ -448,6 +455,7 @@ export class WorkflowWorkerSupervisor {
         worker: new WorkflowTimerWorker({
           workerId: input.workerId,
           claimer: buildTimerClaimer(input.conn, schemaOpt),
+          claimRenewer: buildClaimRenewer(input.conn, { leaseMs: config.leaseMs, now, ...schemaOpt }),
           processor: this.timerProcessor(input, timerLedger, renewIntervalMs, now, sleep),
           batchLimit: config.batchLimit,
           leaseMs: config.leaseMs,
@@ -484,6 +492,11 @@ export class WorkflowWorkerSupervisor {
           worker: new WorkflowActivityWorker({
             workerId: input.workerId,
             claimer: buildActivityClaimer(input.conn, schemaOpt),
+            claimRenewer: buildActivityClaimRenewer(input.conn, {
+              leaseMs: config.leaseMs,
+              now,
+              ...schemaOpt,
+            }),
             processor: this.activityProcessor(
               input,
               renewIntervalMs,
@@ -534,8 +547,17 @@ export class WorkflowWorkerSupervisor {
             reapCancellations: cancelling,
             ...(input.jobServes !== undefined ? { serves: input.jobServes } : {}),
             ...(events.onJobsReaped !== undefined ? { onReaped: events.onJobsReaped } : {}),
+            onTenantClaimFailed: (failure) => {
+              const throttle =
+                this.tenantClaimThrottles.get(failure.tenantId) ??
+                new NoticeThrottle(config.noticeIntervalMs, this.clockMs);
+              this.tenantClaimThrottles.set(failure.tenantId, throttle);
+              const suppressed = throttle.admit();
+              if (suppressed !== null) events.onJobTenantClaimFailed?.(failure.tenantId, failure.error, suppressed);
+            },
           }),
           processor: this.jobProcessor(jobEngine, input, watcher, renewIntervalMs, now, sleep),
+          claimRenewer: buildJobClaimRenewer(input.conn, { leaseMs: config.leaseMs, now, ...schemaOpt }),
           batchLimit: config.batchLimit,
           leaseMs: config.leaseMs,
           idlePollMs: config.idlePollMs,
@@ -716,6 +738,7 @@ export class WorkflowWorkerSupervisor {
             renewer,
             timerId: timer.timerId,
             workerId: input.workerId,
+            tenantId: timer.tenantId,
             intervalMs: renewIntervalMs,
             sleep,
             onLeaseLost: () => events.onLeaseLost?.("timer", timer.timerId),
@@ -749,6 +772,7 @@ export class WorkflowWorkerSupervisor {
             renewer,
             timerId: activity.activityId,
             workerId: input.workerId,
+            tenantId: activity.tenantId,
             intervalMs: renewIntervalMs,
             sleep,
             onLeaseLost: () => events.onLeaseLost?.("activity", activity.activityId),
@@ -784,11 +808,18 @@ export class WorkflowWorkerSupervisor {
     return {
       process: async (job) => {
         const run = (signal?: AbortSignal): Promise<unknown> =>
-          jobEngine.executeJobRun(job.jobId, job.tenantId, signal !== undefined ? { signal } : {});
-        const execute =
+          jobEngine.executeJobRun(job.jobId, job.tenantId, {
+            // The fence: a run this worker's lease no longer covers is neither started nor finalized.
+            claimedBy: input.workerId,
+            ...(signal !== undefined ? { signal } : {}),
+          });
+        // `leaseSignal` trips when a renew answers `false` (ADR-0469): another worker may own the run
+        // now, and a handler that ran on would make its writes twice. With a cancellation poll as
+        // well, the handler sees one signal that trips on either.
+        const execute = (leaseSignal: AbortSignal): Promise<unknown> =>
           watcher === undefined
-            ? run()
-            : abortWhile(run, {
+            ? run(leaseSignal)
+            : abortWhile((cancelSignal) => run(AbortSignal.any([cancelSignal, leaseSignal])), {
                 shouldAbort: () =>
                   watcher.isCancelRequested({ jobId: job.jobId, tenantId: job.tenantId }),
                 intervalMs: renewIntervalMs,
@@ -800,6 +831,7 @@ export class WorkflowWorkerSupervisor {
           renewer,
           timerId: job.jobId,
           workerId: input.workerId,
+          tenantId: job.tenantId,
           intervalMs: renewIntervalMs,
           sleep,
           onLeaseLost: () => events.onLeaseLost?.("job", job.jobId),
@@ -861,6 +893,13 @@ export function consoleWorkflowWorkerEvents(): WorkflowWorkerEvents {
       ),
     onJobCancelObserved: (runId) =>
       console.log(`[workflow-workers] job ${runId}: cancellation observed, handler signalled`),
+    onJobTenantClaimFailed: (tenantId, err, suppressed) =>
+      console.error(
+        `[workflow-workers] job claim for tenant ${tenantId} failed and was rolled back; the other` +
+          ` tenants were still claimed, and this tenant's runs wait until its claim succeeds` +
+          (suppressed > 0 ? ` (${suppressed.toString()} similar suppressed)` : ""),
+        err,
+      ),
     onJobsReaped: (runs) =>
       console.log(
         `[workflow-workers] reaped ${runs.length.toString()} abandoned cancelled job run(s)`,

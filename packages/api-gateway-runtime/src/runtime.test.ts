@@ -11,14 +11,15 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { buildIncomingRequest } from "./adapters.js";
-import { InMemoryJwksProvider } from "./auth.js";
+import { InMemoryJwksProvider, PrincipalDirectoryUnavailable, REQUIRED_JWT_CLAIMS } from "./auth.js";
 import { HandlerRegistry } from "./dispatcher.js";
-import { GatewayRuntime } from "./runtime.js";
+import { GatewayRuntime, type GatewayRuntimeOptions } from "./runtime.js";
 import {
   InMemoryIdempotencyStore,
   InMemoryPrincipalResolver,
   InMemoryRateLimitChecker,
   InMemoryRouteRegistry,
+  type PrincipalResolver,
 } from "./stores.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
@@ -96,6 +97,7 @@ function fixtureRequest(overrides: Partial<IncomingRequest> = {}): IncomingReque
     scheme: "https",
     bodyBytes: null,
     clientIp: "203.0.113.1",
+    edgeTrust: "untrusted",
     ...((): Partial<Parameters<typeof buildIncomingRequest>[0]> => {
       const o = overrides as Partial<IncomingRequest>;
       return {
@@ -116,11 +118,12 @@ function fixedClock(iso: string) {
 interface BuildRuntimeOpts {
   readonly routes?: InMemoryRouteRegistry;
   readonly handlers?: HandlerRegistry;
-  readonly principalResolver?: InMemoryPrincipalResolver;
+  readonly principalResolver?: PrincipalResolver;
   readonly idempotency?: InMemoryIdempotencyStore;
   readonly rateLimit?: InMemoryRateLimitChecker;
   readonly jwks?: InMemoryJwksProvider;
   readonly nowIso?: string;
+  readonly onInternalError?: GatewayRuntimeOptions["onInternalError"];
 }
 
 function buildRuntime(opts: BuildRuntimeOpts = {}) {
@@ -144,6 +147,7 @@ function buildRuntime(opts: BuildRuntimeOpts = {}) {
   const idempotencyStore = opts.idempotency ?? new InMemoryIdempotencyStore();
   const rateLimitChecker = opts.rateLimit ?? new InMemoryRateLimitChecker({ limit: 100 });
   const runtime = new GatewayRuntime({
+    requiredJwtClaims: new Set(REQUIRED_JWT_CLAIMS),
     routes,
     handlers,
     principalResolver,
@@ -154,6 +158,7 @@ function buildRuntime(opts: BuildRuntimeOpts = {}) {
     jwtAudience: AUDIENCE,
     clockSkewSeconds: 30,
     clock: fixedClock(opts.nowIso ?? "2026-05-16T12:00:00.000Z"),
+    ...(opts.onInternalError !== undefined ? { onInternalError: opts.onInternalError } : {}),
   });
   return { runtime, routes, handlers, principalResolver, idempotencyStore, rateLimitChecker };
 }
@@ -262,6 +267,12 @@ describe("GatewayRuntime — idempotency-key replay returns cached response", ()
     );
     expect(second.response.status).toBe(201);
     expect(second.response.headers["x-idempotent-replay"]).toBe("true");
+    // The replay carries the first response's body. It used to answer 201 with an empty
+    // body and `content-length: 0`, so a client retrying a create learned it had succeeded and not
+    // what it had created.
+    expect(new TextDecoder().decode(second.response.bodyBytes!)).toBe(
+      new TextDecoder().decode(first.response.bodyBytes!),
+    );
     expect(second.execution.idempotencyOutcome).toBe("replay_hit_match");
     expect(second.execution.finalStage).toBe("check_idempotency");
     expect(second.execution.finalOutcome).toBe("short_circuit_replay");
@@ -584,5 +595,198 @@ describe("GatewayRuntime — idempotency_required without key denies", () => {
     );
     expect(response.status).toBe(400);
     expect(execution.finalStage).toBe("check_idempotency");
+  });
+});
+
+describe("GatewayRuntime — security headers on every response, denials included", () => {
+  const expectSecurityHeaders = (headers: Readonly<Record<string, string>>): void => {
+    expect(headers["strict-transport-security"]).toContain("max-age");
+    expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+    expect(headers["x-content-type-options"]).toBe("nosniff");
+    expect(headers["x-frame-options"]).toBe("DENY");
+    expect(headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+    expect(headers["permissions-policy"]).toBeDefined();
+  };
+
+  it("on an authentication denial (401)", async () => {
+    const { response } = await buildRuntime().runtime.handleRequest(fixtureRequest());
+    expect(response.status).toBe(401);
+    expectSecurityHeaders(response.headers);
+  });
+
+  it("on a route that does not exist (404)", async () => {
+    const { response } = await buildRuntime().runtime.handleRequest(fixtureRequest({ path: "/v1/nothing-here" }));
+    expect(response.status).toBe(404);
+    expectSecurityHeaders(response.headers);
+  });
+
+  // `match_route` runs before `negotiate_content`'s preflight arm and no route is registered for
+  // OPTIONS, so a preflight is answered by the matcher's 404 — and carries no CORS grant either way.
+  it("on a preflight, which the matcher answers", async () => {
+    const { response } = await buildRuntime().runtime.handleRequest(fixtureRequest({ method: "OPTIONS" }));
+    expect(response.status).toBe(404);
+    expectSecurityHeaders(response.headers);
+    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  it("on a handler's own 4xx, without overriding a header the handler set", async () => {
+    const kp = generateEd25519Keypair();
+    const kid = ed25519PublicKeyFingerprint(kp.publicKeyBase64).slice(0, 16);
+    const jwks = new InMemoryJwksProvider({ keys: [{ kid, publicKeyBase64: kp.publicKeyBase64 }] });
+    const handlers = new HandlerRegistry().register("tenants.create", () => ({
+      kind: "json",
+      status: 422,
+      body: { error: "invalid" },
+      headers: { "referrer-policy": "no-referrer" },
+    }));
+    const { runtime } = buildRuntime({ jwks, handlers });
+    const token = buildJwt({
+      privateKeyBase64: kp.privateKeyBase64,
+      publicKeyBase64: kp.publicKeyBase64,
+      kid,
+      sub: USER,
+      exp: Math.floor(Date.parse("2026-05-16T12:00:00.000Z") / 1000) + 3_600,
+      tenantId: TENANT,
+      scope: "tenants:write",
+    });
+    const { response } = await runtime.handleRequest(
+      fixtureRequest({ headers: { authorization: `Bearer ${token}` } }),
+    );
+    expect(response.status).toBe(422);
+    expect(response.headers["referrer-policy"]).toBe("no-referrer");
+    expect(response.headers["x-content-type-options"]).toBe("nosniff");
+    expect(response.headers["content-security-policy"]).toContain("default-src");
+  });
+});
+
+describe("GatewayRuntime — a directory that cannot answer is a 503, not a 500 (ADR-0473)", () => {
+  async function jwtRequest(
+    resolver: PrincipalResolver,
+    onInternalError?: GatewayRuntimeOptions["onInternalError"],
+  ) {
+    const kp = generateEd25519Keypair();
+    const kid = ed25519PublicKeyFingerprint(kp.publicKeyBase64).slice(0, 16);
+    const jwks = new InMemoryJwksProvider({ keys: [{ kid, publicKeyBase64: kp.publicKeyBase64 }] });
+    const { runtime } = buildRuntime({
+      jwks,
+      principalResolver: resolver,
+      ...(onInternalError !== undefined ? { onInternalError } : {}),
+    });
+    const token = buildJwt({
+      privateKeyBase64: kp.privateKeyBase64,
+      publicKeyBase64: kp.publicKeyBase64,
+      kid,
+      sub: USER,
+      tenantId: TENANT,
+      exp: Math.floor(Date.parse("2026-05-16T12:00:00.000Z") / 1000) + 3_600,
+    });
+    return runtime.handleRequest(fixtureRequest({ headers: { authorization: `Bearer ${token}` } }));
+  }
+
+  it("maps PrincipalDirectoryUnavailable from resolve_principal to 503 with retry-after", async () => {
+    const { response, execution } = await jwtRequest({
+      async resolve() {
+        throw new PrincipalDirectoryUnavailable("membership directory", new Error("ECONNREFUSED"));
+      },
+    });
+    expect(response.status).toBe(503);
+    expect(response.headers["retry-after"]).toBe("5");
+    const body = JSON.parse(new TextDecoder().decode(response.bodyBytes!)) as {
+      type: string;
+      extensions: Record<string, unknown>;
+      detail: string;
+    };
+    expect(body.type).toContain("service-unavailable");
+    expect(body.extensions["error"]).toBe("principal_directory_unavailable");
+    // Nothing of the cause reaches the caller.
+    expect(JSON.stringify(body)).not.toContain("ECONNREFUSED");
+    const last = execution.stages[execution.stages.length - 1]!;
+    expect(last.stage).toBe("resolve_principal");
+    expect(last.reason).toBe("principal_directory_unavailable");
+    // Through every exit, so the response still carries the headers and the id.
+    expect(response.headers["x-content-type-options"]).toBe("nosniff");
+    expect(response.headers["x-request-id"]).toBe("req_test00000001");
+  });
+
+  // The review's finding: the shipped wiring builds the membership directory with no refresh-error
+  // callback, so a 503 whose cause was filed nowhere would leave an outage, or a membership row the
+  // contract refuses, with no diagnosis in any log. The cause goes where a 500's does, under the id.
+  it("files the cause through onInternalError under the request id, answered 503", async () => {
+    const reported: { err: unknown; at: { requestId: string; stage: string; answered: string } }[] = [];
+    const cause = new Error("ECONNREFUSED 10.0.0.7:5432");
+    const { response } = await jwtRequest(
+      {
+        async resolve() {
+          throw new PrincipalDirectoryUnavailable("membership directory", cause);
+        },
+      },
+      (err, at) => reported.push({ err, at }),
+    );
+    expect(response.status).toBe(503);
+    expect(reported).toHaveLength(1);
+    expect(reported[0]!.at).toEqual({ requestId: "req_test00000001", stage: "resolve_principal", answered: "503" });
+    expect((reported[0]!.err as Error).cause).toBe(cause);
+  });
+
+  it("keeps any other resolver throw a 500, so the 503 is not a blanket remap", async () => {
+    const { response } = await jwtRequest({
+      async resolve() {
+        throw new Error("a bug");
+      },
+    });
+    expect(response.status).toBe(500);
+  });
+});
+
+describe("GatewayRuntime — the tenant id is canonical once it leaves authentication (ADR-0473)", () => {
+  it("lowercases an uppercase tenant claim even when the resolver hands it back verbatim", async () => {
+    const kp = generateEd25519Keypair();
+    const kid = ed25519PublicKeyFingerprint(kp.publicKeyBase64).slice(0, 16);
+    const jwks = new InMemoryJwksProvider({ keys: [{ kid, publicKeyBase64: kp.publicKeyBase64 }] });
+    const upper = "00000000-0000-4000-8000-0000000000AB";
+    // A library resolver that passes the tenant through untouched — the shape that left the gateway
+    // keyed on the claim's spelling while the router keyed on the lowercase one.
+    const passthrough: PrincipalResolver = {
+      async resolve(input) {
+        return {
+          principalId: USER,
+          tenantId: input.tenantId,
+          principalKind: "user",
+          authScheme: "bearer_jwt",
+          grantedScopes: ["tenants:write"],
+          mfaProofAgeSeconds: 30,
+          resolvedAt: "2026-05-16T12:00:00.000Z",
+        };
+      },
+    };
+    let seenTenant: string | null = "unset";
+    let seenInputTenant: string | null = "unset";
+    const handlers = new HandlerRegistry().register("tenants.create", (input) => {
+      seenTenant = input.principal?.tenantId ?? null;
+      return { kind: "json", status: 201, body: {} };
+    });
+    const resolver: PrincipalResolver = {
+      async resolve(input) {
+        seenInputTenant = input.tenantId;
+        return passthrough.resolve(input);
+      },
+    };
+    const { runtime } = buildRuntime({ jwks, principalResolver: resolver, handlers });
+    const token = buildJwt({
+      privateKeyBase64: kp.privateKeyBase64,
+      publicKeyBase64: kp.publicKeyBase64,
+      kid,
+      sub: USER,
+      tenantId: upper,
+      exp: Math.floor(Date.parse("2026-05-16T12:00:00.000Z") / 1000) + 3_600,
+    });
+    const { response, execution } = await runtime.handleRequest(
+      // The hint names the same tenant in lowercase, which used to be refused `tenant_mismatch`.
+      fixtureRequest({ headers: { authorization: `Bearer ${token}`, "x-tenant-id": upper.toLowerCase() } }),
+    );
+    expect(response.status).toBe(201);
+    expect(seenInputTenant).toBe(upper.toLowerCase());
+    expect(seenTenant).toBe(upper.toLowerCase());
+    expect(execution.tenantId).toBe(upper.toLowerCase());
   });
 });

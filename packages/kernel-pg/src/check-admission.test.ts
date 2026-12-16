@@ -1,4 +1,4 @@
-import { META_TABLES } from "@crossengin/kernel/bootstrap";
+import { META_TABLES, instantRangeCheck } from "@crossengin/kernel/bootstrap";
 import type { ColumnDefinition, TableDefinition } from "@crossengin/kernel/bootstrap";
 import { describe, expect, it } from "vitest";
 
@@ -8,14 +8,17 @@ import {
   CHECK_SHAPES,
   CHECK_SHAPE_COVERAGE,
   UNCONSTRAINED_WITHOUT_MODIFIER,
+  WIDENING_IMPLICATIONS,
   WIDENING_PROOFS,
   admissionBlocks,
+  admissionBlocksValues,
   admissionCastType,
   admissionRemedy,
   admissionVerdictIsActionable,
   classifyDeclaredCheck,
   declaredAdmissionChecks,
   formatCheckAdmissionSurvey,
+  proveDeclarationWidens,
   proveWideningSafe,
   surveyCheckAdmission,
   type CheckAdmissionSurvey,
@@ -200,7 +203,9 @@ describe("classifyDeclaredCheck: ranges, patterns and the rest", () => {
   it("classifies a platform-write grant as a session setting, not a value constraint", () => {
     // It constrains a GUC, so a write it refuses is an authorization refusal. Checked before every
     // other shape, since the expression also contains an equality.
-    const d = classify("tenant_id IS NULL AND current_setting('app.platform_record_write', true) = 'on'");
+    const d = classify(
+      "tenant_id IS NULL AND current_setting('app.platform_record_write', true) = 'on'",
+    );
     expect(d?.shape).toBe("session_setting");
   });
 
@@ -241,8 +246,116 @@ describe("declaredAdmissionChecks over the real catalog", () => {
   it("leaves only a small, bounded tail unclassified", () => {
     // The tail is compound ranges, cross-column comparisons and function-wrapped expressions. A
     // ceiling rather than a floor, because the dangerous direction is the parser quietly giving up.
+    //
+    // ADR-0402 gave 37 columns a **compound** instant range (`col >= A AND col < B`), which this
+    // taxonomy deliberately leaves unclassified — the test above pins
+    // `year_available >= 2024 AND year_available <= 2100` the same way. Raising the ceiling to
+    // absorb them would weaken the fence for everything it was protecting, so the tail is
+    // **explained** instead: the instant-range members are subtracted by equality against the
+    // catalog's own helper (not a regex over the expression), and what is left is held at the
+    // original bound. So a parser that quietly gave up is still caught at 25.
     const unclassified = all.filter((d) => d.shape === "unclassified");
-    expect(unclassified.length).toBeLessThan(25);
+    const instantRanges = unclassified.filter((d) => d.expression === instantRangeCheck(d.column));
+    // 37 from ADR-0402, plus ADR-0464's four on `meta.access_requests`, plus ADR-0481's two on
+    // `meta.audit_integrity_verdicts` (`verified_at`, `created_at`), plus ADR-0477's nine on
+    // `meta.gdpr_deletion_requests`, plus ADR-0486's `meta.incidents.external_comms_attested_at`, plus
+    // ADR-0502's `agent_proposals.expires_at`/`decided_at` and `agent_runs.finished_at`.
+    expect(instantRanges.length).toBe(56);
+    // ADR-0464's six text-length bounds use the catalog's `char_length(x) BETWEEN …` idiom, which
+    // this taxonomy leaves unclassified like the nine siblings already in the tail. Named rather
+    // than absorbed into the ceiling, so the fence still holds at 25 for everything else.
+    const accessRequestLengths = unclassified.filter(
+      (d) =>
+        d.table === "meta.access_requests" &&
+        d.expression !== instantRangeCheck(d.column) &&
+        d.expression.startsWith(`char_length(${d.column})`),
+    );
+    expect(accessRequestLengths.map((d) => d.column).sort()).toEqual([
+      "company_name",
+      "contact_name",
+      "decision_reason",
+      "email",
+      "message",
+      "terms_version",
+    ]);
+    // ADR-0477's four non-empty-text checks on `meta.gdpr_deletion_requests`, named for the same
+    // reason.
+    const deletionRequestLengths = unclassified.filter(
+      (d) =>
+        d.table === "meta.gdpr_deletion_requests" &&
+        d.expression === `char_length(${d.column}) >= 1`,
+    );
+    expect(deletionRequestLengths.map((d) => d.column).sort()).toEqual([
+      "deadline_extension_reason",
+      "deferral_reason",
+      "last_attempt_refusal",
+      "rejected_reason",
+      "verified_by",
+    ]);
+    // ADR-0486's two on the incident's external-communication attestation, named for the same reason.
+    const incidentAttestationLengths = unclassified.filter(
+      (d) => d.table === "meta.incidents" && d.expression.startsWith(`char_length(${d.column})`),
+    );
+    expect(incidentAttestationLengths.map((d) => d.column).sort()).toEqual([
+      "external_comms_attested_by",
+      "external_comms_reference",
+    ]);
+    // ADR-0490's single sign-on tables: length bounds and the array checks (cardinality, and `openid`/`email` membership), named for the same reason.
+    const ssoChecks = unclassified.filter(
+      (d) => d.table === "meta.tenant_oidc_providers" || d.table === "meta.tenant_oidc_subjects",
+    );
+    expect(ssoChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
+      "meta.tenant_oidc_providers.allowed_email_domains",
+      "meta.tenant_oidc_providers.client_id",
+      "meta.tenant_oidc_providers.scopes",
+      "meta.tenant_oidc_providers.updated_by",
+      "meta.tenant_oidc_subjects.issuer",
+      "meta.tenant_oidc_subjects.subject",
+    ]);
+    // ADR-0501/ADR-0502's agent tables: length bounds, array cardinalities and JSON shapes, named
+    // for the same reason (they landed without this line, so the fence was red until ADR-0504).
+    const agentChecks = unclassified.filter(
+      (d) => d.table.startsWith("meta.agent") && d.expression !== instantRangeCheck(d.column),
+    );
+    expect(agentChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
+      "meta.agent_proposals.body",
+      "meta.agent_proposals.decided_by",
+      "meta.agent_proposals.decision_note",
+      "meta.agent_proposals.entity",
+      "meta.agent_proposals.operation_id",
+      "meta.agent_proposals.params",
+      "meta.agent_proposals.rationale",
+      "meta.agent_proposals.result_error",
+      "meta.agent_proposals.result_record_id",
+      "meta.agent_proposals.transition",
+      "meta.agent_runs.actions",
+      "meta.agent_runs.requested_by",
+      "meta.agent_runs.stop_reason",
+      "meta.agent_runs.summary",
+      "meta.agents.automatic_writes",
+      "meta.agents.created_by",
+      "meta.agents.description",
+      "meta.agents.instructions",
+      "meta.agents.name",
+      "meta.agents.primary_role",
+      "meta.agents.secondary_roles",
+      "meta.agents.updated_by",
+    ]);
+    // ADR-0487's two non-empty checks on `meta.files`' owner columns, named for the same reason.
+    const fileOwnerLengths = unclassified.filter(
+      (d) => d.table === "meta.files" && d.expression === `char_length(${d.column}) >= 1`,
+    );
+    expect(fileOwnerLengths.map((d) => d.column).sort()).toEqual(["owner_entity", "owner_field"]);
+    expect(
+      unclassified.length -
+        instantRanges.length -
+        fileOwnerLengths.length -
+        accessRequestLengths.length -
+        deletionRequestLengths.length -
+        incidentAttestationLengths.length -
+        ssoChecks.length -
+        agentChecks.length,
+    ).toBeLessThan(25);
   });
 
   it("never derives a candidate it cannot cast", () => {
@@ -294,7 +407,11 @@ function fakeDb(opts: FakeOptions = {}): { conn: PgConnection; sql: string[] } {
   ): Promise<{ rows: Record<string, unknown>[]; rowCount: number }> => {
     sql.push(text.trim());
     const rows = (r: Record<string, unknown>[]) => ({ rows: r, rowCount: r.length });
-    if (/^(SET TRANSACTION READ ONLY|SAVEPOINT|RELEASE SAVEPOINT|ROLLBACK TO SAVEPOINT)/.test(text.trim())) {
+    if (
+      /^(SET TRANSACTION READ ONLY|SAVEPOINT|RELEASE SAVEPOINT|ROLLBACK TO SAVEPOINT)/.test(
+        text.trim(),
+      )
+    ) {
       return rows([]);
     }
     if (text.includes("pg_get_expr(con.conbin")) {
@@ -354,7 +471,12 @@ const table = (check: string, over: Partial<ColumnDefinition> = {}): TableDefini
 describe("surveyCheckAdmission", () => {
   const live = {
     checks: [
-      { table: "t", name: "t_status_check", expression: "(status = ANY (ARRAY['a'::text]))", columns: ["status"] },
+      {
+        table: "t",
+        name: "t_status_check",
+        expression: "(status = ANY (ARRAY['a'::text]))",
+        columns: ["status"],
+      },
     ],
     columns: [{ table: "t", column: "status" }],
   };
@@ -413,7 +535,10 @@ describe("surveyCheckAdmission", () => {
     // A type-drifted column raises 42883; without the savepoint it would abort the batch and every
     // later finding would read `unreadable`.
     const { conn, sql } = fakeDb({ ...live, throwOnEval: "status" });
-    const s = await surveyCheckAdmission(conn, { schema: "meta", tables: [table("status IN ('a')")] });
+    const s = await surveyCheckAdmission(conn, {
+      schema: "meta",
+      tables: [table("status IN ('a')")],
+    });
     expect(sql).toContain("SAVEPOINT admission_probe");
     expect(sql).toContain("ROLLBACK TO SAVEPOINT admission_probe");
     expect(s.findings[0]?.verdict).toBe("unreadable");
@@ -425,7 +550,10 @@ describe("surveyCheckAdmission", () => {
     // Nothing refuses any value, so admission is fine — but the catalog declares a constraint, so
     // this is drift, and calling it `admits` would hide that.
     const { conn } = fakeDb({ checks: [], columns: [{ table: "t", column: "status" }] });
-    const s = await surveyCheckAdmission(conn, { schema: "meta", tables: [table("status IN ('a')")] });
+    const s = await surveyCheckAdmission(conn, {
+      schema: "meta",
+      tables: [table("status IN ('a')")],
+    });
     expect(s.findings[0]?.verdict).toBe("unconstrained");
     expect(s.findings[0]?.detail).toContain("drifted");
   });
@@ -451,13 +579,26 @@ describe("surveyCheckAdmission", () => {
     // about the column — a weaker claim, and the finding says so.
     const { conn } = fakeDb({
       checks: [
-        { table: "t", name: "t_status_check", expression: "(status = ANY (ARRAY['a'::text]))", columns: ["status"] },
-        { table: "t", name: "t_pair_check", expression: "(status < other)", columns: ["status", "other"] },
+        {
+          table: "t",
+          name: "t_status_check",
+          expression: "(status = ANY (ARRAY['a'::text]))",
+          columns: ["status"],
+        },
+        {
+          table: "t",
+          name: "t_pair_check",
+          expression: "(status < other)",
+          columns: ["status", "other"],
+        },
       ],
       columns: [{ table: "t", column: "status" }],
       admits: () => true,
     });
-    const s = await surveyCheckAdmission(conn, { schema: "meta", tables: [table("status IN ('a')")] });
+    const s = await surveyCheckAdmission(conn, {
+      schema: "meta",
+      tables: [table("status IN ('a')")],
+    });
     expect(s.findings[0]?.verdict).toBe("admits");
     expect(s.findings[0]?.unevaluated).toEqual(["t_pair_check"]);
     expect(s.findings[0]?.detail).toContain("could not be asked");
@@ -468,13 +609,26 @@ describe("surveyCheckAdmission", () => {
     // no such pair, but an operator-added constraint produces one, and admission is the conjunction.
     const { conn } = fakeDb({
       checks: [
-        { table: "t", name: "t_status_check", expression: "(status = ANY (ARRAY['a'::text,'b'::text]))", columns: ["status"] },
-        { table: "t", name: "t_status_check1", expression: "(status <> 'b'::text)", columns: ["status"] },
+        {
+          table: "t",
+          name: "t_status_check",
+          expression: "(status = ANY (ARRAY['a'::text,'b'::text]))",
+          columns: ["status"],
+        },
+        {
+          table: "t",
+          name: "t_status_check1",
+          expression: "(status <> 'b'::text)",
+          columns: ["status"],
+        },
       ],
       columns: [{ table: "t", column: "status" }],
       admits: (c, v) => (c.includes("<>") ? v !== "b" : true),
     });
-    const s = await surveyCheckAdmission(conn, { schema: "meta", tables: [table("status IN ('a', 'b')")] });
+    const s = await surveyCheckAdmission(conn, {
+      schema: "meta",
+      tables: [table("status IN ('a', 'b')")],
+    });
     expect(s.findings[0]?.verdict).toBe("refuses");
     expect(s.findings[0]?.refused).toEqual([
       { value: "b", origin: "declared_member", constraintName: "t_status_check1" },
@@ -493,7 +647,10 @@ describe("surveyCheckAdmission", () => {
 
   it("marks every finding unreadable, and the survey incomplete, when the catalog read fails", async () => {
     const { conn } = fakeDb({ throwOnCatalog: true });
-    const s = await surveyCheckAdmission(conn, { schema: "meta", tables: [table("status IN ('a')")] });
+    const s = await surveyCheckAdmission(conn, {
+      schema: "meta",
+      tables: [table("status IN ('a')")],
+    });
     expect(s.findings[0]?.verdict).toBe("unreadable");
     expect(s.complete).toBe(false);
     expect(s.counts.unreadable).toBe(1);
@@ -501,22 +658,29 @@ describe("surveyCheckAdmission", () => {
 
   it("tallies every verdict, with the vocabulary as the keys", async () => {
     const { conn } = fakeDb({ ...live, admits: () => true });
-    const s = await surveyCheckAdmission(conn, { schema: "meta", tables: [table("status IN ('a')")] });
+    const s = await surveyCheckAdmission(conn, {
+      schema: "meta",
+      tables: [table("status IN ('a')")],
+    });
     expect(Object.keys(s.counts).sort()).toEqual([...ADMISSION_VERDICTS].sort());
     expect(Object.values(s.counts).reduce((a, b) => a + b, 0)).toBe(s.findings.length);
   });
 
   it("refuses a schema identifier it will not interpolate", async () => {
     const { conn, sql } = fakeDb();
-    await expect(
-      surveyCheckAdmission(conn, { schema: "me ta", tables: [] }),
-    ).rejects.toThrow(/invalid schema/);
+    await expect(surveyCheckAdmission(conn, { schema: "me ta", tables: [] })).rejects.toThrow(
+      /invalid schema/,
+    );
     expect(sql).toEqual([]);
   });
 
   it("surveys only the tables in the schema it was asked about", async () => {
     const { conn } = fakeDb({ checks: [], columns: [] });
-    const other: TableDefinition = { schema: "public", name: "t", columns: [col({ check: "status IN ('a')" })] };
+    const other: TableDefinition = {
+      schema: "public",
+      name: "t",
+      columns: [col({ check: "status IN ('a')" })],
+    };
     const s = await surveyCheckAdmission(conn, { schema: "meta", tables: [other] });
     expect(s.findings).toEqual([]);
   });
@@ -530,16 +694,171 @@ describe("admissionVerdictIsActionable", () => {
   });
 });
 
+describe("proveDeclarationWidens", () => {
+  /**
+   * A connection that answers the EXPLAIN with one of the two plan shapes Postgres really emits,
+   * both taken verbatim from PG 16.13, and records what it was asked.
+   */
+  function explainDb(plan: unknown, opts: { readonly throws?: boolean } = {}) {
+    const sql: string[] = [];
+    const conn = {
+      query: async (text: string) => {
+        sql.push(text);
+        if (opts.throws === true && text.startsWith("EXPLAIN")) throw new Error("boom");
+        // Keyed `"QUERY PLAN"`, which is what the real statement returns — the first draft of both
+        // this fake and the code under test used `plan`, and so agreed with each other and with
+        // nothing else.
+        if (text.startsWith("EXPLAIN")) return { rows: [{ "QUERY PLAN": plan }], rowCount: 1 };
+        return { rows: [], rowCount: 0 };
+      },
+      transaction: async <T>(fn: (tx: unknown) => Promise<T>): Promise<T> => fn(conn),
+      close: async () => undefined,
+    } as unknown as PgConnection;
+    return { conn, sql };
+  }
+  const REFUTED = [
+    {
+      Plan: {
+        "Node Type": "Result",
+        "Parallel Aware": false,
+        "Async Capable": false,
+        "One-Time Filter": "false",
+      },
+    },
+  ];
+  const SEQ_SCAN = [
+    {
+      Plan: {
+        "Node Type": "Seq Scan",
+        "Relation Name": "t",
+        Filter: "(status <> ALL ('{a,b,d}'::text[]))",
+      },
+    },
+  ];
+  const input = { schema: "meta", table: "meta.t", declaredExpression: "status IN ('a','b','c')" };
+
+  it("proves the implication when the planner refutes the negated predicate", async () => {
+    // Measured on PG 16.13: `constraint_exclusion = on` plus a live CHECK the declared expression
+    // subsumes gives exactly this plan. That is `predicate_implied_by`, the planner's own prover —
+    // ADR-0330's rule applied to implication rather than to rendering, and it reads neither
+    // expression.
+    const { conn } = explainDb(REFUTED);
+    expect(await proveDeclarationWidens(conn, input)).toBe("live_implies_declared");
+  });
+
+  it("answers not_implied for a seq scan, which is what a narrowing or sideways change gives", async () => {
+    const { conn } = explainDb(SEQ_SCAN);
+    expect(await proveDeclarationWidens(conn, input)).toBe("not_implied");
+  });
+
+  it("asks inside a read-only transaction with the GUC set locally", async () => {
+    // READ ONLY because EXPLAIN plans a predicate this binary did not write, and SET LOCAL so the
+    // GUC cannot outlive the probe and change how a later statement is planned.
+    const { conn, sql } = explainDb(REFUTED);
+    await proveDeclarationWidens(conn, input);
+    expect(sql[0]).toBe("SET TRANSACTION READ ONLY");
+    expect(sql[1]).toBe("SET LOCAL constraint_exclusion = on");
+    expect(sql[2]?.startsWith("EXPLAIN (FORMAT JSON, COSTS OFF)")).toBe(true);
+    expect(sql[2]).toContain("WHERE NOT (status IN ('a','b','c'))");
+  });
+
+  it("never runs the query, so a volatile function in the declaration cannot fire", async () => {
+    // The one way this is strictly safer than counting violating rows, which evaluates the
+    // expression per row and cannot be fenced read-only in the guard that has to run the ALTER.
+    const { conn, sql } = explainDb(REFUTED);
+    await proveDeclarationWidens(conn, input);
+    expect(sql.some((q) => q.startsWith("SELECT"))).toBe(false);
+  });
+
+  it.each([
+    ["a non-array", { Plan: {} }],
+    ["an empty array", []],
+    ["a null", null],
+    ["a node with no Plan", [{}]],
+    [
+      "a Result with another filter",
+      [{ Plan: { "Node Type": "Result", "One-Time Filter": "true" } }],
+    ],
+    [
+      "the filter under a scan",
+      [{ Plan: { "Node Type": "Seq Scan", "One-Time Filter": "false" } }],
+    ],
+  ])(
+    "reads %s as not proved, because an unrecognised plan must not allow a step",
+    async (_w, plan) => {
+      const { conn } = explainDb(plan);
+      expect(await proveDeclarationWidens(conn, input)).toBe("not_implied");
+    },
+  );
+
+  it("answers unknown_unreadable for a throw and for a bad identifier", async () => {
+    const { conn } = explainDb(REFUTED, { throws: true });
+    expect(await proveDeclarationWidens(conn, input)).toBe("unknown_unreadable");
+    const clean = explainDb(REFUTED);
+    expect(
+      await proveDeclarationWidens(clean.conn, { ...input, table: 'meta."; DROP TABLE x --' }),
+    ).toBe("unknown_unreadable");
+    expect(clean.sql).toEqual([]);
+  });
+
+  it("names its three answers", () => {
+    expect(WIDENING_IMPLICATIONS).toEqual([
+      "live_implies_declared",
+      "not_implied",
+      "unknown_unreadable",
+    ]);
+  });
+});
+
 describe("proveWideningSafe", () => {
-  const owner = { role: "postgres", rls_enabled: true, rls_forced: false, is_owner: true, bypasses_rls: false };
-  const nonOwner = { role: "serving", rls_enabled: true, rls_forced: false, is_owner: false, bypasses_rls: false };
+  /**
+   * A visibility row whose `policies_active` is **derived**, not declared.
+   *
+   * The verdict moved to `row_security_active` (ADR-0362), so a hand-written fake row can now
+   * disagree with itself — `{is_owner: true, rls_forced: true, policies_active: false}` is a state
+   * no database produces, and a fixture in that shape would assert this function is safe on an
+   * input it will never see. Deriving it here is the fake-honesty rule this repo already applies to
+   * tenant predicates: a fake that answers a statement it could not really serve is a test
+   * asserting the wrong thing. The derivation is Postgres's own semantics for the facts a fake can
+   * model — a superuser without BYPASSRLS is outside them, and no fixture here claims one.
+   */
+  const facts = (over: {
+    readonly role?: string;
+    readonly rls_enabled?: boolean;
+    readonly rls_forced?: boolean;
+    readonly is_owner?: boolean;
+    readonly bypasses_rls?: boolean;
+  }): {
+    readonly role: string;
+    readonly policies_active: boolean;
+    readonly rls_enabled: boolean;
+    readonly rls_forced: boolean;
+    readonly is_owner: boolean;
+    readonly bypasses_rls: boolean;
+  } => {
+    const role = over.role ?? "serving";
+    const rls_enabled = over.rls_enabled ?? true;
+    const rls_forced = over.rls_forced ?? false;
+    const is_owner = over.is_owner ?? false;
+    const bypasses_rls = over.bypasses_rls ?? false;
+    const exempt = bypasses_rls || (is_owner && !rls_forced);
+    return {
+      role,
+      policies_active: rls_enabled && !exempt,
+      rls_enabled,
+      rls_forced,
+      is_owner,
+      bypasses_rls,
+    };
+  };
+  const owner = facts({ role: "postgres", is_owner: true });
+  const nonOwner = facts({ role: "serving" });
 
   it("proves safe when no existing row violates the declared expression", async () => {
     const { conn } = fakeDb({ visibility: owner, violatingRows: 0 });
     const r = await proveWideningSafe(conn, {
       schema: "meta",
       table: "meta.t",
-      column: "status",
       declaredExpression: "status IN ('a','b')",
     });
     expect(r.proof).toBe("safe");
@@ -551,7 +870,6 @@ describe("proveWideningSafe", () => {
     const r = await proveWideningSafe(conn, {
       schema: "meta",
       table: "meta.t",
-      column: "status",
       declaredExpression: "status IN ('a','b')",
     });
     expect(r.proof).toBe("violated_by_existing_rows");
@@ -567,7 +885,6 @@ describe("proveWideningSafe", () => {
     const r = await proveWideningSafe(conn, {
       schema: "meta",
       table: "meta.t",
-      column: "status",
       declaredExpression: "status IN ('a','b')",
     });
     expect(r.proof).toBe("unknown_session_confined");
@@ -579,13 +896,12 @@ describe("proveWideningSafe", () => {
 
   it("treats a FORCE ROW LEVEL SECURITY owner as confined too", async () => {
     const { conn } = fakeDb({
-      visibility: { ...owner, rls_forced: true },
+      visibility: facts({ role: "postgres", is_owner: true, rls_forced: true }),
       violatingRows: 0,
     });
     const r = await proveWideningSafe(conn, {
       schema: "meta",
       table: "meta.t",
-      column: "status",
       declaredExpression: "status IN ('a')",
     });
     expect(r.proof).toBe("unknown_session_confined");
@@ -594,13 +910,12 @@ describe("proveWideningSafe", () => {
 
   it("counts for a role that bypasses RLS", async () => {
     const { conn } = fakeDb({
-      visibility: { ...nonOwner, bypasses_rls: true },
+      visibility: facts({ role: "serving", bypasses_rls: true }),
       violatingRows: 0,
     });
     const r = await proveWideningSafe(conn, {
       schema: "meta",
       table: "meta.t",
-      column: "status",
       declaredExpression: "status IN ('a')",
     });
     expect(r.proof).toBe("safe");
@@ -611,7 +926,6 @@ describe("proveWideningSafe", () => {
     const a = await proveWideningSafe(absent.conn, {
       schema: "meta",
       table: "meta.t",
-      column: "status",
       declaredExpression: "status IN ('a')",
     });
     expect(a.proof).toBe("unknown_unreadable");
@@ -619,7 +933,6 @@ describe("proveWideningSafe", () => {
     const b = await proveWideningSafe(bad.conn, {
       schema: "meta",
       table: 'meta."; DROP TABLE x --',
-      column: "status",
       declaredExpression: "status IN ('a')",
     });
     expect(b.proof).toBe("unknown_unreadable");
@@ -640,7 +953,10 @@ const surveyWith = (refusing: CheckAdmissionSurvey["refusing"]): CheckAdmissionS
   schema: "meta",
   findings: [...refusing],
   refusing,
-  counts: { ...Object.fromEntries(ADMISSION_VERDICTS.map((v) => [v, 0])), refuses: refusing.length } as CheckAdmissionSurvey["counts"],
+  counts: {
+    ...Object.fromEntries(ADMISSION_VERDICTS.map((v) => [v, 0])),
+    refuses: refusing.length,
+  } as CheckAdmissionSurvey["counts"],
   complete: true,
 });
 
@@ -652,7 +968,7 @@ const refusal = (table: string, column: string): CheckAdmissionSurvey["refusing"
   verdict: "refuses",
   refused: [{ value: "v4", origin: "declared_member", constraintName: `${column}_check` }],
   unevaluated: [],
-  detail: "refuses \"v4\"",
+  detail: 'refuses "v4"',
 });
 
 describe("admissionBlocks", () => {
@@ -669,7 +985,87 @@ describe("admissionBlocks", () => {
       ),
     ).toEqual(["proof_version"]);
     expect(admissionBlocks(s, [{ table: "meta.incidents", column: "status" }])).toEqual([]);
-    expect(admissionBlocks(surveyWith([]), [{ table: "meta.tenants", column: "status" }])).toEqual([]);
+    expect(admissionBlocks(surveyWith([]), [{ table: "meta.tenants", column: "status" }])).toEqual(
+      [],
+    );
+  });
+});
+
+describe("admissionBlocksValues", () => {
+  // The grain that `meta.tenants.status` needs (ADR-0363): two surfaces write that column and they
+  // write different values, so a column-granular refusal would refuse the synchronous Article 17
+  // route for `deleted`, which an un-upgraded four-value CHECK stores perfectly well.
+  const twoValues: CheckAdmissionSurvey["refusing"][number] = {
+    ...refusal("meta.tenants", "status"),
+    declaredExpression:
+      "status IN ('active', 'suspended', 'archived', 'pending_deletion', 'deleted')",
+    refused: [
+      {
+        value: "pending_deletion",
+        origin: "declared_member",
+        constraintName: "tenants_status_check",
+      },
+      { value: "retired", origin: "declared_member", constraintName: "tenants_status_check" },
+    ],
+  };
+
+  it("blocks on the value a surface writes and is silent about the others", () => {
+    const s = surveyWith([twoValues]);
+    expect(
+      admissionBlocksValues(s, [
+        { table: "meta.tenants", column: "status", value: "pending_deletion" },
+      ]),
+    ).toHaveLength(1);
+    // `deleted` is admitted by the old CHECK, so the surface that writes it must still mount.
+    expect(
+      admissionBlocksValues(s, [{ table: "meta.tenants", column: "status", value: "deleted" }]),
+    ).toEqual([]);
+  });
+
+  it("narrows `refused` to the values asked about, so the message names nothing else", () => {
+    const [found] = admissionBlocksValues(surveyWith([twoValues]), [
+      { table: "meta.tenants", column: "status", value: "pending_deletion" },
+    ]);
+    expect(found?.refused.map((c) => c.value)).toEqual(["pending_deletion"]);
+    // ...and leaves `declaredExpression` alone, because the remedy replaces the whole domain: a
+    // CHECK is replaced, never amended.
+    expect(found?.declaredExpression).toContain("'deleted'");
+    expect(admissionRemedy("meta", found!)).toContain("'deleted'");
+  });
+
+  it("is silent for a column the survey does not refuse, and for another table's column", () => {
+    expect(
+      admissionBlocksValues(surveyWith([]), [
+        { table: "meta.tenants", column: "status", value: "pending_deletion" },
+      ]),
+    ).toEqual([]);
+    expect(
+      admissionBlocksValues(surveyWith([twoValues]), [
+        { table: "meta.incidents", column: "status", value: "pending_deletion" },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("matches on the value alone, across both candidate origins", () => {
+    const boundary: CheckAdmissionSurvey["refusing"][number] = {
+      ...twoValues,
+      refused: [
+        { value: "x", origin: "declared_boundary", constraintName: "tenants_status_check" },
+      ],
+    };
+    expect(
+      admissionBlocksValues(surveyWith([boundary]), [
+        { table: "meta.tenants", column: "status", value: "x" },
+      ]),
+    ).toHaveLength(1);
+  });
+
+  it("groups several values on one column rather than letting the last win", () => {
+    const [found] = admissionBlocksValues(surveyWith([twoValues]), [
+      { table: "meta.tenants", column: "status", value: "pending_deletion" },
+      { table: "meta.tenants", column: "status", value: "retired" },
+    ]);
+    expect(found?.refused.map((c) => c.value)).toEqual(["pending_deletion", "retired"]);
   });
 });
 
@@ -682,6 +1078,18 @@ describe("admissionRemedy", () => {
     expect(sql).toContain('ADD CONSTRAINT "proof_version_check"');
     expect(sql).toContain("CHECK (proof_version IN ('v1','v2','v3','v4'))");
     expect(sql).toContain('"meta"."tenant_tombstones"');
+  });
+
+  it("wraps the whole output in one transaction, so a failing ADD cannot orphan the DROP", () => {
+    // ADR-0363, verified by paste on a sibling helper: unwrapped, the DROP succeeds, the ADD fails,
+    // and the column then accepts anything. `refuses` says the live constraint rejects a declared
+    // value and says nothing about whether every stored value is declared, so the ADD can fail.
+    const sql = admissionRemedy("meta", refusal("meta.tenant_tombstones", "proof_version"));
+    expect(sql.startsWith("BEGIN;\n")).toBe(true);
+    expect(sql.endsWith("\nCOMMIT;")).toBe(true);
+    // One transaction for the whole output and not one per pair: half-applied leaves the column
+    // under a mixture of rules nobody declared.
+    expect(sql.match(/BEGIN;/g)).toHaveLength(1);
   });
 
   it("emits one pair per distinct refusing constraint", () => {
@@ -700,7 +1108,9 @@ describe("admissionRemedy", () => {
 
 describe("formatCheckAdmissionSurvey", () => {
   it("leads with the state, because that is what an operator greps for", () => {
-    expect(formatCheckAdmissionSurvey(surveyWith([])).startsWith("catalog admission: admits")).toBe(true);
+    expect(formatCheckAdmissionSurvey(surveyWith([])).startsWith("catalog admission: admits")).toBe(
+      true,
+    );
     expect(
       formatCheckAdmissionSurvey(surveyWith([refusal("meta.t", "status")])).startsWith(
         "catalog admission: refuses",

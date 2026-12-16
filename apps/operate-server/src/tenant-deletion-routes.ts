@@ -1,11 +1,20 @@
 import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
+import type { RowRead } from "@crossengin/kernel-pg";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
+import {
+  recordTenantLifecycle,
+  type TenantLifecycleTrail,
+  type TenantMoveOutcome,
+  type TenantStateMover,
+} from "./deletion-request-routes.js";
 import { z } from "zod";
 import {
   DeletionAttestationSchema,
+  deletionExecuteNotBefore,
   type DeletionAttestation,
 } from "@crossengin/tenant-lifecycle";
+import { deletionRefusalDisposition, formatRefusalReasons } from "@crossengin/tenant-lifecycle-pg";
 
 /**
  * `POST /v1/platform/tenants/{id}/delete` and `GET /v1/platform/tenants/{id}/tombstones` — the route
@@ -24,10 +33,14 @@ import {
  * it. One is a step the other contains, so sharing a grant would mean anybody who can do the step can
  * do the whole thing.
  *
- * **Four-eyes, structurally.** `executedBy` is the authenticated caller and is never read from the
- * body; `approvedBy` comes from the body and must differ. The pipeline refuses it too, and so does the
- * column (ADR-0318) — three layers for one rule, because this is the most destructive act the platform
- * can perform.
+ * **Four-eyes, structurally — and both eyes authenticated (H-05).** `executedBy` is the
+ * authenticated caller. `approvedBy` used to come from the body, so the "second person" was a string
+ * the first person typed. It is now the principal who **verified** the deletion request this call
+ * names (`relatedDeletionRequestId`, required) — a separate act, on a separate route, recorded from
+ * that caller's own credential — and a body naming an approver is refused. The executor must differ
+ * from that verifier, the request must belong to this tenant and be `verified`, and the declared grace
+ * period must have elapsed; the request is claimed `in_progress` before the drop and moved to
+ * `completed` or `rejected` after it, so the synchronous path and the runner cannot both run it.
  *
  * **The tenant row is retired *after* the pipeline commits, never before.** ADR-0316 found the
  * ordering the hard way: the tombstone's chain anchor references `meta.tenants`, so retiring the row
@@ -45,7 +58,31 @@ const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0
 /** Mirrors `TOMBSTONE_ID_REGEX` in the contract, so a generated id cannot fail downstream. */
 const TOMBSTONE_ID_RE = /^tomb_[A-Za-z0-9_-]{12,40}$/;
 
-export const DELETABLE_TOMBSTONE_KINDS = ["tenant_deletion", "data_subject_erasure"] as const;
+/**
+ * The kinds this route may be *asked* for, before the honouring question is applied.
+ *
+ * Its own remit, narrower than `TOMBSTONE_KINDS`: `scheduled_purge` is a scheduler's kind and
+ * `abandoned_export_purge` an export reaper's, and neither belongs on a human-approved route. Which
+ * is also why `DELETABLE_TOMBSTONE_KINDS` is not simply the contracts map read wholesale — that
+ * would hand this route `scheduled_purge`, a widening nobody asked for.
+ */
+export const ROUTE_TOMBSTONE_KINDS = ["tenant_deletion", "data_subject_erasure"] as const;
+
+/**
+ * What the route actually offers: its remit minus the kinds a tenant-wide erasure cannot truthfully
+ * perform, so the surface never advertises a value the pipeline always refuses (ADR-0359's rule —
+ * never offer a surface the server discards). `data_subject_erasure` is gone from it because
+ * `deleteTenantAtomically` empties every table carrying the tenant's id and drops its schema, which
+ * is not one data subject's erasure.
+ *
+ * **Written down and fenced, not derived through a cast.** `ROUTE_TOMBSTONE_KINDS.filter(...)` types
+ * as the full union, so stating the narrower tuple needs an `as` — and a cast standing in for a
+ * check is the shape ADR-0362 found a four-eyes clause sitting unverified behind. So this is the
+ * literal, and `tenant-deletion-routes.test.ts` asserts it equals the filtered list in both
+ * directions (`pg-record-retention.ts`'s idiom): the map stopping agreeing with it is a test
+ * failure naming the kind, rather than a cast that quietly keeps compiling.
+ */
+export const DELETABLE_TOMBSTONE_KINDS = ["tenant_deletion"] as const;
 export type DeletableTombstoneKind = (typeof DELETABLE_TOMBSTONE_KINDS)[number];
 
 /**
@@ -195,7 +232,17 @@ export interface TenantDeleterLike {
   }): Promise<DeletionOutcomeLike>;
   /** Retires the tenant row. Called only after the pipeline has committed. */
   retire(tenantId: string): Promise<boolean>;
-  tombstonesFor(tenantId: string): Promise<readonly StoredTombstoneLike[]>;
+  /**
+   * The tenant's stored tombstones, and every row the contract refused.
+   *
+   * The pair and not an array, because this is the read whose whole subject is a stored proof: a
+   * row that no longer parses is a *finding* (ADR-0323's `scope_tampered` is invisible to the
+   * chain), so it must reach the reader rather than shortening the page or costing them the
+   * receipts that are readable. `StoredTombstoneLike` is unchanged — only the envelope moved, and
+   * `RowRead<T>` is covariant in `T`, so the store's `RowRead<StoredTombstone>` satisfies this with
+   * no adapter.
+   */
+  tombstonesFor(tenantId: string): Promise<RowRead<StoredTombstoneLike>>;
 }
 
 export const TENANT_DELETED_OPERATION = "platform.tenant_deleted";
@@ -212,6 +259,16 @@ export interface TenantDeletionEvent {
   readonly rowCount: number;
   readonly refusals: readonly string[];
   readonly tenantRetired: boolean;
+  /**
+   * Stored rows this act read and could not represent.
+   *
+   * Optional, and that is the one place optional is right here: the two delete paths read no rows,
+   * so a required field would make them write `0` — *we looked and found none* — about a read they
+   * never performed (ADR-0331). Present-and-zero therefore means asked and clean, and absent means
+   * this operation does not read stored rows. Separate from `refusals`, which are the deletion's
+   * own named refusals and say nothing about whether a row could be parsed.
+   */
+  readonly unreadableCount?: number;
   readonly at: string;
 }
 
@@ -222,8 +279,41 @@ export interface TenantDeletionEvent {
  */
 export type TenantDeletionRecorder = (event: TenantDeletionEvent) => Promise<void>;
 
+/** The slice of a deletion request this route reads and moves: the approval it executes under. */
+export interface ApprovingRequestLike {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly status: string;
+  readonly verifiedBy: string | null;
+  readonly verifiedAt: string | null;
+  readonly deadlineAt: string;
+}
+
+export interface ApprovingRequestStoreLike {
+  read(requestId: string): Promise<ApprovingRequestLike | null>;
+  transition(
+    requestId: string,
+    to: "in_progress" | "completed" | "rejected" | "verified",
+    fields: {
+      readonly at: string;
+      readonly tombstoneId?: string;
+      readonly completionSha256?: string;
+      readonly rejectedReason?: string;
+      /** Set only on the release `in_progress -> verified` (ADR-0453). */
+      readonly lastAttemptRefusal?: string;
+    },
+  ): Promise<ApprovingRequestLike | null>;
+}
+
 export interface TenantDeletionRoutesContext {
   readonly deleter: TenantDeleterLike;
+  /**
+   * Where the approval comes from. Required: without it there is no authenticated second person,
+   * only a name, and a destructive act approved by a typed name is what H-05 found.
+   */
+  readonly requests: ApprovingRequestStoreLike;
+  /** The declared wait between a verify and its execution (ms). Absent ⇒ no wait. */
+  readonly graceMs?: number;
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
   /** Roles permitted to delete a tenant. Fail-closed: empty ⇒ nobody. */
   readonly deleteRoles: ReadonlySet<string>;
@@ -238,11 +328,34 @@ export interface TenantDeletionRoutesContext {
   readonly clock?: () => Date;
   readonly onRecordError?: (err: unknown, operation: string) => void;
   readonly onRetireError?: (err: unknown, tenantId: string) => void;
+  /**
+   * Restores the tenant when a refused deletion settles its request `rejected`. The verify route
+   * moved the tenant to `pending_deletion`, and a final refusal closes the request for good, so
+   * without this the tenant sat read-only with no live request holding it. A **retryable** refusal
+   * (ADR-0453 — `rls_would_confine_this_session` is the measured case) releases the request back to
+   * `verified` instead, and the tenant stays `pending_deletion`: the deletion is still owed, and
+   * restoring would reopen writes into data a retry is about to destroy. The reject route restores
+   * through the same mover; absent, nothing is restored and the response says so.
+   */
+  readonly tenantState?: TenantStateMover;
+  readonly onRestoreError?: (err: unknown, tenantId: string) => void;
+  /**
+   * Where the restore is recorded as a lifecycle transition, through the reject route's own
+   * recorder. Without it the verify route's `schedule_deletion` was the last event while the row
+   * was back at `active`, so the permanent trail and the tenant row disagreed. Optional for the
+   * reason the reject route's is, and the 409 says which: `lifecycleRecorded` is `null` when no
+   * trail is kept and `false` when one is kept and this transition is not in it.
+   */
+  readonly lifecycleEvents?: TenantLifecycleTrail["lifecycleEvents"];
+  readonly newEventId?: TenantLifecycleTrail["newEventId"];
+  readonly onLifecycleError?: TenantLifecycleTrail["onLifecycleError"];
 }
+
+/** The id shape `newRequestId` mints, which `deletion-request-routes.ts` checks the same way. */
+export const DELETION_REQUEST_ID_RE = /^dreq_[A-Za-z0-9_-]{8,40}$/;
 
 export const DeleteTenantInputSchema = z
   .object({
-    approvedBy: z.string().min(1).max(200),
     /** An irreversible act should not be one mistyped path segment away. */
     confirmTenantId: z.string().regex(UUID_RE),
     kind: z.enum(DELETABLE_TOMBSTONE_KINDS).default("tenant_deletion"),
@@ -265,7 +378,8 @@ export const DeleteTenantInputSchema = z
      * answers both at the edge, as a 400 naming the field — which is what the caller can act on.
      */
     attestations: z.array(DeletionAttestationSchema).default([]),
-    relatedDeletionRequestId: z.string().min(1).optional(),
+    /** The verified request this deletion executes; its verifier is the approver. */
+    relatedDeletionRequestId: z.string().regex(DELETION_REQUEST_ID_RE),
   })
   .strict();
 export type DeleteTenantInput = z.infer<typeof DeleteTenantInputSchema>;
@@ -366,6 +480,90 @@ export function lifecycleReceipt(
   return { recorded: true, ...event };
 }
 
+/**
+ * The approval a destructive act executes under: the verifier of a named, verified deletion request
+ * for this tenant, who is not the caller, once the declared grace has elapsed (H-05).
+ *
+ * One function for the two routes that destroy tenant data, so the schema erasure and the deletion
+ * cannot come to disagree about what counts as a second person.
+ */
+export async function resolveVerifiedApproval(
+  requests: Pick<ApprovingRequestStoreLike, "read">,
+  input: {
+    readonly requestId: string;
+    readonly tenantId: string;
+    readonly executedBy: string;
+    readonly now: Date;
+    readonly graceMs?: number;
+  },
+): Promise<
+  | { readonly ok: true; readonly approvedBy: string }
+  | { readonly ok: false; readonly status: number; readonly body: Record<string, unknown> }
+> {
+  let request: ApprovingRequestLike | null;
+  try {
+    request = await requests.read(input.requestId);
+  } catch {
+    return {
+      ok: false,
+      status: 503,
+      body: {
+        error: "deletion_request_unreadable",
+        detail: "the deletion request could not be read; nothing was changed",
+      },
+    };
+  }
+  if (request === null) {
+    return { ok: false, status: 404, body: { error: "deletion_request_not_found" } };
+  }
+  if (request.tenantId.toLowerCase() !== input.tenantId.toLowerCase()) {
+    return {
+      ok: false,
+      status: 409,
+      body: {
+        error: "deletion_request_for_another_tenant",
+        detail: "the named deletion request is not for the tenant in the path",
+      },
+    };
+  }
+  if (request.status !== "verified" || request.verifiedBy === null) {
+    return {
+      ok: false,
+      status: 409,
+      body: {
+        error: "deletion_request_not_verified",
+        detail: `the named deletion request is '${request.status}'; only a verified request authorises this`,
+      },
+    };
+  }
+  if (request.verifiedBy === input.executedBy) {
+    return {
+      ok: false,
+      status: 403,
+      body: {
+        error: "four_eyes_required",
+        detail: "the caller verified this request: acting on it needs a second authenticated person",
+      },
+    };
+  }
+  if (input.graceMs !== undefined && input.graceMs > 0) {
+    const notBefore = deletionExecuteNotBefore(request, input.graceMs);
+    if (notBefore !== null && Date.parse(notBefore) > input.now.getTime()) {
+      return {
+        ok: false,
+        status: 409,
+        body: {
+          error: "grace_period_running",
+          detail:
+            "the declared grace period after verification has not elapsed; rejecting the request cancels it",
+          executeNotBefore: notBefore,
+        },
+      };
+    }
+  }
+  return { ok: true, approvedBy: request.verifiedBy };
+}
+
 function buildDeleteHandler(ctx: TenantDeletionRoutesContext): Handler {
   return async (input) => {
     const principal = input.principal;
@@ -377,7 +575,17 @@ function buildDeleteHandler(ctx: TenantDeletionRoutesContext): Handler {
     if (!UUID_RE.test(tenantId)) {
       return json(400, { error: "invalid_request", detail: "tenant id must be a uuid" });
     }
-    const parsed = DeleteTenantInputSchema.safeParse(input.parsedBody ?? {});
+    const body = input.parsedBody;
+    if (typeof body === "object" && body !== null && "approvedBy" in body) {
+      // Refused rather than ignored: a caller who sends it believes it names the approver.
+      return json(400, {
+        error: "approver_is_the_verifier",
+        detail:
+          "approvedBy is not accepted: the approver is the principal who verified the deletion " +
+          "request named by relatedDeletionRequestId",
+      });
+    }
+    const parsed = DeleteTenantInputSchema.safeParse(body ?? {});
     if (!parsed.success) {
       return json(400, {
         error: "invalid_request",
@@ -391,23 +599,101 @@ function buildDeleteHandler(ctx: TenantDeletionRoutesContext): Handler {
       });
     }
     const executedBy = principal.principalId;
-    if (executedBy === parsed.data.approvedBy) {
-      return json(403, {
-        error: "four_eyes_required",
-        detail: "approvedBy must not be the caller: deleting a tenant needs a second person",
-      });
-    }
-    if (parsed.data.kind === "data_subject_erasure" && parsed.data.relatedDeletionRequestId === undefined) {
-      // The contract requires it and the pipeline would abort *after* the drop had executed. Refusing
-      // here keeps a recoverable mistake from costing a rolled-back transaction over a tenant's data.
-      return json(400, {
-        error: "invalid_request",
-        detail: "data_subject_erasure requires relatedDeletionRequestId",
-      });
-    }
-
-    const at = (ctx.clock ?? ((): Date => new Date()))().toISOString();
+    const requestId = parsed.data.relatedDeletionRequestId;
+    const nowDate = (ctx.clock ?? ((): Date => new Date()))();
+    const approval = await resolveVerifiedApproval(ctx.requests, {
+      requestId,
+      tenantId,
+      executedBy,
+      now: nowDate,
+      ...(ctx.graceMs !== undefined ? { graceMs: ctx.graceMs } : {}),
+    });
+    if (!approval.ok) return json(approval.status, approval.body);
+    const approvedBy = approval.approvedBy;
+    const at = nowDate.toISOString();
     const tombstoneId = (ctx.newTombstoneId ?? (() => newTombstoneId(crypto.randomUUID())))();
+
+    // Claimed before the drop, under the same in-predicate guard the runner uses, so a scheduled run
+    // and this route cannot both execute one request.
+    let claimed: ApprovingRequestLike | null;
+    try {
+      claimed = await ctx.requests.transition(requestId, "in_progress", { at });
+    } catch {
+      return json(503, {
+        error: "deletion_request_unreadable",
+        detail: "the deletion request could not be claimed; nothing was deleted",
+      });
+    }
+    if (claimed === null) {
+      return json(409, {
+        error: "concurrent_modification",
+        detail: "the deletion request changed while this call was in flight; nothing was deleted",
+      });
+    }
+    const settle = async (
+      to: "completed" | "rejected" | "verified",
+      fields: {
+        readonly tombstoneId?: string;
+        readonly completionSha256?: string;
+        readonly rejectedReason?: string;
+        readonly lastAttemptRefusal?: string;
+      },
+    ): Promise<string> => {
+      try {
+        const moved = await ctx.requests.transition(requestId, to, { at, ...fields });
+        return moved === null ? "in_progress" : moved.status;
+      } catch {
+        return "in_progress";
+      }
+    };
+
+    // A proven refusal — nothing was destroyed — either releases the request for another attempt or
+    // closes it, by `deletionRefusalDisposition` (ADR-0453). Released, the request keeps its
+    // verification and its deadline and the tenant stays `pending_deletion`, because the deletion is
+    // still owed; only a final refusal rejects it, and only then is the tenant restored below.
+    const settleProvenRefusal = async (
+      refusals: readonly { readonly stage: string; readonly reason: string }[],
+      rejectedReason: string,
+    ): Promise<{ readonly requestStatus: string; readonly retryable: boolean }> => {
+      const release = deletionRefusalDisposition(refusals) === "retry";
+      const requestStatus = release
+        ? await settle("verified", { lastAttemptRefusal: formatRefusalReasons(refusals) })
+        : await settle("rejected", { rejectedReason: rejectedReason.slice(0, 500) });
+      // `retryable` is a claim to the caller that calling again can work, so it is true only when
+      // the release actually committed: a release that failed leaves the request `in_progress`,
+      // where a retry is refused `deletion_request_not_verified`.
+      return { requestStatus, retryable: release && requestStatus === "verified" };
+    };
+
+    // `null` when nothing was asked (no mover wired, or the request did not reach `rejected`), so a
+    // response never claims a restore that was not attempted (ADR-0331).
+    const restoreAfterRefusal = async (
+      requestStatus: string,
+    ): Promise<{ readonly tenantRestored: boolean | null; readonly lifecycleRecorded: boolean | null }> => {
+      if (requestStatus !== "rejected" || ctx.tenantState === undefined) {
+        return { tenantRestored: null, lifecycleRecorded: null };
+      }
+      let fromState: TenantMoveOutcome["fromState"];
+      try {
+        // A no-match is `true` for the reject route's reason: the request no longer holds the
+        // tenant. It is also `fromState: null`, so nothing is put in the trail for a move that
+        // did not happen.
+        fromState = (await ctx.tenantState.restore(tenantId)).fromState;
+      } catch (err) {
+        ctx.onRestoreError?.(err, tenantId);
+        return { tenantRestored: false, lifecycleRecorded: ctx.lifecycleEvents === undefined ? null : false };
+      }
+      const lifecycleRecorded = await recordTenantLifecycle(ctx, {
+        tenantId,
+        action: "restore",
+        fromState,
+        occurredAt: at,
+        reason: `deletion request ${requestId} refused`,
+        actorUserId: executedBy,
+        source: "tenant-deletion",
+      });
+      return { tenantRestored: true, lifecycleRecorded };
+    };
 
     let outcome: DeletionOutcomeLike;
     try {
@@ -416,20 +702,23 @@ function buildDeleteHandler(ctx: TenantDeletionRoutesContext): Handler {
         tombstoneId,
         kind: parsed.data.kind,
         executedBy,
-        approvedBy: parsed.data.approvedBy,
+        approvedBy,
         attestations: parsed.data.attestations,
-        ...(parsed.data.relatedDeletionRequestId !== undefined
-          ? { relatedDeletionRequestId: parsed.data.relatedDeletionRequestId }
-          : {}),
+        relatedDeletionRequestId: requestId,
       });
     } catch (err) {
-      // Includes `DeletionPipelineAborted`, which means the whole transaction rolled back — the
-      // tenant is exactly as it was. Reported as a 409 rather than a 500 because nothing is broken:
-      // the deletion was refused after the drop and correctly undone.
+      // Only a refusal raised inside the pipeline's own transaction proves the rollback, and only
+      // that one closes the request: anything else is unknown, so the request stays `in_progress`
+      // for the reconciler rather than being declared refused (the runner's rule, ADR-0321).
+      const proven = (err as { readonly name?: unknown } | null)?.name === "DeletionPipelineAborted";
+      const { requestStatus, retryable } = proven
+        ? await settleProvenRefusal(refusalPairs(err), `rolled back: ${refusalReasons(err).join("; ")}`)
+        : { requestStatus: "in_progress", retryable: false };
+      const { tenantRestored, lifecycleRecorded } = await restoreAfterRefusal(requestStatus);
       await record(ctx, {
         tenantId,
         principalId: executedBy,
-        approvedBy: parsed.data.approvedBy,
+        approvedBy,
         operation: TENANT_DELETE_REFUSED_OPERATION,
         tombstoneId: null,
         chainEntryHash: null,
@@ -438,18 +727,34 @@ function buildDeleteHandler(ctx: TenantDeletionRoutesContext): Handler {
         tenantRetired: false,
         at,
       });
+      if (!proven) {
+        return json(500, {
+          error: "deletion_outcome_unknown",
+          detail:
+            "the deletion failed and whether it committed is unknown; the request stays in_progress " +
+            "for reconciliation — do not retry this call",
+          requestStatus,
+        });
+      }
       return json(409, {
         error: "deletion_rolled_back",
         detail: "the deletion was refused and the transaction rolled back; the tenant is unchanged",
         refusals: refusalReasons(err),
+        requestStatus,
+        retryable,
+        tenantRestored,
+        lifecycleRecorded,
       });
     }
 
     if (!outcome.ok) {
+      const detail = outcome.refusals.map((r) => `${r.stage}/${r.reason}`).join("; ");
+      const { requestStatus, retryable } = await settleProvenRefusal(outcome.refusals, detail);
+      const { tenantRestored, lifecycleRecorded } = await restoreAfterRefusal(requestStatus);
       await record(ctx, {
         tenantId,
         principalId: executedBy,
-        approvedBy: parsed.data.approvedBy,
+        approvedBy,
         operation: TENANT_DELETE_REFUSED_OPERATION,
         tombstoneId: null,
         chainEntryHash: null,
@@ -458,8 +763,19 @@ function buildDeleteHandler(ctx: TenantDeletionRoutesContext): Handler {
         tenantRetired: false,
         at,
       });
-      return json(409, { error: "deletion_refused", refusals: outcome.refusals });
+      return json(409, {
+        error: "deletion_refused",
+        refusals: outcome.refusals,
+        requestStatus,
+        retryable,
+        tenantRestored,
+        lifecycleRecorded,
+      });
     }
+    const requestStatus = await settle("completed", {
+      tombstoneId: outcome.stored.record.id,
+      completionSha256: outcome.stored.record.proofSha256,
+    });
 
     // Committed. From here the data is gone and proven gone, so nothing below may report failure in a
     // way that suggests otherwise.
@@ -476,7 +792,7 @@ function buildDeleteHandler(ctx: TenantDeletionRoutesContext): Handler {
     await record(ctx, {
       tenantId,
       principalId: executedBy,
-      approvedBy: parsed.data.approvedBy,
+      approvedBy,
       operation: TENANT_DELETED_OPERATION,
       tombstoneId: outcome.stored.record.id,
       chainEntryHash: outcome.stored.chainEntryHash,
@@ -495,6 +811,9 @@ function buildDeleteHandler(ctx: TenantDeletionRoutesContext): Handler {
       tenantId,
       deleted: true,
       tenantRetired: retired,
+      // The request moves with the deletion; `in_progress` here means the deletion committed and the
+      // status write did not, which the reconciler resolves from the tombstone (ADR-0322).
+      deletionRequest: { id: requestId, status: requestStatus, approvedBy },
       lifecycleEvent: lifecycleReceipt(outcome.lifecycleEvent),
       erased: outcome.erased,
       erasedSharedTables: outcome.erasedSharedTables,
@@ -503,6 +822,28 @@ function buildDeleteHandler(ctx: TenantDeletionRoutesContext): Handler {
       tombstone: tombstoneReceipt(outcome.stored),
     });
   };
+}
+
+/**
+ * The refusals a `DeletionPipelineAborted` carries, as pairs for the retry classifier.
+ *
+ * One entry not shaped like a refusal makes the whole list one sentinel pair that classifies
+ * `final`: dropping it instead would let a single well-formed retryable reason beside it answer
+ * `retry` for a refusal nobody could read, and an unclassifiable refusal is `final` by the
+ * classifier's own rule. A missing list is the same sentinel, for the same reason.
+ */
+const UNREADABLE_REFUSAL = Object.freeze({ stage: "unknown", reason: "malformed_refusal" });
+
+function refusalPairs(err: unknown): readonly { readonly stage: string; readonly reason: string }[] {
+  const refusals = (err as { refusals?: unknown } | null)?.refusals;
+  if (!Array.isArray(refusals)) return [UNREADABLE_REFUSAL];
+  const pairs: { readonly stage: string; readonly reason: string }[] = [];
+  for (const r of refusals) {
+    const row = r as { stage?: unknown; reason?: unknown } | null;
+    if (typeof row?.stage !== "string" || typeof row.reason !== "string") return [UNREADABLE_REFUSAL];
+    pairs.push({ stage: row.stage, reason: row.reason });
+  }
+  return pairs;
 }
 
 function refusalReasons(err: unknown): readonly string[] {
@@ -544,16 +885,20 @@ function buildListHandler(ctx: TenantDeletionRoutesContext): Handler {
     if (!UUID_RE.test(tenantId)) {
       return json(400, { error: "invalid_request", detail: "tenant id must be a uuid" });
     }
-    let tombstones: readonly StoredTombstoneLike[];
+    let read: RowRead<StoredTombstoneLike>;
     try {
-      tombstones = await ctx.deleter.tombstonesFor(tenantId);
+      read = await ctx.deleter.tombstonesFor(tenantId);
     } catch {
-      // The store re-parses every row, so a throw here can mean a stored record no longer satisfies
-      // its contract (ADR-0289). That is a finding, and reporting it as "unavailable" rather than as
-      // an empty list is what stops it reading as "this tenant was never deleted".
+      // Now reachable only for a failure of the read ITSELF — the connection, the policy, the
+      // `app.platform_audit` elevation — because a single unrepresentable row no longer escapes the
+      // store's own mapping. The sentence changed with the cause: it used to say "a stored
+      // tombstone could not be read", which was true when one bad row threw out of `.map()` and is
+      // the wrong diagnosis for what reaches this catch today. "Do not treat this as an absence" is
+      // the half that survives and is the half that matters, since the caller is deciding whether
+      // this tenant was ever deleted. (`buildStrandedHandler`'s own catch, same correction.)
       return json(503, {
         error: "tombstones_unreadable",
-        detail: "a stored tombstone could not be read; do not treat this as an absence",
+        detail: "the tombstone listing could not be read; do not treat this as an absence",
       });
     }
     const at = (ctx.clock ?? ((): Date => new Date()))().toISOString();
@@ -564,12 +909,30 @@ function buildListHandler(ctx: TenantDeletionRoutesContext): Handler {
       operation: TENANT_TOMBSTONES_READ_OPERATION,
       tombstoneId: null,
       chainEntryHash: null,
-      rowCount: tombstones.length,
+      // The receipts this answer carried, and the refused rows beside it rather than folded into
+      // one figure: `rowCount` used to be `tombstones.length` over a list that could not be short,
+      // and a sum would make a page of 3 receipts and 1 unreadable row indistinguishable from 4
+      // receipts.
+      rowCount: read.records.length,
+      unreadableCount: read.unreadable.length,
       refusals: [],
       tenantRetired: false,
       at,
     });
-    return json(200, { tenantId, data: tombstones.map((t) => tombstoneReceipt(t)) });
+    // 200 with both halves and not a 503, which is the change this read is really about. The old
+    // 503 withheld the *readable* receipts too and wrote no audit row at all, so the one read whose
+    // subject is a stored proof answered a tamper by telling the operator nothing and recording
+    // nothing. A named list is not an absence, so the sentence the 503 was defending is satisfied
+    // by saying which rows were refused.
+    //
+    // `unreadable` is always present and `[]` is the claim that every stored tombstone could be
+    // represented — never omitted, because an absent field reads as "none" and is indistinguishable
+    // from "nobody looked" (ADR-0331).
+    return json(200, {
+      tenantId,
+      data: read.records.map((t) => tombstoneReceipt(t)),
+      unreadable: read.unreadable,
+    });
   };
 }
 

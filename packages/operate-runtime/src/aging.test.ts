@@ -65,3 +65,97 @@ describe("computeAging", () => {
     expect(r.totalOpen).toBe(20);
   });
 });
+
+describe("computeAging — withholding and credit notes", () => {
+  const asOf = "2026-06-15";
+  const cn = { typeField: "document_type", typeValue: "credit_note", refField: "credit_note_of" };
+  const original = { id: "i1", invoice_number: "INV-1", total: 110, due_date: "2026-05-01", state: "void" };
+
+  it("does not count withheld tax as open", () => {
+    const r = computeAging({
+      documents: [{ id: "i1", total: 100, withholding_total: 5 }],
+      appliedByDocument: new Map([["i1", 90]]),
+      asOf,
+      withholdingField: "withholding_total",
+    });
+    expect(r.totalOpen).toBe(5);
+    const settled = computeAging({
+      documents: [{ id: "i1", total: 100, withholding_total: 5 }],
+      appliedByDocument: new Map([["i1", 95]]),
+      asOf,
+      withholdingField: "withholding_total",
+    });
+    expect(settled.documents).toEqual([]);
+  });
+
+  it("drops a fully credited pair and keeps a partially credited one, aged by the original's due date", () => {
+    const full = computeAging({
+      documents: [original, { id: "c1", invoice_number: "INV-1-CN", total: 110, document_type: "credit_note", credit_note_of: "i1", due_date: asOf }],
+      appliedByDocument: new Map(),
+      asOf,
+      creditNote: cn,
+    });
+    expect(full.documents).toEqual([]);
+    const partial = computeAging({
+      documents: [original, { id: "c1", invoice_number: "INV-1-CN", total: 55, document_type: "credit_note", credit_note_of: "i1", due_date: asOf }],
+      appliedByDocument: new Map(),
+      asOf,
+      numberField: "invoice_number",
+      creditNote: cn,
+    });
+    expect(partial.totalOpen).toBe(55);
+    expect(partial.documents.map((d) => [d.number, d.open, d.dueDate])).toEqual([
+      ["INV-1", 110, "2026-05-01"],
+      ["INV-1-CN", -55, "2026-05-01"],
+    ]);
+  });
+
+  it("reports an unpaired credit note as a negative balance, and without the shape as an ordinary document", () => {
+    const doc = { id: "c9", invoice_number: "CN-9", total: 30, document_type: "credit_note", due_date: asOf };
+    expect(computeAging({ documents: [doc], appliedByDocument: new Map(), asOf, creditNote: cn }).totalOpen).toBe(-30);
+    expect(computeAging({ documents: [doc], appliedByDocument: new Map(), asOf }).totalOpen).toBe(30);
+  });
+});
+
+describe("computeAging — money", () => {
+  const asOf = "2026-06-15";
+
+  it("totals each currency apart, because a sum of euros and dollars is not a quantity", () => {
+    const r = computeAging({
+      documents: [
+        { id: "a", total: "100.00", currency: "EUR", due_date: asOf },
+        { id: "b", total: "40.00", currency: "USD", due_date: asOf },
+        { id: "c", total: "10.50", currency: "EUR", due_date: asOf },
+      ],
+      appliedByDocument: new Map(),
+      asOf,
+    });
+    expect(r.currency).toBeNull();
+    expect(r.totalsByCurrency).toEqual({
+      EUR: { totalOpen: 110.5, totalsByBucket: { current: 110.5, "1-30": 0, "31-60": 0, "61-90": 0, "90+": 0 } },
+      USD: { totalOpen: 40, totalsByBucket: { current: 40, "1-30": 0, "31-60": 0, "61-90": 0, "90+": 0 } },
+    });
+  });
+
+  it("sums exactly where a double running total drifts", () => {
+    // 0.1 + 0.2 is 0.30000000000000004 in a double; ten thousand of them is not 3000.
+    const documents = Array.from({ length: 10_000 }, (_, i) => ({
+      id: `d${String(i)}`,
+      total: i % 2 === 0 ? "0.10" : "0.20",
+      currency: "USD",
+      due_date: asOf,
+    }));
+    const r = computeAging({ documents, appliedByDocument: new Map(), asOf });
+    expect(r.totalOpen).toBe(1500);
+    expect(r.totalsByCurrency["USD"]!.totalOpen).toBe(1500);
+  });
+
+  it("reads a near-limit amount without losing its last cent", () => {
+    const r = computeAging({
+      documents: [{ id: "x", total: "99999999999999.99", currency: "USD", due_date: asOf }],
+      appliedByDocument: new Map([["x", 0.01]]),
+      asOf,
+    });
+    expect(r.documents[0]!.open).toBe(99999999999999.98);
+  });
+});

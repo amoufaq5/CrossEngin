@@ -1,7 +1,18 @@
-import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengin/api-gateway";
+import {
+  principalNamesAPerson,
+  type PathSegment,
+  type ResolvedPrincipal,
+  type RouteDefinition,
+} from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 import { z } from "zod";
+
+import { revisionFragmentFor, type RevisionFragment } from "./design-revision.js";
+import {
+  LINEAGE_UNRESOLVED_WARNING_CODE,
+  type DiffBaseline,
+} from "./manifest-diff.js";
 
 export type ReviewStatusLike = "not_required" | "pending" | "approved" | "rejected";
 
@@ -12,9 +23,35 @@ const REVIEW_STATUS_VALUES: readonly ReviewStatusLike[] = [
   "rejected",
 ];
 
-/** Only a pending proposal may be approved; a rejection may also revoke a standing approval. */
-const APPROVABLE_FROM: readonly ReviewStatusLike[] = ["pending"];
-const REJECTABLE_FROM: readonly ReviewStatusLike[] = ["pending", "approved"];
+/**
+ * The review state each decision may be taken from: only a pending proposal may be approved; a
+ * rejection may also revoke a standing approval — of a manifest that is not yet **active**, which
+ * the store refuses separately (`manifest_active`).
+ *
+ * Declared here and enforced in **both** places that need it: the route reads it for its fast-path
+ * answer, and the store binds it into the decision's `UPDATE` predicate, which is what holds under
+ * concurrency (ADR-0470). One map rather than two lists, so the two cannot come to disagree about
+ * which states are decidable — a total map over the two decisions, so a third is a compile error.
+ */
+export const REVIEW_DECISION_FROM: Readonly<Record<"approved" | "rejected", readonly ReviewStatusLike[]>> = {
+  approved: ["pending"],
+  rejected: ["pending", "approved"],
+};
+
+/**
+ * What a decision did, as the store saw it inside the transaction that wrote it.
+ *
+ * `null` used to stand for both *no such proposal* and *a concurrent decision got there first*, and
+ * the route answered both with a 404 — so a reviewer whose approval lost a race was told the
+ * proposal did not exist, while it did and had just been decided by somebody else. ADR-0342's
+ * not-yours-versus-not-there, on a review queue: the two need different answers and different
+ * remedies (look again, versus nothing to look for).
+ */
+export type DesignDecisionOutcome<R = DesignReviewRecordLike> =
+  | { readonly kind: "decided"; readonly review: R }
+  | { readonly kind: "not_found" }
+  | { readonly kind: "status_changed"; readonly current: ReviewStatusLike }
+  | { readonly kind: "manifest_active" };
 
 export interface DesignReviewRecordLike {
   readonly id: string;
@@ -29,8 +66,12 @@ export interface DesignReviewRecordLike {
   readonly reviewedAt: string | null;
   readonly reviewNotes: string | null;
   readonly providerLabel: string | null;
+  /** The principal that requested the design; `null` for a proposal stored before this was recorded. */
+  readonly designedBy: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** The proposal this one revises (ADR-0493), or `null`. */
+  readonly revisesId: string | null;
 }
 
 export interface DesignReviewListQueryLike {
@@ -58,12 +99,114 @@ export interface DesignReviewDecisionInput {
   readonly notes?: string | null;
 }
 
+/**
+ * Whether the principal that requested a design may approve it (H-28's four-eyes).
+ *
+ * A total pair rather than a boolean so every reader names the case it is in. `refused` is the
+ * default and what a review means: the shipped compose grants `platform_admin` both
+ * `--ai-design-role` and `--design-review-role`, so without it one principal could design, approve
+ * and activate a manifest with nobody else having looked. `permitted` exists for a deployment run by
+ * one person, where refusing would make every design that person requests unactivatable — that
+ * worked before this, so turning it off without a hatch would break a deployment that serves
+ * correctly (ADR-0338's rule). It is a degraded review rather than the opposite of one, which is
+ * why it earns a hatch where an unevaluated ABAC obligation did not (ADR-0340).
+ */
+export const SELF_APPROVAL_POLICIES = ["refused", "permitted"] as const;
+export type SelfApprovalPolicy = (typeof SELF_APPROVAL_POLICIES)[number];
+
+export interface DesignApprovalInput extends DesignReviewDecisionInput {
+  readonly selfApproval: SelfApprovalPolicy;
+}
+
+/**
+ * Raised by a store whose own check refuses an approval by the proposal's designer. The route
+ * refuses first; this is the second layer, inside the transaction that writes the decision, so a
+ * store reached by some other caller cannot be talked past the rule.
+ */
+export class DesignerCannotApproveError extends Error {
+  readonly proposalId: string;
+  constructor(proposalId: string) {
+    super(`the principal that requested design ${proposalId} cannot approve it`);
+    this.name = "DesignerCannotApproveError";
+    this.proposalId = proposalId;
+  }
+}
+
+/**
+ * How the two principals of an approval relate, carried on the 200 so the record of a decision
+ * says whether four eyes were in fact two people.
+ *
+ * `designer_unrecorded` is not folded into `distinct_principals`: a proposal stored before the
+ * designer was recorded names nobody, and "these were two people" would be a claim nobody can
+ * support (ADR-0331). Such a proposal stays approvable, since refusing it would strand every
+ * pending design on an upgraded deployment for want of a fact that was never written.
+ */
+export const FOUR_EYES_OUTCOMES = ["distinct_principals", "designer_unrecorded", "self_approved"] as const;
+export type FourEyesOutcome = (typeof FOUR_EYES_OUTCOMES)[number];
+
+/**
+ * The 403's sentence names both remedies, because the reader is a platform reviewer and the second
+ * one is theirs: a deployment run by one person cannot find "another reviewer", and a refusal whose
+ * only remedy cannot be followed is worse than none (ADR-0334).
+ */
+export const DESIGNER_CANNOT_APPROVE_DETAIL =
+  "the principal that requested this design cannot approve it: another reviewer must, or a " +
+  "deployment run by one operator starts the server with --allow-design-self-approval";
+
+/**
+ * The 403 for an approval by a credential that names nobody (ADR-0470).
+ *
+ * `fourEyesOutcome` compares principal ids, and a bare api-key resolves as a `service_account` on
+ * one shared placeholder id (ADR-0331), so "the designer is not the approver" is decidable only when
+ * the approver *names a person*: a design requested by a session and approved with the operator's
+ * bootstrap key compares two different ids and read `distinct_principals`, while the same human may
+ * hold both. So with self-approval refused, an approval needs a credential that names a person, and
+ * the sentence names the remedies an operator has — sign in, or a key that names its principal.
+ */
+export const FOUR_EYES_UNVERIFIABLE_DETAIL =
+  "this credential names no person, so whether its holder requested this design cannot be " +
+  "established: approve as a signed-in reviewer, with an api key that names its principal, or on a " +
+  "deployment run by one operator start the server with --allow-design-self-approval";
+
+/** The 409 for rejecting a manifest the tenant is already served. */
+export const MANIFEST_ACTIVE_DETAIL =
+  "this proposal is the tenant's active manifest, so rejecting it would read 'rejected' while it " +
+  "went on being served; to take it out of service, activate a replacement";
+
+export function fourEyesOutcome(designedBy: string | null, reviewedBy: string): FourEyesOutcome {
+  if (designedBy === null) return "designer_unrecorded";
+  return designedBy === reviewedBy ? "self_approved" : "distinct_principals";
+}
+
+/**
+ * The boot line, said either way: a reviewer who believes designs are checked by a second person
+ * should be able to confirm it from the log, and an operator who turned it off should read that
+ * they did. A bare api-key resolves to one shared placeholder principal (ADR-0331), so two such keys
+ * are one principal here — refused, which is the conservative reading of an identity that cannot
+ * tell two people apart.
+ */
+export function formatFourEyesLine(policy: SelfApprovalPolicy): { level: "info" | "warn"; line: string } {
+  return policy === "refused"
+    ? {
+        level: "info",
+        line:
+          "[design-review] four-eyes: the principal that requested a design cannot approve it (403 designer_cannot_approve); " +
+          "a proposal stored before designers were recorded names none and stays approvable",
+      }
+    : {
+        level: "warn",
+        line:
+          "[design-review] four-eyes OFF: --allow-design-self-approval lets the principal that requested a design approve it; " +
+          "an approval that does is recorded as self_approved",
+      };
+}
+
 export interface DesignReviewStoreLike {
   list(query?: DesignReviewListQueryLike): Promise<DesignReviewListPageLike>;
   getById(id: string): Promise<DesignReviewRecordLike | null>;
   counts(): Promise<DesignReviewCountsLike>;
-  approve(id: string, input: DesignReviewDecisionInput): Promise<DesignReviewRecordLike | null>;
-  reject(id: string, input: DesignReviewDecisionInput): Promise<DesignReviewRecordLike | null>;
+  approve(id: string, input: DesignApprovalInput): Promise<DesignDecisionOutcome>;
+  reject(id: string, input: DesignReviewDecisionInput): Promise<DesignDecisionOutcome>;
 }
 
 export interface RiskReportLike {
@@ -188,6 +331,56 @@ export interface ManifestDiffViewLike {
   readonly rolesAdded: readonly string[];
   readonly rolesRemoved: readonly string[];
   readonly lifecycleChanges: readonly { readonly entity: string; readonly detail: string }[];
+  readonly roleChanges: readonly {
+    readonly role: string;
+    readonly inheritsGained: readonly string[];
+    readonly inheritsLost: readonly string[];
+  }[];
+  readonly obligationChanges: readonly {
+    readonly entity: string;
+    readonly operation: string;
+    readonly from: string | null;
+    readonly to: string | null;
+  }[];
+  /** What the diff compared against; see `DIFF_BASELINES`. */
+  readonly baseline: DiffBaseline;
+  /**
+   * **Required**, and that is the fence rather than a shape choice. ADR-0388 added this field to
+   * the differ's own view and to the web mirror and left this one untouched — so the route's type
+   * stopped describing its own response while the field still reached the wire (the view is passed
+   * by reference and serialized by own properties, which is why nothing broke). Worse, `ManifestDiffer`
+   * is an injection seam: a differ satisfying this mirror could omit the census entirely and
+   * typecheck, which is ADR-0386's class — an absent field whose omission is unobservable — and
+   * `STUB_DIFF` in this route's own test was exactly that. Optional here would have kept the
+   * hazard; required makes the compiler ask every differ, including the stubs.
+   *
+   * The **element** is fenced too, and separately, because the top-level fence cannot see it: an
+   * `Exclude<keyof ManifestDiffView, keyof ManifestDiffViewLike>` compares the view's own keys and
+   * says nothing about what sits inside an array. `reachNote` is the first field that proved it —
+   * it landed on `ManifestSectionChange` one commit after this mirror was written, and the
+   * top-level fence passed. So `assertSectionChangeMirrorIsComplete` in this route's test is the
+   * second `AssertNever`, over the element.
+   */
+  readonly sectionChanges: readonly {
+    readonly section: string;
+    readonly reach: string;
+    /**
+     * The kernel's own sentence for this reach, sent rather than looked up. `apps/operate-web` held
+     * a fourth copy of the three sentences keyed on the bare `reach` string, and that copy was the
+     * live one — the one a reviewer reads — while this map had no non-test reader at all. Sending
+     * it removes the copy instead of fencing it.
+     */
+    readonly reachNote: string;
+    readonly keying: string;
+    readonly presence: string;
+    readonly membersKeyed: boolean;
+    readonly added: readonly string[];
+    readonly removed: readonly string[];
+    readonly changed: readonly string[];
+    readonly countBefore: number;
+    readonly countAfter: number;
+    readonly mayWithhold: boolean;
+  }[];
   readonly counts: {
     readonly added: number;
     readonly removed: number;
@@ -204,6 +397,12 @@ export type ManifestDiffer = (
 /** Resolves the tenant's currently-active manifest, or null when they have no live system yet. */
 export interface ActiveManifestSourceLike {
   activeManifestFor(tenantId: string): Promise<Record<string, unknown> | null>;
+}
+
+/** Structural mirror of `DiffLineage` in `manifest-diff.ts`; see there for why it exists. */
+export interface DiffLineageLike {
+  readonly deploymentManifest: Record<string, unknown>;
+  resolve(manifest: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 
 /**
@@ -235,9 +434,35 @@ export interface DesignReviewContext {
   /** Optional: with `activeManifests`, the detail response also carries what would change. */
   readonly diffManifests?: ManifestDiffer;
   readonly activeManifests?: ActiveManifestSourceLike;
+  /** Optional: with the two above, the diff compares what the tenant is served, lineage composed. */
+  readonly diffLineage?: DiffLineageLike;
+  /** Whether a design's requester may approve it. Required: see `SelfApprovalPolicy`. */
+  readonly selfApproval: SelfApprovalPolicy;
+  /**
+   * Optional: with the differ wired, the detail response also carries the diff said in plain
+   * language (ADR-0494). Injected like `assessRisk`, so this layer stays free of the summary's
+   * vocabulary; `node.ts` passes `summarizeDesignChanges` over this route's own risk and schema.
+   */
+  readonly summarizeChanges?: ChangeSummarizer;
   /** Optional: when wired, an approve/reject also tells the owning tenant about the decision. */
   readonly notifyDecision?: DesignDecisionNotifier;
   readonly onNotifyError?: (err: unknown, proposalId: string) => void;
+}
+
+/** Says a diff in plain language, given the proposal it was computed for (ADR-0494). */
+export type ChangeSummarizer = (diff: ManifestDiffViewLike, manifest: Record<string, unknown>) => unknown;
+
+/**
+ * Spreads to nothing unless a summarizer is wired AND a diff was computed: the summary is said
+ * *from* the diff, so with no diff there is nothing for it to say and the key is absent rather than
+ * a summary of nothing.
+ */
+export function changeSummaryFragment(
+  summarize: ChangeSummarizer | undefined,
+  diff: { diff?: ManifestDiffViewLike },
+  manifest: Record<string, unknown>,
+): { changeSummary?: unknown } {
+  return summarize === undefined || diff.diff === undefined ? {} : { changeSummary: summarize(diff.diff, manifest) };
 }
 
 /** Spreads to nothing when no projector is wired, so the key is absent rather than undefined. */
@@ -248,23 +473,99 @@ export function schemaFragment(
   return projectSchema === undefined ? {} : { schema: projectSchema(manifest) };
 }
 
-/** Spreads to nothing unless BOTH halves of the diff seam are wired, so the key is never undefined. */
+function withLineageWarning(view: ManifestDiffViewLike, message: string): ManifestDiffViewLike {
+  const warning = {
+    code: LINEAGE_UNRESOLVED_WARNING_CODE,
+    impact: "breaking" as const,
+    message,
+    entities: [],
+  };
+  return {
+    ...view,
+    impact: "breaking",
+    warnings: [warning, ...view.warnings],
+    counts: { ...view.counts, warnings: view.counts.warnings + 1 },
+  };
+}
+
+/**
+ * Spreads to nothing unless BOTH halves of the diff seam are wired, so the key is never undefined.
+ *
+ * With `lineage` wired the diff compares what the tenant is **served** before and after, rather than
+ * what was stored: both sides are lineage-composed the way the gateway cache composes them, and a
+ * tenant with no active manifest is compared against the deployment's own, which is what it is
+ * served today. Without it the old behaviour stands and a first activation reads `baseline: none`.
+ *
+ * A read of the live manifest that fails is `unreadable`, not "no live system": this used to
+ * degrade to `null`, so the page told a reviewer "This is the first system for this tenant" for a
+ * tenant that has one and hid whatever the real diff said.
+ */
 export async function diffFragment(
   diffManifests: ManifestDiffer | undefined,
   activeManifests: ActiveManifestSourceLike | undefined,
   tenantId: string,
   next: Record<string, unknown>,
+  lineage?: DiffLineageLike,
 ): Promise<{ diff?: ManifestDiffViewLike }> {
   if (diffManifests === undefined || activeManifests === undefined) return {};
-  let active: Record<string, unknown> | null = null;
+  let active: Record<string, unknown> | null;
   try {
     active = await activeManifests.activeManifestFor(tenantId);
   } catch {
-    // The diff is an aid, not the payload: a failure reading the tenant's live manifest degrades
-    // to the not-comparable view rather than 500ing the whole proposal page.
-    active = null;
+    // The diff is an aid, not the payload, so a failed read must not 500 the proposal page — but
+    // it must not claim the tenant has no live system either.
+    return { diff: { ...diffManifests(null, next), baseline: "unreadable" } };
   }
-  return { diff: diffManifests(active, next) };
+  if (lineage === undefined) return { diff: diffManifests(active, next) };
+
+  // Both sides are compared at the same level of composition or not at all: a stored manifest
+  // against a composed one reads every inherited entity, relation and grant as added or removed
+  // (measured on erp-core: 51 entities and 377 grant warnings that no activation would cause).
+  const activeComposed = active === null ? null : await composeOrReason(lineage, active);
+  const nextComposed = await composeOrReason(lineage, next);
+
+  if (nextComposed.ok) {
+    if (active === null) {
+      return {
+        diff: { ...diffManifests(lineage.deploymentManifest, nextComposed.manifest), baseline: "deployment_manifest" },
+      };
+    }
+    if (activeComposed !== null && activeComposed.ok) {
+      return { diff: { ...diffManifests(activeComposed.manifest, nextComposed.manifest), baseline: "active_manifest" } };
+    }
+    return {
+      diff: withLineageWarning(
+        { ...diffManifests(active, next), baseline: "active_manifest" },
+        `This tenant's live manifest cannot be composed by this deployment now (${activeComposed?.reason ?? ""}), so the comparison below is between the two manifests as stored, and inherited sections are not compared.`,
+      ),
+    };
+  }
+  const refused = `This proposal's lineage cannot be composed by this deployment, so activating it will be refused rather than served (${nextComposed.reason}).`;
+  if (active === null) {
+    return {
+      diff: withLineageWarning(
+        { ...diffManifests(lineage.deploymentManifest, next), baseline: "deployment_manifest" },
+        `${refused} The comparison below is against the proposal as stored, so a removal it lists is not one an activation would make.`,
+      ),
+    };
+  }
+  return {
+    diff: withLineageWarning(
+      { ...diffManifests(active, next), baseline: "active_manifest" },
+      `${refused} The comparison below is between the two manifests as stored.`,
+    ),
+  };
+}
+
+async function composeOrReason(
+  lineage: DiffLineageLike,
+  manifest: Record<string, unknown>,
+): Promise<{ ok: true; manifest: Record<string, unknown> } | { ok: false; reason: string }> {
+  try {
+    return { ok: true, manifest: await lineage.resolve(manifest) };
+  } catch (err) {
+    return { ok: false, reason: (err instanceof Error ? err.message : String(err)).slice(0, 300) };
+  }
 }
 
 export const ReviewDecisionInputSchema = z.object({
@@ -325,7 +626,24 @@ function buildListHandler(ctx: DesignReviewContext): Handler {
   return async (input) => {
     const denial = guard(ctx, input.principal);
     if (denial !== null) return denial;
-    const page = await ctx.store.list(readListQuery(input));
+    let page: DesignReviewListPageLike;
+    try {
+      page = await ctx.store.list(readListQuery(input));
+    } catch {
+      // `rowToRecord` parses every row and this read runs under `withPlatformReview`, i.e.
+      // cross-tenant, so one refused proposal really does hide every other tenant's pending design —
+      // the declared consequence is that no design can be approved. Named rather than dropped.
+      //
+      // 500 and deliberately **not** 400, unlike `template_page_unreadable`: that one is a 4xx
+      // because the row was authored through that surface *by its caller*, and here the proposal's
+      // author is the tenant's Architect while the reader is the platform reviewer, so "your request
+      // is wrong" is false for them.
+      //
+      // The `try` is scoped to the store call alone: `toListItem` calls `ctx.assessRisk(manifest)`
+      // below, and a throw from the risk assessor is a different condition that must not be
+      // laundered into this code.
+      return json(500, { error: "design_review_page_unreadable" });
+    }
     return json(200, {
       data: page.data.map((r) => toListItem(ctx, r)),
       page: { nextCursor: page.nextCursor },
@@ -355,14 +673,34 @@ function buildGetHandler(ctx: DesignReviewContext): Handler {
       ctx.activeManifests,
       review.tenantId,
       review.manifest,
+      ctx.diffLineage,
     );
     return json(200, {
       review,
       risk: ctx.assessRisk(review.manifest),
       ...schemaFragment(ctx.projectSchema, review.manifest),
       ...diff,
+      ...(await reviewRevisionFragment(ctx, review)),
+      ...changeSummaryFragment(ctx.summarizeChanges, diff, review.manifest),
     });
   };
+}
+
+/**
+ * What a revision dropped from the proposal it revises (ADR-0493), for the reviewer. The diff above
+ * compares the proposal with what the tenant is **served**, which for a revision of a draft is not
+ * the manifest it was revised from — so a removal relative to the base would otherwise be visible to
+ * nobody who approves it. The base is read through the same cross-tenant review scope and admitted
+ * only when it belongs to the proposal's own tenant: an id from another tenant names nothing here.
+ */
+async function reviewRevisionFragment(
+  ctx: DesignReviewContext,
+  review: DesignReviewRecordLike,
+): Promise<{ readonly revision?: RevisionFragment }> {
+  if (review.revisesId === null) return {};
+  const found = await ctx.store.getById(review.revisesId);
+  const base = found !== null && found.tenantId === review.tenantId ? found : null;
+  return { revision: revisionFragmentFor(review.revisesId, base, review.manifest) };
 }
 
 /**
@@ -370,7 +708,7 @@ function buildGetHandler(ctx: DesignReviewContext): Handler {
  * request body — a reviewer cannot attribute a decision to someone else.
  */
 function buildDecisionHandler(ctx: DesignReviewContext, target: "approved" | "rejected"): Handler {
-  const allowedFrom = target === "approved" ? APPROVABLE_FROM : REJECTABLE_FROM;
+  const allowedFrom = REVIEW_DECISION_FROM[target];
   return async ({ principal, params, parsedBody }) => {
     const denial = guard(ctx, principal);
     if (denial !== null) return denial;
@@ -385,15 +723,66 @@ function buildDecisionHandler(ctx: DesignReviewContext, target: "approved" | "re
         detail: `${current.reviewStatus} -> ${target}`,
       });
     }
+    if (target === "rejected" && current.status === "active") {
+      return json(409, { error: "manifest_active", detail: MANIFEST_ACTIVE_DETAIL });
+    }
+    const reviewedBy = principal?.principalId ?? "";
+    const fourEyes = fourEyesOutcome(current.designedBy, reviewedBy);
+    // Only an approval is gated: a designer withdrawing their own design by rejecting it withholds
+    // nothing and needs no second person.
+    if (target === "approved" && ctx.selfApproval === "refused") {
+      // Before the id comparison, because the comparison is meaningless for this credential: a
+      // credential naming nobody cannot be shown not to be the designer, and reading its
+      // placeholder id as a second person is the falsely-true four-eyes this refusal exists for.
+      // `guard` above has already refused a null principal.
+      if (principal !== null && !principalNamesAPerson(principal)) {
+        return json(403, { error: "four_eyes_unverifiable", detail: FOUR_EYES_UNVERIFIABLE_DETAIL });
+      }
+      if (fourEyes === "self_approved") {
+        return json(403, {
+          error: "designer_cannot_approve",
+          detail: DESIGNER_CANNOT_APPROVE_DETAIL,
+        });
+      }
+    }
     const decision: DesignReviewDecisionInput = {
-      reviewedBy: principal?.principalId ?? "",
+      reviewedBy,
       notes: parsed.data.notes ?? null,
     };
-    const review =
-      target === "approved"
-        ? await ctx.store.approve(id, decision)
-        : await ctx.store.reject(id, decision);
-    if (review === null) return json(404, { error: "review_not_found", detail: id });
+    let outcome: DesignDecisionOutcome;
+    try {
+      outcome =
+        target === "approved"
+          ? await ctx.store.approve(id, { ...decision, selfApproval: ctx.selfApproval })
+          : await ctx.store.reject(id, decision);
+    } catch (err) {
+      if (err instanceof DesignerCannotApproveError) {
+        return json(403, {
+          error: "designer_cannot_approve",
+          detail: DESIGNER_CANNOT_APPROVE_DETAIL,
+        });
+      }
+      throw err;
+    }
+    // Switched, so a fifth outcome is a compile error here rather than whichever branch a chain of
+    // `if`s ended on. The read above is outside the store's transaction, so every refusal it already
+    // answered can still arrive here from a decision that landed in between.
+    let review: DesignReviewRecordLike;
+    switch (outcome.kind) {
+      case "not_found":
+        return json(404, { error: "review_not_found", detail: id });
+      case "status_changed":
+        return json(409, {
+          error: "illegal_transition",
+          detail: `${outcome.current} -> ${target}`,
+          concurrent: true,
+        });
+      case "manifest_active":
+        return json(409, { error: "manifest_active", detail: MANIFEST_ACTIVE_DETAIL });
+      case "decided":
+        review = outcome.review;
+        break;
+    }
     if (ctx.notifyDecision !== undefined) {
       try {
         await ctx.notifyDecision({
@@ -410,7 +799,7 @@ function buildDecisionHandler(ctx: DesignReviewContext, target: "approved" | "re
         ctx.onNotifyError?.(err, review.id);
       }
     }
-    return json(200, { review });
+    return json(200, target === "approved" ? { review, fourEyes } : { review });
   };
 }
 

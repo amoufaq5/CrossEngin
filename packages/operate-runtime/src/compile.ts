@@ -7,7 +7,9 @@ import type {
 } from "@crossengin/auth";
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { PathSegment, RouteDefinition } from "@crossengin/api-gateway";
-import type { Manifest } from "@crossengin/kernel/manifest";
+import { renderPathTemplate } from "@crossengin/api-gateway";
+import { resolvedFields } from "@crossengin/kernel/ddl";
+import { manifestHash, type Manifest } from "@crossengin/kernel/manifest";
 import {
   GatewayRuntime,
   HandlerRegistry,
@@ -17,12 +19,17 @@ import {
   InMemoryRouteRegistry,
   MapRedactionRegistry,
   redactionRegistryFromManifest,
+  REQUIRED_JWT_CLAIMS,
+  type GatewayRuntimeOptions,
   type Handler,
   type IdempotencyStore,
   type JwksProvider,
+  type HmacKeyLookup,
+  type MtlsClientLookup,
   type OpaqueTokenLookup,
   type PrincipalResolver,
   type PrincipalRoles,
+  type RequiredJwtClaim,
   type RateLimitChecker,
   type RedactedOperation,
   type ResponseRecordShape,
@@ -33,7 +40,11 @@ import {
   buildAdminSettingsUpdateHandler,
   type AdminContext,
 } from "./admin-handlers.js";
-import { buildSpecHandler, type HandlerContext } from "./handlers.js";
+import { authPrincipal, buildSpecHandler, type HandlerContext } from "./handlers.js";
+import { FILE_OPERATION_IDS, buildFileHandlers, type FileService } from "./files.js";
+import { handlerFaultReporterFrom } from "./handler-fault.js";
+import { approvalContentFromManifest } from "./maker-checker.js";
+import { buildSystemEntityAccess, type SystemEntityAccess } from "./system-writer.js";
 import type { CursorSealer } from "./cursor-seal.js";
 import { manifestRouteSpecs, routeFromSpec, type RouteAction, type RouteSpec } from "./operations.js";
 import {
@@ -53,22 +64,82 @@ import { sequenceFieldPlans, type SequenceAllocator, type SequenceFieldPlan } fr
 import { planHasSettingsDefaults, settingsDefaultPlan, type SettingsDefaultPlan } from "./settings-defaults.js";
 import {
   journalPostingGuard,
+  currencyPrecisionGuard,
+  lifecycleStateGuard,
   lockedDocumentGuard,
   postedEntryImmutabilityGuard,
+  reservedRemittanceEntryNumberGuard,
+  paymentSettlementSpecOf,
+  settlementCoverageGuard,
+  settlementDocumentsFor,
+  taxRemittanceJournalReverseGuard,
+  type PaymentSettlementSpec,
+  type SettlementCoverageConfig,
   type WriteGuard,
 } from "./write-guards.js";
+import { paymentAllocationGuard, paymentAllocationShape } from "./payment-allocation.js";
+import {
+  BANK_ACCOUNT_ENTITY,
+  BANK_LINE_ENTITY,
+  PAYMENT_BANK_LINE_ENTITY,
+  paymentBankLineGuard,
+  paymentBankLinesWired,
+  bankAccountLedgerGuard,
+  bankLineMatchGuard,
+  bankLineMatchWired,
+  bankStatementLineFixedGuard,
+  paymentFeeGuard,
+  paymentFeeWired,
+} from "./bank-line-match.js";
+import { correctionHints, lockedDocumentGuardsFor, STATE_LOCKED_ENTITIES } from "./locked-documents.js";
+import { periodClosedAtStampEffect, periodClosedAtWiring } from "./period-stamps.js";
 import {
   bookingRateStampEffect,
   creditNoteGlPostingEffect,
   invoiceVoidCreditNoteEffect,
   journalReversalEffect,
   paymentApplicationEffect,
+  postingReversalEffect,
   paymentSettlementGlPostingEffect,
+  bankCashPlacementEffect,
+  bankCashPlacementReversalEffect,
   recognitionGlPostingEffect,
+  taxRemittanceGlPostingEffect,
+  taxRemittanceReversalCheckEffect,
+  taxRemittanceReversalEffect,
+  taxRemittanceStampClearEffect,
+  taxReturnFilingCheckEffect,
   unrealizedFxRevaluationEffect,
   whtCertificateClearingEffect,
+  type PostingFxConfig,
   type WriteEffect,
 } from "./write-effects.js";
+import { lifecycleStateField } from "./list-query.js";
+import {
+  goodsReceiptCancellationEffect,
+  goodsReceiptPostingEffect,
+  grniClearingEffect,
+  inventoryPolicyFrom,
+  inventoryShape,
+  shipmentIssueEffect,
+  standardCostRevaluationEffect,
+  stockLevelEditEffect,
+  stockMovementEffect,
+  stockMovementLedgerGuard,
+  threeWayMatchGuard,
+  type InventoryConfig,
+} from "./inventory.js";
+import {
+  buildOpenApiHandler,
+  OPENAPI_OPERATION_ID,
+  OPENAPI_PATH_SEGMENTS,
+} from "./openapi-handler.js";
+import type {
+  OpenApiCoverageGap,
+  OpenApiResidencyDeclaration,
+  OpenApiRouteRefusal,
+  OpenApiTenantStatusDeclaration,
+} from "./openapi.js";
 import { buildAgingHandler, type AgingSpec } from "./aging-handler.js";
 import { buildEntitlementHandler } from "./entitlement-handler.js";
 import { buildUsageHandler } from "./usage-handler.js";
@@ -81,16 +152,77 @@ import { buildWhtReconciliationHandler } from "./wht-reconciliation-handler.js";
 import { buildJobInvokeHandler, type JobInvoker } from "./job-invoke-handler.js";
 import { withEntitlement, withRecordLimit, type EntitlementResolver } from "./entitlement.js";
 import type { SettingsStore, TenantSettings } from "./settings.js";
+import { transactionSettingsScope, type TransactionSettingsScope } from "./settings-snapshot.js";
+import { withEntityUnitOfWork, type EntityUnitOfWork } from "./unit-of-work.js";
+import type { TaxDeterminationConfig } from "./tax-determination.js";
+import { TAX_RETURN_REMITTANCE_FIELDS, taxRemittanceWiring, type TaxRemittanceWiring } from "./tax-remittance.js";
 import { operationId, type CrudOperation } from "./slugs.js";
 import type { EntityStore } from "./store.js";
 import { temporalFieldIndexFromManifest, withDatetimeWireType } from "./datetime-store.js";
 import { decimalFieldIndexFromManifest, withDecimalWireType } from "./decimal-store.js";
 import { listValueTypesForManifest, withListValueTypes } from "./list-value-types.js";
-import { buildUiSchema, buildUiSchemaHandler } from "./ui-schema.js";
+import {
+  buildUiSchema,
+  buildUiSchemaHandler,
+  type UiUserIdentityResolver,
+} from "./ui-schema.js";
 import { buildClassifiedFieldIndex, type WriteMaskMode } from "./write-mask.js";
+import type { EntityWriteAuditor } from "./entity-audit.js";
+import { buildWriteSurfaces, type EffectStamp, type WriteSurface } from "./write-surface.js";
+import {
+  BILL_EXTRACTION_OPERATION_ID,
+  BILL_EXTRACTION_PATH_SEGMENTS,
+  BILL_EXTRACTION_REFUSALS,
+  buildBillExtractionHandler,
+  manifestServesBillExtraction,
+  type BillExtractionOptions,
+} from "./bill-extraction.js";
+import {
+  buildSubjectAccessHandler,
+  SUBJECT_ACCESS_OPERATION_ID,
+  SUBJECT_ACCESS_PATH_SEGMENTS,
+  type SubjectAccessOptions,
+} from "./subject-access.js";
+import { buildRecordQuerySurface, recordQueryCatalog, type RecordQuerySurface } from "./record-query.js";
+import {
+  buildUnusualEntriesHandler,
+  buildUnusualEntriesScan,
+  buildUnusualEntriesNarrativeHandler,
+  UNUSUAL_ENTRIES_NARRATIVE_OPERATION_ID,
+  UNUSUAL_ENTRIES_NARRATIVE_PATH_SEGMENTS,
+  UNUSUAL_ENTRIES_OPERATION_ID,
+  UNUSUAL_ENTRIES_PATH_SEGMENTS,
+  UNUSUAL_ENTRIES_REFUSALS,
+  UNUSUAL_ENTRIES_NARRATIVE_REFUSALS,
+  type UnusualEntriesOptions,
+  type UnusualEntriesScan,
+} from "./unusual-entries.js";
+import {
+  RECORD_IMPORT_OPERATION_IDS,
+  RECORD_IMPORT_PATH_SEGMENTS,
+  RECORD_IMPORT_REFUSALS,
+  buildImportAnalyzeHandler,
+  buildImportModels,
+  buildImportPreviewHandler,
+  buildImportSuggestHandler,
+  type RecordImportContext,
+  type RecordImportOptions,
+} from "./record-import.js";
 
 export interface OperateRuntimeOptions {
   readonly store: EntityStore;
+  /**
+   * Where a stage or handler that **threw** is reported, with the request id the caller was given.
+   * Without it the cause survived only as a truncated stage reason, so a 500 from a thrown handler
+   * left its stack in no log.
+   *
+   * Declared here rather than on `OperateGatewayOptions` since ADR-0474, because the handlers read
+   * it too: a handler that *returns* a fixed 500 (`write_failed`, `page_unreadable`) never reaches
+   * the gateway's catch, so its cause is handed to this same reporter through the handler context's
+   * required `reportFault`, or to a `console.error` line in the same `[5xx] <requestId>` shape when
+   * no reporter is supplied.
+   */
+  readonly onInternalError?: GatewayRuntimeOptions["onInternalError"];
   /** Bridges the gateway's scope-bearing principal to its effective roles. */
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
   readonly policyForEntity?: (entity: string) => SensitiveFieldPolicy | undefined;
@@ -157,14 +289,89 @@ export interface OperateRuntimeOptions {
   readonly cursorSealer?: CursorSealer;
   /** Allocates document numbers for sequence-defaulted fields on create. */
   readonly allocator?: SequenceAllocator;
+  /**
+   * Absences in this deployment's API description that the emitter cannot see for itself — chiefly
+   * the paths served *ahead* of route matching, which are in no registry and which only the
+   * deploying app knows.
+   *
+   * A **thunk**, read on the first request, for the same reason `describe` is one and measured the
+   * same way: of the four out-of-registry mounts in `node.ts`, three wrap the dispatch target
+   * *after* `buildOperateHttpServer` has returned (`node.ts:4852`, `:4973`, `:5015` against `:3863`),
+   * so a value passed here could only ever be computed from the flags a second time. Two of those
+   * conditions are compound, which is where a second spelling drifts — so a thunk over a set each
+   * mount site adds itself to keeps the declaration and the mount one fact.
+   *
+   * Optional, and a dropped value is safe **by construction** rather than by a check: the emitter
+   * declares `surface_outside_registry` generically whatever this carries, so forgetting it
+   * degrades the document to a weaker true statement and never to a false one. That matters because
+   * this is a forwarding-literal hop of exactly the shape ADR-0386 and ADR-0391 each found a field
+   * dropped from, both times silently — so the field is designed so that the drop cannot lie.
+   */
+  readonly openApiCoverage?: () => readonly OpenApiCoverageGap[];
+  /**
+   * What the region gate wrapping this server's handlers covers, or `null` when there is none
+   * (ADR-0462). A thunk for `openApiCoverage`'s reason: the gate is applied to the handler registry
+   * *after* this function returns, so the answer exists only once it has run, and the document reads
+   * it on its first request. Absent reads as `null` — no gate — which is correct for every caller
+   * that applies none; `buildOperateHttpServer`, the one that may apply one, always supplies it.
+   */
+  readonly openApiResidency?: () => OpenApiResidencyDeclaration | null;
+  /**
+   * What the tenant-status gate wrapping this server's handlers covers, or `null` when there is none
+   * (ADR-0471). A thunk for `openApiResidency`'s reason: the gate is applied after this returns.
+   */
+  readonly openApiTenantStatus?: () => OpenApiTenantStatusDeclaration | null;
   /** Backs the admin settings endpoints + runtime numbering overrides. */
   readonly settingsStore?: SettingsStore;
+  /**
+   * Resolves the signed-in person's own name and email for `GET /v1/meta/schema`'s viewer.
+   *
+   * Optional on `settingsStore`'s precedent and for its reason: this package has no Postgres
+   * dependency, so the read has to be supplied. Absent, the viewer still carries the person's
+   * `userId` — that comes from the principal and needs no store at all.
+   */
+  readonly userIdentity?: UiUserIdentityResolver;
   /** Roles permitted to read/write tenant settings. Defaults to {"erp_admin"}. */
   readonly adminRoles?: readonly RoleName[];
   /** Roles permitted to read finance reports (e.g. aging). Defaults to a finance-role set. */
   readonly financeRoles?: readonly RoleName[];
   /** Runtime data invariants checked before each write (e.g. balanced journal postings). */
   readonly writeGuards?: readonly WriteGuard[];
+  /**
+   * Accepts knowingly that a document may be marked settled while completed payments do not cover
+   * its total — the state in which the aging subledger reports nothing open and the GL control
+   * account still carries the residual, with nothing reconciling the two.
+   *
+   * Default `false`, so the guard is on. `--allow-plaintext-phi`'s shape and deliberately not
+   * ADR-0340's no-hatch shape, and the two halves of that argument are:
+   *
+   * - **Refusing breaks nothing that was right.** ADR-0338's premise, and it holds here: a
+   *   document reading `paid` while its receivable is still on the books and its subledger shows
+   *   nothing is not a deployment serving this correctly, so nothing that worked stops working.
+   *   Measured on the seven packs, the population is three lifecycle transitions, all in
+   *   `erp-core`.
+   * - **An uncovered settlement is degraded-but-recoverable.** Record the payment and the two
+   *   views reconcile; the guard's own detail names that act. That is the difference from an
+   *   unevaluated ABAC obligation, which is the *opposite* of what the manifest declares and which
+   *   nothing a tenant does can repair — so unlike that one, this is a state an operator may
+   *   knowingly accept, and accepting it earns a flag rather than a refusal with no way past it.
+   *
+   * It does **not** suppress the boot survey: a deployment that passes this is still told which of
+   * its settleable documents are now unguarded, because the whole defect was the silence.
+   */
+  readonly allowUncoveredSettlement?: boolean;
+  /**
+   * Refuse an approve-class transition (`approveClassTransitions`) fired by the person recorded as
+   * the record's creator. Opt-in, because a single-user tenant has no second person: on, every
+   * approval there would be refused. See `--segregation-of-duties`.
+   */
+  readonly segregationOfDuties?: boolean;
+  /**
+   * Where each successful entity write is recorded, with its sensitive values withheld — see
+   * `entity-audit.ts`. Absent, nothing is recorded; present, a write whose record cannot be made is
+   * refused with a 503 and, on a transactional store, rolled back with it.
+   */
+  readonly entityAudit?: EntityWriteAuditor;
   /** Side effects run after a successful write (e.g. auto-generating a reversal entry). */
   readonly writeEffects?: readonly WriteEffect[];
   /** Extra effects appended after the resolved base effects (e.g. entity-event emission) — additive. */
@@ -187,6 +394,30 @@ export interface OperateRuntimeOptions {
    */
   readonly jobInvoker?: JobInvoker;
   /**
+   * The GDPR Article 15/20 export (ADR-0488): when set, registers
+   * `POST /v1/meta/subject-access/export` over this compile's own manifest and store, so a tenant
+   * serving its own activated manifest is answered from that manifest's identifiers.
+   */
+  readonly subjectAccess?: SubjectAccessOptions;
+  /**
+   * Unusual entries for review (ADR-0499): when set, registers `GET /v1/meta/unusual-entries` and
+   * `POST /v1/meta/unusual-entries/narrative` over this compile's own manifest and store, so a tenant
+   * serving its own activated manifest is read through that manifest's grants.
+   */
+  readonly unusualEntries?: UnusualEntriesOptions;
+  /**
+   * Importing records from a spreadsheet (ADR-0497): when set, registers the three
+   * `/v1/meta/import/*` routes over this compile's own manifest, store and checks, so a tenant
+   * serving its own activated manifest previews against that manifest. None of them writes.
+   */
+  readonly recordImport?: RecordImportOptions;
+  /**
+   * Reading a supplier bill into a proposed Bill (ADR-0498): when set, and when the manifest declares
+   * a Bill and a BillLine, registers `POST /v1/ai/document-extraction/bill` over this compile's own
+   * manifest, store and grants — so a tenant serving its own activated manifest is answered from it.
+   */
+  readonly billExtraction?: BillExtractionOptions;
+  /**
    * Roles permitted to call `POST /v1/meta/jobs/invoke`. When set, the endpoint is role-gated
    * (fail-closed); omit to leave it open to any authenticated tenant principal.
    */
@@ -202,6 +433,11 @@ export interface OperateRuntimeOptions {
    * marketplace pack install). Registered after the built-in routes.
    */
   readonly extraRoutes?: readonly ExtraGatewayRoute[];
+  /**
+   * File storage (ADR-0487). Present, the six `/v1/files` routes are registered and a `file` field
+   * may name a completed upload; absent, no route is registered and a file value is refused.
+   */
+  readonly files?: FileService;
   readonly clock?: { now(): Date };
 }
 
@@ -209,6 +445,12 @@ export interface OperateRuntimeOptions {
 export interface ExtraGatewayRoute {
   readonly route: RouteDefinition;
   readonly handler: Handler;
+  /**
+   * The refusals this route's handler answers, for the API description (ADR-0485). Optional because
+   * most injected routes declare none yet, and absent is what every one of them meant before this
+   * field: the document then names none of the route's own codes, only the gates' and the generic body.
+   */
+  readonly refusals?: readonly OpenApiRouteRefusal[];
 }
 
 export interface BillingPortalWiring {
@@ -224,6 +466,15 @@ const DEFAULT_FINANCE_ROLES: readonly RoleName[] = [
   "erp_accountant",
   "ap_clerk",
 ].map((r) => r as RoleName);
+
+/** How many of an entity's records a file delete scans for a reference before refusing. */
+const FILE_REFERENCE_SCAN_CEILING = 20_000;
+/** A file id path segment: the lower-case uuid, so `/v1/files/{id}` never shadows a literal. */
+const FILE_ID_SEGMENT_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+
+function lit(value: string): PathSegment {
+  return { kind: "literal", value };
+}
 
 function literalRoute(
   operationId: string,
@@ -267,84 +518,360 @@ function buildDefaultPlans(manifest: Manifest): Map<string, readonly LiteralDefa
   return plans;
 }
 
+function hasLifecycle(manifest: Manifest, entity: string): boolean {
+  return lifecycleStateField(manifest, entity) !== null;
+}
+
+/**
+ * The field each entity's write is decided from: its lifecycle state field, through
+ * `lifecycleStateField` so there is one reading, and for a lock-guarded entity with no lifecycle the
+ * `state` its guard reads. The second half is live on every shipped pack: `WhtCertificate` has no
+ * lifecycle, its state moves by PATCH and its clearing posting fires on entering `confirmed`, so with
+ * no precondition two concurrent confirms both landed and posted twice, and a delete decided on
+ * `draft` removed a certificate a concurrent confirm had just posted for (measured: 200/200 with the
+ * effect fired twice, and 200/204 with the record gone).
+ */
+function lifecycleStateFieldIndex(manifest: Manifest): ReadonlyMap<string, string> {
+  const out = new Map<string, string>();
+  for (const entity of manifest.entities ?? []) {
+    const field = lifecycleStateField(manifest, entity.name);
+    if (field !== null) out.set(entity.name, field);
+    else if (
+      (STATE_LOCKED_ENTITIES as readonly string[]).includes(entity.name) &&
+      resolvedFields(entity, manifest.traits ?? []).some((f) => f.name === "state")
+    ) {
+      out.set(entity.name, "state");
+    }
+  }
+  return out;
+}
+
 /** Guards inferred from the manifest's shape; opt out by passing `writeGuards: []`. */
-function defaultWriteGuards(manifest: Manifest): readonly WriteGuard[] {
+function defaultWriteGuards(
+  manifest: Manifest,
+  allowUncoveredSettlement: boolean,
+  stamps: readonly EffectStamp[],
+  settingsStore?: SettingsStore,
+): readonly WriteGuard[] {
   const names = new Set((manifest.entities ?? []).map((e) => e.name));
   const guards: WriteGuard[] = [];
+  // First: a state value the caller may not write is refused before any other guard reads it as a
+  // fact. Otherwise a `PATCH {"state":"paid"}` from `sent` reaches `invoice_locked … void it
+  // instead`, which is true and is not the remedy — the state moves through `mark_paid`.
+  for (const wf of Object.values(manifest.workflows ?? {})) {
+    if (wf.kind !== "entityLifecycle" || !names.has(wf.entity)) continue;
+    guards.push(
+      lifecycleStateGuard({
+        entity: wf.entity,
+        stateField: wf.stateField,
+        initialState: wf.initialState,
+        transitions: wf.transitions.map((t) => ({
+          name: t.name,
+          from: Array.isArray(t.from) ? [...t.from] : [t.from],
+          to: t.to,
+        })),
+      }),
+    );
+  }
+  if (names.has("Currency")) guards.push(currencyPrecisionGuard());
   if (names.has("JournalEntry") && names.has("JournalLine")) {
-    guards.push(journalPostingGuard(), postedEntryImmutabilityGuard());
+    // A caller may not take a number the remittance posting reserves (ADR-0480): first, so a
+    // reserved number is answered as that before the posting rules read the entry.
+    if (taxRemittanceWiring(manifest) !== null) guards.push(reservedRemittanceEntryNumberGuard());
+    guards.push(
+      journalPostingGuard(postingPeriodsOf(manifest) !== undefined ? { postingPeriods: {} } : {}),
+      // With no lifecycle the guard's own default stands: its `posted → reversed` plain update is the
+      // route a lifecycle-less entry is reversed by, so `reverse it instead` is real there.
+      postedEntryImmutabilityGuard(
+        {},
+        hasLifecycle(manifest, "JournalEntry")
+          ? correctionHints(manifest, "JournalEntry", ["posted", "reversed"], { reverse: "reverse it instead" })
+          : undefined,
+      ),
+    );
   }
-  // Issued invoices are legal records: once out of draft they can't be edited or
-  // deleted (correct by void/credit note); their lines lock with them.
-  if (names.has("Invoice")) {
+  // The locked documents are declared once in `LOCKED_DOCUMENT_SPECS` (ADR-0480); each call below
+  // pushes one spec's guards in its position, since other guards sit between some of them.
+  guards.push(...lockedDocumentGuardsFor(manifest, names, "Invoice"));
+  guards.push(...lockedDocumentGuardsFor(manifest, names, "TaxReturn"));
+  // A paid return's remittance entry is reversed by the return, so the two move together.
+  const remittance = taxRemittanceWiring(manifest);
+  if (remittance !== null) guards.push(taxRemittanceJournalReverseGuard({ wiring: remittance }));
+  guards.push(...lockedDocumentGuardsFor(manifest, names, "SalesOrder"));
+  guards.push(...lockedDocumentGuardsFor(manifest, names, "PurchaseOrder"));
+  guards.push(...lockedDocumentGuardsFor(manifest, names, "Bill"));
+  guards.push(...lockedDocumentGuardsFor(manifest, names, "Payment"));
+  // Payment allocation (ADR-0468): a payment names at most one document, only one its direction
+  // settles, and never carries a negative amount. **Immediately after the lock**, so a write to a
+  // completed or refunded payment answers `payment_locked` — the true and complete answer there —
+  // before this guard reads it. Neither under `allowUncoveredSettlement`, which waives coverage of a
+  // document's total and is a different defect, nor gated on the ledger: the application effects
+  // settle documents with no GL wired, and one payment naming two documents would settle both.
+  const allocation = paymentAllocationShape(manifest);
+  if (allocation !== null) guards.push(paymentAllocationGuard(allocation));
+  // A payment recording a bank statement line moves the line's money, and an imported line holds
+  // still (ADR-0504). After the allocation guard, so a payment both mis-allocated and mismatched
+  // answers the allocation first, which names the document it was about.
+  if (bankLineMatchWired(manifest)) {
+    const sharesWired = paymentBankLinesWired(manifest);
+    guards.push(
+      bankLineMatchGuard({ sharesWired }),
+      bankStatementLineFixedGuard(),
+      bankAccountLedgerGuard(),
+      ...(sharesWired ? [paymentBankLineGuard()] : []),
+    );
+  }
+  if (paymentFeeWired(manifest)) guards.push(paymentFeeGuard());
+  guards.push(...lockedDocumentGuardsFor(manifest, names, "WhtCertificate"));
+  guards.push(...lockedDocumentGuardsFor(manifest, names, "FiscalPeriod"));
+  // A document may not enter its settled state while completed payments do not cover its total.
+  // Built from `SETTLEMENT_COVERAGE_DOCUMENTS` rather than listed again here, so the guards that
+  // exist and the boot survey's claim about which documents are covered read **one** declaration.
+  //
+  // Gated on `Payment` as well as the document, which every settlement effect below is too: with no
+  // Payment entity there is nothing to read, so the guard would drain an entity the manifest does
+  // not declare — harmless on the in-memory store and a missing table on `--store pg-columns`.
+  //
+  // **Last, and the order is load-bearing rather than incidental** — measured live, because the
+  // first version of this had it the other way round and the comment claimed this one. A plain
+  // `PATCH {"state":"paid"}` on an invoice in `sent` satisfies *both* guards: `sent` is one of
+  // Invoice's locked states, so the edit is refused whatever the coverage. Coverage-first answered
+  // `uncovered_settlement: 70.00 of 120.00 still owed`, whose remedy — record the payment — would
+  // **not** let that PATCH through, because the locked guard would then refuse it. ADR-0334's rule
+  // is that naming a fix which cannot work is worse than naming none. Locked-first answers
+  // `invoice_locked … void it instead`, which is true and complete.
+  //
+  // Everything this guard is for still reaches it, which is why last costs nothing: a `transition`
+  // (the locked guard returns null on that operation by design, so `mark_paid` lands here), a
+  // `create`, an update from an unlocked state — `draft` is Invoice's only one, and `draft → paid`
+  // is no declared transition — and, on `Bill`, an update from `draft`, its one unlocked state.
+  // The state PATCHes in this paragraph are answered by the lifecycle guard at the head of the list
+  // now; the order between these two is still observable on a write raising a paid invoice's total.
+  //
+  // `stateField` comes from the entity's own lifecycle rather than from the guard's `state`
+  // fallback, and that is a correctness fix rather than a generalisation: the guard reads the field
+  // by name, so on a manifest whose lifecycle drives `status` — which `validateWorkflows` accepts,
+  // and which is the normal shape for `Opportunity.stage`, `WorkOrder.status` and
+  // `Enrollment.status` — it read `after["state"]`, got `undefined`, and returned `null` for every
+  // write **while the boot survey went on naming the entity as guarded**. ADR-0337's falsely-true
+  // direction on the one surface built to make the gap legible. Reachable from a tenant's own
+  // activated manifest, which is the path this guard is wired into. An entity with no lifecycle
+  // keeps the fallback, because a plain `PATCH {"state":…}` is exactly what it is for.
+  if (!allowUncoveredSettlement) {
+    for (const doc of paymentSettlementDocuments(manifest)) {
+      const stateField = lifecycleStateField(manifest, doc.entity);
+      // Withholding reduces what is owed only where an effect stamps it: a caller-written figure —
+      // a manifest with no tax codes, or a deployment passing its own effects — would otherwise let
+      // `mark_paid` through with nothing paid by typing the withholding equal to the total.
+      const { withholdingField, ...rest } = doc;
+      const withholding =
+        withholdingField !== undefined && isStamped(stamps, doc.entity, withholdingField) ? { withholdingField } : {};
+      const config = { ...rest, ...withholding };
+      guards.push(settlementCoverageGuard(stateField === null ? config : { ...config, stateField }));
+    }
+  }
+  // Stock: the movement ledger is append-only, a posted goods receipt is locked (it may only be
+  // cancelled, which takes back what it received, and a cancelled one is final so its entry number
+  // cannot recur), and a bill matched to order lines is checked against them on approval.
+  const inventory = inventoryShape(manifest);
+  if (inventory.ledger) guards.push(stockMovementLedgerGuard());
+  if (inventory.goodsReceipt) {
     guards.push(
       lockedDocumentGuard({
-        entity: "Invoice",
-        lockedStates: ["sent", "overdue", "paid", "void"],
-        ...(names.has("InvoiceLine") ? { childEntity: "InvoiceLine", childParentField: "invoice_id" } : {}),
-        lockedError: "invoice_locked",
-        childLockedError: "invoice_locked_lines",
-        noun: "issued invoice",
-        reverseHint: "void it instead",
+        entity: "GoodsReceipt",
+        stateField: "status",
+        lockedStates: ["posted", "cancelled"],
+        allowedUpdateTransitions: { posted: ["cancelled"] },
+        lockedError: "goods_receipt_locked",
+        noun: "posted goods receipt",
+        nounByState: { cancelled: "cancelled goods receipt" },
+        hintByState: {
+          posted: "set its status to 'cancelled' instead, which takes back what it received",
+          cancelled: "record a new goods receipt instead",
+        },
       }),
     );
   }
-  // Filed tax returns are submitted to authorities: once filed/paid they can't be
-  // edited or deleted (correct via the amend transition).
-  if (names.has("TaxReturn")) {
-    guards.push(
-      lockedDocumentGuard({
-        entity: "TaxReturn",
-        lockedStates: ["filed", "paid"],
-        lockedError: "tax_return_locked",
-        noun: "filed tax return",
-        reverseHint: "amend it instead",
-      }),
-    );
-  }
-  // A committed sales order is a customer commitment: once it leaves draft it
-  // can't be edited or deleted out of band (cancel via the lifecycle instead).
-  // States span the core (confirmed→…→closed) and retail (placed/returned) lifecycles.
-  if (names.has("SalesOrder")) {
-    guards.push(
-      lockedDocumentGuard({
-        entity: "SalesOrder",
-        lockedStates: ["confirmed", "fulfilled", "invoiced", "closed", "placed", "returned"],
-        ...(names.has("SalesOrderLine") ? { childEntity: "SalesOrderLine", childParentField: "sales_order_id" } : {}),
-        lockedError: "sales_order_locked",
-        childLockedError: "sales_order_locked_lines",
-        noun: "committed sales order",
-        reverseHint: "cancel it instead",
-      }),
-    );
-  }
-  // An approved purchase order is a supplier commitment: locked once submitted.
-  if (names.has("PurchaseOrder")) {
-    guards.push(
-      lockedDocumentGuard({
-        entity: "PurchaseOrder",
-        lockedStates: ["submitted", "approved", "received", "closed"],
-        ...(names.has("PurchaseOrderLine") ? { childEntity: "PurchaseOrderLine", childParentField: "purchase_order_id" } : {}),
-        lockedError: "purchase_order_locked",
-        childLockedError: "purchase_order_locked_lines",
-        noun: "approved purchase order",
-        reverseHint: "cancel it instead",
-      }),
-    );
+  if (inventory.billMatch) {
+    guards.push(threeWayMatchGuard({ ...inventoryConfigFor(settingsStore), receiptsCreditGrni: inventory.goodsReceipt }));
   }
   return guards;
 }
 
-/** Effects inferred from the manifest's shape; opt out by passing `writeEffects: []`. */
-function defaultWriteEffects(
+/** The inventory postings' account codes and stock policy, read from the tenant's settings. */
+function inventoryConfigFor(settingsStore: SettingsStore | undefined): InventoryConfig {
+  if (settingsStore === undefined) return {};
+  return {
+    resolveAccountCodes: async (tenantId) => {
+      const f = (await settingsStore.get(tenantId)).finance ?? {};
+      return {
+        ...(f.inventoryAccountCode !== undefined ? { inventory: f.inventoryAccountCode } : {}),
+        ...(f.cogsAccountCode !== undefined ? { cogs: f.cogsAccountCode } : {}),
+        ...(f.grniAccountCode !== undefined ? { grni: f.grniAccountCode } : {}),
+        ...(f.inventoryVarianceAccountCode !== undefined ? { variance: f.inventoryVarianceAccountCode } : {}),
+        ...(f.expenseAccountCode !== undefined ? { expense: f.expenseAccountCode } : {}),
+      };
+    },
+    resolvePolicy: async (tenantId) => inventoryPolicyFrom((await settingsStore.get(tenantId)).inventory),
+  };
+}
+
+/**
+ * The fields the default effects stamp onto the document that triggered them. Each name is the one
+ * handed to the effect's own config below, so the stamp list and the effect read one constant.
+ */
+const STAMPED_BOOKING_RATE_FIELD = "booking_rate";
+const STAMPED_WITHHOLDING_FIELD = "withholding_total";
+const STAMPED_RECEIVED_QUANTITY_FIELD = "received_quantity";
+const STAMPED_PAID_AT_FIELD = "paid_at";
+
+/**
+ * The posting-period rule reads a fiscal period's dates and status by name, as a filter. A tenant's
+ * own manifest may declare a `FiscalPeriod` without them, and there the typed store refuses a filter
+ * on a column it does not have — which would refuse every posting the deployment makes. Such a
+ * calendar cannot be resolved from a date, so it gets no date rule; a named period's own status is
+ * still checked by the guard.
+ */
+function postingPeriodsOf(manifest: Manifest): Record<string, never> | undefined {
+  const period = (manifest.entities ?? []).find((e) => e.name === "FiscalPeriod");
+  if (period === undefined) return undefined;
+  const fields = new Set(resolvedFields(period, manifest.traits ?? []).map((f) => f.name));
+  return ["start_date", "end_date", "status"].every((f) => fields.has(f)) ? {} : undefined;
+}
+
+/**
+ * Whether the entity resolves to a field of this name. An effect that stamps a field the entity
+ * does not declare writes a JSONB key on `--store pg` and nothing at all on `--store pg-columns`,
+ * so a stamp is wired only where the served table has the column.
+ */
+/**
+ * The documents a manifest's payments settle: `SETTLEMENT_COVERAGE_DOCUMENTS`' entries whose
+ * document the manifest declares, and none where it declares no `Payment` (ADR-0468).
+ *
+ * Every payment-settlement site in this file derives from this — the coverage guards, the settlement
+ * posting's `settledDocuments`, the two application effects, the bill void's refusal, the FX
+ * revaluation's and the aging report's payment reads — so which reference settles which document,
+ * and by which direction, is stated once. Exported so a test can hold it against the allocation
+ * guard's references in both directions.
+ */
+export function paymentSettlementDocuments(manifest: Manifest): readonly SettlementCoverageConfig[] {
+  const names = new Set((manifest.entities ?? []).map((e) => e.name));
+  return names.has("Payment") ? settlementDocumentsFor(names) : [];
+}
+
+/**
+ * One document's spec from {@link paymentSettlementDocuments}, as the fold reads it; null if not
+ * settled. Membership is the filtered list's; the projection is `paymentSettlementSpecOf`'s, so the
+ * spec has one spelling.
+ */
+function settlementSpecIn(documents: readonly SettlementCoverageConfig[], entity: string): PaymentSettlementSpec | null {
+  return documents.some((d) => d.entity === entity) ? paymentSettlementSpecOf(entity) : null;
+}
+
+/**
+ * The per-document facts a payment-settlement site needs beyond the declaration, keyed by the
+ * declaration's entity. A table and not a second declaration: which documents are settled, through
+ * which reference and by which direction is `SETTLEMENT_COVERAGE_DOCUMENTS`' alone. A declared
+ * document with no entry here is a build fault, so {@link settlementFactsOf} throws rather than
+ * leaving it unsettled — the silent `continue` this replaced would have given a third document a
+ * coverage guard and a posting but no auto-settle, no refund reopen and no FX revaluation.
+ */
+const SETTLEMENT_DOCUMENT_FACTS: Readonly<
+  Record<
+    string,
+    {
+      readonly settleableStates: readonly string[];
+      readonly reopenState: string;
+      readonly fxSide: "ar" | "ap";
+      readonly fxCreditNote?: {
+        readonly typeField: string;
+        readonly typeValue: string;
+        readonly refField: string;
+        readonly creditedStates: readonly string[];
+      };
+    }
+  >
+> = {
+  Invoice: {
+    settleableStates: ["sent", "overdue"],
+    reopenState: "sent",
+    fxSide: "ar",
+    // The aging report's grouping (`creditNote` on its AR section), so the two agree.
+    fxCreditNote: { typeField: "document_type", typeValue: "credit_note", refField: "credit_note_of", creditedStates: ["void"] },
+  },
+  Bill: { settleableStates: ["approved", "overdue"], reopenState: "approved", fxSide: "ap" },
+};
+
+function settlementFactsOf(entity: string): (typeof SETTLEMENT_DOCUMENT_FACTS)[string] {
+  const facts = SETTLEMENT_DOCUMENT_FACTS[entity];
+  if (facts === undefined) throw new Error(`SETTLEMENT_COVERAGE_DOCUMENTS declares ${entity}, which compile.ts has no settlement facts for`);
+  return facts;
+}
+
+function declaresField(manifest: Manifest, entityName: string, field: string): boolean {
+  const entity = (manifest.entities ?? []).find((e) => e.name === entityName);
+  return entity !== undefined && resolvedFields(entity, manifest.traits ?? []).some((f) => f.name === field);
+}
+
+/** The entity's lifecycle as the manifest declares it, or null when it has none (ADR-0475). */
+function lifecycleOf(
+  manifest: Manifest,
+  entity: string,
+): { readonly states: readonly string[]; readonly transitions: readonly { readonly name: string; readonly to: string }[] } | null {
+  for (const wf of Object.values(manifest.workflows ?? {})) {
+    if (wf.kind !== "entityLifecycle" || wf.entity !== entity) continue;
+    return { states: wf.states.map((st) => st.name), transitions: wf.transitions.map((t) => ({ name: t.name, to: t.to })) };
+  }
+  return null;
+}
+
+/**
+ * The states a document's `void` transition reaches, read off its lifecycle rather than spelled: the
+ * set a report excludes as cancelled. Empty when the lifecycle declares no `void` transition, which
+ * leaves such a report counting every document — the behaviour of a deployment with no way to void one.
+ */
+function voidedStatesOf(manifest: Manifest, entity: string): readonly string[] {
+  const lifecycle = lifecycleOf(manifest, entity);
+  if (lifecycle === null) return [];
+  return [...new Set(lifecycle.transitions.filter((t) => t.name === "void").map((t) => t.to))];
+}
+
+/**
+ * The control-line description the bill recognition entry carries. Exported because a maintenance
+ * reader identifying that line in a stored entry must use the spelling the effect wrote.
+ */
+export const BILL_CONTROL_DESCRIPTION = "Bill — accounts payable";
+
+function isStamped(stamps: readonly EffectStamp[], entity: string, field: string): boolean {
+  return stamps.some((s) => s.entity === entity && s.field === field);
+}
+
+/**
+ * The fields the default write effects stamp on a document, for this manifest. Derived by building
+ * the effects and keeping only the stamp half, so the list cannot describe a set of effects other
+ * than the one that runs.
+ */
+export function defaultEffectStamps(manifest: Manifest): readonly EffectStamp[] {
+  return defaultWriteEffectsWithStamps(manifest).stamps;
+}
+
+/** Effects inferred from the manifest's shape, with what they stamp; opt out by passing `writeEffects: []`. */
+function defaultWriteEffectsWithStamps(
   manifest: Manifest,
   clock?: { now(): Date },
   settingsStore?: SettingsStore,
-): readonly WriteEffect[] {
+): { readonly effects: readonly WriteEffect[]; readonly stamps: readonly EffectStamp[] } {
   const names = new Set((manifest.entities ?? []).map((e) => e.name));
   const effects: WriteEffect[] = [];
+  const stamps: EffectStamp[] = [];
   const clockOpt = clock !== undefined ? { clock } : {};
+  // Every posting an effect writes is checked against the period its date falls in.
+  const periodsOpt = postingPeriodsOf(manifest) !== undefined ? { periods: {} } : {};
   const hasGl = names.has("JournalEntry") && names.has("JournalLine") && names.has("LedgerAccount");
+  // Which documents payments settle, through which reference and by which direction: the one
+  // declaration, filtered to this manifest. Every payment site below reads it (ADR-0468).
+  const settlementDocuments = paymentSettlementDocuments(manifest);
+  const billSettlement = settlementSpecIn(settlementDocuments, "Bill");
   // Maps the tenant's finance settings to an effect's account-code resolver.
   const codeResolver = <T>(pick: (f: NonNullable<TenantSettings["finance"]>) => T) =>
     settingsStore === undefined
@@ -359,6 +886,59 @@ function defaultWriteEffects(
   const hasFx = names.has("Currency") && names.has("ExchangeRate");
   // Line-level tax codes drive a per-code recognition split only when TaxCode exists.
   const hasTaxCodes = names.has("TaxCode");
+  // Exactly the condition under which recognition stamps `withholding_total` below, and so the one
+  // under which the field is a server fact rather than a figure the caller typed: only then may
+  // what is owed be read as total less it. One constant per document drives the stamp, the stamp
+  // list, settlement, refund-reopen, FX revaluation and (through `isStamped`) the coverage guard and
+  // aging, so none of them can read the control as net while another reads it as gross. Where the
+  // document carries withholding and does not declare the field, recognition refuses
+  // `withholding_unrecorded` rather than posting a net control with nowhere to record the
+  // difference: on `--store pg-columns` the stamp would be dropped and the document could never
+  // settle. That is a deliberate change on `--store pg` too, where the stamp used to land as an
+  // undeclared JSONB key and an Invoice override omitting the field still settled — such a
+  // manifest now refuses to send a withheld invoice, so both stores answer one way.
+  const invoiceWithholdingStamped =
+    names.has("Invoice") &&
+    hasGl &&
+    hasTaxCodes &&
+    names.has("InvoiceLine") &&
+    declaresField(manifest, "Invoice", STAMPED_WITHHOLDING_FIELD);
+  const billWithholdingStamped =
+    names.has("Bill") &&
+    hasGl &&
+    hasTaxCodes &&
+    names.has("BillLine") &&
+    declaresField(manifest, "Bill", STAMPED_WITHHOLDING_FIELD);
+  // Keyed by entity and throwing on any other, so a third settled document cannot inherit Bill's
+  // answer by falling through a ternary.
+  const withholdingStampedOf = (entity: string): boolean => {
+    if (entity === "Invoice") return invoiceWithholdingStamped;
+    if (entity === "Bill") return billWithholdingStamped;
+    throw new Error(`no withholding stamp is decided for ${entity}`);
+  };
+  // Tax determination from the tenant's declared jurisdiction and its rules, where the manifest
+  // declares both and there is a settings store for the tenant to declare the jurisdiction in.
+  const taxDetermination = (
+    side: "sales" | "purchase",
+    dateField: string,
+  ): { determination?: TaxDeterminationConfig } =>
+    settingsStore === undefined || !names.has("TaxRule") || !names.has("TaxJurisdiction")
+      ? {}
+      : {
+          determination: {
+            side,
+            dateField,
+            resolveJurisdictionCode: async (tenantId: string) =>
+              (await settingsStore.get(tenantId)).finance?.defaultTaxJurisdiction,
+            ...(side === "purchase"
+              ? {
+                  selfAssessedAccountRef: "tax_payable",
+                  resolveSelfAssessedAccountCode: async (tenantId: string) =>
+                    (await settingsStore.get(tenantId)).finance?.taxPayableAccountCode,
+                }
+              : {}),
+          },
+        };
   // Per-jurisdiction default tax accounts, from finance settings (jurisdiction → code).
   const jurisdictionResolver =
     settingsStore === undefined
@@ -368,13 +948,27 @@ function defaultWriteEffects(
             (await settingsStore.get(tenantId)).finance?.taxAccountsByJurisdiction ?? {},
         };
 
+  // The rate a foreign-currency document posts at, where the manifest declares the rate tables: its
+  // own stamped booking rate, else the rate on its date — and refused by name, for a tenant that has
+  // declared its functional currency, when there is none.
+  const postingFx = (dateField: string): { fx?: PostingFxConfig } =>
+    hasFx ? { fx: { dateField, bookingRateField: STAMPED_BOOKING_RATE_FIELD, ...functionalResolver } } : {};
+
   if (names.has("JournalEntry") && names.has("JournalLine")) {
-    effects.push(journalReversalEffect(clockOpt));
+    effects.push(
+      journalReversalEffect({
+        ...clockOpt,
+        ...periodsOpt,
+        // A partial credit note reverses part of its invoice's recognition and leaves it posted.
+        partialReversals: [{ sourceSuffix: "-AR", reversalSuffix: "-CN-GL" }],
+      }),
+    );
   }
   if (names.has("Invoice")) {
     effects.push(
       invoiceVoidCreditNoteEffect({
         ...(names.has("InvoiceLine") ? { lineEntity: "InvoiceLine" } : {}),
+        ...(invoiceWithholdingStamped ? { withholdingField: STAMPED_WITHHOLDING_FIELD } : {}),
         ...clockOpt,
       }),
     );
@@ -388,7 +982,10 @@ function defaultWriteEffects(
           sourceValue: "invoice",
           entrySuffix: "-AR",
           numberField: "invoice_number",
-          skipDocumentType: { field: "document_type", value: "credit_note" },
+          // A credit note sent through the API posts the mirror of a sale; one a void issued is
+          // created in `sent` by the void itself, which runs no effects, and posts as `-CN-GL`.
+          contraDocumentType: { field: "document_type", value: "credit_note" },
+          ...postingFx("issue_date"),
           controlAccountRef: "accounts_receivable",
           netAccountRef: "revenue",
           taxAccountRef: "tax_payable",
@@ -396,26 +993,40 @@ function defaultWriteEffects(
           netDescription: "Invoice — revenue",
           taxDescription: "Invoice — tax payable",
           ...(hasTaxCodes && names.has("InvoiceLine")
-            ? { taxLines: { entity: "InvoiceLine", refField: "invoice_id", netField: "line_total" }, stampWithholdingField: "withholding_total", ...jurisdictionResolver }
+            ? {
+                taxLines: {
+                  entity: "InvoiceLine",
+                  refField: "invoice_id",
+                  netField: "line_total",
+                  // The receivable `whtCertificateClearingEffect` later credits, so the two agree.
+                  withholdingAccountRef: "wht_receivable",
+                  ...taxDetermination("sales", "issue_date"),
+                },
+                ...(invoiceWithholdingStamped ? { stampWithholdingField: STAMPED_WITHHOLDING_FIELD } : {}),
+                ...jurisdictionResolver,
+              }
             : {}),
           ...clockOpt,
+          ...periodsOpt,
           ...codeResolver((f) => ({
             ...(f.arAccountCode !== undefined ? { control: f.arAccountCode } : {}),
             ...(f.revenueAccountCode !== undefined ? { net: f.revenueAccountCode } : {}),
             ...(f.taxPayableAccountCode !== undefined ? { tax: f.taxPayableAccountCode } : {}),
+            ...(f.whtReceivableAccountCode !== undefined ? { withholding: f.whtReceivableAccountCode } : {}),
           })),
         }),
       );
-      // AR reversal on credit-note issuance.
+      // AR reversal on credit-note issuance: the mirror of the recognition entry above, tax included.
       effects.push(
         creditNoteGlPostingEffect({
+          // The mirror of the recognition entry: its accounts are the ones recognition resolved, so
+          // this effect resolves none of its own (ADR-0475 deleted the two-line pair that did).
+          recognitionEntrySuffix: "-AR",
           ...clockOpt,
-          ...codeResolver((f) => ({
-            ...(f.arAccountCode !== undefined ? { ar: f.arAccountCode } : {}),
-            ...(f.revenueAccountCode !== undefined ? { revenue: f.revenueAccountCode } : {}),
-          })),
+          ...periodsOpt,
         }),
       );
+      if (invoiceWithholdingStamped) stamps.push({ entity: "Invoice", field: STAMPED_WITHHOLDING_FIELD });
       // Capture the booking rate at issue so period-close revaluation is exact.
       if (hasFx) {
         effects.push(
@@ -423,10 +1034,12 @@ function defaultWriteEffects(
             entity: "Invoice",
             triggerState: "sent",
             dateField: "issue_date",
+            bookingRateField: STAMPED_BOOKING_RATE_FIELD,
             ...clockOpt,
             ...functionalResolver,
           }),
         );
+        stamps.push({ entity: "Invoice", field: STAMPED_BOOKING_RATE_FIELD });
       }
     }
   }
@@ -440,21 +1053,51 @@ function defaultWriteEffects(
         sourceValue: "bill",
         entrySuffix: "-GL",
         numberField: "bill_number",
+        ...postingFx("bill_date"),
         controlAccountRef: "accounts_payable",
         netAccountRef: "expense",
         taxAccountRef: "tax_input",
-        controlDescription: "Bill — accounts payable",
+        controlDescription: BILL_CONTROL_DESCRIPTION,
         netDescription: "Bill — expense",
         taxDescription: "Bill — input tax",
         ...(hasTaxCodes && names.has("BillLine")
-          ? { taxLines: { entity: "BillLine", refField: "bill_id", netField: "amount" }, ...jurisdictionResolver }
+          ? {
+              taxLines: {
+                entity: "BillLine",
+                refField: "bill_id",
+                netField: "amount",
+                // Tax withheld from a vendor is owed to the authority: a liability, not input tax.
+                withholdingAccountRef: "wht_payable",
+                ...taxDetermination("purchase", "bill_date"),
+              },
+              ...(billWithholdingStamped ? { stampWithholdingField: STAMPED_WITHHOLDING_FIELD } : {}),
+              ...jurisdictionResolver,
+            }
           : {}),
         ...clockOpt,
+        ...periodsOpt,
         ...codeResolver((f) => ({
           ...(f.apAccountCode !== undefined ? { control: f.apAccountCode } : {}),
           ...(f.expenseAccountCode !== undefined ? { net: f.expenseAccountCode } : {}),
           ...(f.taxInputAccountCode !== undefined ? { tax: f.taxInputAccountCode } : {}),
+          ...(f.whtPayableAccountCode !== undefined ? { withholding: f.whtPayableAccountCode } : {}),
         })),
+      }),
+    );
+    if (billWithholdingStamped) stamps.push({ entity: "Bill", field: STAMPED_WITHHOLDING_FIELD });
+    // A bill voided after approval reverses the entry its approval posted.
+    effects.push(
+      postingReversalEffect({
+        entity: "Bill",
+        fromStates: ["approved", "overdue"],
+        toState: "void",
+        numberField: "bill_number",
+        sourceSuffix: "-GL",
+        reversalSuffix: "-VOID",
+        sourceLabel: "bill",
+        ...(billSettlement !== null ? { refuseWhileSettledBy: billSettlement } : {}),
+        ...clockOpt,
+        ...periodsOpt,
       }),
     );
     if (hasFx) {
@@ -463,47 +1106,82 @@ function defaultWriteEffects(
           entity: "Bill",
           triggerState: "approved",
           dateField: "bill_date",
+          bookingRateField: STAMPED_BOOKING_RATE_FIELD,
           ...clockOpt,
           ...functionalResolver,
         }),
       );
+      stamps.push({ entity: "Bill", field: STAMPED_BOOKING_RATE_FIELD });
     }
   }
   // Payment-driven settlement (supports partial payments + realized FX gain/loss).
+  const shareOpt = paymentBankLinesWired(manifest) ? { shareEntity: PAYMENT_BANK_LINE_ENTITY } : {};
+  const cashCodeResolver = codeResolver((f) => (f.cashAccountCode !== undefined ? { cash: f.cashAccountCode } : {}));
   if (names.has("Payment") && hasGl) {
     effects.push(
       paymentSettlementGlPostingEffect({
+        ...postingFx("paid_at"),
+        ...shareOpt,
+        settledDocuments: settlementDocuments.map((d) => ({ refField: d.refField, entity: d.entity, settledBy: d.settledBy })),
         ...clockOpt,
+        ...periodsOpt,
         ...codeResolver((f) => ({
           ...(f.cashAccountCode !== undefined ? { cash: f.cashAccountCode } : {}),
           ...(f.arAccountCode !== undefined ? { ar: f.arAccountCode } : {}),
           ...(f.apAccountCode !== undefined ? { ap: f.apAccountCode } : {}),
           ...(f.fxGainLossAccountCode !== undefined ? { fx: f.fxGainLossAccountCode } : {}),
+          ...(f.bankChargesAccountCode !== undefined ? { bankCharges: f.bankChargesAccountCode } : {}),
+          ...(f.expenseAccountCode !== undefined ? { expense: f.expenseAccountCode } : {}),
         })),
       }),
+      // A refund takes the money back, so it reverses the settlement the completion posted.
+      postingReversalEffect({
+        entity: "Payment",
+        fromStates: ["completed"],
+        toState: "refunded",
+        numberField: "payment_number",
+        sourceSuffix: "-SETTLE",
+        reversalSuffix: "-REFUND",
+        sourceLabel: "payment",
+        ...clockOpt,
+        ...periodsOpt,
+      }),
     );
+    // A completed payment linked afterwards to a bank statement line — its own reference filled in
+    // (ADR-0507), or a share of another line added (ADR-0508) — moves its cash to where its lines say,
+    // and a refund reverses every such move, so the money leaves the accounts it is in.
+    if (names.has(BANK_LINE_ENTITY) && names.has(BANK_ACCOUNT_ENTITY)) {
+      effects.push(
+        bankCashPlacementEffect({ ...clockOpt, ...periodsOpt, ...shareOpt, ...cashCodeResolver }),
+        bankCashPlacementReversalEffect({ ...clockOpt, ...periodsOpt }),
+      );
+    }
   }
   // Per-document application: a completed payment linked to an invoice/bill
-  // accumulates and auto-settles the document once fully covered.
-  if (names.has("Payment") && names.has("Invoice")) {
+  // accumulates and auto-settles the document once fully covered. One per declared document, in
+  // the declaration's order (Invoice, then Bill), each counting only payments of its `settledBy`.
+  for (const doc of settlementDocuments) {
+    const states = settlementFactsOf(doc.entity);
+    const withholdingStamped = withholdingStampedOf(doc.entity);
     effects.push(
       paymentApplicationEffect({
-        documentEntity: "Invoice",
-        refField: "invoice_id",
-        settleableStates: ["sent", "overdue"],
+        documentEntity: doc.entity,
+        refField: doc.refField,
+        settledBy: doc.settledBy,
+        settleableStates: states.settleableStates,
+        paidAtField: STAMPED_PAID_AT_FIELD,
+        ...(withholdingStamped ? { withholdingField: STAMPED_WITHHOLDING_FIELD } : {}),
+        refundedState: "refunded",
+        reopenState: states.reopenState,
+        // A refund re-opens a past-due document as overdue, where its lifecycle has the state and
+        // the document a due date to compare; otherwise into `reopenState` as before (ADR-0475).
+        ...(lifecycleOf(manifest, doc.entity)?.states.includes("overdue") === true && declaresField(manifest, doc.entity, "due_date")
+          ? { overdueState: "overdue", dueDateField: "due_date" }
+          : {}),
         ...clockOpt,
       }),
     );
-  }
-  if (names.has("Payment") && names.has("Bill")) {
-    effects.push(
-      paymentApplicationEffect({
-        documentEntity: "Bill",
-        refField: "bill_id",
-        settleableStates: ["approved", "overdue"],
-        ...clockOpt,
-      }),
-    );
+    stamps.push({ entity: doc.entity, field: STAMPED_PAID_AT_FIELD });
   }
   // Unrealized FX revaluation at period close: when a FiscalPeriod closes, revalue every
   // open foreign-currency receivable/payable to the period-end rate and post one balanced
@@ -516,14 +1194,22 @@ function defaultWriteEffects(
     names.has("ExchangeRate") &&
     (names.has("Invoice") || names.has("Bill"))
   ) {
-    const fxDocuments = [
-      ...(names.has("Invoice")
-        ? [{ entity: "Invoice", openStates: ["sent", "overdue"], paymentRefField: "invoice_id", side: "ar" as const }]
-        : []),
-      ...(names.has("Bill")
-        ? [{ entity: "Bill", openStates: ["approved", "overdue"], paymentRefField: "bill_id", side: "ap" as const }]
-        : []),
-    ];
+    // One revalued side per declared document, its payment spec taken from the declaration and never
+    // retyped. Filtered on the document alone (`settlementDocumentsFor`) rather than through
+    // `paymentSettlementDocuments`, which also needs `Payment`: that is the gate this effect had
+    // before the payment specs were derived, and keeping it keeps every manifest's revaluation as it
+    // was.
+    const fxDocuments = settlementDocumentsFor(names).map((doc) => {
+      const facts = settlementFactsOf(doc.entity);
+      return {
+        entity: doc.entity,
+        openStates: facts.settleableStates,
+        payment: { refField: doc.refField, settledBy: doc.settledBy },
+        side: facts.fxSide,
+        ...(withholdingStampedOf(doc.entity) ? { withholdingField: STAMPED_WITHHOLDING_FIELD } : {}),
+        ...(facts.fxCreditNote !== undefined ? { creditNote: facts.fxCreditNote } : {}),
+      };
+    });
     effects.push(
       unrealizedFxRevaluationEffect({
         documents: fxDocuments,
@@ -534,6 +1220,7 @@ function defaultWriteEffects(
             }
           : {}),
         ...clockOpt,
+        ...periodsOpt,
         ...codeResolver((f) => ({
           ...(f.unrealizedFxGainLossAccountCode !== undefined ? { fx: f.unrealizedFxGainLossAccountCode } : {}),
           ...(f.arAccountCode !== undefined ? { ar: f.arAccountCode } : {}),
@@ -542,20 +1229,108 @@ function defaultWriteEffects(
       }),
     );
   }
+  // `FiscalPeriod.closed_at` is the server's record of when the period closed (ADR-0480): after the
+  // revaluation, so a close the revaluation refuses rolls back with no stamp.
+  const closedAt = periodClosedAtWiring(manifest);
+  if (closedAt !== null) {
+    effects.push(periodClosedAtStampEffect({ ...closedAt, ...clockOpt }));
+    stamps.push({ entity: closedAt.entity, field: closedAt.field });
+  }
   // WHT certificate clearing: confirming a certificate reclasses the withheld tax from a
   // receivable into an income-tax-recoverable credit (needs the GL).
+  // Stock and its valuation (see `inventory.ts`): each posting is wired only where the manifest has
+  // every entity and field it reads, so a tenant's own manifest lacking one gets no posting rather
+  // than a refusal on every write.
+  const inventory = inventoryShape(manifest);
+  // The rate tables where the manifest declares them, so a foreign-currency item's stock postings
+  // convert into the functional currency rather than carrying their amounts across at 1 (ADR-0475).
+  const inventoryConfig: InventoryConfig = {
+    ...clockOpt,
+    ...periodsOpt,
+    ...inventoryConfigFor(settingsStore),
+    ...(hasFx ? { fx: { ...functionalResolver } } : {}),
+  };
+  if (inventory.ledger) {
+    effects.push(stockMovementEffect(inventoryConfig), stockLevelEditEffect(inventoryConfig));
+    if (hasGl) effects.push(standardCostRevaluationEffect(inventoryConfig));
+  }
+  if (inventory.goodsReceipt && hasGl) {
+    effects.push(
+      goodsReceiptPostingEffect(inventoryConfig),
+      goodsReceiptCancellationEffect(inventoryConfig),
+    );
+    // The receipt is the only writer of what was received. A client-written figure is what both
+    // the receipt (outstanding = quantity − received) and the three-way match read, so typing it
+    // on a draft line would let a bill approve against goods no receipt moved, and the receipt
+    // then receive none of them.
+    stamps.push({ entity: "PurchaseOrderLine", field: STAMPED_RECEIVED_QUANTITY_FIELD });
+  }
+  if (inventory.shipment && hasGl) effects.push(shipmentIssueEffect(inventoryConfig));
+  if (inventory.billMatch && hasGl) {
+    effects.push(
+      grniClearingEffect(inventoryConfig),
+      postingReversalEffect({
+        entity: "Bill",
+        fromStates: ["approved", "overdue"],
+        toState: "void",
+        numberField: "bill_number",
+        sourceSuffix: "-GRNI",
+        reversalSuffix: "-GRNI-VOID",
+        sourceLabel: "bill",
+        ...clockOpt,
+        ...periodsOpt,
+      }),
+    );
+  }
+  // Tax remittance (ADR-0467): wired only where the manifest declares every field the posting reads
+  // and stamps, and posting only for a tenant that set `finance.taxRemittancePosting: on_mark_paid`.
+  // In order: the filing check, the posting on `paid`, and on `reverse_payment` the already-reversed
+  // refusal before the reversal it guards, then the stamp clear.
+  const remittance = taxRemittanceWiring(manifest);
+  if (remittance !== null) {
+    const remittanceConfig = {
+      wiring: remittance,
+      ...(settingsStore !== undefined ? { settingsStore } : {}),
+      taxCodes: hasTaxCodes,
+      ...clockOpt,
+      ...periodsOpt,
+    };
+    // `reverse_payment` is part of the wiring, so a posted remittance always has its undo.
+    effects.push(
+      taxReturnFilingCheckEffect(remittanceConfig),
+      taxRemittanceGlPostingEffect(remittanceConfig),
+      taxRemittanceReversalCheckEffect(remittanceConfig),
+      taxRemittanceReversalEffect(remittanceConfig),
+      taxRemittanceStampClearEffect(remittanceConfig),
+    );
+    for (const field of TAX_RETURN_REMITTANCE_FIELDS.stamps) stamps.push({ entity: "TaxReturn", field });
+  }
   if (names.has("WhtCertificate") && hasGl) {
     effects.push(
       whtCertificateClearingEffect({
+        ...postingFx("issue_date"),
         ...clockOpt,
+        ...periodsOpt,
         ...codeResolver((f) => ({
           ...(f.whtReceivableAccountCode !== undefined ? { whtReceivable: f.whtReceivableAccountCode } : {}),
           ...(f.taxRecoverableAccountCode !== undefined ? { taxRecoverable: f.taxRecoverableAccountCode } : {}),
         })),
       }),
+      // A void certificate no longer evidences the credit, so voiding it reverses its clearing.
+      postingReversalEffect({
+        entity: "WhtCertificate",
+        fromStates: ["confirmed"],
+        toState: "void",
+        numberField: "certificate_number",
+        sourceSuffix: "-WHT",
+        reversalSuffix: "-WHT-VOID",
+        sourceLabel: "system",
+        ...clockOpt,
+        ...periodsOpt,
+      }),
     );
   }
-  return effects;
+  return { effects, stamps };
 }
 
 function buildSettingsDefaultPlans(manifest: Manifest): Map<string, SettingsDefaultPlan> {
@@ -662,6 +1437,58 @@ export interface CompiledOperateServer {
    * emits, but that each is covered with the shape its own action produces.
    */
   readonly redactionOperationIds: ReadonlyMap<string, readonly RedactedOperation[]>;
+  /**
+   * Every server-side report this compile mounted, with what its handler reads and whom it admits.
+   *
+   * Read off the objects the handlers were built with rather than re-derived, because the role set
+   * here is chosen independently of the manifest's entity grants (`financeRoles ?? the default`) and
+   * a survey that re-spelled that `??` would describe the handler only until the option gained a
+   * producer. Empty when the manifest models none of the entities a report needs.
+   */
+  readonly reportSurfaces: readonly ReportSurface[];
+  /**
+   * What a client may name in each entity's create and update body — the object the handlers
+   * enforce, exposed so the OpenAPI document and a boot line read the same answer.
+   */
+  readonly writeSurfaces: ReadonlyMap<string, WriteSurface>;
+  /**
+   * Background work's way into this server's entities — through the same handlers, so a job's write
+   * runs every guard, effect, lifecycle rule and audit record a request's does. See
+   * `system-writer.ts`.
+   */
+  readonly systemEntityAccess: SystemEntityAccess;
+  /**
+   * The tax-remittance wiring this compile built its effects from (ADR-0467), or `null` when the
+   * manifest cannot post one — exposed so a caller deciding a tenant's posting mode asks the
+   * manifest that tenant is actually served by.
+   */
+  readonly taxRemittance: TaxRemittanceWiring | null;
+  /**
+   * What the plain-English record query may offer a principal (ADR-0496): every entity with a list
+   * route, as that route serves it, and who may list each. Per compiled server for the reason the
+   * two fields above are: a tenant serving its own activated manifest is asked about its own entities.
+   */
+  readonly recordQuery: RecordQuerySurface;
+  /**
+   * The unusual-entries report as background work runs it (ADR-0500), or `null` when the review is
+   * not mounted. It reads through a `system` principal, so only a count may leave the process.
+   */
+  readonly unusualEntriesScan: UnusualEntriesScan | null;
+  /**
+   * Runs `fn` so every handler write it makes for the tenant commits together or not at all
+   * (ADR-0511), or `null` when the store cannot open a transaction. The tenant's settings are read
+   * once, before the transaction opens, for the reason `settings-snapshot.ts` gives.
+   */
+  readonly atomically: (<T>(tenantId: string, fn: () => Promise<T>) => Promise<T>) | null;
+}
+
+/** One mounted report route, as built. See {@link CompiledOperateServer.reportSurfaces}. */
+export interface ReportSurface {
+  readonly operationId: string;
+  /** Every entity the handler reads records of, the documents first. */
+  readonly reads: readonly string[];
+  /** The roles the handler admits — the same set object the handler holds. */
+  readonly viewerRoles: ReadonlySet<RoleName>;
 }
 
 /**
@@ -697,9 +1524,11 @@ export function compileOperateServer(
   // store any string and four spellings of one instant sorted into three positions. It goes
   // outside `withListValueTypes` and beside the decimal decorator because the two are independent:
   // no field is both a `decimal` and a `datetime`, so their record mappings cannot interact.
+  // Innermost, so a unit of work joins the store every other decorator reads through (ADR-0511).
+  const units = withEntityUnitOfWork(options.store);
   const store = withDatetimeWireType(
     withDecimalWireType(
-      withListValueTypes(options.store, listValueTypesForManifest(manifest)),
+      withListValueTypes(units.store, listValueTypesForManifest(manifest)),
       decimalFieldIndexFromManifest(manifest),
     ),
     temporalFieldIndexFromManifest(manifest),
@@ -710,6 +1539,20 @@ export function compileOperateServer(
   // trait, which is exactly why its resolver is a required option rather than a read it performs
   // itself. One value, two readers, no second resolution to drift.
   const classifiedFieldIndex = buildClassifiedFieldIndex(manifest);
+  // A deployment passing its own `writeEffects` declares no stamps: its effects are opaque here, so
+  // a field one of them stamps stays client-writable rather than being guessed at.
+  // The effects read tenant settings through this, never through the pool directly: see
+  // `settings-snapshot.ts` for the pool deadlock a settings read inside a write transaction caused.
+  const settingsScope =
+    options.settingsStore !== undefined ? transactionSettingsScope(options.settingsStore) : undefined;
+  const effectWiring =
+    options.writeEffects !== undefined
+      ? { effects: options.writeEffects, stamps: [] as readonly EffectStamp[] }
+      : defaultWriteEffectsWithStamps(manifest, options.clock, settingsScope?.store);
+  const writeSurfaces = buildWriteSurfaces(manifest, effectWiring.stamps);
+  // Decided here rather than at registration so the API description below can declare the route's
+  // refusals exactly when it is mounted (ADR-0498).
+  const billExtractionMounted = options.billExtraction !== undefined && manifestServesBillExtraction(manifest);
   const ctx: HandlerContext = {
     store,
     permissions: manifest.permissions ?? {},
@@ -732,19 +1575,27 @@ export function compileOperateServer(
     // comment wanted; the same narrow function called twice was not.
     classifiedFields: classifiedFieldIndex,
     writeMaskMode: options.writeMaskMode ?? "explicit_only",
-    writeGuards: options.writeGuards ?? defaultWriteGuards(manifest),
-    writeEffects: [
-      ...(options.writeEffects ?? defaultWriteEffects(manifest, options.clock, options.settingsStore)),
-      ...(options.additionalWriteEffects ?? []),
-    ],
+    writeGuards:
+      options.writeGuards ??
+      defaultWriteGuards(manifest, options.allowUncoveredSettlement ?? false, effectWiring.stamps, settingsScope?.store),
+    writeEffects: [...effectWiring.effects, ...(options.additionalWriteEffects ?? [])],
+    writeSurfaces,
+    lifecycleStateFields: lifecycleStateFieldIndex(manifest),
+    ...(options.segregationOfDuties === true
+      ? { segregationOfDuties: true, approvalContent: approvalContentFromManifest(manifest) }
+      : {}),
+    ...(options.entityAudit !== undefined ? { entityAudit: options.entityAudit } : {}),
+    ...(options.files !== undefined ? { files: options.files } : {}),
     ...(options.allocator !== undefined ? { allocator: options.allocator } : {}),
     ...(options.settingsStore !== undefined ? { settingsStore: options.settingsStore } : {}),
+    ...(settingsScope !== undefined ? { settingsScope } : {}),
     ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
     ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
     ...(options.abacBatchEvaluator !== undefined
       ? { abacBatchEvaluator: options.abacBatchEvaluator }
       : {}),
     ...(options.cursorSealer !== undefined ? { cursorSealer: options.cursorSealer } : {}),
+    reportFault: handlerFaultReporterFrom(options.onInternalError),
     ...(options.clock !== undefined ? { clock: options.clock } : {}),
   };
 
@@ -792,9 +1643,80 @@ export function compileOperateServer(
   handlers.register(
     "meta.schema.read",
     buildUiSchemaHandler({
-      schema: buildUiSchema(manifest),
+      schema: buildUiSchema(manifest, new Date(), writeSurfaces),
       principalRoles: options.principalRoles,
       ...(options.settingsStore !== undefined ? { settingsStore: options.settingsStore } : {}),
+      ...(options.userIdentity !== undefined ? { userIdentity: options.userIdentity } : {}),
+    }),
+  );
+
+  // This deployment's own API description, derived from the registry above rather than from
+  // `routeSpecs`. Registered beside `meta.schema.read` because they are one family — manifest-driven
+  // metadata, ungated, each handler self-authorizing — and because the comparison decides the
+  // authorization: this one discloses strictly *less* than that one already does.
+  //
+  // `describe` is a thunk and is read on the first request, which is what makes this registration's
+  // POSITION irrelevant. `extraRoutes` are registered forty lines below, and on the shipped compose
+  // those are 38 of the 375 routes a request reaches; a snapshot taken here would omit every one of
+  // them with no refusal and no note, which is the falsely-complete direction (ADR-0337).
+  routes.register(literalRoute(OPENAPI_OPERATION_ID, "GET", [...OPENAPI_PATH_SEGMENTS]));
+  handlers.register(
+    OPENAPI_OPERATION_ID,
+    buildOpenApiHandler({
+      describe: () => ({
+        manifest,
+        routes: routes.list(),
+        routeSpecs,
+        title: manifest.meta?.name ?? "CrossEngin Operate",
+        // The manifest hash and deliberately not `manifest.meta.version`. OpenAPI's `info.version`
+        // is the version of the *described contract*, and `meta.version` is a pack author's
+        // declaration that moves when they choose it to — so it can sit at `0.1.0` across a
+        // breaking entity change, which is the one thing this field must not do. The hash is
+        // derived, so it moves exactly when the contract does, and it is already the identity the
+        // activation flow and the reviewer's diff compare. The author's own figure is in the
+        // description, where being advisory is honest.
+        version: manifestHash(manifest),
+        coverage: options.openApiCoverage?.() ?? [],
+        writeSurfaces,
+        residency: options.openApiResidency?.() ?? null,
+        tenantStatus: options.openApiTenantStatus?.() ?? null,
+        // The write audit refuses an unrecordable write with a 503 (ADR-0428), so the document
+        // declares it exactly when a recorder is wired; an association write has no `RouteSpec`.
+        writeAudit:
+          options.entityAudit !== undefined
+            ? { associationWriteOperationIds: new Set(associationWriteSpecs.map((s) => s.operationId)) }
+            : null,
+        routeRefusals: new Map([
+          ...(options.extraRoutes ?? []).flatMap((extra) =>
+            extra.refusals !== undefined && extra.refusals.length > 0
+              ? [[extra.route.operationId, extra.refusals] as const]
+              : [],
+          ),
+          // The two unusual-entries routes are compiled here rather than injected, and declare their
+          // own refusals the same way (ADR-0499).
+          ...(options.unusualEntries !== undefined
+            ? ([
+                [UNUSUAL_ENTRIES_OPERATION_ID, UNUSUAL_ENTRIES_REFUSALS],
+                [UNUSUAL_ENTRIES_NARRATIVE_OPERATION_ID, UNUSUAL_ENTRIES_NARRATIVE_REFUSALS],
+              ] as const)
+            : []),
+          ...(options.recordImport !== undefined
+            ? Object.entries(RECORD_IMPORT_REFUSALS).flatMap(([step, refusals]) =>
+                refusals.length > 0
+                  ? [[RECORD_IMPORT_OPERATION_IDS[step as keyof typeof RECORD_IMPORT_OPERATION_IDS], refusals] as const]
+                  : [],
+              )
+            : []),
+          ...(billExtractionMounted ? [[BILL_EXTRACTION_OPERATION_ID, BILL_EXTRACTION_REFUSALS] as const] : []),
+        ]),
+        writeRefusals: {
+          checks:
+            (ctx.writeGuards?.length ?? 0) > 0 ||
+            (ctx.writeEffects?.length ?? 0) > 0 ||
+            ctx.segregationOfDuties === true,
+          stateConditionedEntities: new Set(ctx.lifecycleStateFields?.keys() ?? []),
+        },
+      }),
     }),
   );
 
@@ -803,11 +1725,42 @@ export function compileOperateServer(
       settingsStore: options.settingsStore,
       principalRoles: options.principalRoles,
       adminRoles: new Set(options.adminRoles ?? DEFAULT_ADMIN_ROLES),
+      // Checked on save only where the manifest has jurisdictions to name (ADR-0480).
+      ...(manifest.entities?.some((e) => e.name === "TaxJurisdiction") === true
+        ? { taxJurisdictions: { store, entity: "TaxJurisdiction" } }
+        : {}),
     };
     routes.register(literalRoute("admin.settings.read", "GET", ["v1", "admin", "settings"]));
     routes.register(literalRoute("admin.settings.update", "PUT", ["v1", "admin", "settings"]));
     handlers.register("admin.settings.read", buildAdminSettingsReadHandler(adminCtx));
     handlers.register("admin.settings.update", buildAdminSettingsUpdateHandler(adminCtx));
+  }
+
+  // File storage (ADR-0487). Here rather than injected as `extraRoutes`, because a file is
+  // authorised by the grants of the field it is for, and only this compiled server holds the
+  // manifest those grants come from — a per-tenant gateway answers from the tenant's own manifest.
+  if (options.files !== undefined) {
+    const fileHandlers = buildFileHandlers({
+      ctx,
+      files: options.files,
+      authPrincipal: (resolved) => authPrincipal(resolved, ctx.principalRoles),
+      referenceScanCeiling: FILE_REFERENCE_SCAN_CEILING,
+    });
+    const id = { kind: "parameter" as const, name: "id", pattern: FILE_ID_SEGMENT_PATTERN };
+    const fileRoutes: readonly [string, RouteDefinition["method"], readonly PathSegment[]][] = [
+      [FILE_OPERATION_IDS.requestUpload, "POST", [lit("v1"), lit("files")]],
+      [FILE_OPERATION_IDS.list, "GET", [lit("v1"), lit("files")]],
+      [FILE_OPERATION_IDS.read, "GET", [lit("v1"), lit("files"), id]],
+      [FILE_OPERATION_IDS.remove, "DELETE", [lit("v1"), lit("files"), id]],
+      [FILE_OPERATION_IDS.completeUpload, "POST", [lit("v1"), lit("files"), id, lit("complete")]],
+      [FILE_OPERATION_IDS.download, "GET", [lit("v1"), lit("files"), id, lit("download")]],
+    ];
+    for (const [operationId, method, segments] of fileRoutes) {
+      routes.register({ ...literalRoute(operationId, method, []), pathSegments: [...segments] });
+      const handler = fileHandlers[operationId];
+      if (handler === undefined) throw new Error(`no file handler for ${operationId}`);
+      handlers.register(operationId, gate(handler, method === "GET" ? "read" : "write"));
+    }
   }
 
   // Deployment-injected admin routes (e.g. marketplace pack install) — registered ungated; each
@@ -847,41 +1800,180 @@ export function compileOperateServer(
       buildJobInvokeHandler(options.jobInvoker, {
         principalRoles: options.principalRoles,
         ...(options.jobInvokeRoles !== undefined
-          ? { allowedRoles: new Set<string>(options.jobInvokeRoles as readonly string[]) }
+          ? { allowedRoles: new Set<string>(options.jobInvokeRoles) }
           : {}),
         ...(options.jobInvokeActionRoles !== undefined ? { rolesByAction: options.jobInvokeActionRoles } : {}),
       }),
     );
   }
 
+  // The subject-access export, ungated by the subscription check: a controller must be able to
+  // answer an Article 15 request whatever the state of its plan.
+  if (options.subjectAccess !== undefined) {
+    routes.register(literalRoute(SUBJECT_ACCESS_OPERATION_ID, "POST", [...SUBJECT_ACCESS_PATH_SEGMENTS]));
+    handlers.register(
+      SUBJECT_ACCESS_OPERATION_ID,
+      buildSubjectAccessHandler({
+        store,
+        permissions: ctx.permissions,
+        roles,
+        principalRoles: options.principalRoles,
+        classifiedFields: classifiedFieldIndex,
+        ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
+        ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
+        ...(options.abacBatchEvaluator !== undefined
+          ? { abacBatchEvaluator: options.abacBatchEvaluator }
+          : {}),
+        ...(options.clock !== undefined ? { clock: options.clock } : {}),
+        manifest,
+        options: options.subjectAccess,
+      }),
+    );
+  }
+
+  // Unusual entries for review (ADR-0499). Behind the subscription gate as a read, unlike the export
+  // above: it reads the same records a list does, and a lapsed tenant's list reads are refused.
+  let unusualEntriesScan: UnusualEntriesScan | null = null;
+  if (options.unusualEntries !== undefined) {
+    const unusualCtx = {
+      store,
+      permissions: ctx.permissions,
+      roles,
+      principalRoles: options.principalRoles,
+      classifiedFields: classifiedFieldIndex,
+      ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
+      ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
+      ...(options.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: options.abacBatchEvaluator } : {}),
+      ...(options.clock !== undefined ? { clock: options.clock } : {}),
+      ...(options.settingsStore !== undefined ? { settingsStore: options.settingsStore } : {}),
+      reportFault: ctx.reportFault,
+      manifest,
+      options: options.unusualEntries,
+    };
+    routes.register(literalRoute(UNUSUAL_ENTRIES_OPERATION_ID, "GET", [...UNUSUAL_ENTRIES_PATH_SEGMENTS]));
+    handlers.register(UNUSUAL_ENTRIES_OPERATION_ID, gate(buildUnusualEntriesHandler(unusualCtx), "read"));
+    // The scheduled scan (ADR-0500) reads through the same context the route does, so the two
+    // cannot disagree about which rules run or which rows a role may read.
+    unusualEntriesScan = buildUnusualEntriesScan(unusualCtx);
+    routes.register(
+      literalRoute(UNUSUAL_ENTRIES_NARRATIVE_OPERATION_ID, "POST", [...UNUSUAL_ENTRIES_NARRATIVE_PATH_SEGMENTS]),
+    );
+    handlers.register(
+      UNUSUAL_ENTRIES_NARRATIVE_OPERATION_ID,
+      gate(buildUnusualEntriesNarrativeHandler(unusualCtx), "read"),
+    );
+  }
+
+  // Importing records from a spreadsheet (ADR-0497). Gated as a write: the flow exists to create
+  // records, so a tenant that may not write is told at the first step rather than at the commit.
+  if (options.recordImport !== undefined) {
+    // The path the browser posts each row to, rendered from the route this compile registered for
+    // the entity's create, so the import and the record form cannot name two different paths.
+    const createPaths = new Map<string, string>();
+    for (const spec of routeSpecs) {
+      if (spec.action !== "create") continue;
+      const rendered = renderPathTemplate(spec.pathSegments, "openapi");
+      if (rendered.template !== null) createPaths.set(spec.entity, rendered.template);
+    }
+    const importContext: RecordImportContext = {
+      ctx,
+      models: buildImportModels(manifest, ctx, createPaths),
+      options: options.recordImport,
+    };
+    const importHandlers = {
+      analyze: buildImportAnalyzeHandler(importContext),
+      suggest: buildImportSuggestHandler(importContext),
+      preview: buildImportPreviewHandler(importContext),
+    } as const;
+    for (const step of ["analyze", "suggest", "preview"] as const) {
+      routes.register(
+        literalRoute(RECORD_IMPORT_OPERATION_IDS[step], "POST", [...RECORD_IMPORT_PATH_SEGMENTS[step]]),
+      );
+      handlers.register(RECORD_IMPORT_OPERATION_IDS[step], gate(importHandlers[step], "write"));
+    }
+  }
+
+  // A supplier bill read into a proposed Bill (ADR-0498). Proposes and never writes: the person's own
+  // create commits, so the bill lands in its initial state with every guard a typed bill gets.
+  if (billExtractionMounted && options.billExtraction !== undefined) {
+    routes.register(literalRoute(BILL_EXTRACTION_OPERATION_ID, "POST", [...BILL_EXTRACTION_PATH_SEGMENTS]));
+    handlers.register(
+      BILL_EXTRACTION_OPERATION_ID,
+      buildBillExtractionHandler({
+        store,
+        permissions: ctx.permissions,
+        roles,
+        principalRoles: options.principalRoles,
+        classifiedFields: classifiedFieldIndex,
+        writeMaskMode: ctx.writeMaskMode ?? "explicit_only",
+        writeSurfaces,
+        ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
+        ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
+        ...(options.abacBatchEvaluator !== undefined
+          ? { abacBatchEvaluator: options.abacBatchEvaluator }
+          : {}),
+        manifest,
+        options: options.billExtraction,
+      }),
+    );
+  }
+
   // AR/AP aging report, when the manifest models invoices/bills + payments.
   const agingNames = new Set((manifest.entities ?? []).map((e) => e.name));
+  // One set for both report handlers and for `reportSurfaces`, so what the survey says is the set
+  // each handler enforces rather than a second spelling of this `??`.
+  const financeRoles: ReadonlySet<RoleName> = new Set(options.financeRoles ?? DEFAULT_FINANCE_ROLES);
+  const reportSurfaces: ReportSurface[] = [];
+  // Passed to the handlers explicitly rather than left to their defaults, so the entities a surface
+  // says it reads are the ones the handler was told to read.
+  const paymentEntity = "Payment";
+  const invoiceEntity = "Invoice";
+  const certificateEntity = "WhtCertificate";
   const agingSections: Record<string, AgingSpec> = {};
-  if (agingNames.has("Invoice") && agingNames.has("Payment")) {
+  // Each section reads payments through the declaration's spec, so the open balance it prints counts
+  // only what the settlement posting cleared on that side (ADR-0468). Null exactly when the manifest
+  // lacks the document or `Payment`, which is the condition the two sections were gated on.
+  const agingDocuments = paymentSettlementDocuments(manifest);
+  const invoicePayment = settlementSpecIn(agingDocuments, invoiceEntity);
+  const billPayment = settlementSpecIn(agingDocuments, "Bill");
+  if (invoicePayment !== null) {
     agingSections["ar"] = {
-      entity: "Invoice",
+      entity: invoiceEntity,
       openStates: ["sent", "overdue"],
-      paymentRefField: "invoice_id",
+      payment: invoicePayment,
       numberField: "invoice_number",
+      ...(isStamped(effectWiring.stamps, invoiceEntity, STAMPED_WITHHOLDING_FIELD)
+        ? { withholdingField: STAMPED_WITHHOLDING_FIELD }
+        : {}),
+      creditNote: { typeField: "document_type", typeValue: "credit_note", refField: "credit_note_of", creditedStates: ["void"] },
     };
   }
-  if (agingNames.has("Bill") && agingNames.has("Payment")) {
+  if (billPayment !== null) {
     agingSections["ap"] = {
       entity: "Bill",
       openStates: ["approved", "overdue"],
-      paymentRefField: "bill_id",
+      payment: billPayment,
       numberField: "bill_number",
+      ...(isStamped(effectWiring.stamps, "Bill", STAMPED_WITHHOLDING_FIELD)
+        ? { withholdingField: STAMPED_WITHHOLDING_FIELD }
+        : {}),
     };
   }
   if (Object.keys(agingSections).length > 0) {
     routes.register(literalRoute("meta.aging.read", "GET", ["v1", "meta", "aging"]));
+    reportSurfaces.push({
+      operationId: "meta.aging.read",
+      reads: [...Object.values(agingSections).map((s) => s.entity), paymentEntity],
+      viewerRoles: financeRoles,
+    });
     handlers.register(
       "meta.aging.read",
       gate(
         buildAgingHandler({
           store,
           principalRoles: options.principalRoles,
-          viewerRoles: new Set(options.financeRoles ?? DEFAULT_FINANCE_ROLES),
+          viewerRoles: financeRoles,
+          paymentEntity,
           sections: agingSections,
           ...(options.clock !== undefined ? { clock: options.clock } : {}),
         }),
@@ -892,15 +1984,29 @@ export function compileOperateServer(
 
   // WHT reconciliation report: withheld (invoice withholding_total) vs certified
   // (confirmed WhtCertificate amounts), when the manifest models both.
-  if (agingNames.has("Invoice") && agingNames.has("WhtCertificate")) {
+  if (agingNames.has(invoiceEntity) && agingNames.has(certificateEntity)) {
     routes.register(literalRoute("meta.whtReconciliation.read", "GET", ["v1", "meta", "wht-reconciliation"]));
+    reportSurfaces.push({
+      operationId: "meta.whtReconciliation.read",
+      reads: [invoiceEntity, certificateEntity],
+      viewerRoles: financeRoles,
+    });
     handlers.register(
       "meta.whtReconciliation.read",
       gate(
         buildWhtReconciliationHandler({
           store,
           principalRoles: options.principalRoles,
-          viewerRoles: new Set(options.financeRoles ?? DEFAULT_FINANCE_ROLES),
+          viewerRoles: financeRoles,
+          invoiceEntity,
+          certificateEntity,
+          // A voided invoice withheld nothing, and a credit note's withholding_total is a copy of its
+          // invoice's that reduces it rather than a second withholding (ADR-0475): both read off the
+          // manifest, the credit-note shape being the aging report's.
+          voidedStates: voidedStatesOf(manifest, invoiceEntity),
+          ...(declaresField(manifest, invoiceEntity, "document_type") && declaresField(manifest, invoiceEntity, "credit_note_of")
+            ? { creditNote: { typeField: "document_type", typeValue: "credit_note", refField: "credit_note_of" } }
+            : {}),
         }),
         "read",
       ),
@@ -962,12 +2068,63 @@ export function compileOperateServer(
     redactionRegistry,
     routeSpecs,
     redactionOperationIds: operationIdsByEntity,
+    reportSurfaces,
+    writeSurfaces,
+    systemEntityAccess: buildSystemEntityAccess({
+      handlers,
+      routeSpecs,
+      store,
+      ...(options.clock !== undefined ? { clock: options.clock } : {}),
+    }),
+    taxRemittance: taxRemittanceWiring(manifest),
+    unusualEntriesScan,
+    atomically: atomicallyOver(units.unit, settingsScope),
+    // The same permission map, roles, principal-role reader and ABAC layer the list handler's
+    // `rbacCheck` is built from, so an entity is offered exactly when its list would serve.
+    recordQuery: buildRecordQuerySurface({
+      catalog: recordQueryCatalog(manifest, routeSpecs),
+      permissions: ctx.permissions,
+      roles,
+      principalRoles: options.principalRoles,
+      ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
+      ...(options.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: options.abacBatchEvaluator } : {}),
+    }),
   };
+}
+
+function atomicallyOver(
+  unit: EntityUnitOfWork | null,
+  settingsScope: TransactionSettingsScope | undefined,
+): (<T>(tenantId: string, fn: () => Promise<T>) => Promise<T>) | null {
+  if (unit === null) return null;
+  return <T>(tenantId: string, fn: () => Promise<T>): Promise<T> =>
+    settingsScope !== undefined
+      ? settingsScope.run(tenantId, () => unit.run(tenantId, fn))
+      : unit.run(tenantId, fn);
 }
 
 export interface OperateGatewayOptions extends OperateRuntimeOptions {
   readonly principalResolver?: PrincipalResolver;
   readonly opaqueTokenLookup?: OpaqueTokenLookup;
+  readonly hmacKeyLookup?: HmacKeyLookup;
+  /**
+   * The enrolled client-certificate registry, for `mtls`.
+   *
+   * **Declared here for the reason the `requiredJwtClaims` note below gives, which this field
+   * demonstrated by being omitted.** It was added to `GatewayRuntimeOptions` and to
+   * `BuildOperateHttpServerOptions` and left off *this* interface, so the conditional spread in
+   * `server.ts` dropped it with `tsc` exiting 0 — and the symptom was two boot lines disagreeing in
+   * one process: `edge trust: … serving 1 enrolled certificate(s)` beside `mtls is served by this
+   * binary and has no client-certificate registry configured`. Found by a live boot, exactly as
+   * ADR-0386's instance was found by a live request.
+   *
+   * Worth knowing: ADR-0386's fence over this literal could not have caught it. That test compares
+   * the fields **both** interfaces declare, so it finds a field dropped from the forwarding literal
+   * and is blind to one never added to this interface at all — the intersection is empty for such a
+   * field, so there is nothing to compare. See `compile.test.ts` for the widened check.
+   */
+  readonly mtlsClientLookup?: MtlsClientLookup;
+  readonly requestSignatureToleranceSeconds?: number;
   readonly idempotencyStore?: IdempotencyStore;
   readonly rateLimitChecker?: RateLimitChecker;
   readonly clock?: { now(): Date };
@@ -975,6 +2132,25 @@ export interface OperateGatewayOptions extends OperateRuntimeOptions {
   readonly jwksProvider?: JwksProvider;
   readonly jwtIssuer?: string;
   readonly jwtAudience?: string;
+  /**
+   * Which JWT claims a token must carry, beyond matching when it carries them (ADR-0386).
+   *
+   * Declared here because this function forwards **one named field at a time**, so an option absent
+   * from this interface is dropped in silence — and the caller passes its JWT options inside a
+   * conditional spread, which bypasses TypeScript's excess-property check, so nothing said so. That
+   * is how `--jwt-optional-claim` came to print a relaxed boot line while the verifier required all
+   * three: the field reached `buildOperateGateway` and stopped here, and `GatewayRuntime`'s own
+   * default is the strict set, so the drop produced a *safe* wrong answer and was invisible to every
+   * test. Found only by a live request.
+   */
+  readonly requiredJwtClaims?: ReadonlySet<RequiredJwtClaim>;
+  /**
+   * The idempotency lease and the largest response body a replay stores (ADR-0449). Declared and
+   * forwarded for the reason `requiredJwtClaims` is: an option `GatewayRuntime` accepts and this
+   * interface omits is dropped in silence, and this file's own fence found all three below doing so.
+   */
+  readonly idempotencyLeaseSeconds?: number;
+  readonly idempotencyMaxStoredBodyBytes?: number;
 }
 
 export interface OperateServer extends CompiledOperateServer {
@@ -999,9 +2175,27 @@ export function buildOperateGateway(
     rateLimitChecker: options.rateLimitChecker ?? new InMemoryRateLimitChecker({ limit: 10_000 }),
     redactionRegistry: compiled.redactionRegistry,
     ...(options.opaqueTokenLookup !== undefined ? { opaqueTokenLookup: options.opaqueTokenLookup } : {}),
+    ...(options.hmacKeyLookup !== undefined ? { hmacKeyLookup: options.hmacKeyLookup } : {}),
+    ...(options.mtlsClientLookup !== undefined
+      ? { mtlsClientLookup: options.mtlsClientLookup }
+      : {}),
+    ...(options.requestSignatureToleranceSeconds !== undefined
+      ? { requestSignatureToleranceSeconds: options.requestSignatureToleranceSeconds }
+      : {}),
     ...(options.jwksProvider !== undefined ? { jwksProvider: options.jwksProvider } : {}),
     ...(options.jwtIssuer !== undefined ? { jwtIssuer: options.jwtIssuer } : {}),
     ...(options.jwtAudience !== undefined ? { jwtAudience: options.jwtAudience } : {}),
+    // Always passed: `GatewayRuntimeOptions.requiredJwtClaims` is required since ADR-0473, so the
+    // strict default lives here, beside the one optional field it fills, rather than in the runtime
+    // where an omission was unobservable.
+    requiredJwtClaims: options.requiredJwtClaims ?? new Set(REQUIRED_JWT_CLAIMS),
+    ...(options.idempotencyLeaseSeconds !== undefined
+      ? { idempotencyLeaseSeconds: options.idempotencyLeaseSeconds }
+      : {}),
+    ...(options.idempotencyMaxStoredBodyBytes !== undefined
+      ? { idempotencyMaxStoredBodyBytes: options.idempotencyMaxStoredBodyBytes }
+      : {}),
+    ...(options.onInternalError !== undefined ? { onInternalError: options.onInternalError } : {}),
     ...(options.clock !== undefined ? { clock: options.clock } : {}),
   });
   return { ...compiled, runtime };

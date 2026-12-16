@@ -1,4 +1,4 @@
-import type { PgConnection } from "@crossengin/kernel-pg";
+import type { PgConnection, UnreadableRow } from "@crossengin/kernel-pg";
 import type { WorkflowDefinition } from "@crossengin/workflow-engine";
 import {
   type ProjectedInstance,
@@ -14,6 +14,7 @@ import { PostgresEventLog } from "./event-log.js";
 import {
   type JobQueueVisibilityReport,
   probeJobQueueVisibility,
+  type QueueVisibilitySubject,
 } from "./job-claim.js";
 import {
   WorkflowDefinitionIdResolver,
@@ -113,6 +114,21 @@ export interface VerifyReport {
    * ones behind it (ADR-0289's rule — a row that no longer satisfies its contract is a finding).
    */
   readonly logUnprojectable: string | null;
+  /**
+   * Rows of the log the contract refused, which are in `hasEvents` and in no projection.
+   *
+   * It makes every other field here a statement about a **shorter log than the one on disk**, and in
+   * the direction that invents drift: an activity whose `activity_scheduled` was the unreadable row
+   * is in the stored table and not in the expected projection, so it reads as `extraIds` — a
+   * finding that says the row is unexplained when what is unexplained is the reader. So it
+   * contributes to `drifted` (a pass that met one has found something) and a consumer must read it
+   * before believing a `missingIds` / `extraIds` / `mismatchedIds` figure, exactly as
+   * `definitionResolved` governs a `status` finding.
+   *
+   * Reported and never repaired: `resyncInstance` refuses `log_has_unreadable_rows` instead, and
+   * the honest repair is the row, which nothing here can synthesise.
+   */
+  readonly unreadableEvents: readonly UnreadableRow[];
   readonly instance: InstanceDrift;
   readonly activities: ChildEntityDrift;
   readonly signals: ChildEntityDrift;
@@ -169,6 +185,18 @@ export const RESYNC_REFUSALS = [
   "instance_row_absent",
   /** `projectInstance` refused the log; see `VerifyReport.logUnprojectable`. */
   "log_unprojectable",
+  /**
+   * A row of the log could not be represented, so the log this repair would fold is not the log on
+   * disk.
+   *
+   * A **refusal and not a throw**, which is this list's own stated reason for existing — a typed
+   * refusal is a fact a caller can act on where an exception message is one it can only print — and
+   * it is what keeps `bulkResync` sweeping past the one instance whose log is damaged. Refused
+   * rather than repaired on the rule the three provenance refusals already follow: a projection
+   * written from a *shorter* log is a repair that reports success while making the row less true
+   * than it found it, and that is strictly worse than leaving the drift to be reported.
+   */
+  "log_has_unreadable_rows",
 ] as const;
 export type ResyncRefusal = (typeof RESYNC_REFUSALS)[number];
 
@@ -209,6 +237,21 @@ export const REPLAY_TABLES = [
   "workflow_signals",
   "workflow_timers",
 ] as const;
+
+/**
+ * The sentence the visibility probe speaks in for a replay (ADR-0469). It used to borrow the job
+ * worker's — *"the job worker claims per tenant … (claimDueJobsPerTenant), which serves the queue"* —
+ * which is false of these five tables: nothing replays them per tenant, so for a confined role there
+ * is no path that serves them, and the only session a replay is honest on is one Postgres exempts.
+ */
+export const REPLAY_VISIBILITY_SUBJECT: QueueVisibilitySubject = {
+  act: "a cross-tenant replay of the workflow projections",
+  whenConfined:
+    "The workflow replayer reads and repairs every tenant's events, instances, activities, signals and " +
+    "timers in one pass and has no per-tenant path, so for this role it would read nothing and report a " +
+    "clean bill of health; run it on a session exempt from these tables' policies (the role that owns " +
+    "them, which the schema migration connects as), never on the confined serving role",
+};
 
 export interface ReplayVisibilityReport {
   /** `visible` only when every one of the five tables is. */
@@ -335,6 +378,9 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
+/** One consistent view of the log and its projections; see `WorkflowReplayer.verifyInstance`. */
+export const SNAPSHOT_SQL = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY";
+
 export class WorkflowReplayer {
   private readonly conn: PgConnection;
   private readonly definitions: ReadonlyMap<string, WorkflowDefinition>;
@@ -398,7 +444,10 @@ export class WorkflowReplayer {
     if (this.visibility !== null) return this.visibility;
     const tables: { readonly table: string; readonly report: JobQueueVisibilityReport }[] = [];
     for (const table of REPLAY_TABLES) {
-      tables.push({ table, report: await probeJobQueueVisibility(this.conn, { table }) });
+      tables.push({
+        table,
+        report: await probeJobQueueVisibility(this.conn, { table, subject: REPLAY_VISIBILITY_SUBJECT }),
+      });
     }
     const blocked = tables.filter((t) => t.report.visibility !== "visible");
     this.visibility = {
@@ -419,7 +468,19 @@ export class WorkflowReplayer {
     if (!visibility.usable) {
       return noWrites(instanceId, false, "rls_would_confine_this_session", visibility.detail);
     }
-    const events = await this.eventLog.listByInstance(instanceId);
+    // The `WithUnreadable` sibling, because the plain `listByInstance` refuses the whole read rather
+    // than hand a fold a short log — right for the engine, and here it would end the sweep with an
+    // exception where a named refusal is what `bulkResync` can carry.
+    const log = await this.eventLog.listByInstanceWithUnreadable(instanceId);
+    const events = log.records;
+    if (log.unreadable.length > 0) {
+      return noWrites(
+        instanceId,
+        events.length > 0,
+        "log_has_unreadable_rows",
+        describeUnreadable(log.unreadable),
+      );
+    }
     if (events.length === 0) {
       return noWrites(instanceId, false, null, null);
     }
@@ -490,14 +551,48 @@ export class WorkflowReplayer {
     };
   }
 
+  /**
+   * Reads the log and all four projections under **one snapshot**, and only then compares them.
+   *
+   * The comparison is equality — `sequence_cursor`, a status, a fire count — and equality is only
+   * sound when both sides describe the same moment (CLAUDE.md register P2.17). Issued as separate
+   * statements on the pool, the log could be read before an append and the projection after it, or
+   * the reverse, and every in-flight instance read as drifted; and before the append became one
+   * transaction, a reader could also see an event whose projection had not yet been written, which
+   * no ordering of the reads could fix. With the append atomic and the reads in one
+   * `REPEATABLE READ` snapshot, the projection a reader sees is the fold of the log it sees, so a
+   * difference is drift and not timing. `READ ONLY` makes a serialization failure unreachable — it
+   * needs a write — so a sweep needs no retry loop. The isolation level is the transaction's first
+   * statement because Postgres refuses it after any query (`25001`), and nothing here sets a tenant
+   * context first, since a replay is deliberately cross-tenant (see `probeVisibility`).
+   */
   async verifyInstance(instanceId: string): Promise<VerifyReport> {
     const verifiable = (await this.probeVisibility()).usable;
-    const events = await this.eventLog.listByInstance(instanceId);
+    return this.conn.transaction(async (tx) => {
+      await tx.query(SNAPSHOT_SQL);
+      return this.verifyInstanceIn(tx, instanceId, verifiable);
+    });
+  }
+
+  private async verifyInstanceIn(
+    db: PgConnection,
+    instanceId: string,
+    verifiable: boolean,
+  ): Promise<VerifyReport> {
+    const resolver = this.instanceResolver.boundTo(db);
+    const eventLog = new PostgresEventLog({ conn: db, instanceResolver: resolver });
+    const log = await eventLog.listByInstanceWithUnreadable(instanceId);
+    const unreadableEvents = log.unreadable;
+    const events = log.records;
     if (events.length === 0) {
       // The row is still read. An instance row with an empty log is drift — the drift this
       // deployment's write ordering actually produces — and the old early return reported it as
       // health without issuing the query. See `InstanceDrift.instanceOrphaned`.
-      const orphan = await this.fetchInstanceRow(instanceId);
+      //
+      // `hasEvents: false` with a non-empty `unreadableEvents` is a third state and not a
+      // contradiction: the log has rows and none of them could be read, which is the opposite of
+      // `instanceOrphaned` and would otherwise be reported as it.
+      const orphan = await this.fetchInstanceRow(db, instanceId);
       return {
         instanceId,
         hasEvents: false,
@@ -505,11 +600,16 @@ export class WorkflowReplayer {
         definitionResolved: false,
         verifiable,
         logUnprojectable: null,
-        instance: { instanceMissing: false, instanceOrphaned: orphan !== null, fields: [] },
+        unreadableEvents,
+        instance: {
+          instanceMissing: false,
+          instanceOrphaned: orphan !== null && unreadableEvents.length === 0,
+          fields: [],
+        },
         activities: { missingIds: [], extraIds: [], mismatchedIds: [] },
         signals: { missingIds: [], extraIds: [], mismatchedIds: [] },
         timers: { missingIds: [], extraIds: [], mismatchedIds: [] },
-        drifted: orphan !== null,
+        drifted: orphan !== null || unreadableEvents.length > 0,
       };
     }
     const definitionId = definitionIdOf(events);
@@ -522,7 +622,7 @@ export class WorkflowReplayer {
       expected = null;
       logUnprojectable = messageOf(err);
     }
-    const storedInstance = await this.fetchInstanceRow(instanceId);
+    const storedInstance = await this.fetchInstanceRow(db, instanceId);
     const instanceDrift = expected === null
       ? {
           instanceMissing: false,
@@ -535,7 +635,7 @@ export class WorkflowReplayer {
     // reason, as the signals below: a read-only report must stay answerable when the definition map
     // is incomplete, and it compares only the two fields a resync can repair.
     const expectedActivities = projectActivities(events);
-    const storedActivities = await this.fetchActivityRows(instanceId);
+    const storedActivities = await this.fetchActivityRows(db, resolver, instanceId);
     const activityDrift = compareActivityProjections(expectedActivities, storedActivities);
 
     // `projectSignals`, not `projectPersistableSignals`: this is the read-only report, and it
@@ -547,14 +647,14 @@ export class WorkflowReplayer {
     // opposite choice from the write path above — a diagnostic that refuses to diagnose is worse
     // than one that reports less, while a write that invents a guarantee is worse than no write.
     const expectedSignals = projectSignals(events);
-    const storedSignals = await this.fetchSignalRows(instanceId);
+    const storedSignals = await this.fetchSignalRows(db, resolver, instanceId);
     const signalDrift = compareSimpleProjections(
       expectedSignals.map((s) => ({ id: s.id, status: s.status })),
       storedSignals.map((s) => ({ id: s.signal_id, status: s.status })),
     );
 
     const expectedTimers = projectTimers(events);
-    const storedTimers = await this.fetchTimerRows(instanceId);
+    const storedTimers = await this.fetchTimerRows(db, resolver, instanceId);
     const timerDrift = compareSimpleProjections(
       expectedTimers.map((t) => ({
         id: t.id,
@@ -576,6 +676,7 @@ export class WorkflowReplayer {
 
     const drifted =
       logUnprojectable !== null ||
+      unreadableEvents.length > 0 ||
       instanceDrift.instanceMissing ||
       instanceDrift.instanceOrphaned ||
       instanceDrift.fields.length > 0 ||
@@ -598,6 +699,7 @@ export class WorkflowReplayer {
       definitionId,
       definitionResolved: definition !== undefined,
       verifiable,
+      unreadableEvents,
       logUnprojectable,
       instance: instanceDrift,
       activities: activityDrift,
@@ -688,8 +790,8 @@ export class WorkflowReplayer {
     return { reports, errors };
   }
 
-  private async fetchInstanceRow(instanceId: string): Promise<StoredInstanceRow | null> {
-    const result = await this.conn.query<StoredInstanceRow>(
+  private async fetchInstanceRow(db: PgConnection, instanceId: string): Promise<StoredInstanceRow | null> {
+    const result = await db.query<StoredInstanceRow>(
       `SELECT instance_id, status, current_state, variables, sequence_cursor,
               completed_at, failed_at, cancelled_at, suspended_at,
               compensation_started_at, compensation_completed_at,
@@ -703,10 +805,14 @@ export class WorkflowReplayer {
     return result.rows[0] ?? null;
   }
 
-  private async fetchActivityRows(instanceId: string): Promise<readonly StoredActivityRow[]> {
-    const uuid = await this.instanceResolver.resolve(instanceId);
+  private async fetchActivityRows(
+    db: PgConnection,
+    resolver: WorkflowInstanceIdResolver,
+    instanceId: string,
+  ): Promise<readonly StoredActivityRow[]> {
+    const uuid = await resolver.resolve(instanceId);
     if (uuid === null) return [];
-    const result = await this.conn.query<StoredActivityRow>(
+    const result = await db.query<StoredActivityRow>(
       `SELECT activity_id, status, definition_activity_key
          FROM ${SCHEMA}.workflow_activities
         WHERE instance_id = $1`,
@@ -715,10 +821,14 @@ export class WorkflowReplayer {
     return result.rows;
   }
 
-  private async fetchSignalRows(instanceId: string): Promise<readonly StoredSignalRow[]> {
-    const uuid = await this.instanceResolver.resolve(instanceId);
+  private async fetchSignalRows(
+    db: PgConnection,
+    resolver: WorkflowInstanceIdResolver,
+    instanceId: string,
+  ): Promise<readonly StoredSignalRow[]> {
+    const uuid = await resolver.resolve(instanceId);
     if (uuid === null) return [];
-    const result = await this.conn.query<StoredSignalRow>(
+    const result = await db.query<StoredSignalRow>(
       `SELECT signal_id, status
          FROM ${SCHEMA}.workflow_signals
         WHERE instance_id = $1`,
@@ -727,10 +837,14 @@ export class WorkflowReplayer {
     return result.rows;
   }
 
-  private async fetchTimerRows(instanceId: string): Promise<readonly StoredTimerRow[]> {
-    const uuid = await this.instanceResolver.resolve(instanceId);
+  private async fetchTimerRows(
+    db: PgConnection,
+    resolver: WorkflowInstanceIdResolver,
+    instanceId: string,
+  ): Promise<readonly StoredTimerRow[]> {
+    const uuid = await resolver.resolve(instanceId);
     if (uuid === null) return [];
-    const result = await this.conn.query<StoredTimerRow>(
+    const result = await db.query<StoredTimerRow>(
       `SELECT timer_id, status, fire_count, next_fire_at
          FROM ${SCHEMA}.workflow_timers
         WHERE instance_id = $1`,
@@ -752,6 +866,20 @@ function definitionIdOf(
   if (first === undefined) return null;
   const value = first.payload["definitionId"];
   return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/**
+ * A refusal's detail, built from `identity` and `detail` alone.
+ *
+ * No other column of a refused row may travel into it: a detail scoped by one invites an operator
+ * to act on the value that may be the reason the row was refused.
+ */
+function describeUnreadable(unreadable: readonly UnreadableRow[]): string {
+  return (
+    `${String(unreadable.length)} event row(s) could not be represented, so a projection from the ` +
+    "rest would be a projection of a different log — " +
+    unreadable.map((u) => `${u.identity ?? "<unidentified>"} (${u.detail})`).join("; ")
+  );
 }
 
 function noWrites(

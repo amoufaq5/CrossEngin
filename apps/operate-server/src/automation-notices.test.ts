@@ -1,0 +1,414 @@
+import { describe, expect, it } from "vitest";
+import type { UnusualEntriesReport, UnusualEntriesScan, UnusualFinding } from "@crossengin/operate-runtime";
+import type { PgConnection, PgQueryResult } from "@crossengin/kernel-pg";
+import {
+  AUTOMATION_NOTICE_TEMPLATES,
+  AutomationNoticeScheduler,
+  automationNoticeContent,
+  buildJobFailureDispatch,
+  buildUnusualEntriesDispatch,
+  displayableFailureCode,
+  findingsFingerprint,
+  isUnusualEntriesScanHoursInRange,
+  JOB_FAILURE_REMEDIES,
+  jobFailureIdempotencyKey,
+  notifiedRolesWithoutInbox,
+  PostgresFailedJobRunSource,
+  type FailedJobRun,
+  type FailedJobRunSource,
+  type NoticeRecorder,
+  type UnusualEntriesScanPlan,
+} from "./automation-notices.js";
+import type { DispatchInput } from "./notification-store.js";
+
+const TENANT = "11111111-1111-4111-8111-111111111111";
+const RUN = "22222222-2222-4222-8222-222222222222";
+const USER_A = "33333333-3333-4333-8333-333333333333";
+const USER_B = "44444444-4444-4444-8444-444444444444";
+const NOW = "2026-12-13T10:00:00.000Z";
+
+const run = (over: Partial<FailedJobRun> = {}): FailedJobRun => ({
+  runId: RUN,
+  jobId: "erp-core-sales-order-to-invoice",
+  status: "failed",
+  code: "payment_terms_unconfigured",
+  completedAt: NOW,
+  ...over,
+});
+
+const finding = (detector: string, ids: readonly string[]): UnusualFinding =>
+  ({
+    detector,
+    summary: "s",
+    records: ids.map((id) => ({ entity: "Bill", id, number: id })),
+    facts: {},
+  }) as unknown as UnusualFinding;
+
+const DISPATCH_ID = /^disp_[A-Za-z0-9_-]{8,40}$/;
+const SEMVER = /^\d+\.\d+\.\d+$/;
+
+describe("buildJobFailureDispatch", () => {
+  it("builds a row the ledger's checks admit, addressed to the tenant's administrators", () => {
+    const d = buildJobFailureDispatch(TENANT, run(), NOW);
+    expect(d.id).toMatch(DISPATCH_ID);
+    expect(d.templateVersion).toMatch(SEMVER);
+    expect(d.channel).toBe("in_app");
+    expect(d.category).toBe("system_notice");
+    expect(d.priority).toBe("high");
+    expect(d.requestedBy).toBeNull();
+    expect(d.audienceJson).toEqual({ kind: "tenant_admins", tenantId: TENANT });
+    expect(d.idempotencyKey).toBe(jobFailureIdempotencyKey(RUN));
+    expect(d.correlationId).toBe(`erp-core-sales-order-to-invoice:payment_terms_unconfigured:${RUN}`);
+  });
+
+  it("is deterministic per run, so a second sweep is a no-op on the ledger's unique key", () => {
+    expect(buildJobFailureDispatch(TENANT, run(), NOW).id).toBe(
+      buildJobFailureDispatch(TENANT, run(), "2027-01-01T00:00:00.000Z").id,
+    );
+    expect(buildJobFailureDispatch(TENANT, run({ runId: USER_A }), NOW).id).not.toBe(
+      buildJobFailureDispatch(TENANT, run(), NOW).id,
+    );
+  });
+
+  it("never repeats a code it cannot vouch for", () => {
+    expect(displayableFailureCode(null)).toBe("unstated");
+    expect(displayableFailureCode("Bad Code: <x>")).toBe("unstated");
+    expect(buildJobFailureDispatch(TENANT, run({ code: "a:b" }), NOW).correlationId).toBe(
+      `erp-core-sales-order-to-invoice:unstated:${RUN}`,
+    );
+  });
+});
+
+describe("findingsFingerprint", () => {
+  it("ignores the order findings and their records were found in", () => {
+    const a = findingsFingerprint([finding("dup", ["b1", "b2"]), finding("over", ["i1"])]);
+    const b = findingsFingerprint([finding("over", ["i1"]), finding("dup", ["b2", "b1"])]);
+    expect(a).toBe(b);
+    expect(a).toMatch(/^[0-9a-f]{16}$/);
+  });
+
+  it("changes when a finding is added or a record changes", () => {
+    const base = findingsFingerprint([finding("dup", ["b1", "b2"])]);
+    expect(findingsFingerprint([finding("dup", ["b1", "b3"])])).not.toBe(base);
+    expect(findingsFingerprint([finding("dup", ["b1", "b2"]), finding("over", ["i1"])])).not.toBe(base);
+  });
+});
+
+describe("buildUnusualEntriesDispatch", () => {
+  it("addresses one person and keys on the person and the set of findings", () => {
+    const report = { findings: [finding("dup", ["b1", "b2"])] };
+    const d = buildUnusualEntriesDispatch(TENANT, USER_A, report, NOW);
+    expect(d.audienceJson).toEqual({ kind: "specific_user", userId: USER_A });
+    expect(d.id).toMatch(DISPATCH_ID);
+    expect(d.correlationId).toBe(`1:${findingsFingerprint(report.findings)}`);
+    expect(buildUnusualEntriesDispatch(TENANT, USER_B, report, NOW).idempotencyKey).not.toBe(d.idempotencyKey);
+  });
+});
+
+describe("automationNoticeContent", () => {
+  const names = (id: string): string | null => (id === "erp-core-sales-order-to-invoice" ? "Sales order to invoice" : null);
+
+  it("reads its own job-failure correlation id back into a title, a remedy and a link", () => {
+    const d = buildJobFailureDispatch(TENANT, run(), NOW);
+    const c = automationNoticeContent(d.templateId, d.correlationId, names);
+    expect(c?.title).toBe("Background job failed: Sales order to invoice");
+    expect(c?.detail).toContain("payment terms");
+    expect(c?.detail).toContain("will not be retried");
+    expect(c?.href).toBe("/admin/settings");
+  });
+
+  it("falls back to the job id, and to a sentence naming the run for an unlisted code", () => {
+    const c = automationNoticeContent(
+      AUTOMATION_NOTICE_TEMPLATES.jobFailed,
+      `erp-core-other:read_ceiling_exceeded:${RUN}`,
+      names,
+    );
+    expect(c?.title).toBe("Background job failed: erp-core-other");
+    expect(c?.detail).toContain(RUN);
+    expect(c?.href).toBeNull();
+  });
+
+  it("reads a scan notice as a count and a link to the review page", () => {
+    const d = buildUnusualEntriesDispatch(TENANT, USER_A, { findings: [finding("a", ["1"]), finding("b", ["2"])] }, NOW);
+    const c = automationNoticeContent(d.templateId, d.correlationId, names);
+    expect(c?.title).toBe("Unusual entries: 2 findings to review");
+    expect(c?.href).toBe("/review");
+    const one = buildUnusualEntriesDispatch(TENANT, USER_A, { findings: [finding("a", ["1"])] }, NOW);
+    expect(automationNoticeContent(one.templateId, one.correlationId, names)?.title).toBe("Unusual entries: 1 finding to review");
+  });
+
+  it("answers null for anything it did not write, rather than guessing", () => {
+    for (const [template, correlation] of [
+      [AUTOMATION_NOTICE_TEMPLATES.jobFailed, null],
+      [AUTOMATION_NOTICE_TEMPLATES.jobFailed, "only:two"],
+      [AUTOMATION_NOTICE_TEMPLATES.jobFailed, `Job:code:${RUN}`],
+      [AUTOMATION_NOTICE_TEMPLATES.jobFailed, "job:code:not-a-uuid"],
+      [AUTOMATION_NOTICE_TEMPLATES.unusualEntries, "0:0123456789abcdef"],
+      [AUTOMATION_NOTICE_TEMPLATES.unusualEntries, "3:xyz"],
+      ["notification.digest", `job:code:${RUN}`],
+    ] as const) {
+      expect(automationNoticeContent(template, correlation, names)).toBeNull();
+    }
+  });
+
+  it("states for every listed remedy whether the work is retried or done by hand", () => {
+    for (const [code, remedy] of Object.entries(JOB_FAILURE_REMEDIES)) {
+      expect(code).toMatch(/^[a-z][a-z0-9_]*$/);
+      if (remedy.href !== null) expect(remedy.href).toMatch(/^\/[a-z/-]+$/);
+      expect(remedy.detail.length).toBeGreaterThan(40);
+    }
+  });
+});
+
+describe("notifiedRolesWithoutInbox", () => {
+  it("names each notified role the inbox does not grant, once", () => {
+    expect(notifiedRolesWithoutInbox(["erp_admin", "controller", "controller"], ["erp_admin", "platform_admin"])).toEqual([
+      "controller",
+    ]);
+    expect(notifiedRolesWithoutInbox(["erp_admin"], ["erp_admin"])).toEqual([]);
+    expect(notifiedRolesWithoutInbox(["x"], [])).toEqual(["x"]);
+  });
+});
+
+describe("isUnusualEntriesScanHoursInRange", () => {
+  it("admits 1..168 integers", () => {
+    expect(isUnusualEntriesScanHoursInRange(1)).toBe(true);
+    expect(isUnusualEntriesScanHoursInRange(168)).toBe(true);
+    for (const n of [0, 169, 1.5, Number.NaN]) expect(isUnusualEntriesScanHoursInRange(n)).toBe(false);
+  });
+});
+
+describe("PostgresFailedJobRunSource", () => {
+  function fakeConn(rows: readonly Record<string, unknown>[]): { conn: PgConnection; calls: { sql: string; params: readonly unknown[] }[] } {
+    const calls: { sql: string; params: readonly unknown[] }[] = [];
+    const conn: PgConnection = {
+      query: async <T>(sql: string, params: readonly unknown[] = []): Promise<PgQueryResult<T>> => {
+        calls.push({ sql, params });
+        if (sql.includes("set_config")) return { rows: [] as T[], rowCount: 1 };
+        return { rows: rows as T[], rowCount: rows.length };
+      },
+      transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => fn(conn),
+      close: async () => undefined,
+    } as unknown as PgConnection;
+    return { conn, calls };
+  }
+
+  it("reads under the tenant's own context and excludes runs already announced", async () => {
+    const { conn, calls } = fakeConn([
+      { run_id: RUN, job_id: "erp-core-x", status: "failed", code: "nothing_fulfilled", completed_at: new Date(NOW) },
+    ]);
+    const out = await new PostgresFailedJobRunSource(conn, () => undefined).unannounced(TENANT, NOW, 100);
+    expect(out).toEqual([
+      { runId: RUN, jobId: "erp-core-x", status: "failed", code: "nothing_fulfilled", completedAt: NOW },
+    ]);
+    expect(calls[0]?.sql).toContain("set_config");
+    const select = calls[1];
+    expect(select?.sql).toContain("NOT EXISTS");
+    expect(select?.sql).toContain("idempotency_key = $3 || r.run_id::text");
+    expect(select?.params).toEqual([TENANT, NOW, `${AUTOMATION_NOTICE_TEMPLATES.jobFailed}:`, 100]);
+  });
+
+  it("reports a row it cannot read rather than announcing a malformed one, and keeps the rest", async () => {
+    const { conn } = fakeConn([
+      { run_id: RUN, job_id: "j", status: "running", code: null, completed_at: NOW },
+      { run_id: USER_A, job_id: "j", status: "failed", code: null, completed_at: "not a date" },
+      { run_id: USER_B, job_id: "j", status: "dead-lettered", code: null, completed_at: NOW },
+    ]);
+    const reported: (string | null)[] = [];
+    const out = await new PostgresFailedJobRunSource(conn, (r) => reported.push(r.identity)).unannounced(TENANT, NOW, 10);
+    expect(out.map((r) => r.runId)).toEqual([USER_B]);
+    expect(reported).toEqual([RUN, USER_A]);
+  });
+
+  it("refuses an unsafe schema identifier", () => {
+    expect(() => new PostgresFailedJobRunSource(fakeConn([]).conn, () => undefined, "meta; drop")).toThrow(/schema/);
+  });
+});
+
+describe("AutomationNoticeScheduler", () => {
+  class Ledger implements NoticeRecorder {
+    readonly keys = new Set<string>();
+    readonly rows: DispatchInput[] = [];
+    async record(d: DispatchInput): Promise<boolean> {
+      if (this.keys.has(d.idempotencyKey)) return false;
+      this.keys.add(d.idempotencyKey);
+      this.rows.push(d);
+      return true;
+    }
+  }
+
+  const report = (findings: readonly UnusualFinding[]): UnusualEntriesReport =>
+    ({ findings, complete: true }) as unknown as UnusualEntriesReport;
+
+  function plan(scan: UnusualEntriesScan, users: readonly string[], everyMs = 3_600_000): UnusualEntriesScanPlan {
+    return {
+      resolve: async () => scan,
+      actorRoles: ["erp_admin"],
+      reviewerRoles: ["erp_admin", "controller"],
+      reviewers: { usersHolding: async () => users },
+      everyMs,
+    };
+  }
+
+  it("announces each failed run once, however many ticks see it", async () => {
+    const ledger = new Ledger();
+    const failures: FailedJobRunSource = {
+      // The real source excludes announced runs; this fake does not, which is what proves the
+      // ledger's key is the second guard.
+      unannounced: async () => [run()],
+    };
+    const s = new AutomationNoticeScheduler({
+      tenants: { activeTenantIds: () => [TENANT] },
+      notices: ledger,
+      failures,
+      scan: null,
+      now: () => new Date(NOW),
+      onError: (err) => {
+        throw err;
+      },
+    });
+    await s.tick();
+    await s.tick();
+    expect(ledger.rows).toHaveLength(1);
+    expect(ledger.rows[0]?.templateId).toBe(AUTOMATION_NOTICE_TEMPLATES.jobFailed);
+  });
+
+  it("scans when due, notifies each reviewer once per set of findings, and reads as the job role", async () => {
+    const ledger = new Ledger();
+    let clock = Date.parse(NOW);
+    const seen: { roles: readonly string[]; tenantId: string }[] = [];
+    let findings = [finding("dup", ["b1", "b2"])];
+    const scan: UnusualEntriesScan = async (input) => {
+      seen.push({ roles: input.roles, tenantId: input.tenantId });
+      return report(findings);
+    };
+    const s = new AutomationNoticeScheduler({
+      tenants: { activeTenantIds: () => [TENANT] },
+      notices: ledger,
+      failures: null,
+      scan: plan(scan, [USER_A, USER_B]),
+      now: () => new Date(clock),
+      onError: (err) => {
+        throw err;
+      },
+    });
+    await s.tick();
+    expect(ledger.rows.map((r) => r.audienceJson)).toEqual([
+      { kind: "specific_user", userId: USER_A },
+      { kind: "specific_user", userId: USER_B },
+    ]);
+    expect(seen).toEqual([{ roles: ["erp_admin"], tenantId: TENANT }]);
+
+    // Not due yet: no scan.
+    clock += 60_000;
+    await s.tick();
+    expect(seen).toHaveLength(1);
+
+    // Due, same findings: scanned, nothing new.
+    clock += 3_600_000;
+    await s.tick();
+    expect(seen).toHaveLength(2);
+    expect(ledger.rows).toHaveLength(2);
+
+    // A new finding is a new set.
+    findings = [...findings, finding("over", ["i1"])];
+    clock += 3_600_000;
+    await s.tick();
+    expect(ledger.rows).toHaveLength(4);
+  });
+
+  it("raises no notice for a clean scan", async () => {
+    const ledger = new Ledger();
+    const s = new AutomationNoticeScheduler({
+      tenants: { activeTenantIds: () => [TENANT] },
+      notices: ledger,
+      failures: null,
+      scan: plan(async () => report([]), [USER_A]),
+      onError: (err) => {
+        throw err;
+      },
+    });
+    await s.tick();
+    expect(ledger.rows).toEqual([]);
+  });
+
+  it("reports a failing pass and goes on to the next tenant", async () => {
+    const ledger = new Ledger();
+    const errors: { tenantId: string | null; pass: string }[] = [];
+    const other = "55555555-5555-4555-8555-555555555555";
+    const s = new AutomationNoticeScheduler({
+      tenants: { activeTenantIds: () => [TENANT, other] },
+      notices: ledger,
+      failures: {
+        unannounced: async (tenantId) => {
+          if (tenantId === TENANT) throw new Error("boom");
+          return [run()];
+        },
+      },
+      scan: null,
+      onError: (_err, where) => errors.push(where),
+    });
+    await s.tick();
+    expect(errors).toEqual([{ tenantId: TENANT, pass: "job_failures" }]);
+    expect(ledger.rows.map((r) => r.tenantId)).toEqual([other]);
+  });
+
+  it("ticks on start, on its interval, and not after stop", async () => {
+    const handlers: Array<() => void> = [];
+    const cleared: unknown[] = [];
+    let ticks = 0;
+    const s = new AutomationNoticeScheduler({
+      tenants: {
+        activeTenantIds: () => {
+          ticks += 1;
+          return [];
+        },
+      },
+      notices: new Ledger(),
+      failures: null,
+      scan: null,
+      intervalMs: 5,
+      scheduler: {
+        setInterval: (h) => {
+          handlers.push(h);
+          return "h1";
+        },
+        clearInterval: (h) => cleared.push(h),
+      },
+      onError: () => undefined,
+    });
+    s.start();
+    s.start();
+    await Promise.resolve();
+    expect(handlers).toHaveLength(1);
+    handlers[0]!();
+    await Promise.resolve();
+    expect(ticks).toBe(2);
+    s.stop();
+    s.stop();
+    expect(cleared).toEqual(["h1"]);
+  });
+
+  it("does not stack a tick on one still running", async () => {
+    let release: () => void = () => undefined;
+    let calls = 0;
+    const s = new AutomationNoticeScheduler({
+      tenants: {
+        activeTenantIds: async () => {
+          calls += 1;
+          await new Promise<void>((r) => (release = r));
+          return [];
+        },
+      },
+      notices: new Ledger(),
+      failures: null,
+      scan: null,
+      onError: () => undefined,
+    });
+    const first = s.tick();
+    await s.tick();
+    release();
+    await first;
+    expect(calls).toBe(1);
+  });
+});

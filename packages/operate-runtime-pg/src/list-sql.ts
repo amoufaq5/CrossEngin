@@ -86,6 +86,43 @@ export function refusableSurfaces(
   return unserveable.filter((u) => UNSERVEABLE_SURFACE_REFUSES[u.surface]);
 }
 
+/**
+ * Blanks the cursor components of sort keys whose ORDER BY this store had to drop (ADR-0376).
+ *
+ * A cursor may carry a position the ordering actually describes, and nothing else. A dropped key
+ * contributes no clause to `seekPredicate` — which builds from `usable` alone and pushes the id
+ * tiebreaker unconditionally — so its component is read by nothing and rendering the record's value
+ * into it is pure disclosure. On the column store the dropped keys are exactly the
+ * `encryptAtRest` ones, so the value in question is decrypted PHI, in a token handed to a caller
+ * whose response body the gateway redacted on their own grants.
+ *
+ * **Nulled in place and never removed**, which is the one thing to get right here: `seekPredicate`
+ * indexes `cursor.k` by the key's **declared** position, and that indexing is ADR-0359's own fix
+ * for the `?sort=mrn,family_name` mis-comparison — shifting the array re-opens it. `null` is also
+ * already a legal component (`keysetOf` renders a missing value that way), so no format moves.
+ *
+ * Applied by the store and not by `keysetOf`, because `keysetOf` knows neither the store nor which
+ * keys it dropped — and the JSONB store drops none, since `document ->> '<field>'` expresses every
+ * field, so doing this in the shared helper would blank nothing there and be wrong if it did.
+ */
+export function nullDroppedSortComponents(
+  cursor: KeysetCursor,
+  sort: readonly ListSort[],
+  unserveable: readonly UnserveableListSurface[],
+): KeysetCursor {
+  const dropped = new Set(
+    unserveable.filter((u) => u.surface === "sort").map((u) => u.field),
+  );
+  if (dropped.size === 0) return cursor;
+  return {
+    k: cursor.k.map((component, i) => {
+      const field = sort[i]?.field;
+      return field !== undefined && dropped.has(field) ? null : component;
+    }),
+    id: cursor.id,
+  };
+}
+
 export interface ListSqlAdapter {
   /**
    * SQL expression yielding the field's value, or the reason this store cannot express it.
@@ -122,6 +159,46 @@ export interface ListSqlAdapter {
   comparableValue?(field: string, text: string): boolean;
   /** SQL expression for the stable id tiebreaker column. */
   readonly idExpr: string;
+  /**
+   * How this store folds accents in the substring predicate -- which decides whether a trigram
+   * index can serve it, and so is a property of the store rather than of the query.
+   *
+   * **Required** since ADR-0474 (ADR-0383 Q4), where it was optional with `searchFunctionCall`
+   * as the default. The default erred toward *correct and slower*, which is the right direction for
+   * a default to err, and it was still a default: a third store that forgot to declare would have
+   * paid the per-row wrapper call against a table with no index to repay it — exactly the 4.2x the
+   * document store measured — with nothing to say it had chosen to. Both stores now say which fold
+   * they want, so the choice is visible at the one place it is made: the column store names
+   * `searchFunctionCall` (its entity DDL builds trigram indexes over that call) and the document
+   * store names `rawFoldCall` (it has none).
+   *
+   * A store declares the raw fold only when it has **no trigram index to match**, and the override's cost
+   * and its return are both measured on PG 16.13 over a 200,000-row partition. The wrapper cannot
+   * be inlined -- index matching requires the query to present the wrapper call that the index
+   * stores, so inlining and index matching are mutually exclusive by construction -- so it costs a
+   * SQL-function call per row, about 0.77 microseconds. Where the index applies that is paid back
+   * many times over (a 4-field `?q=` matching nothing: **153.6 ms -> 0.2 ms**). Where no index
+   * exists it is pure cost: on `meta.operate_entity_records`, which declares one btree on
+   * `(tenant_id, entity)` and no GIN index of any kind, the same query goes **170.1 ms -> 715.5
+   * ms**. So the document store declares `rawFoldCall`, the raw pinned form, which is itself
+   * faster than the one-argument `unaccent` it replaces (42.4 ms against 58.0 ms single-field,
+   * because the dictionary OID is resolved once rather than looked up by name per call).
+   *
+   * **Whatever gives that store an index must change this in the same increment**, because the
+   * override is what makes its predicate unindexable -- and that is the one thing a reader of this
+   * field has to know.
+   */
+  foldText(exprSql: string): string;
+}
+
+/**
+ * The fold this store declared.
+ *
+ * One reader, so the `contains` predicate and the `?q=` OR group cannot fold differently within one
+ * query -- which would make a row match through one surface and not the other.
+ */
+function foldOf(adapter: ListSqlAdapter): (exprSql: string) => string {
+  return (sql) => adapter.foldText(sql);
 }
 
 
@@ -241,6 +318,12 @@ export interface ListSqlParts {
    * beside are **not** safe to run: they are the query minus whatever could not be expressed.
    */
   readonly unserveable: readonly UnserveableListSurface[];
+  /**
+   * The searchable fields a `?q=` that **ran** left out because this store cannot express them, in
+   * the order the query named them. Empty unless the search was partially narrowed: a search left
+   * with nothing to match against is in `unserveable` instead, because that one widens.
+   */
+  readonly searchNarrowedBy: readonly string[];
 }
 
 /** Builds a `$n` placeholder for a value, appending it to `params`. */
@@ -284,11 +367,26 @@ function filterPredicate(
   }
   const value = Array.isArray(filter.value) ? (filter.value[0] ?? "") : (filter.value as string);
   if (op === "contains") {
-    // case- and accent-insensitive substring (typeahead). Both sides are folded
-    // with unaccent() so "jose" matches "José"; ILIKE handles case. The value is
-    // bound (never interpolated); its LIKE metacharacters act as wildcards (fine
-    // for search). A plain-column pg_trgm GIN index still accelerates this.
-    return { sql: `unaccent(${expr}::text) ILIKE ('%' || unaccent(${bind(params, value)}) || '%')` };
+    // Case- and accent-insensitive substring (typeahead). Both sides are folded, so "jose" matches
+    // "José"; ILIKE handles case. The value is bound (never interpolated); its LIKE metacharacters
+    // act as wildcards (fine for search).
+    //
+    // Through `searchFunctionCall` rather than `unaccent(...)` directly, and the comment this
+    // replaces is why: it claimed "A plain-column pg_trgm GIN index still accelerates this", which
+    // was **false**. A bare-column index cannot serve an accent-folded predicate, and
+    // `entity-ddl.ts` emitted exactly that -- so the 272 trigram indexes resolved `erp-core`
+    // creates were read by nothing: measured on PG 16.13, `idx_scan = 0` on every one of them after
+    // running this exact shape fifteen times. On the real `employee` table at 200,000 rows a
+    // one-field typeahead goes from a `Seq Scan` with `Rows Removed by Filter: 199800` at 79.7 ms
+    // to a `Bitmap Index Scan` at 3.42 ms, as the table owner.
+    //
+    // `foldOf` and not `searchFunctionCall` directly, because a store with no trigram index to
+    // match declares the raw fold instead -- see `ListSqlAdapter.foldText` for the figure that
+    // forced that, and `search-function.ts` for why an IMMUTABLE declaration needs a fence.
+    const fold = foldOf(adapter);
+    const folded = fold(`${expr}::text`);
+    const needle = fold(bind(params, value));
+    return { sql: `${folded} ILIKE ('%' || ${needle} || '%')` };
   }
   if (!comparableValue(adapter, filter.field, String(value))) {
     // A constant, because no typed value compares to a word: `?amount[gt]=n/a` and
@@ -453,6 +551,7 @@ export function buildListSql(
 ): ListSqlParts {
   const where = [...baseWhere];
   const unserveable: UnserveableListSurface[] = [];
+  const searchNarrowedBy: string[] = [];
   for (const filter of query.filters) {
     const pred = filterPredicate(filter, adapter, params);
     if ("sql" in pred) {
@@ -475,8 +574,15 @@ export function buildListSql(
     const exprs = resolved.flatMap((r) => (r.expr.kind === "sql" ? [r.expr.sql] : []));
     if (exprs.length > 0) {
       const p = bind(params, query.search.term);
-      const ors = exprs.map((expr) => `unaccent(${expr}::text) ILIKE ('%' || unaccent(${p}) || '%')`);
+      // One fold with the `contains` predicate above and with the index `entity-ddl.ts` emits,
+      // which is what lets this group be served by a `BitmapOr` over them rather than by the
+      // sequential scan it was: on the real `employee` table at 200,000 rows, a 4-field group goes
+      // from 156.2 ms to 4.81 ms, and from 153.6 ms to 0.2 ms when the needle matches nothing.
+      const fold = foldOf(adapter);
+      const needle = fold(p);
+      const ors = exprs.map((expr) => `${fold(`${expr}::text`)} ILIKE ('%' || ${needle} || '%')`);
       where.push(`(${ors.join(" OR ")})`);
+      for (const r of resolved) if (r.expr.kind === "unavailable") searchNarrowedBy.push(r.field);
     } else {
       for (const r of resolved) {
         if (r.expr.kind === "unavailable") {
@@ -497,8 +603,15 @@ export function buildListSql(
       // A dropped sort key is reported for a different reason than a dropped filter: the rows are
       // right and the *order* is not, so the page comes back in whatever order the remaining keys
       // and the id tiebreaker give while the caller believes it is ordered by what they asked for.
-      // `keysetOf` then renders that key's value into the cursor from the record regardless, which
-      // is the disclosure ADR-0357 measured.
+      // `keysetOf` then rendered that key's value into the cursor from the record regardless, which
+      // is the disclosure ADR-0357 measured — and ADR-0376 established what it costs to withhold
+      // it, which is nothing: the component was **dead payload**. `seekPredicate` builds its
+      // clauses from `usable` only, and the id tiebreaker is pushed unconditionally, so with the
+      // key dropped the plan is `ORDER BY "id"` with seek `("id" > $n)` — a complete, terminating,
+      // once-per-row walk that never reads the dropped component. ADR-0357's own write-up called
+      // it "a soundness bug in the keyset beside the disclosure"; measured, it is only the
+      // disclosure. The store nulls it (see `nullDroppedSortComponents`), which is why it is
+      // reported here rather than silently skipped.
       unserveable.push({ surface: "sort", field: s.field, reason: resolved.reason });
       continue;
     }
@@ -512,5 +625,5 @@ export function buildListSql(
     orderParts.push(`${expr} ${s.direction === "desc" ? "DESC" : "ASC"} NULLS LAST`);
   }
   orderParts.push(`${adapter.idExpr} ASC`);
-  return { where: where.join(" AND "), orderBy: orderParts.join(", "), params, unserveable };
+  return { where: where.join(" AND "), orderBy: orderParts.join(", "), params, unserveable, searchNarrowedBy };
 }

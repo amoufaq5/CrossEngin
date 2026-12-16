@@ -1,12 +1,22 @@
 import { ed25519PublicKeyFromSeed, generateEd25519Keypair, verifyEd25519 } from "@crossengin/crypto";
 import { describe, expect, it } from "vitest";
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { principalRolesFromScopes } from "./principals.js";
 import {
   DEFAULT_SESSION_TOKEN_SECONDS,
   MAX_SESSION_TOKEN_SECONDS,
   MIN_SESSION_TOKEN_SECONDS,
+  SCOPE_DELIMITER,
+  SESSION_EPOCH_CLAIM,
   TOKEN_NOT_BEFORE_SKEW_SECONDS,
+  dedupedSessionRoles,
   mintSessionToken,
+  roleNameHasNoWhitespace,
+  roleNameIsScopeSafe,
+  sessionScope,
 } from "./token-mint.js";
 
 const KP = generateEd25519Keypair();
@@ -20,7 +30,8 @@ function mint(over: Partial<Parameters<typeof mintSessionToken>[0]> = {}) {
     audience: "crossengin-operate",
     userId: USER,
     tenantId: TENANT,
-    role: "erp_admin",
+    roles: { primaryRole: "erp_admin", secondaryRoles: [] },
+    sessionEpoch: 0,
     now: NOW,
     lifetimeSeconds: DEFAULT_SESSION_TOKEN_SECONDS,
     kid: "login-v1",
@@ -92,6 +103,18 @@ describe("mintSessionToken", () => {
     expect(claims["tenant_id"]).toBe(TENANT);
   });
 
+  it("carries the session generation it was minted under, as a number", () => {
+    const claims = decodeSegment(mint({ sessionEpoch: 7 }).token.split(".")[1]!);
+    expect(claims[SESSION_EPOCH_CLAIM]).toBe(7);
+    expect(decodeSegment(mint().token.split(".")[1]!)[SESSION_EPOCH_CLAIM]).toBe(0);
+  });
+
+  it("refuses a generation that is not a non-negative integer", () => {
+    for (const bad of [-1, 1.5, Number.NaN]) {
+      expect(() => mint({ sessionEpoch: bad })).toThrow(/session epoch/);
+    }
+  });
+
   it("puts the user's row id in sub, unhashed", () => {
     // `subjectToUuid` passes a UUID through and sha256-hashes anything else into a v5 shape that
     // exists in no table, which would leave `principalId` pointing at nothing.
@@ -99,9 +122,24 @@ describe("mintSessionToken", () => {
     expect(claims["sub"]).toBe(USER);
   });
 
-  it("carries exactly one scope, because only the first is read", () => {
-    const claims = decodeSegment(mint({ role: "ap_clerk" }).token.split(".")[1]!);
-    expect(claims["scope"]).toBe("ap_clerk");
+  it("carries the membership's whole role list, primary first", () => {
+    // This test used to assert the opposite — "carries exactly one scope, because only the first
+    // is read" — which was a true statement about `principalRoles` and the producer half of
+    // ADR-0369's defect. Both halves moved together: the reader returns the tail as
+    // `secondaryRoles` and the claim carries it.
+    const claims = decodeSegment(
+      mint({ roles: { primaryRole: "ap_clerk", secondaryRoles: ["hr_manager", "controller"] } })
+        .token.split(".")[1]!,
+    );
+    expect(claims["scope"]).toBe("ap_clerk hr_manager controller");
+    // Primary first is the property every reader depends on, so it is asserted as a position and
+    // not only as membership.
+    expect(String(claims["scope"]).split(" ")[0]).toBe("ap_clerk");
+  });
+
+  it("still carries one scope for a membership that grants no secondary role", () => {
+    const claims = decodeSegment(mint().token.split(".")[1]!);
+    expect(claims["scope"]).toBe("erp_admin");
     expect(String(claims["scope"]).split(" ")).toHaveLength(1);
   });
 
@@ -142,5 +180,170 @@ describe("mintSessionToken", () => {
     );
     expect(verifyEd25519(KP.publicKeyBase64, sigStd, `${h!}.${p!}`)).toBe(true);
     expect(verifyEd25519(other.publicKeyBase64, sigStd, `${h!}.${p!}`)).toBe(false);
+  });
+});
+
+describe("sessionScope", () => {
+  it("joins primary first and preserves secondary order", () => {
+    expect(
+      sessionScope({ primaryRole: "ap_clerk", secondaryRoles: ["hr_manager", "controller"] }),
+    ).toBe("ap_clerk hr_manager controller");
+  });
+
+  it("de-duplicates, because a membership may name its primary in secondary_roles", () => {
+    // Every downstream reader already treats the list as a set — `resolveEffectiveRoles` visits a
+    // `Set`, `UiViewer.roles` de-dupes, the platform gates are `.some` — so the duplicate would
+    // change no answer. It would only make the token say the same thing twice.
+    expect(
+      sessionScope({ primaryRole: "erp_admin", secondaryRoles: ["erp_admin", "hr_manager"] }),
+    ).toBe("erp_admin hr_manager");
+    expect(sessionScope({ primaryRole: "a", secondaryRoles: ["b", "b", "c", "b"] })).toBe("a b c");
+  });
+
+  it("joins on the one character the gateway splits on", () => {
+    // The fence below and the join must be about the same character: a refusal against a delimiter
+    // spelled separately from the delimiter is a refusal against a different one.
+    expect(SCOPE_DELIMITER).toBe(" ");
+    expect(sessionScope({ primaryRole: "a", secondaryRoles: ["b"] }).split(SCOPE_DELIMITER)).toEqual(
+      ["a", "b"],
+    );
+  });
+
+  it("REFUSES a role name carrying whitespace, in either position", () => {
+    // `RoleNameSchema` is `z.string().min(1)` and `ManifestSchema.roles` is keyed by `z.string()`,
+    // so "hr manager" is a legal role name — and the claim is space-delimited, so it would arrive
+    // as ["hr", "manager"]: two roles, neither declared, in place of the one that was granted.
+    for (const roles of [
+      { primaryRole: "hr manager", secondaryRoles: [] },
+      { primaryRole: "ap_clerk", secondaryRoles: ["hr manager"] },
+      { primaryRole: "ap_clerk", secondaryRoles: ["ok", "with\ttab"] },
+      { primaryRole: " leading", secondaryRoles: [] },
+      { primaryRole: "trailing ", secondaryRoles: [] },
+      { primaryRole: "\n", secondaryRoles: [] },
+    ]) {
+      expect(() => sessionScope(roles), JSON.stringify(roles)).toThrow(/space-delimited/);
+    }
+  });
+
+  it("REFUSES an empty role name, which would vanish from the claim rather than be read wrongly", () => {
+    // `split(" ").filter(s => s.length > 0)` drops it, so an empty primary would silently promote
+    // the first secondary — a role nobody granted as the primary.
+    expect(() => sessionScope({ primaryRole: "", secondaryRoles: ["hr_manager"] })).toThrow(
+      /cannot be carried by a session/,
+    );
+    expect(() => sessionScope({ primaryRole: "ap_clerk", secondaryRoles: [""] })).toThrow(
+      /cannot be carried by a session/,
+    );
+  });
+
+  it("names the offending role in the refusal and nothing else", () => {
+    expect(() => sessionScope({ primaryRole: "hr manager", secondaryRoles: [] })).toThrow(
+      /"hr manager"/,
+    );
+  });
+
+  it("round-trips through the reader: what the mint composes is what principalRoles decomposes", () => {
+    // The property the two halves of ADR-0369 share, asserted across them rather than within
+    // either. `sessionScope` composes the claim and `principalRolesFromScopes` reads it back; a
+    // change to one that the other does not follow fails here.
+    for (const roles of [
+      { primaryRole: "erp_admin", secondaryRoles: [] },
+      { primaryRole: "ap_clerk", secondaryRoles: ["hr_manager"] },
+      { primaryRole: "ap_clerk", secondaryRoles: ["hr_manager", "controller", "erp_viewer"] },
+    ]) {
+      const scopes = sessionScope(roles).split(SCOPE_DELIMITER);
+      expect(principalRolesFromScopes(scopes), JSON.stringify(roles)).toEqual(roles);
+    }
+  });
+
+  it("round-trips a de-duplicated list to the de-duplicated reading, not to the input", () => {
+    // The one case where the round trip is deliberately not the identity: the claim is the set,
+    // so reading it back answers the set and not the list that was handed in.
+    const scopes = sessionScope({
+      primaryRole: "erp_admin",
+      secondaryRoles: ["erp_admin", "hr_manager"],
+    }).split(SCOPE_DELIMITER);
+    expect(principalRolesFromScopes(scopes)).toEqual({
+      primaryRole: "erp_admin",
+      secondaryRoles: ["hr_manager"],
+    });
+  });
+});
+
+describe("the fence against the gateway's own reader", () => {
+  it("pins the delimiter against the expression runtime.ts actually splits on", () => {
+    // ADR-0362's rule: a test comparing a rule against a derivation of itself written in the test
+    // asserts agreement with nothing. The round-trip tests above split with
+    // `.split(SCOPE_DELIMITER)` and omit the `.filter((s) => s.length > 0)` the gateway applies, so
+    // they would not notice the gateway moving to `/\s+/` or to `scp`. The agreement that matters
+    // is with `packages/api-gateway-runtime/src/runtime.ts`, which this package cannot import
+    // without a cycle — so it is pinned by reading that file as text, which is
+    // `manifest-event-names.ts`' relationship to `META_TABLES`.
+    const runtime = readFileSync(
+      resolve(import.meta.dirname, "../../../packages/api-gateway-runtime/src/runtime.ts"),
+      "utf8",
+    );
+    expect(runtime).toContain('scope.split(" ").filter((s: string) => s.length > 0)');
+    // And the constant this module joins on is that same character, so the two agree today.
+    expect(SCOPE_DELIMITER).toBe(" ");
+  });
+
+  it("refuses only what that expression would break, and errs wide deliberately", () => {
+    // U+0020 is the ONLY character that breaks the round trip, so the `/\s/` fence is a
+    // conservative superset: a tab, an NBSP, an ideographic space and a BOM all survive
+    // `split(" ")` and are refused anyway. Measured and stated, because the comment on
+    // SCOPE_DELIMITER used to claim the fence was derived from the delimiter — it is not.
+    const breaksTheRoundTrip = (name: string): boolean =>
+      `a${SCOPE_DELIMITER}${name}`.split(" ").filter((s) => s.length > 0).length !== 2;
+    for (const name of ["hr manager"]) {
+      expect(breaksTheRoundTrip(name), name).toBe(true);
+      expect(roleNameHasNoWhitespace(name), name).toBe(false);
+    }
+    for (const name of ["hr\tmanager", "hr manager", "hr　manager", "hr﻿manager"]) {
+      // Would have survived; refused anyway. Wide, and wide is the safe direction.
+      expect(breaksTheRoundTrip(name), name).toBe(false);
+      expect(roleNameHasNoWhitespace(name), name).toBe(false);
+    }
+    // And the fence is not so wide that it catches an ordinary name: `+` needs no escaping here,
+    // because the claim is a JSON string rather than a form body.
+    for (const name of ["hr+manager", "hr-manager", "hr.manager", "HR_Manager"]) {
+      expect(roleNameHasNoWhitespace(name), name).toBe(true);
+    }
+  });
+
+  it("splits the predicate so a zod field does not answer emptiness twice", () => {
+    // `roleNameIsScopeSafe` is total for the mint, which has no `.min(1)` in front of it;
+    // `roleNameHasNoWhitespace` is what a zod field refines on, because a failing `.min(1)` marks
+    // the result dirty rather than aborting it and the total form made `""` come back carrying a
+    // sentence about whitespace it does not contain.
+    expect(roleNameIsScopeSafe("")).toBe(false);
+    expect(roleNameHasNoWhitespace("")).toBe(true);
+    expect(roleNameIsScopeSafe("ok")).toBe(true);
+  });
+});
+
+describe("dedupedSessionRoles", () => {
+  it("answers what the claim will carry, so the login body cannot misstate the session", () => {
+    // The one case where the row and the claim diverge, which was live on the first pass: the body
+    // echoed the row and claimed a secondary role the token does not carry.
+    expect(
+      dedupedSessionRoles({ primaryRole: "erp_admin", secondaryRoles: ["erp_admin", "hr_manager"] }),
+    ).toEqual({ primaryRole: "erp_admin", secondaryRoles: ["hr_manager"] });
+  });
+
+  it("agrees with sessionScope by construction", () => {
+    for (const roles of [
+      { primaryRole: "a", secondaryRoles: [] },
+      { primaryRole: "a", secondaryRoles: ["a", "b", "b", "c"] },
+    ]) {
+      const d = dedupedSessionRoles(roles);
+      expect(sessionScope(roles)).toBe([d.primaryRole, ...d.secondaryRoles].join(SCOPE_DELIMITER));
+    }
+  });
+
+  it("carries the same refusal, because the fence and the dedup are one pass", () => {
+    expect(() => dedupedSessionRoles({ primaryRole: "hr manager", secondaryRoles: [] })).toThrow(
+      /space-delimited/,
+    );
   });
 });

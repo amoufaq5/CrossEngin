@@ -1,4 +1,14 @@
-import type { PgConnection } from "@crossengin/kernel-pg";
+import {
+  assertScopeTenantId,
+  parseSessionPolicyVisibility,
+  sessionPolicyVisibilityReason,
+  sessionWouldBeConfined,
+  SESSION_POLICY_VISIBILITY_QUERY,
+  type PgConnection,
+  type SessionPolicyVisibilityRow,
+} from "@crossengin/kernel-pg";
+
+import { SET_TENANT_CONTEXT_SQL, withTenantContext } from "./tenant-context.js";
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
 const DEFAULT_SCHEMA = "meta";
@@ -54,6 +64,14 @@ export interface ClaimDueJobsOptions {
    * process with no handlers from a claim/release hot loop.
    */
   readonly serves?: JobClaimScope;
+  /**
+   * Confines the claim to one tenant's runs (`tenant_id = …` inside the `due` CTE). Absent, the claim
+   * spans every tenant the session can see — which is every tenant only for a session Postgres
+   * exempts from the table's policies, and none at all for the shipped serving role; see
+   * `claimDueJobsPerTenant`. The predicate is the second belt beside the tenant context, and the one
+   * that keeps an exempt session from claiming another tenant's runs under a tenant's context.
+   */
+  readonly tenantId?: string;
 }
 
 interface ClaimRow {
@@ -82,10 +100,12 @@ function int(v: unknown, fallback: number): number {
  * A run with a recorded cancellation is **never** claimed: once `cancel_requested_at` is set the work
  * must not start on a fresh worker, so the predicate excludes it rather than relying on a later check.
  * That leaves such a run unclaimable, which is why `reapCancelledJobRuns` exists to finalize the ones
- * no live worker is going to honour. The worker
- * connection is platform-scoped (RLS-bypassing), so one fleet serves every tenant; `tenant_id` rides
- * back per row. (The job worker + jobs execution engine that consume this queue substrate are the
- * follow-ups; this is the primitive they plug into.)
+ * no live worker is going to honour.
+ *
+ * With `tenantId`, the claim is confined to that tenant and is meant to run under its context — the
+ * form `claimDueJobsPerTenant` uses and the worker adapter calls. Without it, the statement spans
+ * every tenant the session can see, which is every tenant only for a session exempt from the
+ * table's policies and none for a confined one; `tenant_id` rides back per row either way.
  */
 export async function claimDueJobs(
   conn: PgConnection,
@@ -104,6 +124,12 @@ export async function claimDueJobs(
   // `LIMIT` slots — so a backlog of unserved runs would starve the served ones behind it while
   // every poll honestly reported claiming nothing.
   const params: unknown[] = [options.now, limit, options.workerId, claimExpiresAt];
+  let tenantPredicate = "";
+  if (options.tenantId !== undefined) {
+    assertScopeTenantId(options.tenantId);
+    params.push(options.tenantId);
+    tenantPredicate = `\n          AND tenant_id = $${params.length.toString()}::uuid`;
+  }
   let servedPredicate = "";
   if (options.serves !== undefined) {
     const clauses: string[] = [];
@@ -123,7 +149,7 @@ export async function claimDueJobs(
         WHERE status = 'pending'
           AND started_at <= $1::timestamptz
           AND cancel_requested_at IS NULL
-          AND (claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at < $1::timestamptz)${servedPredicate}
+          AND (claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at < $1::timestamptz)${tenantPredicate}${servedPredicate}
         ORDER BY started_at ASC
         LIMIT $2
         FOR UPDATE SKIP LOCKED
@@ -147,20 +173,201 @@ export async function claimDueJobs(
 }
 
 /**
+ * Every value this package writes into `meta.job_runs.status` — the enqueue's `pending`, and the
+ * four terminal values a finalize writes (`job-engine.ts`: `completed`, and `failed` /
+ * `dead-lettered` through `finalizeFailure`; `job-cancellation.ts`: `cancelled`).
+ *
+ * Exported so the serving binary can ask the live catalog whether it admits each one before it mounts
+ * the worker (ADR-0469): a database whose CHECK predates a value refuses that finalize `23514`
+ * *inside* the run's last statement, so the run stays `pending`, is re-claimed when its lease lapses,
+ * re-executes its handler and is refused again — a run that can never terminate while boot was quiet.
+ * A workspace test reads the three modules as text and asserts this list is exactly what they write.
+ */
+export const JOB_RUN_STATUSES_WRITTEN = ["pending", "completed", "failed", "dead-lettered", "cancelled"] as const;
+
+/**
+ * The tenants whose queues a per-tenant claim visits. Every status but `deleted`: a suspended or
+ * archived tenant's already-enqueued runs are still the platform's work to *finalize* — they are
+ * claimed so each one ends as a recorded `tenant_not_writable` failure the system writer raises
+ * (ADR-0469), rather than being skipped into a `pending` backlog nothing reports — while a deleted
+ * tenant's queue rows were erased with it (`meta.job_runs` is not a retained table), so visiting one
+ * would only cost a round trip. `meta.tenants` carries no row-level security, which is what lets a
+ * confined session enumerate the tenants it then claims for one at a time.
+ */
+export const JOB_CLAIM_EXCLUDED_TENANT_STATUSES = ["deleted"] as const;
+
+/** Reads the tenant ids a per-tenant claim visits, in a stable order (`id`). */
+export async function listJobClaimTenants(
+  conn: PgConnection,
+  options: { readonly schema?: string } = {},
+): Promise<readonly string[]> {
+  const schema = options.schema ?? DEFAULT_SCHEMA;
+  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  const result = await conn.query<{ id: unknown }>(
+    `SELECT id FROM ${schema}.tenants WHERE status <> ALL($1::text[]) ORDER BY id`,
+    [JOB_CLAIM_EXCLUDED_TENANT_STATUSES],
+  );
+  return result.rows.map((r) => str(r.id));
+}
+
+export interface ClaimDueJobsPerTenantOptions extends Omit<ClaimDueJobsOptions, "tenantId"> {
+  /** The tenants to visit — `listJobClaimTenants`, read once per poll. */
+  readonly tenantIds: readonly string[];
+  /** Where in `tenantIds` this poll starts; the caller carries `nextStartIndex` between polls. */
+  readonly startIndex?: number;
+  /**
+   * Runs each tenant's visit before its claim, inside the same transaction and tenant context —
+   * the cancellation reaper's per-tenant form, so it reaches the rows a confined session can see.
+   */
+  readonly beforeClaim?: (tx: PgConnection, tenantId: string) => Promise<void>;
+  /**
+   * Told about each tenant whose visit failed. **Required**: a visit runs under its own savepoint
+   * and is rolled back alone, so the poll goes on to the other tenants (ADR-0469) — and a failure
+   * that is survived must be said, or one tenant's broken queue would read exactly like an idle one.
+   */
+  readonly onTenantClaimFailed: (failure: TenantClaimFailure) => void;
+}
+
+/** One tenant's visit that raised and was rolled back to its savepoint. */
+export interface TenantClaimFailure {
+  readonly tenantId: string;
+  readonly error: unknown;
+  /**
+   * Whether the visit that failed was the tenant's first this poll — the one that runs
+   * `beforeClaim`. Only then was a reap rolled back with it: a tenant that filled its share in pass
+   * one and failed in pass two keeps everything its first, released visit committed, including the
+   * runs its reap swept, so a caller discarding those as rolled back would under-report a real reap.
+   */
+  readonly firstVisit: boolean;
+}
+
+/** The savepoint each tenant's visit runs under, so a raise costs that tenant alone. */
+export const JOB_CLAIM_TENANT_SAVEPOINT = "job_claim_tenant";
+
+export interface ClaimDueJobsPerTenantResult {
+  readonly claimed: readonly ClaimedJob[];
+  /** The tenants whose visit failed this poll and was rolled back; reported through the callback too. */
+  readonly failedTenants: readonly string[];
+  /** Where the next poll should start, so the head of the tenant list is not always served first. */
+  readonly nextStartIndex: number;
+  /** How many tenants the first pass asked — the poll's cost is four statements per tenant asked (the savepoint, the context, the claim, the release). */
+  readonly tenantsVisited: number;
+}
+
+/**
+ * Claims due job runs one tenant at a time, under each tenant's own context, so a session the queue's
+ * tenant-isolation policy confines can claim at all.
+ *
+ * Why not a platform claim arm. `meta.job_runs.tenant_id` is NOT NULL, so ADR-0332's
+ * `tenant_id IS NULL` write arm admits no row (ADR-0389, proven live); and an `UPDATE` arm on a bare
+ * GUC is a cross-tenant write route for any session able to call `set_config`, which is the shape
+ * ADR-0409 removed from `meta.operate_tenant_manifests`. The tenant is a fact about the row, so the
+ * claim takes it from the row's tenant — enumerated from `meta.tenants`, which has no RLS.
+ *
+ * **One transaction, four statements per tenant asked**, and the cost is stated rather than hidden: an
+ * idle poll over N tenants is `4N + 2` round trips (savepoint, context, claim, release — ADR-0469
+ * added the two savepoint statements). `set_config(…, true)` is transaction-local and
+ * re-settable, so the tenants share one `BEGIN`/`COMMIT`; the row locks the claims take are held only
+ * until that commit.
+ *
+ * **One savepoint per visit.** Without it, one tenant's raise — a reaper statement its rows refuse, a
+ * claim the database rejects — aborted the whole transaction, so every tenant's claims for that
+ * poll were lost and the next statement answered `25P02`: one broken queue stopped the fleet. Each
+ * visit is now `SAVEPOINT` … `RELEASE`, and a raise is `ROLLBACK TO` + `RELEASE` (the savepoint
+ * survives `ROLLBACK TO`, so it is released too — ADR-0360's measured rule), reported through the
+ * required `onTenantClaimFailed`, and the poll continues. A failed tenant is not asked again in
+ * pass two. If the rollback itself raises, the connection is unusable and the poll throws.
+ *
+ * Fairness. Pass one asks each tenant, starting at `startIndex` and rotating, for at most
+ * `ceil(limit / tenants)` runs, so one tenant's backlog cannot fill every slot; pass two gives any
+ * capacity left to the tenants that filled their share. `nextStartIndex` is one past the last tenant
+ * pass one asked, so a poll that stopped early resumes with the next tenant rather than the first.
+ */
+export async function claimDueJobsPerTenant(
+  conn: PgConnection,
+  options: ClaimDueJobsPerTenantOptions,
+): Promise<ClaimDueJobsPerTenantResult> {
+  const limit = options.limit ?? DEFAULT_LIMIT;
+  if (!Number.isInteger(limit) || limit < 1) throw new Error(`invalid limit: ${String(limit)}`);
+  const tenants = options.tenantIds;
+  for (const t of tenants) assertScopeTenantId(t);
+  const n = tenants.length;
+  if (n === 0) return { claimed: [], failedTenants: [], nextStartIndex: 0, tenantsVisited: 0 };
+  const start = (((options.startIndex ?? 0) % n) + n) % n;
+  const share = Math.max(1, Math.ceil(limit / n));
+  const {
+    tenantIds: _ignored,
+    startIndex: _start,
+    beforeClaim,
+    onTenantClaimFailed,
+    ...claimOpts
+  } = options;
+
+  return conn.transaction(async (tx) => {
+    const claimed: ClaimedJob[] = [];
+    const saturated: string[] = [];
+    const failed: string[] = [];
+    let visited = 0;
+    let nextStartIndex = start;
+    const claimFor = async (tenantId: string, cap: number, first: boolean): Promise<number> => {
+      await tx.query(`SAVEPOINT ${JOB_CLAIM_TENANT_SAVEPOINT}`);
+      let got: readonly ClaimedJob[];
+      try {
+        await tx.query(SET_TENANT_CONTEXT_SQL, [tenantId]);
+        if (first && beforeClaim !== undefined) await beforeClaim(tx, tenantId);
+        got = await claimDueJobs(tx, { ...claimOpts, limit: cap, tenantId });
+      } catch (error) {
+        await tx.query(`ROLLBACK TO SAVEPOINT ${JOB_CLAIM_TENANT_SAVEPOINT}`);
+        await tx.query(`RELEASE SAVEPOINT ${JOB_CLAIM_TENANT_SAVEPOINT}`);
+        failed.push(tenantId);
+        onTenantClaimFailed({ tenantId, error, firstVisit: first });
+        return -1;
+      }
+      await tx.query(`RELEASE SAVEPOINT ${JOB_CLAIM_TENANT_SAVEPOINT}`);
+      claimed.push(...got);
+      return got.length;
+    };
+    for (let i = 0; i < n && claimed.length < limit; i += 1) {
+      const index = (start + i) % n;
+      const tenantId = tenants[index] as string;
+      const cap = Math.min(share, limit - claimed.length);
+      const got = await claimFor(tenantId, cap, true);
+      visited += 1;
+      nextStartIndex = (index + 1) % n;
+      if (got === cap) saturated.push(tenantId);
+    }
+    for (const tenantId of saturated) {
+      if (claimed.length >= limit) break;
+      await claimFor(tenantId, limit - claimed.length, false);
+    }
+    return { claimed, failedTenants: failed, nextStartIndex, tenantsVisited: visited };
+  });
+}
+
+/**
  * Whether this connection can see the job queue at all.
  *
  * `meta.job_runs`, `meta.dead_letter_jobs` and `meta.job_costs` each carry exactly one `ALL`-scope
  * tenant-isolation policy and **no platform arm**, while the worker fleet is deliberately
  * cross-tenant — one fleet serves every tenant, with `tenant_id` riding back per row. Those two
- * facts only compose when the connection's role bypasses RLS, which for an ordinary deployment means
- * being the table's owner. As a non-owner with no tenant context, `claimDueJobs` returns **0 rows**
+ * facts only compose when Postgres exempts the connection's role from the table's policies, which
+ * for an ordinary deployment means being the table's owner — but *only* while the table does not
+ * carry `FORCE ROW LEVEL SECURITY`, which confines the owner too. As a role Postgres does not
+ * exempt, with no tenant context, `claimDueJobs` returns **0 rows**
  * and `executeJobRun` answers `not_claimable` — verified live — and neither is an error: an empty
  * claim is what an empty queue looks like, and `not_claimable` is what an already-finalized run
  * looks like. So a fleet that will never execute anything reads exactly like a fleet with nothing to
  * do.
  */
 export const JOB_QUEUE_VISIBILITY = [
-  /** The role bypasses RLS on this table (its owner, or `BYPASSRLS`): the claim sees every tenant. */
+  /**
+   * Postgres will not apply this table's policies to this role, so the claim sees every tenant.
+   *
+   * Deliberately *not* spelled "its owner, or `BYPASSRLS`", which is what this comment used to say
+   * and what the code used to compute: ownership is exempt until the table carries
+   * `FORCE ROW LEVEL SECURITY`, and then the owner is confined like anyone else. The exemption is
+   * `row_security_active`'s to decide, not this list's to enumerate.
+   */
   "visible",
   /** RLS confines this role, so an unscoped cross-tenant claim will match nothing, silently. */
   "confined_by_rls",
@@ -183,37 +390,65 @@ export interface JobQueueVisibilityReport {
  * Asks the catalog — rather than counting rows — whether this connection's role can serve the queue.
  *
  * Counting is the wrong question and that is the point: zero visible runs and zero existing runs are
- * the same observation, which is the ambiguity that let this go unnoticed. Ownership, `rolbypassrls`
- * and `relrowsecurity` are facts Postgres will state, so they are *asked for* (ADR-0330's rule) and
- * the answer is deterministic on an empty database and on a full one alike.
+ * the same observation, which is the ambiguity that let this go unnoticed. The answer is *asked for*
+ * (ADR-0330's rule) and is deterministic on an empty database and on a full one alike.
+ *
+ * It used to ask for ownership, `rolbypassrls` and `relrowsecurity` and then compose the verdict
+ * here from the first two — three facts Postgres will state, and the decision imitated, while
+ * citing the ADR that says not to. The composition omitted `relforcerowsecurity`, so an owner
+ * of a `FORCE ROW LEVEL SECURITY` table read `visible` while seeing none of its rows: measured live
+ * on PG 16.13 as the one divergent cell of six, and confirmed destructively — the owner's
+ * `DELETE … WHERE tenant_id IS NOT NULL` removed nothing, the confirm-absence `count(*)` also
+ * reported 0 because it reads through the same policy, and a `BYPASSRLS` role then counted both
+ * rows still present. That silent zero is the single thing this probe exists to catch, and the
+ * prose above described the code accurately while the code described the database wrongly.
+ * It now reads `sessionWouldBeConfined`, whose verdict is `row_security_active` — Postgres's own
+ * answer — so there is no composition here left to omit a column from.
  *
  * Intended for the boot path, beside the supervisor's own refusals: a worker fleet that cannot see
  * its queue should say so once, loudly, instead of polling in silence forever.
  */
+/**
+ * Who is asking, so the probe's sentence names the asker's own act and remedy (ADR-0469).
+ *
+ * The catalog question is the same for every cross-tenant reader of a tenant-isolated table; the
+ * sentence an operator reads is not. The replayer reused this probe and so told an operator that
+ * *"the job worker claims per tenant"* about the workflow projection tables — true of a different
+ * subsystem and naming a remedy that does not apply to them.
+ */
+export interface QueueVisibilitySubject {
+  /** What this reader does across tenants, as a noun phrase: "a cross-tenant claim". */
+  readonly act: string;
+  /** What an operator should know, or do, when the table's policies confine this role. */
+  readonly whenConfined: string;
+}
+
+export const JOB_WORKER_VISIBILITY_SUBJECT: QueueVisibilitySubject = {
+  act: "a cross-tenant claim",
+  whenConfined:
+    "The job worker claims per tenant under each tenant's own context (claimDueJobsPerTenant), " +
+    "which serves the queue for this role; granting it BYPASSRLS would end the confinement the " +
+    "serving role exists for (ADR-0424) and is not the remedy",
+};
+
 export async function probeJobQueueVisibility(
   conn: PgConnection,
-  options: { readonly schema?: string; readonly table?: string } = {},
+  options: {
+    readonly schema?: string;
+    readonly table?: string;
+    readonly subject?: QueueVisibilitySubject;
+  } = {},
 ): Promise<JobQueueVisibilityReport> {
+  const subject = options.subject ?? JOB_WORKER_VISIBILITY_SUBJECT;
   const schema = options.schema ?? DEFAULT_SCHEMA;
   if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   const table = options.table ?? "job_runs";
   if (!SCHEMA_RE.test(table)) throw new Error(`invalid table identifier: ${JSON.stringify(table)}`);
 
-  const result = await conn.query<{
-    role: unknown;
-    bypasses_rls: unknown;
-    is_owner: unknown;
-    rls_enabled: unknown;
-  }>(
-    `SELECT current_user AS role,
-            COALESCE((SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user), false) AS bypasses_rls,
-            pg_catalog.pg_get_userbyid(c.relowner) = current_user AS is_owner,
-            c.relrowsecurity AS rls_enabled
-       FROM pg_class c
-       JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = $1 AND c.relname = $2`,
-    [schema, table],
-  );
+  const result = await conn.query<SessionPolicyVisibilityRow>(SESSION_POLICY_VISIBILITY_QUERY, [
+    schema,
+    table,
+  ]);
   const row = result.rows[0];
   if (row === undefined) {
     return {
@@ -224,10 +459,9 @@ export async function probeJobQueueVisibility(
       detail: `${schema}.${table} does not exist`,
     };
   }
-  const role = str(row.role);
-  const isOwner = row.is_owner === true;
-  const bypassesRls = row.bypasses_rls === true;
-  if (row.rls_enabled !== true) {
+  const v = parseSessionPolicyVisibility(row);
+  const { role, isOwner, bypassesRls } = v;
+  if (!v.rlsEnabled) {
     return {
       visibility: "unguarded",
       role,
@@ -236,15 +470,15 @@ export async function probeJobQueueVisibility(
       detail: `row-level security is disabled on ${schema}.${table}, so nothing confines a tenant's rows`,
     };
   }
-  if (isOwner || bypassesRls) {
+  if (!sessionWouldBeConfined(v)) {
     return {
       visibility: "visible",
       role,
       isOwner,
       bypassesRls,
       detail:
-        `'${role}' ${isOwner ? "owns" : "bypasses RLS on"} ${schema}.${table}, so a cross-tenant ` +
-        "claim sees every tenant's runs",
+        `'${role}' is exempt from ${schema}.${table}'s policies (${sessionPolicyVisibilityReason(v)}), ` +
+        `so ${subject.act} sees every tenant's rows`,
     };
   }
   return {
@@ -253,37 +487,61 @@ export async function probeJobQueueVisibility(
     isOwner,
     bypassesRls,
     detail:
-      `'${role}' neither owns nor bypasses RLS on ${schema}.${table}, and the table has only a ` +
-      "tenant-isolation policy — so a cross-tenant claim with no app.current_tenant_id set matches " +
-      "nothing and every poll reports an empty queue. Connect as the table's owner, or grant the " +
-      "role BYPASSRLS",
+      `Postgres will apply ${schema}.${table}'s policies to '${role}' ` +
+      `(${sessionPolicyVisibilityReason(v)}), and the table has only a tenant-isolation policy — so ` +
+      `${subject.act} with no app.current_tenant_id set matches nothing. ` +
+      (v.rlsForced && isOwner
+        ? "Owning the table is not enough here: FORCE ROW LEVEL SECURITY confines the owner too. "
+        : "") +
+      subject.whenConfined,
   };
 }
 
-/** Hands a claimed-but-unexecuted job back for immediate re-claim (scoped to the owning worker). */
+/**
+ * Hands a claimed-but-unexecuted job back for immediate re-claim (scoped to the owning worker).
+ *
+ * Under the run's own tenant context, with `tenant_id` in the predicate too. `meta.job_runs` carries
+ * one `ALL`-scope tenant-isolation policy, so without the context a session that policy confines —
+ * the shipped serving role, ADR-0424 — matched 0 rows silently and the claim was not released; the
+ * predicate keeps an exempt session (the owner opt-out) to the same one row. The tenant travels from
+ * `ClaimedJob.tenantId` through `JobClaimer.release`, which is what made it a contract change across
+ * the timer, activity and job paths rather than a parameter here.
+ */
 export async function releaseJobClaim(
   conn: PgConnection,
-  options: { readonly jobId: string; readonly workerId: string; readonly schema?: string },
+  options: {
+    readonly jobId: string;
+    readonly workerId: string;
+    readonly tenantId: string;
+    readonly schema?: string;
+  },
 ): Promise<void> {
   const schema = options.schema ?? DEFAULT_SCHEMA;
   if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
-  await conn.query(
-    `UPDATE ${schema}.job_runs
-        SET claimed_by = NULL, claim_expires_at = NULL
-      WHERE run_id = $1 AND claimed_by = $2 AND status = 'pending'`,
-    [options.jobId, options.workerId],
+  await withTenantContext(conn, options.tenantId, (tx) =>
+    tx.query(
+      `UPDATE ${schema}.job_runs
+          SET claimed_by = NULL, claim_expires_at = NULL
+        WHERE run_id = $1 AND claimed_by = $2 AND status = 'pending' AND tenant_id = $3::uuid`,
+      [options.jobId, options.workerId, options.tenantId],
+    ),
   );
 }
 
 /**
- * Extends the lease on a job this worker still holds (for a slow handler). Returns `true`
- * only if the row updated — still `pending` AND still owned; `false` means the lease was lost.
+ * Extends the lease on a job this worker still holds (for a slow handler). Returns `true` only if the
+ * row updated — still `pending` AND still owned; `false` means the lease was lost.
+ *
+ * Scoped for `releaseJobClaim`'s reason. Unscoped, a confined session answered `false` — *the lease
+ * was lost* — for a lease the worker still held, so every slow handler was re-claimed by another
+ * replica while it ran and executed twice.
  */
 export async function renewJobClaim(
   conn: PgConnection,
   options: {
     readonly jobId: string;
     readonly workerId: string;
+    readonly tenantId: string;
     readonly now: string;
     readonly leaseMs?: number;
     readonly schema?: string;
@@ -294,11 +552,13 @@ export async function renewJobClaim(
   const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
   if (!Number.isInteger(leaseMs) || leaseMs < 1) throw new Error(`invalid leaseMs: ${String(leaseMs)}`);
   const claimExpiresAt = new Date(new Date(options.now).getTime() + leaseMs).toISOString();
-  const result = await conn.query(
-    `UPDATE ${schema}.job_runs
-        SET claim_expires_at = $3::timestamptz
-      WHERE run_id = $1 AND claimed_by = $2 AND status = 'pending'`,
-    [options.jobId, options.workerId, claimExpiresAt],
+  const result = await withTenantContext(conn, options.tenantId, (tx) =>
+    tx.query(
+      `UPDATE ${schema}.job_runs
+          SET claim_expires_at = $3::timestamptz
+        WHERE run_id = $1 AND claimed_by = $2 AND status = 'pending' AND tenant_id = $4::uuid`,
+      [options.jobId, options.workerId, claimExpiresAt, options.tenantId],
+    ),
   );
   return (result.rowCount ?? 0) > 0;
 }

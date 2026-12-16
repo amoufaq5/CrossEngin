@@ -1,8 +1,10 @@
 "use client";
 
-import { useState, type FormEvent, type ReactElement } from "react";
+import Link from "next/link";
+import { useEffect, useState, type FormEvent, type ReactElement } from "react";
 
-import { NEXT_PARAM, safeNextPath } from "@/lib/session";
+import { ssoNotice } from "@/lib/oidc-notice";
+import { NEXT_PARAM, REQUEST_ACCESS_PATH, safeNextPath, signOutNotice } from "@/lib/session";
 
 /**
  * One generic failure. The API refuses to distinguish an unknown email from a wrong password
@@ -17,6 +19,42 @@ export default function LoginPage(): ReactElement {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Read after mount, from `window.location`, for the same static-prerender reason as `next` below.
+  const [signedOutNotice, setSignedOutNotice] = useState<string | null>(null);
+  const [ssoBusy, setSsoBusy] = useState(false);
+  useEffect(() => {
+    setSignedOutNotice(signOutNotice(window.location.search) ?? ssoNotice(window.location.search));
+  }, []);
+
+  // Single sign-on (ADR-0490). Needs only the workspace: the API answers that workspace's identity
+  // provider, and this page then hands the whole browser to it. A deployment that does not serve
+  // SSO answers "not available" here, which is the one round trip a person pays to learn it.
+  async function startSso(): Promise<void> {
+    if (ssoBusy || busy) return;
+    if (tenant.trim() === "") {
+      setError("Enter the workspace first, then choose single sign-on.");
+      return;
+    }
+    setSsoBusy(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const res = await fetch("/api/auth/oidc/start", {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({ tenant, next: safeNextPath(params.get(NEXT_PARAM)) }),
+      });
+      const body = (await res.json().catch(() => null)) as { authorizationUrl?: unknown; error?: unknown } | null;
+      if (res.ok && typeof body?.authorizationUrl === "string") {
+        window.location.href = body.authorizationUrl;
+        return;
+      }
+      setError(typeof body?.error === "string" ? body.error : "Single sign-on could not be started.");
+    } catch {
+      setError("Could not reach the server. Check your connection and try again.");
+    }
+    setSsoBusy(false);
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -39,7 +77,8 @@ export default function LoginPage(): ReactElement {
     }
 
     if (!res.ok) {
-      const detail = res.status === 502 ? "The API is not reachable. Try again shortly." : REFUSED;
+      const detail =
+        res.status === 502 || res.status === 504 ? "The API is not reachable. Try again shortly." : REFUSED;
       setError(detail);
       setPassword("");
       setBusy(false);
@@ -72,6 +111,12 @@ export default function LoginPage(): ReactElement {
         <form onSubmit={(e) => void submit(e)} className="card p-6">
           <h1 className="text-lg font-bold text-ink">Sign in</h1>
           <p className="mt-1 text-xs text-ink-faint">Use your workspace credentials.</p>
+
+          {signedOutNotice !== null && (
+            <p className="mt-4 rounded-md bg-amber-50 p-3 text-xs text-amber-800" role="status">
+              {signedOutNotice}
+            </p>
+          )}
 
           <div className="mt-5 space-y-5">
             <div>
@@ -138,7 +183,25 @@ export default function LoginPage(): ReactElement {
           <button type="submit" disabled={busy} className="btn-primary mt-6 w-full">
             {busy ? "Signing in…" : "Sign in"}
           </button>
+          <button
+            type="button"
+            disabled={busy || ssoBusy}
+            onClick={() => void startSso()}
+            className="btn-ghost mt-3 w-full"
+          >
+            {ssoBusy ? "Redirecting…" : "Sign in with single sign-on"}
+          </button>
+          <p className="mt-1 text-center text-xs text-ink-faint">Uses only the workspace above.</p>
         </form>
+
+        {/* Offered whether or not this deployment takes requests: the page itself asks the API and
+            says "not open" when it does not, which is one round trip a visitor pays to learn it. */}
+        <p className="mt-4 text-center text-xs text-ink-faint">
+          No workspace yet?{" "}
+          <Link href={REQUEST_ACCESS_PATH} className="font-medium text-brand-600 hover:text-brand-700">
+            Request access
+          </Link>
+        </p>
       </div>
     </div>
   );

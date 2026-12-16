@@ -12,12 +12,28 @@ const DEFAULT_SCHEDULER: IntervalScheduler = {
 };
 
 /**
- * The actors an unattended deletion runs as. Exported because `cli.ts` checks four-eyes against the
- * *resolved* pair — `--deletion-runner-executed-by system:retention-policy` alone would otherwise pass
- * the flag check and then throw at the runner's construction, i.e. at boot.
+ * The actor an unattended deletion executes as. There is no approver default any more (H-05): the
+ * approver is the principal who verified each request, read from the request itself, so a
+ * configured approver string — which nobody authenticated — no longer exists to default.
  */
 export const DEFAULT_DELETION_EXECUTED_BY = "system:deletion-runner";
-export const DEFAULT_DELETION_APPROVED_BY = "system:retention-policy";
+
+/**
+ * The tombstone kind an unattended deletion claims, given what the deployment declared a verified
+ * request reaches (`--deletion-subject-scope`).
+ *
+ * One member, because `subject` is refused at parse — nothing in this platform scopes an erasure to
+ * a data subject. A map rather than the literal inline, so the day that becomes possible the second
+ * kind lands here and the compiler asks for it, instead of a second `kind:` appearing beside a
+ * condition somewhere in `node.ts`. The runner previously answered this question by hardcoding
+ * `data_subject_erasure`, which the pipeline now refuses at its `input` stage: it destroys every
+ * table carrying the tenant's id and drops its schema, which is not one subject's erasure.
+ *
+ * Typed as `TombstoneKind` by its consumer rather than imported here, so this module keeps its rule
+ * of importing no `tenant-lifecycle` (see `DeletionRunnerLike` below).
+ */
+export const TENANT_WIDE_KIND_BY_SCOPE: Readonly<Record<"tenant", "tenant_deletion">> =
+  Object.freeze({ tenant: "tenant_deletion" });
 
 /** Consecutive non-advancing sweep attempts that make a stall a condition rather than a blip. */
 export const DEFAULT_SWEEP_STALL_ATTEMPTS = 3;
@@ -45,7 +61,43 @@ export interface TombstoneSweepPage {
     readonly relatedDeletionRequestId: string | null;
     readonly detail: string;
   }[];
+  /**
+   * Rows the store could not represent — read, not verified, and deliberately not expressible as a
+   * finding above: that shape carries a `verifyStoredEvidence` result and a reference state, and
+   * neither can be computed for a row nobody could read. `examined` counts only the verified ones,
+   * so a page is clean when **both** lists are empty and not when the findings alone are.
+   *
+   * Structural like the rest of this mirror, so the file still imports no store type — which also
+   * means it does not import `UnreadableRow`, and the two fields are spelled out instead.
+   */
+  readonly unreadable: readonly {
+    readonly identity: string | null;
+    readonly detail: string;
+  }[];
   readonly nextAfterTombstoneId: string | null;
+}
+
+/**
+ * One page of the Article 12(3) sweep (ADR-0387). Structural, so this file imports no store type.
+ *
+ * `findings` is declared `unknown[]` because this layer **counts** them and never renders one: each
+ * finding's sentence has exactly one producer, the reconciler's required `onDeadlineFinding`, and a
+ * second renderer here would be the duplicated log line that increment converged (ADR-0288). The
+ * four fields beside it are the half a reader cannot infer from the findings — how far the sweep
+ * looked, how much of it it could not read, whether it reached the end, and the horizon it judged
+ * against.
+ *
+ * `unreadable` is `TombstoneSweepPage`'s field and this mirror had dropped it with the page it
+ * mirrors: a sweep where nothing was assessable reported `{examined: 0, complete: true, findings:
+ * []}`, which is byte-identical to a healthy deployment with no pending requests. A clean page is
+ * one where **both** lists are empty, not the findings alone.
+ */
+export interface DeadlineSweepPage {
+  readonly examined: number;
+  readonly unreadable: number;
+  readonly complete: boolean;
+  readonly warningDays: number;
+  readonly findings: readonly unknown[];
 }
 
 /**
@@ -192,7 +244,28 @@ export interface StrandedReconcilerLike {
     readonly limit?: number;
     readonly afterTombstoneId?: string | null;
   }): Promise<TombstoneSweepPage>;
+  /**
+   * The fourth direction: every request whose Article 12(3) standing is a finding (ADR-0387).
+   *
+   * Optional for the same reason the two above are — the scheduler is wired against a structural
+   * mirror — and it reports nothing through this return value: the findings leave through the
+   * reconciler's own required `onDeadlineFinding`, so a deployment that offers the method gets the
+   * sentences whether or not it reads the page. What comes back is the **coverage**.
+   */
+  auditDeadlines?(limit?: number): Promise<DeadlineSweepPage>;
 }
+
+/**
+ * How often the Article 12(3) sweep runs when nothing configures it: about once an hour, derived
+ * from the tick the deployment did configure.
+ *
+ * Derived rather than a tick count, because the right cadence is a property of *time* and the tick
+ * is not: `--deletion-runner-ms` is set anywhere from a second to minutes, so one constant would be
+ * every-tick on a slow deployment and 1,200-an-hour on a fast one. Hourly is two orders of
+ * magnitude finer than the quantity being watched — an Article 12(3) horizon is days — and it is
+ * the figure at which repeating a standing finding stays readable.
+ */
+export const DEADLINE_SWEEP_TARGET_MS = 3_600_000;
 
 export interface DeletionSchedulerOptions {
   readonly runner: DeletionRunnerLike;
@@ -259,6 +332,34 @@ export interface DeletionSchedulerOptions {
    * either way (ADR-0313); this callback is for what was found.
    */
   readonly onAuditFindings?: (findings: readonly AuditFinding[]) => void | Promise<void>;
+  /**
+   * How often the Article 12(3) sweep runs, as a multiple of ticks. Default: hourly, derived from
+   * `intervalMs` (`DEADLINE_SWEEP_TARGET_MS`).
+   *
+   * **Its own cadence rather than `auditEveryTicks`, on the cost argument that knob itself makes.**
+   * That pass re-reads and re-hashes every completed request's tombstone; this one is two
+   * index-ordered reads against `deadline_at` and `rejected_at`. Sharing the knob would be the
+   * worse of two mistakes in either direction: at the audit's cadence the cheap pass runs far too
+   * rarely, and at this one the expensive pass runs far too often.
+   *
+   * **And defaulted on rather than off, which is the opposite of `auditEveryTicks` and is the
+   * decision.** There, off is the status quo — a deployment that never audited loses nothing. Here
+   * off *is* the defect: nothing in the workspace detected an Article 12(3) breach before ADR-0387,
+   * so a pass nobody opts into would leave every deployment exactly where it was, which is the
+   * defect restated as a default (ADR-0364's addendum). A malformed explicit value falls back to
+   * the derived cadence for the same reason, where `auditEveryTicks` reads one as off.
+   */
+  readonly deadlineEveryTicks?: number;
+  /**
+   * The Article 12(3) sweep's coverage, reported **every** time it runs, including when it found
+   * nothing.
+   *
+   * ADR-0367's `declares` arm and ADR-0372's rule: a bounded reading that says how far it looked is
+   * honest where silence is not, and "no request is late" cannot be inferred from the absence of a
+   * log line — least of all here, where the absence is also what a sweep that is not running looks
+   * like. The findings are **not** re-reported through this; see `DeadlineSweepPage.findings`.
+   */
+  readonly onDeadlineSweep?: (page: DeadlineSweepPage) => void | Promise<void>;
   /**
    * The tombstone sweep's findings (ADR-0327), reported separately because they are a different
    * fact: an `AuditFinding` names a completed *request* whose proof no longer stands up, while these
@@ -507,6 +608,66 @@ export class DeletionScheduler {
     } catch (err) {
       this.opts.onError?.(err);
     }
+    // A fourth, and **outside `auditOnce` deliberately**: that method returns early unless
+    // `auditEveryTicks` is configured, which defaults to never, so a deadline pass placed inside it
+    // would be dark on every deployment that had not opted into the expensive audit — the two
+    // conditions have nothing to do with each other. Its own `try` for the reason the other three
+    // have theirs.
+    try {
+      await this.deadlineOnce();
+    } catch (err) {
+      this.opts.onError?.(err);
+    }
+  }
+
+  /**
+   * The Article 12(3) sweep (ADR-0387), on its own hourly-by-default cadence.
+   *
+   * Two reads: the unanswered requests ordered by the deadline in force, and the refusals recorded
+   * after theirs. Neither is index-*ordered*, which this comment used to claim — measured on
+   * PG 16.13 at 60k rows, both sort, the waiting read is a sequential scan plus a sort at a small
+   * waiting population (`idx_gdpr_deletion_deadline` reports `idx_scan = 0` there, so after
+   * ADR-0387 that index still has no reader on a deployment with a handful of pending requests),
+   * and `rejected_at` carries no index at all. The separate, more frequent cadence rests on the
+   * per-row tombstone re-hash the completed audit does and this pass does not; it does not rest on
+   * the SQL, whose heap reads are the same order as that audit's. The findings leave through the reconciler's own reporter as it
+   * assesses each row, so this method's whole product is the coverage — which is why it reports
+   * even when the page is clean, and why a reconciler offering no `auditDeadlines` reports nothing
+   * at all rather than an empty page (ADR-0331: nothing was established, so nothing is claimed).
+   */
+  private async deadlineOnce(): Promise<void> {
+    const every = this.deadlineEveryTicks();
+    if (every === 0 || this.ticks % every !== 0) return;
+    const sweep = this.opts.reconciler?.auditDeadlines;
+    if (sweep === undefined) return;
+    const page = await sweep.call(this.opts.reconciler, this.opts.auditLimit);
+    await this.opts.onDeadlineSweep?.(page);
+  }
+
+  /**
+   * The sweep's cadence in ticks, derived from the interval when nothing configures it.
+   *
+   * A configured value must be a positive integer; anything else falls back to the derived cadence
+   * rather than to off, because off is the condition this pass exists to end and silently restoring
+   * it is the wrong direction to fail in. **No flag sets it** — `deadlineEveryTicks` has zero
+   * producers, so the cadence on every deployment is the derived one and the malformed-value arm is
+   * reachable only from a direct constructor caller. That is stronger than the claim this comment
+   * used to make, which was that the CLI validated a flag; there is none to validate.
+   */
+  private deadlineEveryTicks(): number {
+    const configured = this.opts.deadlineEveryTicks;
+    if (configured !== undefined && Number.isInteger(configured) && configured >= 1) {
+      return configured;
+    }
+    // A degenerate interval is read as *every tick* and not as a large multiple, because the
+    // division is what makes that distinction invisible: `3_600_000 / 0` is `Infinity` and
+    // `/ NaN` is `NaN`, and `ticks % Infinity` is never 0 — so the pass would be **silently off**
+    // for a deployment whose interval is wrong, which is the one direction this method exists to
+    // refuse. Measured both arms; the CLI floors `--deletion-runner-ms` at 1000, so this is
+    // reachable only from a direct constructor caller, which is exactly who the guard is for.
+    const derived = Math.round(DEADLINE_SWEEP_TARGET_MS / this.opts.intervalMs);
+    if (!Number.isFinite(derived)) return 1;
+    return Math.max(1, derived);
   }
 
   /**

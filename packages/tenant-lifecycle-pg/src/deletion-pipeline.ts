@@ -1,6 +1,9 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
 import {
+  SELF_EXEMPTION_BY_DISPOSITION,
   assembleTombstone,
+  requiredSubsystemsFor,
+  tenantWideErasureRefusal,
   type ActionTrigger,
   type AssemblyRefusal,
   type DeletionCapabilities,
@@ -20,6 +23,7 @@ import {
   transitionWasLegal,
 } from "./lifecycle-event-store.js";
 import {
+  DELETION_PIPELINE_PRIVILEGES,
   eraseSharedTablesWithin,
   sharedTableErasureAttestation,
   sharedTableErasureScope,
@@ -80,7 +84,31 @@ export const PIPELINE_REFUSAL_STAGES = [
    * about work this pipeline performs itself.
    */
   "input",
+  /**
+   * The transaction could not be opened at all (ADR-0477), so nothing in it ran — the connection's
+   * `transaction` failed before it invoked the callback. Its own stage because it is a fact about
+   * the deletion's **connection**, not about the request or the data: the owner credential is wrong,
+   * the role is gone, the database is down. Before it existed such a failure escaped as an unknown
+   * throw and the runner filed the request `aborted`, stranding it `in_progress` for a human, though
+   * provably nothing had been attempted.
+   */
+  "connect",
+  /**
+   * Inside the transaction and **before the first destructive statement** (ADR-0477): the schema
+   * erasure's own refusals asked ahead of the shared-table `DELETE`s, through a caller-injected
+   * `PipelinePreflightWithin`, so a deployment-fixable refusal there releases the request rather
+   * than rolling back a full erasure and rejecting it.
+   */
+  "preflight",
   "erase",
+  /**
+   * The tenant's objects in object storage (ADR-0487), erased through `ObjectStorageEraser` after
+   * both database erasures and before the proof is assembled. Its own stage because it is the one
+   * step that is **not transactional**: a refusal here rolls the database back and cannot roll the
+   * objects back, so "nothing was destroyed" is not true of it — some objects may be gone.
+   * Retryable all the same, because an erasure is idempotent and the request is still owed.
+   */
+  "objects",
   "assemble",
   "store",
 ] as const;
@@ -91,6 +119,135 @@ export interface PipelineRefusal {
   readonly reason: string;
   readonly detail: string;
 }
+
+/**
+ * Every reason the `input` stage refuses with, so a total map over refusal reasons
+ * (`DELETION_REFUSAL_RETRYABILITY`, ADR-0453) has a vocabulary to be total over. Both producers are
+ * typed `InputPipelineRefusal`, whose `reason` is this union rather than `PipelineRefusal`'s free
+ * string — so a sixth reason pushed there without being added here is a compile error, by the type
+ * of the array and not by a `satisfies` an author could leave off.
+ */
+export const PIPELINE_INPUT_REFUSAL_REASONS = [
+  "performed_subsystem_attested",
+  "performed_subsystem_self_exempted",
+  "kind_claims_a_narrower_subject",
+  "subject_named_on_a_tenant_wide_erasure",
+  "tenant_state_unresolvable",
+  "declared_subsystem_unattested",
+] as const;
+export type PipelineInputRefusalReason = (typeof PIPELINE_INPUT_REFUSAL_REASONS)[number];
+
+/** A refusal of the `input` stage, narrowed to that stage's vocabulary. */
+type InputPipelineRefusal = PipelineRefusal & {
+  readonly stage: "input";
+  readonly reason: PipelineInputRefusalReason;
+};
+
+/** The `connect` stage's one reason. */
+export const PIPELINE_CONNECT_REFUSAL_REASONS = ["owner_connection_unavailable"] as const;
+export type PipelineConnectRefusalReason = (typeof PIPELINE_CONNECT_REFUSAL_REASONS)[number];
+
+/** The `objects` stage's one reason (ADR-0487): the object store refused or did not answer. */
+export const PIPELINE_OBJECTS_REFUSAL_REASONS = ["object_erasure_failed"] as const;
+export type PipelineObjectsRefusalReason = (typeof PIPELINE_OBJECTS_REFUSAL_REASONS)[number];
+
+/**
+ * What an object-storage erasure reports: every object of the tenant is gone from `bucket`, and
+ * these are the figures for the files it removed. The figure is the eraser's to make durable: a
+ * retry after a rollback finds the objects gone and must still report what an earlier attempt
+ * erased (ADR-0487 counts the files that were available, from rows the rollback restored).
+ * Throws when the store refused or still lists an object.
+ */
+export interface ObjectStorageErasure {
+  readonly bucket: string;
+  readonly fileCount: number;
+  readonly storageBytes: number;
+  readonly erasedAt: string;
+}
+
+/**
+ * The third structural seam, beside `SchemaEraserWithin` and `PipelinePreflightWithin` (ADR-0487):
+ * the object store's client lives in `@crossengin/files-s3`, which this package does not depend on.
+ *
+ * **It is called inside the deletion's transaction and outside its atomicity.** Placed after both
+ * database erasures have run and passed every refusal they can raise — so a deletion that refuses
+ * for a reason the erasures decide never touches an object — and before the proof is assembled.
+ * What it cannot be is rolled back: a failure after it (an assembly refusal, a failed store, a lost
+ * connection) rolls the database back with the objects already gone. That is the one place this
+ * pipeline's "either both or neither" does not hold, and it is stated rather than hidden: the
+ * request is released and the retry erases nothing new and attests the files that were available,
+ * because the eraser reads them from rows the rollback restored rather than from the listing.
+ * An eraser must only **read** those rows: this transaction has already deleted them and holds
+ * their locks, so a write from another connection would wait on it while it waits on the eraser.
+ *
+ * Present, `object_storage` is a subsystem this pipeline performs: a caller's attestation for it is
+ * refused and the self-exempting dispositions are refused, exactly as for the two subsystems it
+ * performs unconditionally.
+ */
+export type ObjectStorageEraser = (tenantId: string) => Promise<ObjectStorageErasure>;
+
+/**
+ * The `preflight` stage's vocabulary (ADR-0477): what `PipelinePreflightWithin` may answer.
+ *
+ * Every one is established **before the first destructive statement**, which is what lets
+ * `DELETION_REFUSAL_RETRYABILITY` mark them `retry` without breaking its type rule — the same
+ * conditions raised later by the schema eraser are typed `final` there and stay so, because by then
+ * the shared erasure has deleted.
+ *
+ * - `schema_name_refused`: the tenant's schema name, resolved from this deployment's prefix, is not
+ *   one the eraser will drop (`not_a_tenant_schema` / `schema_not_this_tenant` asked early). A
+ *   prefix is configuration.
+ * - `schema_not_droppable`: the deletion connection's role does not own or inherit the schema's
+ *   owner, so `DROP SCHEMA` would raise `42501` — after the shared erasure, as an unknown throw that
+ *   stranded the request. A grant the deployment makes.
+ * - `external_dependents`: the trial cascade, run here under the per-tenant lock, would reach
+ *   objects outside the schema. An object an operator can drop.
+ * - `preflight_failed`: the preflight itself threw; nothing destructive had run. The throw is re-raised
+ *   as a `DeletionPipelineAborted` carrying this refusal — a throw may leave the transaction aborted,
+ *   so it cannot be returned for a COMMIT — and the runner, which reads an aborted pipeline as a
+ *   proven rollback, releases the request rather than stranding it.
+ */
+export const PIPELINE_PREFLIGHT_REFUSAL_REASONS = [
+  "schema_name_refused",
+  "schema_not_droppable",
+  "external_dependents",
+  "preflight_failed",
+] as const;
+export type PipelinePreflightRefusalReason = (typeof PIPELINE_PREFLIGHT_REFUSAL_REASONS)[number];
+
+/**
+ * Checks the schema erasure can be expected to pass, run inside the deletion's transaction before
+ * the shared-table erasure's first `DELETE` (ADR-0477).
+ *
+ * Injected for `SchemaEraserWithin`'s reason: the schema erasure lives in `operate-runtime-pg`,
+ * which this package does not depend on. A preflight must **write nothing that commits** — a probe
+ * that trial-drops inside a savepoint and rolls back is the expected shape — and it answers refusals
+ * rather than throwing; a throw is converted to `preflight_failed`.
+ *
+ * It does not replace the eraser's own checks, which still run under the same lock and stay `final`:
+ * an object created against a tenant table between the preflight and the drop is still refused, and
+ * the cost of the preflight is a second trial cascade per deletion, which happens once per tenant.
+ */
+export interface PipelinePreflightWithin {
+  (
+    tx: PgConnection,
+    tenantId: string,
+  ): Promise<readonly { readonly reason: PipelinePreflightRefusalReason; readonly detail: string }[]>;
+}
+
+/**
+ * The schema eraser's refusal vocabulary, **restated** at the seam because this package must not
+ * depend on `operate-runtime-pg`, whose `ERASURE_REFUSAL_REASONS` it mirrors.
+ * `apps/operate-server`, which imports both, asserts the two are equal, so a fifth reason added
+ * there fails a test rather than reaching `DELETION_REFUSAL_RETRYABILITY` as an unknown string.
+ */
+export const SCHEMA_ERASER_REFUSAL_REASONS = [
+  "not_a_tenant_schema",
+  "schema_not_this_tenant",
+  "four_eyes_violated",
+  "external_dependents",
+] as const;
+export type SchemaEraserRefusalReason = (typeof SCHEMA_ERASER_REFUSAL_REASONS)[number];
 
 /** The slice of the erasure this pipeline needs, so it imports no `operate-runtime-pg` types. */
 export interface SchemaEraserWithin {
@@ -130,6 +287,15 @@ type SchemaErasure = Awaited<ReturnType<SchemaEraserWithin>>;
  * attestation either. The two cannot drift apart, which is the property a second hand-written list
  * does not have — and is the lesson of `needsAuditEmitter` (ADR-0327), where a flag was missing from
  * both copies of itself and the per-flag test over the list could not see it.
+ *
+ * There **is** such a second list, and it is not here: `PIPELINE_ERASES_UNCONDITIONALLY` in
+ * `@crossengin/tenant-lifecycle` spells the same fact so `DeletionCapabilitiesSchema` can refuse a
+ * self-exempting declaration at parse time, where a deployment meets it at boot rather than at its
+ * first tenant deletion. It cannot read this derivation — that package is the one this imports, so a
+ * runtime import back is a cycle — so the only fence across the edge is a test on *this* side, and
+ * `deletion-pipeline.test.ts` asserts its non-null keys equal `PIPELINE_PERFORMED_SUBSYSTEMS`. Same
+ * relationship `pg-column-coverage.ts` has to `META_TABLES`: a second spelling that cannot be
+ * eliminated, pinned by reading the other side rather than trusted to stay in step.
  */
 const ATTESTERS = {
   tenant_schema: tenantSchemaAttestation,
@@ -179,9 +345,12 @@ export interface DeleteTenantInput {
    * the deadline is computed from the deployment rather than accepted from the body, and so is this.
    *
    * Every subsystem in `PIPELINE_PERFORMED_SUBSYSTEMS` must be declared `erases` or `retains` here.
-   * `absent` is refused rather than honoured, because the pipeline erases those subsystems whatever
-   * the declaration says, and a proof silent about a place it just destroyed data is ADR-0317's
-   * defect with a configuration file in front of it.
+   * The two **self-exempting** dispositions are refused rather than honoured — `absent` claims the
+   * deployment does not have the subsystem, `present_not_erased` claims this deletion left its data
+   * in place — because the pipeline erases those subsystems whatever the declaration says, and a
+   * proof silent about a place it just destroyed data is ADR-0317's defect with a configuration file
+   * in front of it. Which dispositions those are is `SELF_EXEMPTION_BY_DISPOSITION`'s answer and not
+   * a list here; see `inputRefusals`.
    */
   readonly capabilities: DeletionCapabilities;
   /**
@@ -217,6 +386,19 @@ export interface DeleteTenantInput {
    * which ADR-0321's runner records as `aborted` and leaves `in_progress` for a human.
    */
   readonly bootSchema: BootSchemaDeletionInput;
+  /**
+   * The schema erasure's refusals asked early (ADR-0477), before the first destructive statement.
+   * Optional so the two call sites in `node.ts` compile until they pass one; absent, the pipeline
+   * behaves exactly as before — a schema refusal arrives from the eraser after the shared `DELETE`s,
+   * typed `final`, and a `42501` from an undroppable schema strands the request.
+   */
+  readonly preflight?: PipelinePreflightWithin;
+  /**
+   * The tenant's object-storage erasure (ADR-0487), present exactly when the deployment has object
+   * storage. Absent, `object_storage` is not a subsystem this pipeline performs and is governed by
+   * the declaration alone — which is how every deployment without storage behaves.
+   */
+  readonly objectStorage?: ObjectStorageEraser;
   readonly clock?: () => Date;
   /**
    * Where to record the `… -> deleted` transition, and what to say about it.
@@ -354,14 +536,49 @@ function eraseRefusals(
 }
 
 /**
+ * The subsystems this deletion erases itself: the two it always performs, and `object_storage`
+ * when an eraser is supplied (ADR-0487).
+ */
+function performedSubsystemsFor(input: DeleteTenantInput): ReadonlySet<DeletionSubsystem> {
+  return new Set<DeletionSubsystem>([
+    ...PIPELINE_PERFORMED_SUBSYSTEMS,
+    ...(input.objectStorage !== undefined ? (["object_storage"] as const) : []),
+  ]);
+}
+
+/**
+ * The detail an `objects` refusal carries: the error's class and, for an object store answer, its
+ * status code — never its message, which for a transport error can name a host and for a store
+ * error has been seen to echo a key.
+ */
+function objectErasureCause(err: unknown): string {
+  if (typeof err === "object" && err !== null) {
+    const named = err as { readonly name?: unknown; readonly status?: unknown; readonly code?: unknown };
+    const name = typeof named.name === "string" ? named.name : "Error";
+    const status = typeof named.status === "number" ? ` ${named.status.toString()}` : "";
+    const code = typeof named.code === "string" && /^[A-Za-z_]{1,64}$/.test(named.code) ? ` ${named.code}` : "";
+    return `${name}${status}${code}`;
+  }
+  return "unknown";
+}
+
+/**
  * Everything refusable about the *input*, settled before the transaction opens.
  *
  * Both refusals are the caller claiming something about a subsystem this pipeline performs itself, and
  * answering them here rather than mid-transaction means they cost nothing and destroy nothing.
+ *
+ * That second clause is the whole value and was measurably untrue for one disposition: a
+ * `present_not_erased` declaration on a performed subsystem slipped a `!== "absent"` check here and
+ * was refused downstream by `assembleTombstone`, which raises inside the transaction — 200
+ * statements, the tenant's tables under `ACCESS EXCLUSIVE` and a full `count(*)`, then a rollback.
+ * So the predicate reads `SELF_EXEMPTION_BY_DISPOSITION`, which is the contracts package's own total
+ * map over the dispositions, and a fifth disposition has to answer there instead of inheriting an
+ * answer from a comparison written here.
  */
-function inputRefusals(input: DeleteTenantInput): readonly PipelineRefusal[] {
-  const out: PipelineRefusal[] = [];
-  const performed = new Set<DeletionSubsystem>(PIPELINE_PERFORMED_SUBSYSTEMS);
+function inputRefusals(input: DeleteTenantInput): readonly InputPipelineRefusal[] {
+  const out: InputPipelineRefusal[] = [];
+  const performed = performedSubsystemsFor(input);
   for (const attestation of input.attestations ?? []) {
     if (!performed.has(attestation.subsystem)) continue;
     // Refused rather than dropped, which is what ADR-0319 did with the one subsystem it protected.
@@ -379,14 +596,99 @@ function inputRefusals(input: DeleteTenantInput): readonly PipelineRefusal[] {
         " an attestation about work this transaction is about to do is a prediction, not evidence",
     });
   }
-  for (const subsystem of PIPELINE_PERFORMED_SUBSYSTEMS) {
-    if (input.capabilities[subsystem] !== "absent") continue;
+  for (const subsystem of performed) {
+    // Read from the contracts map rather than compared against `"absent"`, which is what this was
+    // and what made it half a check. `absent` was the only self-exempting disposition when it was
+    // written; `present_not_erased` was added beside it and inherited "fine" from a `!==`, so the
+    // declaration reached `assembleTombstone`, which re-parses it and refused `capabilities_invalid`
+    // — **as a throw, after both erasures had run**. Measured on the pipeline's own fake: 200
+    // statements, `ACCESS EXCLUSIVE` on the tenant's tables and a full `count(*)`, then a rollback,
+    // for a configuration error decidable before the transaction opened. The atomicity held and
+    // nothing was destroyed, so this was never a hole — but it is the exact opposite of what the
+    // paragraph above this function claims, and the map was the answer all along and was private.
+    const selfExemption = SELF_EXEMPTION_BY_DISPOSITION[input.capabilities[subsystem]];
+    if (selfExemption === null) continue;
     out.push({
       stage: "input",
-      reason: "performed_subsystem_absent",
+      // One reason for both dispositions, and the name widened to cover them. Two reasons would
+      // claim a distinction the *remedy* does not make — `erases` or `retains` is the answer to
+      // either — which is ADR-0346's argument for `not_for_this_request`, and the `detail` already
+      // names the disposition and the claim it makes verbatim. The old name was
+      // `performed_subsystem_absent`, false of half the cases it now fires on: a refusal whose name
+      // is wrong about the case in front of you is ADR-0334's hazard. Cheap to rename, measured:
+      // `PipelineRefusal.reason` is a free `string` with no enum, no CHECK and no persistence, and
+      // `detailOf` in the runner renders `stage/reason` generically.
+      reason: "performed_subsystem_self_exempted",
       detail:
-        `${subsystem} is declared absent in this deployment and this pipeline erases it anyway;` +
-        " declare it 'erases' (or 'retains') so the proof covers what the deletion destroys",
+        `${subsystem} is declared '${input.capabilities[subsystem]}' in this deployment and` +
+        ` ${selfExemption}, but this pipeline erases it anyway; declare it 'erases' (or 'retains')` +
+        " so the proof covers what the deletion destroys",
+    });
+  }
+  /*
+   * Every subsystem the capabilities require an attestation from, that this pipeline does not
+   * perform, must have one in hand (ADR-0477).
+   *
+   * `assembleTombstone` refuses the same fact as `subsystem_unattested` — after both erasures, as a
+   * throw, so the request was rejected though the cause is a property of the deployment's
+   * declaration (or of the synchronous route's body), and the runner supplies no attestations at all
+   * so for it the refusal was certain on every request. Static, so decidable here, before the
+   * transaction opens; the assembler's check stays as the backstop and stays `final`.
+   */
+  const performedOrAttested = new Set<DeletionSubsystem>([
+    ...performed,
+    ...(input.attestations ?? []).map((a) => a.subsystem),
+  ]);
+  const unattested = requiredSubsystemsFor(input.capabilities).filter(
+    (s) => !performedOrAttested.has(s),
+  );
+  if (unattested.length > 0) {
+    out.push({
+      stage: "input",
+      reason: "declared_subsystem_unattested",
+      detail:
+        `the deployment declares ${unattested.join(", ")} as holding this tenant's data, and no` +
+        " attestation for it was supplied; declare each absent or present_not_erased as is true" +
+        " of this deployment, or supply its attestation",
+    });
+  }
+  /*
+   * The kind has to be one a tenant-wide erasure can truthfully perform.
+   *
+   * This function destroys **every** table carrying the tenant's id and drops its schema. That is
+   * the whole of its remit and it is not a parameter, so a kind claiming a narrower subject is not
+   * an under-configured erasure — it is a claim this code cannot honour, and it was reaching the
+   * store: the asynchronous runner hardcoded `data_subject_erasure`, so every verified Article 17
+   * request destroyed the whole tenant under a signed proof saying one person's data was erased.
+   *
+   * At the `input` stage, so it is established before the transaction opens and a *returned* refusal
+   * still means nothing was destroyed — which is also what makes it deterministic for the runner,
+   * which files a returned refusal as `rejected` and strands only a throw (ADR-0321).
+   */
+  const kindRefusal = tenantWideErasureRefusal(input.kind);
+  if (kindRefusal !== null) {
+    out.push({
+      stage: "input",
+      reason: "kind_claims_a_narrower_subject",
+      detail:
+        `this pipeline erases the whole of tenant ${input.tenantId}, and kind '${input.kind}' ` +
+        kindRefusal,
+    });
+  } else if (input.subjectIdentifier !== undefined) {
+    /*
+     * And the converse, which is the wrong fix for the refusal above rather than a shape anyone
+     * passes today: no caller in the workspace supplies this field. Naming a subject on a proof
+     * whose scope is every table would be ADR-0337's falsely-true direction — the record would read
+     * as a per-subject erasure that *verifies*, where the unlabelled one at least lets a reader see
+     * that the scope and the claim disagree.
+     */
+    out.push({
+      stage: "input",
+      reason: "subject_named_on_a_tenant_wide_erasure",
+      detail:
+        `kind '${input.kind}' destroys the whole of tenant ${input.tenantId}, so naming a subject` +
+        " would put a claim in the proof that its own scope contradicts; record the subject on the" +
+        " deletion request this tombstone references instead",
     });
   }
   return out;
@@ -418,192 +720,297 @@ export async function deleteTenantAtomically(
   const attestedBy = `tenant-lifecycle-pg/deletion:${input.executedBy}`;
   const authority = { executedBy: input.executedBy, approvedBy: input.approvedBy };
 
-  return conn.transaction(async (tx) => {
-    /**
-     * The tenant's state, read **before the first destructive statement**, so an unresolvable one is
-     * a *returned* refusal and not a throw.
-     *
-     * That placement is the whole ordering argument on this side. The `fromState` has to be read
-     * while `meta.tenants` still holds the row, and the row is retired by the caller *after* this
-     * pipeline commits (ADR-0316, because the audit record's `tenant_id` references it) — so the
-     * only window in which the source state is knowable is inside this transaction and before the
-     * erasures. Reading it first also keeps the pipeline's own rule intact: a refusal is returned
-     * only while nothing has been destroyed.
-     */
-    let fromState: TenantLifecycleState | null = null;
-    if (input.lifecycle !== undefined) {
-      fromState = await readTenantState(
-        tx,
-        input.tenantId,
-        input.schema ?? "meta",
-      );
-      if (fromState === null) {
-        return {
-          ok: false,
-          refusals: [
+  // Set by the first statement of the callback, so a throw out of `conn.transaction` with this still
+  // false is a transaction that never opened — `pool.connect()` or `BEGIN` failed, and nothing in
+  // the callback ran. That is the one throw here which provably destroyed nothing, and it is
+  // returned as a refusal rather than escaping as an unknown (ADR-0477). Every other throw is
+  // re-raised unchanged: once the callback has started, only a `DeletionPipelineAborted` proves a
+  // rollback.
+  let entered = false;
+  try {
+    return await conn.transaction(async (tx) => {
+      entered = true;
+      /**
+       * The tenant's state, read **before the first destructive statement**, so an unresolvable one is
+       * a *returned* refusal and not a throw.
+       *
+       * That placement is the whole ordering argument on this side. The `fromState` has to be read
+       * while `meta.tenants` still holds the row, and the row is retired by the caller *after* this
+       * pipeline commits (ADR-0316, because the audit record's `tenant_id` references it) — so the
+       * only window in which the source state is knowable is inside this transaction and before the
+       * erasures. Reading it first also keeps the pipeline's own rule intact: a refusal is returned
+       * only while nothing has been destroyed.
+       */
+      let fromState: TenantLifecycleState | null = null;
+      if (input.lifecycle !== undefined) {
+        fromState = await readTenantState(
+          tx,
+          input.tenantId,
+          input.schema ?? "meta",
+        );
+        if (fromState === null) {
+          const unresolvable: InputPipelineRefusal = {
+            stage: "input",
+            reason: "tenant_state_unresolvable",
+            detail:
+              `${input.schema ?? "meta"}.tenants holds no row for ${input.tenantId}, so the` +
+              " transition this deletion performs has no source state; substituting one would" +
+              " put a fabricated fact in the only record that outlives the tenant",
+          };
+          return { ok: false, refusals: [unresolvable] };
+        }
+      }
+
+      // The schema erasure's refusals, asked before anything is destroyed (ADR-0477). Returned, not
+      // thrown, for the same reason the shared erasure's are: nothing has been written yet.
+      if (input.preflight !== undefined) {
+        let preflightRefusals: Awaited<ReturnType<PipelinePreflightWithin>>;
+        try {
+          preflightRefusals = await input.preflight(tx, input.tenantId);
+        } catch (err) {
+          // A throw here may leave the transaction aborted, so it is re-raised as the
+          // proven-rollback exception rather than returned: returning would ask the caller to
+          // COMMIT. Its detail is the SQLSTATE alone, never the message, which can carry a relation
+          // or role name into a log line and a stored `last_attempt_refusal`.
+          throw new DeletionPipelineAborted([
             {
-              stage: "input" as const,
-              reason: "tenant_state_unresolvable",
-              detail:
-                `${input.schema ?? "meta"}.tenants holds no row for ${input.tenantId}, so the` +
-                " transition this deletion performs has no source state; substituting one would" +
-                " put a fabricated fact in the only record that outlives the tenant",
+              stage: "preflight",
+              reason: "preflight_failed",
+              detail: `the deletion preflight could not complete${sqlStateClause(err)}; nothing was destroyed`,
             },
-          ],
+          ]);
+        }
+        if (preflightRefusals.length > 0) {
+          return {
+            ok: false,
+            refusals: preflightRefusals.map((r) => ({
+              stage: "preflight" as const,
+              reason: r.reason,
+              detail: r.detail,
+            })),
+          };
+        }
+      }
+
+      // First, because every one of its refusals is established before it writes anything — so the one
+      // ordering that keeps "a returned refusal means nothing was destroyed" true for both erasures.
+      const shared = await eraseSharedTablesWithin(tx, input.tenantId, authority, {
+        ...(input.schema !== undefined ? { schema: input.schema } : {}),
+        // The erasure's own two fields, named rather than spread: it has no use for the record-storage
+        // model and must not start reading one, since what the proof says about a group is a different
+        // question from which relations to empty.
+        bootSchema: {
+          targets: input.bootSchema.targets,
+          blockingCycle: input.bootSchema.blockingCycle,
+        },
+        clock,
+        // What this pipeline goes on to read and append, so a missing grant is refused before the
+        // first DELETE (ADR-0458). The state read and the lifecycle append happen only with a
+        // lifecycle block, so they are asked only then.
+        pipelinePrivileges: DELETION_PIPELINE_PRIVILEGES.filter(
+          (p) =>
+            input.lifecycle !== undefined ||
+            (p.table !== "tenants" && p.table !== "tenant_lifecycle_events"),
+        ),
+      });
+      if (shared.refusals.length > 0) {
+        return { ok: false, refusals: eraseRefusals(shared.refusals) };
+      }
+
+      const erasure = await eraseWithin(tx, input.tenantId, authority);
+      if (erasure.refusals.length > 0) {
+        // Throws, unlike the shared erasure's refusal above: by here rows have been deleted in this
+        // transaction, and returning would commit a destruction with no tombstone describing it. The
+        // refusals ride along on the exception, so a caller still learns why without having to
+        // distinguish this from a connection failure.
+        //
+        // Unconditionally, and not only when the shared erasure actually removed something: whether a
+        // refusal is reported as a return or a throw must not depend on how much data the tenant
+        // happened to hold, or one condition answers two shapes for reasons the caller cannot see.
+        throw new DeletionPipelineAborted(eraseRefusals(erasure.refusals));
+      }
+
+      // The objects, last of the three erasures (ADR-0487): after both database erasures have run and
+      // passed their refusals — uncommitted, so still undone by a throw — and before the proof is
+      // assembled. Every refusal the erasures can raise is therefore decided before an object is
+      // touched, and what can still fail after it is the assembly and the store. A failure here is
+      // thrown, rolling the database back; objects may already be gone, which no rollback reaches.
+      let objectAttestation: DeletionAttestation | null = null;
+      if (input.objectStorage !== undefined) {
+        let objects: ObjectStorageErasure;
+        try {
+          objects = await input.objectStorage(input.tenantId);
+        } catch (err) {
+          throw new DeletionPipelineAborted([
+            {
+              stage: "objects",
+              reason: "object_erasure_failed",
+              detail:
+                `the tenant's objects could not all be erased (${objectErasureCause(err)}); the database` +
+                " erasure is rolled back, some objects may already be gone, and the request is" +
+                " released to be tried again",
+            },
+          ]);
+        }
+        objectAttestation =
+          objects.fileCount === 0
+            ? { subsystem: "object_storage", outcome: "nothing_to_erase", attestedBy, attestedAt: objects.erasedAt }
+            : {
+                subsystem: "object_storage",
+                outcome: "erased",
+                scope: {
+                  objectStorageBuckets: [objects.bucket],
+                  fileCount: objects.fileCount,
+                  storageBytes: objects.storageBytes,
+                },
+                attestedBy,
+                attestedAt: objects.erasedAt,
+              };
+      }
+
+      const attestations = [
+        ATTESTERS.tenant_schema(erasure, attestedBy),
+        ATTESTERS.shared_tables(shared, attestedBy),
+        ...(objectAttestation !== null ? [objectAttestation] : []),
+        ...(input.attestations ?? []),
+      ];
+      // Nothing is filtered out of the caller's attestations any more: one for a performed subsystem is
+      // refused at the `input` stage, before this transaction opened.
+      const assembled = assembleTombstone({
+        id: input.tombstoneId,
+        kind: input.kind,
+        tenantId: input.tenantId,
+        ...(input.subjectIdentifier !== undefined ? { subjectIdentifier: input.subjectIdentifier } : {}),
+        ...(input.relatedDeletionRequestId !== undefined
+          ? { relatedDeletionRequestId: input.relatedDeletionRequestId }
+          : {}),
+        deletedAt: now,
+        executedBy: input.executedBy,
+        approvedBy: input.approvedBy,
+        // Replaced by the store with the chain entry it appends; present only because the contract
+        // requires one to parse (ADR-0318).
+        anchors: [PLACEHOLDER_ANCHOR(now)],
+        capabilities: input.capabilities,
+        // The count comes from the list the erasure was just handed, never from the caller — so the
+        // figure the v4 bytes commit to is the number of relations this deletion actually targeted.
+        recordStorage: {
+          ...input.bootSchema.recordStorage,
+          relationCount: input.bootSchema.targets.length,
+        },
+        attestations,
+      });
+      if (!assembled.ok) {
+        // Throws for the same reason the erase refusal above does: destruction has happened inside this
+        // transaction, so the only correct response is to abort it. Returning would commit a deletion
+        // with no tombstone, which is the state this whole pipeline exists to make unreachable.
+        throw new DeletionPipelineAborted(assemblyRefusals(assembled.refusals));
+      }
+
+      const stored = await store.writeWithin(tx, assembled.record, attestations);
+
+      /**
+       * The transition, appended **last and in the same transaction**.
+       *
+       * Last, because the tombstone is the proof and this is the index to it: an event naming a
+       * tombstone that the assembler then refused would be a trail pointing at nothing. Inside the
+       * transaction, because of what was measured — `tenant_id` is `ON DELETE CASCADE` into
+       * `meta.tenants`, so an event written before the tenant row is retired is destroyed *with* it
+       * and one written after raises a foreign-key violation. There is no point *outside* this
+       * transaction at which a durable `… -> deleted` event exists, and the patch that removes the
+       * reference (following `meta.tenant_tombstones`, which carries none for exactly this reason) is
+       * what makes *inside* durable rather than merely atomic.
+       *
+       * **It throws rather than reporting.** This is the opposite of ADR-0320's `tenantRetired: false`
+       * and the difference is where the work sits: retiring the tenant row happens *after* the
+       * pipeline commits, so the deletion has already happened and a 5xx would claim otherwise. Here
+       * nothing has committed, so a failed append rolls the erasures back and the tenant is exactly as
+       * it was — and the alternative is committing a destruction whose trail the caller was told would
+       * exist. The append's own refusals (contract, four-eyes, id shape) are raised before any
+       * statement is sent, so they cost nothing.
+       */
+      let lifecycleEvent: {
+        readonly id: string;
+        readonly fromState: TenantLifecycleState;
+        readonly toState: TenantLifecycleState;
+        readonly transitionLegal: boolean;
+      } | null = null;
+      if (input.lifecycle !== undefined && fromState !== null) {
+        const event = lifecycleEventFor({
+          id: input.lifecycle.eventId,
+          tenantId: input.tenantId,
+          action: "execute_deletion",
+          fromState,
+          trigger: input.lifecycle.trigger,
+          occurredAt: now,
+          reason: input.lifecycle.reason,
+          // The executor and the approver, which the tombstone store has already refused as equal
+          // (`four_eyes_violated`) — so the event's own four-eyes check cannot fail here, and is kept
+          // as the second of the three layers rather than removed because it is currently redundant.
+          actorUserId: input.executedBy,
+          approvedByUserId: input.approvedBy,
+          approvedAt: now,
+          ...(input.lifecycle.relatedIncidentId !== undefined
+            ? { relatedIncidentId: input.lifecycle.relatedIncidentId }
+            : {}),
+          ...(input.lifecycle.notificationChannel !== undefined
+            ? { notificationChannel: input.lifecycle.notificationChannel }
+            : {}),
+          ...(input.lifecycle.notes !== undefined ? { notes: input.lifecycle.notes } : {}),
+        });
+        await input.lifecycle.store.appendWithin(tx, event);
+        lifecycleEvent = {
+          id: event.id,
+          fromState: event.fromState,
+          toState: event.toState,
+          transitionLegal: transitionWasLegal(event),
         };
       }
-    }
 
-    // First, because every one of its refusals is established before it writes anything — so the one
-    // ordering that keeps "a returned refusal means nothing was destroyed" true for both erasures.
-    const shared = await eraseSharedTablesWithin(tx, input.tenantId, authority, {
-      ...(input.schema !== undefined ? { schema: input.schema } : {}),
-      // The erasure's own two fields, named rather than spread: it has no use for the record-storage
-      // model and must not start reading one, since what the proof says about a group is a different
-      // question from which relations to empty.
-      bootSchema: {
-        targets: input.bootSchema.targets,
-        blockingCycle: input.bootSchema.blockingCycle,
-      },
-      clock,
-    });
-    if (shared.refusals.length > 0) {
-      return { ok: false, refusals: eraseRefusals(shared.refusals) };
-    }
-
-    const erasure = await eraseWithin(tx, input.tenantId, authority);
-    if (erasure.refusals.length > 0) {
-      // Throws, unlike the shared erasure's refusal above: by here rows have been deleted in this
-      // transaction, and returning would commit a destruction with no tombstone describing it. The
-      // refusals ride along on the exception, so a caller still learns why without having to
-      // distinguish this from a connection failure.
-      //
-      // Unconditionally, and not only when the shared erasure actually removed something: whether a
-      // refusal is reported as a return or a throw must not depend on how much data the tenant
-      // happened to hold, or one condition answers two shapes for reasons the caller cannot see.
-      throw new DeletionPipelineAborted(eraseRefusals(erasure.refusals));
-    }
-
-    const attestations = [
-      ATTESTERS.tenant_schema(erasure, attestedBy),
-      ATTESTERS.shared_tables(shared, attestedBy),
-      ...(input.attestations ?? []),
-    ];
-    // Nothing is filtered out of the caller's attestations any more: one for a performed subsystem is
-    // refused at the `input` stage, before this transaction opened.
-    const assembled = assembleTombstone({
-      id: input.tombstoneId,
-      kind: input.kind,
-      tenantId: input.tenantId,
-      ...(input.subjectIdentifier !== undefined ? { subjectIdentifier: input.subjectIdentifier } : {}),
-      ...(input.relatedDeletionRequestId !== undefined
-        ? { relatedDeletionRequestId: input.relatedDeletionRequestId }
-        : {}),
-      deletedAt: now,
-      executedBy: input.executedBy,
-      approvedBy: input.approvedBy,
-      // Replaced by the store with the chain entry it appends; present only because the contract
-      // requires one to parse (ADR-0318).
-      anchors: [PLACEHOLDER_ANCHOR(now)],
-      capabilities: input.capabilities,
-      // The count comes from the list the erasure was just handed, never from the caller — so the
-      // figure the v4 bytes commit to is the number of relations this deletion actually targeted.
-      recordStorage: {
-        ...input.bootSchema.recordStorage,
-        relationCount: input.bootSchema.targets.length,
-      },
-      attestations,
-    });
-    if (!assembled.ok) {
-      // Throws for the same reason the erase refusal above does: destruction has happened inside this
-      // transaction, so the only correct response is to abort it. Returning would commit a deletion
-      // with no tombstone, which is the state this whole pipeline exists to make unreachable.
-      throw new DeletionPipelineAborted(assemblyRefusals(assembled.refusals));
-    }
-
-    const stored = await store.writeWithin(tx, assembled.record, attestations);
-
-    /**
-     * The transition, appended **last and in the same transaction**.
-     *
-     * Last, because the tombstone is the proof and this is the index to it: an event naming a
-     * tombstone that the assembler then refused would be a trail pointing at nothing. Inside the
-     * transaction, because of what was measured — `tenant_id` is `ON DELETE CASCADE` into
-     * `meta.tenants`, so an event written before the tenant row is retired is destroyed *with* it
-     * and one written after raises a foreign-key violation. There is no point *outside* this
-     * transaction at which a durable `… -> deleted` event exists, and the patch that removes the
-     * reference (following `meta.tenant_tombstones`, which carries none for exactly this reason) is
-     * what makes *inside* durable rather than merely atomic.
-     *
-     * **It throws rather than reporting.** This is the opposite of ADR-0320's `tenantRetired: false`
-     * and the difference is where the work sits: retiring the tenant row happens *after* the
-     * pipeline commits, so the deletion has already happened and a 5xx would claim otherwise. Here
-     * nothing has committed, so a failed append rolls the erasures back and the tenant is exactly as
-     * it was — and the alternative is committing a destruction whose trail the caller was told would
-     * exist. The append's own refusals (contract, four-eyes, id shape) are raised before any
-     * statement is sent, so they cost nothing.
-     */
-    let lifecycleEvent: {
-      readonly id: string;
-      readonly fromState: TenantLifecycleState;
-      readonly toState: TenantLifecycleState;
-      readonly transitionLegal: boolean;
-    } | null = null;
-    if (input.lifecycle !== undefined && fromState !== null) {
-      const event = lifecycleEventFor({
-        id: input.lifecycle.eventId,
-        tenantId: input.tenantId,
-        action: "execute_deletion",
-        fromState,
-        trigger: input.lifecycle.trigger,
-        occurredAt: now,
-        reason: input.lifecycle.reason,
-        // The executor and the approver, which the tombstone store has already refused as equal
-        // (`four_eyes_violated`) — so the event's own four-eyes check cannot fail here, and is kept
-        // as the second of the three layers rather than removed because it is currently redundant.
-        actorUserId: input.executedBy,
-        approvedByUserId: input.approvedBy,
-        approvedAt: now,
-        ...(input.lifecycle.relatedIncidentId !== undefined
-          ? { relatedIncidentId: input.lifecycle.relatedIncidentId }
-          : {}),
-        ...(input.lifecycle.notificationChannel !== undefined
-          ? { notificationChannel: input.lifecycle.notificationChannel }
-          : {}),
-        ...(input.lifecycle.notes !== undefined ? { notes: input.lifecycle.notes } : {}),
-      });
-      await input.lifecycle.store.appendWithin(tx, event);
-      lifecycleEvent = {
-        id: event.id,
-        fromState: event.fromState,
-        toState: event.toState,
-        transitionLegal: transitionWasLegal(event),
+      const sharedScope = sharedTableErasureScope(shared);
+      return {
+        ok: true,
+        stored,
+        lifecycleEvent,
+        erased: {
+          schema: erasure.schema,
+          tables: erasure.erasedRelations.map((r) => `${erasure.schema}.${r.table}`),
+          rowCount: erasure.rowCount,
+          storageBytes: erasure.storageBytes,
+          alreadyAbsent: erasure.alreadyAbsent,
+        },
+        erasedSharedTables: {
+          schema: shared.schema,
+          tables: sharedScope.tables,
+          rowCount: sharedScope.rowCount,
+          storageBytes: sharedScope.storageBytes,
+          examinedTables: shared.examinedTables,
+          retainedTables: shared.retainedTables,
+          statutoryRetained: sharedTableRetention(shared),
+        },
       };
-    }
-
-    const sharedScope = sharedTableErasureScope(shared);
-    return {
-      ok: true,
-      stored,
-      lifecycleEvent,
-      erased: {
-        schema: erasure.schema,
-        tables: erasure.erasedRelations.map((r) => `${erasure.schema}.${r.table}`),
-        rowCount: erasure.rowCount,
-        storageBytes: erasure.storageBytes,
-        alreadyAbsent: erasure.alreadyAbsent,
-      },
-      erasedSharedTables: {
-        schema: shared.schema,
-        tables: sharedScope.tables,
-        rowCount: sharedScope.rowCount,
-        storageBytes: sharedScope.storageBytes,
-        examinedTables: shared.examinedTables,
-        retainedTables: shared.retainedTables,
-        statutoryRetained: sharedTableRetention(shared),
-      },
+    });
+  } catch (err) {
+    if (entered) throw err;
+    const unavailable: PipelineRefusal = {
+      stage: "connect",
+      reason: "owner_connection_unavailable",
+      detail:
+        `the deletion connection could not open a transaction${sqlStateClause(err)}; nothing ran,` +
+        " so the request is released to be tried again once the connection is restored",
     };
-  });
+    return { ok: false, refusals: [unavailable] };
+  }
+}
+
+/**
+ * ` (SQLSTATE xxxxx)` when the error carries a Postgres code, otherwise nothing. The code and never
+ * the message: a connection error's message names the role, the host and sometimes the database,
+ * and this detail reaches a log line and the request's `last_attempt_refusal` column.
+ */
+function sqlStateClause(err: unknown): string {
+  const code =
+    typeof err === "object" && err !== null && "code" in err ? (err as { code: unknown }).code : null;
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? ` (SQLSTATE ${code})` : "";
 }
 
 const PLACEHOLDER_ANCHOR = (at: string): TombstoneAnchor => ({

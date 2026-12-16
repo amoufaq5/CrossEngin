@@ -3,6 +3,7 @@ import { manifestHash, type Manifest } from "@crossengin/kernel/manifest";
 import type { PgConnection } from "@crossengin/kernel-pg";
 
 import {
+  UnadmittedDefaultError,
   UndecidedColumnTypeError,
   columnPlansForManifest,
   joinTablePlansForManifest,
@@ -10,8 +11,12 @@ import {
   relationDeleteIndex,
   type EntityTablePlan,
 } from "./column-plan.js";
-import { ensureColumnStoreExtensions } from "./column-store.js";
-import { emitManifestSchemaDdl, emitUniqueIndexDdl } from "./entity-ddl.js";
+import {
+  ensureColumnStoreExtensions,
+  uniqueIndexRefusalCause,
+  type UniqueIndexRefusalCause,
+} from "./column-store.js";
+import { emitManifestSchemaDdl, emitUniqueIndexDdl, uniqueIndexFields } from "./entity-ddl.js";
 import { tenantSchemaName, DEFAULT_TENANT_SCHEMA_PREFIX } from "./tenant-schema.js";
 import {
   blockingChanges,
@@ -44,10 +49,38 @@ export interface TenantSchemaOptions {
    * because it reaches DDL.
    */
   readonly schema?: string;
+  /**
+   * The role the tenant's schema and every table in it are created as and owned by, which the
+   * application `SET LOCAL ROLE`s to for its one transaction (ADR-0491). Absent, the session's own
+   * role creates and owns them, as before.
+   *
+   * Why a role other than the serving one owns them, measured on PG 16 as the shipped serving role:
+   * the confined app role cannot create a schema at all (`42501 permission denied for database`, so
+   * every per-tenant manifest was refused to the JSONB fallback — ADR-0440's open item), and where an
+   * operator granted it `CREATE` the schema it created was owned by the app role — which the Article
+   * 17 deletion role could drop only as a member of the app role, i.e. by inheriting `UPDATE` on
+   * every `meta` table with `BYPASSRLS` beside it (ADR-0477's open question). A NOLOGIN role that owns
+   * the per-tenant schemas and nothing else is what both the app (to create them) and the deletion
+   * role (to drop them) can be granted without being granted anything more.
+   *
+   * After the DDL, the **session** role is granted `USAGE` on the schema and DML on every table in
+   * it, because it is the role that serves them and it no longer owns them — so row-level security
+   * now confines it on its own tenant's tables, where as their owner it bypassed every policy.
+   */
+  readonly ownerRole?: string;
 }
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
 const MAX_IDENTIFIER_LEN = 63;
+
+/** What the serving role is granted on a schema another role owns (ADR-0491). */
+export function tenantSchemaServingGrants(schema: string): readonly string[] {
+  const q = quoteIdent(schema);
+  return [
+    `GRANT USAGE ON SCHEMA ${q} TO SESSION_USER;`,
+    `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${q} TO SESSION_USER;`,
+  ];
+}
 
 /**
  * The schema one tenant's tables live in: the explicit override if given,
@@ -86,10 +119,17 @@ const UNIQUE_INDEX_SAVEPOINT = "crossengin_tenant_unique_index";
  */
 export interface TenantUniqueIndexRefusal {
   readonly entity: string;
-  /** The statement that was attempted and raised — the one an operator re-runs after deduplicating. */
+  /** The field the index enforces, so the refusal can be named per field and not only per entity. */
+  readonly field: string;
+  /** The statement that was attempted and raised — the one an operator re-runs once `cause` is dealt with. */
   readonly sql: string;
   /** Postgres's own message, so the duplicate it found is legible without a second query. */
   readonly detail: string;
+  /**
+   * Why, from the SQLSTATE (ADR-0474). Only `duplicates` is cured by deduplicating; a `timed_out`
+   * refusal is a lock or a large table, and saying "deduplicate" for it is a remedy that cannot work.
+   */
+  readonly cause: UniqueIndexRefusalCause;
 }
 
 /** What one application of a tenant's manifest to their own schema did, and did not, do. */
@@ -198,7 +238,22 @@ export async function applyTenantManifestSchema(
   try {
     plans = columnPlansForManifest(manifest, { schema });
   } catch (error) {
-    if (!(error instanceof UndecidedColumnTypeError)) throw error;
+    // An unadmitted expression default is the same situation one field property over: a stored
+    // manifest that skipped validation, refused here so the tenant degrades to the JSONB store,
+    // which never evaluates an expression default, instead of the throw escaping `ensure`.
+    let refused: { kind: TenantSchemaChange["kind"]; entity: string; field: string; reason: string };
+    if (error instanceof UndecidedColumnTypeError) {
+      refused = { kind: "unservable_field_type", entity: error.entity, field: error.field, reason: error.reason };
+    } else if (error instanceof UnadmittedDefaultError) {
+      refused = {
+        kind: "unadmitted_expression_default",
+        entity: error.entity,
+        field: error.field,
+        reason: error.reason,
+      };
+    } else {
+      throw error;
+    }
     return {
       tenantId,
       schema,
@@ -208,10 +263,10 @@ export async function applyTenantManifestSchema(
       uniqueIndexRefusals: [],
       changes: [
         {
-          kind: "unservable_field_type",
-          table: error.entity,
-          column: error.field,
-          detail: error.reason,
+          kind: refused.kind,
+          table: refused.entity,
+          column: refused.field,
+          detail: refused.reason,
           blocking: true,
           sql: null,
         },
@@ -221,12 +276,17 @@ export async function applyTenantManifestSchema(
   const joinPlans = joinTablePlansForManifest(manifest, { schema });
   const deletePolicies = relationDeleteIndex(manifest);
   const hash = manifestHash(manifest);
+  // Quoted once here, before the extensions are touched, so an unsafe name throws having issued nothing.
+  const ownerRole = opts.ownerRole === undefined ? null : quoteIdent(opts.ownerRole);
 
   // Outside the transaction: an extension is database-wide shared ground, and one
   // tenant's refusal must not roll back an install another tenant now depends on.
   await ensureColumnStoreExtensions(conn, plansRequirePgcrypto(plans));
 
   return conn.transaction(async (tx) => {
+    // First, so the schema and every object below are created as — and owned by — that role.
+    // `SET LOCAL`, so the role ends with this transaction and cannot leak onto a pooled connection.
+    if (ownerRole !== null) await tx.query(`SET LOCAL ROLE ${ownerRole}`);
     await tx.query(TENANT_SCHEMA_LOCK_SQL, [schema]);
     // Before introspecting: on a first activation the schema does not exist, and
     // an absent schema introspects as "no tables", which is what it is.
@@ -251,7 +311,9 @@ export async function applyTenantManifestSchema(
     }
     const uniqueIndexRefusals: TenantUniqueIndexRefusal[] = [];
     for (const plan of plans.values()) {
-      for (const stmt of emitUniqueIndexDdl(plan)) {
+      // Zipped by position, as `ensureSchema` zips them: both read `enforceableUniqueColumns`.
+      const fields = [...uniqueIndexFields(plan).values()];
+      for (const [i, stmt] of emitUniqueIndexDdl(plan).entries()) {
         await tx.query(`SAVEPOINT ${UNIQUE_INDEX_SAVEPOINT}`);
         try {
           await tx.query(stmt);
@@ -266,10 +328,22 @@ export async function applyTenantManifestSchema(
           await tx.query(`RELEASE SAVEPOINT ${UNIQUE_INDEX_SAVEPOINT}`);
           uniqueIndexRefusals.push({
             entity: plan.entity,
+            field: fields[i]!,
             sql: stmt,
             detail: error instanceof Error ? error.message : String(error),
+            cause: uniqueIndexRefusalCause(error),
           });
         }
+      }
+    }
+    // The serving role no longer owns what it serves, so it is granted what it issues: the four
+    // statements the store runs, on every table in the schema, re-granted on every application so a
+    // table a later manifest added is covered. `SESSION_USER` because `CURRENT_USER` is the owner role
+    // here, and granting the owner its own tables is a no-op.
+    if (ownerRole !== null) {
+      for (const stmt of tenantSchemaServingGrants(schema)) {
+        await tx.query(stmt);
+        executed.push(stmt);
       }
     }
     // `statements` is what *ran*, which its own contract says, so a refused index is in

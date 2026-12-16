@@ -17,6 +17,7 @@ import {
   type IncidentRecord,
   type PagedTimelineFacts,
 } from "./incidents.js";
+import { POSTMORTEM_ID_REGEX } from "./postmortems.js";
 
 const requiredRoles = [
   {
@@ -103,6 +104,11 @@ describe("IncidentRecordSchema", () => {
     securityIncident: false,
     breachDataClasses: [],
     postmortemId: null,
+    externalCommunication: {
+      reference: "https://status.example.test/incidents/42",
+      attestedBy: "u-1",
+      attestedAt: "2026-05-14T10:04:00Z",
+    },
   };
 
   it("accepts a valid mitigating incident", () => {
@@ -201,6 +207,25 @@ describe("IncidentRecordSchema", () => {
     ).toThrow(/postmortemId/);
   });
 
+  it("accepts a postmortemId in the postmortem table's own shape and refuses any other (ADR-0483)", () => {
+    expect(IncidentRecordSchema.parse({ ...base, postmortemId: "PM-2026-0001" }).postmortemId).toBe(
+      "PM-2026-0001",
+    );
+    expect(IncidentRecordSchema.parse({ ...base, postmortemId: null }).postmortemId).toBeNull();
+    for (const bad of ["anything", "PM-26-0001", "PM-2026-001", "pm-2026-0001", "PM-2026-0001x", ""]) {
+      expect(() => IncidentRecordSchema.parse({ ...base, postmortemId: bad })).toThrow(/postmortemId|PM-YYYY/);
+    }
+  });
+
+  it("uses the regex the postmortem record itself is validated by, not a second spelling", () => {
+    expect(POSTMORTEM_ID_REGEX.source).toBe("^PM-\\d{4}-\\d{4,8}$");
+    // The incident and the postmortem agree on one id: what one accepts the other does.
+    for (const id of ["PM-2026-0001", "PM-2026-12345678", "PM-2026-123456789"]) {
+      const incidentOk = IncidentRecordSchema.safeParse({ ...base, postmortemId: id }).success;
+      expect(incidentOk).toBe(POSTMORTEM_ID_REGEX.test(id));
+    }
+  });
+
   it("rejects malformed incident id", () => {
     expect(() =>
       IncidentRecordSchema.parse({ ...base, id: "INC-42" }),
@@ -221,8 +246,50 @@ describe("IncidentRecordSchema", () => {
       IncidentRecordSchema.parse({
         ...base,
         publiclyVisible: false,
+        externalCommunication: null,
       }),
     ).toThrow(/publiclyVisible=true/);
+  });
+
+  // ADR-0486: the boolean is the attestation's shadow, held equal to it in both directions.
+  it("refuses publiclyVisible=true with no attestation behind it", () => {
+    const r = IncidentRecordSchema.safeParse({ ...base, externalCommunication: null });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues.map((i) => i.path.join("."))).toContain("externalCommunication");
+  });
+
+  it("refuses an attestation on a record reading publiclyVisible=false", () => {
+    const r = IncidentRecordSchema.safeParse({ ...base, severity: "sev3", publiclyVisible: false });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues.map((i) => i.path.join("."))).toContain("publiclyVisible");
+  });
+
+  it("accepts a sev3 with neither, which is the ordinary unannounced incident", () => {
+    const r = IncidentRecordSchema.safeParse({
+      ...base,
+      severity: "sev3",
+      publiclyVisible: false,
+      externalCommunication: null,
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it("refuses a blank or padded reference and an attestation that predates the declaration", () => {
+    const att = base.externalCommunication!;
+    for (const reference of ["", "   ", " https://x.test", "a".repeat(501)]) {
+      expect(
+        IncidentRecordSchema.safeParse({ ...base, externalCommunication: { ...att, reference } }).success,
+      ).toBe(false);
+    }
+    expect(
+      IncidentRecordSchema.safeParse({
+        ...base,
+        externalCommunication: { ...att, attestedAt: "2026-05-14T09:00:00Z" },
+      }).success,
+    ).toBe(false);
+    expect(
+      IncidentRecordSchema.safeParse({ ...base, externalCommunication: { ...att, extra: 1 } }).success,
+    ).toBe(false);
   });
 });
 
@@ -251,6 +318,11 @@ describe("helpers", () => {
     securityIncident: false,
     breachDataClasses: [],
     postmortemId: null,
+    externalCommunication: {
+      reference: "https://status.example.test/incidents/42",
+      attestedBy: "u-1",
+      attestedAt: "2026-05-14T10:04:00Z",
+    },
   };
 
   it("timeToAckMinutes computes correctly", () => {

@@ -8,11 +8,13 @@ import {
   type SuppressionRecord,
   type UserPreferenceMatrix,
 } from "@crossengin/notifications";
+import type { UnreadableRow } from "@crossengin/kernel-pg";
 import { describe, expect, it } from "vitest";
 
 import {
   QUIET_HOURS_DEFER_ERROR_CODE,
   QUIET_HOURS_DROP_ERROR_CODE,
+  RECIPIENT_UNADDRESSABLE_ERROR_CODE,
   addressFor,
   drainTenant,
   drainTenants,
@@ -40,6 +42,17 @@ const TENANT = "11111111-1111-4111-8111-111111111111";
 const USER_A = "22222222-2222-4222-8222-222222222222";
 const USER_B = "33333333-3333-4333-8333-333333333333";
 const NOW = new Date("2026-08-23T12:00:00.000Z");
+
+/**
+ * Discards the reporter's findings, which these tests are entitled to do: none of them exercises
+ * a store that can refuse a row, since every `FakeStore` hands back already-parsed records.
+ *
+ * Named rather than `() => {}` inline, copying `delivery-store.test.ts`: the parameter is required
+ * precisely so a caller cannot forget it, and a test that quietly discards a report should say
+ * that is what it is doing. Two arguments and not one — the drain's reporter carries the tenant,
+ * because a drain sweeps every tenant and a finding naming none would be unactionable.
+ */
+const noUnreadable = (_row: UnreadableRow, _tenantId: string): void => undefined;
 
 function dispatch(overrides: Partial<NotificationDispatch> = {}): NotificationDispatch {
   return {
@@ -71,7 +84,7 @@ function dispatch(overrides: Partial<NotificationDispatch> = {}): NotificationDi
 }
 
 function recipient(userId: string, email: string): ResolvedRecipient {
-  return { userId, email, displayName: null, primaryRole: "erp_admin", secondaryRoles: [] };
+  return { userId, email, phoneE164: null, displayName: null, primaryRole: "erp_admin", secondaryRoles: [] };
 }
 
 class FakeStore implements DeliveryStoreLike {
@@ -81,6 +94,15 @@ class FakeStore implements DeliveryStoreLike {
   retries: DueRetry[] = [];
   claimCalls = 0;
 
+  /** The lease the drain paces its heartbeat by; the default, as the real store's. */
+  claimLeaseMs = 600_000;
+  readonly renewals: string[] = [];
+  /** `true` unless a test says the claim was taken away. */
+  renewalOutcome = true;
+  async renewClaim(_t: string, rowId: string): Promise<boolean> {
+    this.renewals.push(rowId);
+    return this.renewalOutcome;
+  }
   async claimQueued(): Promise<readonly ClaimedDispatch[]> {
     this.claimCalls += 1;
     return this.claims;
@@ -95,6 +117,19 @@ class FakeStore implements DeliveryStoreLike {
   }
   async dueRetries(): Promise<readonly DueRetry[]> {
     return this.retries;
+  }
+  readonly reconciles: string[] = [];
+  attempted = new Set<string>();
+  unsettled: string[] = [];
+  async reconcile(_t: string, rowId: string): Promise<unknown> {
+    this.reconciles.push(rowId);
+    return undefined;
+  }
+  async attemptedRecipients(): Promise<ReadonlySet<string>> {
+    return this.attempted;
+  }
+  async unsettledSending(): Promise<readonly string[]> {
+    return this.unsettled;
   }
 }
 
@@ -133,7 +168,7 @@ function opts(
   resolver: FakeResolver,
   senders: SenderRegistry = new SenderRegistry([new InAppSender()]),
 ): DeliveryDrainOptions {
-  return { store, resolver, senders, clock: () => NOW };
+  return { store, resolver, senders, clock: () => NOW, onUnreadable: noUnreadable };
 }
 
 function suppression(address: string, channel: NotificationChannel = "in_app"): SuppressionRecord {
@@ -155,17 +190,25 @@ describe("delivery-drain — addressFor", () => {
     expect(addressFor("in_app", recipient(USER_A, "a@x.test"))).toBe(USER_A);
   });
 
-  it("uses the user id for push_mobile", () => {
-    expect(addressFor("push_mobile", recipient(USER_A, "a@x.test"))).toBe(USER_A);
+  // A push needs a device token and there is no device-token table, so the user id is not an
+  // address: it was handed to FCM as one before, which answers `UNREGISTERED` for every user.
+  it("answers null for push_mobile and webhook, which have no address source", () => {
+    expect(addressFor("push_mobile", recipient(USER_A, "a@x.test"))).toBeNull();
+    expect(addressFor("webhook", recipient(USER_A, "a@x.test"))).toBeNull();
   });
 
   it("uses the email for email", () => {
     expect(addressFor("email", recipient(USER_A, "a@x.test"))).toBe("a@x.test");
   });
 
-  it("uses the email for sms and webhook (no other address exists)", () => {
-    expect(addressFor("sms", recipient(USER_A, "a@x.test"))).toBe("a@x.test");
-    expect(addressFor("webhook", recipient(USER_A, "a@x.test"))).toBe("a@x.test");
+  // Rewritten: this test used to pin that an sms was handed the recipient's email, because the
+  // resolver read no phone column. It reads `meta.users.phone_e164` now.
+  it("uses the E.164 phone for sms and voice_call, and null where none is stored", () => {
+    const withPhone = { ...recipient(USER_A, "a@x.test"), phoneE164: "+15550100" };
+    expect(addressFor("sms", withPhone)).toBe("+15550100");
+    expect(addressFor("voice_call", withPhone)).toBe("+15550100");
+    expect(addressFor("sms", recipient(USER_A, "a@x.test"))).toBeNull();
+    expect(addressFor("voice_call", recipient(USER_A, "a@x.test"))).toBeNull();
   });
 });
 
@@ -427,6 +470,40 @@ describe("delivery-drain — drainTenant", () => {
     expect(() => DeliveryAttemptSchema.parse(store.attempts[0])).not.toThrow();
   });
 
+  it("drops an unrouted delivery once the default ladder is spent, so a sender configured later delivers none of it", async () => {
+    const d = dispatch({ channel: "email" });
+    const resolver = new FakeResolver([recipient(USER_A, "a@x.test")]);
+    const first = new FakeStore();
+    first.claims = [{ rowId: "row-1", dispatch: d }];
+    await drainTenant(opts(first, resolver, new SenderRegistry()), TENANT);
+    const attempts: DeliveryAttempt[] = [...first.attempts];
+    // Each pass is a due retry of the previous attempt, at the drain's defaults (no `maxAttempts`,
+    // which is how node.ts builds it). Bounded so a ladder that stopped ending fails rather than hangs.
+    for (let pass = 0; pass < 10; pass += 1) {
+      const previous = attempts[attempts.length - 1];
+      if (previous === undefined || previous.nextRetryAt === null) break;
+      const store = new FakeStore();
+      store.retries = [
+        {
+          rowId: "row-1",
+          dispatch: { ...d, status: "sending" },
+          recipientAddressSha256: previous.recipientAddressSha256,
+          attemptNumber: previous.attemptNumber,
+        },
+      ];
+      await drainTenant(opts(store, resolver, new SenderRegistry()), TENANT);
+      attempts.push(...store.attempts);
+    }
+
+    expect(attempts.map((a) => a.outcome)).toEqual(["failed", "failed", "failed", "failed", "dropped"]);
+    expect(new Set(attempts.map((a) => a.errorCode))).toEqual(new Set(["no_sender_configured"]));
+    const backoffSeconds = attempts
+      .slice(0, 4)
+      .map((a) => (Date.parse(a.nextRetryAt ?? "") - NOW.getTime()) / 1000);
+    expect(backoffSeconds).toEqual([30, 60, 120, 240]);
+    expect(attempts[4]?.nextRetryAt).toBeNull();
+  });
+
   it("addresses an email dispatch by email, not user id", async () => {
     const store = new FakeStore();
     store.claims = [{ rowId: "row-1", dispatch: dispatch({ channel: "email" }) }];
@@ -487,7 +564,10 @@ describe("delivery-drain — retries", () => {
     expect(() => DeliveryAttemptSchema.parse(store.attempts[0])).not.toThrow();
   });
 
-  it("skips a retry whose recipient has left the audience", async () => {
+  // This test used to assert that nothing was recorded. That left the retry's attempt the latest
+  // and still retryable, so the parent never settled and, with the retry leased, it came back once
+  // a lease for ever. It is closed with a terminal attempt now, and no provider is called.
+  it("settles a retry whose recipient has left the audience, without sending", async () => {
     const store = new FakeStore();
     store.retries = [
       {
@@ -501,7 +581,178 @@ describe("delivery-drain — retries", () => {
     const report = await drainTenant(opts(store, new FakeResolver([])), TENANT);
 
     expect(report.retriesAttempted).toBe(0);
-    expect(store.attempts).toHaveLength(0);
+    expect(report.dropped).toBe(1);
+    expect(store.attempts).toHaveLength(1);
+    expect(store.attempts[0]?.outcome).toBe("dropped");
+    expect(store.attempts[0]?.attemptNumber).toBe(2);
+    expect(store.attempts[0]?.nextRetryAt).toBeNull();
+    expect(store.attempts[0]?.sentAt).toBeNull();
+    expect(store.attempts[0]?.errorCode).toBe("recipient_no_longer_sendable");
+    expect(() => DeliveryAttemptSchema.parse(store.attempts[0])).not.toThrow();
+  });
+
+  it("settles a retry whose recipient was suppressed since, as suppressed and without sending", async () => {
+    const probe = new FakeStore();
+    probe.claims = [{ rowId: "row-0", dispatch: dispatch({ category: "operational_digest" }) }];
+    await drainTenant(opts(probe, new FakeResolver([recipient(USER_A, "a@x.test")])), TENANT);
+    const hash = probe.attempts[0]?.recipientAddressSha256 ?? "";
+    const store = new FakeStore();
+    store.retries = [
+      {
+        rowId: "row-1",
+        dispatch: dispatch({ status: "sending", category: "operational_digest" }),
+        recipientAddressSha256: hash,
+        attemptNumber: 1,
+      },
+    ];
+    const resolver = new FakeResolver([recipient(USER_A, "a@x.test")]);
+    resolver.suppressions = [suppression(USER_A)];
+    const sender = new ScriptedSender([DELIVERED_RESULT]);
+
+    const report = await drainTenant(opts(store, resolver, new SenderRegistry([sender])), TENANT);
+
+    expect(sender.seen).toHaveLength(0);
+    expect(report.suppressed).toBe(1);
+    expect(report.retriesAttempted).toBe(0);
+    expect(store.attempts.map((a) => a.outcome)).toEqual(["suppressed"]);
+    expect(store.attempts[0]?.nextRetryAt).toBeNull();
+  });
+});
+
+const DELIVERED_RESULT: SendResult = {
+  outcome: "delivered",
+  provider: "in_app_native",
+  providerMessageId: "m1",
+  httpStatus: null,
+  bytesSent: null,
+  errorCode: null,
+  errorMessage: null,
+};
+
+describe("delivery-drain — crash recovery, retry settlement and addressing (H-31)", () => {
+  it("reconciles a retry's parent after the retry is attempted", async () => {
+    const probe = new FakeStore();
+    probe.claims = [{ rowId: "row-0", dispatch: dispatch() }];
+    await drainTenant(opts(probe, new FakeResolver([recipient(USER_A, "a@x.test")])), TENANT);
+    const hash = probe.attempts[0]?.recipientAddressSha256 ?? "";
+    const store = new FakeStore();
+    store.retries = [
+      {
+        rowId: "row-1",
+        dispatch: dispatch({ status: "sending" }),
+        recipientAddressSha256: hash,
+        attemptNumber: 1,
+      },
+    ];
+    await drainTenant(opts(store, new FakeResolver([recipient(USER_A, "a@x.test")])), TENANT);
+    expect(store.reconciles).toEqual(["row-1"]);
+  });
+
+  it("settles every sending dispatch the store reports as having nothing pending", async () => {
+    const store = new FakeStore();
+    store.unsettled = ["row-7", "row-8"];
+    await drainTenant(opts(store, new FakeResolver([])), TENANT);
+    expect(store.reconciles).toEqual(["row-7", "row-8"]);
+  });
+
+  it("does not re-send to a recipient a reclaimed dispatch already attempted", async () => {
+    const probe = new FakeStore();
+    probe.claims = [{ rowId: "row-0", dispatch: dispatch() }];
+    const both = [recipient(USER_A, "a@x.test"), recipient(USER_B, "b@x.test")];
+    await drainTenant(opts(probe, new FakeResolver(both)), TENANT);
+    const hashA = probe.attempts.find((a) => a.outcome === "delivered")?.recipientAddressSha256;
+
+    const store = new FakeStore();
+    store.claims = [{ rowId: "row-9", dispatch: dispatch({ status: "rendering" }) }];
+    store.attempted = new Set([hashA ?? ""]);
+    const sender = new ScriptedSender([DELIVERED_RESULT]);
+    await drainTenant(opts(store, new FakeResolver(both), new SenderRegistry([sender])), TENANT);
+
+    expect(sender.seen).toHaveLength(1);
+    expect(store.attempts).toHaveLength(1);
+    expect(store.attempts[0]?.recipientAddressSha256).not.toBe(hashA);
+    // A reclaimed dispatch's counters are recomputed from the record, not from this pass.
+    expect(store.advances).toEqual([]);
+    expect(store.reconciles).toContain("row-9");
+  });
+
+  it("records an sms recipient with no stored phone as a dropped attempt, and sends nothing", async () => {
+    const store = new FakeStore();
+    store.claims = [{ rowId: "row-1", dispatch: dispatch({ channel: "sms" }) }];
+    const sms = new ScriptedSender([DELIVERED_RESULT]);
+    Object.assign(sms, { channel: "sms", provider: "twilio" });
+    await drainTenant(
+      opts(store, new FakeResolver([recipient(USER_A, "a@x.test")]), new SenderRegistry([sms])),
+      TENANT,
+    );
+    expect(sms.seen).toEqual([]);
+    expect(store.attempts).toHaveLength(1);
+    expect(store.attempts[0]?.outcome).toBe("dropped");
+    expect(store.attempts[0]?.errorCode).toBe(RECIPIENT_UNADDRESSABLE_ERROR_CODE);
+    expect(() => DeliveryAttemptSchema.parse(store.attempts[0])).not.toThrow();
+    expect(store.advances[0]?.update.status).toBe("failed");
+  });
+
+  it("sends an sms to the recipient's E.164 phone, never to their email", async () => {
+    const store = new FakeStore();
+    store.claims = [{ rowId: "row-1", dispatch: dispatch({ channel: "sms" }) }];
+    const sms = new ScriptedSender([DELIVERED_RESULT]);
+    Object.assign(sms, { channel: "sms", provider: "twilio" });
+    const withPhone = { ...recipient(USER_A, "a@x.test"), phoneE164: "+15550100" };
+    await drainTenant(opts(store, new FakeResolver([withPhone]), new SenderRegistry([sms])), TENANT);
+    expect(sms.seen.map((r) => r.recipientAddress)).toEqual(["+15550100"]);
+  });
+
+  it("hands the sender the dispatch's rendered content, resolved once per dispatch", async () => {
+    const store = new FakeStore();
+    store.claims = [{ rowId: "row-1", dispatch: dispatch() }];
+    const sender = new ScriptedSender([DELIVERED_RESULT]);
+    let resolved = 0;
+    const content = { subject: "S", body: "B", htmlBody: null };
+    await drainTenant(
+      {
+        ...opts(
+          store,
+          new FakeResolver([recipient(USER_A, "a@x.test"), recipient(USER_B, "b@x.test")]),
+          new SenderRegistry([sender]),
+        ),
+        content: async () => {
+          resolved += 1;
+          return { kind: "rendered", content };
+        },
+      },
+      TENANT,
+    );
+    expect(sender.seen.map((r) => r.content)).toEqual([content, content]);
+    expect(resolved).toBe(1);
+  });
+
+  it("sends with no content when the source declines or throws", async () => {
+    for (const source of [
+      async () => ({ kind: "not_rendered" as const, reason: "variables_not_persisted" as const }),
+      async () => {
+        throw new Error("boom");
+      },
+    ]) {
+      const store = new FakeStore();
+      store.claims = [{ rowId: "row-1", dispatch: dispatch() }];
+      const sender = new ScriptedSender([DELIVERED_RESULT]);
+      await drainTenant(
+        {
+          ...opts(store, new FakeResolver([recipient(USER_A, "a@x.test")]), new SenderRegistry([sender])),
+          content: source,
+        },
+        TENANT,
+      );
+      expect(sender.seen[0]?.content).toBeNull();
+    }
+  });
+
+  it("drops a push recipient, because no device token exists to address", async () => {
+    const store = new FakeStore();
+    store.claims = [{ rowId: "row-1", dispatch: dispatch({ channel: "push_mobile" }) }];
+    await drainTenant(opts(store, new FakeResolver([recipient(USER_A, "a@x.test")])), TENANT);
+    expect(store.attempts.map((a) => a.errorCode)).toEqual([RECIPIENT_UNADDRESSABLE_ERROR_CODE]);
   });
 });
 
@@ -532,10 +783,14 @@ describe("delivery-drain — drainTenants", () => {
       recordAttempt: (t, r, a) => store.recordAttempt(t, r, a),
       advance: (t, r, u) => store.advance(t, r, u),
       dueRetries: () => store.dueRetries(),
+      reconcile: (t, r) => store.reconcile(t, r),
+      attemptedRecipients: () => store.attemptedRecipients(),
+      unsettledSending: () => store.unsettledSending(),
+      renewClaim: (t, r) => store.renewClaim(t, r),
     };
 
     const report = await drainTenants(
-      { store: failing, resolver, senders: new SenderRegistry([new InAppSender()]), clock: () => NOW, onError: (_e, t) => errors.push(t) },
+      { store: failing, resolver, senders: new SenderRegistry([new InAppSender()]), clock: () => NOW, onUnreadable: noUnreadable, onError: (_e, t) => errors.push(t) },
       ["bad", TENANT],
     );
 
@@ -576,6 +831,7 @@ describe("delivery-drain — quiet hours", () => {
       resolver,
       senders: new SenderRegistry([new InAppSender()]),
       clock: () => NIGHT,
+      onUnreadable: noUnreadable,
       policySource: async () => policy,
       ...(digests !== undefined ? { digests } : {}),
     };
@@ -742,6 +998,7 @@ describe("delivery-drain — digest batching", () => {
       resolver,
       senders: new SenderRegistry([new InAppSender()]),
       clock: () => NIGHT,
+      onUnreadable: noUnreadable,
       policySource: async () => BATCH,
       digests,
     };
@@ -805,6 +1062,7 @@ describe("delivery-drain — digest batching", () => {
         resolver,
         senders: new SenderRegistry([new InAppSender()]),
         clock: () => NIGHT,
+        onUnreadable: noUnreadable,
         policySource: async () => BATCH,
       },
       TENANT,
@@ -869,6 +1127,7 @@ describe("delivery-drain — a digest summary is never re-pooled", () => {
       resolver,
       senders: new SenderRegistry([new InAppSender()]),
       clock: () => NIGHT,
+      onUnreadable: noUnreadable,
       policySource: async () => BATCH_ALL,
     };
   }
@@ -929,5 +1188,107 @@ describe("delivery-drain — a digest summary is never re-pooled", () => {
 
     expect(report.retriesAttempted).toBe(1);
     expect(store.attempts[0]?.outcome).toBe("delivered");
+  });
+});
+
+describe("delivery-drain — claim heartbeat (ADR-0476)", () => {
+  /** A clock that advances `stepMs` on every read, so a fan-out takes measurable time. */
+  function steppingClock(stepMs: number): () => Date {
+    let t = NOW.getTime();
+    return () => {
+      const d = new Date(t);
+      t += stepMs;
+      return d;
+    };
+  }
+
+  it("issues no heartbeat while the fan-out stays inside a third of the lease", async () => {
+    const store = new FakeStore();
+    store.claims = [{ rowId: "row-1", dispatch: dispatch() }];
+    const resolver = new FakeResolver([recipient(USER_A, "a@x.test"), recipient(USER_B, "b@x.test")]);
+    await drainTenant({ ...opts(store, resolver), clock: steppingClock(1) }, TENANT);
+    expect(store.attempts).toHaveLength(2);
+    expect(store.renewals).toEqual([]);
+  });
+
+  it("renews the claim once a third of the lease has passed, during the fan-out", async () => {
+    const store = new FakeStore();
+    store.claimLeaseMs = 30_000;
+    store.claims = [{ rowId: "row-1", dispatch: dispatch() }];
+    const recipients = Array.from({ length: 6 }, (_, i) =>
+      recipient(`4444444${i.toString()}-4444-4444-8444-444444444444`, `u${i.toString()}@x.test`),
+    );
+    const resolver = new FakeResolver(recipients);
+    // Every clock read is 2 s: a recipient step reads the clock a handful of times, so a 10 s
+    // heartbeat interval (30 s / 3) is crossed more than once across six recipients.
+    await drainTenant({ ...opts(store, resolver), clock: steppingClock(2_000) }, TENANT);
+    expect(store.attempts).toHaveLength(6);
+    expect(store.renewals.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(store.renewals)).toEqual(new Set(["row-1"]));
+  });
+
+  it("renews a dispatch whose turn comes after most of the batch's lease is spent", async () => {
+    // The batch is claimed together and drained one dispatch at a time, so a later dispatch's lease
+    // is aged from the batch's claim — it is renewed on its first step, before any send.
+    const store = new FakeStore();
+    store.claimLeaseMs = 9_000;
+    store.claims = [
+      { rowId: "row-1", dispatch: dispatch() },
+      { rowId: "row-2", dispatch: dispatch({ id: `disp_${"b".repeat(32)}` }) },
+    ];
+    const resolver = new FakeResolver([recipient(USER_A, "a@x.test")]);
+    await drainTenant({ ...opts(store, resolver), clock: steppingClock(1_000) }, TENANT);
+    expect(store.renewals).toContain("row-2");
+  });
+
+  it("renews the rows still waiting in the batch while an earlier dispatch fans out (review)", async () => {
+    // A long fan-out on row-1 ages row-2's claim too. Renewing only the row being drained lets
+    // row-2 lapse and be taken by a second drain before this one reaches it.
+    const log: string[] = [];
+    class LoggingStore extends FakeStore {
+      override async renewClaim(t: string, rowId: string): Promise<boolean> {
+        log.push(`renew:${rowId}`);
+        return super.renewClaim(t, rowId);
+      }
+      override async advance(t: string, rowId: string, update: DispatchAdvanceUpdate): Promise<boolean> {
+        log.push(`advance:${rowId}`);
+        return super.advance(t, rowId, update);
+      }
+    }
+    const store = new LoggingStore();
+    store.claimLeaseMs = 30_000;
+    store.claims = [
+      { rowId: "row-1", dispatch: dispatch() },
+      { rowId: "row-2", dispatch: dispatch({ id: `disp_${"b".repeat(32)}` }) },
+    ];
+    const recipients = Array.from({ length: 6 }, (_, i) =>
+      recipient(`4444444${i.toString()}-4444-4444-8444-444444444444`, `u${i.toString()}@x.test`),
+    );
+    await drainTenant({ ...opts(store, new FakeResolver(recipients)), clock: steppingClock(2_000) }, TENANT);
+    const firstAdvance = log.indexOf("advance:row-1");
+    expect(firstAdvance).toBeGreaterThan(0);
+    expect(log.slice(0, firstAdvance)).toContain("renew:row-2");
+    // and a drained row is released: nothing renews row-1 after its dispatch has been advanced
+    expect(log.slice(firstAdvance + 1)).not.toContain("renew:row-1");
+  });
+
+  it("reports a renewal that finds the claim gone, and keeps sending", async () => {
+    const store = new FakeStore();
+    store.claimLeaseMs = 3;
+    store.renewalOutcome = false;
+    store.claims = [{ rowId: "row-1", dispatch: dispatch() }];
+    const resolver = new FakeResolver([recipient(USER_A, "a@x.test"), recipient(USER_B, "b@x.test")]);
+    const errors: string[] = [];
+    await drainTenant(
+      {
+        ...opts(store, resolver),
+        clock: steppingClock(10),
+        onError: (e) => errors.push(e instanceof Error ? e.message : String(e)),
+      },
+      TENANT,
+    );
+    expect(store.attempts).toHaveLength(2);
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors[0]).toMatch(/claim on dispatch row row-1 was not renewed/);
   });
 });

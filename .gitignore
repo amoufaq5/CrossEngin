@@ -47,3 +47,6 @@ pnpm-debug.log*
 
 # Claude Code harness scratch (agent worktrees, local tooling state)
 .claude/
+
+# The website build served by Caddy at SITE_DOMAIN (ADR-0520): copied onto the VM, never committed here.
+deploy/site/

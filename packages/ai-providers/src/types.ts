@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+import { LlmAttachmentSchema, MAX_ATTACHMENTS_PER_MESSAGE } from "./attachments.js";
+import { TenantPseudonymSchema } from "./tenant-pseudonym.js";
+
 export const RegionSchema = z.enum(["eu", "us", "me", "ap", "sa"]);
 export type Region = z.infer<typeof RegionSchema>;
 
@@ -60,6 +63,12 @@ export type CacheControl = z.infer<typeof CacheControlSchema>;
 export const LlmMessageSchema = z.object({
   role: z.enum(["system", "user", "assistant", "tool"]),
   content: z.string(),
+  /**
+   * Documents and pictures sent beside `content` (ADR-0498). Only a `user` message may carry one,
+   * and only of a media type the provider declares in its `attachmentSupport`; each builder refuses
+   * anything else before sending rather than dropping it.
+   */
+  attachments: z.array(LlmAttachmentSchema).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
   name: z.string().optional(),
   toolCallId: z.string().optional(),
   toolUses: z
@@ -91,6 +100,12 @@ export const CompletionRequestSchema = z.object({
   temperature: z.number().min(0).max(2).optional(),
   jsonMode: z.boolean().optional(),
   tenantId: z.string().min(1),
+  /**
+   * The opaque per-tenant identifier the provider is sent in place of `tenantId`, which never
+   * leaves this process (ADR-0456). Absent means the deployment configured no pseudonym source, and
+   * the builders then send no tenant identifier at all rather than a fallback.
+   */
+  tenantPseudonym: TenantPseudonymSchema.optional(),
   sessionId: z.string().min(1),
 });
 export type CompletionRequest = z.infer<typeof CompletionRequestSchema>;
@@ -130,6 +145,8 @@ export const EmbeddingRequestSchema = z.object({
   model: z.string().optional(),
   texts: z.array(z.string()).min(1),
   tenantId: z.string().min(1),
+  /** See `CompletionRequestSchema.tenantPseudonym`. */
+  tenantPseudonym: TenantPseudonymSchema.optional(),
   sessionId: z.string().min(1).optional(),
 });
 export type EmbeddingRequest = z.infer<typeof EmbeddingRequestSchema>;

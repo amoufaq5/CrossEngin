@@ -1,4 +1,4 @@
-import type { ColumnReference, TableDefinition } from "./types.js";
+import type { ColumnReference, RlsPolicy, TableDefinition } from "./types.js";
 
 /**
  * The reference a **tenant data** table's `tenant_id` carries. `ON DELETE CASCADE` is right there:
@@ -81,6 +81,242 @@ const USER_OWNED_FK: ColumnReference = {
 const TENANT_ISOLATION_USING =
   "tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::UUID";
 
+/**
+ * A restrictive policy denying `DELETE` to every session row-level security confines, for a table
+ * the Article 17 erasure deliberately **retains**.
+ *
+ * ## Why these tables and no others
+ *
+ * `PLATFORM_RECORD_TABLES` in `@crossengin/tenant-lifecycle-pg` is a judgement with one line per
+ * table, and its own sentence is this fence's whole argument: *"an auditor or a regulator reads
+ * these **after** the tenant is gone, and a deletion must not be able to destroy them."* That was
+ * written about the **platform's** deletion and enforced against it. Nothing said it about the
+ * **tenant's** — and an `ALL`-scope isolation policy whose `WITH CHECK` is NULL has its `USING`
+ * serve as the check for every command, so a tenant-context session could delete its own rows from
+ * all sixteen. Measured live as a non-owner before this landed: the count equalled the owner's own
+ * count of that tenant's rows, on the chain, its checkpoints, the audit log and the verdicts. The
+ * retention set and this fence are **one judgement at two layers**, and only one layer was enforced.
+ *
+ * The exposure is not a decision anybody made: `CREATE POLICY` defaults to `FOR ALL`, so a catalog
+ * that writes one expression and says nothing about commands gets every command. All 115 RLS-enabled
+ * `meta` tables are in that shape, and the set this fences is **exactly the set the Article 17
+ * erasure retains** — `RETAINED_SHARED_TABLES`, the erasure's own derived union, currently 18. For
+ * the rest a tenant's own row is its own business.
+ *
+ * The union has **two** halves and they are retained for opposite reasons, which is why the
+ * predicate is the union rather than either half (ADR-0401). `PLATFORM_RECORD_TABLES` (16) is the
+ * platform's record of what happened to a tenant: not the tenant's data, not an Article 17 subject,
+ * silent in the proof. `STATUTORY_RETENTION_TABLES` (2) is the opposite on every axis — those rows
+ * *are* the data subject's, Article 17 *does* reach them, Article 17(3)(b) is why they stay, and the
+ * proof **names** them with their obligation. ADR-0400 fenced the first half and left the second,
+ * which is the one shape where the exposure is worse than a missing record: `meta.tenant_credits`'
+ * own retention comment says that retaining the invoices and destroying the credit notes *"would
+ * leave a retained record that overstates the tax charged, which is a worse outcome than keeping
+ * neither"* — and a tenant-context `DELETE` on that table alone produced exactly that, under a
+ * signed `erased_and_retained` attestation still naming the obligation. Two reasons, one act
+ * forbidden, so one arm.
+ *
+ * ## Why `DELETE` and not `UPDATE`
+ *
+ * An edited row is **detected**. On the chain it breaks the entry's Ed25519 signature, which
+ * `verifyStoredChainSignatures` is the only check in the stack to bind to the stored columns
+ * (ADR-0371), and ADR-0399's witness memory refuses an edited anchor. A **deleted** row is detected
+ * by nothing: ADR-0375's own open end records that every anchor `DELETE`d reads `verified` with
+ * `witness=null`, and the formatter then prints *"not checkable (no checkpoint yet)"* for a scope
+ * whose checkpoints were destroyed. So the line is **prevent what cannot be detected, keep detecting
+ * what can** — and **five** of the sixteen have an `UPDATE` or `ON CONFLICT … DO UPDATE` writer in
+ * the workspace (`crypto_keys`, `gdpr_deletion_requests`, `access_review_evidence`,
+ * `access_review_campaigns`, `access_review_items`), so a blanket `UPDATE` denial would refuse
+ * writes this repository performs.
+ *
+ * The axis there is the **writer** and not the policy arm, which is worth stating because the first
+ * draft of this comment got it wrong in both figures: only **two** of the sixteen carry a declared
+ * platform `UPDATE` arm (`crypto_keys`, `access_review_templates`), and the two sets intersect in
+ * `crypto_keys` alone — three of the five writers go through the *isolation* arm as a tenant-context
+ * session, while `access_review_templates`' arm sits on a table with no statements of any kind. The
+ * figure came from a grep over `UPDATE\s+(\$\{\w+\}|meta)\.`, which answers **0 for all sixteen**
+ * because `key-registry.ts` writes `UPDATE ${this.schema}.${TABLE}` with `TABLE` a module constant;
+ * `workspace-sql-scan.ts` resolves exactly that and is what the corrected figure comes from.
+ *
+ * ## Why restrictive, rather than narrowing the `ALL` arm to three commands
+ *
+ * The two are **behaviourally identical** — both leave `SELECT`/`INSERT`/`UPDATE` reaching the
+ * tenant's own rows and remove `DELETE`. The difference is mechanical, and it was measured rather
+ * than preferred: this is one *added* policy per table, which `planSchemaReconciliation` plans as
+ * `create_policy` with nothing unreconciled and a clean re-plan on a populated converged database,
+ * where narrowing is a `replace_policy` that drops and recreates the live isolation arm plus two
+ * further `create_policy` steps. One policy against three, additive against a drop, and a catalog
+ * that **says** `DELETE` is denied rather than implying it by absence.
+ *
+ * ## What it does not reach, which is most of what matters
+ *
+ * A policy binds only a session row-level security confines, so **the owner is unaffected and a
+ * superuser doubly so**: measured on PG 16, a non-superuser owner under `FORCE ROW LEVEL SECURITY`
+ * is confined (`DELETE 0` with no tenant context) while a superuser is not confined even under
+ * FORCE. The shipped compose connects as `POSTGRES_USER`, the bootstrap superuser that ran
+ * `migrate`, so on that deployment this fence changes nothing. It is for a **least-privilege serving
+ * role** — the configuration every store in this repo is written for, and the one ADR-0389 found the
+ * job queue silently depending on the absence of.
+ *
+ * The Article 17 erasure cannot conflict with it even in principle, and that is stronger than the
+ * usual argument: this set *is* its retention set by construction, so `eraseSharedTablesWithin`
+ * never targets a fenced table. The general reason is stronger still and does not depend on
+ * disjointness at all — **a restrictive policy and that erasure are mutually exclusive by
+ * construction**, because a policy binds only a session `row_security_active` reports confined and
+ * that is precisely the session the erasure refuses up front as
+ * `rls_would_confine_this_session`. It holds no grant it could claim to get past one: measured,
+ * zero `set_config` calls in `shared-table-erasure.ts` and `deletion-pipeline.ts` between them, so
+ * the probe refusal is its *only* protection rather than a belt beside one. So no restrictive
+ * `DELETE` policy on any `meta` table — including one on an erasure **target** — could ever refuse
+ * it.
+ *
+ * ## The cost, which is why the set is sixteen and not a hundred and nine
+ *
+ * **A DELETE this denies is silent at the SQL layer.** `DELETE` carries only a `USING` clause and no
+ * `WITH CHECK`, so a refused one returns `DELETE 0` with no error code — byte-identical to an empty
+ * scope, which is this repository's own silent-zero class. An `INSERT` refused by RLS raises `42501`
+ * and an operator sees it; this raises nothing.
+ *
+ * **What a *caller* sees is not silence, and ADR-0400 said it was** (ADR-0401). Traced on that
+ * ADR's own named example: `meta.operate_entity_records` is the shipped `--store pg` entity-delete
+ * route, `entity-ops.ts`' statement ends `return res.rowCount > 0`, so a fenced `DELETE 0` makes
+ * `PostgresEntityStore.remove` answer `false`, and the handler's delete arm reads
+ * `if (!removed) return json(404, …)`. A wrongly-fenced route therefore answers a visible **404 for
+ * a record that exists** — still a wrong answer, and a worse one than a no-op, but not a success.
+ * The silence is real one layer down, where nothing distinguishes the refusal from an empty scope;
+ * the 404 is what the one reachable route turns it into, and a route that reported success would be
+ * a different defect from the one this comment used to describe.
+ *
+ * That cost is why the set is the retention union and not the whole exposed catalog. 109 of the 115
+ * exposed tables have no tenant-context `DELETE` writer at all and could therefore be fenced for
+ * free; the remainder of those 109 deliberately are not, because the argument above is about
+ * records something outside the tenant is entitled to read afterwards, and for a `slo_evaluations`
+ * or a `cost_attribution` row a tenant deleting its own is nobody else's business. **A denial needs
+ * a reason, not an opportunity** — and note the 6/109 split is "has a *confined* writer", not "has a
+ * writer": `meta.operate_design_jobs` sits in the 109 despite holding the workspace's
+ * most-discussed `DELETE`, because that sweep is deliberately unconfined and a restrictive policy
+ * cannot reach it.
+ */
+function retainedRecordNoTenantDelete(table: string): RlsPolicy {
+  return {
+    name: `${table}_no_tenant_delete`,
+    command: "DELETE",
+    // `false`, not a `tenant_id` comparison: the subject is the **command** and not the row. A
+    // restrictive policy is ANDed with every permissive policy that matched, so this denies the
+    // command outright instead of narrowing which rows it reaches — which is what makes it
+    // per-command and leaves the isolation arm's other three commands exactly as they were.
+    using: "false",
+    permissive: false,
+  };
+}
+
+/**
+ * The same `DELETE` fence, for a table the Article 17 erasure does **not** retain but whose rows a
+ * tenant must still not be able to destroy, because they are the platform's evidence *about* the
+ * tenant rather than the tenant's own data: the key-management audit, the SLO loop's enforcement
+ * actions, the DR executions and readiness snapshots a certification reads,
+ * and the suppression list that stops the platform re-mailing an address that bounced or
+ * complained. A tenant deleting any of these erases the record of what the platform did or must not
+ * do, and — unlike an edited chain entry — nothing would detect it.
+ *
+ * A second helper rather than the first one reused, so the reason a table is fenced stays legible
+ * in the catalog and the workspace rule (`pg-record-retention.ts`) can hold each set to its own
+ * argument: a retained table is fenced *because* the erasure keeps it, an undeletable one carries a
+ * declared reason and must have no tenant-context `DELETE` writer anywhere in the workspace. The
+ * erasure is unaffected: it refuses to run on a session RLS confines
+ * (`rls_would_confine_this_session`), and a restrictive policy binds only such a session.
+ */
+function tenantUndeletableRecord(table: string): RlsPolicy {
+  return retainedRecordNoTenantDelete(table);
+}
+
+/**
+ * The CHECK a `TIMESTAMPTZ` column is owed when a reader parses it as an **instant**.
+ *
+ * This is ADR-0374's expression, extracted rather than restated. That increment wrote it inline
+ * twice, for `forensic_chain_entries.recorded_at` and `forensic_chain_checkpoints.checkpointed_at`,
+ * and ADR-0375's own rule applies to the pair for the reason ADR-0400 gave for
+ * {@link retainedRecordNoTenantDelete}: one helper rather than N literals, so the expression cannot
+ * come to differ between two columns that are owed the same one, and so a reader finds the argument
+ * for it in one place.
+ *
+ * ## Why the column is owed anything
+ *
+ * `TIMESTAMPTZ` admits both infinities and years to 294276; `z.string().datetime({offset: true})`
+ * admits none of them. So the type is wider than the contract by the full width of the type rather
+ * than by a refinement anybody chose, and a value in the gap is **storable and unreadable** —
+ * `'infinity'` arrives from node-postgres as the *number* `Infinity`, so a mapper's
+ * `new Date(String(v)).toISOString()` answers a bare `RangeError: Invalid time value` where a zod
+ * parse would at least name the field.
+ *
+ * Measured live on PG 16.13 as the non-owner `serving` role, through the real
+ * `PostgresNotificationTemplateStore`: `SET created_at = 'infinity'` commits, and `store.list()`
+ * then throws `RangeError: Invalid time value`. A six-digit year (`294276-01-01`) does the same.
+ * The control is the same write against an ADR-0373-fenced column, which the database refuses
+ * `23514`.
+ *
+ * ## Three things about the expression are measured rather than chosen
+ *
+ * The lower bound is **1 BC and not 1 AD**, because `toISOString()` renders JS year 0 as
+ * `0000-01-01T00:00:00.000Z` and zod **admits** it — and JS year 0 is Postgres 1 BC. An
+ * `0001-01-01` AD bound would refuse a value the reader accepts, which is ADR-0373's
+ * no-upper-bound rule pointing the other way.
+ *
+ * The explicit **`+00` on both bounds is load-bearing**: a bare literal is folded in the applying
+ * session's `TimeZone`, so `'0001-01-01 BC'` under `Asia/Tokyo` crosses the era boundary and moves
+ * the bound by 9h18m59s. The offset-bearing form is epoch −62167219200 under every zone.
+ *
+ * The upper bound is **half-open** rather than `<= '9999-12-31T23:59:59.999999Z'`: both are
+ * equivalent and the inclusive form encodes Postgres's microsecond resolution as a magic number
+ * where this one states the rule. There is deliberately no `isfinite()` clause — the range bounds
+ * refuse both infinities on their own — and deliberately no `extract(year from …)`, which Postgres
+ * accepts in a CHECK and which is **STABLE**, so the constraint would mean different things in the
+ * writing session and a later validation.
+ *
+ * It is also deliberately **not** applied to every one of the catalog's 445 `TIMESTAMPTZ` columns.
+ * ADR-0374's own rule is the grain — *a column is owed a CHECK iff a reader parses it against a
+ * contract narrower than its type* — so the set is the columns a reader really parses as an
+ * instant, measured, and a CHECK on a column nothing reads would be a migration step bought for
+ * nothing.
+ */
+export function instantRangeCheck(column: string): string {
+  return (
+    `${column} >= '0001-01-01 00:00:00+00 BC'::timestamptz` +
+    ` AND ${column} < '10000-01-01T00:00:00Z'::timestamptz`
+  );
+}
+
+/**
+ * The CHECK a `TEXT` column is owed when a reader parses it as a **uuid**.
+ *
+ * Five columns are in that state and the cause is a previous increment's own fix, which is what
+ * makes this the sharpest member of its class rather than an oversight. ADR-0335 established that
+ * *a column recording who performed an act is a record of the past, and a referential constraint on
+ * it makes the actor undeletable as a consequence of having acted* — and the remedy that rule
+ * demands is dropping the **reference**. Nine actor columns had their **type** changed to `TEXT` as
+ * well, and `meta.feature_flags.created_by` is the existence proof sitting in this same catalog
+ * that the type change was never required: it is `UUID` with `references: null`, which satisfies the
+ * rule and keeps the shape. ADR-0370 then converted `notification_templates.approved_by` for its
+ * own reason (a `uuid <> text` four-eyes comparison Postgres has no operator for) and likewise
+ * replaced nothing.
+ *
+ * So the uuid constraint the type used to carry was dropped twice, in two increments, and the
+ * contract still declares `z.string().uuid()`. Measured live as the non-owner through the real
+ * store: `SET created_by = 'not-a-uuid'` commits and `store.list()` throws
+ * `ZodError {validation: "uuid", path: ["createdBy"]}`.
+ *
+ * The expression is a **pattern and not a cast**. `col::uuid` in a CHECK would be a cast that
+ * *raises* `22P02` rather than violating, which is a different and worse failure than a `23514` —
+ * ADR-0352 measured exactly that distinction for the admission probe, where a raise aborts the batch
+ * and a violation is an answer. Lower-case hex only, because that is what `uuid_generate_v7()` and
+ * node-postgres both render and what the five contracts' `z.string().uuid()` accepts case-sensitively
+ * on output; a column holding a mixed-case uuid would be refused, which is the direction a fence
+ * should err.
+ */
+export function uuidShapeCheck(column: string): string {
+  return `${column} ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'`;
+}
+
 export const META_TENANTS: TableDefinition = {
   schema: "meta",
   name: "tenants",
@@ -107,16 +343,16 @@ export const META_TENANTS: TableDefinition = {
       // into data that was about to be destroyed. It is also the `fromState` `deletion_grace` and
       // `appeal_window` name, and it is already in `READ_ONLY_STATES`.
       //
-      // Widening a CHECK is not a tightening and cannot fail against existing rows, but
-      // `planSchemaReconciliation` cannot tell the two apart (ADR-0330), so this lands as
-      // `constraint_needs_validation` with the SQL on any populated deployment and is applied by
-      // hand there. That cost is ADR-0329's, unchanged, and is the open end this exercises.
+      // Widening a CHECK is not a tightening and cannot fail against existing rows, and
+      // ADR-0363 is what lets the plan say so: the expressions cannot be told apart (ADR-0330)
+      // and the **rows** can be asked, so this lands as a planned `replace_column_check` on a
+      // populated deployment once the probe has counted zero violations. It was standing manual
+      // SQL for two increments, which is the cost this column's own history records.
       name: "status",
       type: "TEXT",
       notNull: true,
       default: "'active'",
-      check:
-        "status IN ('active', 'suspended', 'archived', 'pending_deletion', 'deleted')",
+      check: "status IN ('active', 'suspended', 'archived', 'pending_deletion', 'deleted')",
     },
     {
       name: "tier",
@@ -207,11 +443,17 @@ export const META_USERS: TableDefinition = {
       // A regex and not a value set: `check-admission.ts` classifies `~` as `pattern`, so this
       // needs no `pg-value-set-domains.ts` declaration, while an `algorithm` column would have
       // needed one for a fact this string already states.
+      //
+      // Bounded to the parser's own shape: at most eight digits per parameter (the work ceiling
+      // admits nothing wider than seven) and an optional `k<version>$` naming the pepper the hash
+      // was keyed with, which a version-1 hash omits so every row written before versions existed
+      // still matches. The unbounded `[0-9]+` admitted rows `parsePasswordHash` refuses on read.
       name: "credential_hash",
       type: "TEXT",
       check:
         "credential_hash IS NULL OR credential_hash ~" +
-        " '^scrypt\\$[0-9]+\\$[0-9]+\\$[0-9]+\\$[0-9a-f]{32}\\$[0-9a-f]{128}$'",
+        " '^scrypt\\$[0-9]{1,8}\\$[0-9]{1,8}\\$[0-9]{1,8}\\$(k[1-9][0-9]{0,3}\\$)?" +
+        "[0-9a-f]{32}\\$[0-9a-f]{128}$'",
     },
     {
       // When the password was last set. Read by nothing yet; it is the only record that would let
@@ -241,6 +483,19 @@ export const META_USERS: TableDefinition = {
       // would record that a lock ever happened.
       name: "credential_locked_until",
       type: "TIMESTAMPTZ",
+    },
+    {
+      // The generation of this user's sessions. A minted token carries the value it was minted
+      // under and a request whose token names an older one is refused, so setting a password, an
+      // operator's reset and signing out each end every session already issued by advancing one
+      // integer, rather than by keeping a list of revoked tokens. `NOT NULL DEFAULT 0` for the
+      // counter's reason above: every existing row and every token minted before this column
+      // existed agree on zero.
+      name: "session_epoch",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "session_epoch >= 0",
     },
   ],
   primaryKey: ["id"],
@@ -446,7 +701,7 @@ export const META_AUDIT_LOG: TableDefinition = {
     // and left standing when ADR-0335 removed `TENANT_FK` from every table in the deletion path, so
     // for two increments the comment directly above the column contradicted the comment on it.
     // The removal is the load-bearing fact: the cascade destroyed the record of the deletion.
-    { name: "tenant_id", type: "UUID" },  // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
+    { name: "tenant_id", type: "UUID" }, // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
     { name: "occurred_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "actor", type: "JSONB", notNull: true },
     { name: "operation", type: "TEXT", notNull: true },
@@ -517,6 +772,7 @@ export const META_AUDIT_LOG: TableDefinition = {
         command: "INSERT",
         check: "tenant_id IS NULL AND current_setting('app.platform_audit_write', true) = 'on'",
       },
+      retainedRecordNoTenantDelete("audit_log"),
     ],
   },
 };
@@ -526,7 +782,7 @@ export const META_COMPLIANCE_ATTESTATIONS: TableDefinition = {
   name: "compliance_attestations",
   columns: [
     { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
-    { name: "tenant_id", type: "UUID", notNull: true },  // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
+    { name: "tenant_id", type: "UUID", notNull: true }, // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
     { name: "pack_id", type: "TEXT", notNull: true },
     { name: "pack_version", type: "TEXT", notNull: true },
     { name: "attestation_id", type: "TEXT", notNull: true },
@@ -553,6 +809,7 @@ export const META_COMPLIANCE_ATTESTATIONS: TableDefinition = {
         name: "compliance_attestations_tenant_isolation",
         using: TENANT_ISOLATION_USING,
       },
+      retainedRecordNoTenantDelete("compliance_attestations"),
     ],
   },
 };
@@ -699,8 +956,7 @@ export const META_JOB_RUNS: TableDefinition = {
       name: "job_kind",
       type: "TEXT",
       notNull: true,
-      check:
-        "job_kind IN ('event', 'scheduled', 'delayed', 'userInvoked', 'workflow', 'cdc')",
+      check: "job_kind IN ('event', 'scheduled', 'delayed', 'userInvoked', 'workflow', 'cdc')",
     },
     { name: "run_id", type: "UUID", notNull: true },
     { name: "trigger", type: "JSONB", notNull: true },
@@ -764,9 +1020,7 @@ export const META_JOB_RUNS: TableDefinition = {
     },
   ],
   primaryKey: ["id"],
-  uniqueConstraints: [
-    { name: "job_runs_run_id_key", columns: ["tenant_id", "run_id"] },
-  ],
+  uniqueConstraints: [{ name: "job_runs_run_id_key", columns: ["tenant_id", "run_id"] }],
   indexes: [
     { name: "idx_job_runs_tenant_started_at", columns: ["tenant_id", "started_at"] },
     { name: "idx_job_runs_job_id", columns: ["tenant_id", "job_id"] },
@@ -782,9 +1036,7 @@ export const META_JOB_RUNS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "job_runs_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "job_runs_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -801,8 +1053,7 @@ export const META_DEAD_LETTER_JOBS: TableDefinition = {
       name: "reason",
       type: "TEXT",
       notNull: true,
-      check:
-        "reason IN ('max-retries-exceeded', 'permanent-error', 'cancelled', 'timeout')",
+      check: "reason IN ('max-retries-exceeded', 'permanent-error', 'cancelled', 'timeout')",
     },
     {
       name: "attempt_count",
@@ -821,9 +1072,7 @@ export const META_DEAD_LETTER_JOBS: TableDefinition = {
     { name: "reprocessed_at", type: "TIMESTAMPTZ" },
   ],
   primaryKey: ["id"],
-  uniqueConstraints: [
-    { name: "dead_letter_jobs_run_id_key", columns: ["tenant_id", "run_id"] },
-  ],
+  uniqueConstraints: [{ name: "dead_letter_jobs_run_id_key", columns: ["tenant_id", "run_id"] }],
   indexes: [
     {
       name: "idx_dead_letter_jobs_tenant_dead_lettered_at",
@@ -833,9 +1082,7 @@ export const META_DEAD_LETTER_JOBS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "dead_letter_jobs_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "dead_letter_jobs_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -869,9 +1116,7 @@ export const META_JOB_COSTS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "job_costs_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "job_costs_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -885,10 +1130,11 @@ export const META_FILES: TableDefinition = {
     { name: "filename", type: "TEXT", notNull: true },
     { name: "mime_type", type: "TEXT", notNull: true },
     { name: "size_bytes", type: "BIGINT", notNull: true, check: "size_bytes >= 0" },
+    // Nullable since ADR-0487: an uploader may declare no checksum, and then only the size was
+    // verified. A NULL here is that fact; a fabricated digest would claim a verification.
     {
       name: "checksum_sha256",
       type: "CHAR(64)",
-      notNull: true,
       check: "checksum_sha256 ~ '^[0-9a-f]{64}$'",
     },
     {
@@ -898,7 +1144,10 @@ export const META_FILES: TableDefinition = {
       check:
         "status IN ('uploading', 'scanning', 'available', 'quarantined', 'archived', 'deleting')",
     },
-    { name: "uploaded_by", type: "UUID", notNull: true, references: USER_FK },
+    // TEXT and unreferenced (ADR-0487, ADR-0335's rule): who uploaded a file is a record of the
+    // past, and a `meta.users` reference would make an uploader undeletable for having uploaded —
+    // and would refuse every upload by an api-key service account, whose id names no user row.
+    { name: "uploaded_by", type: "TEXT", notNull: true, check: uuidShapeCheck("uploaded_by") },
     { name: "uploaded_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "scanned_at", type: "TIMESTAMPTZ" },
     {
@@ -913,7 +1162,8 @@ export const META_FILES: TableDefinition = {
       check:
         "embedding_status IS NULL OR embedding_status IN ('pending', 'done', 'skipped', 'failed')",
     },
-    { name: "retention_class", type: "TEXT", notNull: true },
+    // Nullable since ADR-0487: null is "the manifest declares no file type, so no retention class".
+    { name: "retention_class", type: "TEXT" },
     { name: "archive_after", type: "TIMESTAMPTZ" },
     { name: "delete_after", type: "TIMESTAMPTZ" },
     {
@@ -923,14 +1173,26 @@ export const META_FILES: TableDefinition = {
       check:
         "data_class IN ('public', 'internal', 'commercial_sensitive', 'pii', 'phi', 'regulated')",
     },
-    { name: "file_type_id", type: "TEXT", notNull: true },
+    { name: "file_type_id", type: "TEXT" },
     { name: "region", type: "TEXT", notNull: true },
+    // The entity and `file` field the upload is for (ADR-0487): the grants that authorise the
+    // upload and the download are that field's, and a record of another entity may not reference it.
+    {
+      name: "owner_entity",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(owner_entity) >= 1",
+    },
+    {
+      name: "owner_field",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(owner_field) >= 1",
+    },
     { name: "metadata", type: "JSONB", notNull: true, default: "'{}'::jsonb" },
   ],
   primaryKey: ["id"],
-  uniqueConstraints: [
-    { name: "files_storage_key", columns: ["tenant_id", "storage_key"] },
-  ],
+  uniqueConstraints: [{ name: "files_storage_key", columns: ["tenant_id", "storage_key"] }],
   indexes: [
     { name: "idx_files_tenant_uploaded_at", columns: ["tenant_id", "uploaded_at"] },
     { name: "idx_files_status", columns: ["tenant_id", "status"] },
@@ -1017,9 +1279,7 @@ export const META_TENANT_STORAGE_USAGE: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "tenant_storage_usage_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "tenant_storage_usage_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -1044,8 +1304,7 @@ export const META_REPORT_RUNS: TableDefinition = {
       name: "trigger",
       type: "TEXT",
       notNull: true,
-      check:
-        "trigger IN ('user_invoked', 'scheduled', 'dashboard_refresh', 'ai_architect', 'api')",
+      check: "trigger IN ('user_invoked', 'scheduled', 'dashboard_refresh', 'ai_architect', 'api')",
     },
     { name: "invoked_by", type: "UUID", references: USER_FK },
     {
@@ -1060,9 +1319,7 @@ export const META_REPORT_RUNS: TableDefinition = {
     { name: "error", type: "JSONB" },
   ],
   primaryKey: ["id"],
-  uniqueConstraints: [
-    { name: "report_runs_run_id_key", columns: ["tenant_id", "run_id"] },
-  ],
+  uniqueConstraints: [{ name: "report_runs_run_id_key", columns: ["tenant_id", "run_id"] }],
   indexes: [
     { name: "idx_report_runs_tenant_started", columns: ["tenant_id", "started_at"] },
     { name: "idx_report_runs_report_id", columns: ["tenant_id", "report_id"] },
@@ -1112,9 +1369,7 @@ export const META_SCHEDULED_EXPORTS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "scheduled_exports_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "scheduled_exports_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -1162,8 +1417,7 @@ export const META_PLANS: TableDefinition = {
       name: "family",
       type: "TEXT",
       notNull: true,
-      check:
-        "family IN ('operate', 'govern', 'heal', 'educate', 'serve', 'build', 'partner')",
+      check: "family IN ('operate', 'govern', 'heal', 'educate', 'serve', 'build', 'partner')",
     },
     {
       name: "tier",
@@ -1214,7 +1468,12 @@ export const META_SUBSCRIPTIONS: TableDefinition = {
   columns: [
     { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
-    { name: "plan_id", type: "TEXT", notNull: true, references: { schema: "meta", table: "plans", column: "id", onDelete: "RESTRICT" } },
+    {
+      name: "plan_id",
+      type: "TEXT",
+      notNull: true,
+      references: { schema: "meta", table: "plans", column: "id", onDelete: "RESTRICT" },
+    },
     {
       name: "status",
       type: "TEXT",
@@ -1234,9 +1493,7 @@ export const META_SUBSCRIPTIONS: TableDefinition = {
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],
   primaryKey: ["id"],
-  uniqueConstraints: [
-    { name: "subscriptions_stripe_id_key", columns: ["stripe_subscription_id"] },
-  ],
+  uniqueConstraints: [{ name: "subscriptions_stripe_id_key", columns: ["stripe_subscription_id"] }],
   indexes: [
     { name: "idx_subscriptions_tenant_status", columns: ["tenant_id", "status"] },
     { name: "idx_subscriptions_plan_id", columns: ["plan_id"] },
@@ -1260,8 +1517,7 @@ export const META_INVOICES: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('draft', 'open', 'paid', 'uncollectible', 'void', 'refunded')",
+      check: "status IN ('draft', 'open', 'paid', 'uncollectible', 'void', 'refunded')",
     },
     { name: "currency", type: "CHAR(3)", notNull: true },
     { name: "subtotal_cents", type: "INTEGER", notNull: true },
@@ -1314,7 +1570,22 @@ export const META_INVOICES: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [{ name: "invoices_tenant_isolation", using: TENANT_ISOLATION_USING }],
+    policies: [
+      { name: "invoices_tenant_isolation", using: TENANT_ISOLATION_USING },
+      // Fenced for the *other* retention reason (ADR-0401). The sixteen
+      // `PLATFORM_RECORD_TABLES` fences are the platform's record of what happened to a tenant; this
+      // row is unambiguously the tenant's own data, and what keeps it is Article 17(3)(b) — a
+      // statutory obligation on the issuer. Both reasons forbid the same act, so both earn the same
+      // arm: a tenant may not delete a tax document the platform is required to keep.
+      //
+      // Deliberately a restrictive arm and **not** a move into `PLATFORM_RECORD_TABLES`, which is
+      // the remedy ADR-0400's open question 2 prescribes for the unfenced residue. That move would
+      // drop this table out of `partitionSharedTables`' statutory group, so `statutoryRetained`
+      // empties, `sharedTableRetention` answers null, and the proof degrades from
+      // `erased_and_retained` to `erased` — a tombstone claiming it destroyed the one table the law
+      // required it to keep. The fence leaves the partition untouched.
+      retainedRecordNoTenantDelete("invoices"),
+    ],
   },
 };
 
@@ -1389,6 +1660,16 @@ export const META_TENANT_CREDITS: TableDefinition = {
     enabled: true,
     policies: [
       { name: "tenant_credits_tenant_isolation", using: TENANT_ISOLATION_USING },
+      // The sharper of the pair, and the one this table's own retention comment already describes
+      // as the worst outcome available: *"retaining the invoices and destroying these would leave a
+      // retained record that overstates the tax charged, which is a worse outcome than keeping
+      // neither."* Deleting `tenant_credits` alone is exactly that state, and until ADR-0401 a
+      // tenant-context `DELETE` produced it — through this table's lone `ALL`-scope arm, whose NULL
+      // `WITH CHECK` makes its `USING` the check for every command — leaving the retained invoices
+      // overstating the tax under a signed `erased_and_retained` attestation that still named the
+      // obligation. Nothing refused it, nothing warned, and no verdict could see it: the proof
+      // commits to the *scope* composed, and the scope was correct.
+      retainedRecordNoTenantDelete("tenant_credits"),
     ],
   },
 };
@@ -1421,8 +1702,7 @@ export const META_TENANT_AI_SETTINGS: TableDefinition = {
       type: "TEXT",
       notNull: true,
       default: "'always_human'",
-      check:
-        "schema_change_approval_tier IN ('tiered', 'always_human', 'agent_can_do_anything')",
+      check: "schema_change_approval_tier IN ('tiered', 'always_human', 'agent_can_do_anything')",
     },
     {
       name: "per_session_token_ceiling",
@@ -1461,14 +1741,10 @@ export const META_TENANT_AI_SETTINGS: TableDefinition = {
     { name: "updated_by", type: "UUID", notNull: true, references: USER_FK },
   ],
   primaryKey: ["tenant_id"],
-  indexes: [
-    { name: "idx_tenant_ai_settings_updated_by", columns: ["updated_by"] },
-  ],
+  indexes: [{ name: "idx_tenant_ai_settings_updated_by", columns: ["updated_by"] }],
   rls: {
     enabled: true,
-    policies: [
-      { name: "tenant_ai_settings_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "tenant_ai_settings_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -1501,9 +1777,7 @@ export const META_BILLING_EVENTS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "billing_events_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "billing_events_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -1766,8 +2040,7 @@ export const META_BACKUP_RECORDS: TableDefinition = {
       name: "kind",
       type: "TEXT",
       notNull: true,
-      check:
-        "kind IN ('full', 'incremental', 'wal_archive', 'logical_dump', 'object_snapshot')",
+      check: "kind IN ('full', 'incremental', 'wal_archive', 'logical_dump', 'object_snapshot')",
     },
     { name: "started_at", type: "TIMESTAMPTZ", notNull: true },
     { name: "completed_at", type: "TIMESTAMPTZ" },
@@ -1780,8 +2053,7 @@ export const META_BACKUP_RECORDS: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('scheduled', 'running', 'succeeded', 'failed', 'verified', 'expired')",
+      check: "status IN ('scheduled', 'running', 'succeeded', 'failed', 'verified', 'expired')",
     },
     { name: "size_bytes", type: "BIGINT", check: "size_bytes IS NULL OR size_bytes >= 0" },
     { name: "sha256", type: "CHAR(64)", check: "sha256 IS NULL OR sha256 ~ '^[0-9a-f]{64}$'" },
@@ -1851,8 +2123,7 @@ export const META_FAILOVER_RECORDS: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('queued', 'in_progress', 'succeeded', 'failed', 'aborted', 'reverted')",
+      check: "status IN ('queued', 'in_progress', 'succeeded', 'failed', 'aborted', 'reverted')",
     },
     { name: "started_at", type: "TIMESTAMPTZ" },
     { name: "completed_at", type: "TIMESTAMPTZ" },
@@ -1912,8 +2183,7 @@ export const META_DR_DRILLS: TableDefinition = {
       name: "outcome",
       type: "TEXT",
       notNull: true,
-      check:
-        "outcome IN ('passed', 'passed_with_findings', 'failed', 'aborted', 'not_executed')",
+      check: "outcome IN ('passed', 'passed_with_findings', 'failed', 'aborted', 'not_executed')",
     },
     {
       name: "measured_rpo_seconds",
@@ -1964,8 +2234,7 @@ export const META_AUTOSCALING_EVENTS: TableDefinition = {
       name: "decision",
       type: "TEXT",
       notNull: true,
-      check:
-        "decision IN ('scale_up', 'scale_down', 'hold', 'throttled')",
+      check: "decision IN ('scale_up', 'scale_down', 'hold', 'throttled')",
     },
     {
       name: "reason",
@@ -2084,9 +2353,7 @@ export const META_API_KEYS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "api_keys_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "api_keys_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -2146,9 +2413,7 @@ export const META_WEBHOOK_ENDPOINTS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "webhook_endpoints_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "webhook_endpoints_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -2177,8 +2442,7 @@ export const META_WEBHOOK_DELIVERIES: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('pending', 'delivering', 'delivered', 'retrying', 'failed', 'dropped')",
+      check: "status IN ('pending', 'delivering', 'delivered', 'retrying', 'failed', 'dropped')",
     },
     {
       name: "attempt",
@@ -2198,8 +2462,7 @@ export const META_WEBHOOK_DELIVERIES: TableDefinition = {
     {
       name: "response_body_sha256",
       type: "CHAR(64)",
-      check:
-        "response_body_sha256 IS NULL OR response_body_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "response_body_sha256 IS NULL OR response_body_sha256 ~ '^[0-9a-f]{64}$'",
     },
     { name: "delivered_at", type: "TIMESTAMPTZ" },
     { name: "failed_at", type: "TIMESTAMPTZ" },
@@ -2224,9 +2487,7 @@ export const META_WEBHOOK_DELIVERIES: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "webhook_deliveries_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "webhook_deliveries_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -2254,8 +2515,7 @@ export const META_IDEMPOTENCY_RECORDS: TableDefinition = {
     {
       name: "response_body_sha256",
       type: "CHAR(64)",
-      check:
-        "response_body_sha256 IS NULL OR response_body_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "response_body_sha256 IS NULL OR response_body_sha256 ~ '^[0-9a-f]{64}$'",
     },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "expires_at", type: "TIMESTAMPTZ", notNull: true },
@@ -2263,9 +2523,7 @@ export const META_IDEMPOTENCY_RECORDS: TableDefinition = {
     { name: "in_progress", type: "BOOLEAN", notNull: true, default: "true" },
   ],
   primaryKey: ["id"],
-  uniqueConstraints: [
-    { name: "idempotency_records_tenant_key", columns: ["tenant_id", "key"] },
-  ],
+  uniqueConstraints: [{ name: "idempotency_records_tenant_key", columns: ["tenant_id", "key"] }],
   indexes: [
     { name: "idx_idempotency_expires", columns: ["expires_at"] },
     {
@@ -2275,9 +2533,7 @@ export const META_IDEMPOTENCY_RECORDS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "idempotency_records_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "idempotency_records_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -2401,16 +2657,13 @@ export const META_PACK_VERSIONS: TableDefinition = {
       type: "TEXT",
       notNull: true,
       default: "'pending'",
-      check:
-        "security_review_status IN ('pending', 'in_progress', 'passed', 'failed', 'exempt')",
+      check: "security_review_status IN ('pending', 'in_progress', 'passed', 'failed', 'exempt')",
     },
     { name: "security_reviewed_at", type: "TIMESTAMPTZ" },
     { name: "security_reviewer", type: "UUID", references: USER_FK },
   ],
   primaryKey: ["id"],
-  uniqueConstraints: [
-    { name: "pack_versions_pack_version_key", columns: ["pack_id", "version"] },
-  ],
+  uniqueConstraints: [{ name: "pack_versions_pack_version_key", columns: ["pack_id", "version"] }],
   indexes: [
     { name: "idx_pack_versions_pack_status", columns: ["pack_id", "status"] },
     { name: "idx_pack_versions_channel", columns: ["channel"] },
@@ -2446,8 +2699,7 @@ export const META_PACK_INSTALLATIONS: TableDefinition = {
       type: "TEXT",
       notNull: true,
       default: "'manual'",
-      check:
-        "update_policy IN ('manual', 'patch_auto', 'minor_auto', 'track_latest')",
+      check: "update_policy IN ('manual', 'patch_auto', 'minor_auto', 'track_latest')",
     },
     { name: "config", type: "JSONB", notNull: true, default: "'{}'::jsonb" },
     { name: "permission_grants", type: "JSONB", notNull: true, default: "'[]'::jsonb" },
@@ -2455,8 +2707,8 @@ export const META_PACK_INSTALLATIONS: TableDefinition = {
     {
       /**
        * TEXT and unreferenced: this records **who did a thing**, which is history and must outlive the actor (ADR-0335). `update_policy` admits `patch_auto` / `minor_auto` / `track_latest`, so an **automatic** update
-     * installs with no requester at all. The same table already has `installed_by` / `uninstalled_by`
-     * nullable for that reason; this one is NOT NULL and could not express it.
+       * installs with no requester at all. The same table already has `installed_by` / `uninstalled_by`
+       * nullable for that reason; this one is NOT NULL and could not express it.
        */
       name: "requested_by",
       type: "TEXT",
@@ -2484,9 +2736,7 @@ export const META_PACK_INSTALLATIONS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "pack_installations_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "pack_installations_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -2538,9 +2788,7 @@ export const META_PACK_REVIEWS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "pack_reviews_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "pack_reviews_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -2571,8 +2819,7 @@ export const META_IMPORT_SOURCES: TableDefinition = {
       type: "TEXT",
       notNull: true,
       default: "'one_shot'",
-      check:
-        "schedule IN ('one_shot', 'interval', 'cron', 'webhook_driven')",
+      check: "schedule IN ('one_shot', 'interval', 'cron', 'webhook_driven')",
     },
     { name: "interval_seconds", type: "INTEGER" },
     { name: "cron", type: "TEXT" },
@@ -2607,9 +2854,7 @@ export const META_IMPORT_SOURCES: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "import_sources_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "import_sources_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -2726,9 +2971,7 @@ export const META_BACKFILL_JOBS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "backfill_jobs_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "backfill_jobs_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -2758,8 +3001,7 @@ export const META_BACKFILL_LEDGER: TableDefinition = {
       name: "outcome",
       type: "TEXT",
       notNull: true,
-      check:
-        "outcome IN ('inserted', 'updated', 'skipped', 'failed', 'merged')",
+      check: "outcome IN ('inserted', 'updated', 'skipped', 'failed', 'merged')",
     },
     { name: "outcome_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "error_message", type: "TEXT" },
@@ -2784,9 +3026,7 @@ export const META_BACKFILL_LEDGER: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "backfill_ledger_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "backfill_ledger_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -2819,9 +3059,7 @@ export const META_ONBOARDING_RUNS: TableDefinition = {
     { name: "source_import_id", type: "UUID" },
   ],
   primaryKey: ["id"],
-  uniqueConstraints: [
-    { name: "onboarding_runs_one_active_per_tenant", columns: ["tenant_id"] },
-  ],
+  uniqueConstraints: [{ name: "onboarding_runs_one_active_per_tenant", columns: ["tenant_id"] }],
   indexes: [
     { name: "idx_onboarding_runs_current_stage", columns: ["current_stage"] },
     { name: "idx_onboarding_runs_started", columns: ["started_at"] },
@@ -2829,9 +3067,7 @@ export const META_ONBOARDING_RUNS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "onboarding_runs_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "onboarding_runs_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -2888,9 +3124,7 @@ export const META_ML_CONSENT: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "ml_consent_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "ml_consent_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -2958,8 +3192,7 @@ export const META_ML_DATASETS: TableDefinition = {
     {
       name: "frozen_sha256",
       type: "CHAR(64)",
-      check:
-        "frozen_sha256 IS NULL OR frozen_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "frozen_sha256 IS NULL OR frozen_sha256 ~ '^[0-9a-f]{64}$'",
     },
     { name: "deprecated_at", type: "TIMESTAMPTZ" },
     { name: "deprecated_reason", type: "TEXT" },
@@ -3054,8 +3287,7 @@ export const META_ML_TRAINING_RUNS: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('queued', 'preparing', 'running', 'succeeded', 'failed', 'cancelled')",
+      check: "status IN ('queued', 'preparing', 'running', 'succeeded', 'failed', 'cancelled')",
     },
     { name: "base_model_id", type: "TEXT", notNull: true },
     {
@@ -3234,8 +3466,7 @@ export const META_ML_EVALUATIONS: TableDefinition = {
       name: "trigger",
       type: "TEXT",
       notNull: true,
-      check:
-        "trigger IN ('manual', 'ci_pipeline', 'training_completed', 'scheduled_regression')",
+      check: "trigger IN ('manual', 'ci_pipeline', 'training_completed', 'scheduled_regression')",
     },
   ],
   primaryKey: ["id"],
@@ -3308,9 +3539,7 @@ export const META_ML_MODELS: TableDefinition = {
     { name: "created_by", type: "UUID", notNull: true, references: USER_FK },
   ],
   primaryKey: ["id"],
-  uniqueConstraints: [
-    { name: "ml_models_family_version_key", columns: ["family", "version"] },
-  ],
+  uniqueConstraints: [{ name: "ml_models_family_version_key", columns: ["family", "version"] }],
   indexes: [
     { name: "idx_ml_models_family_status", columns: ["family", "status"] },
     { name: "idx_ml_models_status", columns: ["status"] },
@@ -3579,8 +3808,7 @@ export const META_TENANT_UNIT_ECONOMICS: TableDefinition = {
       name: "health",
       type: "TEXT",
       notNull: true,
-      check:
-        "health IN ('healthy', 'watch', 'thin', 'negative', 'loss_leader_approved')",
+      check: "health IN ('healthy', 'watch', 'thin', 'negative', 'loss_leader_approved')",
     },
     { name: "loss_leader_approved_by", type: "UUID", references: USER_FK },
     { name: "loss_leader_approved_reason", type: "TEXT" },
@@ -3653,8 +3881,7 @@ export const META_CHARGEBACK_STATEMENTS: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('draft', 'pending_approval', 'approved', 'posted', 'voided')",
+      check: "status IN ('draft', 'pending_approval', 'approved', 'posted', 'voided')",
     },
     { name: "voided_reason", type: "TEXT" },
   ],
@@ -3672,7 +3899,7 @@ export const META_TENANT_LIFECYCLE_EVENTS: TableDefinition = {
   name: "tenant_lifecycle_events",
   columns: [
     { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
-    { name: "tenant_id", type: "UUID", notNull: true },  // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
+    { name: "tenant_id", type: "UUID", notNull: true }, // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
     {
       name: "action",
       type: "TEXT",
@@ -3694,8 +3921,7 @@ export const META_TENANT_LIFECYCLE_EVENTS: TableDefinition = {
       name: "to_state",
       type: "TEXT",
       notNull: true,
-      check:
-        "to_state IN ('active', 'suspended', 'archived', 'pending_deletion', 'deleted')",
+      check: "to_state IN ('active', 'suspended', 'archived', 'pending_deletion', 'deleted')",
     },
     {
       name: "trigger",
@@ -3776,6 +4002,7 @@ export const META_TENANT_LIFECYCLE_EVENTS: TableDefinition = {
         command: "SELECT",
         using: "current_setting('app.platform_audit', true) = 'on'",
       },
+      retainedRecordNoTenantDelete("tenant_lifecycle_events"),
     ],
   },
 };
@@ -3797,7 +4024,7 @@ export const META_GDPR_DELETION_REQUESTS: TableDefinition = {
       unique: { constraintName: "gdpr_deletion_requests_request_id_key" },
       check: "request_id ~ '^dreq_[A-Za-z0-9_-]{8,40}$'",
     },
-    { name: "tenant_id", type: "UUID", notNull: true },  // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
+    { name: "tenant_id", type: "UUID", notNull: true }, // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
     { name: "subject_identifier", type: "TEXT", notNull: true },
     {
       name: "legal_basis",
@@ -3813,33 +4040,53 @@ export const META_GDPR_DELETION_REQUESTS: TableDefinition = {
       check:
         "status IN ('submitted', 'verified', 'in_progress', 'completed', 'rejected', 'deferred')",
     },
-    { name: "submitted_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    {
+      name: "submitted_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      default: "now()",
+      check: instantRangeCheck("submitted_at"),
+    },
     { name: "submitted_by", type: "TEXT", notNull: true },
-    { name: "deadline_at", type: "TIMESTAMPTZ", notNull: true },
+    { name: "deadline_at", type: "TIMESTAMPTZ", notNull: true, check: instantRangeCheck("deadline_at") },
     {
       name: "verification_method",
       type: "TEXT",
       check:
         "verification_method IS NULL OR verification_method IN ('email_link', 'phone_otp', 'in_app_re_authentication', 'government_id_check', 'in_person')",
     },
-    { name: "verified_at", type: "TIMESTAMPTZ" },
+    { name: "verified_at", type: "TIMESTAMPTZ", check: instantRangeCheck("verified_at") },
     /**
      * TEXT and unreferenced, for the reason ADR-0318 gave for the tombstone's actors: a deletion
      * erases the tenant's users, and `ON DELETE RESTRICT` would have made the verifier undeletable
      * *because they verified the request to delete them*. The contract has it as free text.
      */
-    { name: "verified_by", type: "TEXT" },
-    { name: "in_progress_at", type: "TIMESTAMPTZ" },
-    { name: "completed_at", type: "TIMESTAMPTZ" },
+    { name: "verified_by", type: "TEXT", check: "char_length(verified_by) >= 1" },
+    { name: "in_progress_at", type: "TIMESTAMPTZ", check: instantRangeCheck("in_progress_at") },
+    { name: "completed_at", type: "TIMESTAMPTZ", check: instantRangeCheck("completed_at") },
     {
       name: "completion_sha256",
       type: "CHAR(64)",
       check: "completion_sha256 IS NULL OR completion_sha256 ~ '^[0-9a-f]{64}$'",
     },
-    { name: "rejected_at", type: "TIMESTAMPTZ" },
-    { name: "rejected_reason", type: "TEXT" },
-    { name: "deferred_until", type: "TIMESTAMPTZ" },
-    { name: "deferral_reason", type: "TEXT" },
+    { name: "rejected_at", type: "TIMESTAMPTZ", check: instantRangeCheck("rejected_at") },
+    { name: "rejected_reason", type: "TEXT", check: "char_length(rejected_reason) >= 1" },
+    { name: "deferred_until", type: "TIMESTAMPTZ", check: instantRangeCheck("deferred_until") },
+    { name: "deferral_reason", type: "TEXT", check: "char_length(deferral_reason) >= 1" },
+    /**
+     * Article 12(3)'s two-further-months extension, applied to `deadline_at` **in place**, with
+     * these two as its trace. Nullable with no default: a deadline still at the commitment made on
+     * submission has neither, which is every row written before this column existed, and all three
+     * of the alternatives would have asserted an extension nobody granted. `deadline_at` is
+     * therefore always the commitment currently in force, and these say whether it is the original —
+     * which is what keeps every one of its five comparing readers correct by construction (ADR-0387).
+     *
+     * Not evidence that the data subject was informed. Article 12(3) obliges the controller to
+     * inform them of the extension and its reasons within one month of receipt, and this platform
+     * has no mail channel, so nothing here can carry that fact.
+     */
+    { name: "deadline_extended_at", type: "TIMESTAMPTZ", check: instantRangeCheck("deadline_extended_at") },
+    { name: "deadline_extension_reason", type: "TEXT", check: "char_length(deadline_extension_reason) >= 1" },
     {
       name: "retention_obligations",
       type: "JSONB",
@@ -3853,6 +4100,29 @@ export const META_GDPR_DELETION_REQUESTS: TableDefinition = {
       default: "'[]'::jsonb",
     },
     { name: "notes", type: "TEXT" },
+    /**
+     * Why the last execution attempt was refused and the request released back to `verified`
+     * (ADR-0453). Nullable with no default: every stored row predates it and no attempt of theirs was
+     * released, so any default would assert a refusal that never happened. `>= 1` with no upper
+     * bound, matching `GdprDeletionRequestSchema.lastAttemptRefusal`'s `min(1)` (ADR-0373's rule).
+     */
+    {
+      name: "last_attempt_refusal",
+      type: "TEXT",
+      check: "char_length(last_attempt_refusal) >= 1",
+    },
+    /**
+     * The retry backoff a release writes (ADR-0458): how many attempts have been released, and the
+     * earliest instant the scheduler may claim the request again. Both nullable with no default, for
+     * `last_attempt_refusal`'s reason — every stored row predates them, and a default would claim a
+     * release nobody made. The pair is written together; the contract refuses either alone.
+     */
+    {
+      name: "release_count",
+      type: "INTEGER",
+      check: "release_count >= 1",
+    },
+    { name: "retry_not_before", type: "TIMESTAMPTZ", check: instantRangeCheck("retry_not_before") },
     /**
      * The tombstone that completed this request. Without it a `completed` request names no proof:
      * `completion_sha256` commits to one but a digest is not a lookup key, so the record of the
@@ -3896,6 +4166,7 @@ export const META_GDPR_DELETION_REQUESTS: TableDefinition = {
         command: "SELECT",
         using: "current_setting('app.platform_audit', true) = 'on'",
       },
+      retainedRecordNoTenantDelete("gdpr_deletion_requests"),
     ],
   },
 };
@@ -4064,8 +4335,32 @@ export const META_TENANT_TOMBSTONES: TableDefinition = {
     { name: "retained_reason", type: "TEXT" },
     { name: "retained_data_reference", type: "TEXT" },
     { name: "invalidation_of_prior_tombstone_id", type: "TEXT" },
-    /** The per-subsystem reports the scope was composed from (ADR-0317), so the claim keeps its evidence. */
-    { name: "attestations", type: "JSONB", notNull: true, default: "'[]'::jsonb" },
+    /**
+     * The per-subsystem reports the scope was composed from (ADR-0317), so the claim keeps its evidence.
+     *
+     * **A JSON array, checked** (ADR-0373), where `JSONB NOT NULL DEFAULT '[]'` was the whole fence:
+     * `'{}'`, `'null'` and `'"x"'` all stored, and every reader coerced each of them to `[]`, which
+     * both consumers read as *"the record was written with no evidence"* rather than as a defect. So
+     * **destroying** the evidence disarmed `tombstoneMatchesAttestations` — one of only two detectors
+     * for a tampered scope, and the cheaper attack of the two, since editing an element into a lie is
+     * what that function catches.
+     *
+     * `jsonb_typeof(...) = 'array'` and not the `jsonb_array_length(...) BETWEEN A AND B` the two
+     * workflow-definition columns use, for two measured reasons: an empty array is the legitimate
+     * claim here (it is this column's own default), so a length bound would have to be `>= 0`, which
+     * says nothing about what it is really testing; and `jsonb_array_length` **raises** on a
+     * non-array rather than violating the constraint — verified on PG 16.13, `cannot get array
+     * length of a non-array` (22023) where this spelling gives a plain 23514. The element shape stays
+     * the contract's: a CHECK cannot parse a `.strict()` schema with a `superRefine`, so this says
+     * *is it evidence-shaped at all* and `readAttestations` says *is each element an attestation*.
+     */
+    {
+      name: "attestations",
+      type: "JSONB",
+      notNull: true,
+      default: "'[]'::jsonb",
+      check: "jsonb_typeof(attestations) = 'array'",
+    },
     /**
      * Which domain tag the content manifest was hashed under (ADR-0329).
      *
@@ -4166,6 +4461,7 @@ export const META_TENANT_TOMBSTONES: TableDefinition = {
         command: "SELECT",
         using: "current_setting('app.platform_audit', true) = 'on'",
       },
+      retainedRecordNoTenantDelete("tenant_tombstones"),
     ],
   },
 };
@@ -4245,13 +4541,36 @@ export const META_INCIDENTS: TableDefinition = {
     { name: "related_deployment_ids", type: "JSONB", notNull: true, default: "'[]'::jsonb" },
     { name: "security_incident", type: "BOOLEAN", notNull: true, default: "false" },
     { name: "breach_data_classes", type: "JSONB", notNull: true, default: "'[]'::jsonb" },
-    { name: "postmortem_id", type: "TEXT" },
+    // ADR-0483: the same pattern the postmortem table's own business key carries, so an incident
+    // cannot cite an id that table could never hold.
+    { name: "postmortem_id", type: "TEXT", check: "postmortem_id ~ '^PM-[0-9]{4}-[0-9]{4,8}$'" },
     {
       // The automated signal this incident was declared for, namespaced `signal:subject`. A
       // declarer whose open-incident state is in memory asks this column, not its own map, so a
       // restart adopts the incident it already declared instead of declaring a second.
       name: "auto_declared_for",
       type: "TEXT",
+    },
+    // ADR-0486: `publicly_visible` is an attestation that the incident was communicated outside the
+    // platform, and these three are its evidence — where (a status-page URL or a ticket key), who
+    // attested it (the credential, never a request body) and when. Nullable with no default: every
+    // row written before them is unattested, which is exactly what NULL says, and a default would
+    // assert an attestation nobody made. The table constraint below holds the four together.
+    {
+      name: "external_comms_reference",
+      type: "TEXT",
+      check: "char_length(external_comms_reference) BETWEEN 1 AND 500",
+    },
+    {
+      // TEXT and unreferenced, for `declared_by`'s reason: the attester is a record of a past act.
+      name: "external_comms_attested_by",
+      type: "TEXT",
+      check: "char_length(external_comms_attested_by) >= 1",
+    },
+    {
+      name: "external_comms_attested_at",
+      type: "TIMESTAMPTZ",
+      check: instantRangeCheck("external_comms_attested_at"),
     },
     {
       // Optimistic concurrency. Two schedulers can hold the same incident — the SLO loop and the
@@ -4268,6 +4587,21 @@ export const META_INCIDENTS: TableDefinition = {
   primaryKey: ["id"],
   uniqueConstraints: [
     { name: "incidents_year_sequence_key", columns: ["year", "sequence_number"] },
+  ],
+  constraints: [
+    {
+      // The contract's two-way rule (ADR-0486): an attestation is all three columns or none, and
+      // `publicly_visible` is true exactly when one exists — so a boolean typed in with no evidence
+      // and evidence on a row reading false are both refused by the database as well as by the
+      // re-parse. The ordering conjunct is `IncidentRecordSchema`'s `attestedAt >= declaredAt`.
+      kind: "check",
+      name: "incidents_external_comms_attestation_check",
+      expression:
+        "(external_comms_reference IS NULL) = (external_comms_attested_by IS NULL)" +
+        " AND (external_comms_reference IS NULL) = (external_comms_attested_at IS NULL)" +
+        " AND publicly_visible = (external_comms_reference IS NOT NULL)" +
+        " AND (external_comms_attested_at IS NULL OR external_comms_attested_at >= declared_at)",
+    },
   ],
   indexes: [
     { name: "idx_incidents_severity", columns: ["severity"] },
@@ -4334,8 +4668,7 @@ export const META_INCIDENT_RUNBOOK_EXECUTIONS: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('queued', 'running', 'paused', 'succeeded', 'failed', 'aborted')",
+      check: "status IN ('queued', 'running', 'paused', 'succeeded', 'failed', 'aborted')",
     },
     { name: "started_at", type: "TIMESTAMPTZ" },
     { name: "completed_at", type: "TIMESTAMPTZ" },
@@ -4459,8 +4792,7 @@ export const META_INCIDENT_POSTMORTEMS: TableDefinition = {
     {
       name: "storage_sha256",
       type: "CHAR(64)",
-      check:
-        "storage_sha256 IS NULL OR storage_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "storage_sha256 IS NULL OR storage_sha256 ~ '^[0-9a-f]{64}$'",
     },
     {
       // Optimistic concurrency. A postmortem is edited by humans over days and a runbook execution
@@ -4583,6 +4915,14 @@ export const META_INCIDENT_COMMUNICATIONS: TableDefinition = {
     { name: "retracted_reason", type: "TEXT" },
     { name: "breach_notification_deadline_at", type: "TIMESTAMPTZ" },
     {
+      // GDPR Article 33(1): a notification later than 72 hours is accompanied by the reasons for
+      // the delay. Nullable — only a late breach notification carries one — and paired with its
+      // condition by `incident_communications_delay_reason_check` below.
+      name: "breach_notification_delay_reason",
+      type: "TEXT",
+      check: "char_length(breach_notification_delay_reason) BETWEEN 1 AND 2000",
+    },
+    {
       // Optimistic concurrency. A postmortem is edited by humans over days and a runbook execution
       // by a scheduler while someone watches it, so two writers who both read the same version
       // would silently drop one's work. Every write states the revision it read.
@@ -4610,8 +4950,118 @@ export const META_INCIDENT_COMMUNICATIONS: TableDefinition = {
       // look like it worked while meaning nothing for every non-breach communication.
       kind: "check",
       name: "incident_communications_breach_window_check",
+      // Widened, not dropped: a notification published after its deadline is admitted only when it
+      // states why (Article 33(1)). This used to refuse a late notification outright, so the first
+      // fact a regulator asks for could not be stored. The old expression implies this one, so an
+      // already-applied database reconciles it as a proven widening with no manual SQL.
       expression:
-        "breach_notification_deadline_at IS NULL OR published_at <= breach_notification_deadline_at",
+        "breach_notification_deadline_at IS NULL OR published_at <= breach_notification_deadline_at OR breach_notification_delay_reason IS NOT NULL",
+    },
+    {
+      // The other direction: a delay reason is a claim that the notification was late, so it is
+      // refused on anything that was not. Unlike the widening above, no live constraint implies
+      // this one, so on a populated table it is reported `constraint_widening_unproven` with its
+      // SQL (measured: the planner proves the widening and not this). Empty everywhere today, since
+      // the comms store has no caller.
+      kind: "check",
+      name: "incident_communications_delay_reason_check",
+      expression:
+        "breach_notification_delay_reason IS NULL OR (kind = 'breach_notification' AND breach_notification_deadline_at IS NOT NULL AND published_at > breach_notification_deadline_at)",
+    },
+    // ADR-0296 declared "the two cross-column rules" above as the set with nowhere to live.
+    // `IncidentCommunicationSchema` has **fifteen** such clauses, and the two already here cover
+    // two of them — so thirteen were enforced only by a re-parse on read, over a table whose store
+    // has no caller, which is why none of them has ever been met. Each went through the same two
+    // floors as `workflow_timers`' above: the contract refuses the candidate row (`safeParse`, not
+    // a reading of the source), and the writer satisfies it — here by construction, since
+    // `COMMS_COLUMN_NAMES` names every operand below and `commsRowValues` takes a parsed record.
+    //
+    // One clause is **inexpressible**: `languages` must be duplicate-free, and set distinctness
+    // needs a subquery or an aggregate, which Postgres forbids in a CHECK. So the fence below is
+    // the array's *shape and non-emptiness* and the distinctness stays the contract's alone.
+    //
+    // And one clause is deliberately **not deepened**. The `breach_window_check` above refuses a
+    // notification published after its deadline, and GDPR Article 33(1) requires a late
+    // notification to be reportable *with its reasons for the delay* — a field no record here
+    // carries. So the register's standing item there is a *relaxation* plus a new field, and
+    // nothing below makes that harder: the clauses added are the ones that make the table agree
+    // with the contract, not ones that adjudicate whether the contract is right about Article 33.
+    {
+      // The clause whose absence was measured live: a `breach_notification` with a NULL deadline
+      // was ADMITTED by the database and REFUSED by the contract — and it is exactly the input that
+      // would make `isBreachNotificationTimely` answer false, which is why that predicate is
+      // provably constant `true` for any row that parsed.
+      kind: "check",
+      name: "incident_communications_breach_deadline_check",
+      expression: "kind <> 'breach_notification' OR breach_notification_deadline_at IS NOT NULL",
+    },
+    {
+      kind: "check",
+      name: "incident_communications_breach_audience_check",
+      expression: "kind <> 'breach_notification' OR audience IN ('affected_tenants', 'regulators')",
+    },
+    {
+      kind: "check",
+      name: "incident_communications_breach_legal_check",
+      expression: "kind <> 'breach_notification' OR requires_legal_review",
+    },
+    {
+      // Two clauses under one name, as above: a legal review with a reviewer and no instant, or an
+      // instant and no reviewer, is half a review either way.
+      kind: "check",
+      name: "incident_communications_legal_fields_check",
+      expression:
+        "NOT requires_legal_review OR (legal_reviewed_by IS NOT NULL AND legal_reviewed_at IS NOT NULL)",
+    },
+    {
+      kind: "check",
+      name: "incident_communications_exec_fields_check",
+      expression:
+        "NOT requires_executive_approval OR (executive_approved_by IS NOT NULL AND executive_approved_at IS NOT NULL)",
+    },
+    {
+      // Independent of the `breach_notification` clause above and not implied by it: an
+      // `investigating` communication sent to a regulator needs the review too.
+      kind: "check",
+      name: "incident_communications_sensitive_audience_check",
+      expression: "audience NOT IN ('regulators', 'law_enforcement') OR requires_legal_review",
+    },
+    {
+      // A **biconditional**, because the contract states it in both directions — one clause
+      // requiring the level for `status_page_public` and one forbidding it everywhere else — and
+      // `notification_user_quiet_hours_window_pair_check` is the precedent for saying that as one
+      // equality rather than two implications. Total over NULL: `audience` is NOT NULL and the
+      // right side is an `IS NOT NULL`, so neither side can evaluate to NULL and be passed.
+      kind: "check",
+      name: "incident_communications_status_page_pair_check",
+      expression: "(audience = 'status_page_public') = (status_page_level IS NOT NULL)",
+    },
+    {
+      kind: "check",
+      name: "incident_communications_retraction_check",
+      expression: "retracted_at IS NULL OR retracted_reason IS NOT NULL",
+    },
+    {
+      // `jsonb_typeof` first and not `jsonb_array_length >= 1` alone: that function **raises**
+      // `22023` on a non-array, so the bare form would turn a malformed row into an error rather
+      // than a violation — ADR-0373's reason for spelling the tombstone attestations fence the same
+      // way. The column defaults to `'["en"]'::jsonb`, so the shape clause is about a hand-written
+      // write rather than about the default.
+      kind: "check",
+      name: "incident_communications_languages_array_check",
+      expression: "jsonb_typeof(languages) = 'array' AND jsonb_array_length(languages) >= 1",
+    },
+    {
+      // `deliveryChannels` is `z.array(...).min(1)` — a **per-field** refinement rather than a
+      // cross-field one, and it is here because the binding index cannot reach this table at all:
+      // `comms-store.ts` renders its column list from `COMMS_COLUMN_NAMES.join(", ")`, so
+      // `scanColumnBindings` resolves zero bindings for `meta.incident_communications` and the
+      // 158-member JSONB-with-no-CHECK class is **not derivable** for it. Found by hand, as the
+      // cross-field clauses were.
+      kind: "check",
+      name: "incident_communications_channels_array_check",
+      expression:
+        "jsonb_typeof(delivery_channels) = 'array' AND jsonb_array_length(delivery_channels) >= 1",
     },
   ],
   indexes: [
@@ -4690,8 +5140,7 @@ export const META_FORENSIC_EVIDENCE: TableDefinition = {
     {
       name: "content_redacted_sha256",
       type: "CHAR(64)",
-      check:
-        "content_redacted_sha256 IS NULL OR content_redacted_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "content_redacted_sha256 IS NULL OR content_redacted_sha256 ~ '^[0-9a-f]{64}$'",
     },
     { name: "related_incident_id", type: "TEXT" },
     { name: "related_tenant_id", type: "UUID" },
@@ -4806,8 +5255,7 @@ export const META_LEGAL_HOLDS: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('draft', 'active', 'suspended', 'released', 'expired')",
+      check: "status IN ('draft', 'active', 'suspended', 'released', 'expired')",
     },
     { name: "title", type: "TEXT", notNull: true },
     { name: "description", type: "TEXT", notNull: true },
@@ -4946,7 +5394,12 @@ export const META_AA_TOPOLOGY: TableDefinition = {
   name: "aa_topology",
   columns: [
     { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
-    { name: "topology_id", type: "TEXT", notNull: true, unique: { constraintName: "aa_topology_topology_id_key" } },
+    {
+      name: "topology_id",
+      type: "TEXT",
+      notNull: true,
+      unique: { constraintName: "aa_topology_topology_id_key" },
+    },
     {
       name: "kind",
       type: "TEXT",
@@ -5003,8 +5456,7 @@ export const META_AA_CONFLICTS: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('detected', 'auto_resolving', 'awaiting_review', 'resolved', 'escalated')",
+      check: "status IN ('detected', 'auto_resolving', 'awaiting_review', 'resolved', 'escalated')",
     },
     { name: "detected_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "conflicting_writes", type: "JSONB", notNull: true },
@@ -5072,8 +5524,7 @@ export const META_AA_SPLIT_BRAIN_EVENTS: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('detected', 'isolating', 'healing', 'healed', 'permanent_partition')",
+      check: "status IN ('detected', 'isolating', 'healing', 'healed', 'permanent_partition')",
     },
     { name: "detected_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "detected_by", type: "TEXT", notNull: true },
@@ -5118,7 +5569,12 @@ export const META_SDK_CLIENT_RELEASES: TableDefinition = {
   name: "sdk_client_releases",
   columns: [
     { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
-    { name: "release_id", type: "TEXT", notNull: true, unique: { constraintName: "sdk_client_releases_release_id_key" } },
+    {
+      name: "release_id",
+      type: "TEXT",
+      notNull: true,
+      unique: { constraintName: "sdk_client_releases_release_id_key" },
+    },
     {
       name: "language",
       type: "TEXT",
@@ -5307,14 +5763,12 @@ export const META_SSO_PROVIDERS: TableDefinition = {
     {
       name: "signing_certificate_sha256",
       type: "CHAR(64)",
-      check:
-        "signing_certificate_sha256 IS NULL OR signing_certificate_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "signing_certificate_sha256 IS NULL OR signing_certificate_sha256 ~ '^[0-9a-f]{64}$'",
     },
     {
       name: "client_secret_sha256",
       type: "CHAR(64)",
-      check:
-        "client_secret_sha256 IS NULL OR client_secret_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "client_secret_sha256 IS NULL OR client_secret_sha256 ~ '^[0-9a-f]{64}$'",
     },
     {
       name: "allow_weak_signatures",
@@ -5376,7 +5830,12 @@ export const META_SSO_LOGINS: TableDefinition = {
   columns: [
     { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
-    { name: "provider_id", type: "UUID", notNull: true, references: { schema: "meta", table: "sso_providers", column: "id", onDelete: "RESTRICT" } },
+    {
+      name: "provider_id",
+      type: "UUID",
+      notNull: true,
+      references: { schema: "meta", table: "sso_providers", column: "id", onDelete: "RESTRICT" },
+    },
     { name: "request_id", type: "TEXT", notNull: true },
     { name: "initiated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "completed_at", type: "TIMESTAMPTZ" },
@@ -5438,9 +5897,7 @@ export const META_SSO_LOGINS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "sso_logins_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "sso_logins_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -5458,21 +5915,24 @@ export const META_SSO_SESSIONS: TableDefinition = {
     },
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
     { name: "user_id", type: "UUID", notNull: true, references: USER_FK },
-    { name: "provider_id", type: "UUID", notNull: true, references: { schema: "meta", table: "sso_providers", column: "id", onDelete: "RESTRICT" } },
+    {
+      name: "provider_id",
+      type: "UUID",
+      notNull: true,
+      references: { schema: "meta", table: "sso_providers", column: "id", onDelete: "RESTRICT" },
+    },
     { name: "federated_subject_id", type: "TEXT", notNull: true },
     {
       name: "binding",
       type: "TEXT",
       notNull: true,
-      check:
-        "binding IN ('cookie', 'jwt_bearer', 'opaque_token', 'ldap_kerberos')",
+      check: "binding IN ('cookie', 'jwt_bearer', 'opaque_token', 'ldap_kerberos')",
     },
     { name: "idp_session_index", type: "TEXT" },
     {
       name: "idp_refresh_token_sha256",
       type: "CHAR(64)",
-      check:
-        "idp_refresh_token_sha256 IS NULL OR idp_refresh_token_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "idp_refresh_token_sha256 IS NULL OR idp_refresh_token_sha256 ~ '^[0-9a-f]{64}$'",
     },
     { name: "started_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "last_activity_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
@@ -5506,9 +5966,7 @@ export const META_SSO_SESSIONS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "sso_sessions_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "sso_sessions_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -5518,7 +5976,12 @@ export const META_SCIM_CLIENTS: TableDefinition = {
   columns: [
     { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
-    { name: "provider_id", type: "UUID", notNull: true, references: { schema: "meta", table: "sso_providers", column: "id", onDelete: "RESTRICT" } },
+    {
+      name: "provider_id",
+      type: "UUID",
+      notNull: true,
+      references: { schema: "meta", table: "sso_providers", column: "id", onDelete: "RESTRICT" },
+    },
     {
       name: "client_id",
       type: "TEXT",
@@ -5557,9 +6020,7 @@ export const META_SCIM_CLIENTS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "scim_clients_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "scim_clients_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -5569,22 +6030,30 @@ export const META_SCIM_PROVISIONING: TableDefinition = {
   columns: [
     { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
-    { name: "scim_client_id", type: "UUID", notNull: true, references: { schema: "meta", table: "scim_clients", column: "id", onDelete: "RESTRICT" } },
-    { name: "provider_id", type: "UUID", notNull: true, references: { schema: "meta", table: "sso_providers", column: "id", onDelete: "RESTRICT" } },
+    {
+      name: "scim_client_id",
+      type: "UUID",
+      notNull: true,
+      references: { schema: "meta", table: "scim_clients", column: "id", onDelete: "RESTRICT" },
+    },
+    {
+      name: "provider_id",
+      type: "UUID",
+      notNull: true,
+      references: { schema: "meta", table: "sso_providers", column: "id", onDelete: "RESTRICT" },
+    },
     { name: "request_id", type: "TEXT", notNull: true },
     {
       name: "resource_type",
       type: "TEXT",
       notNull: true,
-      check:
-        "resource_type IN ('User', 'Group', 'EnterpriseUser', 'Role', 'Entitlement')",
+      check: "resource_type IN ('User', 'Group', 'EnterpriseUser', 'Role', 'Entitlement')",
     },
     {
       name: "operation",
       type: "TEXT",
       notNull: true,
-      check:
-        "operation IN ('create', 'replace', 'patch', 'delete', 'get', 'list', 'search')",
+      check: "operation IN ('create', 'replace', 'patch', 'delete', 'get', 'list', 'search')",
     },
     { name: "target_resource_id", type: "TEXT" },
     { name: "requested_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
@@ -5675,8 +6144,7 @@ export const META_NOTIFICATION_TEMPLATES: TableDefinition = {
       name: "channel",
       type: "TEXT",
       notNull: true,
-      check:
-        "channel IN ('email', 'sms', 'push_mobile', 'in_app', 'webhook', 'voice_call')",
+      check: "channel IN ('email', 'sms', 'push_mobile', 'in_app', 'webhook', 'voice_call')",
     },
     {
       name: "category",
@@ -5689,8 +6157,7 @@ export const META_NOTIFICATION_TEMPLATES: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('draft', 'in_review', 'approved', 'deprecated', 'retired')",
+      check: "status IN ('draft', 'in_review', 'approved', 'deprecated', 'retired')",
     },
     { name: "content", type: "JSONB", notNull: true },
     { name: "variables", type: "JSONB", notNull: true, default: "'[]'::jsonb" },
@@ -5700,20 +6167,58 @@ export const META_NOTIFICATION_TEMPLATES: TableDefinition = {
       notNull: true,
       check: "body_size_bytes >= 1",
     },
-    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    {
+      name: "created_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      default: "now()",
+      check: instantRangeCheck("created_at"),
+    },
     {
       /**
        * TEXT and unreferenced: this records **who did a thing**, which is history and must outlive the actor (ADR-0335). A platform-seeded template has no author and a tenant's has one, and both must be storable. The
-     * four-eyes rule is string inequality (`created_by <> $actor` as an UPDATE predicate, ADR-0313)
-     * and needs no reference.
+       * four-eyes rule is string inequality (`created_by <> $actor` as an UPDATE predicate, ADR-0313)
+       * and needs no reference.
        */
       name: "created_by",
       type: "TEXT",
       notNull: true,
+      check: uuidShapeCheck("created_by"),
     },
-    { name: "approved_at", type: "TIMESTAMPTZ" },
-    { name: "approved_by", type: "UUID", references: USER_FK },
-    { name: "deprecated_at", type: "TIMESTAMPTZ" },
+    { name: "approved_at", type: "TIMESTAMPTZ", check: instantRangeCheck("approved_at") },
+    {
+      /**
+       * TEXT and unreferenced, for the reasons `created_by` a few lines up already gives — and
+       * this column was missed when they were applied, which made the four-eyes rule that comment
+       * describes **raise** rather than run. ADR-0313 checks it as `created_by <> $actor`, and the
+       * measured consequence is one parameter bound into both columns of one `UPDATE`: the
+       * predicate pins `$5` to text and `approved_by = $5` then fails
+       * `42804 column "approved_by" is of type uuid but expression is of type text`. Every
+       * approval raised, on the surface whose whole purpose is approval.
+       *
+       * The types must agree because the two columns hold the same kind of value, which is the
+       * argument rather than the symmetry: a TEXT `created_by` admits a non-UUID actor such as
+       * `system:<slug>` (ADR-0302's provenance vocabulary), so a UUID `approved_by` cannot store
+       * what its sibling can, and casting the parameter instead would raise `22P02` on exactly
+       * those actors. Lossless to change, which is ADR-0335's reasoning for the sweep that missed
+       * it, and the precise claim is about the **values** rather than the rows: a template can be
+       * *created* — only its transitions raised — so a deployment that ever mounted these routes
+       * may hold draft rows, and `approved_by` is NULL in every one of them because no approval
+       * could ever commit. `uuid → text` over NULLs loses nothing. The reconciler still reports it
+       * rather than planning it, correctly: it counts rows and not non-NULL values, so an operator
+       * runs the one `ALTER` it prints (and `--allow-loosening` once, for the FK that blocks it).
+       *
+       * The other three tables carrying `approved_by UUID references USER_FK`
+       * (`ml_training_runs`, `chargeback_statements`, `rate_limit_exceptions`) are internally
+       * consistent — every actor column in each is UUID — so this is the only half-applied one.
+       * `pack_installations` is the latent member: `requested_by` is TEXT beside `installed_by`
+       * and `uninstalled_by` UUID, and nothing compares them yet.
+       */
+      name: "approved_by",
+      type: "TEXT",
+      check: uuidShapeCheck("approved_by"),
+    },
+    { name: "deprecated_at", type: "TIMESTAMPTZ", check: instantRangeCheck("deprecated_at") },
     { name: "superseded_by_template_id", type: "TEXT" },
   ],
   primaryKey: ["id"],
@@ -5778,8 +6283,7 @@ export const META_NOTIFICATION_PREFERENCES: TableDefinition = {
       name: "channel",
       type: "TEXT",
       notNull: true,
-      check:
-        "channel IN ('email', 'sms', 'push_mobile', 'in_app', 'webhook', 'voice_call')",
+      check: "channel IN ('email', 'sms', 'push_mobile', 'in_app', 'webhook', 'voice_call')",
     },
     { name: "opted_in", type: "BOOLEAN", notNull: true },
     {
@@ -5843,8 +6347,7 @@ export const META_NOTIFICATION_SUPPRESSIONS: TableDefinition = {
       name: "channel",
       type: "TEXT",
       notNull: true,
-      check:
-        "channel IN ('email', 'sms', 'push_mobile', 'in_app', 'webhook', 'voice_call')",
+      check: "channel IN ('email', 'sms', 'push_mobile', 'in_app', 'webhook', 'voice_call')",
     },
     { name: "recipient_address", type: "TEXT", notNull: true },
     {
@@ -5906,6 +6409,7 @@ export const META_NOTIFICATION_SUPPRESSIONS: TableDefinition = {
         name: "notification_suppressions_tenant_isolation",
         using: TENANT_ISOLATION_USING,
       },
+      tenantUndeletableRecord("notification_suppressions"),
     ],
   },
 };
@@ -5942,8 +6446,7 @@ export const META_NOTIFICATION_DISPATCHES: TableDefinition = {
       name: "channel",
       type: "TEXT",
       notNull: true,
-      check:
-        "channel IN ('email', 'sms', 'push_mobile', 'in_app', 'webhook', 'voice_call')",
+      check: "channel IN ('email', 'sms', 'push_mobile', 'in_app', 'webhook', 'voice_call')",
     },
     {
       name: "category",
@@ -5956,8 +6459,7 @@ export const META_NOTIFICATION_DISPATCHES: TableDefinition = {
       name: "priority",
       type: "TEXT",
       notNull: true,
-      check:
-        "priority IN ('critical', 'high', 'normal', 'low', 'background')",
+      check: "priority IN ('critical', 'high', 'normal', 'low', 'background')",
     },
     { name: "audience", type: "JSONB", notNull: true },
     {
@@ -6094,8 +6596,7 @@ export const META_NOTIFICATION_DELIVERIES: TableDefinition = {
       name: "channel",
       type: "TEXT",
       notNull: true,
-      check:
-        "channel IN ('email', 'sms', 'push_mobile', 'in_app', 'webhook', 'voice_call')",
+      check: "channel IN ('email', 'sms', 'push_mobile', 'in_app', 'webhook', 'voice_call')",
     },
     { name: "provider", type: "TEXT", notNull: true },
     {
@@ -6201,7 +6702,7 @@ export const META_NOTIFICATION_DIGESTS: TableDefinition = {
     {
       /**
        * Keeps its reference, under CASCADE: this names **whose thing this is**, a live relation whose integrity is the point (ADR-0335). A digest is a pending batch **for** one recipient, and `digest-store.ts` takes its `userId` from
-     * `PostgresRecipientResolver` — a real membership — so the parent exists by construction.
+       * `PostgresRecipientResolver` — a real membership — so the parent exists by construction.
        */
       name: "user_id",
       type: "UUID",
@@ -6212,27 +6713,35 @@ export const META_NOTIFICATION_DIGESTS: TableDefinition = {
       name: "channel",
       type: "TEXT",
       notNull: true,
-      check:
-        "channel IN ('email', 'sms', 'push_mobile', 'in_app', 'webhook', 'voice_call')",
+      check: "channel IN ('email', 'sms', 'push_mobile', 'in_app', 'webhook', 'voice_call')",
     },
     {
       name: "frequency",
       type: "TEXT",
       notNull: true,
-      check:
-        "frequency IN ('every_15_minutes', 'hourly', 'daily', 'weekly')",
+      check: "frequency IN ('every_15_minutes', 'hourly', 'daily', 'weekly')",
     },
     {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('open', 'queued_for_assembly', 'assembled', 'dispatched', 'expired')",
+      check: "status IN ('open', 'queued_for_assembly', 'assembled', 'dispatched', 'expired')",
     },
-    { name: "opened_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
-    { name: "scheduled_dispatch_at", type: "TIMESTAMPTZ", notNull: true },
-    { name: "assembled_at", type: "TIMESTAMPTZ" },
-    { name: "dispatched_at", type: "TIMESTAMPTZ" },
+    {
+      name: "opened_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      default: "now()",
+      check: instantRangeCheck("opened_at"),
+    },
+    {
+      name: "scheduled_dispatch_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("scheduled_dispatch_at"),
+    },
+    { name: "assembled_at", type: "TIMESTAMPTZ", check: instantRangeCheck("assembled_at") },
+    { name: "dispatched_at", type: "TIMESTAMPTZ", check: instantRangeCheck("dispatched_at") },
     {
       name: "item_count",
       type: "INTEGER",
@@ -6291,7 +6800,7 @@ export const META_ACCESS_REVIEW_TEMPLATES: TableDefinition = {
       unique: { constraintName: "access_review_templates_template_id_key" },
       check: "template_id ~ '^art_[a-z0-9]{8,32}$'",
     },
-    { name: "tenant_id", type: "UUID" },  // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
+    { name: "tenant_id", type: "UUID" }, // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
     {
       name: "template_key",
       type: "TEXT",
@@ -6310,8 +6819,7 @@ export const META_ACCESS_REVIEW_TEMPLATES: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('draft', 'published', 'deprecated', 'retired')",
+      check: "status IN ('draft', 'published', 'deprecated', 'retired')",
     },
     {
       name: "framework",
@@ -6406,6 +6914,7 @@ export const META_ACCESS_REVIEW_TEMPLATES: TableDefinition = {
         using: "tenant_id IS NULL AND current_setting('app.platform_config_write', true) = 'on'",
         check: "tenant_id IS NULL AND current_setting('app.platform_config_write', true) = 'on'",
       },
+      retainedRecordNoTenantDelete("access_review_templates"),
     ],
   },
 };
@@ -6422,7 +6931,7 @@ export const META_ACCESS_REVIEW_CAMPAIGNS: TableDefinition = {
       unique: { constraintName: "access_review_campaigns_campaign_id_key" },
       check: "campaign_id ~ '^arc_[a-z0-9]{8,32}$'",
     },
-    { name: "tenant_id", type: "UUID", notNull: true },  // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
+    { name: "tenant_id", type: "UUID", notNull: true }, // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
     { name: "label", type: "TEXT", notNull: true },
     { name: "description", type: "TEXT", notNull: true },
     {
@@ -6456,8 +6965,18 @@ export const META_ACCESS_REVIEW_CAMPAIGNS: TableDefinition = {
         "auto_revoke_policy IN ('auto_revoke_on_deadline', 'escalate_to_manager', 'default_keep', 'default_revoke')",
     },
     { name: "related_incident_id", type: "TEXT" },
-    { name: "scheduled_start_at", type: "TIMESTAMPTZ", notNull: true },
-    { name: "deadline_at", type: "TIMESTAMPTZ", notNull: true },
+    {
+      name: "scheduled_start_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("scheduled_start_at"),
+    },
+    {
+      name: "deadline_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("deadline_at"),
+    },
     {
       name: "grace_period_hours",
       type: "INTEGER",
@@ -6465,21 +6984,32 @@ export const META_ACCESS_REVIEW_CAMPAIGNS: TableDefinition = {
       default: "24",
       check: "grace_period_hours BETWEEN 0 AND 720",
     },
-    { name: "remediation_deadline_at", type: "TIMESTAMPTZ" },
-    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    {
+      name: "remediation_deadline_at",
+      type: "TIMESTAMPTZ",
+      check: instantRangeCheck("remediation_deadline_at"),
+    },
+    {
+      name: "created_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      default: "now()",
+      check: instantRangeCheck("created_at"),
+    },
     {
       /**
        * TEXT and unreferenced: this records **who did a thing**, which is history and must outlive the actor (ADR-0335). Comes from `--access-reviews-config`, a file: the *deployment* created the campaign. It is also
-     * SOC 2 evidence, so it has to outlive whoever is named.
+       * SOC 2 evidence, so it has to outlive whoever is named.
        */
       name: "created_by",
       type: "TEXT",
       notNull: true,
+      check: uuidShapeCheck("created_by"),
     },
-    { name: "started_at", type: "TIMESTAMPTZ" },
-    { name: "completed_at", type: "TIMESTAMPTZ" },
-    { name: "archived_at", type: "TIMESTAMPTZ" },
-    { name: "cancelled_at", type: "TIMESTAMPTZ" },
+    { name: "started_at", type: "TIMESTAMPTZ", check: instantRangeCheck("started_at") },
+    { name: "completed_at", type: "TIMESTAMPTZ", check: instantRangeCheck("completed_at") },
+    { name: "archived_at", type: "TIMESTAMPTZ", check: instantRangeCheck("archived_at") },
+    { name: "cancelled_at", type: "TIMESTAMPTZ", check: instantRangeCheck("cancelled_at") },
     { name: "cancelled_reason", type: "TEXT" },
     {
       name: "template_id",
@@ -6550,6 +7080,7 @@ export const META_ACCESS_REVIEW_CAMPAIGNS: TableDefinition = {
         name: "access_review_campaigns_tenant_isolation",
         using: TENANT_ISOLATION_USING,
       },
+      retainedRecordNoTenantDelete("access_review_campaigns"),
     ],
   },
 };
@@ -6577,7 +7108,7 @@ export const META_ACCESS_REVIEW_ITEMS: TableDefinition = {
         onDelete: "CASCADE",
       },
     },
-    { name: "tenant_id", type: "UUID", notNull: true },  // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
+    { name: "tenant_id", type: "UUID", notNull: true }, // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
     { name: "principal_id", type: "UUID", notNull: true },
     {
       name: "principal_type",
@@ -6597,9 +7128,14 @@ export const META_ACCESS_REVIEW_ITEMS: TableDefinition = {
     { name: "grant_id", type: "TEXT", notNull: true },
     { name: "grant_label", type: "TEXT", notNull: true },
     { name: "grant_attributes", type: "JSONB", notNull: true, default: "'{}'::jsonb" },
-    { name: "granted_at", type: "TIMESTAMPTZ", notNull: true },
+    {
+      name: "granted_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("granted_at"),
+    },
     { name: "granted_by", type: "UUID", references: USER_FK },
-    { name: "last_used_at", type: "TIMESTAMPTZ" },
+    { name: "last_used_at", type: "TIMESTAMPTZ", check: instantRangeCheck("last_used_at") },
     {
       name: "risk_level",
       type: "TEXT",
@@ -6636,13 +7172,23 @@ export const META_ACCESS_REVIEW_ITEMS: TableDefinition = {
       default: "0",
       check: "escalation_level BETWEEN 0 AND 10",
     },
-    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
-    { name: "opened_for_review_at", type: "TIMESTAMPTZ" },
-    { name: "decided_at", type: "TIMESTAMPTZ" },
+    {
+      name: "created_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      default: "now()",
+      check: instantRangeCheck("created_at"),
+    },
+    {
+      name: "opened_for_review_at",
+      type: "TIMESTAMPTZ",
+      check: instantRangeCheck("opened_for_review_at"),
+    },
+    { name: "decided_at", type: "TIMESTAMPTZ", check: instantRangeCheck("decided_at") },
     { name: "decision_id", type: "TEXT" },
-    { name: "auto_revoked_at", type: "TIMESTAMPTZ" },
+    { name: "auto_revoked_at", type: "TIMESTAMPTZ", check: instantRangeCheck("auto_revoked_at") },
     { name: "auto_revoke_reason", type: "TEXT" },
-    { name: "due_at", type: "TIMESTAMPTZ", notNull: true },
+    { name: "due_at", type: "TIMESTAMPTZ", notNull: true, check: instantRangeCheck("due_at") },
     { name: "notes", type: "TEXT" },
   ],
   primaryKey: ["id"],
@@ -6679,6 +7225,7 @@ export const META_ACCESS_REVIEW_ITEMS: TableDefinition = {
         name: "access_review_items_tenant_isolation",
         using: TENANT_ISOLATION_USING,
       },
+      retainedRecordNoTenantDelete("access_review_items"),
     ],
   },
 };
@@ -6717,18 +7264,24 @@ export const META_ACCESS_REVIEW_DECISIONS: TableDefinition = {
         onDelete: "RESTRICT",
       },
     },
-    { name: "tenant_id", type: "UUID", notNull: true },  // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
+    { name: "tenant_id", type: "UUID", notNull: true }, // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
     {
       /**
        * TEXT and unreferenced: this records **who did a thing**, which is history and must outlive the actor (ADR-0335). The forcing case is in the contract: `reason: "no_response_auto_default"` is a decision with no
-     * human decider, which `auto_revoke_policy` produces. And an attestation is what a framework
-     * audits, so `RESTRICT` made a departing reviewer undeletable *because they attested*.
+       * human decider, which `auto_revoke_policy` produces. And an attestation is what a framework
+       * audits, so `RESTRICT` made a departing reviewer undeletable *because they attested*.
        */
       name: "decided_by_user_id",
       type: "TEXT",
       notNull: true,
+      check: uuidShapeCheck("decided_by_user_id"),
     },
-    { name: "decided_at", type: "TIMESTAMPTZ", notNull: true },
+    {
+      name: "decided_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("decided_at"),
+    },
     {
       name: "kind",
       type: "TEXT",
@@ -6744,7 +7297,11 @@ export const META_ACCESS_REVIEW_DECISIONS: TableDefinition = {
         "reason IN ('role_appropriate', 'last_login_recent', 'business_justification_attested', 'compliance_attestation', 'manager_attestation', 'regulatory_requirement', 'no_response_auto_default', 'security_concern_revoked', 'role_changed_modified', 'promotion_modified', 'departure_revoked', 'duplicate_access_revoked', 'unused_access_revoked', 'principal_no_longer_in_scope')",
     },
     { name: "comment", type: "TEXT" },
-    { name: "time_bound_extend_until", type: "TIMESTAMPTZ" },
+    {
+      name: "time_bound_extend_until",
+      type: "TIMESTAMPTZ",
+      check: instantRangeCheck("time_bound_extend_until"),
+    },
     { name: "modified_grant_attributes", type: "JSONB" },
     {
       name: "attestation_kind",
@@ -6752,6 +7309,25 @@ export const META_ACCESS_REVIEW_DECISIONS: TableDefinition = {
       notNull: true,
       check:
         "attestation_kind IN ('click_through_acknowledgement', 'typed_attestation_phrase', 'e_signature_digital', 'qualified_e_signature', 'two_person_attestation')",
+    },
+    // The only evidence a `typed_attestation_phrase` attestation carries, and until ADR-0362 it had
+    // nowhere to live: `DecisionAttestationSchema` declared it, `canonicalAttestationBytes` hashed
+    // it into the bytes `attestation_signature_sha256` commits to, and the INSERT beside it was
+    // *complete over this table* — which is why no SQL rule reported the gap. All ten workspace
+    // rules compare SQL against the catalog or the catalog against a value set, and none compares a
+    // contract field to a catalog column, so a field with no column is invisible to every one of
+    // them. Measured: an authored phrase round-tripped to `undefined`, and because
+    // `canonicalStringify` skips undefined keys it left the payload a key short rather than null,
+    // so the signature over the authored attestation could never be recomputed from its own row.
+    //
+    // `attested_at` deliberately gets no column beside it, and the asymmetry is the decision: that
+    // one *duplicates* `decided_at`, which the sole live producer, the row mapper and
+    // `EvidenceBundleDecisionRow` all treat as one instant, so storing it would invent a second
+    // fact nothing in the tree distinguishes. This one duplicates nothing.
+    {
+      name: "attestation_phrase",
+      type: "TEXT",
+      check: "attestation_phrase IS NULL OR length(attestation_phrase) <= 500",
     },
     {
       name: "attestation_signature_sha256",
@@ -6771,8 +7347,12 @@ export const META_ACCESS_REVIEW_DECISIONS: TableDefinition = {
     { name: "user_agent", type: "TEXT", notNull: true },
     { name: "supersedes_decision_id", type: "TEXT" },
     { name: "related_exception_id", type: "TEXT" },
-    { name: "applied_at", type: "TIMESTAMPTZ" },
-    { name: "application_failed_at", type: "TIMESTAMPTZ" },
+    { name: "applied_at", type: "TIMESTAMPTZ", check: instantRangeCheck("applied_at") },
+    {
+      name: "application_failed_at",
+      type: "TIMESTAMPTZ",
+      check: instantRangeCheck("application_failed_at"),
+    },
     { name: "application_failure_reason", type: "TEXT" },
   ],
   primaryKey: ["id"],
@@ -6809,6 +7389,7 @@ export const META_ACCESS_REVIEW_DECISIONS: TableDefinition = {
         name: "access_review_decisions_tenant_isolation",
         using: TENANT_ISOLATION_USING,
       },
+      retainedRecordNoTenantDelete("access_review_decisions"),
     ],
   },
 };
@@ -6847,7 +7428,7 @@ export const META_ACCESS_REVIEW_EXCEPTIONS: TableDefinition = {
         onDelete: "RESTRICT",
       },
     },
-    { name: "tenant_id", type: "UUID", notNull: true },  // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
+    { name: "tenant_id", type: "UUID", notNull: true }, // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
     {
       name: "status",
       type: "TEXT",
@@ -6936,6 +7517,7 @@ export const META_ACCESS_REVIEW_EXCEPTIONS: TableDefinition = {
         name: "access_review_exceptions_tenant_isolation",
         using: TENANT_ISOLATION_USING,
       },
+      retainedRecordNoTenantDelete("access_review_exceptions"),
     ],
   },
 };
@@ -6952,7 +7534,7 @@ export const META_ACCESS_REVIEW_EVIDENCE: TableDefinition = {
       unique: { constraintName: "access_review_evidence_evidence_id_key" },
       check: "evidence_id ~ '^arv_[a-z0-9]{8,32}$'",
     },
-    { name: "tenant_id", type: "UUID", notNull: true },  // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
+    { name: "tenant_id", type: "UUID", notNull: true }, // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
     {
       name: "framework",
       type: "TEXT",
@@ -6960,8 +7542,18 @@ export const META_ACCESS_REVIEW_EVIDENCE: TableDefinition = {
       check:
         "framework IN ('soc2_type2', 'iso27001', 'hipaa_security_rule', 'pci_dss_v4', 'gdpr_article_32', 'cfr_21_part_11', 'custom')",
     },
-    { name: "period_start_at", type: "TIMESTAMPTZ", notNull: true },
-    { name: "period_end_at", type: "TIMESTAMPTZ", notNull: true },
+    {
+      name: "period_start_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("period_start_at"),
+    },
+    {
+      name: "period_end_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("period_end_at"),
+    },
     { name: "campaign_ids", type: "JSONB", notNull: true },
     { name: "control_mappings", type: "JSONB", notNull: true },
     {
@@ -7020,7 +7612,7 @@ export const META_ACCESS_REVIEW_EVIDENCE: TableDefinition = {
         "status IN ('draft', 'compiled', 'sealed', 'submitted_to_auditor', 'accepted_by_auditor', 'rejected_by_auditor')",
     },
     { name: "compiled_at", type: "TIMESTAMPTZ" },
-    { name: "sealed_at", type: "TIMESTAMPTZ" },
+    { name: "sealed_at", type: "TIMESTAMPTZ", check: instantRangeCheck("sealed_at") },
     {
       name: "sealed_sha256",
       type: "CHAR(64)",
@@ -7064,6 +7656,7 @@ export const META_ACCESS_REVIEW_EVIDENCE: TableDefinition = {
         name: "access_review_evidence_tenant_isolation",
         using: TENANT_ISOLATION_USING,
       },
+      retainedRecordNoTenantDelete("access_review_evidence"),
     ],
   },
 };
@@ -7099,13 +7692,17 @@ export const META_WORKFLOW_DEFINITIONS: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('draft', 'in_review', 'published', 'deprecated', 'retired')",
+      check: "status IN ('draft', 'in_review', 'published', 'deprecated', 'retired')",
     },
     // The contract's cardinality floors, in the database. A `states: '[]'` row was accepted live
     // and then re-parse-failed on read — an ADR-0289 finding the table could simply have refused.
     // Cheap to declare now that ADR-0330 compares a column-level CHECK rather than ignoring it.
-    { name: "states", type: "JSONB", notNull: true, check: "jsonb_array_length(states) BETWEEN 2 AND 200" },
+    {
+      name: "states",
+      type: "JSONB",
+      notNull: true,
+      check: "jsonb_array_length(states) BETWEEN 2 AND 200",
+    },
     {
       name: "transitions",
       type: "JSONB",
@@ -7173,8 +7770,7 @@ export const META_WORKFLOW_DEFINITIONS: TableDefinition = {
     {
       name: "source_manifest_sha256",
       type: "CHAR(64)",
-      check:
-        "source_manifest_sha256 IS NULL OR source_manifest_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "source_manifest_sha256 IS NULL OR source_manifest_sha256 ~ '^[0-9a-f]{64}$'",
     },
   ],
   primaryKey: ["id"],
@@ -7510,8 +8106,7 @@ export const META_WORKFLOW_ACTIVITIES: TableDefinition = {
     {
       name: "compensation_activity_key",
       type: "TEXT",
-      check:
-        "compensation_activity_key IS NULL OR compensation_activity_key ~ '^[a-z][a-z0-9_]*$'",
+      check: "compensation_activity_key IS NULL OR compensation_activity_key ~ '^[a-z][a-z0-9_]*$'",
     },
     { name: "compensates_activity_id", type: "TEXT" },
     { name: "child_workflow_instance_id", type: "TEXT" },
@@ -7602,15 +8197,13 @@ export const META_WORKFLOW_SIGNALS: TableDefinition = {
       name: "delivery_guarantee",
       type: "TEXT",
       notNull: true,
-      check:
-        "delivery_guarantee IN ('at_most_once', 'at_least_once', 'exactly_once_idempotent')",
+      check: "delivery_guarantee IN ('at_most_once', 'at_least_once', 'exactly_once_idempotent')",
     },
     { name: "idempotency_key", type: "TEXT" },
     {
       name: "payload_sha256",
       type: "CHAR(64)",
-      check:
-        "payload_sha256 IS NULL OR payload_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "payload_sha256 IS NULL OR payload_sha256 ~ '^[0-9a-f]{64}$'",
     },
     { name: "payload_storage_uri", type: "TEXT" },
     {
@@ -7626,8 +8219,7 @@ export const META_WORKFLOW_SIGNALS: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('received', 'matched_to_instance', 'consumed', 'expired', 'rejected')",
+      check: "status IN ('received', 'matched_to_instance', 'consumed', 'expired', 'rejected')",
     },
     { name: "received_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "matched_at", type: "TIMESTAMPTZ" },
@@ -7723,15 +8315,13 @@ export const META_WORKFLOW_TIMERS: TableDefinition = {
       name: "kind",
       type: "TEXT",
       notNull: true,
-      check:
-        "kind IN ('absolute_at', 'relative_after', 'cron_schedule', 'business_hours')",
+      check: "kind IN ('absolute_at', 'relative_after', 'cron_schedule', 'business_hours')",
     },
     {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('scheduled', 'fired', 'cancelled', 'expired_before_fire')",
+      check: "status IN ('scheduled', 'fired', 'cancelled', 'expired_before_fire')",
     },
     { name: "scheduled_at", type: "TIMESTAMPTZ", notNull: true },
     { name: "fire_at", type: "TIMESTAMPTZ", notNull: true },
@@ -7740,8 +8330,7 @@ export const META_WORKFLOW_TIMERS: TableDefinition = {
     {
       name: "relative_seconds",
       type: "INTEGER",
-      check:
-        "relative_seconds IS NULL OR relative_seconds BETWEEN 1 AND 31536000",
+      check: "relative_seconds IS NULL OR relative_seconds BETWEEN 1 AND 31536000",
     },
     { name: "fired_at", type: "TIMESTAMPTZ" },
     { name: "cancelled_at", type: "TIMESTAMPTZ" },
@@ -7760,6 +8349,104 @@ export const META_WORKFLOW_TIMERS: TableDefinition = {
     { name: "claim_expires_at", type: "TIMESTAMPTZ" },
   ],
   primaryKey: ["id"],
+  // `WorkflowTimerSchema`'s nine cross-field clauses, eight of which this table had none of — and
+  // three files in `workflow-runtime-pg` cite that schema by name as the authority for exactly
+  // these pairings while nothing enforced one of them in SQL. `timer-provenance.ts`' own doc states
+  // the class outright: *"writing the kind and omitting its parameter produces a row the contract
+  // forbids and the CHECK permits, which is the very class this fix is closing"* — and it closed it
+  // at the **writer**, so any second writer or a hand-run UPDATE reopens it. Measured as the
+  // non-owner under tenant context: every one of these shapes was ADMITTED.
+  //
+  // Each clause was taken from the contract and then put through two floors before it was declared
+  // here, which is what separates these seventeen from a plausible list:
+  //
+  //  1. *the contract refuses it* — `safeParse` of the candidate row, not a reading of the source.
+  //     Two shapes that look incoherent are **admitted** by `WorkflowTimerSchema` and are therefore
+  //     absent below: an `absolute_at` carrying both parameters, and a `business_hours` carrying a
+  //     cron expression. The schema has three *requires* clauses and no *surplus* clause, so a
+  //     CHECK refusing either would be stricter than the contract — ADR-0373's rule pointing the
+  //     other way, and the reason this is eight clauses rather than the twelve a census of
+  //     "incoherent rows the database admits" would have produced.
+  //  2. *the live writer satisfies it* — ADR-0360's rule, since a constraint the writer can violate
+  //     turns a working write into a `23514` inside a transaction. `projectTimers` is pure, so this
+  //     is answerable without a database: eleven writer-producible rows across the three statuses
+  //     it can reach, each evaluated against each clause.
+  //
+  // The one clause that fails floor 2 is **`cancelled` requires `cancelled_reason`**, and it is
+  // declared rather than enforced because the fix is two levels up. `PostgresTimerStore.upsert`
+  // names sixteen columns and `cancelled_reason` is in neither its column list nor its `SET` list,
+  // so every cancellation writes NULL; `projectTimers`' `MutableTimer` has no such field to carry;
+  // and the two `timer_cancelled` emitters disagree about whether the log holds the fact at all —
+  // `cancelInstance` writes `payload.cancelledBy = "instance_cancellation"` while
+  // `applyCancelTimer` writes `payload = { timerName }` and names no cause. So a constraint here
+  // would refuse every cancellation the engine performs, and substituting a default reason would
+  // state a reason nobody gave, which is the one thing `TIMER_PROVENANCE_DEFECTS` refuses by name.
+  // The honest fix is a cause on the second emitter and a field on the projection.
+  //
+  // And one clause of `TimerDefinitionSchema` is inexpressible here for a different reason:
+  // `absolute_at` requires `absoluteTimestampVariable`, and **no column holds it** —
+  // `absolute_timestamp_variable` occurs nowhere in the catalog and `TimerProvenance` carries
+  // `cronExpression`/`relativeSeconds`/`timezone` and not that one. So an `absolute_at` row cannot
+  // record which variable it reads its instant from, which is a column-absence finding and not a
+  // CHECK.
+  //
+  // **None of these may be named `<table>_<column>_check`**, because Postgres derives exactly that
+  // name for an inline column CHECK referencing one column (ADR-0330, which is why
+  // `column-check.ts` has to predict it) — so a table-level constraint taking that shape collides
+  // at `CREATE TABLE`. Four of the seventeen did, and the live apply is what found it: two
+  // collided immediately and **two name columns that carry no CHECK today**, so those would have
+  // applied cleanly and broken the apply the day somebody added one. The parameter pair below is
+  // therefore `_cron_parameter_` and `_relative_parameter_` rather than the column names, and
+  // `tableConstraintNamesAvoidColumnFamily` fences the shape rather than the present collision.
+  constraints: [
+    {
+      kind: "check",
+      name: "workflow_timers_cron_parameter_check",
+      expression: "kind <> 'cron_schedule' OR cron_expression IS NOT NULL",
+    },
+    {
+      kind: "check",
+      name: "workflow_timers_relative_parameter_check",
+      expression: "kind <> 'relative_after' OR relative_seconds IS NOT NULL",
+    },
+    {
+      // The one clause with no discriminator: both operands are NOT NULL, so it is a plain
+      // comparison rather than a conditional requirement.
+      kind: "check",
+      name: "workflow_timers_fire_after_schedule_check",
+      expression: "fire_at > scheduled_at",
+    },
+    {
+      // Two contract clauses under one name, following `workflow_definitions_published_fields_check`:
+      // both are "the fields this status requires", so they share a remedy and a refusal reads the
+      // same either way.
+      kind: "check",
+      name: "workflow_timers_fired_fields_check",
+      expression: "status <> 'fired' OR (fired_at IS NOT NULL AND fire_count >= 1)",
+    },
+    {
+      // Inert rather than load-bearing, and declared for that reason: `projectTimers` sets only
+      // `scheduled`, `fired` and `cancelled`, so no writer in the workspace can reach this status —
+      // and `expired_at` is in no statement either. It is here because the contract's clause is
+      // correct and the next writer to reach the status should meet it rather than discover it.
+      kind: "check",
+      name: "workflow_timers_expired_fields_check",
+      expression: "status <> 'expired_before_fire' OR expired_at IS NOT NULL",
+    },
+    {
+      // `RECURRING_TIMER_KINDS` has one member, so the positive form names `cron_schedule` rather
+      // than enumerating the other three — a fifth kind then inherits the bound, which is the safe
+      // direction, where a `kind IN (…)` list would silently exempt it.
+      kind: "check",
+      name: "workflow_timers_single_fire_check",
+      expression: "kind = 'cron_schedule' OR fire_count <= 1",
+    },
+    {
+      kind: "check",
+      name: "workflow_timers_cron_next_fire_check",
+      expression: "kind <> 'cron_schedule' OR status <> 'fired' OR next_fire_at IS NOT NULL",
+    },
+  ],
   indexes: [
     {
       name: "idx_workflow_timers_instance",
@@ -7833,7 +8520,12 @@ export const META_WORKFLOW_EVENTS: TableDefinition = {
       check:
         "kind IN ('instance_started', 'instance_completed', 'instance_failed', 'instance_cancelled', 'instance_cancellation_requested', 'instance_suspended', 'instance_resumed', 'state_transitioned', 'activity_scheduled', 'activity_started', 'activity_completed', 'activity_failed', 'activity_timed_out', 'activity_cancelled', 'activity_compensated', 'signal_received', 'signal_consumed', 'timer_scheduled', 'timer_fired', 'timer_cancelled', 'variable_updated', 'compensation_started', 'compensation_step_completed', 'compensation_completed', 'manual_action_taken', 'child_workflow_spawned', 'child_workflow_completed')",
     },
-    { name: "occurred_at", type: "TIMESTAMPTZ", notNull: true },
+    {
+      name: "occurred_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("occurred_at"),
+    },
     { name: "actor_principal_id", type: "UUID", references: USER_FK },
     { name: "actor_system_id", type: "TEXT" },
     { name: "previous_state", type: "TEXT" },
@@ -7845,8 +8537,7 @@ export const META_WORKFLOW_EVENTS: TableDefinition = {
     {
       name: "variable_name",
       type: "TEXT",
-      check:
-        "variable_name IS NULL OR variable_name ~ '^[a-z][a-z0-9_]*$'",
+      check: "variable_name IS NULL OR variable_name ~ '^[a-z][a-z0-9_]*$'",
     },
     { name: "payload", type: "JSONB", notNull: true, default: "'{}'::jsonb" },
     { name: "correlation_id", type: "TEXT" },
@@ -7910,8 +8601,7 @@ export const META_LINEAGE_NODES: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('active', 'frozen', 'archived', 'purged', 'tombstoned')",
+      check: "status IN ('active', 'frozen', 'archived', 'purged', 'tombstoned')",
     },
     {
       name: "classification",
@@ -7938,16 +8628,14 @@ export const META_LINEAGE_NODES: TableDefinition = {
     {
       name: "content_sha256",
       type: "CHAR(64)",
-      check:
-        "content_sha256 IS NULL OR content_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "content_sha256 IS NULL OR content_sha256 ~ '^[0-9a-f]{64}$'",
     },
     { name: "storage_uri", type: "TEXT" },
     { name: "external_ref", type: "JSONB" },
     {
       name: "source_package",
       type: "TEXT",
-      check:
-        "source_package IS NULL OR source_package ~ '^@crossengin/[a-z][a-z0-9-]*$'",
+      check: "source_package IS NULL OR source_package ~ '^@crossengin/[a-z][a-z0-9-]*$'",
     },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "created_by_user_id", type: "UUID", references: USER_FK },
@@ -7956,8 +8644,7 @@ export const META_LINEAGE_NODES: TableDefinition = {
     {
       name: "frozen_sha256",
       type: "CHAR(64)",
-      check:
-        "frozen_sha256 IS NULL OR frozen_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "frozen_sha256 IS NULL OR frozen_sha256 ~ '^[0-9a-f]{64}$'",
     },
     { name: "purged_at", type: "TIMESTAMPTZ" },
     { name: "tombstoned_at", type: "TIMESTAMPTZ" },
@@ -7965,8 +8652,7 @@ export const META_LINEAGE_NODES: TableDefinition = {
     {
       name: "minimum_k_anonymity",
       type: "INTEGER",
-      check:
-        "minimum_k_anonymity IS NULL OR minimum_k_anonymity BETWEEN 1 AND 10000",
+      check: "minimum_k_anonymity IS NULL OR minimum_k_anonymity BETWEEN 1 AND 10000",
     },
   ],
   primaryKey: ["id"],
@@ -8165,8 +8851,7 @@ export const META_PROVENANCE_RECORDS: TableDefinition = {
     {
       name: "actor_package",
       type: "TEXT",
-      check:
-        "actor_package IS NULL OR actor_package ~ '^@crossengin/[a-z][a-z0-9-]*$'",
+      check: "actor_package IS NULL OR actor_package ~ '^@crossengin/[a-z][a-z0-9-]*$'",
     },
     { name: "input_node_ids", type: "JSONB", notNull: true, default: "'[]'::jsonb" },
     { name: "output_node_ids", type: "JSONB", notNull: true },
@@ -8179,8 +8864,7 @@ export const META_PROVENANCE_RECORDS: TableDefinition = {
     {
       name: "operation_code_sha256",
       type: "CHAR(64)",
-      check:
-        "operation_code_sha256 IS NULL OR operation_code_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "operation_code_sha256 IS NULL OR operation_code_sha256 ~ '^[0-9a-f]{64}$'",
     },
     { name: "related_workflow_instance_id", type: "TEXT" },
     { name: "related_activity_id", type: "TEXT" },
@@ -8189,8 +8873,7 @@ export const META_PROVENANCE_RECORDS: TableDefinition = {
       name: "outcome",
       type: "TEXT",
       notNull: true,
-      check:
-        "outcome IN ('succeeded', 'partial_succeeded', 'failed', 'rolled_back')",
+      check: "outcome IN ('succeeded', 'partial_succeeded', 'failed', 'rolled_back')",
     },
     {
       name: "duration_ms",
@@ -8490,8 +9173,7 @@ export const META_SUBJECT_ACCESS_REQUESTS: TableDefinition = {
     {
       name: "bundle_sha256",
       type: "CHAR(64)",
-      check:
-        "bundle_sha256 IS NULL OR bundle_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "bundle_sha256 IS NULL OR bundle_sha256 ~ '^[0-9a-f]{64}$'",
     },
     { name: "bundle_storage_uri", type: "TEXT" },
     {
@@ -8572,8 +9254,7 @@ export const META_RATE_LIMIT_POLICIES: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('draft', 'active', 'paused', 'deprecated', 'retired')",
+      check: "status IN ('draft', 'active', 'paused', 'deprecated', 'retired')",
     },
     {
       name: "algorithm",
@@ -8702,15 +9383,13 @@ export const META_QUOTA_DEFINITIONS: TableDefinition = {
       name: "quota_class",
       type: "TEXT",
       notNull: true,
-      check:
-        "quota_class IN ('free_tier', 'starter', 'pro', 'enterprise', 'internal', 'custom')",
+      check: "quota_class IN ('free_tier', 'starter', 'pro', 'enterprise', 'internal', 'custom')",
     },
     {
       name: "period",
       type: "TEXT",
       notNull: true,
-      check:
-        "period IN ('minute', 'hour', 'day', 'week', 'month', 'billing_period', 'lifetime')",
+      check: "period IN ('minute', 'hour', 'day', 'week', 'month', 'billing_period', 'lifetime')",
     },
     { name: "hard_limit", type: "BIGINT", notNull: true, check: "hard_limit >= 0" },
     {
@@ -8722,8 +9401,7 @@ export const META_QUOTA_DEFINITIONS: TableDefinition = {
     {
       name: "overage_unit_price_cents",
       type: "BIGINT",
-      check:
-        "overage_unit_price_cents IS NULL OR overage_unit_price_cents >= 0",
+      check: "overage_unit_price_cents IS NULL OR overage_unit_price_cents >= 0",
     },
     {
       name: "applies_after_plan_switch_seconds",
@@ -8797,8 +9475,7 @@ export const META_QUOTA_USAGE: TableDefinition = {
       name: "period",
       type: "TEXT",
       notNull: true,
-      check:
-        "period IN ('minute', 'hour', 'day', 'week', 'month', 'billing_period', 'lifetime')",
+      check: "period IN ('minute', 'hour', 'day', 'week', 'month', 'billing_period', 'lifetime')",
     },
     { name: "period_start_at", type: "TIMESTAMPTZ", notNull: true },
     { name: "period_end_at", type: "TIMESTAMPTZ" },
@@ -8844,9 +9521,7 @@ export const META_QUOTA_USAGE: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "quota_usage_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "quota_usage_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -8919,8 +9594,7 @@ export const META_RATE_LIMIT_DECISIONS: TableDefinition = {
     {
       name: "api_key_prefix",
       type: "TEXT",
-      check:
-        "api_key_prefix IS NULL OR api_key_prefix ~ '^ce_(live|test)_[A-Za-z0-9]{8}$'",
+      check: "api_key_prefix IS NULL OR api_key_prefix ~ '^ce_(live|test)_[A-Za-z0-9]{8}$'",
     },
     // `route` holds the route's **operationId**, which its sibling
     // `meta.gateway_pipeline_executions.route_operation_id` says outright and this name does not
@@ -9253,8 +9927,8 @@ export const META_GATEWAY_ROUTES: TableDefinition = {
       check: "api_version ~ '^v[0-9]+$'",
     },
     { name: "is_deprecated", type: "BOOLEAN", notNull: true, default: "false" },
-    { name: "deprecated_since", type: "TIMESTAMPTZ" },
-    { name: "sunset_at", type: "TIMESTAMPTZ" },
+    { name: "deprecated_since", type: "TIMESTAMPTZ", check: instantRangeCheck("deprecated_since") },
+    { name: "sunset_at", type: "TIMESTAMPTZ", check: instantRangeCheck("sunset_at") },
     { name: "successor_operation_id", type: "TEXT" },
     {
       name: "required_scopes",
@@ -9265,8 +9939,7 @@ export const META_GATEWAY_ROUTES: TableDefinition = {
     {
       name: "rate_limit_policy_id",
       type: "TEXT",
-      check:
-        "rate_limit_policy_id IS NULL OR rate_limit_policy_id ~ '^rlp_[a-z0-9]{8,40}$'",
+      check: "rate_limit_policy_id IS NULL OR rate_limit_policy_id ~ '^rlp_[a-z0-9]{8,40}$'",
     },
     {
       name: "idempotency_required",
@@ -9277,21 +9950,19 @@ export const META_GATEWAY_ROUTES: TableDefinition = {
     {
       name: "request_schema_sha256",
       type: "CHAR(64)",
-      check:
-        "request_schema_sha256 IS NULL OR request_schema_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "request_schema_sha256 IS NULL OR request_schema_sha256 ~ '^[0-9a-f]{64}$'",
     },
     {
       name: "response_schema_sha256",
       type: "CHAR(64)",
-      check:
-        "response_schema_sha256 IS NULL OR response_schema_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "response_schema_sha256 IS NULL OR response_schema_sha256 ~ '^[0-9a-f]{64}$'",
     },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     {
       /**
        * TEXT and unreferenced: this records **who did a thing**, which is history and must outlive the actor (ADR-0335). The strongest of the six: a route is registered by the *process* at boot, and
-     * `upsert(route, createdByUserId)` has exactly one caller in the workspace — its own test. There
-     * is no person in this story at any point.
+       * `upsert(route, createdByUserId)` has exactly one caller in the workspace — its own test. There
+       * is no person in this story at any point.
        */
       name: "created_by",
       type: "TEXT",
@@ -9377,25 +10048,33 @@ export const META_GATEWAY_IDEMPOTENCY_RECORDS: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('in_progress', 'completed_success', 'completed_error', 'expired')",
+      check: "status IN ('in_progress', 'completed_success', 'completed_error', 'expired')",
     },
     {
       name: "response_status",
       type: "INTEGER",
-      check:
-        "response_status IS NULL OR response_status BETWEEN 100 AND 599",
+      check: "response_status IS NULL OR response_status BETWEEN 100 AND 599",
     },
     {
       name: "response_sha256",
       type: "CHAR(64)",
-      check:
-        "response_sha256 IS NULL OR response_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "response_sha256 IS NULL OR response_sha256 ~ '^[0-9a-f]{64}$'",
     },
     { name: "response_storage_uri", type: "TEXT" },
     { name: "completed_at", type: "TIMESTAMPTZ" },
     { name: "error_code", type: "TEXT" },
     { name: "error_message", type: "TEXT" },
+    // The replay. Without these a completed key replayed its status and an empty body, so a client
+    // retrying a create learned that it had succeeded and not what it had created. Both nullable
+    // with no default: NULL is "no body was retained" (a row written before these columns, or a
+    // response over the gateway's stored-body cap), which the replay says in a header rather than
+    // inventing an empty body.
+    {
+      name: "response_headers",
+      type: "JSONB",
+      check: "jsonb_typeof(response_headers) = 'object'",
+    },
+    { name: "response_body", type: "BYTEA" },
   ],
   primaryKey: ["id"],
   uniqueConstraints: [
@@ -9440,8 +10119,18 @@ export const META_GATEWAY_PIPELINE_EXECUTIONS: TableDefinition = {
       check: "request_id ~ '^req_[A-Za-z0-9_-]{8,64}$'",
     },
     { name: "tenant_id", type: "UUID", references: TENANT_FK },
-    { name: "started_at", type: "TIMESTAMPTZ", notNull: true },
-    { name: "completed_at", type: "TIMESTAMPTZ", notNull: true },
+    {
+      name: "started_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("started_at"),
+    },
+    {
+      name: "completed_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("completed_at"),
+    },
     {
       name: "total_duration_ms",
       type: "INTEGER",
@@ -9474,7 +10163,7 @@ export const META_GATEWAY_PIPELINE_EXECUTIONS: TableDefinition = {
       type: "TEXT",
       notNull: true,
       check:
-        "auth_outcome IN ('anonymous', 'authenticated', 'credential_malformed', 'credential_not_found', 'invalid_signature', 'expired_token', 'not_yet_valid_token', 'audience_mismatch', 'issuer_mismatch', 'tenant_mismatch', 'principal_not_found', 'principal_disabled', 'principal_locked', 'scope_insufficient', 'mfa_required', 'weak_tls_rejected')",
+        "auth_outcome IN ('anonymous', 'authenticated', 'credential_malformed', 'credential_not_found', 'invalid_signature', 'expired_token', 'not_yet_valid_token', 'audience_mismatch', 'issuer_mismatch', 'tenant_mismatch', 'principal_not_found', 'principal_disabled', 'principal_locked', 'scope_insufficient', 'mfa_required', 'weak_tls_rejected', 'scheme_not_supported', 'credential_unrecognized', 'required_claim_absent')",
     },
     {
       name: "route_match_outcome",
@@ -9503,13 +10192,12 @@ export const META_GATEWAY_PIPELINE_EXECUTIONS: TableDefinition = {
      * stages with no try/catch, so one resolvable principal took down **every** request rather than
      * losing one audit row.
      */
-    { name: "principal_id", type: "TEXT" },
+    { name: "principal_id", type: "TEXT", check: uuidShapeCheck("principal_id") },
     { name: "route_operation_id", type: "TEXT" },
     {
       name: "resolved_api_version",
       type: "TEXT",
-      check:
-        "resolved_api_version IS NULL OR resolved_api_version ~ '^v[0-9]+$'",
+      check: "resolved_api_version IS NULL OR resolved_api_version ~ '^v[0-9]+$'",
     },
     { name: "correlation_id", type: "TEXT" },
     { name: "rate_limit_decision_id", type: "TEXT" },
@@ -9624,8 +10312,7 @@ export const META_FEATURE_FLAG_TARGETING_RULES: TableDefinition = {
     {
       name: "served_variant_key",
       type: "TEXT",
-      check:
-        "served_variant_key IS NULL OR served_variant_key ~ '^[a-z][a-z0-9_]*$'",
+      check: "served_variant_key IS NULL OR served_variant_key ~ '^[a-z][a-z0-9_]*$'",
     },
     { name: "served_value_json", type: "TEXT" },
     { name: "is_exclusion", type: "BOOLEAN", notNull: true, default: "false" },
@@ -9705,8 +10392,7 @@ export const META_FEATURE_FLAG_KILL_SWITCHES: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check:
-        "status IN ('armed', 'triggered_active', 'released', 'expired')",
+      check: "status IN ('armed', 'triggered_active', 'released', 'expired')",
     },
     {
       name: "trigger_kind",
@@ -9827,15 +10513,13 @@ export const META_FEATURE_FLAG_EVALUATIONS: TableDefinition = {
     {
       name: "flag_version",
       type: "TEXT",
-      check:
-        "flag_version IS NULL OR flag_version ~ '^[0-9]+\\.[0-9]+\\.[0-9]+$'",
+      check: "flag_version IS NULL OR flag_version ~ '^[0-9]+\\.[0-9]+\\.[0-9]+$'",
     },
     {
       name: "environment",
       type: "TEXT",
       notNull: true,
-      check:
-        "environment IN ('preview', 'staging', 'production', 'sandbox')",
+      check: "environment IN ('preview', 'staging', 'production', 'sandbox')",
     },
     { name: "principal_id", type: "UUID", references: USER_FK },
     { name: "session_id", type: "TEXT" },
@@ -9851,7 +10535,7 @@ export const META_FEATURE_FLAG_EVALUATIONS: TableDefinition = {
       type: "TEXT",
       notNull: true,
       check:
-        "reason IN ('default_returned', 'kill_switch_active', 'flag_not_found', 'flag_archived', 'flag_paused', 'flag_disabled_for_environment', 'specific_principal_match', 'specific_tenant_match', 'tenant_attribute_match', 'principal_attribute_match', 'percentage_bucket_match', 'segment_match', 'custom_predicate_match', 'exclusion_rule_hit', 'fallthrough_to_default', 'error_returned_default', 'expired_returned_default')",
+        "reason IN ('default_returned', 'kill_switch_active', 'flag_not_found', 'flag_archived', 'flag_paused', 'flag_disabled_for_environment', 'specific_principal_match', 'specific_tenant_match', 'tenant_attribute_match', 'principal_attribute_match', 'percentage_bucket_match', 'segment_match', 'custom_predicate_match', 'exclusion_rule_hit', 'fallthrough_to_default', 'error_returned_default', 'expired_returned_default', 'all_users_match', 'rollout_bucket_match')",
     },
     { name: "matched_rule_id", type: "TEXT" },
     { name: "matched_segment_id", type: "TEXT" },
@@ -9861,8 +10545,7 @@ export const META_FEATURE_FLAG_EVALUATIONS: TableDefinition = {
     {
       name: "bucketing_value_sha256",
       type: "CHAR(64)",
-      check:
-        "bucketing_value_sha256 IS NULL OR bucketing_value_sha256 ~ '^[0-9a-f]{64}$'",
+      check: "bucketing_value_sha256 IS NULL OR bucketing_value_sha256 ~ '^[0-9a-f]{64}$'",
     },
     { name: "request_id", type: "TEXT" },
     { name: "correlation_id", type: "TEXT" },
@@ -9963,8 +10646,7 @@ export const META_FEATURE_FLAG_CHANGES: TableDefinition = {
       name: "outcome",
       type: "TEXT",
       notNull: true,
-      check:
-        "outcome IN ('succeeded', 'rolled_back', 'blocked_by_policy', 'blocked_by_four_eyes')",
+      check: "outcome IN ('succeeded', 'rolled_back', 'blocked_by_policy', 'blocked_by_four_eyes')",
     },
     {
       name: "required_four_eyes",
@@ -10034,10 +10716,9 @@ export const META_CRYPTO_KEYS: TableDefinition = {
       type: "TEXT",
       notNull: true,
       unique: { constraintName: "crypto_keys_key_id_key" },
-      check:
-        "key_id ~ '^key_(hmac-sha256|ed25519)_[0-9A-HJKMNP-TV-Z]{26}$'",
+      check: "key_id ~ '^key_(hmac-sha256|ed25519)_[0-9A-HJKMNP-TV-Z]{26}$'",
     },
-    { name: "tenant_id", type: "UUID" },  // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
+    { name: "tenant_id", type: "UUID" }, // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
     {
       name: "algorithm",
       type: "TEXT",
@@ -10087,6 +10768,7 @@ export const META_CRYPTO_KEYS: TableDefinition = {
       type: "TIMESTAMPTZ",
       notNull: true,
       default: "now()",
+      check: instantRangeCheck("created_at"),
     },
     { name: "rotated_at", type: "TIMESTAMPTZ" },
     { name: "revoked_at", type: "TIMESTAMPTZ" },
@@ -10121,6 +10803,7 @@ export const META_CRYPTO_KEYS: TableDefinition = {
         using: "tenant_id IS NULL AND current_setting('app.platform_key_write', true) = 'on'",
         check: "tenant_id IS NULL AND current_setting('app.platform_key_write', true) = 'on'",
       },
+      retainedRecordNoTenantDelete("crypto_keys"),
     ],
   },
 };
@@ -10134,8 +10817,7 @@ export const META_CRYPTO_AUDIT: TableDefinition = {
     {
       name: "key_id",
       type: "TEXT",
-      check:
-        "key_id IS NULL OR key_id ~ '^key_(hmac-sha256|ed25519)_[0-9A-HJKMNP-TV-Z]{26}$'",
+      check: "key_id IS NULL OR key_id ~ '^key_(hmac-sha256|ed25519)_[0-9A-HJKMNP-TV-Z]{26}$'",
     },
     {
       name: "algorithm",
@@ -10196,6 +10878,7 @@ export const META_CRYPTO_AUDIT: TableDefinition = {
         command: "INSERT",
         check: "tenant_id IS NULL AND current_setting('app.platform_record_write', true) = 'on'",
       },
+      tenantUndeletableRecord("crypto_audit"),
     ],
   },
 };
@@ -10259,9 +10942,7 @@ export const META_ARCHITECT_SESSIONS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "architect_sessions_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "architect_sessions_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -10322,14 +11003,15 @@ export const META_ARCHITECT_MESSAGES: TableDefinition = {
   ],
   primaryKey: ["id"],
   indexes: [
-    { name: "idx_architect_messages_session", columns: ["session_id", "turn_index", "message_index"] },
+    {
+      name: "idx_architect_messages_session",
+      columns: ["session_id", "turn_index", "message_index"],
+    },
     { name: "idx_architect_messages_tenant_created", columns: ["tenant_id", "created_at"] },
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "architect_messages_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "architect_messages_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -10437,9 +11119,7 @@ export const META_ARCHITECT_PROPOSALS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "architect_proposals_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "architect_proposals_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -10448,16 +11128,25 @@ export const META_ARCHITECT_TENANT_COST: TableDefinition = {
   name: "architect_tenant_cost",
   columns: [
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
-    { name: "period_key", type: "TEXT", notNull: true, check: "period_key ~ '^[0-9]{4}-[0-9]{2}$'" },
-    { name: "dollars_used", type: "NUMERIC(14,6)", notNull: true, default: "0", check: "dollars_used >= 0" },
+    {
+      name: "period_key",
+      type: "TEXT",
+      notNull: true,
+      check: "period_key ~ '^[0-9]{4}-[0-9]{2}$'",
+    },
+    {
+      name: "dollars_used",
+      type: "NUMERIC(14,6)",
+      notNull: true,
+      default: "0",
+      check: "dollars_used >= 0",
+    },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],
   primaryKey: ["tenant_id", "period_key"],
   rls: {
     enabled: true,
-    policies: [
-      { name: "architect_tenant_cost_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "architect_tenant_cost_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -10480,7 +11169,13 @@ export const META_ARCHITECT_ESTIMATE_INFLATION: TableDefinition = {
   name: "architect_estimate_inflation",
   columns: [
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
-    { name: "inflation", type: "NUMERIC(12,6)", notNull: true, default: "1", check: "inflation >= 1" },
+    {
+      name: "inflation",
+      type: "NUMERIC(12,6)",
+      notNull: true,
+      default: "1",
+      check: "inflation >= 1",
+    },
     {
       name: "worst_observed",
       type: "NUMERIC(12,6)",
@@ -10488,7 +11183,13 @@ export const META_ARCHITECT_ESTIMATE_INFLATION: TableDefinition = {
       default: "1",
       check: "worst_observed >= 1",
     },
-    { name: "observations", type: "BIGINT", notNull: true, default: "0", check: "observations >= 0" },
+    {
+      name: "observations",
+      type: "BIGINT",
+      notNull: true,
+      default: "0",
+      check: "observations >= 0",
+    },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],
   primaryKey: ["tenant_id"],
@@ -10522,8 +11223,7 @@ export const META_SLO_EVALUATIONS: TableDefinition = {
     {
       name: "worst_severity",
       type: "TEXT",
-      check:
-        "worst_severity IS NULL OR worst_severity IN ('sev1', 'sev2', 'sev3', 'sev4', 'sev5')",
+      check: "worst_severity IS NULL OR worst_severity IN ('sev1', 'sev2', 'sev3', 'sev4', 'sev5')",
     },
     { name: "worst_threshold_id", type: "TEXT" },
     {
@@ -10588,8 +11288,7 @@ export const META_SLO_ENFORCEMENT_ACTIONS: TableDefinition = {
       name: "decision",
       type: "TEXT",
       notNull: true,
-      check:
-        "decision IN ('breach_opened', 'breach_ongoing', 'recovered')",
+      check: "decision IN ('breach_opened', 'breach_ongoing', 'recovered')",
     },
     {
       name: "severity",
@@ -10657,6 +11356,7 @@ export const META_SLO_ENFORCEMENT_ACTIONS: TableDefinition = {
         command: "INSERT",
         check: "tenant_id IS NULL AND current_setting('app.platform_record_write', true) = 'on'",
       },
+      tenantUndeletableRecord("slo_enforcement_actions"),
     ],
   },
 };
@@ -10680,8 +11380,7 @@ export const META_SLO_LATENCY_EVALUATIONS: TableDefinition = {
     {
       name: "worst_severity",
       type: "TEXT",
-      check:
-        "worst_severity IS NULL OR worst_severity IN ('sev1', 'sev2', 'sev3', 'sev4', 'sev5')",
+      check: "worst_severity IS NULL OR worst_severity IN ('sev1', 'sev2', 'sev3', 'sev4', 'sev5')",
     },
     { name: "worst_threshold_id", type: "TEXT" },
     {
@@ -10732,8 +11431,18 @@ export const META_OPERATE_ENTITY_RECORDS: TableDefinition = {
   columns: [
     { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
-    { name: "entity", type: "TEXT", notNull: true, check: "entity ~ '^[A-Za-z][A-Za-z0-9_]{0,62}$'" },
-    { name: "record_id", type: "TEXT", notNull: true, check: "char_length(record_id) BETWEEN 1 AND 200" },
+    {
+      name: "entity",
+      type: "TEXT",
+      notNull: true,
+      check: "entity ~ '^[A-Za-z][A-Za-z0-9_]{0,62}$'",
+    },
+    {
+      name: "record_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(record_id) BETWEEN 1 AND 200",
+    },
     { name: "document", type: "JSONB", notNull: true },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
@@ -10745,14 +11454,14 @@ export const META_OPERATE_ENTITY_RECORDS: TableDefinition = {
       columns: ["tenant_id", "entity", "record_id"],
     },
   ],
-  indexes: [
-    { name: "idx_operate_entity_records_tenant_entity", columns: ["tenant_id", "entity"] },
-  ],
+  indexes: [{ name: "idx_operate_entity_records_tenant_entity", columns: ["tenant_id", "entity"] }],
+  // `PostgresEntityStore` creates one partial unique expression index per declared `unique` field
+  // of the manifest it serves (`DOCUMENT_RUNTIME_INDEX_PREFIX`), because one shared table cannot
+  // carry per-entity DDL any other way.
+  runtimeIndexPrefix: "operate_entity_records_rt_",
   rls: {
     enabled: true,
-    policies: [
-      { name: "operate_entity_records_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "operate_entity_records_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -10762,10 +11471,30 @@ export const META_OPERATE_ENTITY_LINKS: TableDefinition = {
   columns: [
     { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
-    { name: "left_entity", type: "TEXT", notNull: true, check: "left_entity ~ '^[A-Za-z][A-Za-z0-9_]{0,62}$'" },
-    { name: "right_entity", type: "TEXT", notNull: true, check: "right_entity ~ '^[A-Za-z][A-Za-z0-9_]{0,62}$'" },
-    { name: "left_id", type: "TEXT", notNull: true, check: "char_length(left_id) BETWEEN 1 AND 200" },
-    { name: "right_id", type: "TEXT", notNull: true, check: "char_length(right_id) BETWEEN 1 AND 200" },
+    {
+      name: "left_entity",
+      type: "TEXT",
+      notNull: true,
+      check: "left_entity ~ '^[A-Za-z][A-Za-z0-9_]{0,62}$'",
+    },
+    {
+      name: "right_entity",
+      type: "TEXT",
+      notNull: true,
+      check: "right_entity ~ '^[A-Za-z][A-Za-z0-9_]{0,62}$'",
+    },
+    {
+      name: "left_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(left_id) BETWEEN 1 AND 200",
+    },
+    {
+      name: "right_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(right_id) BETWEEN 1 AND 200",
+    },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],
   primaryKey: ["id"],
@@ -10776,14 +11505,18 @@ export const META_OPERATE_ENTITY_LINKS: TableDefinition = {
     },
   ],
   indexes: [
-    { name: "idx_operate_entity_links_left", columns: ["tenant_id", "left_entity", "right_entity", "left_id"] },
-    { name: "idx_operate_entity_links_right", columns: ["tenant_id", "left_entity", "right_entity", "right_id"] },
+    {
+      name: "idx_operate_entity_links_left",
+      columns: ["tenant_id", "left_entity", "right_entity", "left_id"],
+    },
+    {
+      name: "idx_operate_entity_links_right",
+      columns: ["tenant_id", "left_entity", "right_entity", "right_id"],
+    },
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "operate_entity_links_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "operate_entity_links_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -10793,8 +11526,18 @@ export const META_OPERATE_SEQUENCES: TableDefinition = {
   columns: [
     { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
-    { name: "sequence_name", type: "TEXT", notNull: true, check: "char_length(sequence_name) BETWEEN 1 AND 120" },
-    { name: "period_key", type: "TEXT", notNull: true, check: "char_length(period_key) BETWEEN 1 AND 32" },
+    {
+      name: "sequence_name",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(sequence_name) BETWEEN 1 AND 120",
+    },
+    {
+      name: "period_key",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(period_key) BETWEEN 1 AND 32",
+    },
     { name: "current_value", type: "BIGINT", notNull: true, default: "0" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],
@@ -10840,7 +11583,9 @@ export const META_TENANT_RESIDENCY_PROFILES: TableDefinition = {
   primaryKey: ["tenant_id"],
   rls: {
     enabled: true,
-    policies: [{ name: "tenant_residency_profiles_tenant_isolation", using: TENANT_ISOLATION_USING }],
+    policies: [
+      { name: "tenant_residency_profiles_tenant_isolation", using: TENANT_ISOLATION_USING },
+    ],
   },
 };
 
@@ -10872,9 +11617,7 @@ export const META_BILLING_SUBSCRIPTIONS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "billing_subscriptions_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "billing_subscriptions_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -10898,8 +11641,16 @@ export const META_DR_FAILOVER_EXECUTIONS: TableDefinition = {
     { name: "to_region", type: "TEXT", notNull: true },
     { name: "triggered_at", type: "TIMESTAMPTZ", notNull: true },
     { name: "completed_at", type: "TIMESTAMPTZ" },
-    { name: "actual_rpo_seconds", type: "INTEGER", check: "actual_rpo_seconds IS NULL OR actual_rpo_seconds >= 0" },
-    { name: "actual_rto_seconds", type: "INTEGER", check: "actual_rto_seconds IS NULL OR actual_rto_seconds >= 0" },
+    {
+      name: "actual_rpo_seconds",
+      type: "INTEGER",
+      check: "actual_rpo_seconds IS NULL OR actual_rpo_seconds >= 0",
+    },
+    {
+      name: "actual_rto_seconds",
+      type: "INTEGER",
+      check: "actual_rto_seconds IS NULL OR actual_rto_seconds >= 0",
+    },
     { name: "rpo_breached", type: "BOOLEAN" },
     { name: "rto_breached", type: "BOOLEAN" },
     { name: "incident_ticket_id", type: "TEXT" },
@@ -10935,6 +11686,7 @@ export const META_DR_FAILOVER_EXECUTIONS: TableDefinition = {
         using: "tenant_id IS NULL AND current_setting('app.platform_record_write', true) = 'on'",
         check: "tenant_id IS NULL AND current_setting('app.platform_record_write', true) = 'on'",
       },
+      tenantUndeletableRecord("dr_failover_executions"),
     ],
   },
 };
@@ -11001,6 +11753,7 @@ export const META_DR_DRILL_EXECUTIONS: TableDefinition = {
         using: "tenant_id IS NULL AND current_setting('app.platform_record_write', true) = 'on'",
         check: "tenant_id IS NULL AND current_setting('app.platform_record_write', true) = 'on'",
       },
+      tenantUndeletableRecord("dr_drill_executions"),
     ],
   },
 };
@@ -11020,13 +11773,71 @@ export const META_DR_READINESS_SNAPSHOTS: TableDefinition = {
     { name: "tenant_id", type: "UUID", references: TENANT_FK },
     { name: "ready", type: "BOOLEAN", notNull: true },
     { name: "total_issues", type: "INTEGER", notNull: true, check: "total_issues >= 0" },
-    { name: "overdue_drills", type: "INTEGER", notNull: true, default: "0", check: "overdue_drills >= 0" },
-    { name: "stale_runbooks", type: "INTEGER", notNull: true, default: "0", check: "stale_runbooks >= 0" },
-    { name: "expired_backups", type: "INTEGER", notNull: true, default: "0", check: "expired_backups >= 0" },
-    { name: "unverified_backups", type: "INTEGER", notNull: true, default: "0", check: "unverified_backups >= 0" },
-    { name: "replication_violations", type: "INTEGER", notNull: true, default: "0", check: "replication_violations >= 0" },
-    { name: "failover_breaches", type: "INTEGER", notNull: true, default: "0", check: "failover_breaches >= 0" },
-    { name: "drill_breaches", type: "INTEGER", notNull: true, default: "0", check: "drill_breaches >= 0" },
+    {
+      name: "overdue_drills",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "overdue_drills >= 0",
+    },
+    {
+      name: "stale_runbooks",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "stale_runbooks >= 0",
+    },
+    {
+      name: "expired_backups",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "expired_backups >= 0",
+    },
+    {
+      name: "unverified_backups",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "unverified_backups >= 0",
+    },
+    {
+      name: "replication_violations",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "replication_violations >= 0",
+    },
+    {
+      name: "failover_breaches",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "failover_breaches >= 0",
+    },
+    {
+      name: "drill_breaches",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "drill_breaches >= 0",
+    },
+    // The axes this assessment had no evidence on, which is why `ready` is no longer
+    // `total_issues = 0`: every count above is derived by *filtering* a supplied list, so an empty
+    // list contributes zero issues and a deployment that recorded no backup, no drill and no
+    // runbook scored READY with nothing examined. The seven counts still sum to `total_issues` —
+    // this is a separate axis, not an eighth count — so `ready = false AND total_issues = 0` is
+    // exactly "nothing wrong was found because nothing was looked at", and this column says which.
+    //
+    // Nullable with no default, which is the claim-versus-nobody-looked distinction (ADR-0331,
+    // ADR-0371's `anchor_provenance_absent`): NULL means a row written before this check existed,
+    // `{}` is the signed claim that every axis carried evidence. Defaulting it to `{}` would
+    // retro-assert the second over every stored row, which is the falsely-true direction.
+    //
+    // No CHECK: an array-containment predicate is not a shape `check-admission.ts` can probe, and
+    // `DrReadinessReportSchema`'s own `z.enum` is the fence — the argument the `report` JSONB
+    // column beside it already rests on.
+    { name: "unevidenced_axes", type: "TEXT[]" },
     { name: "report", type: "JSONB", notNull: true },
     { name: "generated_at", type: "TIMESTAMPTZ", notNull: true },
   ],
@@ -11052,6 +11863,7 @@ export const META_DR_READINESS_SNAPSHOTS: TableDefinition = {
         command: "INSERT",
         check: "tenant_id IS NULL AND current_setting('app.platform_record_write', true) = 'on'",
       },
+      tenantUndeletableRecord("dr_readiness_snapshots"),
     ],
   },
 };
@@ -11067,8 +11879,7 @@ export const META_BILLING_USAGE_RECORDS: TableDefinition = {
       name: "meter",
       type: "TEXT",
       notNull: true,
-      check:
-        "meter IN ('ai_call', 'ai_token', 'storage_gb_month', 'integration_call', 'job_run')",
+      check: "meter IN ('ai_call', 'ai_token', 'storage_gb_month', 'integration_call', 'job_run')",
     },
     { name: "period_start", type: "TIMESTAMPTZ", notNull: true },
     { name: "period_end", type: "TIMESTAMPTZ", notNull: true },
@@ -11099,9 +11910,7 @@ export const META_BILLING_USAGE_RECORDS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [
-      { name: "billing_usage_records_tenant_isolation", using: TENANT_ISOLATION_USING },
-    ],
+    policies: [{ name: "billing_usage_records_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -11117,7 +11926,7 @@ export const META_CERTIFICATION_REPORTS: TableDefinition = {
       unique: { constraintName: "certification_reports_report_id_key" },
       check: "report_id ~ '^cert_[a-z0-9]{8,40}$'",
     },
-    { name: "tenant_id", type: "UUID" },  // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
+    { name: "tenant_id", type: "UUID" }, // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
     {
       name: "framework",
       type: "TEXT",
@@ -11127,9 +11936,27 @@ export const META_CERTIFICATION_REPORTS: TableDefinition = {
     },
     { name: "certifiable", type: "BOOLEAN", notNull: true },
     { name: "controls_total", type: "INTEGER", notNull: true, check: "controls_total >= 0" },
-    { name: "controls_satisfied", type: "INTEGER", notNull: true, default: "0", check: "controls_satisfied >= 0" },
-    { name: "controls_deficient", type: "INTEGER", notNull: true, default: "0", check: "controls_deficient >= 0" },
-    { name: "controls_not_assessed", type: "INTEGER", notNull: true, default: "0", check: "controls_not_assessed >= 0" },
+    {
+      name: "controls_satisfied",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "controls_satisfied >= 0",
+    },
+    {
+      name: "controls_deficient",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "controls_deficient >= 0",
+    },
+    {
+      name: "controls_not_assessed",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "controls_not_assessed >= 0",
+    },
     {
       name: "sealed_sha256",
       type: "TEXT",
@@ -11162,6 +11989,7 @@ export const META_CERTIFICATION_REPORTS: TableDefinition = {
         command: "INSERT",
         check: "tenant_id IS NULL AND current_setting('app.platform_record_write', true) = 'on'",
       },
+      retainedRecordNoTenantDelete("certification_reports"),
     ],
   },
 };
@@ -11171,7 +11999,7 @@ export const META_FORENSIC_CHAIN_ENTRIES: TableDefinition = {
   name: "forensic_chain_entries",
   columns: [
     { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
-    { name: "tenant_id", type: "UUID" },  // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
+    { name: "tenant_id", type: "UUID" }, // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
     { name: "sequence_number", type: "BIGINT", notNull: true, check: "sequence_number >= 0" },
     {
       name: "kind",
@@ -11180,11 +12008,86 @@ export const META_FORENSIC_CHAIN_ENTRIES: TableDefinition = {
       check:
         "kind IN ('audit_event', 'access_event', 'data_change', 'config_change', 'security_event', 'deletion_event', 'approval_decision')",
     },
-    { name: "recorded_at", type: "TIMESTAMPTZ", notNull: true },
-    { name: "actor_reference", type: "TEXT", notNull: true },
-    { name: "payload_sha256", type: "CHAR(64)", notNull: true, check: "payload_sha256 ~ '^[0-9a-f]{64}$'" },
+    /**
+     * The window `Iso8601` can render, and the column ADR-0373 **exempted by name** on this very
+     * table (ADR-0374's addendum). That ADR fenced `actor_reference` and `signature` and called this
+     * one "the TIMESTAMPTZ that `Iso8601` parses to" — which is false in the same way the sibling
+     * table's `checkpointed_at` was: `recorded_at` is inside `canonicalEntryBytes`, so a tamper here
+     * is signature-breaking exactly as `actor_reference` is, and `TIMESTAMPTZ` admits two infinities
+     * and years to 294276 while `z.string().datetime({offset: true})` admits none of them. Measured
+     * live as the non-owner `serving` role in tenant context: `SET recorded_at = 'infinity'` is
+     * `UPDATE 1`, and the real `rowToChainEntry` then refuses the row.
+     *
+     * **The alarm was never buried here, and that is why this is a missing fence rather than a live
+     * hole**: ADR-0373's own read-path fix covers it, so `loadChain` answers `entries=11
+     * unreadable=1` and `unreadableEntryVerdict` grades it `compromised`. What was missing is only
+     * the write fence, which is this.
+     *
+     * Three things about the expression are measured rather than chosen, and the second is the one
+     * worth knowing before touching it.
+     *
+     * The lower bound is **1 BC and not 1 AD**, because `toISOString()` renders JS year 0 as
+     * `0000-01-01T00:00:00.000Z` and zod **admits** it — and JS year 0 is Postgres 1 BC. An
+     * `0001-01-01` AD bound refuses a value the reader accepts, which is the same defect ADR-0373
+     * refused an upper bound for, pointing the other way.
+     *
+     * The explicit **`+00` on both bounds is load-bearing**: a bare literal is folded in the
+     * *applying session's* `TimeZone`, so `'0001-01-01 BC'` under `Asia/Tokyo` lands at
+     * `0001-12-31 … BC` — it crosses the era boundary and moves the bound by 9h18m59s — while the
+     * offset-bearing form folds to the identical epoch under UTC, Tokyo and Los Angeles. The
+     * reconciler stays clean either way (`pg_get_constraintdef` renders at read time, so both sides
+     * render in one session and agree), which is exactly why the bare form would go unnoticed.
+     *
+     * The upper bound is **half-open** rather than `<= '9999-12-31T23:59:59.999999Z'`: both are
+     * equivalent, and the inclusive form encodes Postgres's microsecond resolution as a magic number
+     * where this one states the rule. There is deliberately no `isfinite()` clause — the range
+     * bounds refuse both infinities on their own, so it could never fire — and deliberately no
+     * `extract(year from …)` form, which Postgres *accepts* in a CHECK and which is **STABLE**, so
+     * the constraint would mean different things in the writing session and a later validation
+     * (`9999-12-31T23:30:00Z` is year 9999 under UTC and 10000 under Tokyo). `extract` does not
+     * raise on infinity either; it returns `Infinity`.
+     */
+    {
+      name: "recorded_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("recorded_at"),
+    },
+    /**
+     * Non-empty, matching `ChainedLogEntrySchema`'s `z.string().min(1)` and no more (ADR-0373).
+     *
+     * This and `signature` below were the only two columns on this table carrying no CHECK, in the
+     * one table whose purpose is to be checkable — every other one is a value set, a
+     * `^[0-9a-f]{64}$` regex or a range. So `''` stored, and because the contract refuses it the
+     * reader could not load the row: the entry's `actorReference` is inside `canonicalEntryBytes`,
+     * so emptying it is a real signature-breaking tamper **whose own detector then cannot run**.
+     * ADR-0289's class, and the one place where it disarms the detector rather than merely
+     * admitting a row nobody can parse.
+     *
+     * `char_length(...) >= 1` is the catalog's existing spelling for this predicate (seven columns
+     * write it as `char_length(x) BETWEEN 1 AND N`) with the upper bound left off, because the
+     * contract declares no maximum and a CHECK that refuses what the contract permits is the same
+     * defect pointing the other way.
+     */
+    {
+      name: "actor_reference",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(actor_reference) >= 1",
+    },
+    {
+      name: "payload_sha256",
+      type: "CHAR(64)",
+      notNull: true,
+      check: "payload_sha256 ~ '^[0-9a-f]{64}$'",
+    },
     { name: "payload_size_bytes", type: "BIGINT", notNull: true, check: "payload_size_bytes >= 0" },
-    { name: "prior_entry_hash", type: "CHAR(64)", notNull: true, check: "prior_entry_hash ~ '^[0-9a-f]{64}$'" },
+    {
+      name: "prior_entry_hash",
+      type: "CHAR(64)",
+      notNull: true,
+      check: "prior_entry_hash ~ '^[0-9a-f]{64}$'",
+    },
     {
       name: "entry_hash",
       type: "CHAR(64)",
@@ -11192,8 +12095,21 @@ export const META_FORENSIC_CHAIN_ENTRIES: TableDefinition = {
       unique: { constraintName: "forensic_chain_entries_entry_hash_key" },
       check: "entry_hash ~ '^[0-9a-f]{64}$'",
     },
-    { name: "signing_key_fingerprint", type: "CHAR(64)", notNull: true, check: "signing_key_fingerprint ~ '^[0-9a-f]{64}$'" },
-    { name: "signature", type: "TEXT", notNull: true },
+    {
+      name: "signing_key_fingerprint",
+      type: "CHAR(64)",
+      notNull: true,
+      check: "signing_key_fingerprint ~ '^[0-9a-f]{64}$'",
+    },
+    /**
+     * Non-empty, matching `ChainedLogEntrySchema`'s `z.string().min(1)` and no more (ADR-0373).
+     *
+     * `actor_reference`'s reason above, and deliberately **no length or encoding bound**: the
+     * contract says only that it is a non-empty string, and the signature's width is a property of
+     * whichever algorithm `signing_key_fingerprint` resolves to rather than of this column, so a
+     * bound here would be a second place for the two to disagree.
+     */
+    { name: "signature", type: "TEXT", notNull: true, check: "char_length(signature) >= 1" },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],
   primaryKey: ["id"],
@@ -11237,6 +12153,7 @@ export const META_FORENSIC_CHAIN_ENTRIES: TableDefinition = {
         command: "INSERT",
         check: "tenant_id IS NULL AND current_setting('app.platform_audit_write', true) = 'on'",
       },
+      retainedRecordNoTenantDelete("forensic_chain_entries"),
     ],
   },
 };
@@ -11246,12 +12163,105 @@ export const META_FORENSIC_CHAIN_CHECKPOINTS: TableDefinition = {
   name: "forensic_chain_checkpoints",
   columns: [
     { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
-    { name: "tenant_id", type: "UUID" },  // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
+    { name: "tenant_id", type: "UUID" }, // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
     { name: "sequence_number", type: "BIGINT", notNull: true, check: "sequence_number >= 0" },
     { name: "root_hash", type: "CHAR(64)", notNull: true, check: "root_hash ~ '^[0-9a-f]{64}$'" },
-    { name: "checkpointed_at", type: "TIMESTAMPTZ", notNull: true },
-    { name: "checkpointed_by", type: "TEXT", notNull: true },
-    { name: "external_anchor_reference", type: "TEXT" },
+    /**
+     * `META_FORENSIC_CHAIN_ENTRIES.recorded_at`'s window — read that column's note for the three
+     * measurements behind the expression — and the **third column of this table** carrying the
+     * attack ADR-0374 is about, which that increment's first commit missed while asserting that its
+     * two CHECKs "make the write itself fail".
+     *
+     * `'infinity'` is admitted by `TIMESTAMPTZ`, arrives from node-postgres as the **number**
+     * `Infinity` (so `asIso`'s `instanceof Date` is false and `String()` yields `"Infinity"`), and
+     * is then refused by `ChainCheckpointSchema` — identically for `-infinity`, `10000-01-01` and
+     * `294276-01-01`, all verified live. Reachable as a non-owner for this table's own stated
+     * reason: the isolation policy is `ALL`-scope, so its `USING` doubles as its `WITH CHECK`.
+     *
+     * Not a buried alarm, which is the one thing ADR-0374's addendum had to correct about its own
+     * framing: `readOne` catches **any** throw from the mapper rather than only a `ZodError`, so a
+     * row refused for this reason is graded `compromised` on both proof modes. The fence is what
+     * was missing, not the detector. The *reader* has moved since: `proveScopeIntegrity` reads the
+     * whole table through `auditAnchors` rather than `latest()`, so the grade no longer depends on
+     * this row happening to be the newest (ADR-0375).
+     */
+    {
+      name: "checkpointed_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("checkpointed_at"),
+    },
+    /**
+     * Non-empty, matching `ChainCheckpointSchema`'s `z.string().min(1)` and no more (ADR-0374).
+     *
+     * This and `external_anchor_reference` below were the only two columns on this table carrying no
+     * CHECK, and the consequence is one notch worse than the two ADR-0373 closed on
+     * `forensic_chain_entries`: there a refused row makes an *entry* unreadable, and that increment
+     * routed it into the verdict as `compromised`. Here a refused row makes the **anchor** unreadable,
+     * and at the time `proveScopeIntegrity` awaited `checkpoints.latest(scope)` twice with no `try` —
+     * once inside `verifyChainFromCheckpoint` and once for the truncation check — so `''` stored made
+     * the hourly pass file `outcome: "error"`: no verdict, no `onFinding`, no stored row, no
+     * escalation, no page. **The tamper disabled the detector**, which is ADR-0373's graded way (3)
+     * on a read that increment did not route. (ADR-0375 removed **one** of those two — the
+     * truncation read, which is a whole-table scan now. The one inside `verifyChainFromCheckpoint`
+     * remains and is still reached on a bounded pass, guarded, where a refused anchor folds from
+     * genesis under `fullBecause: "anchor_unreadable"`. So the sentence above is the history the
+     * CHECK was added for; the surviving read is why `anchor_unreadable` is still a
+     * `ChainFullReason`.)
+     *
+     * Reachable by the tenant and not only by an owner: this table's isolation policy is `ALL`-scope,
+     * so its `USING` doubles as its `WITH CHECK` and a tenant-context session may `UPDATE` its own
+     * checkpoint. Verified live as the non-owner `serving` role — `UPDATE 1`. The CHECK is the
+     * fence, because the RLS arm cannot be narrowed here without a decision spanning the **78**
+     * `meta` tables in the same state (see ADR-0374's reported finding; an earlier version of this
+     * comment said 23, which is no census of anything and contradicted the figure in the ADR it
+     * points the reader at).
+     *
+     * **What the blanking costs is stated from a measurement now, and that measurement corrected an
+     * earlier version of this comment twice.** It claimed the hourly pass "went from `compromised` +
+     * escalation to a single log line, so the blanking cancelled the alarm about a genuine chain
+     * tamper one table over" — and no scope on the cluster held both tampers, so the claim was
+     * asserted rather than taken. Performed on one scope holding both (a blanked `actor_reference` at
+     * sequence 1 *and* its own anchor refused): pre-fix the refused anchor threw out of the pass, so
+     * there was **no verdict at all** — which buries the chain-row finding for a sharper reason than
+     * cancellation, since that finding is a field of a verdict that was never computed. Post-fix the
+     * two coexist and both are named: `verdict=compromised chainRefused=1 anchorRefused=1`, with the
+     * unattended line carrying `unreadable chain entry 1 (actorReference: too_small)` *and*
+     * `unreadable checkpoint 3 (checkpointedAt: invalid_string)`. The second tamper does not cancel
+     * the first on this code; it used to erase the pass that would have reported it.
+     *
+     * `char_length(...) >= 1` is this catalog's spelling for the predicate, with the upper bound left
+     * off, because the contract declares no maximum and a CHECK refusing what the contract permits is
+     * the same defect pointing the other way (ADR-0373's rule, inherited).
+     */
+    {
+      name: "checkpointed_by",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(checkpointed_by) >= 1",
+    },
+    /**
+     * `checkpointed_by`'s reason, for the column that was the **sibling in the same state** rather
+     * than the one anybody was pointed at (ADR-0374).
+     *
+     * `ChainCheckpointSchema.externalAnchorReference` is `z.string().min(1).optional()`, and
+     * `rowToCheckpoint` maps NULL to `undefined` and anything else through `String(...)` — so `''`
+     * reaches the parse as the empty string and is refused exactly as a blanked `checkpointed_by` is.
+     * Measured live: both blanked columns throw the same `ZodError` out of `latest()` and out of
+     * `listRecent()`, and the resulting pass is indistinguishable.
+     *
+     * Nullable, and the CHECK is correct over NULL without a guard: a CHECK passes when its
+     * expression is NULL, so `char_length(NULL) >= 1` admits the absent anchor — which is the
+     * **claim** this column makes for every checkpoint that is not externally anchored — and refuses
+     * only the empty string, which is the one value the contract cannot represent. Writing
+     * `external_anchor_reference IS NULL OR char_length(...) >= 1` would be equivalent as a
+     * constraint and redundant (ADR-0352 measured that prefix redundant on 29 catalogued checks).
+     */
+    {
+      name: "external_anchor_reference",
+      type: "TEXT",
+      check: "char_length(external_anchor_reference) >= 1",
+    },
     {
       name: "algorithm",
       type: "TEXT",
@@ -11259,9 +12269,53 @@ export const META_FORENSIC_CHAIN_CHECKPOINTS: TableDefinition = {
       default: "'sha256'",
       check: "algorithm IN ('sha256', 'sha512', 'blake3')",
     },
+    // How this anchor came to be trusted (ADR-0371). A checkpoint-bounded verification folds only
+    // the entries after the anchor and takes the prefix on trust — `verifyChainFromCheckpoint`
+    // says so — and the one writer in the workspace used to read the tail and anchor it, verifying
+    // nothing, so that premise was false for every checkpoint any deployment held.
+    //
+    // Nullable with no default, for `tenant_tombstones.record_storage`'s reason (ADR-0351): every
+    // row written before this column predates the question, and all three values are claims, so
+    // defaulting one would assert something about rows whose writer asserted nothing. NULL and
+    // `unverified` both refuse to anchor a bounded proof; they differ in what an operator is told.
+    {
+      name: "provenance",
+      type: "TEXT",
+      check: "provenance IN ('verified_full', 'verified_suffix', 'unverified')",
+    },
+    /**
+     * The chain signer's Ed25519 signature over `(scope, sequence_number, root_hash, provenance,
+     * checkpointed_at)` and the fingerprint of the key that made it (H-18). Without it an anchor was
+     * a row any session able to write this table could author — the isolation arm is `ALL`-scope, so
+     * a tenant-context `INSERT` or `UPDATE` lands — and a bounded proof takes its prefix on trust
+     * from the newest one, so an inserted `verified_full` anchor at the tail licensed skipping every
+     * entry above the previous one.
+     *
+     * Nullable with no default, `provenance`'s reason: every row written before the columns existed
+     * is unsigned, and an absent signature is a gap, not a forgery. The pair is all-or-nothing by
+     * the table constraint below, and each half is non-empty or well-formed because `''` would read
+     * back as a value the contract refuses (ADR-0374's rule, inherited).
+     */
+    {
+      name: "signature",
+      type: "TEXT",
+      check: "char_length(signature) >= 1",
+    },
+    {
+      name: "signing_key_fingerprint",
+      type: "CHAR(64)",
+      check: "signing_key_fingerprint ~ '^[0-9a-f]{64}$'",
+    },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],
   primaryKey: ["id"],
+  constraints: [
+    {
+      kind: "check",
+      name: "forensic_chain_checkpoints_signature_pair",
+      expression: "(signature IS NULL) = (signing_key_fingerprint IS NULL)",
+    },
+  ],
   uniqueConstraints: [
     {
       name: "forensic_chain_checkpoints_tenant_seq_key",
@@ -11269,7 +12323,10 @@ export const META_FORENSIC_CHAIN_CHECKPOINTS: TableDefinition = {
     },
   ],
   indexes: [
-    { name: "idx_forensic_chain_checkpoints_tenant_seq", columns: ["tenant_id", "sequence_number"] },
+    {
+      name: "idx_forensic_chain_checkpoints_tenant_seq",
+      columns: ["tenant_id", "sequence_number"],
+    },
   ],
   rls: {
     enabled: true,
@@ -11302,6 +12359,7 @@ export const META_FORENSIC_CHAIN_CHECKPOINTS: TableDefinition = {
         command: "INSERT",
         check: "tenant_id IS NULL AND current_setting('app.platform_audit_write', true) = 'on'",
       },
+      retainedRecordNoTenantDelete("forensic_chain_checkpoints"),
     ],
   },
 };
@@ -11331,6 +12389,16 @@ export const META_OPERATE_TENANT_MANIFESTS: TableDefinition = {
       check: "source IN ('ai', 'manual')",
     },
     { name: "provider_label", type: "TEXT", notNull: false },
+    // The principal that requested the design, which is what lets the review route refuse that
+    // same principal's approval (H-28's four-eyes). TEXT and unreferenced on ADR-0335's rule — a
+    // column recording who performed an act must not make the actor undeletable — and nullable
+    // because every proposal stored before the column existed records nobody.
+    {
+      name: "designed_by",
+      type: "TEXT",
+      notNull: false,
+      check: "char_length(designed_by) >= 1",
+    },
     {
       name: "review_status",
       type: "TEXT",
@@ -11344,6 +12412,12 @@ export const META_OPERATE_TENANT_MANIFESTS: TableDefinition = {
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "activated_at", type: "TIMESTAMPTZ", notNull: false },
+    // The proposal this one revises (ADR-0493), or NULL for a design from a description — and for
+    // every proposal stored before the column existed. Unreferenced: it is a provenance note, nothing
+    // deletes a proposal but the Article 17 erasure (which takes both rows, being one tenant's), and
+    // the read path answers `base: null` for an id that names nothing rather than treating it as a
+    // fault — a reference would add a constraint protecting no read.
+    { name: "revises_id", type: "UUID", notNull: false },
   ],
   primaryKey: ["id"],
   indexes: [
@@ -11364,12 +12438,88 @@ export const META_OPERATE_TENANT_MANIFESTS: TableDefinition = {
     enabled: true,
     policies: [
       {
+        // Three arms rather than one, which is ADR-0313's split arriving at the table its own
+        // sibling's regression test declared the class empty without. That comment — on
+        // `meta.audit_integrity_verdicts`, "the last member of that class, whose single `ALL`
+        // policy ORed in the cross-tenant *read* grant and so let an elevated reader forge, flip
+        // or delete a verdict at any scope" — is this defect word for word, and this table was a
+        // surviving member: ADR-0332 swept the 29 tables spelling `tenant_id IS NULL OR`, and
+        // here the OR joined a **GUC** instead, so it was outside that sweep's universe.
+        //
+        // The isolation arm must not carry the review grant. On an `ALL`-scope policy the `USING`
+        // expression also serves as the `WITH CHECK`, so a session holding only the cross-tenant
+        // read could rewrite any tenant's manifest body, activate it, move the row to another
+        // tenant, forge a proposal for a tenant that never asked, or delete one. All five
+        // succeeded live as the non-owner `serving` role before the split and none after.
+        //
+        // The name is kept and only the predicate narrows, which is `audit_integrity_verdicts`'
+        // committed shape (`_tenant_or_platform_audit`, ALL, pure isolation) and not a
+        // preference: a rename leaves the old permissive arm live and undeclared, the reconciler
+        // never reaches `policy_removed`, and permissive policies are OR'd — so the fix would buy
+        // nothing until an operator ran a manual `DROP`. The stated cost is ADR-0331's: a name
+        // that no longer describes its policy, one sibling below a `_platform_review_read` that
+        // does.
+        name: "operate_tenant_manifests_tenant_or_platform_review",
+        using: TENANT_ISOLATION_USING,
+      },
+      {
         // A platform reviewer must read + decide proposals across every tenant. Rather than
         // relying on the API connecting as the table owner (which bypasses RLS silently), the
         // cross-tenant path is an explicit, auditable opt-in: a transaction-scoped
         // `app.platform_review` flag the platform store sets and nothing else does.
-        name: "operate_tenant_manifests_tenant_or_platform_review",
-        using: `${TENANT_ISOLATION_USING} OR current_setting('app.platform_review', true) = 'on'`,
+        //
+        // `SELECT`-scoped, so it carries no `WITH CHECK` and cannot authorise a write. That is
+        // the whole of the fix and it costs the *decision* nothing: of the table's six write
+        // statements exactly one was cross-tenant, and the route holds the proposal's tenant id
+        // twelve lines before it, so `decide` learns the tenant under this arm and writes under
+        // the isolation arm in the same transaction.
+        name: "operate_tenant_manifests_platform_review_read",
+        command: "SELECT",
+        using: "current_setting('app.platform_review', true) = 'on'",
+      },
+      {
+        // The cross-replica activation poller's own arm, and its own grant. `app.platform_review`
+        // would serve it — the row set it needs is a subset — and reusing that grant would hand a
+        // read-only scheduler every tenant's draft proposals and manifest bodies, because RLS is
+        // row-level: a `SELECT` arm on any GUC grants every column of the admitted rows, so a
+        // second grant cannot narrow the columns and column narrowing is unavailable through RLS
+        // at all (`GRANT SELECT (cols)` is role-scoped, and both paths are the same serving role).
+        //
+        // What a second grant buys is a narrower **predicate**, and the poller's own
+        // `WHERE status = 'active'` makes it free: measured as the non-owner `serving` role, this
+        // arm reads 1 row where the review grant reads 2, and 0 drafts and 0 pending reviews
+        // where the review grant reads 1 of each.
+        //
+        // Without it the poller read is admitted by **neither** arm and matches zero rows with no
+        // error code, so cross-replica gateway invalidation is silently dead on any deployment
+        // whose serving role does not own the table (ADR-0333's class). The module's own doc
+        // comment cited `PostgresTenantSource` as precedent and the analogy is false:
+        // `meta.tenants` carries no RLS and no policies at all.
+        //
+        // The predicate is `status = 'active'` and deliberately **not** the poller's own
+        // `status = 'active' AND activated_at IS NOT NULL`, which would be narrower and was
+        // refused on measurement. It is aligned with the **serving** predicate instead:
+        // `activeManifestFor` reads `status = 'active'` with `ORDER BY activated_at DESC NULLS
+        // LAST`, which *admits* a NULL, so an unstamped active row is served to the tenant and a
+        // grant narrowed to the poller's query would hide a live manifest from the platform's only
+        // grant over it — making *no active manifest* and *an active manifest the poller cannot
+        // track* byte-identical to every holder (ADR-0331's conflation). The narrower form also
+        // buys nothing even where it applies: RLS filters before the query's own `WHERE`, and the
+        // read's `WHERE` already excludes that population, so the conjunct withholds no row, no
+        // column and no caller. And a narrowed *policy* predicate is the one declaration class
+        // with **no row-facing gate** — `changedPolicies` pushes `replace_policy` with
+        // `guarded: false` unconditionally, where ADR-0363 gates a narrowed CHECK three ways — so
+        // the rows it stopped admitting would answer exit 0 with no error and no warning. The
+        // writer census (ADR-0402's floor 2) is the wrong floor here: a policy's predicate is
+        // quantified over every session the policy admits, not over the writers in the workspace,
+        // and a tenant-context session reaches the shape directly through the untouched `ALL`
+        // arm's NULL `WITH CHECK` (measured: `UPDATE 1`, `INSERT 0 1`). If the invariant is wanted
+        // it belongs in `TenantManifestRecordSchema` first, which parses the shape today.
+        name: "operate_tenant_manifests_platform_activation_read",
+        command: "SELECT",
+        using:
+          "status = 'active' AND " +
+          "current_setting('app.platform_manifest_activation', true) = 'on'",
       },
     ],
   },
@@ -11410,7 +12560,11 @@ export const META_OPERATE_DESIGN_JOBS: TableDefinition = {
   primaryKey: ["id"],
   indexes: [
     { name: "idx_operate_design_jobs_tenant_updated", columns: ["tenant_id", "updated_at"] },
-    { name: "idx_operate_design_jobs_sweep", columns: ["updated_at"], where: "status IN ('succeeded', 'failed')" },
+    {
+      name: "idx_operate_design_jobs_sweep",
+      columns: ["updated_at"],
+      where: "status IN ('succeeded', 'failed')",
+    },
   ],
   rls: {
     enabled: true,
@@ -11509,14 +12663,23 @@ export const META_AUDIT_INTEGRITY_VERDICTS: TableDefinition = {
       unique: { constraintName: "audit_integrity_verdicts_verdict_id_key" },
       check: "verdict_id ~ '^aiv_[a-z0-9]{8,40}$'",
     },
-    { name: "tenant_id", type: "UUID" },  // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
+    { name: "tenant_id", type: "UUID" }, // platform record: deliberately no TENANT_FK (ADR-0335) — the cascade destroyed the record of the deletion; see TENANT_FK's note
     {
       name: "verdict",
       type: "TEXT",
       notNull: true,
       check: "verdict IN ('verified', 'unproven', 'compromised')",
     },
-    { name: "verified_at", type: "TIMESTAMPTZ", notNull: true },
+    {
+      // Fenced because `rowToRecord` parses it against `Iso8601` and a tenant-context session can
+      // `UPDATE` its own row here (the isolation arm is `ALL`-scope, so its `USING` is its `WITH
+      // CHECK`): `'infinity'` was storable and every read of the row then failed (ADR-0481, register
+      // P2.12b's named remainder from ADR-0374).
+      name: "verified_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("verified_at"),
+    },
     {
       name: "anchors_checked",
       type: "INTEGER",
@@ -11573,7 +12736,14 @@ export const META_AUDIT_INTEGRITY_VERDICTS: TableDefinition = {
       type: "TEXT",
       check: "payload_sha256 IS NULL OR payload_sha256 ~ '^[0-9a-f]{64}$'",
     },
-    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    {
+      // Read by the same mapper as `verified_at`, so fenced for the same reason (ADR-0481).
+      name: "created_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      default: "now()",
+      check: instantRangeCheck("created_at"),
+    },
   ],
   primaryKey: ["id"],
   indexes: [
@@ -11641,13 +12811,25 @@ export const META_AUDIT_INTEGRITY_VERDICTS: TableDefinition = {
         // `INSERT`-scoped with no `UPDATE` arm, because `verdict_id` is `aiv_` + the sha256 of the
         // canonical report: changing any field yields a *different row*, so there is no stable
         // handle to aim an `UPDATE` at, and an in-place edit would be ADR-0323's `scope_tampered`
-        // in the one table whose purpose is to be checkable against the chain. `DELETE` is
-        // reachable by no policy, which matters more here than on the other 31 — deleting a
-        // `compromised` verdict leaves no mismatch for anything to detect.
+        // in the one table whose purpose is to be checkable against the chain.
+        //
+        // `DELETE` is denied by the restrictive arm below rather than by the absence of a permissive
+        // one, which matters more here than on the write-split tables carrying no such fence:
+        // deleting a `compromised` verdict leaves no mismatch for anything to detect. This sentence
+        // read *"`DELETE` is reachable by no policy, which matters more here than on the other 31"*
+        // until ADR-0401, and both halves were wrong. The inference was the one ADR-0400 corrected
+        // in `meta-schema.test.ts` for this very table and left standing here, six lines above the
+        // arm it had just added: **an absent `DELETE` arm denies nothing while an `ALL`-scope
+        // isolation policy is present**, because `FOR ALL` governs every command. And 31 was wrong
+        // when written, not drifted — the comparison class is the tables carrying a platform
+        // `INSERT` arm, which numbered 33 at every commit this comment has existed in, so "the
+        // other" was 32 from the first keystroke. Derive any such figure from
+        // `tenantDeleteFencedTables()` and the arm census rather than writing one down.
         name: "audit_integrity_verdicts_platform_write",
         command: "INSERT",
         check: "tenant_id IS NULL AND current_setting('app.platform_record_write', true) = 'on'",
       },
+      retainedRecordNoTenantDelete("audit_integrity_verdicts"),
     ],
   },
 };
@@ -11675,8 +12857,8 @@ export const META_NOTIFICATION_READ_STATES: TableDefinition = {
     {
       /**
        * Keeps its reference, under CASCADE: this names **whose thing this is**, a live relation whose integrity is the point (ADR-0335). The row *means* "this person saw this notice", so a dangling id is unattributable. ADR-0331
-     * decided this direction already — it refused non-user principals rather than relaxing the
-     * column — and that answer presumes the row, which is the gap ADR-0335 closes.
+       * decided this direction already — it refused non-user principals rather than relaxing the
+       * column — and that answer presumes the row, which is the gap ADR-0335 closes.
        */
       name: "user_id",
       type: "UUID",
@@ -11717,8 +12899,7 @@ export const META_NOTIFICATION_READ_STATES: TableDefinition = {
       name: "source",
       type: "TEXT",
       notNull: true,
-      check:
-        "source IN ('user_action', 'bulk_mark_read', 'digest_rollup', 'system_backfill')",
+      check: "source IN ('user_action', 'bulk_mark_read', 'digest_rollup', 'system_backfill')",
     },
   ],
   primaryKey: ["id"],
@@ -11757,7 +12938,7 @@ export const META_NOTIFICATION_READ_WATERMARKS: TableDefinition = {
     {
       /**
        * Keeps its reference, under CASCADE: this names **whose thing this is**, a live relation whose integrity is the point (ADR-0335). The same row per viewer rather than per notice. Two API keys sharing a placeholder id would
-     * share a watermark, which ADR-0331 named as worse than the 503 it caused.
+       * share a watermark, which ADR-0331 named as worse than the 503 it caused.
        */
       name: "user_id",
       type: "UUID",
@@ -11770,8 +12951,7 @@ export const META_NOTIFICATION_READ_WATERMARKS: TableDefinition = {
       name: "source",
       type: "TEXT",
       notNull: true,
-      check:
-        "source IN ('user_action', 'bulk_mark_read', 'digest_rollup', 'system_backfill')",
+      check: "source IN ('user_action', 'bulk_mark_read', 'digest_rollup', 'system_backfill')",
     },
   ],
   primaryKey: ["id"],
@@ -12031,6 +13211,528 @@ export const META_TENANT_DATA_KEYS: TableDefinition = {
   },
 };
 
+/**
+ * A prospective customer's request for a workspace, submitted through the public intake and decided
+ * by a platform operator (ADR-0464). Nothing is provisioned at submission; approval creates the
+ * tenant, its first user, the membership, the credential and the settings in one transaction.
+ *
+ * Platform-wide and therefore **no `tenant_id` and no RLS**: a request exists *before* any tenant
+ * does, and the tenant it becomes is recorded in `approved_tenant_id`. The row is operational, not
+ * evidence — it is swept 30 days after a decision (or at `expires_at` if never decided) — so the
+ * permanent record of which terms were accepted lives in the approval's `meta.audit_log` row, which
+ * the Article 17 erasure retains.
+ */
+export const META_ACCESS_REQUESTS: TableDefinition = {
+  schema: "meta",
+  name: "access_requests",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    {
+      name: "company_name",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(company_name) BETWEEN 1 AND 200",
+    },
+    {
+      name: "requested_slug",
+      type: "TEXT",
+      check: "requested_slug ~ '^[a-z][a-z0-9-]{1,48}$'",
+    },
+    {
+      name: "contact_name",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(contact_name) BETWEEN 1 AND 200",
+    },
+    {
+      // Lower-case is enforced here rather than trusted to the intake, because the partial unique
+      // index below is what makes a re-submit idempotent, and two spellings of one address would be
+      // two pending requests.
+      name: "email",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(email) BETWEEN 3 AND 254 AND email = lower(email)",
+    },
+    { name: "message", type: "TEXT", check: "char_length(message) <= 2000" },
+    {
+      name: "terms_version",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(terms_version) BETWEEN 1 AND 64",
+    },
+    {
+      name: "terms_accepted_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("terms_accepted_at"),
+    },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      default: "'pending'",
+      check: "status IN ('pending', 'approved', 'rejected')",
+    },
+    {
+      // Checked unlike most siblings' `created_at`, because this one is read: the row mapper parses
+      // it as an instant and the list cursor is minted from it outside the page's unreadable-row
+      // handling, so an `infinity` here would fail the whole page rather than one row.
+      name: "created_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      default: "now()",
+      check: instantRangeCheck("created_at"),
+    },
+    {
+      name: "expires_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("expires_at"),
+    },
+    { name: "decided_at", type: "TIMESTAMPTZ", check: instantRangeCheck("decided_at") },
+    {
+      // An actor column: TEXT with no reference, so the operator who decided stays deletable
+      // (ADR-0335). The uuid shape is what the reference used to guarantee.
+      name: "decided_by",
+      type: "TEXT",
+      check: uuidShapeCheck("decided_by"),
+    },
+    {
+      name: "decision_reason",
+      type: "TEXT",
+      check: "char_length(decision_reason) BETWEEN 1 AND 500",
+    },
+    // No reference at all, deliberately. `ON DELETE SET NULL` would contradict
+    // `access_requests_decision_pairing_check` (an approved row must carry this column), so a tenant
+    // delete would raise on the request row rather than null it; and ADR-0335's rule is that a column
+    // recording a past act must not make its subject undeletable, which `RESTRICT` would.
+    { name: "approved_tenant_id", type: "UUID" },
+    // A record of the past, so no reference (ADR-0335): the user may be retired independently.
+    { name: "approved_user_id", type: "UUID" },
+  ],
+  primaryKey: ["id"],
+  constraints: [
+    {
+      kind: "check",
+      name: "access_requests_decision_pairing_check",
+      expression:
+        "(status = 'pending' AND decided_at IS NULL AND decided_by IS NULL AND decision_reason IS NULL AND approved_tenant_id IS NULL AND approved_user_id IS NULL)" +
+        " OR (status = 'approved' AND decided_at IS NOT NULL AND decided_by IS NOT NULL AND approved_tenant_id IS NOT NULL AND approved_user_id IS NOT NULL)" +
+        " OR (status = 'rejected' AND decided_at IS NOT NULL AND decided_by IS NOT NULL AND approved_tenant_id IS NULL AND approved_user_id IS NULL)",
+    },
+  ],
+  indexes: [
+    {
+      // One pending request per address. A re-submit is absorbed by `ON CONFLICT … DO NOTHING`
+      // against this index, and the intake answers it exactly as it answers a new one.
+      name: "idx_access_requests_pending_email",
+      columns: ["email"],
+      unique: true,
+      where: "status = 'pending'",
+    },
+    // `IndexSpec` columns are quoted identifiers, so no `DESC`; a btree is read backwards as cheaply.
+    { name: "idx_access_requests_status_created", columns: ["status", "created_at"] },
+    {
+      name: "idx_access_requests_pending_expiry",
+      columns: ["expires_at"],
+      where: "status = 'pending'",
+    },
+  ],
+};
+
+/**
+ * A tenant's OpenID Connect identity provider (ADR-0490): one per tenant, so `/v1/auth/oidc/start`
+ * resolves the tenant's slug to exactly one issuer.
+ *
+ * A new table rather than `meta.sso_providers`, which is catalogued and has no writer, for three
+ * measured reasons. Its `client_secret_sha256` is a digest, and a confidential client must *send*
+ * its secret to the token endpoint, so the one column a confidential client needs cannot be stored
+ * there. Its `created_by` is `UUID NOT NULL REFERENCES meta.users ON DELETE RESTRICT` — ADR-0335's
+ * actor class — so the shipped bootstrap api-key (a principal naming no `meta.users` row) could
+ * never write it, and dropping that reference is `--allow-loosening` on every existing deployment.
+ * And its config contract (`OidcProviderConfigSchema`) stores the endpoints statically and
+ * requires `jit_policy`, while this design discovers the endpoints from the issuer and refuses
+ * just-in-time provisioning by construction.
+ *
+ * `client_secret_sealed` is the confidential client's secret sealed (AES-256-GCM) under a key derived
+ * per tenant from `OIDC_SSO_SECRET`; NULL is a public client, which authenticates to the token
+ * endpoint by PKCE alone. The secret is never stored in a form this table's reader can use without
+ * the deployment secret.
+ */
+export const META_TENANT_OIDC_PROVIDERS: TableDefinition = {
+  schema: "meta",
+  name: "tenant_oidc_providers",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    {
+      name: "tenant_id",
+      type: "UUID",
+      notNull: true,
+      references: TENANT_FK,
+      unique: { constraintName: "tenant_oidc_providers_tenant_id_key" },
+    },
+    {
+      name: "issuer",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(issuer) BETWEEN 8 AND 2048 AND issuer ~ '^https?://'",
+    },
+    {
+      name: "client_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(client_id) BETWEEN 1 AND 512",
+    },
+    // The length is a `char_length` bound and not a regex repetition count:
+    // Postgres caps a bound at 255 (RE_DUP_MAX) and compiles the regex when the
+    // CHECK is EVALUATED, not when the table is created — so `{40,4096}` applied
+    // cleanly and then raised on the first INSERT (found live, ADR-0490).
+    {
+      name: "client_secret_sealed",
+      type: "TEXT",
+      check:
+        "char_length(client_secret_sealed) BETWEEN 40 AND 4096 AND client_secret_sealed ~ '^[A-Za-z0-9_-]+$'",
+    },
+    {
+      name: "allowed_email_domains",
+      type: "TEXT[]",
+      notNull: true,
+      check: "cardinality(allowed_email_domains) BETWEEN 1 AND 64",
+    },
+    {
+      name: "scopes",
+      type: "TEXT[]",
+      notNull: true,
+      check: "'openid' = ANY(scopes) AND 'email' = ANY(scopes) AND cardinality(scopes) <= 32",
+    },
+    { name: "enabled", type: "BOOLEAN", notNull: true, default: "true" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    // An actor column: TEXT with no reference, so the operator who configured it stays deletable
+    // (ADR-0335), and a principal naming no `meta.users` row can still be recorded.
+    { name: "updated_by", type: "TEXT", check: "char_length(updated_by) BETWEEN 1 AND 200" },
+  ],
+  primaryKey: ["id"],
+  rls: {
+    enabled: true,
+    policies: [{ name: "tenant_oidc_providers_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * Which `meta.users` row an identity provider's subject signed in as, per tenant and issuer
+ * (ADR-0490).
+ *
+ * OpenID Connect's stable identifier is `(iss, sub)` and an email address is not: an IdP may let an
+ * address move to another account. So the address is used once, to *enrol* a subject against the
+ * user who holds it, and every later sign-in by that subject is resolved through this row. A second
+ * subject presenting an address whose user is already linked to a different subject is refused,
+ * which is what stops a reassigned address from taking over the account it used to name.
+ *
+ * `user_id` cascades with the user, because a link is that person's own state (`USER_OWNED_FK`).
+ */
+export const META_TENANT_OIDC_SUBJECTS: TableDefinition = {
+  schema: "meta",
+  name: "tenant_oidc_subjects",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "issuer",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(issuer) BETWEEN 8 AND 2048",
+    },
+    {
+      name: "subject",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(subject) BETWEEN 1 AND 255",
+    },
+    { name: "user_id", type: "UUID", notNull: true, references: USER_OWNED_FK },
+    { name: "linked_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["id"],
+  uniqueConstraints: [
+    { name: "tenant_oidc_subjects_subject_key", columns: ["tenant_id", "issuer", "subject"] },
+    { name: "tenant_oidc_subjects_user_key", columns: ["tenant_id", "issuer", "user_id"] },
+  ],
+  indexes: [{ name: "idx_tenant_oidc_subjects_user", columns: ["user_id"] }],
+  rls: {
+    enabled: true,
+    policies: [{ name: "tenant_oidc_subjects_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * A tenant's automated workers (ADR-0501): an identity per agent, so the audit trail says *which*
+ * agent did what and one agent can be suspended or revoked without touching any other credential.
+ *
+ * Not a `meta.users` row, on purpose: an agent is not a person, so it must not satisfy any check
+ * that asks for one (four-eyes, password, Article 17 verification) and must not receive a person's
+ * notifications — and `meta.users.email` is required, which an agent does not have.
+ *
+ * `token_sha256` is the digest of a 256-bit random secret and never the secret: the token is shown
+ * once at creation or rotation and is unrecoverable afterwards. A plain digest and not a password
+ * KDF, because the input is uniformly random and so cannot be guessed from its hash, and because it
+ * is checked on every request an agent makes.
+ *
+ * `automatic_writes` is the autonomy grant: `Entity.create` / `Entity.update` pairs this agent may
+ * perform without a person's approval. Everything not named there that writes needs approval, and
+ * deletes and lifecycle transitions are never automatic — the server decides that, not this column.
+ */
+export const META_AGENTS: TableDefinition = {
+  schema: "meta",
+  name: "agents",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "name",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(name) BETWEEN 1 AND 100",
+    },
+    { name: "description", type: "TEXT", check: "char_length(description) <= 1000" },
+    {
+      name: "primary_role",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(primary_role) BETWEEN 1 AND 200",
+    },
+    {
+      name: "secondary_roles",
+      type: "TEXT[]",
+      notNull: true,
+      default: "'{}'",
+      check: "cardinality(secondary_roles) <= 32",
+    },
+    {
+      name: "automatic_writes",
+      type: "TEXT[]",
+      notNull: true,
+      default: "'{}'",
+      check: "cardinality(automatic_writes) <= 400",
+    },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      check: "status IN ('active', 'suspended', 'revoked')",
+    },
+    {
+      name: "token_sha256",
+      type: "TEXT",
+      notNull: true,
+      check: "token_sha256 ~ '^[0-9a-f]{64}$'",
+    },
+    { name: "token_issued_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    // Actor columns: TEXT with no reference, so the person who created or revoked an agent stays
+    // deletable (ADR-0335).
+    {
+      name: "created_by",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(created_by) BETWEEN 1 AND 200",
+    },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_by", type: "TEXT", check: "char_length(updated_by) BETWEEN 1 AND 200" },
+    // The agent's task (ADR-0502): what the server-side run loop asks the model to do for it, how
+    // often, how many steps one run may take and what one calendar month of its runs may cost. A
+    // null task is an agent that only ever acts through its own token.
+    { name: "instructions", type: "TEXT", check: "char_length(instructions) BETWEEN 1 AND 8000" },
+    {
+      name: "run_every_minutes",
+      type: "INTEGER",
+      check: "run_every_minutes BETWEEN 15 AND 10080",
+    },
+    {
+      name: "max_steps_per_run",
+      type: "INTEGER",
+      notNull: true,
+      default: "12",
+      check: "max_steps_per_run BETWEEN 1 AND 40",
+    },
+    {
+      name: "monthly_budget_usd",
+      type: "NUMERIC(10,2)",
+      notNull: true,
+      default: "5",
+      check: "monthly_budget_usd BETWEEN 0 AND 10000",
+    },
+  ],
+  primaryKey: ["id"],
+  uniqueConstraints: [
+    { name: "agents_tenant_name_key", columns: ["tenant_id", "name"] },
+    { name: "agents_token_sha256_key", columns: ["token_sha256"] },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "agents_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * What an agent asked a person to do (ADR-0502). The exact request — operation, path parameters and
+ * body — is stored, so what a person approves is what runs; approving runs it **as that person**,
+ * through every check their own request would meet, and the row records the outcome.
+ *
+ * `agent_id` and `decided_by` carry no reference, by ADR-0335's actor rule: a record of who asked and
+ * who decided is a record of the past.
+ */
+export const META_AGENT_PROPOSALS: TableDefinition = {
+  schema: "meta",
+  name: "agent_proposals",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "agent_id", type: "UUID", notNull: true },
+    // The run that filed it, when the server's run loop did; null when the agent called the route itself.
+    { name: "run_id", type: "UUID" },
+    {
+      name: "operation_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(operation_id) BETWEEN 1 AND 200",
+    },
+    { name: "entity", type: "TEXT", notNull: true, check: "char_length(entity) BETWEEN 1 AND 200" },
+    {
+      name: "action",
+      type: "TEXT",
+      notNull: true,
+      check: "action IN ('create', 'update', 'delete', 'transition')",
+    },
+    { name: "transition", type: "TEXT", check: "char_length(transition) BETWEEN 1 AND 200" },
+    {
+      name: "params",
+      type: "JSONB",
+      notNull: true,
+      default: "'{}'::jsonb",
+      check: "jsonb_typeof(params) = 'object'",
+    },
+    { name: "body", type: "JSONB", check: "jsonb_typeof(body) = 'object'" },
+    {
+      name: "rationale",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(rationale) BETWEEN 1 AND 2000",
+    },
+    {
+      name: "request_sha256",
+      type: "TEXT",
+      notNull: true,
+      check: "request_sha256 ~ '^[0-9a-f]{64}$'",
+    },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      check: "status IN ('pending', 'approved', 'failed', 'rejected', 'withdrawn', 'expired')",
+    },
+    { name: "expires_at", type: "TIMESTAMPTZ", notNull: true, check: instantRangeCheck("expires_at") },
+    { name: "decided_by", type: "TEXT", check: "char_length(decided_by) BETWEEN 1 AND 200" },
+    { name: "decided_at", type: "TIMESTAMPTZ", check: instantRangeCheck("decided_at") },
+    { name: "decision_note", type: "TEXT", check: "char_length(decision_note) BETWEEN 1 AND 2000" },
+    { name: "result_status", type: "INTEGER", check: "result_status BETWEEN 100 AND 599" },
+    { name: "result_error", type: "TEXT", check: "char_length(result_error) BETWEEN 1 AND 200" },
+    { name: "result_record_id", type: "TEXT", check: "char_length(result_record_id) BETWEEN 1 AND 200" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["id"],
+  constraints: [
+    {
+      // A pending proposal has no decision, and every other status has one: who and when.
+      kind: "check",
+      name: "agent_proposals_decision_pair_check",
+      expression:
+        "(status = 'pending') = (decided_by IS NULL) AND (status = 'pending') = (decided_at IS NULL)",
+    },
+  ],
+  indexes: [
+    { name: "idx_agent_proposals_tenant_status", columns: ["tenant_id", "status", "created_at"] },
+    {
+      // One pending copy of one request per agent: a scheduled run that wants the same thing again
+      // finds the proposal it already filed rather than queueing a second.
+      name: "idx_agent_proposals_pending_request",
+      columns: ["tenant_id", "agent_id", "request_sha256"],
+      unique: true,
+      where: "status = 'pending'",
+    },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "agent_proposals_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * One run of an agent's task by the server's run loop (ADR-0502): what started it, how it ended, how
+ * many steps it took and what it cost. `actions` names each step's act and outcome and carries no
+ * field value, so the row says what the agent did without copying the tenant's data into it.
+ */
+export const META_AGENT_RUNS: TableDefinition = {
+  schema: "meta",
+  name: "agent_runs",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "agent_id", type: "UUID", notNull: true },
+    { name: "trigger", type: "TEXT", notNull: true, check: "trigger IN ('schedule', 'manual')" },
+    { name: "requested_by", type: "TEXT", check: "char_length(requested_by) BETWEEN 1 AND 200" },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      check: "status IN ('running', 'completed', 'stopped', 'failed')",
+    },
+    { name: "stop_reason", type: "TEXT", check: "char_length(stop_reason) BETWEEN 1 AND 200" },
+    { name: "started_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "finished_at", type: "TIMESTAMPTZ", check: instantRangeCheck("finished_at") },
+    { name: "steps", type: "INTEGER", notNull: true, default: "0", check: "steps BETWEEN 0 AND 100" },
+    { name: "writes", type: "INTEGER", notNull: true, default: "0", check: "writes >= 0" },
+    { name: "proposals", type: "INTEGER", notNull: true, default: "0", check: "proposals >= 0" },
+    {
+      name: "cost_usd",
+      type: "NUMERIC(12,6)",
+      notNull: true,
+      default: "0",
+      check: "cost_usd >= 0",
+    },
+    { name: "summary", type: "TEXT", check: "char_length(summary) BETWEEN 1 AND 4000" },
+    {
+      name: "actions",
+      type: "JSONB",
+      notNull: true,
+      default: "'[]'::jsonb",
+      check: "jsonb_typeof(actions) = 'array'",
+    },
+  ],
+  primaryKey: ["id"],
+  constraints: [
+    {
+      kind: "check",
+      name: "agent_runs_finished_pair_check",
+      expression: "(status = 'running') = (finished_at IS NULL)",
+    },
+  ],
+  indexes: [
+    { name: "idx_agent_runs_agent_started", columns: ["tenant_id", "agent_id", "started_at"] },
+    {
+      // One run of one agent at a time, held by the database rather than by each process's memory,
+      // so two replicas' schedulers cannot both start it.
+      name: "idx_agent_runs_one_running",
+      columns: ["tenant_id", "agent_id"],
+      unique: true,
+      where: "status = 'running'",
+    },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "agent_runs_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -12178,4 +13880,78 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_NOTIFICATION_USER_QUIET_HOURS,
   META_NOTIFICATION_FAX_OBSERVATIONS,
   META_TENANT_DATA_KEYS,
+  META_ACCESS_REQUESTS,
+  META_TENANT_OIDC_PROVIDERS,
+  META_TENANT_OIDC_SUBJECTS,
+  META_AGENTS,
+  META_AGENT_PROPOSALS,
+  META_AGENT_RUNS,
 ];
+
+/**
+ * The tables whose catalogued policies deny a tenant-context `DELETE` — **derived from the catalog**
+ * rather than listed beside it, so the set and the policies that implement it cannot drift apart.
+ *
+ * The predicate is `permissive === false && command === "DELETE"` and deliberately not the policy's
+ * *name*: a name is a convention and this is a property of the emitted SQL. ADR-0399 is the reason
+ * that distinction is spelled out here — the structural census of the exposed tables is **115** while
+ * the subset whose policy name ends `_tenant_isolation` is 78, and a figure filtered by name was
+ * carried in this repository's own notes for two increments.
+ *
+ * `@crossengin/kernel` cannot import the erasure's retention sets, which live in a package that
+ * depends on it, so the two halves are compared **from disk in both directions** by
+ * `packages/testing/src/strategy/pg-record-retention.ts` — the rule that already owns exactly this
+ * cross-package comparison, for the reason ADR-0335 gave it: a one-way comparison is what ADR-0288's
+ * maintained list was made of.
+ *
+ * What that rule compares is `RETAINED_SHARED_TABLES`, the erasure's own derived union of both
+ * retention sets, and **not** `PLATFORM_RECORD_TABLES` alone (ADR-0401). The distinction is not
+ * pedantic: it was the narrower comparison for one increment, during which the asserted
+ * biconditional *forbade* fencing the two statutory tables — the right-to-left arm would have
+ * reported them `fenced_table_not_protected` — while CLAUDE.md claimed the wider one. A rule
+ * narrower than the invariant it is cited for is worse than no rule, because it passes.
+ *
+ * Since the M-01 slice the census is that union **plus** the tables declared with
+ * `tenantUndeletableRecord` — not retained, carrying a declared reason, and with no tenant-context
+ * `DELETE` writer — and the rule compares all three sets both ways.
+ */
+export function tenantDeleteFencedTables(): readonly string[] {
+  return META_TABLES.filter((table) =>
+    (table.rls?.policies ?? []).some(
+      (policy) => policy.permissive === false && policy.command === "DELETE",
+    ),
+  ).map((table) => table.name);
+}
+
+/**
+ * Every table-level constraint whose name takes the shape Postgres derives for a *column* CHECK.
+ *
+ * `emitColumn` writes a column's `check` inline and unnamed, so Postgres names it
+ * `<table>_<column>_check` when the expression references exactly one column — the naming family
+ * `column-check.ts` exists to predict (ADR-0330). A table-level constraint declared under that same
+ * name collides at `CREATE TABLE` with `check constraint "…" already exists`.
+ *
+ * Four of ADR-0402's seventeen did, and the shape is what is fenced rather than the collision,
+ * because only **two** of the four collided at the time: the other two named columns carrying no
+ * CHECK, so they applied cleanly and would have broken the apply the day somebody added one. A
+ * present-tense check would have passed on exactly the two that are latent, which is the direction
+ * that makes a fence worse than none.
+ *
+ * It is a function over the catalog rather than a list, so a new constraint is covered by writing
+ * nothing — the inverse of a maintained exemption list, and the same reason
+ * `tenantDeleteFencedTables` derives its set.
+ */
+export function tableConstraintNamesAvoidColumnFamily(): readonly string[] {
+  const offenders: string[] = [];
+  for (const table of META_TABLES) {
+    const columns = new Set(table.columns.map((column) => column.name));
+    for (const constraint of table.constraints ?? []) {
+      const suffix = constraint.name.startsWith(`${table.name}_`)
+        ? constraint.name.slice(table.name.length + 1)
+        : null;
+      if (suffix === null || !suffix.endsWith("_check")) continue;
+      if (columns.has(suffix.slice(0, -"_check".length))) offenders.push(constraint.name);
+    }
+  }
+  return offenders;
+}

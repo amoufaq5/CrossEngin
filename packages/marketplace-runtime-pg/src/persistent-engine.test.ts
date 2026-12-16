@@ -1,7 +1,9 @@
 import { generateEd25519Keypair } from "@crossengin/crypto";
 import {
   PackManifestSchema,
-  signPackManifest,
+  PackPublisherRegistry,
+  parsePackPublisherSpec,
+  signPackRelease,
   type PackCompatibility,
   type PackManifest,
   type TenantContext,
@@ -11,6 +13,7 @@ import { describe, expect, it } from "vitest";
 
 import { fakePg } from "./test-fakes.js";
 import { PostgresInstallationStore } from "./installation-store.js";
+import { UnreadableInstallationRowsError, type InstallationRow } from "./records.js";
 import { PersistentMarketplaceInstallEngine, type PersistentInstallRequest } from "./persistent-engine.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
@@ -33,8 +36,10 @@ function persistentRequest(overrides: Partial<PackManifest> = {}): PersistentIns
     ...overrides,
   });
   const kp = generateEd25519Keypair();
-  const signature = signPackManifest({
+  const signature = signPackRelease({
     manifest: pack,
+    version: "1.0.0",
+    bundleSha256: "a".repeat(64),
     privateKeyBase64: kp.privateKeyBase64,
     publicKeyBase64: kp.publicKeyBase64,
     signedAt: "2026-05-16T12:00:00.000Z",
@@ -58,19 +63,26 @@ function persistentRequest(overrides: Partial<PackManifest> = {}): PersistentIns
     requestedBy: USER,
     pack,
     version: "1.0.0",
+    bundleSha256: "a".repeat(64),
     compatibility,
     signature,
-    publisherPublicKeyBase64: kp.publicKeyBase64,
+    publishers: new PackPublisherRegistry([
+      parsePackPublisherSpec(`com.crossengin:crossengin_official:${kp.publicKeyBase64}`),
+    ]),
     securityReviewStatus: "passed",
     tenantContext,
   };
 }
 
-function makeEngine(): { engine: PersistentMarketplaceInstallEngine; store: PostgresInstallationStore } {
-  const { conn } = fakePg();
+function makeEngine(): {
+  engine: PersistentMarketplaceInstallEngine;
+  store: PostgresInstallationStore;
+  rows: Map<string, InstallationRow>;
+} {
+  const { conn, rows } = fakePg();
   const store = new PostgresInstallationStore(conn);
   const eng = new PersistentMarketplaceInstallEngine(store, { clock: new FixedClock("2026-05-16T12:00:00.000Z") });
-  return { engine: eng, store };
+  return { engine: eng, store, rows };
 }
 
 describe("PersistentMarketplaceInstallEngine", () => {
@@ -94,7 +106,7 @@ describe("PersistentMarketplaceInstallEngine", () => {
     expect(second.outcome).toBe("rejected");
     if (second.outcome !== "rejected") return;
     expect(second.reason).toBe("already_installed");
-    expect((await store.listForTenant(TENANT))).toHaveLength(1);
+    expect((await store.listForTenant(TENANT)).records).toHaveLength(1);
   });
 
   it("persists the full grant → install → uninstall lifecycle", async () => {
@@ -114,11 +126,79 @@ describe("PersistentMarketplaceInstallEngine", () => {
     expect((await store.get(TENANT, gone.id))?.status).toBe("uninstalled");
   });
 
+  it("refuses the admission when the tenant's existing set holds a row the contract refuses", async () => {
+    // The sharpest hazard the migration could have created. `engine.admit`'s first gate reads
+    // `existing` for an active installation of this pack, so a dropped row does not shorten a list,
+    // it admits a **second** installation of a pack the tenant already has. `.map(rowToInstallation)`
+    // threw here before, and the refusal preserves that rather than relaxing it into a wrong answer.
+    const { engine, rows } = makeEngine();
+    const first = await engine.install(persistentRequest());
+    if (first.outcome !== "admitted") throw new Error("expected admitted");
+    await engine.complete(first.installation, "1.0.0", USER);
+    const stored = rows.get(first.installation.id);
+    if (stored === undefined) throw new Error("expected the row to be persisted");
+    // `InstallationRow.status` is a bare `string`, so this is a drift the column's own CHECK admits
+    // and the contract refuses — ADR-0289's shape, with no cast needed to express it.
+    rows.set(stored.id, { ...stored, status: "not_a_status" });
+
+    await expect(engine.install(persistentRequest())).rejects.toThrow(
+      UnreadableInstallationRowsError,
+    );
+    await expect(engine.install(persistentRequest())).rejects.toThrow(
+      /1 installation row\(s\) could not be represented/,
+    );
+    // The refusal names the row's id and its cause, and never the value that caused it.
+    await expect(engine.install(persistentRequest())).rejects.toThrow(
+      /status: invalid_enum_value/,
+    );
+    await expect(engine.install(persistentRequest())).rejects.not.toThrow(/not_a_status/);
+  });
+
   it("writes nothing when admission is rejected", async () => {
     const { engine, store } = makeEngine();
     const other = generateEd25519Keypair();
-    const decision = await engine.install({ ...persistentRequest(), publisherPublicKeyBase64: other.publicKeyBase64 });
+    const decision = await engine.install({
+      ...persistentRequest(),
+      publishers: new PackPublisherRegistry([
+        parsePackPublisherSpec(`com.crossengin:crossengin_official:${other.publicKeyBase64}`),
+      ]),
+    });
     expect(decision.outcome).toBe("rejected");
-    expect(await store.listForTenant(TENANT)).toEqual([]);
+    expect((await store.listForTenant(TENANT)).records).toEqual([]);
+  });
+
+  it.each<[string, Partial<PackManifest>]>([
+    ["installing", {}],
+    ["permission_pending", { requiredScopes: ["records:read"] }],
+  ])(
+    "uninstalls a recorded %s install, which no route could do before",
+    async (status, overrides) => {
+      const { engine, store } = makeEngine();
+      const decision = await engine.install(persistentRequest(overrides));
+      if (decision.outcome === "rejected") throw new Error("expected an admission");
+      expect(decision.installation.status).toBe(status);
+      const gone = await engine.uninstall(decision.installation, USER);
+      expect(gone.status).toBe("uninstalled");
+      expect((await store.get(TENANT, gone.id))?.status).toBe("uninstalled");
+      // A reinstall is admitted once the first is gone, where before it was `already_installed` for ever.
+      expect((await engine.install(persistentRequest(overrides))).outcome).not.toBe("rejected");
+    },
+  );
+
+  it("records a withdrawn install as failed with its reason rather than as ever installed", async () => {
+    const { engine } = makeEngine();
+    const decision = await engine.install(persistentRequest());
+    if (decision.outcome !== "admitted") throw new Error("expected admitted");
+    const gone = await engine.uninstall(decision.installation, USER);
+    expect(gone.installedAt).toBeNull();
+    expect(gone.failureReason).toBe("uninstalled before any installer completed it");
+  });
+
+  it("refuses to uninstall what is already uninstalled", async () => {
+    const { engine } = makeEngine();
+    const decision = await engine.install(persistentRequest());
+    if (decision.outcome !== "admitted") throw new Error("expected admitted");
+    const gone = await engine.uninstall(decision.installation, USER);
+    await expect(engine.uninstall(gone, USER)).rejects.toThrow(/illegal installation transition uninstalled/);
   });
 });

@@ -460,11 +460,25 @@ export const REFUSED_ANCHORS: readonly {
  * not by wiring. Listed with the count so the boundary is a measurement, and asserted to still read
  * that way — if one of them starts holding a typed `Entity` it becomes a member of this rule and the
  * test says so.
+ *
+ * `design-review.ts` was the first of four and left it in ADR-0470, by the route this comment says a
+ * projected reader cannot take: it `safeParse`s the proposal with `ManifestSchema`, and once it holds a
+ * parsed `Manifest` it has the `Trait[]` and calls `resolvedClassifiedFields`, so the reviewer's risk
+ * gate scores a trait-carried `phi` field. Its raw projection survives only for a proposal that does
+ * not parse, and is then marked `classification_unresolved` rather than scored low.
+ * `RESOLVING_MANIFEST_READERS` names it so the move is asserted rather than remembered.
  */
 export const PROJECTED_MANIFEST_READERS: readonly string[] = Object.freeze([
-  "apps/operate-server/src/design-review.ts",
   "apps/operate-server/src/manifest-view.ts",
   "apps/operate-server/src/tenant-manifests.ts",
+]);
+
+/**
+ * Readers that left `PROJECTED_MANIFEST_READERS` by parsing the manifest and calling the resolver.
+ * Asserted to still call it, since nothing else would notice the call being reverted to a raw read.
+ */
+export const RESOLVING_MANIFEST_READERS: readonly string[] = Object.freeze([
+  "apps/operate-server/src/design-review.ts",
 ]);
 
 interface FunctionSpan {
@@ -584,7 +598,8 @@ export function manifestSpellings(code: string): ReadonlySet<string> {
 /**
  * A `.fields` or `?.fields` read.
  *
- * The optional-chaining arm is not decoration: `manifest-diff.ts` reads `entity?.fields ?? []` twice,
+ * The optional-chaining arm is not decoration: `manifest-diff.ts` read `entity?.fields ?? []` twice
+ * (until ADR-0470 resolved both),
  * and a matcher without it missed both — two members the brief had named by line number.
  */
 const FIELD_READ = /\b([A-Za-z_$][\w$]*)\s*\??\.\s*fields\b/g;
@@ -913,8 +928,11 @@ export function analyzeModuleApertures(source: ScannedSource): {
  * `fails_closed` one is a decision that should stay true, and the rest are the backlog with its cost
  * written down.
  *
- * Two of the three `fails_open` members are **latent**, and each says so: their own callers do not
- * exist. That is this directory's other question (`pg-unreachable-stores.ts`) arriving inside this
+ * Neither remaining `fails_open` member harms a shipped deployment, and each says why: one's caller
+ * does not exist, the other's reader is live over a trait no pack declares. (A third, the design
+ * review's `classificationLayer`, was the one live member and is gone: it reads the kernel's
+ * `fieldClassificationChanges`, which resolves each side against its own traits.) A missing caller
+ * is this directory's other question (`pg-unreachable-stores.ts`) arriving inside this
  * one, and it does not change the direction — a refusal gate that misses its subject fails open the
  * moment it is wired, and recording it as `incomplete` because nothing calls it today would be a
  * claim about the wiring rather than about the read.
@@ -946,37 +964,6 @@ export const ENTITY_FIELD_APERTURE: readonly ApertureDeclaration[] = Object.free
       "what stops it is that `auditable.created_at` is `required: true` with a `now()` default, so " +
       "pulling trait fields into the plans would make a create demand a field the server fills. That " +
       "is a subsystem decision about required-but-defaulted fields, not a reader fix.",
-  },
-  {
-    pkg: "apps/operate-server",
-    file: "apps/operate-server/src/manifest-diff.ts",
-    symbol: "classificationLayer",
-    direction: "fails_open",
-    consequence:
-      "A classification change on a trait-contributed field is absent from the diff the approving " +
-      "reviewer reads, so weakening one from `phi` to `internal` is approved unseen — the review " +
-      "surface for the Architect's own output.",
-    note:
-      "Iterates `next.entities ?? []` where `next: Manifest` and reads `entity.fields`. Live: " +
-      "`design-review-routes.ts` shows `ManifestDiffView` to the reviewer, and the ranked register " +
-      "already records that the view covers 5 of 16 manifest sections. `ManifestEntity` is the " +
-      "indexed-access alias, so the nominal `Entity` token appears nowhere in the file.",
-  },
-  {
-    pkg: "apps/architect-cli",
-    file: "apps/architect-cli/src/refusal.ts",
-    symbol: "detectEncryptionWeakening",
-    direction: "fails_open",
-    consequence:
-      "The `weaken_encryption_below_pack_minimum` hard refusal does not fire for a trait-contributed " +
-      "`phi`/`regulated` field, so the one edit the Architect is forbidden to make is permitted on " +
-      "exactly the fields a compliance trait contributes.",
-    note:
-      "Latent, and the reason is worth knowing before anyone fixes it: `classifyManifestEditRefusal` " +
-      "has no caller outside its own test, so no manifest edit is refused by this module at all " +
-      "today. Wiring the gate without widening the read would ship the hole. Reads `before.fields` " +
-      "over `current.entities ?? []` where `current: Manifest`, and `now.fields` through a " +
-      "`Map<string, ManifestEntity>`.",
   },
   /* ----------------------------------------------------------- fails_closed */
   {
@@ -1084,31 +1071,5 @@ export const ENTITY_FIELD_APERTURE: readonly ApertureDeclaration[] = Object.free
       "Declared separately from `buildUiSchema` in the same file because it is reached with " +
       "`pickListColumns(entity, [])` and would still be narrow after that one is widened — the " +
       "heuristic matches on name patterns (`_date$`, `status`, `_id$`) over `entity.fields.map`.",
-  },
-  {
-    pkg: "apps/operate-server",
-    file: "apps/operate-server/src/manifest-diff.ts",
-    symbol: "fieldIndex",
-    direction: "incomplete",
-    consequence:
-      "A trait-contributed field is absent from the per-entity field index the diff compares against, " +
-      "so a change to one is reported as neither added nor modified.",
-    note:
-      "Reads `entity?.fields ?? []` through optional chaining on `ManifestEntity | undefined` — a " +
-      "shape a `\\.fields` matcher without the `?\\.` arm misses entirely, which is how both readers " +
-      "in this file stayed off the first census.",
-  },
-  {
-    pkg: "apps/operate-server",
-    file: "apps/operate-server/src/manifest-diff.ts",
-    symbol: "fieldNameByColumn",
-    direction: "incomplete",
-    consequence:
-      "The kernel reports a removed field by *column* name, and this maps it back; a trait-contributed " +
-      "column is not in the map, so the reviewer is shown the raw column name instead of the field " +
-      "name for exactly those fields.",
-    note:
-      "The sibling of `fieldIndex` and the same optional-chained read. Declared separately because the " +
-      "two are different maps with different consumers, and widening one does not widen the other.",
   },
 ]);

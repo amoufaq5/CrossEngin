@@ -1,26 +1,35 @@
 import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengin/api-gateway";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
+import { ed25519PublicKeyFingerprint } from "@crossengin/crypto";
 import {
   PackCompatibilitySchema,
   PackManifestSchema,
   PackSignatureSchema,
   SECURITY_REVIEW_STATUSES,
+  verifyPackPublisher,
   type PackCompatibility,
   type PackManifest,
+  type PackPublisherRegistry,
   type PackSignature,
+  type PublisherRefusal,
   type SecurityReviewStatus,
   type TenantContext,
 } from "@crossengin/marketplace";
 import type { PersistentMarketplaceInstallEngine, PostgresInstallationStore } from "@crossengin/marketplace-runtime-pg";
 import { z } from "zod";
 
-/** One installable pack version as the catalog holds it — everything the install engine needs. */
+/**
+ * One installable pack version as the catalog holds it. It carries no key: the signature names its
+ * signer by fingerprint and the platform's publisher registry decides whether that signer may sign
+ * this pack, because a key written beside the bundle it vouches for vouches for nothing.
+ */
 export interface PackCatalogEntry {
   readonly pack: PackManifest;
   readonly version: string;
+  /** The version's bundle digest, which the signed release must name as it must the version. */
+  readonly bundleSha256: string;
   readonly signature: PackSignature;
-  readonly publisherPublicKeyBase64: string;
   readonly compatibility: PackCompatibility;
   readonly securityReviewStatus: SecurityReviewStatus;
 }
@@ -34,8 +43,12 @@ export interface PackCatalog {
 const CatalogEntrySchema = z.object({
   pack: PackManifestSchema,
   version: z.string().min(1),
+  bundleSha256: z.string().regex(/^[0-9a-f]{64}$/),
   signature: PackSignatureSchema,
-  publisherPublicKeyBase64: z.string().min(1),
+  // Accepted so a catalog written before the registry still loads, and compared rather than
+  // silently stripped: a stated key that disagrees with the signature it sits beside is a catalog
+  // naming a different signer than it thinks, which is worth refusing at boot.
+  publisherPublicKeyBase64: z.string().min(1).optional(),
   compatibility: PackCompatibilitySchema,
   securityReviewStatus: z.enum(SECURITY_REVIEW_STATUSES),
 });
@@ -64,19 +77,82 @@ export class InMemoryPackCatalog implements PackCatalog {
 /** Parses + validates a catalog JSON document (`{ packs: [...] }`) into a catalog. */
 export function loadPackCatalog(json: string): InMemoryPackCatalog {
   const parsed = CatalogFileSchema.parse(JSON.parse(json));
-  return new InMemoryPackCatalog(parsed.packs);
+  return new InMemoryPackCatalog(
+    parsed.packs.map((entry) => {
+      const { publisherPublicKeyBase64, ...rest } = entry;
+      if (
+        publisherPublicKeyBase64 !== undefined &&
+        ed25519PublicKeyFingerprint(publisherPublicKeyBase64) !== entry.signature.publicKeyFingerprint
+      ) {
+        throw new Error(
+          `catalog entry ${entry.pack.id}@${entry.version} states a publisher key that did not produce its signature`,
+        );
+      }
+      return rest;
+    }),
+  );
 }
+
+export interface PackCatalogFinding {
+  readonly packId: string;
+  readonly version: string;
+  readonly refusal: PublisherRefusal;
+  readonly detail: string;
+}
+
+/** The catalog entries the registry would refuse at install, so an operator hears it at boot. */
+export function surveyPackCatalog(catalog: PackCatalog, publishers: PackPublisherRegistry): readonly PackCatalogFinding[] {
+  const out: PackCatalogFinding[] = [];
+  for (const e of catalog.list()) {
+    const v = verifyPackPublisher({
+      manifest: e.pack,
+      signature: e.signature,
+      registry: publishers,
+      submitted: { version: e.version, bundleSha256: e.bundleSha256 },
+    });
+    if (!v.ok) out.push({ packId: e.pack.id, version: e.version, refusal: v.refusal, detail: v.detail });
+  }
+  return out;
+}
+
+/**
+ * The boot headline for the catalog. It counts entries the install path would admit as catalogued,
+ * and deliberately does not call them "signed by a registered publisher": a release-mismatch finding
+ * carries a signature that does verify against a registered key, so that label would undercount the
+ * signed entries and assert something false about exactly the ones the findings name.
+ */
+export function formatPackCatalogSurvey(total: number, findings: readonly PackCatalogFinding[]): string {
+  return `[marketplace] pack catalog: ${total.toString()} version(s), ${(total - findings.length).toString()} installable as catalogued, ${findings.length.toString()} refused at install`;
+}
+
+/**
+ * What an install does in this deployment, sent with every admitted install so the response cannot
+ * be read as more than it is. Nothing in this repository loads a pack bundle, and nothing consults
+ * an installation's permission grants, so an install is a record of a tenant's request — it is
+ * admitted against the publisher registry and the compatibility envelope, and that is all.
+ */
+export const PACK_INSTALL_EFFECT = Object.freeze({
+  executesPack: false,
+  grantsConsulted: false,
+  detail:
+    "recorded only: this deployment runs no pack installer and reads no installation's permission grants, " +
+    "so an install is a record of the request and an uninstall removes the record",
+});
 
 /** The handler context for the marketplace admin routes. */
 export interface MarketplaceAdminContext {
   readonly engine: PersistentMarketplaceInstallEngine;
   readonly store: PostgresInstallationStore;
   readonly catalog: PackCatalog;
+  readonly publishers: PackPublisherRegistry;
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
   /** Roles permitted to manage installs. Fail-closed: empty ⇒ nobody. */
   readonly adminRoles: ReadonlySet<string>;
-  /** The deployment's tenant context (platform/region/plan/compliance) for compatibility checks. */
-  readonly tenantContext: TenantContext;
+  /**
+   * What this deployment knows about one tenant, asked per install. A fact it does not know is
+   * `null`, which refuses only a pack that constrains it (`checkCompatibility`).
+   */
+  readonly tenantContext: (tenantId: string) => Promise<TenantContext>;
 }
 
 function json(status: number, body: unknown): HandlerOutput {
@@ -114,18 +190,19 @@ export function buildPackInstallHandler(ctx: MarketplaceAdminContext): Handler {
       requestedBy,
       pack: entry.pack,
       version: entry.version,
+      bundleSha256: entry.bundleSha256,
       compatibility: entry.compatibility,
       signature: entry.signature,
-      publisherPublicKeyBase64: entry.publisherPublicKeyBase64,
+      publishers: ctx.publishers,
       securityReviewStatus: entry.securityReviewStatus,
-      tenantContext: ctx.tenantContext,
+      tenantContext: await ctx.tenantContext(tenantId),
     });
 
     if (decision.outcome === "rejected") {
-      return json(409, { status: "rejected", reason: decision.reason });
+      return json(409, { status: "rejected", reason: decision.reason, reasons: decision.reasons });
     }
     const status = decision.outcome === "admitted" ? 201 : 200;
-    return json(status, { status: decision.outcome, installation: decision.installation });
+    return json(status, { status: decision.outcome, installation: decision.installation, effect: PACK_INSTALL_EFFECT });
   };
 }
 
@@ -135,7 +212,19 @@ export function buildPackListHandler(ctx: MarketplaceAdminContext): Handler {
     const tenantId = authorize(ctx, principal);
     if (tenantId === null) return json(401, { error: "tenant_required" });
     if (tenantId === "") return json(403, { error: "forbidden", detail: "admin role required" });
-    return json(200, { data: await ctx.store.listForTenant(tenantId) });
+    // `listForTenant` answers the pair, so the body carries the records and the refused rows are
+    // reported rather than silently shortening the page. Not put in the body: this route has no
+    // `page` object to hang a count on — `{ data }` is the whole shape — so an added key would be a
+    // second response shape for one route, and `UnreadableRow`'s own contents are for an operator.
+    const read = await ctx.store.listForTenant(tenantId);
+    if (read.unreadable.length > 0) {
+      console.error(
+        `[marketplace] ${read.unreadable.length.toString()} unreadable installation row(s) ` +
+          `for tenant ${tenantId}: ` +
+          read.unreadable.map((u) => `${u.identity ?? "<unidentified>"} (${u.detail})`).join("; "),
+      );
+    }
+    return json(200, { data: read.records });
   };
 }
 
@@ -153,8 +242,7 @@ export function buildPackUninstallHandler(ctx: MarketplaceAdminContext): Handler
     if (installation === null) return json(404, { error: "installation_not_found", detail: id });
 
     try {
-      const uninstalling = await ctx.engine.beginUninstall(installation);
-      const gone = await ctx.engine.completeUninstall(uninstalling, uninstalledBy);
+      const gone = await ctx.engine.uninstall(installation, uninstalledBy);
       return json(200, { status: gone.status, installation: gone });
     } catch (err) {
       return json(409, { error: "invalid_transition", detail: err instanceof Error ? err.message : String(err) });

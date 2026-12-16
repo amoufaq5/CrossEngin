@@ -84,7 +84,13 @@ function survey(input: {
   const m = input.manifest ?? clinicalManifest();
   return surveySensitiveFields({
     manifest: m,
-    declaration: input.declaration ?? EMPTY_SENSITIVE_FIELD_DECLARATION,
+    // Through the real `buildSensitiveFieldPolicy` rather than a hand-built policy, so every test
+    // in this file still exercises the declaration→policy step it exercised before the survey's
+    // signature changed — the alternative (passing a literal policy) would have quietly dropped
+    // that step from 30-odd assertions.
+    policyForEntity: buildSensitiveFieldPolicy(
+      input.declaration ?? EMPTY_SENSITIVE_FIELD_DECLARATION,
+    ),
     roles: input.roles ?? Object.keys(m.roles ?? {}),
     classifiedWriteMask: input.classifiedWriteMask ?? true,
   });
@@ -569,13 +575,16 @@ describe("the real packs", () => {
     ).toEqual(["gov_admin", "case_worker"]);
   });
 
-  it("counts 46 sensitive-classified fields across the seven packs", () => {
+  it("counts 55 sensitive-classified fields across the seven packs", () => {
     // A **tripwire on the packs**, not a property of this module: the figure measured for this
-    // increment is 24 pii + 17 commercial_sensitive + 4 phi + 1 regulated, and it is what makes
+    // increment was 24 pii + 17 commercial_sensitive + 4 phi + 1 regulated = 46, and 53 since
+    // ADR-0443 (M-26) classified seven more personal fields and moved six `Patient` fields from
+    // `pii` to `phi`, and 55 since ADR-0504's `BankAccount.account_identifier` and
+    // `BankStatementLine.counterparty`. It is what makes
     // the read/write asymmetry's scale concrete. If a pack gains or loses a classified field this
     // number moves, and whoever moved it should see this test and re-read the survey it feeds.
     const total = SEVEN_PACKS.reduce((n, m) => n + survey({ manifest: m }).totalSensitive, 0);
-    expect(total).toBe(46);
+    expect(total).toBe(55);
   });
 
   it("counts no uncreatable field across the seven packs, where there were 12", () => {

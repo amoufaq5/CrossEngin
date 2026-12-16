@@ -46,6 +46,29 @@ export const CURSOR_KEY_DERIVATION_INFO = "crossengin.list-cursor.v1";
 export const KEK_KEY_DERIVATION_INFO = "crossengin.key-encryption.v1";
 
 /**
+ * The info string for a request-signing key, salted by **key id** rather than by tenant.
+ *
+ * A fourth label and not a reuse of any of the three, per the module header — but it differs from
+ * them on an axis none of those three has, and the difference is the whole of why this one is
+ * derived rather than stored. The column, cursor and key-encryption keys are **never disclosed**:
+ * they exist only inside this process. A request-signing key is the opposite — it is handed to a
+ * client, which is the only way a symmetric signature can work — so its secrecy rests on the key id
+ * being the unit of issuance and revocation, not on the key never leaving.
+ *
+ * Deriving it therefore buys exactly what it buys for the bounce webhook (ADR-0302's
+ * `HMAC-SHA256(platform_secret, "bounce-webhook:" || tenantId)`): one deployment secret instead of
+ * N stored ones, and no column anywhere holding material a reader could sign with. It does **not**
+ * buy per-key rotation — a key id's secret is a pure function of the deployment secret and the id,
+ * so rotating one client means issuing a new key id, which is the honest unit anyway and is what
+ * `meta.crypto_keys.key_version` and `rotated_from_key_id` already model for a stored key.
+ *
+ * Salted by key id because the key id is what the wire carries and what the verifier is told: a
+ * tenant-salted key would make every key id in a tenant interchangeable, which is precisely the
+ * collision `principals.ts` records as unfixable for an api-key spec.
+ */
+export const REQUEST_SIGNING_KEY_DERIVATION_INFO = "crossengin.request-signing.v1";
+
+/**
  * The human names the refusals use. A deployment reading `column encryption secret
  * refused` while it was configuring the cursor secret would be sent to the wrong
  * variable, which is the whole reason the label is a parameter.
@@ -58,6 +81,7 @@ export const KEK_KEY_DERIVATION_INFO = "crossengin.key-encryption.v1";
 const COLUMN_SECRET_LABEL = "column encryption secret";
 const CURSOR_SECRET_LABEL = "list-cursor encryption secret";
 const CREDENTIAL_PEPPER_LABEL = "credential pepper";
+const REQUEST_SIGNING_SECRET_LABEL = "request-signing secret";
 // Names the variable as well as the role, unlike its two siblings, and the asymmetry is the point:
 // those two each have an environment variable of their own, so naming the role points at it. The KEK
 // has none — it reads `COLUMN_ENCRYPTION_SECRET`, which is what makes the envelope a mode switch
@@ -90,7 +114,33 @@ export const DEFAULT_KEY_GENERATION = 1;
  */
 export const PLATFORM_COLUMN_KEY_SCOPE = "platform";
 
-export const COLUMN_SECRET_REFUSAL_REASONS = ["too_short", "too_uniform"] as const;
+/**
+ * The marker every `deploy/.env.example` placeholder carries, matched case-sensitively at the
+ * start of the value (ADR-0377).
+ *
+ * It exists because `REPLACE_WITH_32_PLUS_RANDOM_CHARS` is **33 bytes with 19 distinct byte
+ * values** and therefore passes both floors below — so until this refusal, a deployment that
+ * copied `.env.example` and replaced the one secret the binary happens to reject
+ * (`OPERATE_TOKEN_SIGNING_KEY`'s placeholder is 31 chars, so it fails a length check of its own)
+ * booted with every *other* secret derived from a string committed to a public repository. The
+ * damage is worse than a weak secret: a placeholder is **accepted**, so the surfaces that report
+ * on the secret switch from a true warning to a confident "sealed", which is the falsely-true
+ * control direction this repo ranks as the dangerous one (ADR-0337). It was measured as live for
+ * `CREDENTIAL_PEPPER`, which `meta.users` has no RLS to fall back on, and would have been created
+ * for `CURSOR_ENCRYPTION_SECRET` by the very change that was uncommenting it.
+ *
+ * A **prefix** and not an exact match, because the three placeholders differ after it and a list
+ * of exact strings is a maintained list in another package (ADR-0288's shape, wrong three times
+ * here). A real secret beginning with these fourteen characters is refused, which is the correct
+ * direction: the remedy is to generate one, and the refusal prints how.
+ */
+export const SECRET_PLACEHOLDER_PREFIX = "REPLACE_WITH_";
+
+export const COLUMN_SECRET_REFUSAL_REASONS = [
+  "too_short",
+  "too_uniform",
+  "unreplaced_placeholder",
+] as const;
 export type ColumnSecretRefusalReason =
   (typeof COLUMN_SECRET_REFUSAL_REASONS)[number];
 
@@ -145,6 +195,18 @@ export function isColumnSecretRefusalReason(
  * figures, which is what an operator needs to fix it.
  */
 function refuseWeakSecret(bytes: Uint8Array, label: string): void {
+  // Checked **first**, because the placeholder passes both floors below and a deployment that
+  // never replaced it would otherwise be told nothing at all. Decoded back to text rather than
+  // compared against bytes: the caller has already encoded, and the comparison is about a literal
+  // an operator typed, so reading it as text is what the check is actually about.
+  if (new TextDecoder().decode(bytes).startsWith(SECRET_PLACEHOLDER_PREFIX)) {
+    throw new ColumnSecretRefused(
+      "unreplaced_placeholder",
+      `secret is still the placeholder from deploy/.env.example; generate one with ` +
+        `node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64"))'`,
+      label,
+    );
+  }
   if (bytes.length < MIN_COLUMN_SECRET_BYTES) {
     throw new ColumnSecretRefused(
       "too_short",
@@ -373,4 +435,245 @@ export function columnKeyFingerprint(derivedKey: string): string {
     throw new Error("columnKeyFingerprint requires a non-empty derived key");
   }
   return sha256(derivedKey).slice(0, 16);
+}
+
+/**
+ * The same validation for the request-signing deployment secret, differing only in the variable
+ * the refusal names. A fourth parser for `parseCredentialPepper`'s stated reason: a secret good
+ * enough for a PHI column is good enough here, and only the name an operator is told to fix
+ * differs.
+ *
+ * @throws ColumnSecretRefused `unreplaced_placeholder`, `too_short` or `too_uniform`.
+ */
+export function parseRequestSigningSecret(raw: string): Uint8Array {
+  const bytes = new TextEncoder().encode(raw);
+  refuseWeakSecret(bytes, REQUEST_SIGNING_SECRET_LABEL);
+  return bytes;
+}
+
+/**
+ * HKDF-SHA256(ikm = secret, salt = keyId utf8, info = `REQUEST_SIGNING_KEY_DERIVATION_INFO`,
+ * `AEAD_KEY_BYTES`) — the shared secret a client signs a request with.
+ *
+ * **No generation parameter**, which is the one place this departs from its three siblings and is
+ * a decision rather than an omission. A generation is a *context for one key* there, so that a
+ * tenant's ciphertext can be re-encrypted from generation N to N+1 while the tenant stays the
+ * same. Here the key is held by a client: there is nothing to re-encrypt, and a second generation
+ * for one key id would mean two secrets simultaneously valid for one credential — a window in
+ * which a revoked key still works, which is the opposite of what issuing a new key id buys. So
+ * **the key id is the generation**, and `deriveRequestSigningKey(s, "k1")` is total.
+ *
+ * Bytes and not base64, for `deriveTenantCursorKey`'s reason: the consumer is `hmacSha256Hex` in
+ * this process and takes bytes. `AEAD_KEY_BYTES` is 32, comfortably above `hmacSha256Hex`'s
+ * 16-byte floor, so a derived key can never be refused by the primitive it is derived for.
+ *
+ * The key id is refused empty rather than salted with nothing — an empty salt is legal HKDF, so
+ * without the check every unnamed key would share one secret, which is the collision this
+ * derivation is salted by key id to prevent.
+ */
+export function deriveRequestSigningKey(secret: Uint8Array, keyId: string): Uint8Array {
+  refuseWeakSecret(secret, REQUEST_SIGNING_SECRET_LABEL);
+  if (keyId.length === 0) {
+    throw new Error("keyId must be non-empty: an empty salt would give every key one secret");
+  }
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      secret,
+      new TextEncoder().encode(keyId),
+      new TextEncoder().encode(REQUEST_SIGNING_KEY_DERIVATION_INFO),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}
+
+/**
+ * The info string for the opaque per-tenant pseudonym sent on an AI provider's wire (ADR-0456). A
+ * fifth label and not a reuse of any of the four, per the module header — and the one whose output
+ * is **disclosed by design**: the request-signing key is handed to a client the deployment trusts,
+ * while this value is handed to a third-party vendor so it can attribute abuse per tenant.
+ *
+ * It is derived from `CURSOR_ENCRYPTION_SECRET` (see `AI_TENANT_PSEUDONYM_SECRET_LABEL`) and that
+ * does not weaken the cursor key, for the reason the column key and the KEK already share a secret:
+ * HKDF-Expand is a PRF keyed by the extracted PRK, so publishing its output under one info string
+ * reveals nothing about the output under another, nor about the PRK or the secret. The two share a
+ * PRK here (same IKM, same tenant salt) and differ only in this label, which is exactly the
+ * separation the module header names as sufficient.
+ *
+ * No generation suffix, for `REQUEST_SIGNING_KEY_DERIVATION_INFO`'s reason inverted: the point of a
+ * pseudonym is that it stays the same, so a provider's abuse history for a tenant survives restarts
+ * and replicas. It changes only when the secret does.
+ */
+export const AI_TENANT_PSEUDONYM_DERIVATION_INFO = "crossengin.ai-tenant-pseudonym.v1";
+
+/**
+ * The fixed prefix of every pseudonym. Four characters, so the whole value is 36 — under every
+ * provider field limit this repo sends it in (Anthropic `metadata.user_id`, the OpenAI-compatible
+ * `user`, and the 64-character `safety_identifier` that field is being replaced by).
+ */
+export const AI_TENANT_PSEUDONYM_PREFIX = "ctp_";
+
+/** Bytes of HKDF output a pseudonym carries: 128 bits, rendered as 32 lowercase hex characters. */
+export const AI_TENANT_PSEUDONYM_BYTES = 16;
+
+// Names the variable as well as the role, for the KEK label's reason: the pseudonym has no variable
+// of its own, so a refusal saying only "AI tenant pseudonym secret" would send an operator looking
+// for one that does not exist.
+const AI_TENANT_PSEUDONYM_SECRET_LABEL = "AI tenant pseudonym secret (CURSOR_ENCRYPTION_SECRET)";
+
+/**
+ * `ctp_` + hex(HKDF-SHA256(ikm = secret, salt = tenantId utf8,
+ * info = `AI_TENANT_PSEUDONYM_DERIVATION_INFO`, 16 bytes)).
+ *
+ * **Keyed, never a bare digest of the tenant id.** A tenant id is a UUIDv7 — a millisecond
+ * timestamp plus 74 random bits, and the timestamp is roughly guessable from when the tenant was
+ * provisioned — and anyone holding a candidate id can hash it, so an unkeyed `sha256(tenantId)`
+ * would let a provider confirm a guess, or link the value to an id it learns elsewhere. Keyed by a
+ * deployment secret the provider never sees, the value is a PRF output: stable per tenant, distinct
+ * across tenants, and unlinkable to the id without the secret.
+ *
+ * The tenant id is the salt and the label is the info, for `deriveTenantColumnKey`'s reason; an
+ * empty tenant id is refused by the same check, since an empty salt would give every caller that
+ * had one the same pseudonym.
+ */
+export function deriveAiTenantPseudonym(secret: Uint8Array, tenantId: string): string {
+  refuseWeakSecret(secret, AI_TENANT_PSEUDONYM_SECRET_LABEL);
+  requireDerivationArguments(tenantId, DEFAULT_KEY_GENERATION);
+  const derived = hkdfSync(
+    "sha256",
+    secret,
+    new TextEncoder().encode(tenantId),
+    new TextEncoder().encode(AI_TENANT_PSEUDONYM_DERIVATION_INFO),
+    AI_TENANT_PSEUDONYM_BYTES,
+  );
+  return `${AI_TENANT_PSEUDONYM_PREFIX}${Buffer.from(derived).toString("hex")}`;
+}
+
+/**
+ * The info string for the key an access request's contact address is digested under in the audit
+ * log (ADR-0464). A sixth label, so the digest key is unrelated to every other derivation from the
+ * pepper — in particular to the password HMAC, whose key is the pepper itself.
+ */
+export const ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO =
+  "crossengin.access-request.contact-email.v1";
+
+/**
+ * HKDF-SHA256(ikm = the credential pepper, empty salt, info =
+ * `ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO`, `AEAD_KEY_BYTES`) — the key a contact address is
+ * HMAC'd under before it lands in `meta.audit_log`.
+ *
+ * **Keyed, never a bare digest**, for `deriveAiTenantPseudonym`'s reason: the audit log outlives an
+ * Article 17 erasure, and an unkeyed `sha256(email)` is confirmable by anyone who holds the log and
+ * a candidate address. Under a key only the deployment holds, it confirms nothing.
+ *
+ * No salt and no generation: there is no per-instance separator (one key per deployment pepper),
+ * and the pepper's own version is the generation — a caller records it beside the digest.
+ */
+export function deriveAccessRequestContactKey(pepper: Uint8Array): Uint8Array {
+  refuseWeakSecret(pepper, CREDENTIAL_PEPPER_LABEL);
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      pepper,
+      new Uint8Array(0),
+      new TextEncoder().encode(ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}
+
+/**
+ * The info string for the key a data subject's identifier is digested under when a subject-access
+ * export is recorded (ADR-0488). A seventh label, so the key is unrelated to the password HMAC's
+ * and to the access-request contact digest's even though all three come from the pepper.
+ */
+export const SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO = "crossengin.subject-access.identifier.v1";
+
+/**
+ * HKDF-SHA256(ikm = the credential pepper, salt = tenantId utf8, info =
+ * `SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO`, `AEAD_KEY_BYTES`) — the key an Article 15 export's
+ * subject identifier is HMAC'd under before it lands in `meta.audit_log`.
+ *
+ * **Keyed**, for `deriveAccessRequestContactKey`'s reason: the audit log outlives an Article 17
+ * erasure, and a bare digest of an email or a national id is confirmable by anyone holding the log
+ * and a candidate value. **Salted by the tenant**, unlike that key, because the subject is a person
+ * *of one tenant*: two tenants exporting the same address must not leave digests that link the two
+ * requests across controllers in a log the platform holds for both.
+ */
+export function deriveSubjectAccessIdentifierKey(pepper: Uint8Array, tenantId: string): Uint8Array {
+  refuseWeakSecret(pepper, CREDENTIAL_PEPPER_LABEL);
+  requireDerivationArguments(tenantId, DEFAULT_KEY_GENERATION);
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      pepper,
+      new TextEncoder().encode(tenantId),
+      new TextEncoder().encode(SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}
+
+/**
+ * The info strings for the two keys OpenID Connect single sign-on derives per tenant from
+ * `OIDC_SSO_SECRET` (ADR-0490): one seals a confidential client's secret at rest, the other seals the
+ * short-lived authorization state a browser carries to the identity provider and back.
+ *
+ * Two labels and not one, for the module header's reason: the state is handed to the browser and the
+ * identity provider by design, while the sealed client secret never leaves the database. One key for
+ * both would let anything that can make the server seal a chosen state — every caller of the
+ * unauthenticated start route — produce ciphertext under the key that guards the secret, and a
+ * failure in either use would be a failure of both.
+ *
+ * No generation suffix yet: the variable has no rotation path, and a suffix nothing varies would be
+ * a claim about a capability that does not exist. Adding one is a new label (`v2`), not a reuse.
+ */
+export const OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO = "crossengin.oidc-client-secret.v1";
+export const OIDC_STATE_KEY_DERIVATION_INFO = "crossengin.oidc-state.v1";
+
+const OIDC_SSO_SECRET_LABEL = "OIDC single sign-on secret (OIDC_SSO_SECRET)";
+
+/**
+ * The same validation for the single sign-on deployment secret, differing only in the variable the
+ * refusal names — `parseCredentialPepper`'s reason, a seventh time.
+ *
+ * @throws ColumnSecretRefused `unreplaced_placeholder`, `too_short` or `too_uniform`.
+ */
+export function parseOidcSsoSecret(raw: string): Uint8Array {
+  const bytes = new TextEncoder().encode(raw);
+  refuseWeakSecret(bytes, OIDC_SSO_SECRET_LABEL);
+  return bytes;
+}
+
+function deriveOidcKey(secret: Uint8Array, tenantId: string, info: string): Uint8Array {
+  refuseWeakSecret(secret, OIDC_SSO_SECRET_LABEL);
+  requireDerivationArguments(tenantId, DEFAULT_KEY_GENERATION);
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      secret,
+      new TextEncoder().encode(tenantId),
+      new TextEncoder().encode(info),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}
+
+/**
+ * HKDF-SHA256(ikm = secret, salt = tenantId utf8, info = `OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO`,
+ * `AEAD_KEY_BYTES`) — the key a tenant's confidential OIDC client secret is sealed under at rest.
+ * Tenant-salted for `deriveTenantColumnKey`'s reason: one tenant's sealed secret must not open under
+ * another tenant's key even if a row is copied between them.
+ */
+export function deriveOidcClientSecretKey(secret: Uint8Array, tenantId: string): Uint8Array {
+  return deriveOidcKey(secret, tenantId, OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO);
+}
+
+/**
+ * HKDF-SHA256(ikm = secret, salt = tenantId utf8, info = `OIDC_STATE_KEY_DERIVATION_INFO`,
+ * `AEAD_KEY_BYTES`) — the key an authorization state is sealed under. Tenant-salted, so a state
+ * started for one tenant cannot be presented at another's callback: it does not open there.
+ */
+export function deriveOidcStateKey(secret: Uint8Array, tenantId: string): Uint8Array {
+  return deriveOidcKey(secret, tenantId, OIDC_STATE_KEY_DERIVATION_INFO);
 }

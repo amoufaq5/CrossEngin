@@ -55,8 +55,30 @@ The three tiers and where they live:
    `_meta_migrations` — safe to re-run on every schema change). The applier's
    `pg_uuidv7` precondition is satisfied by the pure-SQL function from step 2.
 
-> Re-run steps 2–3 (in that order) whenever you pull a new version that changes
-> the schema.
+4. **Create the role the API connects as.** `postgres` owns every table step 3
+   created and holds `BYPASSRLS`, so an API connecting as it is a session for
+   which every row-level-security policy is inert — tenant isolation would rest on
+   the stores' own `tenant_id` predicates alone. From the same shell as step 3:
+
+   ```bash
+   APP_PW="$(openssl rand -hex 24)"; echo "$APP_PW"
+   CROSSENGIN_APP_DB_USER=crossengin_app CROSSENGIN_APP_DB_PASSWORD="$APP_PW" \
+     psql -v ON_ERROR_STOP=1 -f deploy/postgres/roles/app-role.sql
+   ```
+
+   Keep the printed password: it is the API's `PGPASSWORD` below, and nothing stores it
+   for you — a password generated inside the command line itself would be gone once the
+   command returned. The script reads both values with `\getenv`, which needs `psql`
+   15 or later; an older client answers `invalid command \getenv` and changes nothing. The script is the one the
+   compose stack's `app-role` service runs (see [README.md, "The database
+   roles"](./README.md#the-database-roles) for what it refuses and why); it names an
+   attribute only when the role holds one, which is what lets a provider's admin
+   role — not a superuser — run it. Measured against a non-superuser
+   `CREATEROLE BYPASSRLS` owner shaped like Supabase's `postgres`; not run against a
+   Supabase project.
+
+> Re-run steps 2–4 (in that order) whenever you pull a new version that changes
+> the schema: step 4 grants the tables step 3 added.
 
 > **Upgrading an existing database?** The version that added the user registry also
 > stopped declaring **29 foreign keys** your database is still enforcing, so `apply`
@@ -83,8 +105,19 @@ that builds the whole workspace. Deploy it and set the API's command + env.
 node apps/operate-server/dist/bin/operate-server.js \
   --pack erp-core --store pg --port 8787 --scheme https --platform-admin \
   --platform-user-routes --platform-user-role platform_admin \
+  --credential-login --credential-admin-role platform_admin \
+  --jwt-issuer https://<API_HOST>/ --jwt-audience crossengin-operate \
   --idempotency-store pg
 ```
+
+> **The four login flags are what make the UI usable at all.** `--credential-login` mounts
+> `POST /v1/auth/token`, which is the only thing the UI's `/login` form talks to; this command
+> used to omit it, so the form refused every password and the troubleshooting entry below sent
+> you there anyway. It needs `--jwt-issuer` and `--jwt-audience` (the session token it mints
+> asserts both and the gateway verifies both — any stable values, the ones above match the
+> single-VM compose's) and the two secrets in the environment block below.
+> `--credential-admin-role` is what lets the bootstrap api-key set the first user's password over
+> HTTP, the same as the single-VM compose.
 
 The api-key spec goes in the **environment**, not here:
 
@@ -134,14 +167,22 @@ pooling*):
 ```
 PGHOST=<project-ref>.pooler.supabase.com
 PGPORT=5432                # session-mode pooler
-PGUSER=postgres.<project-ref>
-PGPASSWORD=<your-db-password>
+PGUSER=crossengin_app.<project-ref>   # step 4's role, in the pooler's role.project form
+PGPASSWORD=<the password from step 4>
 PGDATABASE=postgres
 PGSSLMODE=verify-full
 NODE_ENV=production
 OPERATE_API_KEY_SPECS=<STRONG_TOKEN>:platform_admin:<TENANT_ID>:<USER_ID>
 CURSOR_ENCRYPTION_SECRET=<32+ random bytes>
+CREDENTIAL_PEPPER=<32+ random bytes>
+OPERATE_TOKEN_SIGNING_KEY=<32 bytes of base64>
 ```
+
+`CREDENTIAL_PEPPER` and `OPERATE_TOKEN_SIGNING_KEY` are the login's two secrets and
+[`.env.example`](./.env.example) says what each is for; generate each with
+`node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64"))'`. With
+`--credential-login` on the command the API refuses to start without them, naming the one that is
+missing. Changing the pepper later makes every stored password unverifiable, so set it once.
 
 `CURSOR_ENCRYPTION_SECRET` seals the entity-list keyset cursor with a per-tenant
 key derived from it. Set it: `erp-core` has classified fields a list view can
@@ -160,22 +201,19 @@ only by a pack declaring `phi`/`regulated` fields on `--store pg-columns`.)
 > `verify-full` is the only mode this binding validates a certificate under, and
 > the API says which it got on every boot (`[pg] database channel: …`).
 >
-> **But it may not be reachable here, and that is this binding's limitation
-> rather than yours.** `PgConfig` carries no `ca` field and nothing reads
-> `PGSSLROOTCERT`, so `verify-full` validates against Node's own trust store and
-> nothing else — while [Supabase's documented path for
+> **Give it the project's root certificate.** [Supabase's documented path for
 > `verify-full`](https://supabase.com/docs/guides/database/psql) is to download
 > the project's **server root certificate** from the dashboard and pass it as
-> `sslrootcert`, which this binding cannot accept. So set `verify-full` and look
-> at the first boot: if the connection is refused for an untrusted certificate,
-> your options today are `require` — encrypted and unauthenticated, and now you
-> know it — or terminating TLS at something that can be given the CA. Adding CA
-> support is a named open end (ADR-0357), and this is the deployment it is for.
->
-> `verify-ca` is **refused** rather than served, for the same reason: with no CA
-> material it would validate nothing while naming the mode whose whole purpose
-> is to validate. It also would not be equivalent to `verify-full` if it were
-> implemented — it checks the chain and deliberately not the hostname.
+> `sslrootcert`. This binding reads libpq's `PGSSLROOTCERT` for exactly that
+> (ADR-0444): point it at the downloaded file inside the API container and node
+> then trusts **only** that root; leave it unset and `verify-full` validates
+> against node's bundled CA store, which a private root such as Supabase's is
+> not in, so the first boot refuses the connection for an untrusted certificate.
+> `verify-full` also checks that the certificate names `PGHOST`. `verify-ca`
+> checks the chain and **not** the hostname, so it needs `PGSSLROOTCERT` too and
+> is the weaker of the two; `require` ignores `PGSSLROOTCERT` altogether (libpq
+> would verify the chain there; this binding does not, and the boot line says
+> so).
 
 - **Railway:** New Project → Deploy from repo → set the Dockerfile path to
   `deploy/Dockerfile`, the start command above, and the env vars. Railway gives
@@ -205,7 +243,13 @@ API key never reaches the browser.
    | Name | Value |
    |---|---|
    | `OPERATE_API_URL` | the API URL from step 2, e.g. `https://<app>.up.railway.app` |
-   | `OPERATE_API_KEY` | the **token part only** of the API key (the `<STRONG_TOKEN>` before the first `:`) |
+
+   That is the **only** variable the UI takes. This table used to ask for
+   `OPERATE_API_KEY` as well, and that variable is read nowhere in `operate-web`
+   (ADR-0358 removed it; measured, zero occurrences in its source) — the proxy
+   forwards each viewer's own session token from an `httpOnly` cookie. Setting it
+   does nothing, so following this page as it stood produced a UI that
+   authenticated nobody and a troubleshooting entry pointing at the wrong cause.
 
 4. Deploy. Vercel serves the UI at `https://<project>.vercel.app`; the
    `/platform` route is the tenant-management console.
@@ -235,16 +279,24 @@ exposed — that's the audited GDPR flow.)
 
 ## 5. Production auth
 
-The `--api-key` shared secret bootstraps the platform console. For end-users,
-switch `operate-server` to JWT/JWKS by adding to its command:
+End users sign in with the credential login the command in §2 mounts: the UI's `/login` posts
+an email and password to the API, which mints and verifies its own EdDSA session token. The
+api-key spec bootstraps the platform console.
 
-```
---jwks-url https://your-idp/.well-known/jwks.json --jwks-refresh-ms 300000
---jwt-issuer https://your-idp --jwt-audience crossengin-api
-```
-
-Keep one `platform_admin` API key for the console only. See
+This section used to tell you to add `--jwks-url` and a second `--jwt-issuer`/`--jwt-audience` for
+"end users". Do not: `--credential-login and --jwks-url are mutually exclusive`, so that command
+does not start, and the `--jwks-*` flags are an API-client path rather than a federated login —
+EdDSA (Ed25519) tokens only, so an RS256 IdP is refused on every request; one issuer and audience
+shared with the login; and the UI cannot present such a token. The single-VM guide's
+[Going to production (auth)](./README.md#going-to-production-auth) lists the preconditions. See
 `operate-server --help` for the full flag surface.
+
+Single sign-on over OpenID Connect is the federated route, and it is off by default: set
+`OIDC_SSO_SECRET` beside the other secrets, add `--oidc-login`, `--oidc-redirect-uri
+https://<your Vercel domain>/api/auth/oidc/callback` and `--oidc-admin-role` to the command, and
+configure each tenant's provider — the single-VM guide's
+[Single sign-on (OIDC)](./README.md#single-sign-on-oidc) has the steps. SAML and SCIM are not
+built.
 
 ---
 
@@ -260,12 +312,19 @@ environment. Tenant admins then get **/setup** in the UI — describe the busine
 review the AI-generated system, activate it as that tenant's live schema
 (per-tenant manifests, served immediately).
 
+With `OPENAI_BASE_URL` set, the model has no catalogue price, so the API **refuses
+to boot** until you say what a token costs: `--ai-model-price <input>:<output>`
+(USD per million tokens — `0:0` is an honest answer for a server you run yourself,
+and the boot line then says the ceilings bound nothing), or
+`--ai-allow-unpriced-model` to accept an unbounded spend. An unpriced model used to
+be priced at $0 silently, which made both ceilings below admit every request.
+
 Two flags worth setting on a real deployment:
 
 | Flag | Why |
 |---|---|
 | `--ai-max-usd-per-month <n>` | Per-tenant monthly ceiling on AI design spend (default `25`). A tenant that exhausts it gets `402 ai_budget_exceeded`; the ledger is durable and shared across replicas. |
-| `--manifest-refresh-ms 15000` | If you run **more than one API replica**, this makes an activation on one replica invalidate the others within the interval (otherwise they serve the previous manifest for up to 30s). One query per interval regardless of tenant count. |
+| `--manifest-refresh-ms 15000` | If you run **more than one API replica**, this makes an activation on one replica invalidate the others within the interval (otherwise they serve the previous manifest for up to 30s). One aggregate per interval regardless of tenant count — four statements and one pooled connection held across them, since the read claims its platform grant transaction-locally (ADR-0409). |
 
 **Dev-time (local):** the `crossengin chat` CLI, run **locally**, not on Vercel
 or Supabase. To run it against a self-hosted open-source model:
@@ -293,6 +352,39 @@ Nothing about the AI needs to be deployed to Supabase or Vercel. If you later
 want an in-product AI endpoint, that's a new serving feature, not part of this
 deployment.
 
+## Backups
+
+On this path the database is Supabase's, so the backups are too: Supabase takes the
+project's backups and offers point-in-time recovery **according to your plan** — read
+*Database → Backups* in the dashboard for what your plan keeps and for how long, and
+whether point-in-time recovery is enabled, before you rely on either. **The compose
+stack's `backup` service is not on this path**: it runs beside a database in the same
+compose project ([README → Backups](./README.md#backups)), and nothing here starts it.
+
+The dump below is a second, portable copy and the way to **test a restore**, which a
+dashboard toggle does not do for you. Use the **direct** connection (not the pooler,
+which is transaction-scoped) and connect as the owner role, because `pg_dump` turns row
+security off and, as a role the RLS policies confine, **fails** on the first tenant table with
+`query would be affected by row-level security policy` rather than dumping it (`PROJECT_REF` is
+the id in your project's URL):
+
+```sh
+pg_dump --format=custom --no-owner -h db.PROJECT_REF.supabase.co -p 5432 -U postgres -d postgres \
+  > "$HOME/crossengin-$(date +%F-%H%M).dump"     # prompts for the password; not on argv
+pg_restore --list "$HOME/crossengin-<timestamp>.dump" | head   # the archive is readable
+```
+
+`pg_restore --list` proves the archive is readable and not that it restores. To prove the
+restore, create a scratch project (or a branch, if your plan has branching), run
+`deploy/supabase/00-uuidv7.sql` there first as in §1.2, `pg_restore --no-owner -d <scratch
+connection string>` into it, and compare the table count in `meta` with the source
+(`select count(*) from information_schema.tables where table_schema = 'meta'`) and a row count
+(`select count(*) from meta.operate_entity_records`). The dump holds the whole `postgres`
+database, so the restore also reports `already exists` errors for the objects every Supabase
+project creates for itself and for the function you just installed; those are expected, which is
+why the test is the two counts and not `pg_restore`'s exit status. Then delete the scratch
+project. A restore you have not run is a hope.
+
 ---
 
 ## Troubleshooting
@@ -302,17 +394,21 @@ deployment.
 - **API 500s with a connection error** → check `PGSSLMODE` and that you're using
   the **pooler** host/user for the long-lived API (§2), not the direct
   connection. If the error names a self-signed or untrusted certificate, that is
-  `verify-full` working: this binding accepts no CA material, so see §2's note.
-- **API refuses to start, naming `PGSSLMODE=verify-ca`** → that mode is refused
-  rather than served: no CA material is read anywhere in this binding, so it
-  would validate nothing under the name of the mode whose purpose is to
-  validate. Use `verify-full`, or `require` to say plainly that the channel is
-  encrypted and unauthenticated.
+  `verify-full` working against a root it was not given; see the next entry.
+- **API 500s naming an untrusted or self-signed certificate under `verify-full`
+  or `verify-ca`** → `PGSSLROOTCERT` is unset or names the wrong file. Point it
+  at the project's server root certificate (§2's note); both modes validate the
+  chain against that root and nothing else once it is set.
 - **UI shows `upstream_unreachable`** → `OPERATE_API_URL` is wrong or the API
   isn't public. It must be the API's external HTTPS URL, reachable from Vercel.
-- **UI 401 / empty lists** → `OPERATE_API_KEY` on Vercel must be only the token
-  part (before the first `:`), matching the `<STRONG_TOKEN>` in the API's
-  `OPERATE_API_KEY_SPECS`.
+- **UI 401 / empty lists** → you are not signed in, or your session expired.
+  The UI has a login: open `/login` and sign in as a user provisioned through
+  `POST /v1/platform/users` (see `.env.example`'s bootstrap). If the form refuses
+  every password, check the API command carries `--credential-login` (§2): without
+  it there is no `POST /v1/auth/token` and the form cannot tell that apart from a
+  wrong password. This entry used to
+  blame `OPERATE_API_KEY` on Vercel, a variable the UI does not read — so the
+  remedy it named could not have worked.
 - **Boot log says `cursor disclosure: plaintext_disclosing`** → this manifest has
   a classified field a list view can sort by, and `CURSOR_ENCRYPTION_SECRET` is
   unset, so a caller naming that field in `?sort` gets its plaintext back in

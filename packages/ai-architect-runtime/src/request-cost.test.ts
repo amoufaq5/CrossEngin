@@ -315,3 +315,16 @@ describe("StreamCostMeter", () => {
     expect(m.outputTokens).toBe(0);
   });
 });
+
+describe("attachment input tokens (ADR-0498)", () => {
+  it("adds the attachments' bound to the text estimate and prices it", () => {
+    expect(estimateInputTokens({ pricing: PAID, promptChars: 3500, attachmentInputTokens: 5_000 })).toBe(6000);
+    expect(estimateInputTokens({ pricing: PAID, promptChars: 3500, promptText: ["x".repeat(3500)], attachmentInputTokens: 10 })).toBe(1010);
+    const withImage = estimateRequestCost({ pricing: PAID, promptChars: 0, maxOutputTokens: 0, attachmentInputTokens: 1_000_000 });
+    expect(withImage.kind === "bounded" && withImage.dollars).toBeCloseTo(PAID.inputPerMillionTokens, 10);
+  });
+
+  it("treats an absent bound as zero and never lowers the estimate", () => {
+    expect(estimateInputTokens({ pricing: PAID, promptChars: 3500, attachmentInputTokens: -5 })).toBe(1000);
+  });
+});

@@ -26,6 +26,13 @@ export interface RequestCostEstimateInput {
   readonly promptText?: readonly string[];
   /** The request's `maxTokens`. Absent means the caller declared no output ceiling. */
   readonly maxOutputTokens?: number;
+  /**
+   * An upper bound on the input tokens the request's attachments add, which no character count can
+   * see — a picture's base64 is not prompt text (ADR-0498). Added to the text estimate. Absent is
+   * zero, which is true of every request that carries no attachment; a caller that sends one must
+   * pass its bound, and `AiAssist` is the only caller that sends one.
+   */
+  readonly attachmentInputTokens?: number;
   readonly cachedInputTokens?: number;
   /**
    * Correction factor from this session's worst observed actual/estimate ratio
@@ -84,8 +91,9 @@ function priceTokens(
  */
 export function estimateInputTokens(input: RequestCostEstimateInput): number {
   const fromChars = estimateTokensFromChars(input.promptChars);
-  if (input.promptText === undefined) return fromChars;
-  return Math.max(fromChars, estimateTokensFromScript(input.promptText));
+  const attachments = Math.max(0, Math.ceil(input.attachmentInputTokens ?? 0));
+  if (input.promptText === undefined) return fromChars + attachments;
+  return Math.max(fromChars, estimateTokensFromScript(input.promptText)) + attachments;
 }
 
 export function estimateRequestCost(input: RequestCostEstimateInput): RequestCostEstimate {

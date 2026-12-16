@@ -21,10 +21,20 @@ and **Caddy** for automatic HTTPS.
 git clone <your-fork-url> crossengin && cd crossengin/deploy
 
 cp .env.example .env
-# Edit .env: set POSTGRES_PASSWORD, DOMAIN, ACME_EMAIL, a strong token in
-# OPERATE_ADMIN_API_KEY, and the two login secrets (CREDENTIAL_PEPPER and
-# OPERATE_TOKEN_SIGNING_KEY). The UI has a login now, so the first user is a
-# shell step -- see "The UI has a login" below.
+# Edit .env: set POSTGRES_PASSWORD, POSTGRES_APP_PASSWORD (the role the API
+# connects as -- see "The database roles"), DOMAIN, ACME_EMAIL, a strong token in
+# OPERATE_ADMIN_API_KEY, the two login secrets (CREDENTIAL_PEPPER and
+# OPERATE_TOKEN_SIGNING_KEY), CURSOR_ENCRYPTION_SECRET and
+# AUDIT_CHAIN_SIGNING_KEY -- five secrets, one generator line each in
+# .env.example. The cursor one is not optional on this
+# pack: unsealed, `?sort=work_email` hands that field's plaintext back in
+# `nextCursor` to a caller the body redacts it from. The chain one is what makes
+# the audit trail tamper-evident: without it every audited row is written
+# UNANCHORED and the two hourly chain passes print one warn line each and skip.
+# Back it up -- it is the only thing that can verify the entries written under
+# it; to rotate it see "Rotating the audit-chain key". The UI has a login now, so
+# you create the first tenant and user yourself -- five curl calls, no shell in
+# the container; see "The UI has a login" below.
 
 docker compose up -d --build          # build images + start everything
 docker compose logs -f migrate        # watch the schema apply, then exit 0
@@ -36,8 +46,67 @@ When `migrate` has exited successfully and `caddy` has obtained certificates
 - **UI:** `https://erp.example.com` — the admin console; tenant management is at `/platform`
 - **API:** `https://api.erp.example.com`
 
-> The `migrate` job is idempotent (hash-tracked in `_meta_migrations`), so it is safe
-> to run on every `up`. It applies the full meta-schema before the API starts.
+> The `migrate` job runs on every `up` and is safe to: it compares the live schema with the
+> catalog and applies only the difference, so on a converged database it changes nothing. That is
+> where its idempotency comes from — not from `_meta_migrations`, which records what ran and is
+> deliberately not consulted to skip anything (a statement whose object was later dropped is still
+> recorded as run). On a fresh volume the difference is the whole meta-schema, applied before the
+> API starts. What it does when the schema *has* changed is in
+> [Before an upgrade that changes the schema](#before-an-upgrade-that-changes-the-schema).
+
+### If `extensions` exits 2
+
+```bash
+docker compose logs extensions
+```
+
+Exit **2** is psql's code for *the connection to the server went bad* — it never ran the SQL. That
+matters, because a failure **in** `00-extension.sql` would be exit **3** under `ON_ERROR_STOP=1`, and
+only then is the extension the thing to look at. Two causes, and the log names which:
+
+- **`connection to server at "db" … failed`** — the container could not reach Postgres. On a first
+  `up` this was a race until the `db` healthcheck gained `-h 127.0.0.1`: without a host
+  `pg_isready` probes the Unix socket, and the official entrypoint runs the init scripts against a
+  temporary server started with `listen_addresses=''`, so the socket answers *accepting connections*
+  while nothing is listening on 5432. `docker compose up -d` again succeeded, which is what made it
+  look intermittent. Pull and rebuild if your compose file predates that flag; otherwise check the
+  `db` container is up at all (`docker compose ps`).
+- **`role "…" does not exist`** or **`password authentication failed for user "…"`** — `.env` is the
+  problem and the database is fine. `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB` are read
+  by *both* services: `db` creates that role at initdb time and `extensions` connects as it. Two
+  causes, and this message cannot tell you which:
+
+  **The value changed after the first `up`.** Postgres uses it once, to create the role in a fresh
+  data directory, so a later edit does not change the role's password — the volume still holds a
+  cluster made with the old one, which is why `db` reports healthy while nothing can connect. Put
+  the old value back, or destroy just the database:
+
+  ```bash
+  docker compose down
+  docker volume rm crossengin_db-data      # erases the database
+  docker compose up -d --build
+  ```
+
+  Removing that one volume rather than `down -v` is deliberate: `-v` also takes `crossengin_caddy-data`,
+  and re-issuing the certificate counts against Let's Encrypt's limit of 5 duplicate certificates
+  per week — cycle a few times and you are rate-limited into plain HTTP, where the login silently
+  cannot work.
+
+  **Or `$` / `#` in the password.** Compose interpolates `$NAME` in `.env`, so `pa$$word` becomes
+  `pa` plus two empty variables behind a "variable is not set" warning that scrolls past in a build
+  log, and `#` starts a comment. `openssl rand -hex 24` avoids the question.
+
+  To keep the database instead, set the role's password to match `.env`. A local socket connection
+  inside the container is trusted, so this needs no password:
+
+  ```bash
+  docker compose exec db psql -U "$(grep '^POSTGRES_USER=' .env | cut -d= -f2-)"     -d postgres -c "ALTER ROLE "$(grep '^POSTGRES_USER=' .env | cut -d= -f2-)"     WITH PASSWORD '$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)'"
+  ```
+
+Nothing downstream runs if this fails: `migrate` is gated on
+`extensions: service_completed_successfully` and `api` on `migrate`, so a stack whose first service
+could not connect reports exactly this one error and stops, rather than failing later somewhere less
+obvious.
 
 ### If `migrate` exits 1
 
@@ -69,11 +138,23 @@ git pull && docker compose up -d --build
 If you are on a stack without that service, the same statement by hand (keeps all data):
 
 ```bash
-docker compose exec db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+docker compose exec db psql \
+  -U "$(grep '^POSTGRES_USER=' .env | cut -d= -f2-)" \
+  -d "$(grep '^POSTGRES_DB=' .env | cut -d= -f2-)" \
   -c 'CREATE EXTENSION IF NOT EXISTS pg_uuidv7' \
   -c 'CREATE EXTENSION IF NOT EXISTS pgcrypto'
 docker compose up -d
 ```
+
+Those two `grep`s are the idiom from the password-repair step under
+[If `extensions` exits 2](#if-extensions-exits-2) above, and the reason is the same: this command
+used to read `"$POSTGRES_USER"` and
+`"$POSTGRES_DB"`, which the **operator's** shell expands and where both are unset. They live only
+in `deploy/.env`, and no step in this file sources it. So the repair ran as
+`psql -U "" -d ""` against a cluster that has neither — it could not work, and it is the same
+defect the backup command under [Day-2 operations](#day-2-operations) carried, much further down the
+same document — so this file shipped one defect twice, and the copy on the recovery path is the one
+an operator reaches at the moment it is needed.
 
 If `CREATE EXTENSION` answers `extension "pg_uuidv7" is not available … Could not open extension
 control file`, the **server** does not have the `.so` and the image needs rebuilding
@@ -91,6 +172,200 @@ Other reasons `migrate` exits 1, in rough order of likelihood: `.env` not presen
 changing `.env` afterwards does not change it); and individual statements failing, which the report
 lists with an index and a message — the applier continues past a failure and re-runs it next time,
 so a partial apply is recoverable.
+
+### The database roles
+
+The stack connects to Postgres as **two** roles, and the split is what makes the catalog's
+row-level-security policies do anything.
+
+- **`POSTGRES_USER`** (`crossengin`) is the image's initdb superuser. `extensions`, `migrate` and
+  `app-role` run as it, because they create and alter the catalog, and it owns every table `migrate`
+  creates. Backups run as it too, and must: `pg_dump` as a role the policies confine stops at the
+  first policied table with `query would be affected by row-level security policy` and exits 1.
+- **`POSTGRES_APP_USER`** (`crossengin_app`) is the role the **API** connects as: `NOSUPERUSER`,
+  `NOBYPASSRLS`, owning no table, with `SELECT, INSERT, UPDATE, DELETE` on the catalog's tables and
+  nothing on `meta._meta_migrations` (the applier's bookkeeping, which a role that could write it
+  could use to make the next `apply` skip a statement).
+
+Until this split the API connected as `POSTGRES_USER`, which is a superuser, holds `BYPASSRLS` and
+owns every table — any one of the three makes every policy inert for the session. Tenant isolation
+held anyway, because every store also filters on `tenant_id` itself; the policies are the second
+belt, and a second belt no statement consults is a declaration rather than a control. The API says
+which it got at boot, either way:
+
+```text
+[pg] row-level security: role crossengin_app is confined on all 115 policied table(s) in schema meta — …
+[pg] row-level security: role crossengin BYPASSES the policies on 115 of 115 policied table(s) … — it is a superuser (115) …
+```
+
+The second is a **warning and never a refusal**: every deployment that predates this split connects
+that way and answers correctly, so refusing would break a working deployment to protect the second
+belt.
+
+**The `app-role` service** is a one-shot `psql -f postgres/roles/app-role.sql` that runs as the owner
+on every `up`, after `migrate` and before `api`, for the `extensions` service's reason —
+`/docker-entrypoint-initdb.d` fires only on a volume's first initialisation, and before `meta`
+exists. It creates the role if absent, re-asserts its attributes, sets its password from
+`POSTGRES_APP_PASSWORD`, grants every table `migrate` has created, and sets default privileges for
+one created later by the owner. It then takes `DELETE` back on every table the catalog fences
+against a tenant delete (a restrictive `FOR DELETE USING (false)` policy), so such a `DELETE` from
+the API is refused `42501 permission denied` by name instead of answering `DELETE 0`, which looks
+exactly like an empty table. Its last line reads the result back from the catalog:
+
+```text
+app-role: crossengin_app is ready -- superuser=f bypassrls=f; DML on 122 of 146 catalog tables in meta (DELETE withheld on 24 fenced); owns 0 of them
+```
+
+It **refuses** — exit 3, and `api` does not start — when `POSTGRES_APP_PASSWORD` is empty, still the
+`.env.example` placeholder, under 16 characters, or equal to the owner's password (which is what an
+unset one falls back to), and when the role would bypass the policies anyway: it is a member of
+`POSTGRES_USER` or owns a table in `meta`. Naming `POSTGRES_USER` itself is the opt-out below, not a
+refusal. Each refusal is one
+sentence naming the fix:
+
+```bash
+docker compose logs app-role
+```
+
+**An upgraded deployment lands on the opt-out, not on a refusal.** Its `.env` predates the split and
+has neither line, and both compose services fall back to the owner (`${POSTGRES_APP_USER:-${POSTGRES_USER}}`,
+and the same for the password), so `app-role` prints that the API connects as the catalog owner and
+the API keeps answering as before — with `[pg] row-level security: … BYPASSES` on every boot. That
+is deliberate: an earlier draft refused there, and since Compose recreates a changed container
+before it waits on that container's dependencies, the refusing `up` would have replaced the running
+API with one that never starts. To take the split, add the two lines `.env.example` carries
+(`POSTGRES_APP_USER=crossengin_app`, and a password from `openssl rand -hex 24`) and run
+`docker compose up -d` — no data changes and nothing is migrated. Setting the user and forgetting the
+password is refused by name, because the password would fall back to the owner's and one secret would
+then open both roles. Changing the password later and re-running `up` rotates it.
+
+**Keeping the old behaviour** is a declared choice, made in `.env` and announced twice: set
+`POSTGRES_APP_USER` to the same name as `POSTGRES_USER` and `POSTGRES_APP_PASSWORD` to the same value
+as `POSTGRES_PASSWORD`. `app-role` then creates and grants nothing and prints that the API connects as
+the catalog owner, and the API's boot line says `BYPASSES` on every start — which is the record that
+the choice was made. It is the only spelling of the owner `app-role` accepts; any other route to an
+RLS-bypassing role is one of its refusals above.
+
+**What still needs the owner**, measured against a cluster shaped like this one:
+
+- **Everything the shipped command mounts works as the app role** — the full first-tenant bootstrap
+  below, entity reads and writes, `?q=` search, the hourly checkpoint and integrity passes (both
+  write their rows), the notification drain, the idempotency store and `set-credential`.
+- **`--store pg-columns`** does not: it creates and alters its entity tables at every boot
+  (`CREATE TABLE`, `ALTER TABLE`, `CREATE POLICY`, unique indexes, the `public.ce_unaccent` wrapper),
+  which needs `CREATE` on schema `public` and ownership of the tables it alters. A deployment
+  switching to it connects the API as the owner, or grants the app role `CREATE ON SCHEMA public` —
+  and either way the API then owns the entity tables, so on those tables the store's own `tenant_id`
+  predicates are again the only isolation. `--per-tenant-manifests` on that store additionally
+  creates one schema per tenant, which needs `CREATE` on the database — and the confined app role
+  holds none, so without the next paragraph every tenant's activated manifest is refused
+  (`42501 permission denied for database`, measured) and served from the JSONB fallback.
+  **Set `TENANT_SCHEMA_OWNER=crossengin_tenant_schemas`** (ADR-0491) and the `app-role` step
+  provisions a `NOLOGIN` role that owns the per-tenant schemas and nothing else (`NOSUPERUSER`,
+  `NOBYPASSRLS`, a member of no role, holding `CREATE` on the database and `USAGE` on `public`),
+  grants it to the app role `WITH INHERIT FALSE, SET TRUE`, and moves any `t_<hex>` schema the app
+  role already owns (with its tables) to it. The API then `SET LOCAL ROLE`s to it for the one
+  transaction that applies a tenant's DDL and grants itself `USAGE` and DML on the schema, so it
+  serves a tenant's tables **without owning them** — row-level security now confines it there too,
+  where as their owner it bypassed every policy. The boot line `[tenant-schema] per-tenant schemas
+  are created as and owned by …` asks Postgres whether the API can `SET ROLE` to it and whether it
+  holds `CREATE`, rather than trusting the variable. The step refuses a name equal to the app role or
+  the owner, a role it did not create, and one that has since gained a membership or a table in
+  `meta`/`public`. It needs the app-role split: with `POSTGRES_APP_USER` naming the owner the step
+  provisions nothing, and the API (a superuser then) owns what it creates as before. A session that
+  issues `SET ROLE` to it *is* the schemas' owner, so the confinement holds for the API's ordinary
+  statements and not against one that can issue arbitrary SQL — the same reach the app role had when
+  it owned the schemas itself. Unsetting the variable later leaves the role and its schemas as they are; on
+  Postgres before 16 a membership always carries `SET`, so the app role is made `NOINHERIT` instead.
+- **The Article 17 deletion pipeline** (run by `--tenant-deletion-routes` and `--deletion-runner-ms`)
+  refuses every deletion on a confined session with `rls_would_confine_this_session`, by design: the
+  shared-table erasure asks Postgres before it deletes anything, because a `DELETE` the policies
+  confine reports zero rows while the rows remain, and it refuses rather than signing a proof over
+  data that is still there. (`--tenant-erasure-routes` drops a tenant's own schema, which needs that
+  schema's owner rather than an unconfined session; `--deletion-request-routes` only moves requests.)
+  **Set `DELETION_PGUSER` and `DELETION_PGPASSWORD` in `.env`** and the deletion pipeline — every
+  statement of the erasure, the tombstone and its chain anchor, and the tenant-erasure route's survey
+  and drop — runs on a separate connection as that role, while every request, including the
+  tombstone read route, stays on the confined app role (ADR-0453). Environment only, never a flag.
+  The boot line `[deletion] Article 17 erasure runs as …` says which role, whether it is a superuser,
+  and whether a deletion can complete there — by running the erasure's own probe, which also names a
+  missing or unscoped target table, rather than trusting the variable.
+  **Name the dedicated role, `crossengin_eraser`** (ADR-0458): set
+  `DELETION_PGUSER=crossengin_eraser` and a `DELETION_PGPASSWORD` of its own (`openssl rand -hex 24`),
+  and the one-shot `eraser-role` step provisions it on every `up` as `NOSUPERUSER BYPASSRLS`, owning
+  nothing, a member of no role, and holding exactly what the pipeline's statements use: `SELECT` and
+  `DELETE` on the tables an erasure empties (every tenant-scoped `meta` table the catalog does not
+  fence against a tenant delete, the six it fences against a tenant but the erasure still empties —
+  `meta.crypto_audit`, the three `dr_*` execution and readiness tables, `meta.notification_suppressions`
+  and `meta.slo_enforcement_actions` — plus the boot schema's entity tables); `SELECT` on the two statutory
+  tables it reads for its retention claim (`meta.invoices`, `meta.tenant_credits`), on `meta.tenants`
+  and on `meta.forensic_chain_entries`; and `INSERT` on `meta.tenant_tombstones`,
+  `meta.forensic_chain_entries` and `meta.tenant_lifecycle_events`. Nothing else: no `UPDATE`, no read
+  of `meta.users` or of any other table, and no default privilege, so a table `migrate` adds later is
+  ungranted until the step re-runs. `BYPASSRLS` takes the `DELETE` fences out of play for this role,
+  which is why the absence of a grant is the only thing protecting the retained tables from it. It
+  refuses, by name and before touching a role, a password that is empty, the placeholder, shorter
+  than 16 characters or equal to another role's; a name equal to the app role; **any** membership the
+  role holds (a member of a `SUPERUSER` role can `SET ROLE` to it, a member of the app role or of
+  `pg_write_all_data` inherits `UPDATE` or `DELETE`); and any role that is a member of it (which could
+  `SET ROLE` past row-level security). The grants are recomputed from the catalog on every `up`, so a
+  table `migrate` added since is granted and one fenced since loses its `DELETE`; until that re-run
+  the `[deletion]` boot line names the missing grant and a deletion is refused
+  `table_privilege_missing` before anything is destroyed and handed back for a retry. Its line reads
+  `a dedicated role` at info level, and a role holding more than this — a membership, an owned
+  table, an `UPDATE`, a `DELETE` on a table the erasure retains — reads `broader than the erasure needs` at warning level.
+  **It drops a per-tenant `t_<hex>` schema only through `TENANT_SCHEMA_OWNER`** (ADR-0491).
+  `DROP SCHEMA` needs the schema's owner, so the one membership the step grants it is in that role,
+  `WITH INHERIT TRUE, SET FALSE` — it can drop the schemas and cannot become the role that creates
+  them — and only while that role is still the narrow one `app-role` made: any other membership is
+  still refused, and so is this one once the owner holds more than the per-tenant schemas. It does
+  inherit that role's `CREATE` on the database, which lets it create a schema and nothing in `meta`.
+  The `[deletion]` line asks the same narrowness of Postgres and reads `a dedicated role` with it.
+  Without `TENANT_SCHEMA_OWNER`, on a deployment with `--per-tenant-manifests` (which creates them,
+  on `--store pg-columns`) or `--tenant-erasure-routes` the boot line says it can drop none, the
+  schema-erasure routes answer `503 schema_not_droppable` for an existing schema rather than failing
+  partway, and a deletion of such a tenant is released `preflight/schema_not_droppable` before
+  anything is destroyed (ADR-0477). The owner (`POSTGRES_USER`) still works
+  for all three surfaces and the step leaves it alone, but in the official image it is a
+  **superuser**, so a compromise of the internet-facing `api` process then yields the whole database
+  server (`COPY … TO PROGRAM` included); the boot line warns of it on every start.
+  **Unsetting or renaming `DELETION_PGUSER` retires the role the step provisioned** rather than
+  leaving a `LOGIN BYPASSRLS` credential behind: the step marks the role it creates, and on the next
+  `up` any marked role the variable no longer names is made `NOLOGIN NOBYPASSRLS` with every grant
+  revoked (not dropped, which is irreversible). Naming it again re-adopts it.
+  Unset, a deletion refused for a cause the deployment can fix *before anything is destroyed* (a
+  confined role, a missing table) releases its request back to `verified` — the refusal recorded in
+  `last_attempt_refusal`, the deadline unchanged, the tenant still `pending_deletion` — so it is
+  retried once the cause is fixed, without the data subject resubmitting — no sooner than the backoff
+  in `retry_not_before` (one minute, doubling per release up to an hour, ADR-0458, and never past the
+  point a day before the deadline), and ahead of any request with a later deadline once it has
+  elapsed. The read route shows `lastAttemptRefusal`, `releaseCount` and `retryNotBefore`;
+  `lastAttemptRefusal` is shown only when it is a list of refusal codes, and is otherwise withheld
+  with `lastAttemptRefusalWithheld: true`. A refusal raised after the
+  erasure has begun deleting is rejected, as before, because retrying it would repeat a full erasure
+  and rollback on every runner tick. None of the deletion flags is on the shipped command.
+- **The job fleet is on and needs no owner connection** (`--workflow-workers`, `--schedule-ms`,
+  `--emit-entity-events`, all on the shipped command). The worker claims one tenant at a time under
+  that tenant's own context (ADR-0440), so the confined `crossengin_app` role runs jobs; the boot
+  line says so. Five of `erp-core`'s fourteen jobs run (overdue invoices, inventory reorder,
+  depreciation, sales order → invoice, work order completion) and every write they make goes through
+  the same grants, guards, ledger effects and audit row a person's does, as `--job-actor-role`
+  (`erp_admin`). The timer and activity workers still print `no_definitions` and stay off, because
+  no workflow definition is authored on a stock deployment, and `--workflow-cancel-role` is not on.
+  A run that fails raises one inbox notice to the workspace's administrators naming the remedy, and
+  `--unusual-entries-scan-hours 24` runs the Review page's rules daily and tells its reviewers about
+  new findings (ADR-0500); both are delivered by `--notification-drain-ms`.
+- **The `rekey` and `replay --all-tenants` subcommands** run as the owner by design — the first
+  refuses a confined session, because a confined session would count zero rows to re-encrypt beside
+  a key generation it is about to destroy, and the second is an owner-only diagnostic. Pass the
+  owner's connection to that one command:
+
+```bash
+docker compose exec \
+  -e PGUSER="$(grep '^POSTGRES_USER=' .env | cut -d= -f2-)" \
+  -e PGPASSWORD="$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)" \
+  api node apps/operate-server/dist/bin/operate-server.js rekey --plan --tenant <id> --confirm-tenant <id>
+```
 
 ## Create your first tenant
 
@@ -120,15 +395,18 @@ makes the key a **person** rather than a service account:
   preference routes refuse it outright rather than handing two keys one shared identity,
   and the notification inbox is per-recipient so it comes back empty. This is the right
   shape for the bootstrap key in `.env.example`: an operator, not a tenant user.
-- `token:cashier:<tenant-uuid>:<user-uuid>` — names a principal, resolves as a `user`, and
+- `token:ap_clerk:<tenant-uuid>:<user-uuid>` — names a principal, resolves as a `user`, and
   the per-person surfaces work. That `<user-uuid>` must be a real `meta.users.id`.
 
-To create one, mount the registry: add `--platform-user-routes` and at least one
-`--platform-user-role` to the `api` command in `docker-compose.yml` (the grant is
-fail-closed — with no role nothing is mounted at all, and the API says so at boot).
-It is deliberately a *different* grant from `--platform-admin-role`: the people who may
-create tenants need not be the people who may mint the identities inside them. The calls
-below use the bootstrap key, so they assume `--platform-user-role platform_admin`.
+The registry that creates one is mounted: `--platform-user-routes --platform-user-role
+platform_admin` is on the `api` command. It was *not*, for as long as this section has
+existed — the compose file's own comment named the flag and the command did not pass it,
+so every reader of this page was told to POST to a route their stack did not serve. The
+grant is fail-closed, so with no `--platform-user-role` nothing is mounted at all and the
+API says so at boot; it is deliberately a *different* grant from `--platform-admin-role`,
+because the people who may create tenants need not be the people who may mint the
+identities inside them. The calls below use the bootstrap key, which is why the shipped
+value is `platform_admin`.
 
 ```bash
 # Provision the principal and its tenant membership in one call. `id` is accepted — and is
@@ -137,14 +415,14 @@ below use the bootstrap key, so they assume `--platform-user-role platform_admin
 curl -sS -X POST https://api.erp.example.com/v1/platform/users \
   -H "x-api-key: $ADMIN_TOKEN" -H 'content-type: application/json' \
   -d '{"user":{"id":"<user-uuid>","email":"ana@acme.example","displayName":"Ana"},
-       "membership":{"tenantId":"<tenant-uuid>","primaryRole":"cashier","status":"active"}}'
+       "membership":{"tenantId":"<tenant-uuid>","primaryRole":"ap_clerk","status":"active"}}'
 
 # Or grant a membership to an existing principal (the tenant comes from the path, never
 # the body). `status` has no default: "active" grants access now, "invited" only promises
 # it, and only an active membership resolves as a notification recipient.
 curl -sS -X POST https://api.erp.example.com/v1/platform/tenants/<tenant-uuid>/members \
   -H "x-api-key: $ADMIN_TOKEN" -H 'content-type: application/json' \
-  -d '{"userId":"<user-uuid>","primaryRole":"cashier","status":"active"}'
+  -d '{"userId":"<user-uuid>","primaryRole":"ap_clerk","status":"active"}'
 ```
 
 The rest of the surface is `GET /v1/platform/users` and `/users/{id}`,
@@ -192,20 +470,116 @@ time, so there is no set to check at boot.
 
 ## Going to production (auth)
 
-The api-key above is a simple shared secret — fine to bootstrap, but for real
-end-users switch `operate-server` to JWT/JWKS by adding these args to the `api`
-service `command` in `docker-compose.yml`:
+**End users sign in with the credential login, and that is already on.** The shipped `api`
+command passes `--credential-login` with `--jwt-issuer` and `--jwt-audience`: the API mints its own
+EdDSA session token at `POST /v1/auth/token` and verifies it on every request, and the UI's
+`/login` is that route. There is nothing to switch to for real end users — see
+[The UI has a login](#the-ui-has-a-login). The bootstrap api-key stays what it is: the credential
+the five bootstrap calls use.
 
-```
---jwks-url https://your-idp/.well-known/jwks.json --jwks-refresh-ms 300000
---jwt-issuer https://your-idp --jwt-audience crossengin-api
-```
+**`--jwks-*` is not a federated-login route, and this section used to say it was.** It told you to
+add `--jwks-url https://your-idp/.well-known/jwks.json` plus a second `--jwt-issuer` and
+`--jwt-audience`, which does not boot beside `--credential-login`
+(`--credential-login and --jwks-url are mutually exclusive`), and the duplicated issuer and audience
+are last-wins on argv, so they silently change what the login's own tokens assert. What the three
+JWKS flags actually are is a way for an **API client** holding its own Ed25519 key to call this API
+with a token it signed itself, and they have preconditions a standard identity provider does not
+meet:
 
-Keep a single `platform_admin` API key only for the console. See
-`operate-server --help` for the full flag surface (SLO enforcement, audit chain,
+- **EdDSA (Ed25519) only.** A token whose header says anything else — RS256, which OIDC makes the
+  default — is refused `401 … credential_malformed` before any key is looked up, and a remote JWKS
+  keeps only `kty: OKP, crv: Ed25519` entries, dropping RSA and EC keys without a word. Most hosted
+  IdPs sign RS256, so pointed at one of them every request is a 401.
+- **One issuer and one audience.** `iss` must equal `--jwt-issuer` and `aud` must equal
+  `--jwt-audience` — the same pair the login mints with, since there is one of each on the command.
+  A token naming another issuer is `issuer_mismatch`.
+- **`sub` and `tenant_id` are required.** A token missing either, or carrying an empty one, is
+  refused `401 … required_claim_absent`, like a missing `exp`, `iss` or `aud`. Without `sub` every
+  such token resolved to one shared principal; without `tenant_id` the caller's own `x-tenant-id`
+  header chose the tenant (ADR-0098's recorded decision, which is now opt-in). `--jwt-optional-claim
+  sub` / `--jwt-optional-claim tenant_id` restore the old behaviour, and the boot line names what
+  each relaxation costs.
+- **`scope` is read as role names, except platform roles.** The first is the primary role and the
+  rest are secondary, so an IdP's `openid profile` scopes are read as roles. A scope naming a role
+  any platform `--*-role` flag grants (`platform_admin` on the shipped compose) is **removed** from a
+  token this deployment's own login key did not sign, so an IdP cannot grant tenant provision or
+  deletion; `--idp-platform-roles` lets it, and the boot line says which is in force.
+- **`--jwks-url` cannot be combined with the login at all**, and `--jwks-key` / `--jwks-file` can —
+  but then the login's revocation check stays on, and it refuses any token subject with no active
+  membership. A key-holder's `sub` must therefore name a provisioned `meta.users` id with an active
+  membership in the tenant it acts in, or every request is a 401.
+- **The UI has no way to present a third-party token.** It signs people in with the
+  email-and-password form or with single sign-on below, and both end in this deployment's own
+  session token, so none of this changes how people log in.
+
+### Single sign-on (OIDC)
+
+**A tenant's people can sign in with their own identity provider over OpenID Connect** (ADR-0490).
+The provider is asked who the person is, once; the API verifies the ID token it returns and then
+mints **its own** session token through the same mint the password login uses, so nothing on the
+request path ever trusts a provider's token. **SAML and SCIM are not built**, and neither is
+sign-up by SSO: a sign-in reaches only a person you have already provisioned with an active
+membership (the five bootstrap calls), matched by the **verified** email address the provider
+asserts. Off by default; three flags and one secret turn it on.
+
+1. **The secret, in `deploy/.env`.** `OIDC_SSO_SECRET` seals each tenant's client secret at rest
+   and the short-lived state a browser carries to the provider and back, under keys derived per
+   tenant. 32+ random bytes, generated as `.env.example` shows; the compose file forwards it. A
+   weak or placeholder value refuses boot by name. Changing it later makes every stored client
+   secret unopenable, so re-`PUT` each tenant's provider after a rotation.
+2. **The flags, on the `api` command**: `--oidc-login`, `--oidc-redirect-uri
+   https://<your domain>/api/auth/oidc/callback` (the **web app's** URL — the `{$DOMAIN}` site, not
+   `api.`; plain `http` is refused except on a loopback address), and `--oidc-admin-role
+   platform_admin` for whoever may configure providers. `--oidc-login` needs `--credential-login`
+   and `--store pg`, which the shipped command already has. The boot log says
+   `[auth] oidc login: serving …` or names what is missing.
+3. **Register the client at the provider** as a *web* application using the authorization-code
+   flow, with exactly that redirect URI and the `openid email profile` scopes. A confidential
+   client (with a secret) is the default; a public client (PKCE alone, no secret) works too.
+4. **Configure the tenant**, with the bootstrap api-key or an operator session:
+
+   ```bash
+   curl -X PUT http://127.0.0.1:8787/v1/platform/tenants/<tenant-id>/oidc-provider \
+     -H "x-api-key: <the token half of OPERATE_ADMIN_API_KEY>" \
+     -H 'content-type: application/json' \
+     -d '{"issuer":"https://login.example.com","clientId":"<client id>","clientSecret":"<client secret>","allowedEmailDomains":["example.com"]}'
+   ```
+
+   The API fetches the issuer's discovery document before saving, so a typo is a 422 now rather
+   than a failed sign-in later. `clientSecret: null` makes the client public; leaving it out keeps
+   the stored one, but only for the same issuer and client id. `GET` shows the configuration
+   (never the secret); `DELETE` removes it. Every change is audited. Put the client secret in the
+   request body, not on a command line anyone can read with `ps`: `-d @file` works.
+5. **People sign in** on `/login` → *Sign in with single sign-on*, with the workspace slug.
+
+What is refused, all with one identical 401 so the response says nothing about which step failed
+(the reason is in the API's log): an ID token whose signature, issuer, audience, expiry, nonce or
+`at_hash` does not verify — `none` and `HS*` included; an address the provider does not mark
+`email_verified: true`; a domain not in `allowedEmailDomains`; a person with no `meta.users` row or
+no active membership in that tenant (nobody is created by a sign-in); and a provider account that
+asserts an address already linked to a **different** account at the same issuer, because an address
+reassigned at the provider must not hand over the account. An unknown workspace, one with no
+provider, and a deleted one all answer the same 404 at the start.
+
+Provider notes, from each one's documentation and **not tested against them here** — the live run
+used a local provider:
+
+- **Google** — issuer `https://accounts.google.com`, register an *OAuth client ID* of type *Web
+  application*. Its ID tokens carry `email_verified`. A Google account can be made for any address
+  its holder can receive mail at, so a sign-in proves control of the address and not membership of
+  your organisation: list only domains you control in `allowedEmailDomains` (it is required), and
+  remember the person must also be provisioned here before a sign-in reaches anything.
+- **Okta** — issuer `https://<your-org>.okta.com` (or a custom authorization server's URL), an OIDC
+  *Web Application* integration. `email_verified` arrives with the `email` scope.
+- **Microsoft Entra ID** — issuer `https://login.microsoftonline.com/<tenant-id>/v2.0`. **Expect
+  every sign-in to be refused until you check this**: Entra's ID tokens do not carry
+  `email_verified` by default, and an address the provider does not say it verified is refused
+  rather than trusted.
+
+See `operate-server --help` for the full flag surface (SLO enforcement, audit chain,
 checkpoints, billing, marketplace, etc.) — add the flags you want to the `api` command.
 
-Three things the boot log tells you about this deployment's exposure, which are worth
+Four things the boot log tells you about this deployment's exposure, which are worth
 reading once after the first `up`:
 
 - **`[auth] api-key specs: …`** — where the specs came from. A spec's token *is* a
@@ -216,8 +590,35 @@ reading once after the first `up`:
 - **`[pg] database channel: PGSSLMODE=…`** — what the database wire promises. It carries
   `app.current_tenant_id`, which is the whole tenant-isolation boundary, on every query.
   Inside this compose stack the hop is a private Docker network and the default `prefer`
-  is reasonable; the moment the database is anywhere else, `PGSSLMODE=verify-full` is the
-  only mode that validates its certificate. `require` encrypts and authenticates nothing.
+  is reasonable — it offers TLS first and falls back to the clear once per pool, saying which
+  in a `[pg] PGSSLMODE=prefer negotiated …` line on first use. The moment the database is
+  anywhere else, `PGSSLMODE=verify-full` checks its certificate and that it names `PGHOST` —
+  an IP address included, which node-postgres on its own checks against `localhost`;
+  `verify-ca` checks the chain and not the hostname and needs `PGSSLROOTCERT`. Point
+  `PGSSLROOTCERT` at your provider's root certificate file (a private root such as
+  Supabase's or RDS's) and node then trusts **only** that root; leave it unset and
+  `verify-full` uses node's bundled CA store. `require` encrypts and authenticates nothing,
+  and ignores `PGSSLROOTCERT` (libpq would verify the chain there; this binding does not, and
+  the boot line says so).
+- **`[indexes] declared indexes on --store …`** and **`[indexes] declared index pass: …`** —
+  the manifest's `field.indexed` and `entity.indexes`, built as indexes (`erp-core`: 158 on the
+  JSONB table, each a partial index for its own entity; 159 on the column store, where a
+  reference column is indexed whether or not it is declared, because a parent delete checks the
+  child through it). The API owns no table, so on `--store pg` it only looks; `absent` means the
+  `document-indexes` step has not run since the manifest changed. A missing lookup index changes
+  how fast a list answers, never what it answers. Measured at 100k–200k rows: a filtered,
+  sorted list went from 22 ms to 0.6 ms and a parent delete's foreign-key check from 13 ms to
+  0.2 ms. A column-store table created before this keeps its old `idx_<table>_tenant` index,
+  which the primary key `(tenant_id, id)` already serves; it is left in place, and
+  `DROP INDEX CONCURRENTLY` removes it.
+- **`[retention] …`** — whether the four operational tables that only grow are pruned:
+  `job_runs`, `gateway_pipeline_executions`, `rate_limit_decisions`, `notification_dispatches`.
+  Off unless `--retention-sweep` is passed, because it deletes rows a deployment keeps today (an
+  in-app notice older than the period leaves its inbox). With it: hourly, per tenant, in batches,
+  defaults 90/30/30/365 days, each changeable with `--retention <table>=<days|off>`. A job's newest
+  run is never pruned (the cron scheduler reads it to avoid running the job twice), and nothing
+  unfinished is. Platform-scope gateway and rate-limit rows are not pruned by the API's confined
+  role — the line says `confined` — so on this stack they still grow; the owner can delete them.
 - **`[cursor] cursor disclosure: …`** — whether a caller can read a classified field's
   value out of an entity-list cursor. The keyset cursor carries the plaintext of every
   declared sort key, and the response body's redaction is a different code path that does
@@ -225,6 +626,27 @@ reading once after the first `up`:
   the same response just withheld. `erp-core` has one such field
   (`Employee.work_email`, `pii`), so this line says `plaintext_disclosing` until
   `CURSOR_ENCRYPTION_SECRET` is set, and names the field either way.
+- **`[ai-design] tenant pseudonym: …`** — whether the AI Architect's model provider can
+  tell tenants apart (only with `--ai-design`). `CURSOR_ENCRYPTION_SECRET` has a second
+  purpose (ADR-0456): it keys the opaque per-tenant id sent as Anthropic `metadata.user_id`,
+  as `safety_identifier` on `api.openai.com`, or as the `user` field on an OpenAI-compatible
+  server (ADR-0461 — the line names which), so a vendor can attribute abuse to one tenant
+  without learning the tenant id. `keyed` means it is sent; `absent` means the secret is
+  unset and no tenant identifier is sent at all — never the raw id; `off` means
+  `--ai-tenant-pseudonym off` was passed, which sends none while the secret goes on sealing
+  cursors. Rotating the secret therefore also gives every tenant a new identity at the
+  vendor, resetting its per-tenant abuse history, which is a cost beside the cursor 400 to
+  weigh before rotating. When a vendor reports a flagged request by its `ctp_…` id,
+  `docker compose exec api node apps/operate-server/dist/bin/operate-server.js
+  ai-pseudonym-lookup <ctp_…>` names the tenant (it reads the secret from the container's
+  environment and prints it nowhere).
+- **`[read-state] per-viewer notification read state mounted for roles: …`** — who gets a
+  real unread count. This is not an exposure line but a *silence* line, and it is here
+  because the failure is invisible from the UI: the client catches a refusal and falls back
+  to counting recent notices, so a role that is not on this line renders a plausible badge
+  that cannot tell read from unread. The compose grants `erp_admin` and `platform_admin`: the
+  role the bootstrap below actually hands out, and the erp-core role that same walkthrough names
+  for somebody who is meant to *use* the ERP. A third needs another `--read-state-role`.
 
 ### The UI has a login
 
@@ -239,25 +661,92 @@ a `middleware.ts` that redirects a cookie-less page request and answers a cookie
 cookie is only a hint — the API verifies the token on every request, so a forged or expired
 one is a 401 from the API rather than something the browser layer decides.
 
-Three things to know before you expose it.
+Four things to know before you expose it.
 
-**Set the two secrets.** `CREDENTIAL_PEPPER` and `OPERATE_TOKEN_SIGNING_KEY` are required,
-and `.env.example` says what each is for and how to generate it. The boot line is
+**Set the two login secrets.** `CREDENTIAL_PEPPER` and `OPERATE_TOKEN_SIGNING_KEY` are
+required, and `.env.example` says what each is for and how to generate it. The boot line is
 `[auth] credential login: enabled (kid login-v1, public key …)`; if it says `refused`,
 nobody can log in and the reason names the variable.
 
-**Create the first user by hand.** There is no mail channel in a fresh deployment, so there
-is no "forgot password" and no self-service sign-up. `.env.example` has the three commands:
-provision a user, grant it a membership in a tenant — which is what decides the role every
-session of theirs carries — then `set-credential`. The password comes from the environment
-and never from argv; the subcommand refuses `--password` by name and says why.
+**And set the chain's.** `AUDIT_CHAIN_SIGNING_KEY` is the Ed25519 seed the forensic chain
+signs with, and it is the only route to it: there is no flag, because a private key must not
+travel on argv (ADR-0301) and a file in `deploy/` is baked into a pushable image layer. One
+variable and not two — the public half is derived, because node builds a key from the private
+half and silently discards an inconsistent public one, so a pair stated twice can be stated
+wrongly and the only symptom is a signer that announces one fingerprint while signing under
+another. The boot line is
+`[audit-chain] audit chain: enabled (key <fingerprint>, …, from env_only)`; without the
+variable the two hourly chain passes print one warn line each and skip, and every audited row
+is written **unanchored**. **Back it up.** It is the only thing that can verify the entries
+written under it, so losing it leaves a trail nothing can check; rotating it is possible and has
+one step that cannot be skipped — see [Rotating the audit-chain key](#rotating-the-audit-chain-key).
 
-**A session's role is frozen until it expires.** The role is read from the membership at
-login and stamped into the token, and nothing re-reads the directory per request. So
-revoking or downgrading a membership takes effect at the next login, within
-`--session-token-ttl` (one hour by default; lower it if that window matters to you). The
-same is true of suspending a user. If you need a session cut off now, rotate
-`OPERATE_TOKEN_SIGNING_KEY` — that invalidates every session at once.
+**One boot line on a fresh stack is an error and is correct.** `--tenant-status-gate` is a
+default now, and it surveys the tenants your api-key specs name before the first request:
+
+```
+[tenant-status] 1 configured API-key tenant(s) have no meta.tenants row and EVERY request
+from them will be refused 403: 00000000-0000-4000-8000-000000000000
+```
+
+That is the placeholder uuid in `OPERATE_ADMIN_API_KEY`, and it has no row because the tenant
+id is **minted by the server** — there is no way to name a tenant that does not exist yet. The
+key is a platform-routes credential and `/v1/platform` is exempt from the gate, so the
+bootstrap below still runs and the console still works. Do not read the line as the default
+having broken the deployment; it goes away when a key points at a provisioned tenant. What the
+gate buys is the other case: before it, an api-key naming a placeholder tenant *with an ERP
+role* was served **200**, writing records under a `tenant_id` with no parent row.
+
+**Create the first user by hand — but not with a shell.** There is no mail channel in a fresh
+deployment, so there is no "forgot password" and no self-service sign-up: somebody has to make
+the first account deliberately. `.env.example` has the five commands and every one of them is a
+`curl` against `127.0.0.1:8787` — create the tenant, create the user, grant a membership (which
+is what decides the role every session of theirs carries), set the password, log in.
+
+This paragraph used to say the first password was a shell step, and gave the reason as: the
+console sets a password over HTTP, and reaching that route needs a session, which needs a
+password. **That reasoning expired when ADR-0364 shipped the operator route**, and it had been
+false since: `POST /v1/platform/users/{id}/credential` is authorised by the
+`--credential-admin-role` *grant*, which the shipped compose passes, and the credential that
+satisfies it is `OPERATE_ADMIN_API_KEY` — an api-key, not a session. Measured on a stack holding
+no password anywhere: that call answers 200 with `x-api-key` alone. `set-credential` remains the
+answer for a deployment that grants no credential-admin role, and it is the only path that works
+with the API refusing requests; it is no longer the only path for this one. The password comes
+from the environment and never from argv either way; the subcommand refuses `--password` by name
+and says why.
+
+**Every user after the first is a console step** — see *The console* below. Until ADR-0364 that
+was not true of any of them: `--platform-user-routes` mounted ten identity routes and the one act
+that makes them usable had no route at all, so onboarding broke at step 3 of 4 and a
+`docker compose exec` was mandatory per person.
+
+**And the documented bootstrap was one step short of runnable until now.** Every version of it
+omitted creating the tenant, so the membership call — step 3 of 5 — answered
+`422 cannot grant a membership: meta.tenants has no row for the id this grant names` on every
+fresh deployment, and there was no documented source for the `<tenant-uuid>` it wanted. The
+tenant id is **minted by the server** (`POST /v1/platform/tenants` takes `{slug, name}` and
+rejects an `id` key), which is also why `OPERATE_ADMIN_API_KEY`'s tenant uuid is a placeholder
+that can never name a real tenant — and why `/v1/platform` is exempt from the tenant-status gate.
+
+**What ends a session, and how fast.** The membership's primary role *and its secondary roles*
+are read at login and stamped into the token, so *granting* or *changing* a role takes effect at
+that person's next login. *Taking access away* does not wait for the token to expire: a
+**revoked** membership stops working within **30 seconds** (the membership directory's cache,
+ADR-0381), a **suspended** user's sessions end at once, and setting or changing a password ends
+that user's other sessions (ADR-0448). If you need *every* session cut off now, rotate
+`OPERATE_TOKEN_SIGNING_KEY`.
+
+Secondary roles are additive and were inert before ADR-0369: the membership form accepted
+them, stored them and showed them in the Members panel, and the session carried the primary
+alone. A principal now holds the union of its roles, so the usual answer to "this person
+administers tenants *and* works in the ERP" is one membership with
+`primaryRole: platform_admin` and `secondaryRoles: ["erp_admin"]` — measured on `erp-core`,
+that reaches 250 of 255 (entity, operation) pairs where `platform_admin` alone reaches 0.
+Two consequences worth knowing. A role name may not contain a space (the token's scope claim
+is space-delimited, so the grant is refused with that reason). And an **api-key** carries
+exactly one role whatever the membership says — `--api-key key:role:tenant` has one role
+field and names no person, so there is no membership to read a list from; if a key needs two
+roles, declare a manifest role that inherits both.
 
 A wrong password locks the account after `--login-lockout-attempts` tries (10 by default)
 for `--login-lockout-seconds` (15 minutes). That bounds guessing against one account and
@@ -266,6 +755,339 @@ accounts — for which there is no per-IP limit available here: behind Caddy eve
 arrives from the same container address. It also means anyone who knows an email address can
 lock that user out for the window, which is why the window lapses rather than being
 permanent and why `set-credential` clears a lock.
+
+### The console
+
+Once you can log in, `https://$DOMAIN` is where the deployment is operated. What is reachable,
+and what is not:
+
+| Where | What you can do |
+| --- | --- |
+| **Platform → Tenants** | List, filter by status, create. Open one to see its record and to suspend / archive / reactivate it — each needs a typed **reason**, which lands in the tenant's permanent lifecycle trail. |
+| **Platform → Tenants → one tenant** | Grant a membership (user id, primary role, optional secondary roles, and a status you must choose), activate or revoke one, and see every member of that tenant. The secondary roles are additive and take effect at that person's next login — they were accepted and inert before ADR-0369. **Create starter chart of accounts** gives an active tenant the 21 ledger accounts it lacks and points its unset finance account-code settings at them (ADR-0465). It never replaces an existing account or a chosen setting, and points a setting at an account the tenant already had only if that account has the chart's type and is active and postable; otherwise the report names the setting for the tenant's admin to choose. It is how a tenant created here or by `onboard-tenant.sh` with `NO_STARTER_CHART=1` gets a chart. It writes as `--job-actor-role`, which needs `LedgerAccount` create: a `403 forbidden` on every account means that flag, not your grant. |
+| **Platform → Users** | List every `meta.users` row with a per-status census, filter by status or by exact email address, provision a new one, and open one to suspend / reactivate / retire it. |
+| **Platform → Users → one user** | **Set their password.** This is the route that did not exist before ADR-0364 and the reason onboarding needed a shell. It cannot be aimed at yourself. |
+| **Platform → Design Reviews** | Approve or reject a manifest the Architect designed, with a field-level diff. This page used to 404: the routes behind it mount on `--design-review`, which the compose did not pass. It does now, via `--require-design-review`. Five of the manifest's **seventeen** sections get an itemised layer; the other twelve — `jobs` and `views` among them, and both *are* served — appear in the section census instead, which says *that* they changed and grades it, without saying what inside them changed. |
+| **Platform → Incidents** | List every declared incident (filter by status or severity), declare one by hand, and open one to assign the on-call roles, change its severity, add a note, move it through the lifecycle and close it. Each status the incident can move to is shown with what the contract still needs, so a button is disabled with its reason rather than answered with a 422. A **sev1 or sev2** incident needs two things first, and both are here: an **external-communication attestation** (a status-page URL or ticket, recorded with you as the attester — the platform runs no status page, so this is your statement that customers were told, not a page it publishes), and to close, a **postmortem** drafted, reviewed by two people who did not write it, published and attached. Before ADR-0486 no route existed, so an incident could only be cancelled automatically and a sev1 or sev2 one never closed. Needs `--incident-role`, which the compose passes for `platform_admin`. Every change is recorded in the audit trail at platform scope, and a change made against a stale copy is refused with a 409 — reload and look before trying again. |
+| **AI Studio** (`/setup`) | Describe a business in prose and have the Architect design a manifest for it. Activating one **merges it over this deployment's pack** — before ADR-0368 it replaced the pack outright, so a design with four entities took the other forty-seven away from that tenant. Activation now requires a platform reviewer's approval. It does **not** create typed Postgres tables on `--store pg`; the new entities live in the shared JSONB record table. |
+| **Notifications** (`/notifications`) | Every in-app notice this deployment delivered to you, each marked read, unread or **Unknown**, with per-notice and mark-all-read. The sidebar badge points here and nowhere else — it used to hang off AI Studio, which renders only review decisions and digests, so a badge counting every unread notice led to a page showing a subset of them. A digest's rendered body and a decision's notes are still read in AI Studio; this page links there. |
+| **/account** | Change your own password. Needs the current one, so it is the one credential act that needs no grant. |
+
+Six things it does **not** do, so you know where the edges are — the first four by design, the
+last two because the surface is unbuilt:
+
+- **Email search is exact, not partial.** `?email=` is matched whole and case-folded, because
+  `meta.users.email` is UNIQUE so an equality is one index lookup where a substring search is an
+  unindexed scan of the table. You can find an address you know; you cannot find one you
+  half-remember. Page, or open a user by id.
+- **No "which tenants is this user in" view.** Memberships are reached from the tenant, never
+  from the user, because that read has no tenant to scope by and would be correct as the
+  table's owner and empty as anything else. The user page says so and links back.
+- **No role dropdown when granting a membership.** The valid roles come from the tenant's
+  resolved manifest and no route serves the list, so the field is free text — but the grant *is*
+  checked against it, and a role the manifest does not declare comes back on the response named
+  beside the ones it does, in the panel and in the audit trail. It is still accepted and stored,
+  and it still grants nothing at serve time: a per-tenant manifest may declare roles the boot
+  pack does not, so this warns rather than refusing. The warning now offers the declared names
+  for a **secondary** role too, which it withheld before ADR-0369 because re-granting one with a
+  declared name bought nothing.
+- **No database browser and no SQL.** A tenant's records are served by that tenant's own
+  compiled gateway, under that tenant's field grants, classification and redaction. A
+  platform-level reader would be a second path to the same rows with none of that applied.
+- **Spreadsheet import is CSV only, and there is still no bulk write route.** With
+  `--record-import` (passed by the shipped compose) the console's **Import** page reads a
+  comma-separated file (up to 1 MiB and 2,000 rows; an `.xlsx` workbook is refused — export the sheet as CSV), proposes which column goes
+  to which field, and previews every row through the create route's own checks before anything is
+  written (ADR-0497). The rows are then written by **your own** `POST` per record, from the browser,
+  each with an `Idempotency-Key` derived from the file and the row — so the hazards in
+  [Loading existing records](#loading-existing-records) apply to it as to any script, and closing
+  the page mid-import leaves the rows already posted. There is no server-side batch endpoint.
+- **No file upload control.** A `file` field (an expense's receipt, say) holds the id of an
+  uploaded file, and with object storage configured the API serves the whole upload flow at
+  `/v1/files` — see [Object storage](#object-storage). The console has no upload button: on a
+  record form a `file` field is a text box that takes a file id, so attaching one from the UI means
+  uploading through the API first.
+
+Setting someone's password needs `--credential-admin-role` on the `api` command; the shipped
+compose grants it to `platform_admin`. Without it the panel says so and names
+`set-credential` as the shell path, rather than failing as though the user were missing.
+
+Three limits of that panel are worth knowing before you use it:
+
+- **It cannot be aimed at the person using it** (403 `self_not_permitted`), because it does not ask
+  for the current password — so aiming it at yourself would replace your own credential without
+  proving you hold it, which is what a stolen browser session would do. Change your own at
+  `/account`. One caveat, which is honest rather than reassuring: that check compares the caller's
+  principal id to the target's, and the **bootstrap api key names no person** — a
+  `token:role:tenant` spec resolves to a service account on a shared placeholder id — so for that
+  credential there is no "yourself" to refuse, and nothing for the check to protect either, since a
+  service account has no password to take over. It bites where it matters, which is a signed-in
+  person using the console.
+- **A retired user is refused** (403 `user_not_active`). `deleted` has no transition back to
+  `active`, so a password set then could never be used by anybody.
+- **A suspended user succeeds and says so.** The password is written and the response says logging
+  in is still refused until you reactivate them — setting one ahead of a reactivation is a real
+  workflow, and an unqualified "credential set" for an account the login rejects outright would be
+  a success message for a password that does not work.
+
+**The API also answers on `127.0.0.1:8787`** on the VM itself, which is where the bootstrap curls in
+`.env.example` go. That publish is loopback-only on purpose: it is reachable by exactly the people
+who can already run `docker compose exec`, and it means creating the first user does not wait on DNS
+or on Caddy holding a certificate. The same API is at `https://api.$DOMAIN` from anywhere else.
+
+### Loading existing records
+
+The console's import (`--record-import`, above) and a script are the same thing to the server: one
+`POST` per record. What either meets, each measured against a running server
+(`--store pg`, the shipped default, unless it says otherwise):
+
+- **A re-run of a declared `unique` value is refused — once the `document-indexes` step has run.**
+  On `--store pg` the indexes are built by that one-shot owner step before the API starts (the API
+  owns no table, so it cannot build them itself), and from then on a second
+  `POST /v1/warehouses` with the same `code` answers **409** `unique_violation` naming the field,
+  exactly as `--store pg-columns` does (ADR-0423). Read the `[unique]` boot line before loading: it
+  says `N of N enforced` when every index is in place, and when one is not it lists each field as
+  `withheld (<reason>)` with its remedy — `index_not_owner` means the step has not run, and
+  `existing_duplicates` means rows already in the table share a value. **A withheld field still
+  duplicates**: both `POST`s answer **201**, and a duplicated invoice that is then sent posts to the
+  general ledger **twice** — two journal entries carrying one entry number.
+- **An `Idempotency-Key` protects a re-run for 24 hours and no longer.** Within that window a
+  repeated key answers the original status and body with `x-idempotent-replay: true` — except a
+  body over 256 KiB, which is not retained and is answered empty with
+  `x-idempotent-replay-body: not-retained`. Only a success (below 400) is recorded: a refused or
+  failed request frees the key, so its retry executes. A retry sent while the first is still running
+  gets **409** with `retry-after`, and on a `POST`, `PUT`, `PATCH` or `DELETE` a key must be 8–255
+  letters, digits, `_`, `.`, `:` or `-` (else **422**; on a read the header is ignored).
+  The record expires after 86,400 seconds and no flag changes that, so a re-run a day later
+  executes every create again.
+- **A caller-supplied `id` is kept, and re-sending it is a 409.** That is the only way to preserve
+  references between imported records. It must be 1–200 letters, digits, `_` or `-` (else **422**
+  `record_id_malformed`), and a second `POST` with an `id` that already exists answers **409**
+  `id_conflict` and leaves the first record untouched. Two concurrent `POST`s of one new `id` can
+  both pass that check, and the loser answers **409** `id_conflict` too, from the database's
+  refusal rather than the check (ADR-0474).
+- **Only the entity's declared fields may be sent.** A key the manifest does not declare is **422**
+  `field_not_declared`, and a field the server writes — `tenant_id`, `created_at`, `updated_at`,
+  `created_by`/`updated_by` on an auditable entity, and a booking rate, withholding total or
+  `paid_at` a posting stamps — is **422** `field_server_owned`. Timestamps from the source system
+  cannot be preserved in those columns; carry them in a field the entity declares.
+- **A caller-supplied sequence number is kept and the allocator does not move.** Importing
+  `quote_number: QUO-2026-00010` while the allocator stands at `…00009` means the next quote created
+  without a number is handed `…00010` again. Where the field's unique index is in place — on
+  `--store pg-columns`, and on `--store pg` once `document-indexes` has run — that create answers
+  **500** with the fixed body rather than **409**, because the clashing value was the allocator's and not the
+  caller's (`write_failed` in the body, the cause in `docker compose logs api`); where the index is
+  withheld it is a **silent duplicate**. No route moves an allocator, so import numbered history
+  first and expect the clash, or leave the number unset and let the allocator assign it.
+- **The bootstrap api-key cannot write a single record.** It carries `platform_admin`, which grants
+  no operation on any entity — `GET` and `POST /v1/warehouses` with it are both **403**. Load as a
+  signed-in user holding an ERP role (a session lasts one hour), or add a spec naming one —
+  `<token>:erp_admin:<tenant-uuid>:<user-uuid>` — to `OPERATE_API_KEY_SPECS`.
+
+## Agents (ADR-0501)
+
+An agent is an automated worker with an identity of its own: its own token, its own roles, and every
+write it makes recorded under its name. The compose passes `--agent-admin-role erp_admin`, so a
+workspace administrator creates one at **Settings → Agents**:
+
+1. Name it, choose its roles. You can only give it roles you hold yourself.
+2. Tick the record types it may **create or update without a person's approval**. Leave a box
+   unticked and that write is refused with `agent_approval_required`.
+3. Copy the token (`cea_…`). It is shown once. The worker sends it as the `x-api-key` header.
+
+What an agent may do is decided by the server for every request, not by the agent:
+
+| The agent asks to | Answer |
+|---|---|
+| list or read records its roles allow | allowed |
+| create or update a record type you ticked | allowed, attributed to the agent |
+| create or update anything else | 403 `agent_approval_required` |
+| delete a record, or approve, post, send, pay (any state change) | 403 `agent_approval_required`, always |
+| anything outside records: settings, users, agents, passwords, reports, design review, the AI features | 403 `agent_person_only` |
+
+An agent can call `GET /v1/agent/self` to see this table for itself, and `GET /v1/meta/openapi` to
+see what it can call. Suspend, revoke or rotate a token from the same page: this server stops
+accepting the token at once, and other replicas within 30 seconds. A revoked agent stays listed,
+because its id is what the audit trail names.
+
+To see what an agent did: its records carry its id in `created_by`, and each audit row's reason
+starts `agent:<id>`.
+
+### Agent requests and agent runs (ADR-0502)
+
+A refused `agent_approval_required` answer names where to file instead: `POST /v1/agent/proposals`
+with `{"operationId", "params", "body", "rationale"}`. The request waits at **Agent requests** in the
+console. A person sees it only if their own roles allow that action, with any field their role may
+not read shown as withheld. **Approve runs the request as that person**, through every check their own
+request would meet, and the record and the audit row name the person; if a check refuses it, the
+request is marked `failed` with the refusal. Requests expire after a week
+(`--agent-proposal-ttl-hours`), an agent may have 50 waiting at once, and a request from an agent
+that has since been suspended or revoked can be rejected but not approved.
+
+An agent can also run on this server. At **Settings → Agents → Task and runs**, write what it should
+do, how often (every 15 minutes at the least, or empty for "only when I press Run now"), how many
+steps one run may take (at most 40) and its monthly AI budget. A run uses the AI model configured
+for the deployment; each step is one model call, recorded as `ai.agent_step`, and reads or writes only
+what the agent's own token could. A write it may not make alone becomes an agent request. A run stops
+at its step limit, before a step that could pass the monthly budget, after three answers in a row the
+server cannot read, or at the next step after the agent is suspended. At most one run per agent at a
+time and 96 a day. The compose passes `--agent-runs`, so scheduled runs start; without it only Run now
+does. With a hosted model, field values classified as personal or sensitive are withheld from the
+model; a self-hosted one sees what the agent's roles allow.
+
+## Daily exchange rates (ADR-0503)
+
+The compose passes `--fx-rates-source ecb`. Every day at 04:00 UTC the `erp-core-fx-rate-refresh`
+job reads the European Central Bank's reference rates (one public HTTPS document, no key) and records,
+for each workspace, a `spot` rate from each active currency into the workspace's functional currency,
+dated the ECB's own date. A foreign-currency invoice or bill then posts at the day's rate instead of
+being refused `exchange_rate_unresolved`.
+
+What a workspace needs:
+
+- **A functional currency.** Set `defaults.currency` in Settings. With several currencies and none
+  set, the run fails `functional_currency_unset` and the administrators get a notice.
+- **A `Currency` record for each currency it uses**, active.
+
+What the run will not do:
+
+- Replace a rate someone already entered for that pair and date. Enter your own rate first and it
+  wins.
+- Derive a rate the ECB does not publish. AED, SAR and EGP are among the currencies it does not quote;
+  the run lists them in its output, and their rates must be entered by hand. If the functional
+  currency itself is unquoted, the run fails `functional_currency_unquoted`.
+- Fill in earlier dates. It records the latest published day only.
+
+To read the document through a proxy or a mirror, add `--fx-rates-url <https url>`. To turn the
+feed off, remove `--fx-rates-source ecb`; the job is then declined by name at boot and never enqueued.
+
+## Importing bank statements (ADR-0504)
+
+There is no live bank feed. Instead, a person exports a statement from their bank and imports it on
+the console's **Bank statements** page (`/bank`), or through `POST /v1/bank-statements/import`. The
+page needs no flag; it appears when the pack declares bank accounts, which `erp-core` and every pack
+extending it do.
+
+1. Add a **Bank account** (Finance → Bank Accounts) with the currency it is held in, and optionally
+   its IBAN or account number. A statement that names a different account is refused.
+2. Export the statement as **CAMT.053** (ISO 20022 XML), **MT940**, or **CSV**. A CSV needs a header
+   row with a date column in `YYYY-MM-DD`, and either an amount column (money out negative) or credit
+   and debit columns. Dates written day-first or month-first are refused rather than guessed.
+3. **Preview**, then **Import**. Importing the same statement again adds nothing. Only booked entries
+   are imported, and one unreadable line refuses the whole file, naming the line.
+4. For each line under **To match**, **Find match** lists the open invoices (money in) or bills
+   (money out) that owe exactly that amount in that currency. **Record payment** creates, submits and
+   completes the payment as you, which settles the document and posts the settlement.
+5. When no single document owes the line, **Find match** also offers suggestions (ADR-0505): a
+   **split** across several documents of one customer or supplier that add up to the line, a match
+   **net of a bank fee** (the line is up to 3% short of a receipt, or over a payment out), or a
+   **part payment** of documents the line's reference names. **Record** applies one as you;
+   **Edit** loads it into **Split by hand**, where you choose any open documents, an amount each,
+   and the fee. A line can be recorded in part and finished later; it shows what is left.
+6. A payment someone already entered by hand is listed under **Already recorded by hand** (ADR-0507):
+   draft, pending or completed payments naming no line, in the line's direction and currency, worth
+   no more than what is left of it. **Link** records that the payment is this line, instead of
+   recording the money a second time. Linking a completed payment moves its cash from the default
+   cash account to the bank account's ledger account when it has one (a `-BANK` journal entry), and a
+   refund later takes it back out of that account. A completed payment's line cannot be changed or
+   cleared once set (`payment_locked`); a failed or refunded payment cannot be linked.
+7. A payment the bank booked as **several lines** (two transfers for one invoice, one transfer split
+   by the bank) is linked to each line in turn (ADR-0508): each line records a share of it, by
+   default as much as both have left, and the offer says how much of the payment is still not on a
+   line. A completed payment's shares cannot be changed or removed afterwards; refund it if it was
+   spread wrongly.
+8. When the other lines that make up such a payment are already imported, opening one of them lists
+   the payment under **One payment over several lines** with every line it covers (ADR-0509): lines
+   booked within 14 days of each other, in the same currency and direction, that add up to what is
+   not yet on a line to the cent. **Spread over N lines** records all of them in one step, checked
+   before anything is written.
+9. The reverse: when a customer paid two invoices with one transfer and a payment was recorded for
+   each by hand, opening the line lists them under **Several payments making up this line**
+   (ADR-0510): two to four payments, dated within 14 days of the line, in its currency and
+   direction, whose cash not yet on a line adds up to what is left of it to the cent. One
+   customer's or supplier's payments are offered before a mix of several. **Record all N** records
+   every payment on the line in one step, checked before anything is written.
+
+Who can do it: `erp_admin`, `ap_clerk` and `erp_accountant` import and match; finance readers see the
+lines. An agent cannot use these routes. It can read lines and file a payment request naming a line,
+which a person approves.
+
+The payments naming a line must be in its currency and direction (`bank_line_mismatch`), and their
+cash between them may not exceed the line (`bank_line_overallocated`). A payment's cash is its amount
+less its `fee_amount` on money in, and plus it on money out: the amount settles the document, the fee
+is posted to the **bank charges** account (`finance.bankChargesAccountCode`; unset, the operating
+expense account) and the net to cash. A line's amount, dates and currency cannot be edited after
+import (`bank_line_fixed`).
+
+**Each bank account can keep its own cash** (ADR-0506). Set a bank account's **Ledger account** to an
+active, postable asset account (for example a new 1010 "Operating EUR"), and every payment recorded
+from one of its statement lines posts its cash there instead of the default cash account (1000).
+Leave it empty and nothing changes. Choosing a non-asset, archived or non-postable account is refused
+(`bank_account_ledger_unusable`); if the account is archived later, matching a line leaves the payment
+pending with that refusal until the account is fixed. Payments matched before you set it are not
+moved: move their balance with a journal entry. A payment entered by hand and linked to a line later
+is moved for you when it is linked.
+
+The starter chart now includes **6100 Bank charges**. An existing workspace gets it, and the setting
+pointed at it, by running the starter chart again (Platform → tenant → **Starter chart**), which adds
+only what is missing; or set `bankChargesAccountCode` under Settings → Finance.
+
+**Upgrading on `--store pg-columns`:** the compose has no step that creates the two new tables and
+the new `Payment` columns (`bank_statement_line_id`, and `fee_amount` from ADR-0505), so run
+`column-schema` once as the database owner before the upgraded API boots, as for ADR-0466 below;
+otherwise the boot refuses, naming what is missing. `--store pg` needs nothing: the
+`document-indexes` step builds the unique index on statement lines on the next `up`. ADR-0508's
+`PaymentBankLine` table is a third new table and is created the same way, by the same
+`column-schema` run; on `--store pg` its one-share-per-line-per-payment index is built by
+`document-indexes`.
+
+**Upgrading a deployment that ran ADR-0504:** that increment declared `Payment.bank_statement_line_id`
+unique, and a line may now be recorded by several payments, so its unique index must go: until it
+does, the second payment of a split fails as a `500 write_failed` (the first one stands, and the line
+shows what is left). Nothing drops an index for you. On `--store pg`
+the `document-indexes` step names it as stale and prints the statement; it is, as the owner,
+`DROP INDEX "meta"."operate_entity_records_rt_uq_fdfea9c8c451971b";` (the schema is `--schema`'s,
+`meta` by default). On `--store pg-columns`, `DROP INDEX IF EXISTS "public"."payment_bank_statement_line_id_uniq";`.
+
+## Answering a subject access request (GDPR Articles 15 and 20)
+
+Erasure is not the only data-subject right with a route. `--subject-access-role <role>` mounts
+`POST /v1/meta/subject-access/export`, which a tenant's administrator calls to answer "what do you
+hold about me" (Article 15) and "give me my data" (Article 20) in one machine-readable JSON document.
+The tenant is the controller and answers its data subject; this route is its tool, not a route the
+person calls. It needs `--credential-login` (a person's session runs it, and the recorded identifier
+is keyed by the credential pepper) and a Postgres store. Nothing in the shipped compose passes it.
+
+```bash
+curl -sS -X POST https://api.erp.example.com/v1/meta/subject-access/export \
+  -H "authorization: Bearer $SESSION_TOKEN" -H 'content-type: application/json' \
+  -d '{"entity":"Employee","field":"work_email","value":"alice@example.com"}'
+```
+
+What it finds, and what it does not:
+
+- **Only fields the manifest marks `dataSubject: true`** can be searched by — in `erp-core`,
+  `Employee.work_email`, `.personal_email`, `.national_id`, `Contact.email` and `Lead.email`; the
+  vertical packs add `Patient.mrn`/`.email`, `Citizen.national_id`/`.contact_email` and
+  `Student.student_email`. Any other field is a 422 naming the ones that are. An email matches
+  case-insensitively, everything else exactly. The export lists the manifest's *other* identifiers
+  rather than guessing that the same person is also held under one of them — run it again for those.
+- **It follows the subject's own records outward**: records owned through a cascade relation, to
+  any depth (a patient's encounters and their observations), plus one hop of records that merely
+  reference them (a timesheet naming an employee). It does not follow outbound references, many-to-many
+  links or audit history. A section marked `containsOtherDataSubjects: true` holds other people's
+  records too (a direct report naming the subject as manager) — review it before handing the export
+  on (Article 15(4)).
+- **It never withholds.** If your role cannot read an entity, or a classified field, the export would
+  include, it refuses with 403 `subject_access_grant_insufficient` naming each one; grant the role (a
+  secondary role on the membership is enough) and ask again. A healthcare or government deployment's
+  `erp_admin` does not read `Patient` or `Citizen`, so its data-protection officer needs that role too.
+- **It is bounded and says so.** It reads at most `--subject-access-ceiling` rows (default 10,000);
+  past that `complete` is `false` and `unreached` names the edges it never read.
+- **Each export is recorded in `meta.audit_log` before it is served**, as operation
+  `subject_access.exported` with the identifier as a keyed digest and never the value — that log
+  outlives an erasure. An export that cannot be recorded is 503 and serves nothing. Nothing tracks the
+  one-month Article 12(3) deadline for you: record when the request arrived.
 
 ## Rate limiting
 
@@ -289,21 +1111,715 @@ works today. Needs a Postgres store, since the point is that every decision is w
 
 The window itself is still counted in each process, so with several `api` replicas the
 effective ceiling is the limit times the replica count, and a restart starts a fresh window.
-What the flag buys is the limit being *yours* and every decision being on the record.
+What the flag buys is the limit being *yours* and every decision being on the record. The boot
+line `[rate-limit]` says this in so many words.
+
+That limit runs **after** authentication, keyed on the principal it resolved, so a request that
+fails to authenticate is never counted by it. `--pre-auth-rate-limit <requests>/<seconds>` is the
+bound that runs first, keyed on (client address, kind of credential presented — never its value),
+in front of the gateway and the login route — though under `--per-tenant-manifests`, which
+`--ai-design` implies, the router that picks a tenant's gateway checks a Bearer token's signature
+before it. It is **off by default**, and the boot line `[pre-auth]`
+says so, because on this stack it would not do what it says: every API request reaches the server
+from the Caddy container and every console request from the `web` container, so the "client
+address" is one of two values for everybody, and the bound would be one shared budget that a single
+noisy caller exhausts for all. `--trusted-edge-client-cert` makes the server believe Caddy's
+`X-Forwarded-For` (the rightmost entry, the one Caddy appended), which separates callers that reach
+the API through Caddy — but not console users, whose requests the `web` proxy makes server-side.
+Repeated wrong passwords are bounded regardless: the login counts each attempt before it verifies
+it, locks the account, and caps concurrent password checks.
+
+## Object storage
+
+Uploaded files — a receipt on an expense, a scanned invoice — live in one **S3-compatible bucket**
+and a row in `meta.files` names each one (ADR-0487). Nothing here stores bytes in Postgres. Without
+a bucket the deployment works as before, except that a `file` field refuses every value with
+`422 file_storage_unavailable` and the boot line says so.
+
+Configure it in `.env` (never on the command line — the key and secret are credentials):
+
+| Variable | |
+| --- | --- |
+| `OBJECT_STORAGE_ENDPOINT` | The service's origin, no path. |
+| `OBJECT_STORAGE_REGION` | The bucket's region (`auto` on R2). |
+| `OBJECT_STORAGE_BUCKET` | The bucket name. |
+| `OBJECT_STORAGE_ACCESS_KEY_ID` / `OBJECT_STORAGE_SECRET_ACCESS_KEY` | A key that can list, read, write and delete in that bucket and nothing else. |
+| `OBJECT_STORAGE_ADDRESSING` | `path` (the default, works everywhere) or `virtual_host`. |
+| `OBJECT_STORAGE_KEY_PREFIX` | Optional, e.g. `crossengin/`, when the bucket is shared. |
+| `OBJECT_STORAGE_SESSION_TOKEN` | Only for a temporary credential. |
+
+The first five are required together: a partial set **refuses to boot** and names what is missing,
+because a half-configured bucket would boot, report storage as working and fail on the first
+upload. Endpoints for the providers this was written against:
+
+- **AWS S3:** `https://s3.<region>.amazonaws.com`.
+- **Cloudflare R2:** `https://<account-id>.r2.cloudflarestorage.com`, region `auto`, with an R2 API
+  token's access key id and secret.
+- **Oracle Object Storage:** the S3 compatibility endpoint,
+  `https://<namespace>.compat.objectstorage.<region>.oraclecloud.com`, with a **Customer Secret
+  Key** (Profile → Customer secret keys) as the access key id and secret, and path-style addressing.
+  The namespace is on the tenancy's details page. Buckets used this way live in the compartment the
+  tenancy's S3 compatibility settings name.
+- **MinIO:** its own origin, e.g. `http://minio:9000`; any region string.
+
+Then add `--file-routes` to the `api` command to mount the upload API. It requires a Postgres store,
+and three optional flags set the policy: `--file-max-bytes` (default `25mb`, at most `5gib` because
+uploads are a single PUT), `--file-content-type` (repeatable; the default is PDF, JPEG, PNG, WebP,
+CSV and plain text — deliberately nothing a browser runs, such as HTML or SVG), and
+`--file-url-ttl-seconds` (default 300).
+
+**How an upload works.** A client asks `POST /v1/files` for an upload naming the entity and field
+it is for, the filename, the content type, the size and optionally a SHA-256; it gets back a file id
+and a presigned `PUT` URL with headers it must send exactly (the length, the type and the checksum
+are signed, so the bucket refuses anything else). It uploads the bytes straight to the bucket, then
+calls `POST /v1/files/{id}/complete`, which checks the object's size and checksum. Only then is the
+file `available` and only an available file of the caller's own tenant, uploaded for that field, can
+be put in a record — anything else is `422 file_reference_invalid`. `GET /v1/files/{id}/download`
+gives a short-lived URL that downloads as an attachment. Who may do each is the field's own grant:
+uploading needs write access to the field, downloading needs read access to it. A field classified `phi` or `regulated` takes no upload (`422 file_classification_unsupported`): those fields are encrypted at rest under the tenant's key in Postgres, and a file in the bucket would be under the provider's encryption alone. Every upload,
+completion, download URL and deletion is recorded in the audit trail before it happens, and refused
+(503) if the record cannot be written — a presigned URL cannot be revoked once issued.
+
+**Tenant deletion empties the tenant's objects.** Objects live under `t_<tenant id>/` in the bucket,
+and an Article 17 deletion lists and deletes that whole prefix and puts the count in the tombstone.
+To make the proof say so, declare `--deletion-capability object_storage=erases`; with a bucket
+configured, declaring it `absent` or `present_not_erased` refuses to boot, because the proof would
+then claim no files exist. **This step cannot be undone and is not part of the database
+transaction**: if a later step of the deletion fails, the database rolls back and the objects stay
+deleted, and the retry finds nothing left and attests the same count of completed files (an object of an upload never completed is counted only by the attempt that saw it). Bucket versioning, replication
+and the provider's own backups keep copies this deletion does not reach — turn versioning off for
+this bucket, or set a lifecycle rule that expires noncurrent versions, if the proof must hold for them.
+
+## The listener, and stopping it
+
+The API closes a request whose head takes longer than 60 s or whose whole exchange takes longer
+than 300 s, keeps idle connections 125 s (longer than Caddy's 2-minute upstream idle, so Caddy
+never reuses a socket the API is closing), and accepts at most 4,096 connections at once. On
+`docker compose stop` it stops accepting, gives running requests 8 s to finish, closes the rest,
+drains its background work and closes its database pool. Those 8 s plus a fixed 2 s drain allowance
+are a 10 s deadline, which is exactly Docker's default stop timeout — so the `api` service sets
+`stop_grace_period: 20s`, and the drain finishes before Docker sends `SIGKILL`. If you raise
+`--shutdown-grace-ms`, raise `stop_grace_period` past it plus 2 s, or the drain is cut off. The
+`--http-headers-timeout-ms`, `--http-request-timeout-ms`, `--http-keep-alive-timeout-ms`,
+`--http-max-connections` and `--shutdown-grace-ms` flags change them; the `[http]` boot line prints
+all five. A 5xx from a route carries only an `x-request-id`; the cause is the `[5xx]` line in
+`docker compose logs api` with the same id. Three 503s are answered before any route and carry
+none: `/readyz` while the database is unreachable, the login when it sheds load (not logged; it carries a
+`retry-after`) or cannot reach its store, mint a session or record the sign-in (logged as
+`[auth] login store failure`), and a tenant whose own
+gateway cannot be built — that one is logged once per refusal as `[tenant-gateway]`, naming the
+tenant and the cause.
 
 ## Day-2 operations
 
 - **Update to a new version:** `git pull && docker compose up -d --build`
-  (the `migrate` job re-applies any new schema before the API restarts). After the upgrade
+  (the `migrate` job re-applies any new schema before the API restarts). Read
+  [Before an upgrade that changes the schema](#before-an-upgrade-that-changes-the-schema) first —
+  it is where the backup goes. After the upgrade
   that landed the user registry, read
   [Clearing the foreign-key drift](#clearing-the-foreign-key-drift-after-an-upgrade) once —
-  until you do, `migrate` reports the same 29 findings on every `up`.
-- **Backups:** the data lives in the `db-data` volume. Dump regularly, e.g.
-  `docker compose exec db pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" > backup.sql`.
-- **Logs:** `docker compose logs -f api` / `web` / `caddy`.
+  until you do, `migrate` reports the same 29 findings on every `up`. The upgrade that split the
+  database roles keeps the API on the owner until `.env` gains `POSTGRES_APP_USER` and
+  `POSTGRES_APP_PASSWORD` — the boot line says `BYPASSES` until it does, and
+  [The database roles](#the-database-roles) says what to add.
+- **If `migrate` fails during an upgrade, the old API keeps serving a partly migrated schema.**
+  `api` waits for `migrate` to complete successfully, so `up -d` stops before replacing it and the
+  previous container stays up on the previous image. But the applier does not stop at the first
+  failed statement — it runs the rest and reports each one — so the database now holds whatever the
+  new plan applied. An addition (a table, a column with a default or a nullable one, an index) is
+  inert to the old binary, which names none of it; a replaced CHECK or a tightened constraint is not,
+  and may refuse a write the old binary makes. Read `docker compose logs migrate` for the failed
+  statements, fix their cause, and run `docker compose up -d` again — the plan is recomputed against
+  what is there, so the second run applies only what is still missing.
+- **Backups:** the data lives in the `db-data` volume. For an ad-hoc dump:
+
+  ```sh
+  docker compose exec -T db pg_dump \
+    -U "$(grep '^POSTGRES_USER=' .env | cut -d= -f2-)" \
+    "$(grep '^POSTGRES_DB=' .env | cut -d= -f2-)" \
+    > "$HOME/crossengin-$(date +%F-%H%M).sql"
+  ```
+
+  Four things in that command are deliberate, because the form this file shipped for four phases
+  got the first three wrong. **`-T`**: without it `docker compose exec` allocates a TTY, which
+  injects CR into the byte stream, so a dump that completes may still not restore. **The two
+  `grep`s**: the earlier form read `"$POSTGRES_USER" "$POSTGRES_DB"`, which the *operator's* shell
+  expands, and nothing in any of these documents sources `deploy/.env` into a shell — so both were
+  empty and the command could not name the role and database the cluster was initialised with. The
+  lookups are the same idiom as the extension repair above, and they are read from `.env` rather
+  than written as the literal `crossengin` for a reason this file documents earlier:
+  [If `extensions` exits 2](#if-extensions-exits-2) carries a whole `role "…" does not exist` bullet
+  about an operator who changed `POSTGRES_USER`, so a literal is a remedy that fails for exactly the
+  population most likely to need a backup. **A timestamped filename**: it was `> backup.sql`, a constant, and the
+  shell truncates a redirect target *before* `pg_dump` runs, so re-running the documented command
+  destroyed the previous backup before the new one was known to have succeeded. And **`$HOME`
+  rather than the working directory**: you are standing in `deploy/`, which is inside the Docker
+  build context (`context: ..`), and `.dockerignore` does not exclude a `.sql` — so a dump left
+  here is baked into every later `docker compose up -d --build` and into any image you push. A
+  plaintext dump holds `meta.users`' credential hashes.
+
+  For the scheduled form — a script that verifies the dump before it prunes anything — see
+  [ORACLE.md § 13 Back up](./ORACLE.md#13-back-up); it is the same stack. That script hardcodes the
+  role, which is right there and wrong here: it is a file you author once for one VM, where the
+  paths are hardcoded anyway, and it is not expanded by your interactive shell.
+- **Logs:** `docker compose logs -f api` / `web` / `caddy` / `backup`. Every service writes
+  through the `json-file` driver capped at 5 files of 10 MB each, so `api`'s log cannot fill the
+  disk the database lives on; older lines are rotated away rather than kept for ever.
 - **Stop / start:** `docker compose down` (keeps volumes) / `docker compose up -d`.
-- **Scale the API:** the API is stateless — run several `api` replicas behind Caddy
-  and they share Postgres safely (idempotency, advisory locks, RLS all hold).
+- **Scale the API:** the **request path** is stateless — run several `api` replicas behind Caddy and
+  they share Postgres safely there (idempotency, advisory locks, RLS all hold). The **schedulers are
+  not**, and they run in the same process: every replica runs its own copy of each one, so the work
+  is duplicated rather than shared. Measured, **only four scheduler classes have an in-process
+  overlap guard and none has a cross-process one** (`DeliveryScheduler`, `SloEvaluationScheduler`,
+  `IntegrityProofScheduler`, `CheckpointScheduler`; the denominator depends on what counts as a
+  scheduler — 13 classes named `*Scheduler`, 16 if you add the four periodic loops that are not,
+  17 including the packages — so the four is the number to read). And the reason the duplication is
+  unsafe is **not** that the three mechanisms above are request-path only: two of the three are used
+  by scheduled work — every chain append takes a per-scope `pg_advisory_xact_lock`, which is how N
+  replicas' concurrent appends stay linear, and every scheduler read goes through a tenant or
+  platform scope so RLS confines it. The reason is narrower: neither mechanism guards a whole
+  **pass**. The lock serialises one append, not one verification. What that costs today, with the two
+  chain flags on by
+  default: the audit-integrity proof's *verdict* is sound across replicas since ADR-0407, but each
+  replica loads the whole chain once per pass and appends its own verdict entry, which permanently
+  enlarges every later full fold. (It does **not** re-fold the whole chain per replica:
+  `fromCheckpoint` defaults to `true`, so the shipped pass verifies only the suffix after the latest
+  checkpoint and the per-replica cost is one whole-chain *load* — heap, not the 152 µs/entry of
+  Ed25519 — unless a pass is forced into a full fold by `--integrity-proof-config` or by an anchor it
+  cannot trust.) And the **platform** checkpoint anchor's `ON CONFLICT … DO NOTHING` never
+  fires for `tenant_id IS NULL` (ADR-0371), so those rows grow linearly in replica count and the
+  serving role cannot reclaim them. So scale the API for request throughput, and expect one
+  replica's worth of scheduled work to become N replicas' worth of duplicated scheduled work.
+
+### Moving the application to a subdomain (ADR-0520)
+
+To put a website at the apex (`example.com`) and the application one level down
+(`cloud.example.com`), both on this VM:
+
+1. **DNS.** Add A/AAAA records for `cloud.example.com` and `api.cloud.example.com`. Keep
+   `example.com` pointing here (it now serves the website), add `www.example.com` if wanted, and
+   keep `api.example.com` for now if anything integrates with it.
+2. **The website's files** go in `deploy/site/` (or wherever `SITE_ROOT` points): the static build,
+   with an `index.html` and ideally a `404.html`. Caddy serves `/about` from `about.html` or
+   `about/index.html`. Publishing a new version is copying files in; nothing restarts.
+3. **`deploy/.env`:**
+   ```
+   DOMAIN=cloud.example.com
+   SITE_DOMAIN=example.com
+   SITE_WWW_DOMAIN=www.example.com       # optional
+   LEGACY_API_DOMAIN=api.example.com     # optional, while integrations move
+   ```
+4. `docker compose up -d`. Caddy obtains a certificate for each name on first use.
+
+What changes, and what to do about it:
+
+- **Everybody is signed out once.** The session token's issuer is `https://<DOMAIN>/`, so tokens
+  issued under the old domain are refused, and the session cookie belonged to the old host. Sign in
+  again at `https://cloud.example.com/login`.
+- **Old application links keep working.** A request to the apex for one of the console's routes
+  (`/login`, `/e/…`, `/platform`, `/api/…` and the rest) is redirected with 308 to the same path on
+  `DOMAIN`. Any other path the website does not have is the website's 404.
+- **Integrations that call the API by name** must be repointed to `https://api.cloud.example.com`:
+  the Stripe webhook endpoint, each tenant's OIDC client redirect URI and `--oidc-redirect-uri`,
+  `--billing-portal-return-url`, any CRM or script holding the old base URL. `LEGACY_API_DOMAIN`
+  keeps the old API name answering meanwhile — proxied, not redirected, because Stripe does not
+  follow a redirect and an HTTP client drops `Authorization` on a cross-host one. Remove it when
+  nothing calls it, and before enabling mutual TLS, which guards only `api.<DOMAIN>`.
+- **`ACCESS_REQUEST_TERMS_URL` / `_PRIVACY_URL`** can now point at pages on the website.
+- The website and the application are **same-site** (one registrable domain). The session cookie is
+  host-only and the console's proxy admits only same-origin writes (ADR-0447), so a page on the
+  website cannot ride a session — keep the website static, with no third-party script that could
+  become a foothold one subdomain away.
+
+### Backups
+
+The stack ships a `backup` service. When the container starts and then every `BACKUP_INTERVAL_SECONDS`
+(86400, a day) it dumps the database in Postgres's custom format, **restores the dump into a
+scratch database** (`<POSTGRES_DB>_restore_check`), compares the table count with the source, drops
+the scratch copy, and only then moves the dump into place and deletes dumps older than
+`BACKUP_RETENTION_DAYS` (14). A run that fails anywhere leaves the previous dumps untouched, logs
+`[backup] FAILED`, retries after `BACKUP_RETRY_SECONDS` (600), and leaves the service
+**unhealthy** in `docker compose ps` within three health-check intervals and until a run succeeds:
+the check fails while the latest run's failure marker (`/backups/.last-failed`) exists, and also
+once the newest verified dump is two intervals old.
+
+```sh
+docker compose ps backup                       # healthy = a verified dump younger than two days
+docker compose logs backup | tail -5           # "[backup] restore check passed: N tables"
+docker compose exec backup ls -l /backups      # crossengin-<UTC timestamp>.dump
+```
+
+It connects as the **owner**, not the app role: a dump taken as a role the RLS policies confine
+silently leaves out every tenant's rows (see [The database roles](#the-database-roles)). The
+restore check doubles the database's read load for the duration of a run and needs free space
+for one more copy of the database; on a database too large for that, set
+`BACKUP_RESTORE_CHECK=0` and the service keeps only the `pg_restore --list` check, which proves
+the archive is readable and not that it restores.
+
+**The dumps are on this host's disk.** A lost or corrupted disk takes the database and every
+dump with it, so a copy has to leave the host. Two ways that need nothing else from this repo:
+set `BACKUP_DIR` in `.env` to a host path that is itself a mount of remote storage (it must be
+owned by uid 999, the container's `postgres` user), or copy the volume's newest file off-host on
+your own schedule. Restore one into a fresh stack with:
+
+```sh
+docker compose cp backup:/backups/crossengin-<timestamp>.dump ./restore.dump
+docker compose exec -T db pg_restore --clean --if-exists --no-owner \
+  -U "$(grep '^POSTGRES_USER=' .env | cut -d= -f2-)" \
+  -d "$(grep '^POSTGRES_DB=' .env | cut -d= -f2-)" < ./restore.dump
+rm ./restore.dump    # it is inside the Docker build context; do not leave it there
+```
+
+### The image and the services' limits
+
+The application image (`deploy/Dockerfile`) is two stages. The runtime stage holds only the
+production dependencies of the three shipped apps — no TypeScript, no test runner, no linter, no
+pnpm — and runs as the image's unprivileged `node` user with the code owned by root, so a
+compromised process cannot rewrite what it runs; Next's cache directory is the one writable path.
+`web` starts Next directly with `node`, and its health check (`GET /login`) is what Caddy waits on
+along with the API's.
+
+Every long-running service has a memory limit, and every service rotates its log at 5 × 10 MB.
+The limits are about ten times what each was measured using idle after light load on `erp-core`
+(api 101 MiB, web 106 MiB, db 80 MiB) for the API, and five times for the rest:
+
+| Service | Default | Override in `.env` |
+| --- | --- | --- |
+| `db` | `1g` | `DB_MEMORY_LIMIT` |
+| `api` | `1g` | `API_MEMORY_LIMIT` |
+| `web` | `512m` | `WEB_MEMORY_LIMIT` |
+| `backup` | `512m` | `BACKUP_MEMORY_LIMIT` |
+| `caddy` | `256m` | `CADDY_MEMORY_LIMIT` |
+
+Raise `API_MEMORY_LIMIT` before anything else on a deployment with a long audit chain: the hourly
+integrity proof loads a scope's whole chain into memory, and Node sizes its heap from this limit
+(measured: 524 MiB under the `1g` default). A service that exceeds its limit is killed and
+restarted by `restart: unless-stopped`, which `docker compose ps` shows as a restart count.
+
+### Upgrading to withholding accounts (ADR-0465)
+
+A withholding tax line used to post to the tax account when its `TaxCode` named no
+`gl_account_code`: an invoice's debited output tax, and a bill's credited input tax. Both were
+wrong, and they now post to the withholding accounts — so on an existing workspace with such a tax
+code, **sending an invoice or approving a bill is refused `409 server_reference_unresolved`** until
+the account is configured:
+
+- **invoices** need `finance.whtReceivableAccountCode` (or an account coded `wht_receivable`);
+- **bills** need `finance.whtPayableAccountCode`, a setting that is new, so no existing workspace
+  has it.
+
+Set both in Settings → Finance & tax (WHT receivable code, WHT payable code) to accounts that exist,
+or give the tax code its own `gl_account_code`. A workspace with no chart of its own can instead be
+given the starter chart (its tenant page in Platform, or
+`POST /v1/platform/tenants/{id}/starter-chart`), which creates 1310 and 2210 and fills the two
+settings if they are unset. Entries posted before the upgrade stay where they are: an invoice posted
+then debited output tax, so confirming its WHT certificate now credits a receivable that was never
+debited — correct it by manual journal.
+
+**Rolling the binary back after this is not safe for settings.** The finance settings schema is
+strict, so an older binary reading a row that carries `whtPayableAccountCode` refuses the whole
+document and reads every finance setting as empty. Remove the key before rolling back.
+
+### Upgrading to bill withholding settlement (ADR-0466)
+
+`Bill` gains two fields, `withholding_total` (stamped when a bill with withholding is approved) and
+`paid_at`. A bill is now owed, aged, revalued and settled at its total less the withholding, so
+paying the supplier the net settles it.
+
+- **On `--store pg-columns`, add the columns before the API boots as `crossengin_app`.** The
+  compose file has no step for it, so run `column-schema` once, as the database owner, before the
+  upgraded API starts; otherwise the boot refuses, naming the missing column. `--store pg` needs
+  nothing.
+
+  ```sh
+  docker compose run --rm --no-deps \
+    -e PGUSER="$(grep '^POSTGRES_USER=' .env | cut -d= -f2-)" \
+    -e PGPASSWORD="$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)" \
+    api node apps/operate-server/dist/bin/operate-server.js \
+    column-schema --pack erp-core --grant-to crossengin_app
+  ```
+
+  `run` rather than `exec`, because the API container is the one refusing to start.
+- **Bills approved before the upgrade carry no stamp**, so they still cannot settle at the net. Stamp
+  them from their own posted ledger entry:
+
+  ```sh
+  docker compose exec api node apps/operate-server/dist/bin/operate-server.js \
+    backfill-bill-withholding --pack erp-core --store pg --all-tenants --plan
+  docker compose exec api node apps/operate-server/dist/bin/operate-server.js \
+    backfill-bill-withholding --pack erp-core --store pg --all-tenants
+  ```
+
+  Use the pack and store the API serves (`OPERATE_PACK`, and `--store pg-columns` if that is it). `--plan` writes nothing. The run takes
+  the withheld amount from the bill's `<bill_number>-GL` entry (never from today's tax rates), stamps
+  it under the bill's row lock with one audit row, refuses a bill whose entry does not add up by name
+  and carries on, and reports which bills are now covered by what was paid. It never marks a bill
+  paid: an already-paid-at-the-net bill reads `now_covered`, and `mark_paid` will now accept it.
+  A bill already carrying a figure its entry does not support (a key a client wrote into the
+  document before the field was server-owned) is overwritten with the ledger's figure, and the report
+  and the audit row name what was replaced. It exits 1 if any bill or tenant was refused; a re-run
+  writes nothing it has already stamped. A tenant serving its own activated manifest is refused on
+  every run.
+- **Bills whose withholding you entered by manual journal**, as `GO-LIVE.md` advised before this
+  change, carry no withholding line in their `-GL` entry, so the backfill leaves them unstamped and
+  they are still owed the gross: such a bill cannot be marked paid and stays in the AP aging at the
+  withheld amount. Nothing in this release stamps them, because the field is server-owned and an
+  approved bill is locked, and re-entering one is not clean either: voiding a bill that has payments
+  applied is refused `document_partly_settled` until they are refunded, so you would refund the
+  supplier payment, void, re-enter the bill and pay again, and reverse your manual journal. List
+  such bills before upgrading. `--allow-uncovered-settlement` lets them be marked paid, but it turns
+  the settlement check off for every document, not just these (ADR-0466 open question 8).
+- **A tenant's own manifest whose `Bill` (or `Invoice`) does not declare `withholding_total`** now
+  refuses approving a withheld bill (or sending a withheld invoice) `409 withholding_unrecorded`.
+  For a bill this replaces a posting that could never settle (accounts payable credited at the net
+  while every reader owed the gross). For an invoice it is stricter than before on `--store pg`,
+  where the stamp used to land as an undeclared key and the invoice settled at the net; on
+  `--store pg-columns` the stamp was dropped and such an invoice could never settle. Declare the
+  field on the override to keep sending withheld invoices.
+
+### Upgrading to tax remittance posting (ADR-0467)
+
+`TaxReturn` gains four fields — `credit_disposition`, which the preparer sets, and three the server
+stamps (`remitted_at`, `remittance_entry_number`, `remittance_count`) — and a `reverse_payment`
+transition from `paid` back to `filed`. Marking a return paid can now post its remittance
+(debit tax payable, credit input tax, credit cash; a withholding return debits WHT payable), but
+**only for a tenant that turns it on**. A tenant's own manifest gets the posting only when its
+`TaxReturn` declares those fields and a `reverse_payment` transition from `paid` to `filed`, so a
+posted remittance always has its undo; the `[tax-remittance]` boot line says which it is.
+
+- **On `--store pg-columns`, add the columns before the API boots as `crossengin_app`**: run
+  `column-schema` once as the database owner, exactly as for ADR-0466 above (four new columns and
+  an index on `remittance_entry_number`). `--store pg` needs nothing.
+- **Nothing changes for an existing tenant until its admin sets the mode.** The setting is
+  `finance.taxRemittancePosting` (Settings → Finance & tax → Tax return remittance, or
+  `PUT /v1/admin/settings`): absent or `manual_journal` posts nothing, which is how every return
+  behaved before; `on_mark_paid` posts. Only a **new** workspace, created by approving an access
+  request, can get `on_mark_paid` without its admin: the approval's starter chart sets it when the
+  workspace declares a default currency and holds no filed or amended return and no paid return
+  without a recorded remittance. The console's *Create starter chart of accounts* on an existing
+  workspace never sets it (`remittancePosting: skipped_existing_tenant`), because that workspace
+  may be journalling its remittances by hand. Either report says which (`remittancePosting`).
+- **Before switching an existing tenant to `on_mark_paid`**, deal with every return in `filed` or
+  `amended` whose remittance you already posted by manual journal, as `GO-LIVE.md` advised before
+  this change: either mark it paid first, while the mode is still `manual_journal` (which posts
+  nothing), or reverse that manual journal. Otherwise marking it paid posts the remittance a second
+  time. Returns already `paid` are not affected: switching the mode posts nothing for them.
+- **The return's currency must be the tenant's default currency.** `TaxReturn.currency` defaults to
+  `USD`, so a tenant whose `defaults.currency` is anything else must set `currency` on each return,
+  or marking it paid is refused `409 tax_return_currency_not_functional`. A tenant with no default
+  currency is refused `409 functional_currency_undeclared` until one is set.
+- **What a refusal means.** Every refusal is raised before anything is written, so the return stays
+  where it was. In `on_mark_paid` mode the figure, currency and overlap checks run when the return
+  is **filed** (`file`, `refile`) as well as when it is marked paid, so most refusals arrive while
+  the return can still be corrected. Refused at `file`, edit the return and file it again; refused
+  at `mark_paid`, `amend` it, correct it and `refile`.
+
+  | Code | Status | Remedy |
+  | --- | --- | --- |
+  | `tax_return_figures_invalid`, `tax_return_figures_disagree`, `tax_return_withholding_negative`, `tax_return_period_invalid` | 422 | Correct the return's figures or period. For VAT, GST and consumption tax `net_payable = output_tax − input_tax`; for sales tax `input_tax` is 0; for withholding the amount is `net_payable` and the other two are 0. |
+  | `tax_return_type_unsupported` | 422 | This `return_type` has no remittance posting. Keep the tenant on `manual_journal` while such a return is filed and paid, and record its remittance by manual journal. |
+  | `tax_return_credit_disposition_required` / `_unexpected` | 422 | A return whose `net_payable` is negative needs `credit_disposition` (`refund_received` or `carried_forward`); any other return must not carry one. |
+  | `tax_return_period_overlaps` | 409 | Another filed, amended or paid return of the same type for the same jurisdiction covers part of this period. A supplementary payment for a paid period is a manual journal. |
+  | `functional_currency_undeclared`, `tax_return_currency_not_functional` | 409 | See the currency bullet above. |
+  | `tax_remittance_account_unresolved` | 409 | Set the `finance.*` account code the message names to an account that exists. |
+  | `tax_remittance_routing_unsupported` | 409 | The tenant routes tax by jurisdiction (`taxAccountsByJurisdiction`) or by tax code (`gl_account_code`), which one remittance cannot clear per account. Keep this tenant on `manual_journal`. |
+  | `tax_remittance_exceeds_ledger` | 409 | The return clears more from a tax account than it holds: check the figures against the books, or post what is missing first. |
+  | `tax_ledger_unconverted` | 409 | A foreign-currency line on a tax account has no functional amount; correct it by manual journal. |
+  | `tax_remittance_number_taken` | 409 | Another journal entry already carries the return's next `-REMIT-n` number (usually a manual journal numbered like one). Delete that entry if it is still a draft; a posted entry keeps its number, so instead switch the tenant to `manual_journal`, mark the return paid, and journal its remittance by hand. |
+  | `posting_ambiguous` | 409 | More than one journal entry carries the remittance's number, or more than one return names one entry, so which is meant is not established. Delete the duplicate drafts, or renumber them while they are drafts, before trying again. |
+  | `tax_remittance_already_reversed` | 409 | On `reverse_payment`: the return's remittance entry is already reversed. The journal entry's own `reverse` is refused for a paid return's entry, so this means the entry was reversed outside this server. No route moves such a return out of `paid`; record any correction by manual journal. |
+  | `tax_remittance_reverse_via_return` | 409 | Reverse a posted remittance with the return's `reverse_payment`, not with the journal entry's own `reverse`. |
+  | `tax_remittance_reinstate_via_return` | 409 | That entry reverses a return's remittance. Record the payment again with the return's `mark_paid`, which posts a new remittance entry, rather than reversing the reversal. |
+  | `tax_remittance_paid_outside_posting` | 409 | On `reverse_payment`: the return was marked paid with nothing posted here, so its remittance was a manual journal. Switch the tenant to `manual_journal`, reverse the return, and reverse that journal by hand. |
+  | `period_locked` | 422 | The remittance posts into today's fiscal period, and that period is closed or locked. Reopen it, or mark the return paid once an open period covers today. |
+  | `read_ceiling_exceeded` | 500 | A read the posting depends on (overlapping returns, tax codes, or a tax account's lines) exceeded its bound, so nothing was written. No setting raises the bound; keep this tenant on `manual_journal`. |
+
+- **`reverse_payment` corrects a remittance recorded in error**: it posts the mirror entry
+  (`…-REMIT-1-REV`), clears `remitted_at` and `remittance_entry_number`, and leaves the return
+  `filed`, so the next `mark_paid` posts `…-REMIT-2`. A real additional payment for a period already
+  paid is still a manual journal.
+- **Rolling the binary back is not safe for settings**, for the reason given under ADR-0465: an
+  older binary refuses a finance document carrying `taxRemittancePosting` and reads every finance
+  setting as empty. Remove the key before rolling back.
+
+### Upgrading to payment allocation checks (ADR-0468)
+
+A completed payment now counts toward a document, and may name it, only when its amount is
+positive, it names exactly one document, and its direction posts to that document's control
+account: an **inbound** payment settles an invoice (it clears accounts receivable), an **outbound**
+one settles a bill (it clears accounts payable). Before this change a payment could settle a
+document its own posting never touched — an outbound payment naming an invoice marked it paid with
+the receivable still on the ledger — and every such entry balanced, so nothing reported it. There is
+no schema change and no flag; the `[payment-allocation]` boot line says whether the check is
+mounted. `--allow-uncovered-settlement` does not waive it.
+
+- **What is refused** (all `422`, on create, on an update that changes `direction`, `amount`,
+  `currency`, `invoice_id` or `bill_id`, and on `complete`):
+
+  | Code | Means |
+  |---|---|
+  | `payment_names_several_documents` | The payment names both `invoice_id` and `bill_id`. Record a separate payment for each. |
+  | `payment_direction_mismatch` | An outbound payment (or one with no direction) names an invoice, or an inbound one names a bill — or the tenant's `Payment` cannot hold `inbound` at all, so no payment may name an invoice. |
+  | `payment_amount_negative` | The amount is below zero. To take money back, refund the payment it reverses. |
+  | `payment_currency_mismatch` | The payment is in a different currency from the document it names. The settlement posting clears the control account in the *payment's* currency, so a USD payment naming a EUR invoice marked it paid while its EUR receivable stayed open. Record it in the document's currency. |
+
+  On `complete` the sentence ends *"— correct it by an update before completing it"*: a pending
+  payment can still be edited. A zero amount is allowed and posts nothing.
+- **Nothing stored is rewritten.** A completed payment already in one of these shapes stays as it
+  is, and stays locked (`payment_locked`) like any completed payment. It is simply no longer counted
+  toward a document it could not have settled.
+- **Figures on open documents move at upgrade.** The aging report, the settlement coverage check, the
+  bill-void check and the period-close FX revaluation all read the same sum of applied payments, and
+  that sum now leaves out a wrong-direction row, the other side of a row naming both documents, and
+  any negative row. Each open document's outstanding figure now matches what that document's own
+  postings carried: one a wrong-direction or both-documents row was counted against shows **more**
+  outstanding than before, and one a negative row was counted against shows **less**.
+- **A legacy row whose posting hit the other control account now applies to no document.** An
+  outbound payment that named an invoice debited accounts payable, so it shows up as unapplied cash on
+  accounts payable; an inbound one that named a bill credited accounts receivable. Until it is
+  refunded the aging total and the period-close FX revaluation for that control account differ from
+  its ledger balance by its amount — and where such a row sits beside a row naming both documents, a
+  document's aging can move further from the control-account balance rather than closer. The refund
+  in the next bullet closes this too.
+- **A document a negative row held short can now be fully covered and still open.** A document is
+  marked paid only when a payment completes, so an invoice that a stored negative row kept below its
+  total before the upgrade can read `sent` or `overdue` (a bill `approved` or `overdue`) with nothing
+  outstanding. Nothing reopens or closes it automatically, and the overdue job will still move such an
+  invoice to `overdue`. Settle it with `mark_paid`, which the settlement coverage check now admits —
+  on `erp-core` that is the invoice's or bill's ordinary write grant — or leave it for the next
+  payment.
+- **A cross-currency row stored before the upgrade is still counted at face value.** The applied sum
+  cannot see a document's currency, so a completed payment in another currency than the document it
+  names keeps the document paid while its receivable or payable stays open in the document's
+  currency. The remedy is the refund below, as for the other shapes.
+- **A paid foreign-currency document can keep a cent of functional balance.** Each instalment clears
+  the conversion of the running applied total less the conversion before it, which telescopes to
+  exactly what was booked only when every instalment saw the same running total. Where a legacy
+  negative or wrong-direction row sits ahead of an instalment completed before the upgrade, and later
+  instalments complete after it, the functional control account can be left ±0.01 once the document
+  is paid. Clear it with a manual journal.
+- **A document already marked paid by such a row stays paid.** The upgrade does not reopen it. The
+  remedy is to **refund the payment** (which posts the reversal of its settlement entry and reopens
+  every document it was counted against) and **record it again** in the right shape. On `erp-core`
+  the `refund` transition is granted to `erp_admin`, `ap_clerk` and `controller` — **not** to
+  `erp_accountant`, who can create and complete payments — so an accountant who finds one needs one
+  of those roles to undo it.
+- **Paying out a customer's credit balance has no correct payment shape yet.** Refund-and-re-record
+  covers an overpayment and a mis-sided row; it does not cover money returned against a credit note.
+  A credit-note invoice is settled by inbound money like any invoice, so an outbound payment naming
+  it is now refused, an outbound payment naming nothing posts to accounts payable, and an inbound one
+  posts cash in, the opposite of a payout. Record such a payout as a manual journal (accounts
+  receivable debit, cash credit) and leave the credit note open, and refund any payment that was
+  recorded against it the old way.
+
+- **To find the completed payments already in one of these shapes**, run the read-only query for
+  your store as the database owner, from `deploy/`:
+  `docker compose exec db psql -U "$(grep '^POSTGRES_USER=' .env | cut -d= -f2-)" -d "$(grep '^POSTGRES_DB=' .env | cut -d= -f2-)"`
+  (the host shell does not hold those two names, so they are read out of `.env`). Each row is a
+  tenant and a payment to refund and record again; an empty result means there is nothing to do.
+  Both were run against a database holding every shape, written by the previous release, and listed
+  exactly those rows — and nothing once they were refunded.
+
+  `--store pg` (the shipped default):
+
+  ```sql
+  SELECT p.tenant_id, p.record_id, p.document->>'payment_number' AS payment_number
+  FROM meta.operate_entity_records p
+  LEFT JOIN meta.operate_entity_records d
+    ON d.tenant_id = p.tenant_id AND d.entity IN ('Invoice', 'Bill')
+   AND d.record_id = coalesce(nullif(p.document->>'invoice_id', ''), nullif(p.document->>'bill_id', ''))
+  WHERE p.entity = 'Payment' AND p.document->>'state' = 'completed'
+    AND (   (coalesce(p.document->>'invoice_id', '') <> '' AND coalesce(p.document->>'bill_id', '') <> '')
+         OR (coalesce(p.document->>'invoice_id', '') <> '' AND coalesce(p.document->>'direction', '') <> 'inbound')
+         OR (coalesce(p.document->>'bill_id', '') <> '' AND p.document->>'direction' = 'inbound')
+         OR p.document->>'amount' LIKE '-%'
+         OR upper(d.document->>'currency') <> upper(p.document->>'currency'))
+  ORDER BY 1, 3;
+  ```
+
+  `--store pg-columns` (with `--schema` other than `public`, change the three table names):
+
+  ```sql
+  SELECT p.tenant_id, p.id, p.payment_number
+  FROM public.payment p
+  LEFT JOIN public.invoice i ON i.tenant_id = p.tenant_id AND i.id = p.invoice_id
+  LEFT JOIN public.bill b ON b.tenant_id = p.tenant_id AND b.id = p.bill_id
+  WHERE p.state = 'completed'
+    AND (   (p.invoice_id IS NOT NULL AND p.bill_id IS NOT NULL)
+         OR (p.invoice_id IS NOT NULL AND p.direction IS DISTINCT FROM 'inbound')
+         OR (p.bill_id IS NOT NULL AND p.direction = 'inbound')
+         OR p.amount < 0
+         OR upper(coalesce(i.currency, b.currency)) <> upper(p.currency))
+  ORDER BY 1, 3;
+  ```
+
+### Before an upgrade that changes the schema
+
+- **Take a dump, because there is no down-migration.** That is a property of how `migrate` works
+  rather than a missing feature: it does not replay numbered migration files, it compares the live
+  schema with the catalog the new binary carries and applies the difference (ADR-0290). The plan is
+  computed at run time from what the database holds, so there is no stored step whose inverse could
+  be written, and the one rollback that is always correct is the database as it was before. Run the
+  ad-hoc dump above **before** `up -d --build`, check it finished
+  (`tail -5 <file> | grep -q 'PostgreSQL database dump complete' && echo complete` — not `tail -1`,
+  which on PG 16.15 is a blank line under a `\unrestrict` line), and keep it until the new
+  version has served for a while. Rolling back is: the previous checkout, the dump restored into an
+  empty `db-data` volume, `up -d --build`.
+- **See the plan first.** `docker compose build migrate && docker compose run --rm migrate node
+  apps/architect-cli/dist/bin/crossengin.js apply --plan` prints what the new version would run and
+  runs none of it. It is safe beside live traffic: it reads the catalog, and the probe that asks
+  Postgres how it renders a declared expression works on a session-private copy of each table, so it
+  takes no lock a writer or a reader waits behind. (Before this, every plan and every `drift` added
+  a `NOT VALID` constraint to the real table, which takes the strongest lock there is — measured on
+  PG 16, a plain `SELECT` on `meta.audit_log` waited 6 s behind a plan.)
+- **It runs beside the API that is still serving.** Each schema statement waits at most **5 s** for
+  its table's lock, is retried twice after 1 s and 2 s, and may then run for at most **10 minutes**
+  holding it. Without the first bound a statement queued behind one long-running read holds its
+  place in that table's lock queue and every query arriving after it waits too — measured, the same
+  6 s. A statement that gives up changed nothing; `migrate` then exits 1 naming the table, and
+  compose does not start the new `api`. Run `docker compose up -d` again when that table is quieter.
+  `--lock-timeout-ms 0` restores waiting indefinitely and `--statement-timeout-ms 0` removes the run
+  cap; both go on the `migrate` command, and neither is a default because each trades a failed
+  upgrade for an outage.
+- **An index added to a table that holds rows is built `CONCURRENTLY`**, outside any transaction,
+  so writes continue while it builds. If such a build fails it leaves an invalid index Postgres uses
+  for nothing; the next `migrate` drops and rebuilds it, concurrently too. An index whose
+  *definition* changed is still replaced in one transaction, which blocks writes to that table for
+  the length of the build — bounded by the statement timeout, and named in the plan as
+  `replace_index`. The `document-indexes` step is separate and builds its indexes non-concurrently
+  on purpose — `ensureDocumentUniqueIndexes` in `operate-runtime-pg` says why: `IF NOT EXISTS`
+  would accept a failed concurrent build's invalid index as present. Its *lookup* indexes (the
+  manifest's declared ones) are the exception and are built `CONCURRENTLY`: a lookup index that
+  failed is found invalid by the next run and rebuilt, rather than trusted.
+
+### If a credential was committed
+
+- **Rotate it first.** Revoke the key at its provider and change the password in Postgres and in
+  `.env`; anyone who cloned or fetched the branch already holds the old value, and nothing done to
+  the repository takes it back.
+- **Rewriting history is a separate decision.** It shortens how long the value is easy to find; it
+  does not unpublish it, so it never substitutes for rotation, and it rewrites every clone's history.
+- **The scanner only prevents the next one.** `packages/testing/src/strategy/secret-values.ts` runs
+  in the pre-commit hook and in CI and refuses a key-shaped value in any tracked file, or a literal
+  value for a secret-named variable in an env or YAML file. It reads files the index holds — a staged
+  `.env` included — and never an untracked one, and it cannot see what is already in history.
+
+### Rotating the audit-chain key
+
+`AUDIT_CHAIN_SIGNING_KEY` can be replaced, and one step cannot be skipped: **the old key's public
+half has to stay trusted**. Verification checks every chain entry and every checkpoint against a
+pinned trust set — the public half derived from the current seed plus every key listed in
+`AUDIT_CHAIN_TRUSTED_PUBLIC_KEYS` (ADR-0437). The key registry is no longer consulted, so a key you
+rotated away from is trusted only if you list it. Leave it out and every entry the old key signed
+reads `untrusted_key`, the integrity proof answers **compromised**, and with an escalation policy
+that pages somebody — about a chain nothing tampered with.
+
+1. **Record the current public half before you change anything.** It is derived from the seed, so
+   it is not in `.env`; this prints it, reading the seed on stdin rather than argv:
+
+   ```sh
+   grep '^AUDIT_CHAIN_SIGNING_KEY=' .env | cut -d= -f2- | docker compose exec -T api node -e '
+     const c = require("node:crypto"); let s = "";
+     process.stdin.on("data", (d) => (s += d)).on("end", () => {
+       const k = c.createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"),
+         Buffer.from(s.trim(), "base64")]), format: "der", type: "pkcs8" });
+       console.log(c.createPublicKey(k).export({ format: "der", type: "spki" }).subarray(12).toString("base64"));
+     });'
+   ```
+
+2. Generate a new seed exactly as `.env.example` says, and set `AUDIT_CHAIN_SIGNING_KEY` to it.
+3. Set `AUDIT_CHAIN_TRUSTED_PUBLIC_KEYS` to the public half from step 1 (comma- or space-separated
+   if you are carrying several), and `docker compose up -d api`.
+4. Read the boot line: `chain trust: pinned to 2 key(s) […] (1 from AUDIT_CHAIN_TRUSTED_PUBLIC_KEYS)`.
+   **Keep the old key listed for good** — the entries it signed are permanent, so its public half is
+   needed for as long as they are verified. It is public material, so listing it discloses nothing.
+
+The hourly proof folds only the suffix after a signed checkpoint, so an old entry is re-read only on
+a full fold. `--integrity-proof-full-every <n>` sets how often that happens (every *n*th pass per
+scope, default 24 — a day at the hourly interval), and the first pass after boot is a full fold
+too, which is why a rotation that forgot step 3 is reported within one pass of the restart and not
+at the next scheduled full fold. `0` turns both off — no first-pass fold and no periodic one. A
+forgotten step 3 is still reported on the first pass for any scope holding a checkpoint the old
+key signed, because every pass checks every checkpoint's signature (ADR-0437); what `0` gives up is
+re-reading the old entries themselves. `verify-chain` folds in full by default.
+
+### Rotating the column secret
+
+`COLUMN_ENCRYPTION_SECRET` can be rotated **only in envelope mode** (`--column-key-mode envelope`).
+There a row's column key is a stored data key wrapped by a key-encryption key derived from the
+secret, so rotating the secret changes the wrapping and re-encrypts no column. In derived mode the
+column keys are the secret itself, so a new value is a new key for every ciphertext and the API
+refuses `COLUMN_ENCRYPTION_SECRET_PREVIOUS` and a `COLUMN_ENCRYPTION_SECRET_GENERATION` other than
+1 by name; move to envelope mode first (its seeding keeps the existing ciphertext readable) and
+rotate there.
+
+1. Move the current value to `COLUMN_ENCRYPTION_SECRET_PREVIOUS`, set `COLUMN_ENCRYPTION_SECRET` to
+   a new one, and raise `COLUMN_ENCRYPTION_SECRET_GENERATION` by one (it defaults to 1; the previous
+   secret is always one generation back, so it is never stated twice). `docker compose up -d api`.
+   Rows still naming the old generation open under the previous secret; every row written or
+   re-wrapped from now on names the new one.
+2. Re-wrap each tenant's data key under the new generation, as the owner (the
+   [`rekey` pattern above](#the-database-roles)):
+   `… rekey --rewrap-kek --tenant <id> --confirm-tenant <id>`. No column is re-encrypted and no write
+   gate applies. Run `--plan` first if you want to see the tenant's generation before writing.
+3. When every tenant has been re-wrapped, remove `COLUMN_ENCRYPTION_SECRET_PREVIOUS` and restart.
+   The boot's column-key check refuses a ring that can no longer open a stored key, naming the
+   condition, so removing it early is a refused boot rather than unreadable PHI.
+
+A tenant whose data key was *seeded* from the derived key (the migration into envelope mode) is
+still recomputable from the secret it was seeded under; `rekey` without `--rewrap-kek` moves it to a
+random key, which is what makes destroying that key bound anything.
+
+### Rotating the login pepper
+
+`CREDENTIAL_PEPPER` keys every stored password hash, and each hash records the pepper version that
+keyed it. To rotate: move the current value to `CREDENTIAL_PEPPER_RETIRED_<its version>` (the
+version is 1 if you never set one), set a new `CREDENTIAL_PEPPER`, and raise
+`CREDENTIAL_PEPPER_VERSION` (1..9999). The compose file forwards `CREDENTIAL_PEPPER_RETIRED_1`
+through `_3`. Each user's next successful sign-in re-keys their hash to the current pepper; a
+retired variable can be removed once nobody's hash is keyed by it, and a user who has not signed in
+by then needs a password set again. **Before raising the version, run `crossengin apply --plan`**
+(see [Before an upgrade that changes the schema](#before-an-upgrade-that-changes-the-schema)):
+a hash keyed above version 1 is stored as `scrypt$…$k<version>$…`, and a database whose
+`credential_hash` CHECK predates the versioned form refuses that row with `23514`, so a sign-in
+that re-keys a hash fails until the schema is current.
+
+### Turning on the subscription gate
+
+The gate refuses a tenant's entity requests on its subscription. It is off unless one of two sources
+is configured, and the `[entitlement]` boot line says which one gates, read from the live resolver:
+
+- **A license** (`--license <file>` with `--license-key`): only the tenant the license names is
+  admitted; every other tenant's entity requests answer **402** `no_subscription`, and an expired or
+  invalid license refuses that tenant too.
+- **Stripe snapshots** (`--stripe-entitlement-gate`, on `--store pg`/`pg-columns`): a tenant with
+  **no row** in `meta.billing_subscriptions` is refused **every** entity request — **reads
+  included**, not only writes — with **402** `no_subscription`; `past_due` keeps reads and refuses
+  writes. The flag needs the webhook secret (the binary refuses to boot without it, since nothing
+  else writes those rows) and is refused beside `--license`, which would decide instead.
+
+Setting `STRIPE_WEBHOOK_SECRET` (or `--stripe-webhook-secret`) **gates nothing**. It mounts
+`POST /v1/webhooks/stripe`, which writes each subscription event to `meta.billing_subscriptions`
+keyed by the subscription's `metadata.tenant_id`. Until ADR-0485 the same variable also armed the
+gate, so there was no order that avoided refusing every tenant whose first event had not arrived;
+the two are separate now, and this is the order:
+
+1. Give each tenant's Stripe subscription a `metadata.tenant_id` and point the Stripe endpoint at
+   `https://api.<DOMAIN>/v1/webhooks/stripe`.
+2. Set `STRIPE_WEBHOOK_SECRET` and restart. Nothing is refused.
+3. Have Stripe deliver one subscription event per tenant (resending a recent
+   `customer.subscription.*` event from the Stripe dashboard does it).
+4. Restart and read the `[entitlement]` line: `Tenants without a subscription row: N of M`. It
+   counts every tenant whose status still reads (all but `deleted`), and on the shipped
+   `crossengin_app` role it asks each tenant under that tenant's own context, which is the read the
+   gate makes per request. An `UNKNOWN` count is not zero.
+5. When it reads **0**, add `--stripe-entitlement-gate` to the `api` command and restart.
+
+The count is of tenants with **no row**; a tenant whose latest row is `canceled` or `unpaid` has a
+row and is still refused once the gate is on. `STRIPE_API_KEY` alone gates nothing either: it feeds
+the billing portal (`--billing-portal-return-url`) and usage sync (`--stripe-usage-sync-config`).
+The schema and settings routes are not gated, so an administrator can still sign in and see what
+happened.
 
 ### Clearing the foreign-key drift after an upgrade
 
@@ -374,24 +1890,66 @@ ALTER TABLE meta.rate_limit_decisions DROP COLUMN IF EXISTS quota_definition_id;
 
 ## Sending email and SMS
 
-Out of the box only **in-app** notices are delivered: an email or SMS dispatch is refused as
-`no_sender_configured`, which the drain treats as retryable — so configuring a channel later
-delivers the backlog rather than losing it.
+Only **in-app** notices are delivered, and today configuring SES or Twilio does not change that.
+Filling the SES or Twilio block registers a *sender* for its channel; nothing in this binary
+*produces* an email or SMS notification. The one producer is the design-review decision notice —
+plus the digest that summarises such notices, which keeps their channel — and both are in-app.
+So the `[notify]` boot line names a configured provider as a registered sender with no producer in
+this binary, warns that nothing will be sent on it, and it sends nothing, because nothing is ever
+addressed to it.
 
-To turn them on, fill the SES and/or Twilio block in `.env` (see
-[`.env.example`](./.env.example)) and add `--notification-drain-ms 15000` to the `api` command in
-`docker-compose.yml`. Without the drain flag nothing is sent at all, and the API says so at boot.
+This section used to promise the opposite twice: it showed an email-and-SMS channel line as the
+check to run after configuring the providers, and it said an email or SMS dispatch made before a
+channel was configured is retried until one is, so "configuring a channel later delivers the
+backlog". Neither holds. Nothing makes such a dispatch, and if one existed it would not wait: a
+dispatch for a channel with no sender is retried four times, 30, 60, 120 and 240 seconds apart, and
+its fifth attempt is recorded `dropped` — about seven and a half minutes after it was queued, with no
+flag that lengthens it.
 
-These are credentials, so they live in the environment rather than in `command` — a process's argv
-is readable by anyone who can run `ps`. After the first `up`, check what was registered:
+The drain itself is on. `DeliveryScheduler` is the *only* delivery path in this binary, so without
+`--notification-drain-ms` nothing is delivered on **any** channel, `in_app` included — and the
+warning that was supposed to say so could not fire, because it was gated on more than one channel
+being registered and this stack registers exactly one. The flag is now on the `api` command, and the
+gate is the store rather than the channel count, so a deployment that removes it is told.
+
+If you fill the SES and/or Twilio block in `.env` anyway (see [`.env.example`](./.env.example)) —
+ready for the day something addresses those channels — they are credentials, so they live in the
+environment rather than in `command`: a process's argv is readable by anyone who can run `ps`. Read
+what the boot made of them with:
 
 ```sh
 docker compose logs api | grep '\[notify\]'
-# [notify] channels: in_app, email, sms
 ```
 
-A channel you configured but that is missing from that line is reported on the next line with what
-it still needs. A half-configured channel is never guessed at.
+A channel you configured but that is missing from those lines is reported with what it still needs.
+A half-configured channel is never guessed at.
+
+**Read state and the inbox badge.** `--read-state-routes` plus `--read-state-role erp_admin`
+and `--read-state-role platform_admin` are on the `api` command, so **Notifications** shows
+each notice as read or unread and the sidebar badge is the server's real per-viewer unread
+count. Without them the page still lists everything — the list needs no read-state route —
+and it says what is missing, naming the flag; the badge falls back to counting notices from
+the last seven days, which cannot tell read from unread.
+
+Two properties of that count are stated rather than implied, because both read as bugs
+otherwise. It is **per viewer and per recipient**: a credential naming no person resolves to
+nobody, so an api-key without its fourth field sees an empty list and a 403 from the read-state
+routes. And it is a **floor**: one answer examines the newest page of your notices rather than
+the whole table, so it renders `N+` when there is more behind it, and notices past that window
+are marked `Unknown` rather than assumed read. Marking one read works regardless — that request
+names the notice directly.
+
+The grant is per role and the boot line names the roles it was given, which is the thing to
+check when somebody's badge **disagrees with the Notifications page**: a membership carrying a
+role that is not on that line is silently on the approximation, and the page says so in a banner
+while the badge cannot. It is *not* the thing to check for a badge that looks **out of date** —
+the badge follows a mark-read within the session, because the page publishes the server's figure
+and the nav reads that one number rather than keeping its own. The remaining way to see a number
+behind the page is a notice **delivered** while the page is open: nothing polls, so a refresh is
+what picks it up. The routes gate access to a principal's *own* row, so the roles
+above are about who gets an answer rather than about who can read somebody else's;
+`--read-state-backfill-role` is the one that grants something stronger (marking a whole backlog
+read in one call) and is deliberately not a default.
 
 **Per-user preferences.** Until you add `--preference-routes` plus at least one
 `--preference-role`, every user's notification preferences are the built-in defaults for ever, so
@@ -438,6 +1996,79 @@ retried forever.
   user — but a key belonging to a real person needs the field *and* a registry row:
   see [Create your first user](#create-your-first-user).
 
+## Approving a tenant's design
+
+A design is not live until **you** approve it. The compose passes
+`--require-design-review`, so the flow has four parties and two of them are you:
+
+1. The tenant's own `erp_admin` opens **AI Studio** and describes their business.
+2. The Architect designs a manifest. It is stored as a proposal, enrolled as
+   `pending`, and the tenant can read their own diff.
+3. The tenant presses Activate and gets **403 `review_required`** carrying the
+   proposal's `reviewStatus`. Nothing has changed for them.
+4. You open **Platform → Design Reviews**, read the diff, and approve or reject. Only
+   then does their Activate succeed.
+
+**The person who requested a design cannot approve it.** The approval answers
+**403 `designer_cannot_approve`**, and the boot log says so in a `[design-review] four-eyes`
+line. If you run the deployment alone — one person holding both `erp_admin` and
+`platform_admin`, which is what the documented bootstrap grants — every design you
+request is one you cannot approve. Add `--allow-design-self-approval` to the `api`
+command; the boot line then warns that four-eyes is off, and each approval you make of
+your own design is answered `fourEyes: "self_approved"`. A design stored before this
+check existed names no designer and stays approvable (`designer_unrecorded`).
+
+Approve as a **signed-in person**, not with `OPERATE_ADMIN_API_KEY`: a key that names no
+principal is the same shared placeholder for every caller, so whether its holder requested the
+design cannot be established, and the approval answers **403 `four_eyes_unverifiable`** (an
+api-key spec naming its principal is fine). Rejecting a design the tenant is already **served**
+is **409 `manifest_active`** — to take it out of service, approve and activate a replacement. And
+the tenant's Activate is checked before anything is written: a design this deployment could not
+serve (extending a parent other than the one it runs, a lineage cycle, an inherited entity
+redeclared without `overrides: true`, an ABAC obligation no `--abac-policy` answers, or one that
+does not validate) is **422 `activation_unservable`** naming the `kind`, and the tenant keeps
+being served what it was served. Two concurrent decisions on one design land once; the other is
+a **409** with `concurrent: true`.
+
+Three things to know before the first one arrives.
+
+**Approval is the only gate, so read the diff rather than the summary.** Five of the
+manifest's **seventeen** sections get an itemised layer — entities, relations, roles,
+permissions and workflows — and a lifecycle the Architect added **is** shown
+(`lifecycle added with 3 states`), with narrowing an existing one flagged **breaking**.
+
+**The other twelve are named but not itemised, and that is the line to hold in your
+head.** There is still no `jobs` layer and no `views` layer, so the page cannot tell
+you *which* job went or *which* column a view lost — but it does not go quiet about
+them either. Measured on the real `erp-core`: deleting a job reads
+`impact: breaking` with a `jobs` section change and every itemised count zero, and
+narrowing a view from five columns to one reads the same with `views`. So the thing
+to distrust is the counts, not the verdict: a zero-count `breaking` means a section
+changed in a way nothing here can enumerate, and the proposal's own JSON is where
+you read what it was.
+
+**`meta.extends` is in the census now, and this section used to say it was not.**
+Measured on a pair that differs on `meta` alone: `sectionChanges` carries
+`{section: "meta", added: ["extends"]}`, graded additive. The old claim — *zero counts
+and zero warnings* — is still literally true of the five itemised layers, which is
+how it survived: the five are blind to it and the census is not. Lineage was never a
+trust question anyway (a tenant may extend only this deployment's own pack, and
+anything else is refused at build time), so what changed is that the page now shows
+you a fact that was previously only enforced.
+
+**An activated manifest merges over this deployment's pack; it does not replace it.**
+That is new in ADR-0368. Before it, `meta.extends` on a stored manifest was parsed
+and never followed, so activating a four-entity design took the other forty-seven
+entities, fifteen roles and nineteen workflows away from that tenant. A tenant may
+extend **only the pack this deployment serves** — naming anything else is refused at
+build time with `lineage_parent_unknown` and the tenant is served a 503 rather than
+quietly being given the base pack.
+
+**Turning the gate off later does not un-gate old proposals, and turning it on
+stranded the ones minted before it.** The activation gate denies `not_required` as
+well as `rejected`, so any proposal created before this flag went live must be
+designed again. If you had drafts on this deployment before upgrading, that is why.
+
 ## Running the model here too
 
 The compose file above runs the database, API, UI and TLS on one box. The **model**
@@ -456,8 +2087,20 @@ residency or procurement constraint, not a preference.
 
 ### A — hosted model
 
-Add `--ai-design` to the `api` service command in `docker-compose.yml`, put
-`ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`) in `.env`, and `docker compose up -d`.
+`--ai-design` is already on the `api` command. Put `ANTHROPIC_API_KEY` (or
+`OPENAI_API_KEY`) in `.env` and `docker compose up -d`. Until one of them is set the
+routes still mount and `POST /v1/ai/design` answers **503** — deliberately, so a
+missing key is not a failed boot.
+
+**Any OpenAI-compatible host works the same way, all from `.env`** — Groq, OpenRouter, Together,
+a vLLM box: set `OPENAI_API_KEY`, `OPENAI_BASE_URL` (the prefix *before* `/v1`, because the client
+appends `/v1/chat/completions` — `https://api.groq.com/openai`, `https://openrouter.ai/api`) and
+`OPERATE_AI_MODEL`. Such a model has no catalogue price, so the boot **refuses** until you declare
+one in `OPERATE_AI_MODEL_PRICE` as `<input>:<output>` USD per million tokens (`0:0` for a
+genuinely free tier — which leaves the monthly ceiling bounding nothing). Free tiers usually cap
+output tokens per request, so `OPERATE_AI_MAX_OUTPUT_TOKENS=4096` (default 8192) keeps a design
+inside the cap. Read the provider's data-use terms first: a tenant's business description is what
+is sent.
 
 ### B — self-hosted model, all on this VM
 
@@ -481,12 +2124,17 @@ raw speed:
 
 - **It must emit strict JSON.** The Architect's output is parsed into a manifest and
   cross-validated; a model that drifts out of JSON fails the design, however quickly
-  it fails. Instruction-tuned 14B-class models are the smallest that hold up.
-- **It must fit in VRAM.** ~10-12 GB for a 14B at 4-bit, ~6 GB for a 7-8B. Spilling
-  to system RAM costs most of the GPU's advantage.
+  it fails. Instruction-tuned 14B-class models hold up best; the overlay defaults to
+  `qwen2.5:7b-instruct` because a 14B one (~9 GB) does not fit beside the database,
+  API and UI on a 12 GB VM such as Oracle's Always Free shape.
+- **It must fit in memory.** ~10-12 GB for a 14B at 4-bit, ~6 GB for a 7-8B. The overlay
+  caps the `ollama` container at `OLLAMA_MEMORY_LIMIT` (8g) and sets a 16k context
+  (`OLLAMA_CONTEXT_LENGTH`), because Ollama's small default window truncates a design.
 
-Without a GPU this still runs, but a design takes minutes instead of seconds — fine
-to try, not fine to put in front of tenants.
+Without a GPU this still runs, but a design takes minutes instead of seconds — tens of
+minutes for a 7B on two Ampere cores, which is why the overlay raises
+`OPERATE_AI_PROVIDER_TIMEOUT_MS` to 15 minutes. Fine to try, not fine to put in front of
+tenants.
 
 ## Which host to run this on
 
@@ -551,8 +2199,9 @@ never came up and nothing in the output pointed at the architecture.
 It now installs `postgresql-$PG_MAJOR-pg-uuidv7` from the PGDG apt repository, which
 publishes amd64 and arm64 and which the official `postgres` image already leaves
 configured. No architecture is named anywhere, so the same Dockerfile builds on your
-laptop and on the A1. The other three images (`node:20-bookworm-slim`, `caddy:2`,
-`postgres:16-bookworm`) are already multi-arch.
+laptop and on the A1. The other three images (`node:22.23.5-bookworm-slim`, `caddy:2.11.9`,
+`postgres:16.16-bookworm`) are already multi-arch, and each is pinned to an exact release, so a
+rebuild on the A1 next month is the image this repository tested.
 
 ### Step by step
 
@@ -618,32 +2267,45 @@ here is Oracle-specific.
 
 ```bash
 git clone <your fork> crossengin && cd crossengin/deploy
-cp .env.example .env    # then set POSTGRES_PASSWORD, DOMAIN, ACME_EMAIL,
+cp .env.example .env    # then set POSTGRES_PASSWORD, POSTGRES_APP_PASSWORD,
+                        # DOMAIN, ACME_EMAIL,
                         # OPERATE_ADMIN_API_KEY, CREDENTIAL_PEPPER,
-                        # OPERATE_TOKEN_SIGNING_KEY and CURSOR_ENCRYPTION_SECRET
+                        # OPERATE_TOKEN_SIGNING_KEY, CURSOR_ENCRYPTION_SECRET
+                        # and AUDIT_CHAIN_SIGNING_KEY
 docker compose up -d --build
 docker compose logs -f api
 ```
 
 The first build takes 10–20 minutes on 2 A1 cores. Then read the boot lines the
 [Going to production (auth)](#going-to-production-auth) section lists — `[auth]` twice,
-`[pg]` and `[cursor]` — and create your first tenant and user with
+`[audit-chain]`, `[pg]`, `[cursor]` and `[read-state]` — and create your first tenant and user with
 [Create your first tenant](#create-your-first-tenant) and
 [Create your first user](#create-your-first-user). There is no sign-up page and no
-forgot-password, so the first user is a shell step; that is deliberate and
-[The UI has a login](#the-ui-has-a-login) explains why.
+forgot-password, so you create the first account yourself — five `curl` calls against
+`127.0.0.1:8787` and no shell in the container, since the compose grants
+`--credential-admin-role`; [The UI has a login](#the-ui-has-a-login) explains why.
 
 **9 — Backups.** *Block Volume → your boot volume → Create Backup Policy.* Always Free
 includes 5 volume backups, which is a snapshot story and not a PITR one. A volume
 snapshot of a running Postgres is crash-consistent rather than transaction-consistent,
-so pair it with a logical dump:
+so pair it with a logical dump. Ad hoc, right now:
 
 ```bash
-docker compose exec -T db pg_dump -U crossengin crossengin | gzip > dump-$(date +%F).sql.gz
+docker compose exec -T db pg_dump \
+  -U "$(grep '^POSTGRES_USER=' .env | cut -d= -f2-)" \
+  "$(grep '^POSTGRES_DB=' .env | cut -d= -f2-)" \
+  > "$HOME/crossengin-$(date +%F-%H%M).sql"
 ```
 
-This repository models DR tiers with RPO/RTO targets and does not yet ship a backup
-scheduler, so until it does, that cron line is the deployment's real recovery point.
+**For the scheduled one, follow [ORACLE.md § 13 Back up](./ORACLE.md#13-back-up) rather
+than this section.** This walkthrough is an abridgement of that runbook, and what the
+abridgement dropped is exactly the part that makes a dump a recovery point: the script,
+the crontab line, the retention sweep and the verification — and this section pointing at
+it, rather than holding a second copy of it, is deliberate: the sentence it used to end with
+named a cron line that four paragraphs of abridgement had already removed. The stack's own
+scheduler is the `backup` service under [Backups](#backups), which writes a
+restored-and-verified dump every day into a volume on this host; keep the cron script or a
+volume snapshot as the copy that leaves the disk.
 
 ### Should the UI go on Vercel instead?
 

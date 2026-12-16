@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
+import { RESERVED_ENTITY_FIELD_NAMES } from "../ddl/resolution.js";
 import { ManifestSchema, type Manifest } from "./types.js";
 import { ManifestValidationError } from "./errors.js";
 import { manifestClassifiedFields, validateManifest } from "./validate.js";
@@ -50,7 +53,11 @@ describe("validateManifest — data classification", () => {
         },
       ],
       entities: [
-        { name: "Observation", traits: ["clinical"], fields: [{ name: "label", type: { kind: "text" } }] },
+        {
+          name: "Observation",
+          traits: ["clinical"],
+          fields: [{ name: "label", type: { kind: "text" } }],
+        },
       ],
     };
     expect(() => validateManifest(m)).toThrow(/auditable/);
@@ -63,11 +70,17 @@ describe("validateManifest — data classification", () => {
       traits: [
         {
           name: "clinical",
-          fields: [{ name: "mrn", type: { kind: "text", maxLength: 32 }, classification: "regulated" }],
+          fields: [
+            { name: "mrn", type: { kind: "text", maxLength: 32 }, classification: "regulated" },
+          ],
         },
       ],
       entities: [
-        { name: "Chart", traits: ["clinical"], fields: [{ name: "label", type: { kind: "text" } }] },
+        {
+          name: "Chart",
+          traits: ["clinical"],
+          fields: [{ name: "label", type: { kind: "text" } }],
+        },
       ],
     };
     try {
@@ -116,7 +129,11 @@ describe("validateManifest — data classification", () => {
         },
       ],
       entities: [
-        { name: "Contact", traits: ["contact_bearing"], fields: [{ name: "label", type: { kind: "text" } }] },
+        {
+          name: "Contact",
+          traits: ["contact_bearing"],
+          fields: [{ name: "label", type: { kind: "text" } }],
+        },
       ],
     };
     expect(() => validateManifest(m)).not.toThrow();
@@ -385,6 +402,153 @@ describe("validateManifest — traits", () => {
     expect(() => validateManifest(m)).not.toThrow();
   });
 
+  /**
+   * A reserved field name is a property of the manifest alone — decidable by a pack author, by
+   * `crossengin validate` and by the reviewer approving what the Architect designed — so it is a
+   * validation error and not a boot refusal (ADR-0348's split).
+   *
+   * Measured before adding it: across the seven built-in packs, **69 entities, 556 own fields, 0
+   * custom traits and 0 trait fields**; and across the four compliance packs — the only source of
+   * a custom trait in the workspace, which `resolveCompliancePacks` merges into `manifest.traits` —
+   * **3 traits and 9 trait fields**. `id` is declared **0** times in all of it, and every pack still
+   * validates resolved. So it refuses nothing that ships, which is the cheapest moment it will ever
+   * have, and the trait half is not vacuous for long: the compliance packs are one wiring step from
+   * putting the first custom trait into a served manifest. The cost of *not* having it
+   * is not a stylistic one: `columnPlanForEntity` happily plans the column and
+   * `emitEntityTableDdl` then writes `"id" TEXT NOT NULL` for the implicit key **and** `"id" TEXT`
+   * for the declaration in one `CREATE TABLE`, which Postgres refuses `42701 column "id" specified
+   * more than once` — so the manifest parsed, validated and could not be served at all.
+   */
+  it.each(RESERVED_ENTITY_FIELD_NAMES)(
+    "rejects an own field named `%s`, which the store emits itself",
+    (name) => {
+      const m: Manifest = {
+        manifestVersion: "1.0",
+        meta: baseMeta,
+        entities: [{ name: "Patient", fields: [{ name, type: { kind: "text" } }] }],
+      };
+      expect(() => validateManifest(m)).toThrow(ManifestValidationError);
+      try {
+        validateManifest(m);
+      } catch (e) {
+        expect(e).toBeInstanceOf(ManifestValidationError);
+        const err = e as ManifestValidationError;
+        expect(err.path).toBe("entities[0].fields[0].name");
+        expect(err.message).toMatch(/reserved/);
+      }
+    },
+  );
+
+  /**
+   * Driven from the constant rather than listing the names, because `tenant_id` got here by the
+   * set's own justification being false: this module's doc comment said it was "refused earlier as
+   * a reserved prefix", there is no such refusal, and driven through `validateManifest` it was
+   * accepted and emitted the same duplicate `CREATE TABLE` column as `id`. A hand-written list
+   * would let the third member arrive the same way.
+   *
+   * The negative half is the one that keeps the set honest: `created_at` and `updated_at` are two
+   * more columns the emitter writes and they are **not** reserved, because `auditable` supplies
+   * exactly those names — so the emitter overrides them instead of duplicating, which is a real
+   * defect (register P2.12c) and not one a name refusal can fix.
+   */
+  /**
+   * This test previously asserted the **defect** — its title was "and not the ones it overrides"
+   * and its body required `validateManifest` to accept an own `created_at: text`, which is the
+   * shape this run keeps finding: the defect written down as a specification (ADR-0372's class).
+   * ADR-0402 measured the three claims behind it and refuted them; what survives, and is pinned
+   * below, is that the two mechanisms are different and the **message** must say which.
+   */
+  it("holds all four emitted columns, with the right reason for each mechanism", () => {
+    expect([...RESERVED_ENTITY_FIELD_NAMES].sort()).toEqual([
+      "created_at",
+      "id",
+      "tenant_id",
+      "updated_at",
+    ]);
+    for (const [name, phrase] of [
+      ["id", "duplicate column"],
+      ["tenant_id", "duplicate column"],
+      ["created_at", "silently replaces"],
+      ["updated_at", "silently replaces"],
+    ] as const) {
+      const m: Manifest = {
+        manifestVersion: "1.0",
+        meta: baseMeta,
+        entities: [{ name: "Patient", fields: [{ name, type: { kind: "text" } }] }],
+      };
+      try {
+        validateManifest(m);
+        throw new Error(`expected validateManifest to refuse an own ${name}`);
+      } catch (e) {
+        expect(e, name).toBeInstanceOf(ManifestValidationError);
+        expect((e as ManifestValidationError).message, name).toContain(phrase);
+      }
+    }
+  });
+
+  /**
+   * The cost of reserving the two timestamp names, asserted rather than assumed: the argument for
+   * leaving them out was that `auditable` supplies exactly those names, so adding them would refuse
+   * every entity carrying the trait. It does not — this set is never evaluated against a built-in
+   * trait's fields — and 68 of the seven packs' 69 entities are `auditable`.
+   */
+  it("does not refuse an entity that carries `auditable`", () => {
+    const m: Manifest = {
+      manifestVersion: "1.0",
+      meta: baseMeta,
+      entities: [
+        {
+          name: "Patient",
+          traits: ["auditable"],
+          fields: [{ name: "label", type: { kind: "text" } }],
+        },
+      ],
+    };
+    expect(() => validateManifest(m)).not.toThrow();
+  });
+
+  /**
+   * The half `checkEntityFieldNames` can never reach: it refuses an **own** field, deliberately, so
+   * that a trait-contributed field keeps its provenance (see `DiffContext.oldCustomTraits`). A
+   * trait's own declaration therefore has to be refused here, where the trait has an index to point
+   * at and the remedy can say that renaming it changes every entity carrying it.
+   */
+  it("rejects a trait supplying a field named `id`, at the trait's own path", () => {
+    const m: Manifest = {
+      manifestVersion: "1.0",
+      meta: baseMeta,
+      traits: [{ name: "stamped", fields: [{ name: "id", type: { kind: "text" } }] }],
+      entities: [
+        {
+          name: "Patient",
+          traits: ["stamped"],
+          fields: [{ name: "label", type: { kind: "text" } }],
+        },
+      ],
+    };
+    try {
+      validateManifest(m);
+      throw new Error("expected validateManifest to refuse");
+    } catch (e) {
+      expect(e).toBeInstanceOf(ManifestValidationError);
+      const err = e as ManifestValidationError;
+      expect(err.path).toBe("traits[0].fields[0].name");
+      expect(err.message).toMatch(/reserved.*rename it in the trait.*every entity carrying it/s);
+    }
+  });
+
+  it("rejects a trait supplying `id` even when no entity carries the trait", () => {
+    // The trait's declaration is wrong on its own: every entity that later adopts it is unserveable,
+    // so the refusal does not wait for one to.
+    const m: Manifest = {
+      manifestVersion: "1.0",
+      meta: baseMeta,
+      traits: [{ name: "stamped", fields: [{ name: "id", type: { kind: "text" } }] }],
+      entities: [{ name: "Patient", fields: [{ name: "label", type: { kind: "text" } }] }],
+    };
+    expect(() => validateManifest(m)).toThrow(ManifestValidationError);
+  });
+
   it("throws on an unknown trait reference", () => {
     const m: Manifest = {
       manifestVersion: "1.0",
@@ -431,9 +595,7 @@ describe("validateManifest — relations", () => {
           ],
         },
       ],
-      relations: [
-        { kind: "many_to_one", from: "Prescription", field: "patient", to: "Patient" },
-      ],
+      relations: [{ kind: "many_to_one", from: "Prescription", field: "patient", to: "Patient" }],
     };
     expect(() => validateManifest(m)).not.toThrow();
   });
@@ -446,9 +608,7 @@ describe("validateManifest — relations", () => {
         { name: "Patient", fields: [{ name: "a", type: { kind: "text" } }] },
         { name: "Prescription", fields: [{ name: "a", type: { kind: "text" } }] },
       ],
-      relations: [
-        { kind: "many_to_one", from: "Prescription", field: "patient", to: "Patient" },
-      ],
+      relations: [{ kind: "many_to_one", from: "Prescription", field: "patient", to: "Patient" }],
     };
     expect(() => validateManifest(m)).toThrow(/unknown field 'patient' on entity 'Prescription'/);
   });
@@ -486,9 +646,7 @@ describe("validateManifest — relations", () => {
       manifestVersion: "1.0",
       meta: baseMeta,
       entities: [{ name: "Prescription", fields: [{ name: "a", type: { kind: "text" } }] }],
-      relations: [
-        { kind: "many_to_one", from: "Prescription", field: "patient", to: "Patient" },
-      ],
+      relations: [{ kind: "many_to_one", from: "Prescription", field: "patient", to: "Patient" }],
     };
     expect(() => validateManifest(m)).toThrow(/Patient/);
   });
@@ -796,6 +954,95 @@ describe("validateManifest — workflows", () => {
     expect(() => validateManifest(m)).toThrow(/unknown entity 'Mystery'/);
   });
 
+  it("agrees with the gateway's own literal-segment regex, read as text", () => {
+    // The two spellings cannot be one import — see `PATH_SAFE_TRANSITION_NAME`'s own comment for
+    // why, which is NOT the cycle one would assume — so the agreement is pinned the way
+    // `manifest-event-names.ts` pins its grammar: by reading the other file.
+    const routes = readFileSync(
+      new URL("../../../api-gateway/src/routes.ts", import.meta.url),
+      "utf8",
+    );
+    const here = readFileSync(new URL("./validate.ts", import.meta.url), "utf8");
+    const mine = /const PATH_SAFE_TRANSITION_NAME = (\/\^.*\$\/);/.exec(here)?.[1];
+    expect(mine).toBe("/^[a-zA-Z0-9._-]+$/");
+    // The gateway's literal segment, in `PathSegmentSchema`.
+    expect(routes).toContain(`z.literal("literal"), value: z.string().regex(${String(mine)})`);
+  });
+
+  it("refuses a transition name that cannot be a URL path segment", () => {
+    // A transition's name becomes a literal path segment of its own route, and nothing constrained
+    // its characters: `TransitionSchema.name` is `z.string().min(1)` and `entityRouteSpecs` does
+    // `lit(t.name)`. `RouteDefinitionSchema` declares the right regex for a literal segment and is
+    // parsed NOWHERE — two hits in the workspace, its own declaration and a `z.infer` — so the
+    // refinement is one nobody runs (ADR-0362's class).
+    //
+    // Measured on a deep copy of the real `erp-core`, all four of these cross-validated before:
+    // `a/b` renders `/v1/invoices/{id}/a/b`, a four-component template the matcher cannot serve;
+    // `{id}` renders `/v1/invoices/{id}/{id}`, two template expressions against one Parameter
+    // Object, which OAS 3.1 forbids; and the other two render a raw space and an unencoded
+    // non-ASCII segment.
+    for (const name of ["a/b", "{id}", "has space", "ün", "a?b", "a#b", ""]) {
+      const m: Manifest = {
+        manifestVersion: "1.0",
+        meta: baseMeta,
+        entities: [
+          {
+            name: "Prescription",
+            fields: [
+              { name: "qty", type: { kind: "integer" } },
+              { name: "status", type: { kind: "text" } },
+            ],
+          },
+        ],
+        workflows: {
+          lifecycle: {
+            kind: "entityLifecycle",
+            entity: "Prescription",
+            stateField: "status",
+            states: [{ name: "pending" }, { name: "done", category: "terminal" }],
+            initialState: "pending",
+            transitions: [{ name, from: ["pending"], to: "done", trigger: { kind: "userAction" } }],
+          },
+        },
+      };
+      expect(() => validateManifest(m), JSON.stringify(name)).toThrow(
+        /not usable as a URL path segment|at least 1|too_small/,
+      );
+    }
+  });
+
+  it("accepts the shapes every shipped transition name uses — the negative control", () => {
+    // 107 declared transitions over 59 distinct names across the seven source packs, every one
+    // matching, with `[a-y_]` the entire character set in use. So the refusal above costs nothing
+    // today, which is exactly when it is cheapest to be right.
+    for (const name of ["send", "mark_paid", "void", "submit-for-review", "v2.approve", "x1"]) {
+      const m: Manifest = {
+        manifestVersion: "1.0",
+        meta: baseMeta,
+        entities: [
+          {
+            name: "Prescription",
+            fields: [
+              { name: "qty", type: { kind: "integer" } },
+              { name: "status", type: { kind: "text" } },
+            ],
+          },
+        ],
+        workflows: {
+          lifecycle: {
+            kind: "entityLifecycle",
+            entity: "Prescription",
+            stateField: "status",
+            states: [{ name: "pending" }, { name: "done", category: "terminal" }],
+            initialState: "pending",
+            transitions: [{ name, from: ["pending"], to: "done", trigger: { kind: "userAction" } }],
+          },
+        },
+      };
+      expect(() => validateManifest(m), name).not.toThrow();
+    }
+  });
+
   it("propagates workflow validation errors with the workflow path", () => {
     const m: Manifest = {
       manifestVersion: "1.0",
@@ -895,9 +1142,7 @@ describe("validateManifest — workflows", () => {
     const m: Manifest = {
       manifestVersion: "1.0",
       meta: baseMeta,
-      entities: [
-        { name: "Prescription", fields: [{ name: "qty", type: { kind: "integer" } }] },
-      ],
+      entities: [{ name: "Prescription", fields: [{ name: "qty", type: { kind: "integer" } }] }],
       workflows: {
         lifecycle: {
           kind: "entityLifecycle",
@@ -919,9 +1164,7 @@ describe("validateManifest — workflows", () => {
     const m: Manifest = {
       manifestVersion: "1.0",
       meta: baseMeta,
-      traits: [
-        { name: "stateful", fields: [{ name: "state", type: { kind: "text" } }] },
-      ],
+      traits: [{ name: "stateful", fields: [{ name: "state", type: { kind: "text" } }] }],
       entities: [
         {
           name: "Prescription",
@@ -1108,9 +1351,7 @@ describe("validateManifest — jobs", () => {
     const m: Manifest = {
       manifestVersion: "1.0",
       meta: baseMeta,
-      entities: [
-        { name: "Prescription", fields: [{ name: "status", type: { kind: "text" } }] },
-      ],
+      entities: [{ name: "Prescription", fields: [{ name: "status", type: { kind: "text" } }] }],
       workflows: {
         prescription_lifecycle: {
           kind: "entityLifecycle",
@@ -1204,6 +1445,77 @@ describe("validateManifest — jobs", () => {
       },
     };
     expect(() => validateManifest(m)).toThrow(/only meaningful on a 'userInvoked'-trigger job/);
+  });
+});
+
+/**
+ * `validateFiles` replaced a loop that could not fire, so these are its first assertions of any
+ * kind — the function had none, and was the only member of `validateManifest`'s sequence in that
+ * state. The two rules it enforces now each had a declaration site and no reader: `FileTypeIdSchema`
+ * occurred exactly once in the workspace (its own definition) while `manifest.files` keys on a bare
+ * `z.string()`, and `retention.compliancePackOverride` is a free string nothing compared against
+ * `meta.compliancePacks`.
+ *
+ * Both complements are asserted, which is the floor that matters here: a blanket refusal would pass
+ * the two rejection tests and is what the previous body effectively was from the other direction.
+ */
+describe("validateManifest — files", () => {
+  const fileFixture: NonNullable<Manifest["files"]>[string] = {
+    allowedMimeTypes: ["application/pdf"],
+    maxSize: "20MB",
+    storage: { bucket: "b", prefix: "p" },
+    virusScan: true,
+    ocr: { enabled: false, language: "eng" },
+    embedding: { enabled: false, scope: "tenant", chunkTokens: 1024, chunkOverlapTokens: 128 },
+    retention: { minYears: 0 },
+    lifecycle: [{ phase: "hot", durationDays: 180 }],
+    signedUrl: { defaultExpiry: "PT15M", maxExpiry: "P1D" },
+    dataClass: "internal",
+    generatedOnly: false,
+  };
+
+  const withFiles = (files: Manifest["files"], compliancePacks?: string[]): Manifest => ({
+    manifestVersion: "1.0",
+    meta: compliancePacks === undefined ? baseMetaC : { ...baseMetaC, compliancePacks },
+    files,
+  });
+
+  it("accepts a camelCase file type id", () => {
+    expect(() => validateManifest(withFiles({ patientRecord: fileFixture }))).not.toThrow();
+  });
+
+  it("rejects a file type id that is not camelCase", () => {
+    // `FileTypeIdSchema` is *called* rather than its regex respelled, so the rule and the message
+    // cannot drift from the declaration.
+    expect(() => validateManifest(withFiles({ "Patient Record": fileFixture }))).toThrow(
+      /must be camelCase/,
+    );
+    expect(() => validateManifest(withFiles({ Patient: fileFixture }))).toThrow(/must be camelCase/);
+    expect(() => validateManifest(withFiles({ patient_record: fileFixture }))).toThrow(
+      /must be camelCase/,
+    );
+  });
+
+  it("rejects a retention override naming an undeclared compliance pack", () => {
+    const files = {
+      patientRecord: { ...fileFixture, retention: { minYears: 7, compliancePackOverride: "hipaa" } },
+    };
+    expect(() => validateManifest(withFiles(files))).toThrow(/not declared in manifest.meta/);
+    expect(() => validateManifest(withFiles(files, ["pci"]))).toThrow(/not declared in manifest.meta/);
+  });
+
+  it("accepts a retention override naming a declared compliance pack", () => {
+    const files = {
+      patientRecord: { ...fileFixture, retention: { minYears: 7, compliancePackOverride: "hipaa" } },
+    };
+    expect(() => validateManifest(withFiles(files, ["hipaa"]))).not.toThrow();
+  });
+
+  it("is vacuous on every shipped pack, which is why refusing cost nothing", () => {
+    // Measured: `files` is absent — not empty — on all seven packs, so both refusals have a
+    // population of zero today (ADR-0348's rule: that is exactly when they are free to add).
+    expect(validateManifest(withFiles(undefined))).toBeUndefined();
+    expect(validateManifest(withFiles({}))).toBeUndefined();
   });
 });
 
@@ -1324,9 +1636,7 @@ describe("validateManifest — views", () => {
           entity: "Prescription",
           columns: [{ field: "qty" }],
           rowAction: { kind: "openRecord", view: "prescriptionDetail" },
-          bulkActions: [
-            { kind: "workflow", name: "verify", label: { en: "Verify" } },
-          ],
+          bulkActions: [{ kind: "workflow", name: "verify", label: { en: "Verify" } }],
         },
       },
     });
@@ -1436,9 +1746,7 @@ describe("validateManifest — view field references", () => {
       entity: "Prescription",
       columns: [{ field: "qty" }, { field: "dosage" }],
     });
-    expect(() => validateManifest(m)).toThrow(
-      /unknown field 'dosage' on entity 'Prescription'/,
-    );
+    expect(() => validateManifest(m)).toThrow(/unknown field 'dosage' on entity 'Prescription'/);
   });
 
   it("names the exact location of the offending column", () => {
@@ -1477,9 +1785,7 @@ describe("validateManifest — view field references", () => {
       columns: [{ field: "qty" }],
       columnGroups: [{ label: { en: "More" }, columns: [{ field: "dosage" }] }],
     });
-    expect(() => validateManifest(m)).toThrow(
-      /views\.v\.columnGroups\[0\]\.columns\[0\]\.field/,
-    );
+    expect(() => validateManifest(m)).toThrow(/views\.v\.columnGroups\[0\]\.columns\[0\]\.field/);
   });
 
   it("rejects an unknown field in a record section", () => {
@@ -1507,9 +1813,9 @@ describe("validateManifest — view field references", () => {
       columns: [{ state: "pending", label: { en: "Pending" } }],
       cardFields: ["qty"],
     };
-    expect(() =>
-      validateManifest(withView({ ...base, stateField: "phase" })),
-    ).toThrow(/views\.v\.stateField/);
+    expect(() => validateManifest(withView({ ...base, stateField: "phase" }))).toThrow(
+      /views\.v\.stateField/,
+    );
     expect(() =>
       validateManifest(withView({ ...base, stateField: "status", cardFields: ["dosage"] })),
     ).toThrow(/views\.v\.cardFields\[0\]/);
@@ -1810,9 +2116,7 @@ describe("validateManifest — search", () => {
         defaultDictionary: "simple",
       },
     });
-    expect(() => validateManifest(m)).toThrow(
-      /facet 'unknown_facet' has no matching root field/,
-    );
+    expect(() => validateManifest(m)).toThrow(/facet 'unknown_facet' has no matching root field/);
   });
 });
 
@@ -1923,8 +2227,8 @@ describe("validateManifest — per-field grant coherence", () => {
   });
 
   it("checks all three arms for declared roles, not only read and update", () => {
-    expect(() =>
-      validateManifest(citizen({ note: { create: { roles: ["nobody"] } } })),
-    ).toThrow(/grants role 'nobody' which is not declared in manifest.roles/);
+    expect(() => validateManifest(citizen({ note: { create: { roles: ["nobody"] } } }))).toThrow(
+      /grants role 'nobody' which is not declared in manifest.roles/,
+    );
   });
 });
