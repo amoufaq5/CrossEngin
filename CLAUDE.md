@@ -16665,7 +16665,8 @@ neighbours, the standard search now suggests the spread from exactly those neigh
 `amount[gt]=0` for money in or `amount[lt]=0` for money out, because a spread is one direction and a
 line the other way could only take a place in the scan; on an account where supplier payments sit
 around a customer's receipts, those took the places the spread's own lines needed.
-`spreadLinesTruncated` now counts only same-way lines.
+`spreadLinesTruncated` now counts only same-way lines. Verified live on both stores as
+`crossengin_app`.
 
 ### Demoted, with the measurement that demoted them
 

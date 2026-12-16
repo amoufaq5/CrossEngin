@@ -57,8 +57,19 @@ number on all three stores (ADR-0333's guarded cast on Postgres, `compareValues`
   (124 ms).
 - The two filters on Postgres, through the same list route the read uses, over that window:
   both ways 1,009, `amount[gt]=0` 3, `amount[lt]=0` 1,006, and the after-side read
-  (`booking_date[gte]=02-10`, `amount[lt]=0`, sorted ascending) 1,005 — each equal to the SQL count.
+  (`booking_date[gt]=02-10`, `amount[lt]=0`, sorted ascending) 1,005 — each equal to the SQL count.
+  (This said `booking_date[gte]` when written; the read asks `[gt]`, and both answer 1,005 here,
+  because the one line on 02-10 is money in.)
+- Live on PG 16 as `crossengin_app`, `--store pg-columns`, on a fresh database provisioned the
+  documented way (`extensions`, `migrate`, `app-role`, then `column-schema --grant-to
+  crossengin_app` as the owner) and a second API booted with the shipped command and only
+  `--store` changed. Same fixture: the standard search (20 ms) and the wide one (18 ms) report no
+  cut and suggest a spread over exactly the 600.00, 250.00 and 150.00 lines; a money-out line's
+  candidates answer 200 with no cut. Through the list route, both ways 1,009, `amount[gt]=0` 3 and
+  `amount[lt]=0` 1,006, each equal to `count(*)` on `public.bank_statement_line`; the after-side
+  read as the money-in line asks it returns 0 rows, while the same read for money out returns
+  1,005, more than the 1,000-row scan, which is the read this filter keeps the spread out of.
 
 ## Open questions
 
-1. `--store pg-columns` is not verified live.
+1. ~~`--store pg-columns` is not verified live.~~ Verified live on 2026-12-16; see Verification.
