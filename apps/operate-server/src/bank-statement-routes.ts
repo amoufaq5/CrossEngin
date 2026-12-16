@@ -968,6 +968,13 @@ export function buildBankStatementRoutes(
    * deployment's view made `booking_date` unsortable the server would fall back to its default
    * order, which picks other lines but cannot hide a cut: `more` is decided by the cursor, not by
    * the order.
+   *
+   * Both reads ask only for lines **going the same way** as this one (ADR-0518): `amount[gt]=0` for
+   * money in, `amount[lt]=0` for money out. A spread is always one direction, so a line the other way
+   * can never be part of one, and reading it spent a place in the scan that a candidate could have
+   * had — on a busy account, where supplier payments fill the dates around a customer's receipts, the
+   * cut could leave out exactly the lines that make a spread up. The filter after the read stays,
+   * because it still has to drop this line itself and any line of zero.
    */
   const spreadLinesNear = async (c: Caller, line: Rec, st: LineStanding, scan: number) => {
     const date = str(line, "booking_date")?.slice(0, 10) ?? null;
@@ -975,16 +982,17 @@ export function buildBankStatementRoutes(
     const to = date === null ? null : shiftDate(date, BANK_SPREAD_LINE_WINDOW_DAYS);
     if (date === null || from === null || to === null) return { lines: [] as SpreadLine[], truncated: false };
     const currency = str(line, "currency") ?? "";
+    const way: Record<string, string> = st.inbound ? { "amount[gt]": "0" } : { "amount[lt]": "0" };
     const before = await listBounded(
       c,
       "bankStatementLine",
-      { currency, "booking_date[gte]": from, "booking_date[lte]": date, sort: "booking_date", order: "desc" },
+      { currency, ...way, "booking_date[gte]": from, "booking_date[lte]": date, sort: "booking_date", order: "desc" },
       scan,
     );
     const after = await listBounded(
       c,
       "bankStatementLine",
-      { currency, "booking_date[gt]": date, "booking_date[lte]": to, sort: "booking_date", order: "asc" },
+      { currency, ...way, "booking_date[gt]": date, "booking_date[lte]": to, sort: "booking_date", order: "asc" },
       scan,
     );
     const day = (r: Rec): number => {

@@ -69,4 +69,5 @@ twice the rows of one read.
 
 1. `--store pg-columns` is not verified live.
 2. The read keeps lines in either direction and currency-matching only; the direction filter is
-   applied after the read, so outbound lines still take room in it.
+   applied after the read, so outbound lines still take room in it. **Closed by ADR-0518**, which filters
+   each read by direction.

@@ -16661,6 +16661,12 @@ union nearest first; reading the scan size per side is what makes the cut exact,
 rows. Live as `crossengin_app`: with 2,208 of the window's 2,210 lines dated after a line's own
 neighbours, the standard search now suggests the spread from exactly those neighbours.
 
+**The read around the date asks only for lines going the same way (ADR-0518).** Both reads add
+`amount[gt]=0` for money in or `amount[lt]=0` for money out, because a spread is one direction and a
+line the other way could only take a place in the scan; on an account where supplier payments sit
+around a customer's receipts, those took the places the spread's own lines needed.
+`spreadLinesTruncated` now counts only same-way lines.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16684,7 +16690,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 511 records; 432 Accepted, 79 Proposed (the
+title or status change cannot drift. 512 records; 433 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 
