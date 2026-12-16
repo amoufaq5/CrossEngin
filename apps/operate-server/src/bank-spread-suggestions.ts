@@ -79,10 +79,26 @@ export interface PaymentSpreadSuggestion {
   readonly reason: string;
 }
 
+/**
+ * A payment whose search looked at only the first {@link BANK_SPREAD_LINE_POOL} of the lines that
+ * could have been part of a spread of it (ADR-0513). A spread using a line left out was not looked
+ * for, so the absence of a suggestion for this payment says nothing about those lines.
+ */
+export interface SpreadPoolCut {
+  readonly paymentId: string;
+  readonly paymentNumber: string | null;
+  /** Lines the search looked at: this line's own account first, then nearest booking date. */
+  readonly linesSearched: number;
+  /** Lines in the window, small enough to be part of a spread, that the search did not look at. */
+  readonly linesLeftOut: number;
+}
+
 export interface SuggestPaymentSpreadsResult {
   readonly suggestions: readonly PaymentSpreadSuggestion[];
   /** Whether the search stopped at its budget, so a spread it did not reach may exist. */
   readonly searchExhausted: boolean;
+  /** Payments whose search stopped at the line pool, in the order they were searched. */
+  readonly poolCuts: readonly SpreadPoolCut[];
 }
 
 function render(c: bigint): string {
@@ -111,7 +127,7 @@ function paymentNamedBy(narrative: string, p: SpreadPayment): boolean {
 
 export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): SuggestPaymentSpreadsResult {
   const here = input.line;
-  if (here.remainingCents <= 0n) return { suggestions: [], searchExhausted: false };
+  if (here.remainingCents <= 0n) return { suggestions: [], searchExhausted: false, poolCuts: [] };
   const near = input.otherLines.filter((l) => {
     if (l.lineId === here.lineId || l.remainingCents <= 0n) return false;
     const d = daysApart(here.bookingDate, l.bookingDate);
@@ -125,6 +141,7 @@ export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): Sugges
   const found: Found[] = [];
   let budget = BANK_SPREAD_SEARCH_BUDGET;
   let exhausted = false;
+  const poolCuts: SpreadPoolCut[] = [];
 
   for (const p of input.payments) {
     if (exhausted) break;
@@ -136,15 +153,25 @@ export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): Sugges
     // BANK_SPREAD_LINE_POOL, and cutting by date alone let open lines on other accounts crowd out
     // the payment's own ones, so the cross-account fallback below offered a coincidence and hid the
     // real spread (found live in ADR-0512).
-    const pool = near
+    const eligible = near
       .filter((l) => !p.recordsLines.has(l.lineId) && l.remainingCents <= target)
       .sort(
         (a, b) =>
           Number(b.bankAccountId === here.bankAccountId) - Number(a.bankAccountId === here.bankAccountId) ||
           (daysApart(here.bookingDate, a.bookingDate) ?? 0) - (daysApart(here.bookingDate, b.bookingDate) ?? 0) ||
           a.lineId.localeCompare(b.lineId),
-      )
-      .slice(0, BANK_SPREAD_LINE_POOL);
+      );
+    const pool = eligible.slice(0, BANK_SPREAD_LINE_POOL);
+    // The cut is said rather than silent: a person shown no spread for this payment must be able to
+    // tell "none adds up" from "the lines that might were never looked at" (ADR-0513).
+    if (eligible.length > pool.length) {
+      poolCuts.push({
+        paymentId: p.paymentId,
+        paymentNumber: p.paymentNumber,
+        linesSearched: pool.length,
+        linesLeftOut: eligible.length - pool.length,
+      });
+    }
     const chosen: SpreadLine[] = [];
     const walk = (start: number, left: bigint): void => {
       if (exhausted) return;
@@ -212,5 +239,5 @@ export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): Sugges
         a.s.paymentId.localeCompare(b.s.paymentId),
     )
     .map((f) => f.s);
-  return { suggestions: ranked.slice(0, BANK_SPREAD_SUGGESTION_LIMIT), searchExhausted: exhausted };
+  return { suggestions: ranked.slice(0, BANK_SPREAD_SUGGESTION_LIMIT), searchExhausted: exhausted, poolCuts };
 }

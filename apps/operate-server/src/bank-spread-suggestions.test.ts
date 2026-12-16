@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  BANK_SPREAD_LINE_POOL,
   BANK_SPREAD_LINE_WINDOW_DAYS,
   BANK_SPREAD_MAX_LINES,
   BANK_SPREAD_SUGGESTION_LIMIT,
@@ -55,6 +56,7 @@ describe("suggestPaymentSpreads", () => {
     ]);
     expect(s.sameBankAccount).toBe(true);
     expect(r.searchExhausted).toBe(false);
+    expect(r.poolCuts).toEqual([]);
   });
 
   it("offers nothing when no set of lines comes to the cash to the cent", () => {
@@ -187,9 +189,34 @@ describe("suggestPaymentSpreads", () => {
     expect(r.suggestions).toHaveLength(BANK_SPREAD_SUGGESTION_LIMIT);
   });
 
+  it("says which payments' search stopped at the line pool, and how many lines it left out", () => {
+    // 35 lines small enough to be part of a spread of P1; only the pool's worth are looked at. P2 can
+    // hold only 5 of them (the rest are larger than what is left of it), so its search is whole, and
+    // P3 is a link rather than a spread, so it is not searched at all.
+    const others = Array.from({ length: BANK_SPREAD_LINE_POOL + 5 }, (_, i) =>
+      line(`L${(i + 2).toString().padStart(2, "0")}`, BigInt(1_000 + i)),
+    );
+    const r = suggestPaymentSpreads({
+      line: line("L01", 50_000n),
+      otherLines: [...others, line("BIG", 900_000n)],
+      payments: [payment("P1", 100_000n), payment("P2", 51_004n), payment("P3", 40_000n)],
+    });
+    expect(r.poolCuts).toEqual([
+      { paymentId: "P1", paymentNumber: "PAY-P1", linesSearched: BANK_SPREAD_LINE_POOL, linesLeftOut: 5 },
+    ]);
+  });
+
+  it("does not report a cut when the lines left out are exactly the pool's worth", () => {
+    const others = Array.from({ length: BANK_SPREAD_LINE_POOL }, (_, i) =>
+      line(`L${(i + 2).toString().padStart(2, "0")}`, BigInt(1_000 + i)),
+    );
+    const r = suggestPaymentSpreads({ line: line("L01", 50_000n), otherLines: others, payments: [payment("P1", 100_000n)] });
+    expect(r.poolCuts).toEqual([]);
+  });
+
   it("answers nothing for a line with nothing left", () => {
     expect(
       suggestPaymentSpreads({ line: line("L1", 0n), otherLines: [line("L2", 1n)], payments: [payment("P1", 1n)] }),
-    ).toEqual({ suggestions: [], searchExhausted: false });
+    ).toEqual({ suggestions: [], searchExhausted: false, poolCuts: [] });
   });
 });

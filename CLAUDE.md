@@ -16613,8 +16613,18 @@ date across every bank account, so open lines elsewhere crowded out the payment'
 cross-account fallback offered a coincidence while hiding the real spread; the pool now ranks the
 line's own account first. Verified live as `crossengin_app`: a database fault on the second write left
 nothing recorded for both routes, 8 of 8 races refused the late write with nothing left, and the console
-showed the refusal. Open: the spread pool's 30-line cut is still silent, and only the statement import
-still answers 207 (by design: it is idempotent per line).
+showed the refusal. Only the statement import still answers 207 (by design: it is idempotent per line).
+
+**The spread search says when it stops at its line pool (ADR-0513).** `suggestPaymentSpreads` searches
+at most 30 lines per payment (`BANK_SPREAD_LINE_POOL`) and dropped the rest silently, so a person shown
+no spread could not tell "none adds up" from "the lines that might were never looked at". It now
+returns `poolCuts`, one entry per payment whose search was cut (`linesSearched`, `linesLeftOut`: lines
+in the window small enough to be part of a spread of that payment), and the candidates route answers
+`spreadPoolCuts`. `/bank` names each payment and both counts with the remedy (link it line by line),
+**also when there is no spread suggestion**, and gives the combination budget, the 1,000-row read and
+the pool three separate sentences where it had folded two into one. Live as `crossengin_app`: a
+1,000.00 payment beside a 600.00 line reported 30 searched and 59 left out, and the page said so. Open:
+the combine search's 30-payment pool (ADR-0510) is still cut silently.
 
 ### Demoted, with the measurement that demoted them
 
@@ -16639,7 +16649,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 506 records; 427 Accepted, 79 Proposed (the
+title or status change cannot drift. 507 records; 428 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

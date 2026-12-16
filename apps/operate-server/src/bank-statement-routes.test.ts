@@ -644,6 +644,7 @@ describe("suggesting and recording a spread (ADR-0509)", () => {
       [h.s3, "150.00", false],
     ]);
     expect(c.json["spreadSearchExhausted"]).toBe(false);
+    expect(c.json["spreadPoolCuts"]).toEqual([]);
 
     const r = await send(h.server, "POST", `/v1/bank-statements/payments/${h.payId}/spread`, "key-admin", {
       lines: spreads[0]!.lines.map((l) => ({ lineId: l.lineId, amount: l.amount })),

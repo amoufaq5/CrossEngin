@@ -122,9 +122,19 @@ export interface LineMatchOptions {
   readonly spreadSuggestions?: readonly SpreadSuggestion[];
   readonly spreadSearchExhausted?: boolean;
   readonly spreadLinesTruncated?: boolean;
+  /** Payments whose spread search looked at only the nearest lines (ADR-0513). Absent from an older server. */
+  readonly spreadPoolCuts?: readonly SpreadPoolCut[];
   /** Several recorded payments that together come to what is left of this line (ADR-0510). Absent from an older server. */
   readonly combineSuggestions?: readonly CombineSuggestion[];
   readonly combineSearchExhausted?: boolean;
+}
+
+/** A payment whose spread search stopped at the server's line pool (ADR-0513). */
+export interface SpreadPoolCut {
+  readonly paymentId: string;
+  readonly paymentNumber: string | null;
+  readonly linesSearched: number;
+  readonly linesLeftOut: number;
 }
 
 export interface CombineSuggestionPayment {

@@ -974,6 +974,7 @@ export function buildBankStatementRoutes(
         spreadSuggestions: [],
         spreadSearchExhausted: false,
         spreadLinesTruncated: false,
+        spreadPoolCuts: [],
         combineSuggestions: [],
         combineSearchExhausted: false,
       });
@@ -1020,6 +1021,8 @@ export function buildBankStatementRoutes(
       spreadSuggestions: spreads.suggestions,
       spreadSearchExhausted: spreads.searchExhausted,
       spreadLinesTruncated: near.truncated,
+      // Payments whose search looked at only the nearest BANK_SPREAD_LINE_POOL lines (ADR-0513).
+      spreadPoolCuts: spreads.poolCuts,
       // Several recorded payments that together come to what is left of this line (ADR-0510).
       combineSuggestions: combines.suggestions,
       combineSearchExhausted: combines.searchExhausted,

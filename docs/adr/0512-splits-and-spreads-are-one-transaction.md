@@ -132,9 +132,8 @@ line then offered exactly one suggestion, the three lines on one account, and re
 
 ## Open questions
 
-1. The spread pool is still cut at 30 lines with nothing saying so. `spreadLinesTruncated` reports
-   the route's 1000-row window, not this cut, so a fourth same-account line beyond 30 is missed
-   silently.
+1. ~~The spread pool is still cut at 30 lines with nothing saying so.~~ Closed by ADR-0513: the
+   cut is reported per payment as `spreadPoolCuts`, and the bank page says it.
 2. A split whose payments stopped at a step is finished payment by payment, from each payment.
    Nothing finishes them together.
 3. `--store pg-columns` is not verified live.

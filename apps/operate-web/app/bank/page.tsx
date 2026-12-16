@@ -416,13 +416,32 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                           </button>
                         </div>
                       ))}
-                      {(options.spreadSearchExhausted === true ||
-                        options.spreadLinesTruncated === true) && (
+                      {options.spreadSearchExhausted === true && (
                         <div className="mt-1 text-xs text-ink-faint">
                           Not every combination of lines was searched; a spread not shown can be
                           recorded by linking the payment to each line in turn.
                         </div>
                       )}
+                    </div>
+                  )}
+                  {(options.spreadPoolCuts ?? []).length > 0 && (
+                    <div className="mb-2 text-xs text-ink-faint">
+                      {(options.spreadPoolCuts ?? []).map((cut) => (
+                        <div key={cut.paymentId}>
+                          For {cut.paymentNumber ?? "a payment"}, only the {cut.linesSearched}{" "}
+                          nearest lines (this account&apos;s first) were searched for a spread;{" "}
+                          {cut.linesLeftOut} other {cut.linesLeftOut === 1 ? "line was" : "lines were"}{" "}
+                          not looked at. A spread using one of them can be recorded by linking the
+                          payment to each line in turn.
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {options.spreadLinesTruncated === true && (
+                    <div className="mb-2 text-xs text-ink-faint">
+                      There are more open lines around this date than are read for spreads, so some
+                      were not considered; a spread not shown can be recorded by linking the payment
+                      to each line in turn.
                     </div>
                   )}
                   {(options.combineSuggestions ?? []).length > 0 && (
