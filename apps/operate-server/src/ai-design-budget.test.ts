@@ -355,3 +355,39 @@ describe("buildAiDesignBudget reserve", () => {
     await expect(budget.reserve(TENANT, 1)).rejects.toThrow(/ledger unavailable/);
   });
 });
+
+describe("a per-tenant ceiling from module billing (ADR-0532)", () => {
+  it("checks and reserves against the tenant's own ceiling", async () => {
+    const store = new FakeStore();
+    store.seed(TENANT, "2026-08", 30);
+    const budget = buildAiDesignBudget({
+      store,
+      maxUsdPerMonth: 25,
+      now: fixedNow(FIXED),
+      limitFor: async () => 210,
+    });
+    expect(await budget.check(TENANT)).toMatchObject({ allowed: true, limitUsd: 210, remainingUsd: 180 });
+    expect(await budget.reserve(TENANT, 1)).not.toBeNull();
+    expect(store.reserveCalls[0]?.limit).toBe(210);
+  });
+
+  it("falls back to the deployment's ceiling when the tenant has none of its own", async () => {
+    const store = new FakeStore();
+    const budget = buildAiDesignBudget({ store, maxUsdPerMonth: 25, now: fixedNow(FIXED), limitFor: async () => null });
+    expect(await budget.check(TENANT)).toMatchObject({ allowed: true, limitUsd: 25 });
+  });
+
+  it("refuses unavailable when the tenant's ceiling cannot be read", async () => {
+    const store = new FakeStore();
+    const budget = buildAiDesignBudget({
+      store,
+      maxUsdPerMonth: 25,
+      now: fixedNow(FIXED),
+      limitFor: async () => {
+        throw new Error("billing unreadable");
+      },
+    });
+    expect(await budget.check(TENANT)).toMatchObject({ allowed: false, reason: "unavailable" });
+    await expect(budget.reserve(TENANT, 1)).rejects.toThrow(/billing unreadable/);
+  });
+});

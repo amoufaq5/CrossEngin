@@ -1,5 +1,6 @@
 import type { Handler, HandlerOutput } from "@crossengin/api-gateway-runtime";
 
+import { isModulePriced, type SubscriptionLine } from "./module-catalog.js";
 import type { EntityStore } from "./store.js";
 
 /**
@@ -25,6 +26,48 @@ export interface Entitlement {
   readonly features?: readonly string[];
   /** Per-entity record cap (reserved for quota enforcement; not enforced here yet). */
   readonly maxRecordsPerEntity?: number;
+  /**
+   * The subscription's lines, as the Stripe webhook recorded them (ADR-0530). Absent on an
+   * entitlement that does not come from a module-priced snapshot (a licence, a row written before
+   * lines were recorded), which keeps the single-plan policy below unchanged for it.
+   */
+  readonly lines?: readonly SubscriptionLine[];
+  /**
+   * When access first stopped being full (ISO 8601): the moment the subscription left `trialing` /
+   * `active`. Present only where the webhook recorded it; it is what starts the read-only grace.
+   */
+  readonly lapsedAt?: string;
+  readonly trialEnd?: string;
+  readonly currentPeriodEnd?: string;
+  /** The company brings its own AI key: no allowance and no AI charges. */
+  readonly aiByok?: boolean;
+}
+
+/**
+ * How long a lapsed subscription keeps read access, counted from `lapsedAt` (ADR-0530). Past it the
+ * workspace is blocked. A lapsed entitlement with no `lapsedAt` keeps the single-plan policy, which
+ * has no clock: `past_due` reads indefinitely, the rest are blocked.
+ */
+export const LAPSED_READ_ONLY_GRACE_DAYS = 14;
+
+/** The statuses that keep read access for the grace period once they carry a `lapsedAt`. */
+export const GRACE_ELIGIBLE_STATUSES: readonly EntitlementStatus[] = ["past_due", "canceled", "unpaid"];
+
+/** Where the read-only grace ends for this entitlement, or null when it has none. */
+export function graceEndsAt(entitlement: Entitlement): string | null {
+  if (!GRACE_ELIGIBLE_STATUSES.includes(entitlement.status) || entitlement.lapsedAt === undefined) return null;
+  const start = Date.parse(entitlement.lapsedAt);
+  if (Number.isNaN(start)) return null;
+  return new Date(start + LAPSED_READ_ONLY_GRACE_DAYS * 86_400_000).toISOString();
+}
+
+export type EntitlementAccess = "full" | "read_only" | "blocked";
+
+/** What the policy grants, as one word for a billing screen. */
+export function entitlementAccess(entitlement: Entitlement | null, now: Date = new Date()): EntitlementAccess {
+  if (evaluateEntitlement(entitlement, "write", now).allowed) return "full";
+  if (evaluateEntitlement(entitlement, "read", now).allowed) return "read_only";
+  return "blocked";
 }
 
 /** Whether an operation reads or mutates — drives the read-vs-write grace policy. */
@@ -44,14 +87,37 @@ export interface EntitlementDecision {
 }
 
 /**
- * Pure entitlement policy. `active` / `trialing` allow everything. `past_due` is a grace
- * window — reads pass, writes are blocked so the tenant can settle up while still seeing
- * their data. `paused` / `canceled` / `unpaid` / `incomplete` block everything. A null
- * entitlement (no subscription for the tenant) blocks everything.
+ * Pure entitlement policy. `active` / `trialing` allow everything. A null entitlement (no
+ * subscription for the tenant) blocks everything.
+ *
+ * A lapsed status depends on whether the snapshot recorded when access stopped (ADR-0530). With a
+ * `lapsedAt`, `past_due`, `canceled` and `unpaid` are read-only for `LAPSED_READ_ONLY_GRACE_DAYS`
+ * from it and blocked after (`subscription_grace_expired`). Without one — a licence, or a row
+ * written before the webhook recorded it — the single-plan policy holds: `past_due` is read-only
+ * with no end, and the rest block everything. `paused` and `incomplete` block everything either way.
+ *
+ * A module-priced subscription (one whose lines name catalogued modules) admits the ERP only when
+ * one of its lines is ERP Core: a company that bought only the CRM has no ERP to open.
  */
-export function evaluateEntitlement(entitlement: Entitlement | null, op: OperationKind): EntitlementDecision {
+export function evaluateEntitlement(
+  entitlement: Entitlement | null,
+  op: OperationKind,
+  now: Date = new Date(),
+): EntitlementDecision {
   if (entitlement === null) return { allowed: false, reason: "no_subscription" };
   const status = entitlement.status;
+  if (isModulePriced(entitlement.lines) && !(entitlement.lines ?? []).some((l) => l.module === "erp_core")) {
+    return { allowed: false, status, reason: "erp_module_not_subscribed" };
+  }
+  const graceEnd = graceEndsAt(entitlement);
+  if (graceEnd !== null) {
+    if (now.getTime() >= Date.parse(graceEnd)) return { allowed: false, status, reason: "subscription_grace_expired" };
+    // `past_due` keeps the code it always had; a lapsed status that used to block everything now
+    // reads for the grace period, and its write refusal says so rather than reusing a code that
+    // meant "blocked" before (ADR-0530).
+    const writeReason = status === "past_due" ? "subscription_past_due" : "subscription_lapsed_read_only";
+    return op === "read" ? { allowed: true, status } : { allowed: false, status, reason: writeReason };
+  }
   switch (status) {
     case "active":
     case "trialing":
@@ -71,6 +137,12 @@ function detailFor(decision: EntitlementDecision): string {
       return "This workspace has no active subscription.";
     case "subscription_past_due":
       return "This workspace's subscription is past due; reads are allowed but changes are blocked until payment is settled.";
+    case "subscription_lapsed_read_only":
+      return `This workspace's subscription is ${decision.status ?? "lapsed"}; for ${LAPSED_READ_ONLY_GRACE_DAYS.toString()} days from when it lapsed, reads are allowed and changes are blocked.`;
+    case "subscription_grace_expired":
+      return `This workspace's subscription lapsed more than ${LAPSED_READ_ONLY_GRACE_DAYS.toString()} days ago, so it is blocked until the subscription is restored.`;
+    case "erp_module_not_subscribed":
+      return "This workspace's subscription has no ERP Core line, so the ERP is not part of it.";
     default:
       return `This workspace's subscription is ${decision.status ?? "inactive"}.`;
   }

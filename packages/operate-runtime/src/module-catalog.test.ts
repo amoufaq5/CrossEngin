@@ -1,0 +1,200 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  ACCEPTED_MODULE_CATALOG,
+  ACCEPTED_MODULE_CATALOG_DOCUMENT,
+  ANNUAL_PRICE_MONTHS,
+  BILLING_INTERVALS,
+  ModuleCatalog,
+  USER_BAND_IDS,
+  buildModuleCatalog,
+  type ModuleCatalogDocument,
+} from "./module-catalog.js";
+
+const facts = (over: Partial<Parameters<ModuleCatalog["resolvePrice"]>[0]> = {}) => ({
+  priceId: null,
+  lookupKey: null,
+  recurringInterval: null,
+  metadata: {},
+  ...over,
+});
+
+describe("the accepted module catalog", () => {
+  it("states the accepted price table, in US dollars per month", () => {
+    const table = ACCEPTED_MODULE_CATALOG.modules.map((m) => [m.id, m.bands.map((b) => b.monthlyUsd)]);
+    expect(table).toEqual([
+      ["erp_core", [149, 299, 499, 899, 1490, null]],
+      ["erp_industry_pack", [99, 179, 249, 399, 590, null]],
+      ["crm_pharma", [199, 399, 699, 1199, 1990, null]],
+    ]);
+  });
+
+  it("caps each band at its user count and leaves only the quoted band uncapped", () => {
+    for (const m of ACCEPTED_MODULE_CATALOG.modules) {
+      expect(m.bands.map((b) => b.maxUsers)).toEqual([10, 25, 50, 100, 200, null]);
+    }
+  });
+
+  it("prices a year at ten months of the monthly price", () => {
+    expect(ANNUAL_PRICE_MONTHS).toBe(10);
+    expect(ACCEPTED_MODULE_CATALOG.unitAmountCents("erp_core", "u10", "month")).toBe(14_900);
+    expect(ACCEPTED_MODULE_CATALOG.unitAmountCents("erp_core", "u10", "year")).toBe(149_000);
+    expect(ACCEPTED_MODULE_CATALOG.unitAmountCents("crm_pharma", "u200", "year")).toBe(1_990_000);
+    expect(ACCEPTED_MODULE_CATALOG.unitAmountCents("erp_core", "quoted", "month")).toBeNull();
+  });
+
+  it("has thirty listed module × band × interval prices", () => {
+    let n = 0;
+    for (const m of ACCEPTED_MODULE_CATALOG.modules) {
+      for (const b of m.bands) {
+        for (const i of BILLING_INTERVALS) if (ACCEPTED_MODULE_CATALOG.unitAmountCents(m.id, b.id, i) !== null) n += 1;
+      }
+    }
+    expect(n).toBe(30);
+  });
+
+  it("gives an AI allowance by ERP Core band, the largest for the quoted band", () => {
+    expect(["u10", "u25", "u50", "u100", "u200"].map((b) => ACCEPTED_MODULE_CATALOG.aiAllowanceUsd(b as never))).toEqual([
+      10, 25, 50, 100, 200,
+    ]);
+    expect(ACCEPTED_MODULE_CATALOG.aiAllowanceUsd("quoted")).toBe(200);
+  });
+
+  it("states the trial and the non-profit coupon", () => {
+    expect(ACCEPTED_MODULE_CATALOG.trial).toEqual({ days: 30, module: "erp_core", band: "u10" });
+    expect(ACCEPTED_MODULE_CATALOG.nonProfitCoupon).toEqual({ id: "crossengin_nonprofit_30", percentOff: 30 });
+  });
+
+  it("counts ERP modules' users in the ERP and the CRM's in the CRM", () => {
+    expect(ACCEPTED_MODULE_CATALOG.module("erp_core")?.counts).toBe("erp");
+    expect(ACCEPTED_MODULE_CATALOG.module("erp_industry_pack")?.counts).toBe("erp");
+    expect(ACCEPTED_MODULE_CATALOG.module("erp_industry_pack")?.requires).toBe("erp_core");
+    expect(ACCEPTED_MODULE_CATALOG.module("crm_pharma")?.counts).toBe("crm");
+  });
+});
+
+describe("bandForUsers", () => {
+  it("answers the smallest band whose cap admits the count", () => {
+    const c = ACCEPTED_MODULE_CATALOG;
+    expect(c.bandForUsers("erp_core", 0)).toBe("u10");
+    expect(c.bandForUsers("erp_core", 10)).toBe("u10");
+    expect(c.bandForUsers("erp_core", 11)).toBe("u25");
+    expect(c.bandForUsers("erp_core", 26)).toBe("u50");
+    expect(c.bandForUsers("erp_core", 200)).toBe("u200");
+    expect(c.bandForUsers("erp_core", 201)).toBe("quoted");
+  });
+
+  it("orders bands as USER_BAND_IDS does", () => {
+    expect(ACCEPTED_MODULE_CATALOG.bandIsAbove("u25", "u10")).toBe(true);
+    expect(ACCEPTED_MODULE_CATALOG.bandIsAbove("u10", "u25")).toBe(false);
+    expect(ACCEPTED_MODULE_CATALOG.bandIsAbove("quoted", "u200")).toBe(true);
+    expect(USER_BAND_IDS[0]).toBe("u10");
+  });
+});
+
+describe("resolvePrice", () => {
+  const c = ACCEPTED_MODULE_CATALOG;
+
+  it("recognises a catalogued lookup key", () => {
+    expect(c.resolvePrice(facts({ lookupKey: "crossengin_erp_core_u25_year", recurringInterval: "year" }))).toEqual({
+      kind: "module",
+      module: "erp_core",
+      band: "u25",
+      interval: "year",
+      maxUsers: 25,
+    });
+  });
+
+  it("does not believe a lookup key whose interval the price's recurrence contradicts", () => {
+    expect(c.resolvePrice(facts({ lookupKey: "crossengin_erp_core_u25_month", recurringInterval: "year" }))).toEqual({
+      kind: "unknown",
+    });
+  });
+
+  it("recognises the AI overage price in either interval", () => {
+    expect(c.resolvePrice(facts({ lookupKey: "crossengin_ai_overage_month", recurringInterval: "month" }))).toEqual({
+      kind: "ai_overage",
+      interval: "month",
+    });
+    expect(c.resolvePrice(facts({ lookupKey: "crossengin_ai_overage_year" }))).toEqual({
+      kind: "ai_overage",
+      interval: "year",
+    });
+  });
+
+  it("reads a quoted price from its metadata, with its own cap", () => {
+    expect(
+      c.resolvePrice(
+        facts({
+          priceId: "price_custom",
+          recurringInterval: "month",
+          metadata: { crossengin_module: "erp_core", crossengin_band: "quoted", crossengin_max_users: "350" },
+        }),
+      ),
+    ).toEqual({ kind: "module", module: "erp_core", band: "quoted", interval: "month", maxUsers: 350 });
+  });
+
+  it("leaves a quoted price with no stated cap uncapped", () => {
+    const line = c.resolvePrice(
+      facts({ recurringInterval: "year", metadata: { crossengin_module: "crm_pharma", crossengin_band: "quoted" } }),
+    );
+    expect(line).toEqual({ kind: "module", module: "crm_pharma", band: "quoted", interval: "year", maxUsers: null });
+  });
+
+  it("does not read a metadata line with no recurring interval", () => {
+    expect(c.resolvePrice(facts({ metadata: { crossengin_module: "erp_core", crossengin_band: "u10" } }))).toEqual({
+      kind: "unknown",
+    });
+  });
+
+  it("answers unknown for a price it does not catalogue (a single-plan deployment's price)", () => {
+    expect(c.resolvePrice(facts({ priceId: "price_pro", lookupKey: "pro_monthly", recurringInterval: "month" }))).toEqual({
+      kind: "unknown",
+    });
+  });
+
+  it("prefers the deployment's explicit price id map", () => {
+    const doc: ModuleCatalogDocument = {
+      ...ACCEPTED_MODULE_CATALOG_DOCUMENT,
+      priceIds: { price_legacy_core: "erp_core:u50:month" },
+    };
+    const own = buildModuleCatalog(doc);
+    expect(own.resolvePrice(facts({ priceId: "price_legacy_core", recurringInterval: "month" }))).toEqual({
+      kind: "module",
+      module: "erp_core",
+      band: "u50",
+      interval: "month",
+      maxUsers: 50,
+    });
+  });
+});
+
+describe("buildModuleCatalog refuses an incoherent document", () => {
+  const base = ACCEPTED_MODULE_CATALOG_DOCUMENT;
+
+  it("refuses bands listed out of order", () => {
+    const doc = {
+      ...base,
+      modules: [{ ...base.modules[0]!, bands: [{ id: "u25", maxUsers: 25, monthlyUsd: 1 }, { id: "u10", maxUsers: 10, monthlyUsd: 1 }] }],
+    };
+    expect(() => buildModuleCatalog(doc)).toThrow(/smallest cap first/);
+  });
+
+  it("refuses a capped quoted band", () => {
+    const doc = {
+      ...base,
+      modules: [{ ...base.modules[0]!, bands: [{ id: "quoted", maxUsers: 5, monthlyUsd: null }] }],
+    };
+    expect(() => buildModuleCatalog(doc)).toThrow(/quoted band/);
+  });
+
+  it("refuses an add-on whose base is undeclared", () => {
+    const doc = { ...base, modules: [base.modules[1]!] };
+    expect(() => buildModuleCatalog(doc)).toThrow(/requires erp_core/);
+  });
+
+  it("refuses a trial on the quoted band", () => {
+    const doc = { ...base, trial: { days: 30, module: "erp_core", band: "quoted" } };
+    expect(() => buildModuleCatalog(doc)).toThrow(/trial/);
+  });
+});

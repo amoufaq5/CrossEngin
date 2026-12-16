@@ -42,6 +42,7 @@ const SHUTDOWN_DRAIN_ALLOWANCE_MS = 2_000;
 import { formatRekeyColumnKeys, formatRekeyResult, formatRekeySurvey, formatRewrapKek } from "../src/rekey.js";
 import { formatSetCredentialReport, runSetCredential } from "../src/set-credential.js";
 import { billWithholdingBackfillCommand } from "../src/bill-withholding-backfill-command.js";
+import { runStripeCatalogCommand } from "../src/stripe-catalog.js";
 import {
   aiPseudonymLookupHelpText,
   formatAiPseudonymLookupReport,
@@ -338,6 +339,15 @@ async function main(): Promise<number> {
   }
   if (argv[0] === "ai-pseudonym-lookup") {
     return runAiPseudonymLookupCommand(argv.slice(1));
+  }
+  // ADR-0532: create the Stripe products and prices module billing reads. The key comes from the
+  // environment only.
+  if (argv[0] === "stripe-catalog") {
+    return runStripeCatalogCommand(argv.slice(1), {
+      env: process.env,
+      stdout: (text) => process.stdout.write(text),
+      stderr: (text) => process.stderr.write(text),
+    });
   }
 
   let options;

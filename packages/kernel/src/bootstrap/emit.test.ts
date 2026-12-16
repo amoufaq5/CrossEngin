@@ -1007,11 +1007,13 @@ describe("the catalog's own emission is unchanged", () => {
     // columns it must carry. The ninth is ADR-0486's: an incident's `publicly_visible` is true
     // exactly when its external-communication attestation exists. The tenth and eleventh are
     // ADR-0502's: an agent proposal carries a decision exactly when it is decided, and an agent run a
-    // finish time exactly when it has finished.
+    // finish time exactly when it has finished. The twelfth is ADR-0531's: a trial start carries the
+    // Stripe ids its progress claims.
     expect(declaring).toEqual([
       "access_requests",
       "agent_proposals",
       "agent_runs",
+      "billing_trial_starts",
       "forensic_chain_checkpoints",
       "incident_communications",
       "incidents",

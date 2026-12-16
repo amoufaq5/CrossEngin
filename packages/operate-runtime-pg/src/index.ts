@@ -21,6 +21,7 @@ export * from "./sequence-store.js";
 export * from "./settings-store.js";
 export * from "./entitlement-store.js";
 export * from "./subscription-store.js";
+export * from "./billing-trial-store.js";
 export * from "./stripe-webhook.js";
 export * from "./search-extension.js";
 export * from "./search-function.js";

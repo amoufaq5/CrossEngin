@@ -259,8 +259,10 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     // 37 from ADR-0402, plus ADR-0464's four on `meta.access_requests`, plus ADR-0481's two on
     // `meta.audit_integrity_verdicts` (`verified_at`, `created_at`), plus ADR-0477's nine on
     // `meta.gdpr_deletion_requests`, plus ADR-0486's `meta.incidents.external_comms_attested_at`, plus
-    // ADR-0502's `agent_proposals.expires_at`/`decided_at` and `agent_runs.finished_at`.
-    expect(instantRanges.length).toBe(56);
+    // ADR-0502's `agent_proposals.expires_at`/`decided_at` and `agent_runs.finished_at`, plus
+    // ADR-0530's `billing_subscriptions.lapsed_at`/`stripe_event_at` and ADR-0531's three on
+    // `meta.billing_trial_starts` (`next_attempt_at`, `created_at`, `updated_at`).
+    expect(instantRanges.length).toBe(61);
     // ADR-0464's six text-length bounds use the catalog's `char_length(x) BETWEEN …` idiom, which
     // this taxonomy leaves unclassified like the nine siblings already in the tail. Named rather
     // than absorbed into the ceiling, so the fence still holds at 25 for everything else.
@@ -346,6 +348,19 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       (d) => d.table === "meta.files" && d.expression === `char_length(${d.column}) >= 1`,
     );
     expect(fileOwnerLengths.map((d) => d.column).sort()).toEqual(["owner_entity", "owner_field"]);
+    // ADR-0530/ADR-0531's module-billing columns: the subscription lines' array shape and the
+    // trial step's text bounds, named for the same reason.
+    const moduleBillingChecks = unclassified.filter(
+      (d) =>
+        (d.table === "meta.billing_subscriptions" || d.table === "meta.billing_trial_starts") &&
+        d.expression !== instantRangeCheck(d.column),
+    );
+    expect(moduleBillingChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
+      "meta.billing_subscriptions.lines",
+      "meta.billing_trial_starts.last_error",
+      "meta.billing_trial_starts.stripe_customer_id",
+      "meta.billing_trial_starts.stripe_subscription_id",
+    ]);
     expect(
       unclassified.length -
         instantRanges.length -
@@ -354,7 +369,8 @@ describe("declaredAdmissionChecks over the real catalog", () => {
         deletionRequestLengths.length -
         incidentAttestationLengths.length -
         ssoChecks.length -
-        agentChecks.length,
+        agentChecks.length -
+        moduleBillingChecks.length,
     ).toBeLessThan(25);
   });
 

@@ -1273,6 +1273,21 @@ describe("the membership role fence on both write paths", () => {
     expect(warningsOf(recorded.events[0]?.detail)[0]?.role).toBe("ghost_role");
   });
 
+  it("tells module billing that a membership became active, after the write (ADR-0531)", async () => {
+    const db = fakeDb([[membershipRow()]]);
+    const { ctx } = ctxFor(new PostgresUserStore(db.conn));
+    const activated: string[] = [];
+    const grant = handlerFor(buildPlatformUserRoutes({ ...ctx, onMembershipActivated: (t) => activated.push(t) }), "platform.tenants.members.grant");
+    const out = await grant({
+      principal: principal(),
+      params: { tenantId: TENANT },
+      request: {},
+      parsedBody: { userId: USER, primaryRole: "erp_admin", status: "active" },
+    });
+    expect(out.status).toBe(201);
+    expect(activated).toEqual([TENANT]);
+  });
+
   it("reports an empty list for a declared role rather than omitting the field", async () => {
     const db = fakeDb([[membershipRow()]]);
     const { ctx, recorded } = ctxFor(new PostgresUserStore(db.conn));

@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**88 packages + 3 apps, 152 meta-schema tables, 25,820 tests**, all green, no
+**88 packages + 3 apps, 153 meta-schema tables, 25,820 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (all 90 members
@@ -4088,7 +4088,7 @@ packages exist at only one layer, noted below where that is true.
 ### Substrate (the kernel itself)
 
 - **`kernel`** — the meta-schema and manifest compiler. Four areas: `bootstrap/`
-  (`META_TABLES`, the catalog of **152** platform Postgres tables, plus deterministic DDL
+  (`META_TABLES`, the catalog of **153** platform Postgres tables, plus deterministic DDL
   emit), `ddl/` (the DDL *vocabulary* — `resolvedFields`, field→Postgres types, built-in
   traits, column naming, default rendering, identifier quoting, structural entity diff;
   it does **not** emit entity tables, `operate-runtime-pg` does — ADR-0284),
@@ -8762,12 +8762,12 @@ Recurring patterns enforced by zod `superRefine`:
 
 ## Meta-schema
 
-`packages/kernel/src/bootstrap/meta-schema.ts` is the central catalog of **152**
+`packages/kernel/src/bootstrap/meta-schema.ts` is the central catalog of **153**
 platform-level Postgres tables. Each new package adds tables there and updates
 `meta-schema.test.ts` (count, sorted expected-names list, column assertions).
 
 **A fresh database holds one more table than the catalog does**, and it is not a stale count:
-`information_schema` reports 153 `meta` base tables against `META_TABLES`' 152, because
+`information_schema` reports 154 `meta` base tables against `META_TABLES`' 153, because
 `_meta_migrations` is created by `kernel-pg`'s applier for its own per-statement hash bookkeeping and
 is deliberately not emitted from the catalog. Verified. Count the catalog, not the database.
 
@@ -16687,6 +16687,40 @@ issuer is `https://<DOMAIN>/`), and the integrations to repoint. The redirect li
 
 **The starter chart gains sales and marketing expense accounts (ADR-0521).** Five expense accounts, 6210 Travel and accommodation, 6220 Meals and hospitality with healthcare professionals, 6230 Congresses and events, 6240 Promotional materials and 6250 Other sales and marketing expenses, join `STARTER_ACCOUNTS_WITHOUT_SETTING` (chart version `2026-12`, 27 accounts). No ERP posting reads them; the pharma CRM proposes them as its default category-to-account map and a company may repoint any category. Rerunning the starter chart on an existing workspace adds only the codes it lacks.
 
+**The ERP reads every module line from Stripe, and a lapse is read-only for 14 days (ADR-0530).**
+`ModuleCatalog` (`operate-runtime/src/module-catalog.ts`) is the accepted price list: module × band ×
+interval → price, user cap and AI allowance, plus the 30-day trial and the 30% non-profit coupon; a
+Stripe price resolves to a line by an explicit id, its lookup key `crossengin_<module>_<band>_<month|year>`,
+or `crossengin_module`/`crossengin_band`/`crossengin_max_users` price metadata (how a quoted band names
+its cap). `meta.billing_subscriptions` gains `lines`, `lapsed_at`, `stripe_event_at` and `ai_byok`; the
+webhook resolves lines only under `--module-billing`, refuses an event older than the stored one at the
+row (`stripe_event_at`), and records when access stopped being full (`lapsed_at`, earliest kept, cleared
+when healthy). `evaluateEntitlement` keeps reads and refuses writes for 14 days from it, then refuses both
+(`subscription_grace_expired`); a row with no lapse instant keeps the old rule. This changes behaviour for
+every Stripe-gated deployment once a lapse is recorded, with or without the flag (`deploy/README.md`).
+
+**A band moves up at once, and an approved sign-up starts a trial (ADR-0531).** Under `--module-billing`
+(wired in `module-billing-wiring.ts`), each company's **active** ERP memberships are counted when one turns
+active, hourly and at boot; over the band an `active` line is moved at once
+(`proration_behavior=always_invoice`) and the administrators get one ADR-0500 notice per band reached; a
+trialing or lapsed line is not moved, over 200 users asks for a quote, a downgrade waits for the last day
+before renewal (no proration), and a membership is never refused. An access-request approval starts a
+30-day trial (Stripe customer + ERP Core u10 + AI metered line, cancelled without a payment method) and
+never fails because of Stripe: the step waits in `meta.billing_trial_starts` (153rd table, platform-wide)
+and is retried every minute with backoff. `GET /v1/meta/billing` (503 `billing_unavailable` its one
+refusal) feeds `/admin/billing`.
+
+**AI past the allowance is billed, and the Stripe catalog is code (ADR-0532).** The ERP Core band sets
+the AI allowance ($10–$200); past it, `floor((used − allowance) × 1.2)` cents are sent hourly to the
+Billing Meter `crossengin_ai_overage`, only the difference since the last report and with the month's
+total as the identifier (`architect_tenant_cost.overage_billed_cents`). The AI budget's per-company
+ceiling is allowance + `--ai-overage-ceiling-usd` (default 200), the allowance alone on a trial, and the
+deployment's figure for BYOK (`crossengin_ai=byok`) or a company with no ERP Core line.
+`operate-server stripe-catalog [--apply]` creates the four products, 32 prices, the meter and the
+coupon idempotently from `STRIPE_API_KEY`, and reports rather than changes a mismatched price.
+`STRIPE_API_BASE_URL` points every Stripe client at a stand-in. Verified live on PG 16 as
+`crossengin_app` against a local Stripe stand-in.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16710,7 +16744,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 515 records; 436 Accepted, 79 Proposed (the
+title or status change cannot drift. 518 records; 439 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

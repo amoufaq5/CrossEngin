@@ -1117,6 +1117,30 @@ describe("approve", () => {
       expect((out.body as { starterChart: unknown }).starterChart).toEqual(CHART_REPORT);
     });
 
+    it("starts the trial after the chart, and answers how far it got without waiting on Stripe (ADR-0531)", async () => {
+      const h = harness();
+      const asked: unknown[] = [];
+      const withTrial: Harness = {
+        ...h,
+        ctx: {
+          ...h.ctx,
+          startTrial: async (input) => {
+            asked.push(input);
+            return { outcome: "pending", reason: "stripe unreachable" };
+          },
+        },
+      };
+      const out = await approve(withTrial, { password: PASSWORD });
+      expect(out.status).toBe(201);
+      expect(asked).toEqual([{ tenantId: TENANT, userId: expect.any(String) }]);
+      expect((out.body as { trial: unknown }).trial).toEqual({ outcome: "pending", reason: "stripe unreachable" });
+    });
+
+    it("carries no trial field when module billing is not configured", async () => {
+      const out = await approve(harness(), { password: PASSWORD });
+      expect(out.body).not.toHaveProperty("trial");
+    });
+
     it("an explicit true is the same as absent", async () => {
       const h = harness();
       const out = await approve(h, { password: PASSWORD, starterChart: true });

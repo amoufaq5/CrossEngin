@@ -1,8 +1,11 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
-import type {
-  Entitlement,
-  EntitlementResolver,
-  EntitlementStatus,
+import { isoInstant } from "@crossengin/kernel-pg";
+import {
+  SubscriptionLineSchema,
+  type Entitlement,
+  type EntitlementResolver,
+  type EntitlementStatus,
+  type SubscriptionLine,
 } from "@crossengin/operate-runtime";
 
 import { withTenantContext } from "./tenant-context.js";
@@ -24,6 +27,32 @@ interface SubscriptionRow {
   readonly status: unknown;
   readonly max_records_per_entity: unknown;
   readonly features: unknown;
+  readonly lines: unknown;
+  readonly lapsed_at: unknown;
+  readonly trial_end: unknown;
+  readonly current_period_end: unknown;
+  readonly ai_byok: unknown;
+  readonly stripe_subscription_id: unknown;
+  readonly stripe_customer_id: unknown;
+}
+
+/** The newest snapshot with the Stripe identities beside the entitlement, for the module billing reader. */
+export interface BillingSnapshot {
+  readonly entitlement: Entitlement;
+  readonly stripeSubscriptionId: string | null;
+  readonly stripeCustomerId: string | null;
+}
+
+/**
+ * Raised when a snapshot's recorded lines are not lines this binary can read. Thrown rather than read
+ * as "no lines", because a module-priced subscription read as single-plan would admit a company that
+ * bought only the CRM into the ERP (ADR-0530).
+ */
+export class SubscriptionLinesUnreadable extends Error {
+  constructor(detail: string) {
+    super(`billing_subscriptions.lines could not be read: ${detail}`);
+    this.name = "SubscriptionLinesUnreadable";
+  }
 }
 
 export interface PostgresEntitlementResolverOptions {
@@ -51,9 +80,15 @@ export class PostgresEntitlementResolver implements EntitlementResolver {
   }
 
   async resolve(tenantId: string): Promise<Entitlement | null> {
+    return (await this.snapshot(tenantId))?.entitlement ?? null;
+  }
+
+  /** The tenant's newest snapshot with its Stripe identities, or null when it has none. */
+  async snapshot(tenantId: string): Promise<BillingSnapshot | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const res = await tx.query<SubscriptionRow>(
-        `SELECT plan_id, status, max_records_per_entity, features
+        `SELECT plan_id, status, max_records_per_entity, features, lines, lapsed_at, trial_end,
+                current_period_end, ai_byok, stripe_subscription_id, stripe_customer_id
            FROM ${this.schema}.billing_subscriptions
           WHERE tenant_id = $1::uuid
           ORDER BY updated_at DESC
@@ -62,7 +97,11 @@ export class PostgresEntitlementResolver implements EntitlementResolver {
       );
       const row = res.rows[0];
       if (row === undefined) return null;
-      return rowToEntitlement(row);
+      return {
+        entitlement: rowToEntitlement(row),
+        stripeSubscriptionId: typeof row.stripe_subscription_id === "string" ? row.stripe_subscription_id : null,
+        stripeCustomerId: typeof row.stripe_customer_id === "string" ? row.stripe_customer_id : null,
+      };
     });
   }
 }
@@ -90,7 +129,30 @@ function rowToEntitlement(row: SubscriptionRow): Entitlement {
     entitlement.features = features;
   }
 
-  return entitlement;
+  const lines = coerceLines(row.lines);
+  const lapsedAt = isoInstant(row.lapsed_at);
+  const trialEnd = isoInstant(row.trial_end);
+  const currentPeriodEnd = isoInstant(row.current_period_end);
+  return {
+    ...entitlement,
+    ...(lines !== undefined ? { lines } : {}),
+    ...(lapsedAt !== null ? { lapsedAt } : {}),
+    ...(trialEnd !== null ? { trialEnd } : {}),
+    ...(currentPeriodEnd !== null ? { currentPeriodEnd } : {}),
+    ...(row.ai_byok === true ? { aiByok: true } : {}),
+  };
+}
+
+function coerceLines(value: unknown): readonly SubscriptionLine[] | undefined {
+  if (value === null || value === undefined) return undefined;
+  const raw = typeof value === "string" ? safeJsonParse(value) : value;
+  const parsed = SubscriptionLineSchema.array().safeParse(raw);
+  if (!parsed.success) {
+    throw new SubscriptionLinesUnreadable(
+      parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.code}`).join("; "),
+    );
+  }
+  return parsed.data;
 }
 
 function coerceStatus(value: unknown): EntitlementStatus {

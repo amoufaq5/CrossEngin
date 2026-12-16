@@ -45,6 +45,7 @@ import {
   InMemorySequenceAllocator,
   InMemorySettingsStore,
   LicenseEntitlementResolver,
+  ACCEPTED_MODULE_CATALOG,
   buildPlanCatalog,
   entityEventEffect,
   formatInventoryAccounting,
@@ -264,6 +265,9 @@ import {
 import { formatAdminGrant } from "./admin-grant.js";
 import { formatTenantManifestSurvey, servedFromOf, surveyTenantManifest } from "./tenant-manifest-survey.js";
 import { readFlagJsonFile } from "./flag-json-file.js";
+import { formatModuleBillingSurvey } from "./module-billing.js";
+import { wireModuleBilling } from "./module-billing-wiring.js";
+import { resolveStripeApiBaseUrl } from "./stripe-catalog.js";
 import { S3ObjectStore } from "@crossengin/files-s3";
 import { PostgresFileStore } from "./file-store.js";
 import { ObjectFileService } from "./file-service.js";
@@ -2245,6 +2249,49 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     conn !== undefined && (stripeWebhookSecret !== null || stripeApiKey !== null)
       ? new PostgresSubscriptionStore(conn, schemaOpt)
       : undefined;
+  // ── Module billing (ADR-0530 – ADR-0532) ──────────────────────────────────────────────────────
+  // The plan catalog is read once and shared by the webhook and module billing. A catalog file
+  // naming no modules still gets the accepted module catalog, so --module-billing works without one.
+  const planCatalog =
+    options.planCatalogFile !== null
+      ? buildPlanCatalog(await readFlagJsonFile("--plan-catalog", options.planCatalogFile))
+      : null;
+  // A test or staging deployment may point every Stripe client at a stand-in (https, or http on
+  // loopback only); unset means Stripe's own API.
+  const stripeBaseUrl = resolveStripeApiBaseUrl(process.env["STRIPE_API_BASE_URL"]);
+  const stripeBaseUrlOpt = stripeBaseUrl !== null ? { baseUrl: stripeBaseUrl } : {};
+  const moduleBilling =
+    options.moduleBilling && conn !== undefined
+      ? wireModuleBilling({
+          conn,
+          schema: options.schema,
+          catalog: planCatalog?.modules ?? ACCEPTED_MODULE_CATALOG,
+          stripeApiKey,
+          stripeBaseUrl,
+          webhookMounted: stripeWebhookSecret !== null,
+          overageCeilingUsd: options.aiOverageCeilingUsd,
+          tenants: new PostgresTenantSource(conn, schemaOpt),
+          // Its own store over the same connection: the band notices ride the ADR-0500 ledger and
+          // drain, and need no flag of their own to be recorded.
+          notices: new PostgresNotificationStore(conn, schemaOpt),
+        })
+      : null;
+  {
+    const survey =
+      moduleBilling !== null
+        ? await moduleBilling.survey()
+        : formatModuleBillingSurvey({
+            enabled: false,
+            stripeApiKey: stripeApiKey !== null,
+            webhook: stripeWebhookSecret !== null,
+            notices: false,
+            overageCeilingUsd: options.aiOverageCeilingUsd,
+            unstartedTrials: null,
+          });
+    if (survey.level === "warn") console.warn(survey.line);
+    else console.info(survey.line);
+  }
+  // ── end module billing ────────────────────────────────────────────────────────────────────────
   /**
    * Which out-of-registry surfaces this process mounted — added to **at each mount site** rather
    * than derived from the flags a second time.
@@ -2261,10 +2308,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     const secret = stripeWebhookSecret;
     // Optional declarative plan catalog: a webhook event resolves its record cap + features from
     // the catalog (by plan or Stripe price id), falling back to the subscription's own metadata.
-    let planLimits: PlanLimitsLookup | undefined;
-    if (options.planCatalogFile !== null) {
-      planLimits = buildPlanCatalog(await readFlagJsonFile("--plan-catalog", options.planCatalogFile)).toLookup();
-    }
+    const planLimits: PlanLimitsLookup | undefined = planCatalog !== null ? planCatalog.toLookup() : undefined;
     mountedOutOfRegistry.add("stripe_webhook");
     webhookRoute = {
       method: "POST",
@@ -2278,7 +2322,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           secret,
           store: subscriptionStore,
           ...(planLimits !== undefined ? { planLimits } : {}),
+          // Module lines are resolved only under --module-billing, so a deployment without it keeps
+          // writing single-plan snapshots exactly as before (ADR-0530).
+          ...(moduleBilling !== null ? { moduleCatalog: moduleBilling.catalog } : {}),
         });
+        // A change Stripe reports may move a band or the AI ceiling; recount after it lands.
+        if (result.ok && result.applied && result.written) moduleBilling?.onCompanyChanged(result.tenantId);
         if (result.ok) return jsonRaw(200, { received: true, applied: result.applied });
         // One opaque body for every refusal, the reason in the log (ADR-0473, closing ADR-0393 Q6):
         // the route used to hand `reason` to the caller and log nothing, which is the bounce
@@ -2320,7 +2369,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   if (stripeApiKey !== null && options.billingPortalReturnUrl !== null && subscriptionStore !== undefined) {
     billingPortal = {
       customers: subscriptionStore,
-      portal: new StripeClient({ apiKey: stripeApiKey }),
+      portal: new StripeClient({ apiKey: stripeApiKey, ...stripeBaseUrlOpt }),
       returnUrl: options.billingPortalReturnUrl,
     };
   }
@@ -2405,6 +2454,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // a marketplace surface with none), and the tenant's facts are resolved per install: a fact this
   // deployment has no source for is `null`, which refuses only a pack that constrains it.
   const extraRouteList: ExtraGatewayRoute[] = [];
+  // GET /v1/meta/billing — the company's modules, bands and AI use (ADR-0531).
+  if (moduleBilling !== null) extraRouteList.push(moduleBilling.summaryRoute);
   const packPublishers = new PackPublisherRegistry(options.packPublisherKeys.map(parsePackPublisherSpec));
   if (options.packCatalogFile !== null && conn !== undefined) {
     const catalog = loadPackCatalog(await readFile(options.packCatalogFile, "utf8"));
@@ -4289,6 +4340,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           onUserIdentityChanged: (userId: string): void => {
             userIdentity?.evict(userId);
           },
+          // ADR-0531: a membership turning active may cross the company's user band; recount it.
+          ...(moduleBilling !== null ? { onMembershipActivated: moduleBilling.onCompanyChanged } : {}),
           // Which roles the tenant being granted into actually declares. The grant boundary is the
           // only place that question has both halves in hand, and a boot census over existing
           // memberships could not stand in for it: `meta.user_tenant_membership` carries one
@@ -4652,6 +4705,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ),
         onApproved: (requestId, slug) =>
           console.info(`[access-request] approved ${requestId} as tenant ${slug}`),
+        // ADR-0531: an approved company starts a 30-day ERP Core trial. Never throws — Stripe being
+        // down records a pending step the module-billing scheduler retries.
+        ...(moduleBilling !== null
+          ? { startTrial: (input: { readonly tenantId: string; readonly userId: string }) => moduleBilling.trials.start(input) }
+          : {}),
       }),
     );
     accessRequestIntake = buildAccessRequestIntake({
@@ -5035,6 +5093,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                   ` correction (${provenance}); requests may be delayed until it is re-learned`,
               ),
             maxUsdPerMonth: aiMaxUsdPerMonth,
+            // ADR-0532: under module billing a company's ceiling is its band's allowance plus the
+            // deployment's overage ceiling (or the allowance alone on a trial); a company with no
+            // module subscription keeps the deployment's monthly figure.
+            ...(moduleBilling !== null
+              ? { limitFor: (tenantId: string) => moduleBilling.ceilings.limitFor(tenantId) }
+              : {}),
             onDenied: (tenantId, spentUsd, limitUsd) =>
               console.warn(
                 `[ai-design] tenant ${tenantId} denied: $${spentUsd.toFixed(2)} of $${limitUsd.toFixed(2)} monthly budget spent`,
@@ -5623,7 +5687,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   if (options.stripeUsageSyncConfig !== null && conn !== undefined && stripeApiKey !== null) {
     stripeUsageSync = buildStripeUsageSync(
       conn,
-      new StripeClient({ apiKey: stripeApiKey }),
+      new StripeClient({ apiKey: stripeApiKey, ...stripeBaseUrlOpt }),
       await loadStripeUsageSyncConfig(options.stripeUsageSyncConfig),
       {
         onSync: (o) =>
@@ -8164,6 +8228,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   auditPolicy?.refresher.start();
   metering?.flushScheduler.start();
   stripeUsageSync?.scheduler.start();
+  moduleBilling?.scheduler.start();
   // The public intake's 8 KiB is enforced as the body arrives, not after it: the interceptor sees a
   // body the transport has already buffered whole, so without this an anonymous caller is read up to
   // the deployment-wide cap (10 MiB by default) before being told 400. An operator's own override for
@@ -8238,6 +8303,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         auditPolicy?.refresher.stop();
         metering?.flushScheduler.stop();
         stripeUsageSync?.scheduler.stop();
+        moduleBilling?.scheduler.stop();
         // Hand every claimed timer, activity and job run back before the process goes away, so
         // another replica picks them up immediately instead of waiting out the lease. Reported
         // rather than silent: past the drain budget the in-flight item is abandoned to its lease,

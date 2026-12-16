@@ -326,8 +326,8 @@ describe("no table carries the permissive platform arm any more", () => {
 });
 
 describe("META_TABLES", () => {
-  it("contains 152 tables", () => {
-    expect(META_TABLES).toHaveLength(152);
+  it("contains 153 tables", () => {
+    expect(META_TABLES).toHaveLength(153);
   });
 
   it("each table is in the meta schema with a unique name", () => {
@@ -371,6 +371,7 @@ describe("META_TABLES", () => {
       "backup_records",
       "billing_events",
       "billing_subscriptions",
+      "billing_trial_starts",
       "billing_usage_records",
       "budget_breaches",
       "cdc_checkpoints",
@@ -3350,6 +3351,13 @@ const INSTANT_RANGE_CHECKED_COLUMNS: readonly string[] = [
   // remainder of the temporal class.
   "audit_integrity_verdicts.verified_at",
   "audit_integrity_verdicts.created_at",
+  // ADR-0530 and ADR-0531: the subscription snapshot's lapse and event time are parsed as instants,
+  // and the trial-start retry orders by its next attempt.
+  "billing_subscriptions.lapsed_at",
+  "billing_subscriptions.stripe_event_at",
+  "billing_trial_starts.next_attempt_at",
+  "billing_trial_starts.created_at",
+  "billing_trial_starts.updated_at",
   "gdpr_deletion_requests.submitted_at",
   "gdpr_deletion_requests.deadline_at",
   "gdpr_deletion_requests.verified_at",

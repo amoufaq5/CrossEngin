@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   InMemoryEntitlementResolver,
+  LAPSED_READ_ONLY_GRACE_DAYS,
+  entitlementAccess,
   evaluateEntitlement,
+  graceEndsAt,
   entitlementProblem,
   withEntitlement,
   withRecordLimit,
@@ -145,5 +148,85 @@ describe("withRecordLimit (plan record caps)", () => {
     const store = await storeWith(9);
     const resolver = new InMemoryEntitlementResolver([[TENANT, { status: "active", maxRecordsPerEntity: 5 }]]);
     expect((await withRecordLimit(created, { resolver, store, entity: "Product" })(inputFor(null))).status).toBe(201);
+  });
+});
+
+describe("the read-only grace after a lapse (ADR-0530)", () => {
+  const lapsedAt = "2026-11-01T00:00:00.000Z";
+  const day = 86_400_000;
+  const at = (days: number): Date => new Date(Date.parse(lapsedAt) + days * day);
+
+  it("keeps reads and refuses writes for 14 days from the lapse, for past_due, canceled and unpaid", () => {
+    expect(LAPSED_READ_ONLY_GRACE_DAYS).toBe(14);
+    for (const status of ["past_due", "canceled", "unpaid"] as const) {
+      const e = { status, lapsedAt };
+      expect(evaluateEntitlement(e, "read", at(13.9))).toMatchObject({ allowed: true, status });
+      const write = evaluateEntitlement(e, "write", at(1));
+      expect(write.allowed).toBe(false);
+      expect(write.reason).toBe(status === "past_due" ? "subscription_past_due" : "subscription_lapsed_read_only");
+    }
+  });
+
+  it("blocks reads and writes once the grace has run", () => {
+    for (const status of ["past_due", "canceled", "unpaid"] as const) {
+      const e = { status, lapsedAt };
+      expect(evaluateEntitlement(e, "read", at(14))).toMatchObject({ allowed: false, reason: "subscription_grace_expired" });
+      expect(evaluateEntitlement(e, "write", at(30))).toMatchObject({ allowed: false, reason: "subscription_grace_expired" });
+    }
+  });
+
+  it("keeps the single-plan policy for a lapse with no recorded start", () => {
+    expect(evaluateEntitlement({ status: "past_due" }, "read", at(400)).allowed).toBe(true);
+    expect(evaluateEntitlement({ status: "canceled" }, "read", at(0)).allowed).toBe(false);
+  });
+
+  it("gives paused and incomplete no grace even with a recorded lapse", () => {
+    for (const status of ["paused", "incomplete"] as const) {
+      expect(evaluateEntitlement({ status, lapsedAt }, "read", at(1)).allowed).toBe(false);
+    }
+  });
+
+  it("allows everything while trialing or active whatever the lapse field says", () => {
+    expect(evaluateEntitlement({ status: "active", lapsedAt }, "write", at(100)).allowed).toBe(true);
+  });
+
+  it("states the grace end and the access word", () => {
+    expect(graceEndsAt({ status: "canceled", lapsedAt })).toBe("2026-11-15T00:00:00.000Z");
+    expect(graceEndsAt({ status: "active", lapsedAt })).toBeNull();
+    expect(entitlementAccess({ status: "canceled", lapsedAt }, at(2))).toBe("read_only");
+    expect(entitlementAccess({ status: "canceled", lapsedAt }, at(15))).toBe("blocked");
+    expect(entitlementAccess({ status: "trialing" }, at(15))).toBe("full");
+    expect(entitlementAccess(null)).toBe("blocked");
+  });
+});
+
+describe("a module-priced subscription admits the ERP only with an ERP Core line (ADR-0530)", () => {
+  const line = (module: "erp_core" | "crm_pharma") => ({
+    itemId: `si_${module}`,
+    priceId: `price_${module}`,
+    lookupKey: null,
+    kind: "module" as const,
+    module,
+    band: "u10" as const,
+    interval: "month" as const,
+    quantity: 1,
+    maxUsers: 10,
+    currentPeriodEnd: null,
+  });
+
+  it("refuses a CRM-only subscription", () => {
+    expect(evaluateEntitlement({ status: "active", lines: [line("crm_pharma")] }, "read")).toMatchObject({
+      allowed: false,
+      reason: "erp_module_not_subscribed",
+    });
+  });
+
+  it("admits a subscription with an ERP Core line", () => {
+    expect(evaluateEntitlement({ status: "active", lines: [line("erp_core"), line("crm_pharma")] }, "write").allowed).toBe(true);
+  });
+
+  it("does not apply to a subscription none of whose lines the catalog recognises", () => {
+    const unknown = { ...line("erp_core"), kind: "unknown" as const, module: null, band: null, interval: null };
+    expect(evaluateEntitlement({ status: "active", lines: [unknown] }, "write").allowed).toBe(true);
   });
 });

@@ -969,6 +969,13 @@ export interface PlatformUserRoutesContext {
    * questions: one is an authorization input, the other a display label.
    */
   readonly onUserIdentityChanged: (userId: string) => void;
+  /**
+   * Called after a membership in a tenant becomes active — granted active, provisioned active, or
+   * moved to active (ADR-0531) — so module billing can count the company's users against its bands.
+   * Optional: a deployment without module billing has nothing to tell. Called after the write and
+   * never able to refuse it: going over a band moves the band, it does not stop the person.
+   */
+  readonly onMembershipActivated?: (tenantId: string) => void;
   readonly clock?: () => Date;
 }
 
@@ -1370,6 +1377,9 @@ function buildProvisionHandler(ctx: PlatformUserRoutesContext): Handler {
     try {
       const created = await ctx.store.provision(user, membership);
       ctx.onUserIdentityChanged(created.user.id);
+      if (created.membership !== null && created.membership !== undefined && created.membership.status === "active") {
+        ctx.onMembershipActivated?.(created.membership.tenantId);
+      }
       return json(201, { user: created.user, membership: created.membership, roleWarnings });
     } catch (err) {
       if (err instanceof DuplicateUserError) {
@@ -1527,6 +1537,7 @@ function buildGrantMembershipHandler(ctx: PlatformUserRoutesContext): Handler {
     if (unrecordable !== null) return unrecordable;
     try {
       const membership = await ctx.store.grantMembership(input);
+      if (membership.status === "active") ctx.onMembershipActivated?.(tenantId);
       return json(201, { membership, roleWarnings });
     } catch (err) {
       if (err instanceof DuplicateMembershipError) {
@@ -1603,6 +1614,7 @@ function buildMembershipTransitionHandler(
         }),
       );
     }
+    if (membership.status === "active") ctx.onMembershipActivated?.(tenantId);
     return json(200, { membership });
   };
 }

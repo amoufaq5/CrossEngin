@@ -1,7 +1,7 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
 import { describe, expect, it } from "vitest";
 
-import { PostgresEntitlementResolver } from "./entitlement-store.js";
+import { PostgresEntitlementResolver, SubscriptionLinesUnreadable } from "./entitlement-store.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 
@@ -136,5 +136,51 @@ describe("PostgresEntitlementResolver", () => {
     expect(() => new PostgresEntitlementResolver(conn, { schema: "meta; DROP TABLE x" })).toThrow(
       /invalid schema/,
     );
+  });
+});
+
+describe("the module billing fields (ADR-0530)", () => {
+  const line = {
+    itemId: "si_1",
+    priceId: "price_1",
+    lookupKey: "crossengin_erp_core_u10_month",
+    kind: "module",
+    module: "erp_core",
+    band: "u10",
+    interval: "month",
+    quantity: 1,
+    maxUsers: 10,
+    currentPeriodEnd: "2026-12-01T00:00:00.000Z",
+  };
+
+  it("reads lines, the lapse, the trial and period ends, BYOK and the Stripe ids", async () => {
+    const { conn } = fakePg({
+      plan_id: "price_1",
+      status: "past_due",
+      max_records_per_entity: null,
+      features: null,
+      lines: JSON.stringify([line]),
+      lapsed_at: new Date("2026-11-01T00:00:00.000Z"),
+      trial_end: null,
+      current_period_end: new Date("2026-12-01T00:00:00.000Z"),
+      ai_byok: true,
+      stripe_subscription_id: "sub_1",
+      stripe_customer_id: "cus_1",
+    });
+    const snap = await new PostgresEntitlementResolver(conn).snapshot(TENANT);
+    expect(snap?.stripeSubscriptionId).toBe("sub_1");
+    expect(snap?.stripeCustomerId).toBe("cus_1");
+    expect(snap?.entitlement).toMatchObject({
+      status: "past_due",
+      lines: [line],
+      lapsedAt: "2026-11-01T00:00:00.000Z",
+      currentPeriodEnd: "2026-12-01T00:00:00.000Z",
+      aiByok: true,
+    });
+  });
+
+  it("refuses lines it cannot read rather than reading them as single-plan", async () => {
+    const { conn } = fakePg({ plan_id: "p", status: "active", lines: [{ itemId: "si", kind: "module" }] });
+    await expect(new PostgresEntitlementResolver(conn).resolve(TENANT)).rejects.toBeInstanceOf(SubscriptionLinesUnreadable);
   });
 });

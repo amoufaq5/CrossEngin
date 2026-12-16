@@ -1,3 +1,4 @@
+import { ACCEPTED_MODULE_CATALOG_DOCUMENT } from "./module-catalog.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -86,5 +87,17 @@ describe("DEFAULT_PLAN_CATALOG", () => {
   it("caps free, leaves enterprise unlimited", () => {
     expect(DEFAULT_PLAN_CATALOG.limitsFor("free")?.maxRecordsPerEntity).toBe(1000);
     expect(DEFAULT_PLAN_CATALOG.limitsFor("enterprise")?.maxRecordsPerEntity).toBeUndefined();
+  });
+});
+
+describe("a catalog document with a modules section (ADR-0530)", () => {
+  it("parses a modules-only document and exposes its module catalog", () => {
+    const c = buildPlanCatalog({ modules: ACCEPTED_MODULE_CATALOG_DOCUMENT });
+    expect(c.plans).toEqual([]);
+    expect(c.modules?.bandForUsers("erp_core", 11)).toBe("u25");
+  });
+
+  it("leaves a single-plan document's module catalog null", () => {
+    expect(buildPlanCatalog({ plans: [{ id: "pro", name: "Pro" }] }).modules).toBeNull();
   });
 });

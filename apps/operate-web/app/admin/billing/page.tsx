@@ -3,8 +3,19 @@
 import { useEffect, useState } from "react";
 
 import { Topbar } from "@/components/Topbar";
-import { createBillingPortalSession, fetchEntitlement, fetchUsage } from "@/lib/api";
+import { createBillingPortalSession, fetchEntitlement, fetchModuleBilling, fetchUsage } from "@/lib/api";
 import type { EntityUsage, TenantEntitlement, TenantUsage } from "@/lib/entitlement";
+import {
+  accessSentence,
+  aiSentence,
+  bandLabel,
+  formatDate,
+  intervalLabel,
+  overBandSentence,
+  trialStartSentence,
+  userCountLabel,
+  type ModuleBillingSummary,
+} from "@/lib/module-billing";
 import { classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
 
 type Badge = { label: string; className: string };
@@ -62,6 +73,63 @@ function UsageMeter({ usage }: { usage: TenantUsage }) {
   );
 }
 
+// ADR-0531: the company's module lines, each band against the ERP user count, the trial's end, the
+// read-only grace and the month's AI use. Shown only when the API bills by module.
+function ModuleSubscription({ summary }: { summary: ModuleBillingSummary }) {
+  const access = accessSentence(summary);
+  const trialStart = trialStartSentence(summary.trialStart);
+  return (
+    <div className="rounded-xl border border-line bg-white p-5">
+      <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">Modules</div>
+      {access !== null && (
+        <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{access}</div>
+      )}
+      {trialStart !== null && (
+        <div className="mt-2 rounded-lg border border-line bg-surface-soft px-3 py-2 text-sm text-ink-muted">{trialStart}</div>
+      )}
+      {summary.modules.length === 0 ? (
+        <div className="mt-2 text-sm text-ink-muted">
+          No module is on this workspace&apos;s subscription yet.
+        </div>
+      ) : (
+        <div className="mt-3 divide-y divide-line">
+          {summary.modules.map((m) => {
+            const over = overBandSentence(m, summary.status);
+            return (
+              <div key={`${m.module ?? m.name}`} className="py-3">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-medium text-ink">{m.name}</span>
+                  <span className={m.overBand ? "font-medium text-amber-700" : "text-ink-muted"}>{userCountLabel(m)}</span>
+                </div>
+                <div className="mt-0.5 text-xs text-ink-muted">
+                  {bandLabel(m.band, m.maxUsers)}
+                  {intervalLabel(m.interval) !== "" ? ` · ${intervalLabel(m.interval)}` : ""}
+                  {m.currentPeriodEnd !== null ? ` · renews ${formatDate(m.currentPeriodEnd)}` : ""}
+                </div>
+                {over !== null && <div className="mt-1 text-xs text-amber-700">{over}</div>}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+        <div>
+          <div className="text-xs text-ink-faint">Trial ends</div>
+          <div className="text-ink">{summary.status === "trialing" ? formatDate(summary.trialEnd) : "—"}</div>
+        </div>
+        <div>
+          <div className="text-xs text-ink-faint">Active ERP users</div>
+          <div className="text-ink">{summary.activeUsers.toLocaleString("en-US")}</div>
+        </div>
+      </div>
+      <div className="mt-3 border-t border-line pt-3 text-sm text-ink-muted">
+        <span className="text-xs font-medium uppercase tracking-wide text-ink-faint">AI</span>
+        <div className="mt-1">{aiSentence(summary.ai, summary.status)}</div>
+      </div>
+    </div>
+  );
+}
+
 export default function BillingPage() {
   const [data, setData] = useState<TenantEntitlement | null>(null);
   const [usage, setUsage] = useState<TenantUsage | null>(null);
@@ -71,6 +139,8 @@ export default function BillingPage() {
   const [unserved, setUnserved] = useState(false);
   const [portalBusy, setPortalBusy] = useState(false);
   const [portalError, setPortalError] = useState<string | null>(null);
+  const [moduleSummary, setModuleSummary] = useState<ModuleBillingSummary | null>(null);
+  const [moduleError, setModuleError] = useState<string | null>(null);
 
   const openBillingPortal = () => {
     setPortalBusy(true);
@@ -98,6 +168,10 @@ export default function BillingPage() {
     setInactive(false);
     setUnserved(false);
     setUsage(null);
+    // Independent of the entitlement route: module billing can be on while no gate is armed.
+    fetchModuleBilling()
+      .then((m) => alive && setModuleSummary(m))
+      .catch((e: unknown) => alive && setModuleError(requestFailureSentence(e)));
     fetchEntitlement()
       .then((res) => {
         if (!alive) return;
@@ -148,6 +222,17 @@ export default function BillingPage() {
           <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">
             This deployment has no subscription source configured, so no plan applies to this workspace
             and nothing is limited by one. There is no plan or usage to show.
+          </div>
+        )}
+
+        {moduleSummary !== null && (
+          <div className="mb-6 max-w-2xl">
+            <ModuleSubscription summary={moduleSummary} />
+          </div>
+        )}
+        {moduleError !== null && (
+          <div className="mb-6 max-w-2xl rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            Could not load the module subscription: {moduleError}
           </div>
         )}
 

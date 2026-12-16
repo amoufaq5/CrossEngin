@@ -219,10 +219,12 @@ describe("the producer map against the workspace", () => {
         .length;
       if (n > 0) counts.set(f.file, n);
     }
-    // node.ts: the design-review notifier's store, the digest assembler's sink, and ADR-0500's
-    // automation notices (constructed only when the shared store was not). A fourth construction is
-    // a fourth way into the table — re-adjudicate the producer map before moving this number.
-    expect(Object.fromEntries(counts)).toEqual({ "apps/operate-server/src/node.ts": 3 });
+    // node.ts: the design-review notifier's store, the digest assembler's sink, ADR-0500's
+    // automation notices (constructed only when the shared store was not), and ADR-0531's billing
+    // band notices, which ride `automation-notices.ts`' builder (in_app, tenant_admins) and so add no
+    // producer to the map. A fifth construction is a fifth way into the table — re-adjudicate the
+    // producer map before moving this number.
+    expect(Object.fromEntries(counts)).toEqual({ "apps/operate-server/src/node.ts": 4 });
   });
 
   type AudienceRole = "declares_shape" | "maps_stored_row" | "originates" | "inherits";

@@ -434,6 +434,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "invalid_request": badInput("The request was not in the expected form."),
   "billing_portal_unavailable": unavailable("The billing provider"),
   "no_billing_customer": e("This workspace has no billing account yet.", `Ask ${OPERATOR} to set up billing.`),
+  "billing_unavailable": e(
+    "This workspace's subscription or user count could not be read just now, so nothing is shown rather than a guess.",
+    "Try again in a minute; if it persists, ask the operator to check the server log.",
+  ),
 
   // ---- files ----------------------------------------------------------------------------------------
   "file_storage_unavailable": notServed("This deployment has no file storage, so files cannot be attached."),

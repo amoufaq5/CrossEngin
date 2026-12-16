@@ -205,3 +205,103 @@ describe("createBillingPortalSession", () => {
     ).rejects.toBeInstanceOf(StripeError);
   });
 });
+
+// ── Module billing (ADR-0530 – ADR-0532) ──────────────────────────────────────────────────────────
+
+const MODULE_SUBSCRIPTION_JSON = JSON.stringify({
+  id: "sub_mod",
+  object: "subscription",
+  customer: "cus_mod",
+  status: "trialing",
+  cancel_at_period_end: false,
+  current_period_end: 1_800_000_000,
+  trial_end: 1_800_000_000,
+  metadata: { tenant_id: "t1", erp_tenant_id: "t1" },
+  items: {
+    data: [
+      {
+        id: "si_core",
+        quantity: 1,
+        price: { id: "price_core", lookup_key: "crossengin_erp_core_u10_month", recurring: { interval: "month" } },
+      },
+      { id: "si_ai", price: { id: "price_ai", lookup_key: "crossengin_ai_overage_month", recurring: { interval: "month" } } },
+    ],
+  },
+});
+
+describe("StripeClient module billing", () => {
+  it("creates a module subscription with a quantity on licensed lines only, a trial and an idempotency key", async () => {
+    const capture: CapturedCall[] = [];
+    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: MODULE_SUBSCRIPTION_JSON, capture }) });
+    const sub = await client.createModuleSubscription({
+      customerId: "cus_mod",
+      lines: [{ priceId: "price_core" }, { priceId: "price_ai", metered: true }],
+      trialPeriodDays: 30,
+      trialEndWithoutPaymentMethod: "cancel",
+      metadata: { tenant_id: "t1" },
+      idempotencyKey: "crossengin-trial-subscription-t1",
+    });
+    const body = decodeURIComponent(capture[0]!.body ?? "");
+    expect(body).toContain("items[0][price]=price_core");
+    expect(body).toContain("items[0][quantity]=1");
+    expect(body).toContain("items[1][price]=price_ai");
+    expect(body).not.toContain("items[1][quantity]");
+    expect(body).toContain("trial_period_days=30");
+    expect(body).toContain("trial_settings[end_behavior][missing_payment_method]=cancel");
+    expect(capture[0]!.headers["idempotency-key"]).toBe("crossengin-trial-subscription-t1");
+    expect(sub.items.map((i) => i.lookupKey)).toEqual(["crossengin_erp_core_u10_month", "crossengin_ai_overage_month"]);
+    expect(sub.metadata["erp_tenant_id"]).toBe("t1");
+  });
+
+  it("changes one line's price with the proration it is told", async () => {
+    const capture: CapturedCall[] = [];
+    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: "{}", capture }) });
+    await client.updateSubscriptionItemPrice({
+      itemId: "si_core",
+      priceId: "price_u25",
+      prorationBehavior: "always_invoice",
+      idempotencyKey: "crossengin-band-up-si_core-u25",
+    });
+    expect(capture[0]!.url).toBe("https://api.stripe.com/v1/subscription_items/si_core");
+    expect(capture[0]!.body).toContain("price=price_u25");
+    expect(capture[0]!.body).toContain("proration_behavior=always_invoice");
+  });
+
+  it("reads a subscription back with each line's price expanded", async () => {
+    const capture: CapturedCall[] = [];
+    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: MODULE_SUBSCRIPTION_JSON, capture }) });
+    const sub = await client.retrieveSubscriptionWithPrices("sub_mod");
+    expect(decodeURIComponent(capture[0]!.url)).toContain("/v1/subscriptions/sub_mod?expand[]=items.data.price");
+    expect(sub.items).toHaveLength(2);
+  });
+
+  it("searches customers by one metadata key, quoting out a stray quote", async () => {
+    const capture: CapturedCall[] = [];
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ responseBody: JSON.stringify({ data: [{ id: "cus_1", email: "a@b.test" }] }), capture }),
+    });
+    const found = await client.searchCustomersByMetadata("erp_tenant_id", "t'1");
+    expect(found.map((c) => c.id)).toEqual(["cus_1"]);
+    expect(decodeURIComponent(capture[0]!.url)).toContain("query=metadata['erp_tenant_id']:'t1'");
+  });
+
+  it("asks for prices ten lookup keys at a time", async () => {
+    const capture: CapturedCall[] = [];
+    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: JSON.stringify({ data: [] }), capture }) });
+    await client.listPricesByLookupKeys(Array.from({ length: 25 }, (_, i) => `k${i.toString()}`));
+    expect(capture).toHaveLength(3);
+  });
+
+  it("reports a meter event with its identifier and the customer in the payload", async () => {
+    const capture: CapturedCall[] = [];
+    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: "{}", capture }) });
+    await client.createMeterEvent({ eventName: "crossengin_ai_overage", customerId: "cus_mod", value: 1800, identifier: "id-1800" });
+    const body = decodeURIComponent(capture[0]!.body ?? "");
+    expect(capture[0]!.url).toBe("https://api.stripe.com/v1/billing/meter_events");
+    expect(body).toContain("event_name=crossengin_ai_overage");
+    expect(body).toContain("identifier=id-1800");
+    expect(body).toContain("payload[stripe_customer_id]=cus_mod");
+    expect(body).toContain("payload[value]=1800");
+  });
+});

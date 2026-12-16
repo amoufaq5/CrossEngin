@@ -75,9 +75,10 @@ const SOURCE_SENTENCE: Readonly<Record<EntitlementGateSource, string>> = Object.
     " expired or invalid license refuses that tenant too",
   stripe_snapshots:
     "subscription gate: ON from Stripe snapshots in meta.billing_subscriptions — a tenant with no row" +
-    " there is refused every entity request, reads included (402 no_subscription), and past_due keeps" +
-    " reads and refuses writes (--stripe-entitlement-gate; drop the flag to disarm it — the webhook" +
-    " keeps writing rows)",
+    " there is refused every entity request, reads included (402 no_subscription), and past_due," +
+    " canceled or unpaid keeps reads and refuses writes for 14 days from the lapse the webhook" +
+    " recorded, then refuses both (--stripe-entitlement-gate; drop the flag to disarm it — the" +
+    " webhook keeps writing rows)",
   custom:
     "subscription gate: ON from a resolver this binary did not construct — its policy is not visible" +
     " here; a null answer is 402 no_subscription for reads and writes",
