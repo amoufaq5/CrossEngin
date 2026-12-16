@@ -252,6 +252,10 @@ DOMAIN=yourdomain.com
 ACME_EMAIL=you@yourdomain.com
 ```
 
+To serve a website at the apex and the application one level down (`cloud.yourdomain.com`), set
+`DOMAIN` to that subdomain and add `SITE_DOMAIN=yourdomain.com`; README.md's *Moving the application
+to a subdomain* has the DNS records and what moving an existing deployment changes.
+
 What each secret does, so you know what rotating one costs:
 
 | Key | What it protects | Cost of changing it |

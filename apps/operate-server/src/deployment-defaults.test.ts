@@ -1326,6 +1326,84 @@ describe("deploy/Caddyfile — the edge the trust declaration is about", () => {
   });
 });
 
+describe("deploy/Caddyfile — the website at the apex and the application one level down (ADR-0520)", () => {
+  const live = caddyLiveDirectives();
+  const compose = readFileSync(COMPOSE, "utf8");
+
+  /**
+   * Every block added for the move is inert when its variable is unset.
+   *
+   * An empty `{$X}` as a site address is a parse error that keeps Caddy from starting, so each
+   * new address carries a fallback, and the fallback has to be one that serves nothing and asks
+   * Let's Encrypt for nothing: plain HTTP for a `.invalid` host no request carries. A fallback
+   * naming a real host would request a certificate for it on every deployment that never set the
+   * variable.
+   */
+  it("keeps the site, www and legacy-API blocks inert until their variable is set", () => {
+    for (const v of ["SITE_DOMAIN", "SITE_WWW_DOMAIN", "LEGACY_API_DOMAIN"]) {
+      const m = live.match(new RegExp(`\\{\\$${v}:([^}]*)\\}\\s*\\{`));
+      expect(m, `${v} has no fallback address`).not.toBeNull();
+      expect(m![1]).toMatch(/^http:\/\/[a-z.-]+\.invalid$/);
+      expect(compose).toContain(`${v}: \${${v}:-}`);
+    }
+  });
+
+  /**
+   * The header strip is in the snippet, and both API addresses import it.
+   *
+   * The legacy alias is a second road to the same API, so a strip present on one and missing on
+   * the other is a forged-certificate path the moment the edge is declared trusted. One snippet
+   * imported twice makes that inexpressible rather than merely checked.
+   */
+  it("routes both API addresses through the one snippet that strips the edge headers", () => {
+    const snippet = live.slice(live.indexOf("(api_upstream) {"));
+    expect(snippet.slice(0, snippet.indexOf("\n}\n"))).toContain(
+      "header_up -CrossEngin-Client-Cert-Sha256",
+    );
+    expect(live).toMatch(/api\.\{\$DOMAIN\} \{\s*import api_upstream\s*\}/);
+    expect(live).toMatch(/\{\$LEGACY_API_DOMAIN:[^}]*\} \{\s*import api_upstream\s*\}/);
+    expect([...live.matchAll(/reverse_proxy api:8787/g)].length).toBe(1);
+  });
+
+  /**
+   * Every top-level route of the web app is redirected from the apex to the application, and the
+   * redirect names nothing that is not a route.
+   *
+   * Derived from `apps/operate-web/app`, both ways: a page added to the console later would
+   * otherwise be the website's 404 for anyone holding an old link, and a matcher entry for a
+   * route that no longer exists would turn a website page of that name into a redirect.
+   */
+  it("redirects exactly the web app's top-level routes, with 308", () => {
+    const appDir = resolve(here, "../../../apps/operate-web/app");
+    const routes = readdirSync(appDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+      .sort();
+    expect(routes.length, "found no web routes").toBeGreaterThanOrEqual(10);
+    const matcher = live.match(/@app path ([^\n]+)/);
+    expect(matcher).not.toBeNull();
+    const named = [
+      ...new Set(
+        matcher![1]!
+          .trim()
+          .split(/\s+/)
+          .map((p) => p.replace(/^\//, "").replace(/\/\*$/, "")),
+      ),
+    ].sort();
+    expect(named).toEqual(routes);
+    for (const r of routes) {
+      expect(matcher![1]).toContain(`/${r}/*`);
+      if (r !== "api" && r !== "e") expect(matcher![1]).toMatch(new RegExp(`/${r}(\\s|$)`));
+    }
+    expect(live).toContain("redir @app https://{$DOMAIN}{uri} 308");
+  });
+
+  it("serves the site read-only from a mounted directory that is never committed", () => {
+    expect(compose).toContain("${SITE_ROOT:-./site}:/srv/site:ro");
+    expect(readFileSync(resolve(here, "../../../.gitignore"), "utf8")).toMatch(/^deploy\/site\/$/m);
+  });
+});
+
 describe("every secret an operator must replace is named in README's first-launch list", () => {
   /*
    * Found by adding one (ADR-0406's `AUDIT_CHAIN_SIGNING_KEY`) and having to fix README in three

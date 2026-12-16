@@ -943,8 +943,17 @@ services:
     environment:
       DOMAIN: ${DOMAIN}
       ACME_EMAIL: ${ACME_EMAIL}
+      # The public website at a domain of its own (ADR-0520), e.g. crossengin.com while
+      # DOMAIN is cloud.crossengin.com. Unset, the Caddyfile's site block is inert.
+      SITE_DOMAIN: ${SITE_DOMAIN:-}
+      SITE_WWW_DOMAIN: ${SITE_WWW_DOMAIN:-}
+      # The API's previous domain, proxied while integrations move (ADR-0520). Unset is inert.
+      LEGACY_API_DOMAIN: ${LEGACY_API_DOMAIN:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # The website's built static files. Read-only: Caddy serves them and never writes them.
+      # Publishing the site is copying a build into this directory; no restart is needed.
+      - ${SITE_ROOT:-./site}:/srv/site:ro
       - caddy-data:/data
       - caddy-config:/config
     mem_limit: ${CADDY_MEMORY_LIMIT:-256m}

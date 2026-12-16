@@ -1,5 +1,6 @@
 # Automatic HTTPS (Let's Encrypt) for the UI and the API. Requires DNS A/AAAA
-# records for both {$DOMAIN} and api.{$DOMAIN} pointing at this VM, ports 80+443 open.
+# records for both {$DOMAIN} and api.{$DOMAIN} pointing at this VM, ports 80+443 open,
+# plus {$SITE_DOMAIN} (and {$SITE_WWW_DOMAIN}) when the website block below is on.
 {
 	email {$ACME_EMAIL}
 }
@@ -10,9 +11,9 @@
 	reverse_proxy web:3000
 }
 
-# The API directly — for integrations, webhooks, and JWT clients. The browser UI
-# does NOT use this; it talks to the web app's own /api proxy over the internal net.
-api.{$DOMAIN} {
+# The API upstream, shared by the API's own domain and the optional legacy alias below, so the
+# header strip it carries cannot be present on one and missing on the other.
+(api_upstream) {
 	encode zstd gzip
 	reverse_proxy api:8787 {
 		# Strip the two headers the API reads as facts about the TLS connection, ALWAYS and
@@ -28,6 +29,64 @@ api.{$DOMAIN} {
 		header_up -CrossEngin-Client-Cert-Sha256
 		header_up -CrossEngin-Tls-Version
 	}
+}
+
+# The API directly — for integrations, webhooks, and JWT clients. The browser UI
+# does NOT use this; it talks to the web app's own /api proxy over the internal net.
+api.{$DOMAIN} {
+	import api_upstream
+}
+
+# The API at the domain it had before DOMAIN moved (ADR-0520), e.g. api.crossengin.com after
+# moving to cloud.crossengin.com. A proxy rather than a redirect: Stripe does not follow a
+# redirect, and an HTTP client drops the Authorization header on a cross-host one, so a 308
+# would break exactly the callers this exists for. Remove it once every integration is moved;
+# and remove it BEFORE enabling mutual TLS below, which guards only api.{$DOMAIN}.
+{$LEGACY_API_DOMAIN:http://legacy-api.site.invalid} {
+	import api_upstream
+}
+
+# The public website, at a domain of its own (ADR-0520). Off until SITE_DOMAIN is set.
+#
+# The usual layout puts the application one level down and the website at the apex:
+#   DOMAIN=cloud.crossengin.com   -> this file's two blocks above: the UI and api.cloud...
+#   SITE_DOMAIN=crossengin.com    -> this block: static files from ./site on the VM
+#
+# Unset, the address falls back to `http://site.invalid`: a plain-HTTP site for a host name
+# no request can carry, so Caddy serves nothing new and asks Let's Encrypt for nothing. An
+# empty `{$SITE_DOMAIN}` would instead be a parse error that keeps Caddy from starting, which
+# is why the fallback is an inert address rather than nothing.
+{$SITE_DOMAIN:http://site.invalid} {
+	encode zstd gzip
+
+	# The application used to be served here. A bookmark, an emailed link or a sign-in page
+	# saved under this domain is sent to the same path on the application's own domain, with
+	# 308 so a POST stays a POST. These are operate-web's top-level routes; a path the website
+	# does not have and that is not one of these is the website's 404, not a redirect, so a
+	# mistyped website link is not silently turned into an application sign-in.
+	@app path /login /login/* /api/* /e/* /platform /platform/* /admin /admin/* /account /account/* /notifications /notifications/* /inbox /inbox/* /reports /reports/* /setup /setup/* /bank /bank/* /import /import/* /review /review/* /agent-requests /agent-requests/* /request-access /request-access/*
+	redir @app https://{$DOMAIN}{uri} 308
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+		-Server
+	}
+
+	root * /srv/site
+	try_files {path} {path}/ {path}.html
+	file_server
+	handle_errors 404 {
+		rewrite * /404.html
+		file_server
+	}
+}
+
+# Optional: send www.<SITE_DOMAIN> to the apex. Same inert fallback when unset.
+{$SITE_WWW_DOMAIN:http://www.site.invalid} {
+	redir https://{$SITE_DOMAIN}{uri} 308
 }
 
 # ---------------------------------------------------------------------------

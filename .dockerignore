@@ -9,3 +9,5 @@
 **/*.log
 **/coverage
 deploy/.env
+# The website build Caddy serves (ADR-0520) is mounted, not baked into the API/UI image.
+deploy/site

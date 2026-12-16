@@ -1291,6 +1291,46 @@ tenant and the cause.
   serving role cannot reclaim them. So scale the API for request throughput, and expect one
   replica's worth of scheduled work to become N replicas' worth of duplicated scheduled work.
 
+### Moving the application to a subdomain (ADR-0520)
+
+To put a website at the apex (`example.com`) and the application one level down
+(`cloud.example.com`), both on this VM:
+
+1. **DNS.** Add A/AAAA records for `cloud.example.com` and `api.cloud.example.com`. Keep
+   `example.com` pointing here (it now serves the website), add `www.example.com` if wanted, and
+   keep `api.example.com` for now if anything integrates with it.
+2. **The website's files** go in `deploy/site/` (or wherever `SITE_ROOT` points): the static build,
+   with an `index.html` and ideally a `404.html`. Caddy serves `/about` from `about.html` or
+   `about/index.html`. Publishing a new version is copying files in; nothing restarts.
+3. **`deploy/.env`:**
+   ```
+   DOMAIN=cloud.example.com
+   SITE_DOMAIN=example.com
+   SITE_WWW_DOMAIN=www.example.com       # optional
+   LEGACY_API_DOMAIN=api.example.com     # optional, while integrations move
+   ```
+4. `docker compose up -d`. Caddy obtains a certificate for each name on first use.
+
+What changes, and what to do about it:
+
+- **Everybody is signed out once.** The session token's issuer is `https://<DOMAIN>/`, so tokens
+  issued under the old domain are refused, and the session cookie belonged to the old host. Sign in
+  again at `https://cloud.example.com/login`.
+- **Old application links keep working.** A request to the apex for one of the console's routes
+  (`/login`, `/e/…`, `/platform`, `/api/…` and the rest) is redirected with 308 to the same path on
+  `DOMAIN`. Any other path the website does not have is the website's 404.
+- **Integrations that call the API by name** must be repointed to `https://api.cloud.example.com`:
+  the Stripe webhook endpoint, each tenant's OIDC client redirect URI and `--oidc-redirect-uri`,
+  `--billing-portal-return-url`, any CRM or script holding the old base URL. `LEGACY_API_DOMAIN`
+  keeps the old API name answering meanwhile — proxied, not redirected, because Stripe does not
+  follow a redirect and an HTTP client drops `Authorization` on a cross-host one. Remove it when
+  nothing calls it, and before enabling mutual TLS, which guards only `api.<DOMAIN>`.
+- **`ACCESS_REQUEST_TERMS_URL` / `_PRIVACY_URL`** can now point at pages on the website.
+- The website and the application are **same-site** (one registrable domain). The session cookie is
+  host-only and the console's proxy admits only same-origin writes (ADR-0447), so a page on the
+  website cannot ride a session — keep the website static, with no third-party script that could
+  become a foothold one subdomain away.
+
 ### Backups
 
 The stack ships a `backup` service. When the container starts and then every `BACKUP_INTERVAL_SECONDS`

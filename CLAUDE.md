@@ -16675,6 +16675,16 @@ route reads it once and passes the same number to the read around the date and t
 `bank_statements_unavailable` rather than searching 14 days when the settings cannot be read. It is a
 field on the settings page and the bank page names it. The combine search keeps a fixed 14 days.
 
+**The application can move one level down, and a website takes the apex (ADR-0520).** Caddy gains three
+blocks, each inert until its variable is set (the fallback is `http://<name>.invalid`, because an empty
+site address stops Caddy): `SITE_DOMAIN` serves a static site from `${SITE_ROOT:-./site}` (read-only,
+gitignored) and 308-redirects every top-level console route to `DOMAIN`; `SITE_WWW_DOMAIN` redirects to
+the apex; `LEGACY_API_DOMAIN` proxies the API's old name while integrations move. Both API addresses
+import one `(api_upstream)` snippet, so ADR-0394's header strip cannot be on one road and not the other.
+`deploy/README.md` *Moving the application to a subdomain* covers DNS, the one-time sign-out (the token
+issuer is `https://<DOMAIN>/`), and the integrations to repoint. The redirect list is fenced against
+`apps/operate-web/app` in both directions.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16698,7 +16708,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 513 records; 434 Accepted, 79 Proposed (the
+title or status change cannot drift. 514 records; 435 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 
