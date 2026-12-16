@@ -214,6 +214,23 @@ describe("suggestPaymentSpreads", () => {
     expect(r.poolCuts).toEqual([]);
   });
 
+  it("shares the budget across payments so the first ones cannot spend it all (ADR-0516)", () => {
+    // Five payments whose targets no set of lines reaches, each with a full pool to walk, then the
+    // one whose spread is there. With one shared counter the five spent the budget and the sixth was
+    // never searched.
+    const crowd = Array.from({ length: 40 }, (_, i) => line(`C${String(i).padStart(2, "0")}`, BigInt(101 + i), "2026-03-12"));
+    const real = [line("R1", 25_000n, "2026-03-11"), line("R2", 15_000n, "2026-03-11")];
+    const decoys = Array.from({ length: 5 }, (_, i) => payment(`D${i}`, 60_000n + 99_999_00n + BigInt(i)));
+    const r = suggestPaymentSpreads({
+      line: line("L1", 60_000n),
+      otherLines: [...real, ...crowd],
+      payments: [...decoys, payment("P1", 100_000n)],
+      limits: { linePool: 30, budget: 20_000 },
+    });
+    expect(r.searchExhausted).toBe(true);
+    expect(r.suggestions.map((sg) => [sg.paymentId, sg.lines.map((l) => l.lineId)])).toEqual([["P1", ["L1", "R1", "R2"]]]);
+  });
+
   it("answers nothing for a line with nothing left", () => {
     expect(
       suggestPaymentSpreads({ line: line("L1", 0n), otherLines: [line("L2", 1n)], payments: [payment("P1", 1n)] }),

@@ -329,8 +329,7 @@ export type SearchDepth = "standard" | "wide";
 
 /**
  * Whether asking for a wider search could show something this answer did not: it was not already
- * wide, and one of the limits a wider search raises was reached. The 1,000-line read around the
- * date is the same at both depths, so it does not count.
+ * wide, and one of the limits a wider search raises was reached (ADR-0515, ADR-0516).
  */
 export function widerSearchCouldHelp(o: LineMatchOptions): boolean {
   if (o.searchDepth === "wide") return false;
@@ -339,7 +338,8 @@ export function widerSearchCouldHelp(o: LineMatchOptions): boolean {
     o.combinePoolCut != null ||
     o.spreadSearchExhausted === true ||
     o.combineSearchExhausted === true ||
-    o.existingPaymentsTruncated === true
+    o.existingPaymentsTruncated === true ||
+    o.spreadLinesTruncated === true
   );
 }
 

@@ -79,7 +79,6 @@ bounded, and the ADR can state what it costs.
 
 ## Open questions
 
-1. The 1,000-line read around the date is not widened, so a line in a very busy window can still
-   miss lines no depth looks at (`spreadLinesTruncated`).
+1. ~~The 1,000-line read around the date is not widened.~~ Closed by ADR-0516.
 2. The wide depth is still a pool of 120. A person with more than that still links by hand.
 3. `--store pg-columns` is not verified live.

@@ -100,17 +100,21 @@ export const BANK_ALLOCATION_LIMIT = 20;
 /** Most recorded payments a line is offered to link, and the most recent ones read to find them. */
 export const BANK_EXISTING_PAYMENT_LIMIT = 20;
 export const BANK_EXISTING_PAYMENT_SCAN = 200;
+/** Most other lines read around a line's booking date to look for a spread at the standard depth (ADR-0509). */
+export const BANK_SPREAD_LINE_SCAN = 1_000;
 /**
  * How far a candidates request searches (ADR-0515). `standard` is every request's; `wide` is what a
  * person asks for on one line when a search said it stopped short, and reads more recent payments
- * and searches more lines and payments with a larger combination budget. Both are bounded, so asking
- * cannot make one request unbounded.
+ * and more lines around the date (ADR-0516), and searches more lines and payments with a larger
+ * combination budget. Both are bounded, so asking cannot make one request unbounded.
  */
 export const BANK_SEARCH_DEPTHS: Readonly<
   Record<
     "standard" | "wide",
     {
       readonly existingPaymentScan: number;
+      /** Other lines read around the line's booking date to look for a spread. */
+      readonly spreadLineScan: number;
       readonly spread: SpreadSearchLimits;
       readonly combine: CombineSearchLimits;
     }
@@ -118,15 +122,19 @@ export const BANK_SEARCH_DEPTHS: Readonly<
 > = {
   standard: {
     existingPaymentScan: BANK_EXISTING_PAYMENT_SCAN,
+    spreadLineScan: BANK_SPREAD_LINE_SCAN,
     spread: BANK_SPREAD_STANDARD_LIMITS,
     combine: BANK_COMBINE_STANDARD_LIMITS,
   },
-  wide: { existingPaymentScan: 1_000, spread: BANK_SPREAD_WIDE_LIMITS, combine: BANK_COMBINE_WIDE_LIMITS },
+  wide: {
+    existingPaymentScan: 1_000,
+    spreadLineScan: 5_000,
+    spread: BANK_SPREAD_WIDE_LIMITS,
+    combine: BANK_COMBINE_WIDE_LIMITS,
+  },
 };
 export type BankSearchDepth = keyof typeof BANK_SEARCH_DEPTHS;
 
-/** Most other lines read around a line's booking date to look for a spread (ADR-0509). */
-export const BANK_SPREAD_LINE_SCAN = 1_000;
 /** Most lines one spread records. */
 export const BANK_SPREAD_LINE_LIMIT = 20;
 /** Most payments one combine records on a line (ADR-0510). */
@@ -951,7 +959,7 @@ export function buildBankStatementRoutes(
    * left to record. Read as a bounded window rather than every line the tenant holds, because this is
    * an offer; `truncated` says when the window held more than was read.
    */
-  const spreadLinesNear = async (c: Caller, line: Rec, st: LineStanding) => {
+  const spreadLinesNear = async (c: Caller, line: Rec, st: LineStanding, scan: number) => {
     const date = str(line, "booking_date");
     const from = date === null ? null : shiftDate(date, -BANK_SPREAD_LINE_WINDOW_DAYS);
     const to = date === null ? null : shiftDate(date, BANK_SPREAD_LINE_WINDOW_DAYS);
@@ -960,7 +968,7 @@ export function buildBankStatementRoutes(
       c,
       "bankStatementLine",
       { currency: (str(line, "currency") ?? ""), "booking_date[gte]": from, "booking_date[lte]": to },
-      BANK_SPREAD_LINE_SCAN,
+      scan,
     );
     const lineId = String(line["id"]);
     const sameWay = nearby.records.filter((r) => {
@@ -1027,7 +1035,7 @@ export function buildBankStatementRoutes(
     }
     const existing = await existingPaymentsFor(c, l, st, depth.existingPaymentScan);
     const near = existing.pool.some((p) => p.unrecordedCents > st.remaining)
-      ? await spreadLinesNear(c, l, st)
+      ? await spreadLinesNear(c, l, st, depth.spreadLineScan)
       : { lines: [] as SpreadLine[], truncated: false };
     const spreads = suggestPaymentSpreads({
       line: spreadLineOf(l, st.remaining),

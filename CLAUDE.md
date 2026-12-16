@@ -16645,6 +16645,16 @@ was reached; the 1,000-line read around the date is the same at both) and says "
 this line." afterwards. Live as `crossengin_app`: a spread of 600 + 250 + 150 crowded out at the
 standard depth (30 searched, 93 left out) was found at the wide one, through the API and the button.
 
+**The wide depth reads more lines around the date too (ADR-0516)**: `spreadLineScan` is 1,000 standard
+and 5,000 wide, so `spreadLinesTruncated` now offers **Search wider** as well. Checking it live found
+the spread search's budget was **one counter for all payments**, so at the wide depth four payments
+with full 120-line pools spent the 1,000,000 combinations and the fifth was never searched; each
+payment now gets an equal share of what is left, and what it does not use passes on. Live as
+`crossengin_app`, behind 1,005 newer lines on another account: the standard read was cut and offered
+only a cross-account 600 + 400, and the wide one found the payment's own 600 + 250 + 150. Open: that
+read takes the **newest** booking dates in the window first (the view sorts `booking_date desc`),
+not the dates nearest the line.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16668,7 +16678,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 509 records; 430 Accepted, 79 Proposed (the
+title or status change cannot drift. 510 records; 431 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

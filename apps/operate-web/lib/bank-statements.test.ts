@@ -37,8 +37,8 @@ describe("whether a wider search could help (ADR-0515)", () => {
     expect(widerSearchCouldHelp({ ...base, spreadSearchExhausted: true })).toBe(true);
     expect(widerSearchCouldHelp({ ...base, combineSearchExhausted: true })).toBe(true);
     expect(widerSearchCouldHelp({ ...base, existingPaymentsTruncated: true })).toBe(true);
-    // The read around the date is the same at both depths, so it alone offers nothing.
-    expect(widerSearchCouldHelp({ ...base, spreadLinesTruncated: true })).toBe(false);
+    // The read around the date is wider at the wide depth too (ADR-0516).
+    expect(widerSearchCouldHelp({ ...base, spreadLinesTruncated: true })).toBe(true);
   });
   it("is not offered again once the answer was wide", () => {
     expect(widerSearchCouldHelp({ ...base, searchDepth: "wide", spreadSearchExhausted: true })).toBe(false);

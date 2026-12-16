@@ -650,6 +650,41 @@ describe("a wider search for one line (ADR-0515)", () => {
     expect(spreads.map((s) => [s.paymentId, s.lines.map((l) => l.lineId)])).toEqual([[h.payId, [h.w1, h.w2, h.w3]]]);
   });
 
+  it("reads more lines around the date at the wide depth (ADR-0516)", async () => {
+    const h = await harness();
+    // 1,005 small lines on another account, booked after the spread's own lines, so they fill the
+    // standard 1,000-line read around the date: that read takes the newest booking dates first.
+    const other = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Card EUR", currency: "EUR" });
+    const flood =
+      "date,description,amount,reference,id\n" +
+      Array.from({ length: 1_005 }, (_, i) => `2026-12-12,Flood,0.${String((i % 90) + 10)},,F${i}\n`).join("");
+    expect((await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: other.json["id"], format: "csv", content: flood })).status).toBe(200);
+    const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR" });
+    const own =
+      "date,description,amount,reference,id\n" +
+      "2026-12-10,Acme Ltd,600.00,,V1\n2026-12-08,Acme Ltd,250.00,,V2\n2026-12-08,Acme Ltd,150.00,,V3\n";
+    await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: own });
+    const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 2_000, cursor: null, sort: [], filters: [] })).records;
+    const lineOf = (a: string) => String(lines.find((l) => l["amount"] === a)?.["id"]);
+    const account = await h.seed("Account", { name: "Acme Ltd" });
+    const inv = await h.seed("Invoice", { invoice_number: "INV-99", account_id: account["id"], currency: "EUR", total: "1000.00", state: "sent" });
+    const pay = await send(h.server, "POST", "/v1/payments", "key-admin", {
+      direction: "inbound", amount: "1000.00", currency: "EUR", invoice_id: inv["id"], account_id: account["id"],
+    });
+    const url = `/v1/bank-statements/lines/${lineOf("600.00")}/candidates`;
+
+    const standard = await send(h.server, "GET", url, "key-admin");
+    expect(standard.json["spreadLinesTruncated"]).toBe(true);
+    expect(standard.json["spreadSuggestions"]).toEqual([]);
+
+    const wide = await send(h.server, "GET", `${url}?search=wide`, "key-admin");
+    expect(wide.json["spreadLinesTruncated"]).toBe(false);
+    const spreads = wide.json["spreadSuggestions"] as { paymentId: string; lines: { lineId: string }[] }[];
+    expect(spreads.map((sp) => [sp.paymentId, sp.lines.map((l) => l.lineId)])).toEqual([
+      [String(pay.json["id"]), [lineOf("600.00"), lineOf("250.00"), lineOf("150.00")]],
+    ]);
+  }, 60_000);
+
   it("refuses a depth it does not know rather than searching at the standard one", async () => {
     const h = await seeded();
     const r = await send(h.server, "GET", `/v1/bank-statements/lines/${h.w1}/candidates?search=deep`, "key-admin");

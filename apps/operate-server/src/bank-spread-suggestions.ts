@@ -23,7 +23,7 @@ export const BANK_SPREAD_MAX_LINES = 4;
 export const BANK_SPREAD_LINE_WINDOW_DAYS = 14;
 /** Most other lines the search looks at for one payment, nearest booking date first. */
 export const BANK_SPREAD_LINE_POOL = 30;
-/** Combinations tried across all payments before the search stops. */
+/** Combinations tried across all payments before the search stops, shared evenly between them (ADR-0516). */
 export const BANK_SPREAD_SEARCH_BUDGET = 50_000;
 /** Most spread suggestions one line is answered with. */
 export const BANK_SPREAD_SUGGESTION_LIMIT = 5;
@@ -160,16 +160,22 @@ export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): Sugges
   }
   const found: Found[] = [];
   const limits = input.limits ?? BANK_SPREAD_STANDARD_LIMITS;
-  let budget = limits.budget;
+  let budgetLeft = limits.budget;
   let exhausted = false;
   const poolCuts: SpreadPoolCut[] = [];
+  // A payment the line can hold whole is a link, not a spread, and is not searched.
+  const searched = input.payments.filter(
+    (p) => !p.recordsLines.has(here.lineId) && p.unrecordedCents > here.remainingCents,
+  );
 
-  for (const p of input.payments) {
-    if (exhausted) break;
-    if (p.recordsLines.has(here.lineId)) continue;
+  for (const [k, p] of searched.entries()) {
     const target = p.unrecordedCents - here.remainingCents;
-    // A payment the line can hold whole is a link, not a spread.
-    if (target <= 0n) continue;
+    // Each payment gets an equal share of what is left of the budget, and what it does not use
+    // passes on to the ones after it. With one shared counter the first few payments with full
+    // pools spent all of it and the rest were never searched (found live in ADR-0516).
+    const allowance = Math.floor(budgetLeft / (searched.length - k));
+    let tries = allowance;
+    let stopped = false;
     // Lines on this line's own bank account come first, then by date: the pool is cut at
     // BANK_SPREAD_LINE_POOL, and cutting by date alone let open lines on other accounts crowd out
     // the payment's own ones, so the cross-account fallback below offered a coincidence and hid the
@@ -195,7 +201,7 @@ export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): Sugges
     }
     const chosen: SpreadLine[] = [];
     const walk = (start: number, left: bigint): void => {
-      if (exhausted) return;
+      if (stopped) return;
       if (left === 0n && chosen.length > 0) {
         const others = [...chosen].sort(
           (a, b) => String(a.bookingDate).localeCompare(String(b.bookingDate)) || a.lineId.localeCompare(b.lineId),
@@ -230,8 +236,9 @@ export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): Sugges
       }
       if (chosen.length >= BANK_SPREAD_MAX_LINES - 1) return;
       for (let i = start; i < pool.length; i += 1) {
-        budget -= 1;
-        if (budget <= 0) {
+        tries -= 1;
+        if (tries <= 0) {
+          stopped = true;
           exhausted = true;
           return;
         }
@@ -243,6 +250,7 @@ export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): Sugges
       }
     };
     walk(0, target);
+    budgetLeft -= allowance - Math.max(tries, 0);
   }
 
   // A spread across bank accounts is offered for a payment only when none on one account is: a
