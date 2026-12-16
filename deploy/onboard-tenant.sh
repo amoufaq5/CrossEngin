@@ -21,7 +21,7 @@
 # operator approves it in Platform -> Access requests (which creates the starter chart by default), or
 # asks some other way and this one command gives them a workspace and a login.
 #
-# The starter chart is 21 ledger accounts plus the finance account settings pointed at them
+# The starter chart is 27 ledger accounts plus the finance account settings pointed at them
 # (ADR-0465); without it the workspace's first invoice is refused until somebody builds a chart. It is
 # the last step, so a failure there leaves a working login: the script warns, says how to finish, and
 # still exits 0.

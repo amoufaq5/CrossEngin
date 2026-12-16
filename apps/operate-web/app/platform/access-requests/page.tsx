@@ -713,7 +713,7 @@ function ApprovePanel({
         <span>
           Create a starter chart of accounts
           <span className="block text-xs text-ink-faint">
-            21 ledger accounts, with the workspace&apos;s finance account settings pointed at them, so its
+            27 ledger accounts, with the workspace&apos;s finance account settings pointed at them, so its
             first invoice can post. Untick for a company bringing its own chart.
           </span>
         </span>

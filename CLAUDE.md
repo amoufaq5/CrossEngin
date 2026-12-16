@@ -16685,6 +16685,8 @@ import one `(api_upstream)` snippet, so ADR-0394's header strip cannot be on one
 issuer is `https://<DOMAIN>/`), and the integrations to repoint. The redirect list is fenced against
 `apps/operate-web/app` in both directions.
 
+**The starter chart gains sales and marketing expense accounts (ADR-0521).** Five expense accounts, 6210 Travel and accommodation, 6220 Meals and hospitality with healthcare professionals, 6230 Congresses and events, 6240 Promotional materials and 6250 Other sales and marketing expenses, join `STARTER_ACCOUNTS_WITHOUT_SETTING` (chart version `2026-12`, 27 accounts). No ERP posting reads them; the pharma CRM proposes them as its default category-to-account map and a company may repoint any category. Rerunning the starter chart on an existing workspace adds only the codes it lacks.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16708,7 +16710,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 514 records; 435 Accepted, 79 Proposed (the
+title or status change cannot drift. 515 records; 436 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

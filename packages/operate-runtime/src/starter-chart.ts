@@ -36,7 +36,7 @@ export interface StarterAccount {
 }
 
 /** Recorded with each provisioning, so a later reader knows which chart a workspace was given. */
-export const STARTER_CHART_VERSION = "2026-11";
+export const STARTER_CHART_VERSION = "2026-12";
 
 export const STARTER_CHART_ENTITY = "LedgerAccount";
 
@@ -83,15 +83,25 @@ export const STARTER_ACCOUNTS_BY_SETTING: Readonly<Record<FinanceAccountCodeKey,
 };
 
 /**
- * Accounts no setting names. Nothing posts to them automatically — there is no year-end close and no
- * opening-balance import — and they are in the chart because a workspace needs somewhere to post its
- * opening balances by manual journal entry, and a fixed-asset cost beside its accumulated
+ * Accounts no setting names. Nothing in the ERP posts to them automatically — there is no year-end
+ * close and no opening-balance import — and they are in the chart because a workspace needs somewhere
+ * to post its opening balances by manual journal entry, and a fixed-asset cost beside its accumulated
  * depreciation.
+ *
+ * The 62xx block is sales and marketing expense, one account per expense category, so finance sees
+ * the split in its own ledger rather than only in the CRM (ADR-0521). The pharma CRM proposes these
+ * codes as its default category-to-account map; nothing here hardcodes that map, and a workspace may
+ * repoint any category.
  */
 export const STARTER_ACCOUNTS_WITHOUT_SETTING: readonly StarterAccount[] = [
   { code: "1500", name: "Property and equipment", accountType: "asset" },
   { code: "3000", name: "Owner's equity", accountType: "equity" },
   { code: "3100", name: "Retained earnings", accountType: "equity" },
+  { code: "6210", name: "Travel and accommodation", accountType: "expense" },
+  { code: "6220", name: "Meals and hospitality with healthcare professionals", accountType: "expense" },
+  { code: "6230", name: "Congresses and events", accountType: "expense" },
+  { code: "6240", name: "Promotional materials", accountType: "expense" },
+  { code: "6250", name: "Other sales and marketing expenses", accountType: "expense" },
 ];
 
 /** The whole chart in code order. */

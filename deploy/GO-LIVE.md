@@ -209,7 +209,7 @@ customer's own `erp_admin` runs their ERP but **cannot add their own staff** —
    the admin user, their membership, the password and the settings — if any part fails, none of it
    exists. The password is shown only on your screen and never comes back from the server.
    **Create a starter chart of accounts** is ticked by default: right after the approval commits,
-   the workspace gets 21 ledger accounts and its 18 finance account-code settings pointed at them, so
+   the workspace gets 27 ledger accounts and its 19 finance account-code settings pointed at them, so
    its first invoice can post (the codes are listed under *The customer's first hour* below). Untick
    it for a company bringing its own chart. The confirmation says what happened to the chart, and if
    it is not complete it says why: accounts refused (a `403 forbidden` on every account means the
@@ -293,7 +293,7 @@ that fits: `erp_admin`, `erp_accountant`, `controller`, `ap_clerk`, `sales_manag
    tax, FX gain/loss, unrealized FX, WHT receivable, WHT payable, tax recoverable); the other six —
    inventory, COGS, GRNI, inventory variance, depreciation expense and accumulated depreciation — are
    changed through `PUT /v1/admin/settings` (`finance`), and a save from the form keeps them. The
-   chart (version `2026-11`):
+   chart (version `2026-12`):
 
    | Code | Account | Type | Setting it fills |
    | --- | --- | --- | --- |
@@ -317,6 +317,12 @@ that fits: `erp_admin`, `erp_accountant`, `controller`, `ap_clerk`, `sales_manag
    | 5000 | Cost of goods sold | expense | COGS |
    | 5100 | Inventory and purchase price variance | expense | inventory variance |
    | 6000 | Operating expenses | expense | expense |
+   | 6100 | Bank charges | expense | bank charges |
+   | 6210 | Travel and accommodation | expense | — (CRM expense category) |
+   | 6220 | Meals and hospitality with healthcare professionals | expense | — (CRM expense category) |
+   | 6230 | Congresses and events | expense | — (CRM expense category) |
+   | 6240 | Promotional materials | expense | — (CRM expense category) |
+   | 6250 | Other sales and marketing expenses | expense | — (CRM expense category) |
    | 6500 | Depreciation expense | expense | depreciation expense |
 
    Withholding: tax a customer withholds from an invoice is debited to 1310, and moved to 1320 when
