@@ -6,6 +6,7 @@ import {
   parseDecimal,
   paymentNetCents,
   type ExtraGatewayRoute,
+  type SettingsStore,
 } from "@crossengin/operate-runtime";
 import { z } from "zod";
 
@@ -216,6 +217,11 @@ class UnitRefused extends Error {
 
 export interface BankStatementRoutesWiring {
   readonly now?: () => Date;
+  /**
+   * Where the tenant's `finance.bankSpreadWindowDays` is read (ADR-0519). Absent, every tenant gets
+   * {@link BANK_SPREAD_LINE_WINDOW_DAYS}.
+   */
+  readonly settings?: Pick<SettingsStore, "get">;
 }
 
 export function buildBankStatementRoutes(
@@ -224,8 +230,29 @@ export function buildBankStatementRoutes(
 ): readonly ExtraGatewayRoute[] {
   const now = wiring.now ?? (() => new Date());
 
+  /**
+   * The tenant's spread window in days (ADR-0519), or a refusal when its settings cannot be read. A
+   * failed read is not answered with the default: the person would be shown spreads over a window
+   * their workspace did not choose, and the answer's `spreadWindowDays` would say so falsely.
+   */
+  const spreadWindowFor = async (tenantId: string): Promise<number | HandlerOutput> => {
+    if (wiring.settings === undefined) return BANK_SPREAD_LINE_WINDOW_DAYS;
+    try {
+      const settings = await wiring.settings.get(tenantId);
+      return settings.finance?.bankSpreadWindowDays ?? BANK_SPREAD_LINE_WINDOW_DAYS;
+    } catch {
+      return refuse(
+        503,
+        "bank_statements_unavailable",
+        "this workspace's settings could not be read, so the window to search for spreads is unknown",
+      );
+    }
+  };
+
   interface Caller {
     readonly principal: ResolvedPrincipal;
+    /** The principal's tenant, established non-null by {@link callerOf}. */
+    readonly tenantId: string;
     readonly dispatcher: OperationDispatcher;
     readonly requestId: string;
   }
@@ -239,7 +266,7 @@ export function buildBankStatementRoutes(
     const dispatcher = dispatcherOf();
     if (dispatcher === null)
       return refuse(503, "bank_statements_unavailable", "this gateway is not ready to answer");
-    return { principal, dispatcher, requestId };
+    return { principal, tenantId: principal.tenantId, dispatcher, requestId };
   };
 
   /**
@@ -955,7 +982,8 @@ export function buildBankStatementRoutes(
 
   /**
    * The other open lines a payment could be spread over with this one (ADR-0509): booked within
-   * {@link BANK_SPREAD_LINE_WINDOW_DAYS} days of it, in its currency and direction, with something
+   * `windowDays` of it (the tenant's `finance.bankSpreadWindowDays`, else
+   * {@link BANK_SPREAD_LINE_WINDOW_DAYS}; ADR-0519), in its currency and direction, with something
    * left to record. Read as a bounded window rather than every line the tenant holds, because this is
    * an offer; `truncated` says when the window held more than was read.
    *
@@ -976,10 +1004,10 @@ export function buildBankStatementRoutes(
    * cut could leave out exactly the lines that make a spread up. The filter after the read stays,
    * because it still has to drop this line itself and any line of zero.
    */
-  const spreadLinesNear = async (c: Caller, line: Rec, st: LineStanding, scan: number) => {
+  const spreadLinesNear = async (c: Caller, line: Rec, st: LineStanding, scan: number, windowDays: number) => {
     const date = str(line, "booking_date")?.slice(0, 10) ?? null;
-    const from = date === null ? null : shiftDate(date, -BANK_SPREAD_LINE_WINDOW_DAYS);
-    const to = date === null ? null : shiftDate(date, BANK_SPREAD_LINE_WINDOW_DAYS);
+    const from = date === null ? null : shiftDate(date, -windowDays);
+    const to = date === null ? null : shiftDate(date, windowDays);
     if (date === null || from === null || to === null) return { lines: [] as SpreadLine[], truncated: false };
     const currency = str(line, "currency") ?? "";
     const way: Record<string, string> = st.inbound ? { "amount[gt]": "0" } : { "amount[lt]": "0" };
@@ -1046,12 +1074,16 @@ export function buildBankStatementRoutes(
       return refuse(400, "invalid_request", "search is standard or wide");
     }
     const depth = BANK_SEARCH_DEPTHS[asked];
+    const windowDays = await spreadWindowFor(c.tenantId);
+    if (typeof windowDays !== "number") return windowDays;
     const l = await lineFor(c, params["lineId"]);
     const st = standingOf(l, await holdersOfLine(c, String(l["id"])));
     const base = {
       line: l,
       // Which depth answered, so a client offers a wider search only where one is left (ADR-0515).
       searchDepth: asked,
+      // Days either side of the line's date searched for spreads: the workspace's setting (ADR-0519).
+      spreadWindowDays: windowDays,
       matchStatus: statusOf(st),
       allocated: renderCents(st.allocated),
       remaining: renderCents(st.remaining),
@@ -1077,13 +1109,14 @@ export function buildBankStatementRoutes(
     }
     const existing = await existingPaymentsFor(c, l, st, depth.existingPaymentScan);
     const near = existing.pool.some((p) => p.unrecordedCents > st.remaining)
-      ? await spreadLinesNear(c, l, st, depth.spreadLineScan)
+      ? await spreadLinesNear(c, l, st, depth.spreadLineScan, windowDays)
       : { lines: [] as SpreadLine[], truncated: false };
     const spreads = suggestPaymentSpreads({
       line: spreadLineOf(l, st.remaining),
       otherLines: near.lines,
       payments: existing.pool,
       limits: depth.spread,
+      windowDays,
     });
     const combines = suggestPaymentCombinations({
       line: { lineId: String(l["id"]), bookingDate: str(l, "booking_date"), remainingCents: st.remaining, narrative: narrativeOf(l) },

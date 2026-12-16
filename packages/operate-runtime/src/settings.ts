@@ -56,6 +56,15 @@ export const ROUNDING_MODES = ["half_up", "half_even", "down", "up"] as const;
 export const TAX_REMITTANCE_POSTING_MODES = ["manual_journal", "on_mark_paid"] as const;
 export type TaxRemittancePostingMode = (typeof TAX_REMITTANCE_POSTING_MODES)[number];
 
+/**
+ * How far from a bank statement line's booking date another line may be booked and still be offered
+ * as part of a spread of one recorded payment (ADR-0509, ADR-0519). The bounds are about what a bank
+ * does: one transfer split over two business days at the least, and three months at the outside —
+ * past that a set of lines adding up to a payment is a coincidence, not one transfer.
+ */
+export const BANK_SPREAD_WINDOW_DAYS_MIN = 1;
+export const BANK_SPREAD_WINDOW_DAYS_MAX = 90;
+
 /** Finance & tax posture an admin sets per tenant (drives accounting + tax behavior). */
 export const FinanceSettingsSchema = z
   .object({
@@ -128,6 +137,16 @@ export const FinanceSettingsSchema = z
      * specific) and the document default tax account (least specific) in recognition.
      */
     taxAccountsByJurisdiction: z.record(z.string().max(120), z.string().max(32)).optional(),
+    /**
+     * Days either side of a bank statement line's booking date within which other lines are searched
+     * for a spread of one recorded payment (ADR-0519). Absent is 14, the window ADR-0509 fixed.
+     */
+    bankSpreadWindowDays: z
+      .number()
+      .int()
+      .min(BANK_SPREAD_WINDOW_DAYS_MIN)
+      .max(BANK_SPREAD_WINDOW_DAYS_MAX)
+      .optional(),
     /** Whether marking a tax return paid posts its remittance; absent is `manual_journal`. */
     taxRemittancePosting: z.enum(TAX_REMITTANCE_POSTING_MODES).optional(),
   })

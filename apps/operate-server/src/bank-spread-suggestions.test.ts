@@ -113,6 +113,22 @@ describe("suggestPaymentSpreads", () => {
     expect(outside.suggestions).toEqual([]);
   });
 
+  it("looks within the window it is given instead, wider or narrower (ADR-0519)", () => {
+    const at = (days: number) => new Date(Date.UTC(2026, 2, 10 + days)).toISOString().slice(0, 10);
+    const spread = (windowDays: number | undefined, days: number) =>
+      suggestPaymentSpreads({
+        line: line("L1", 60_000n),
+        otherLines: [line("L2", 40_000n, at(days))],
+        payments: [payment("P1", 100_000n)],
+        ...(windowDays !== undefined ? { windowDays } : {}),
+      }).suggestions.length;
+    expect(spread(undefined, 20)).toBe(0);
+    expect(spread(20, 20)).toBe(1);
+    expect(spread(20, 21)).toBe(0);
+    expect(spread(undefined, 4)).toBe(1);
+    expect(spread(3, 4)).toBe(0);
+  });
+
   it("skips a line the payment already records, and this line when it already records it", () => {
     const r = suggestPaymentSpreads({
       line: line("L1", 60_000n),

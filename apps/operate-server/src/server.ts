@@ -959,7 +959,13 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
   // the routes dispatch as the caller into *this* gateway's handlers.
   const bankDispatcherCell: { value: OperationDispatcher | null } = { value: null };
   const bankStatementRoutes = bankLineMatchWired(options.manifest)
-    ? buildBankStatementRoutes(options.now !== undefined ? { now: options.now } : {}, () => bankDispatcherCell.value)
+    ? buildBankStatementRoutes(
+        {
+          ...(options.now !== undefined ? { now: options.now } : {}),
+          ...(options.settingsStore !== undefined ? { settings: options.settingsStore } : {}),
+        },
+        () => bankDispatcherCell.value,
+      )
     : [];
   const extraRoutes =
     options.extraRoutes !== undefined || agentProposalRoutes.length > 0 || bankStatementRoutes.length > 0

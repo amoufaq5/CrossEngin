@@ -19,7 +19,10 @@
 
 /** Most lines one suggested spread covers, this line included. */
 export const BANK_SPREAD_MAX_LINES = 4;
-/** How far from this line's booking date another line may be booked, in days, to be suggested. */
+/**
+ * How far from this line's booking date another line may be booked, in days, to be suggested, when
+ * the tenant has not set `finance.bankSpreadWindowDays` (ADR-0519).
+ */
 export const BANK_SPREAD_LINE_WINDOW_DAYS = 14;
 /** Most other lines the search looks at for one payment, nearest booking date first. */
 export const BANK_SPREAD_LINE_POOL = 30;
@@ -74,6 +77,8 @@ export interface SuggestPaymentSpreadsInput {
   readonly payments: readonly SpreadPayment[];
   /** How far to search; {@link BANK_SPREAD_STANDARD_LIMITS} when absent. */
   readonly limits?: SpreadSearchLimits;
+  /** Days either side of this line's date; {@link BANK_SPREAD_LINE_WINDOW_DAYS} when absent (ADR-0519). */
+  readonly windowDays?: number;
 }
 
 export interface SpreadSuggestionLine {
@@ -148,10 +153,11 @@ function paymentNamedBy(narrative: string, p: SpreadPayment): boolean {
 export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): SuggestPaymentSpreadsResult {
   const here = input.line;
   if (here.remainingCents <= 0n) return { suggestions: [], searchExhausted: false, poolCuts: [] };
+  const windowDays = input.windowDays ?? BANK_SPREAD_LINE_WINDOW_DAYS;
   const near = input.otherLines.filter((l) => {
     if (l.lineId === here.lineId || l.remainingCents <= 0n) return false;
     const d = daysApart(here.bookingDate, l.bookingDate);
-    return d !== null && d <= BANK_SPREAD_LINE_WINDOW_DAYS;
+    return d !== null && d <= windowDays;
   });
 
   interface Found {

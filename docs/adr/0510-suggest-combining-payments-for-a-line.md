@@ -116,7 +116,8 @@ yet on a line adds up to what is left of the line exactly. A new route records a
 
 1. A combine is not one transaction (consequence 2). On completed payments a refused write after the
    first leaves the earlier ones, which cannot be unlinked. **Closed by ADR-0511.**
-2. The window is 14 days and fixed, as in ADR-0509.
+2. The window is 14 days and fixed, as in ADR-0509. ADR-0519 made the spread window a workspace
+   setting and left this one fixed (its open question 1).
 3. A line made up of several payments **and** part of another payment is not suggested. Each set takes
    its payments whole.
 4. Suggestions are ranked within each kind but not across kinds. Only the console orders the two

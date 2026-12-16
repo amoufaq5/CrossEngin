@@ -1,4 +1,4 @@
-import { InMemoryEntityStore } from "@crossengin/operate-runtime";
+import { InMemoryEntityStore, InMemorySettingsStore, type SettingsStore } from "@crossengin/operate-runtime";
 import { describe, expect, it } from "vitest";
 
 import type { RawHttpRequest } from "./http.js";
@@ -13,7 +13,7 @@ const NOW = new Date("2026-12-13T10:00:00.000Z");
 
 async function harness(
   store: InMemoryEntityStore = new InMemoryEntityStore(),
-  options: { readonly segregationOfDuties?: boolean } = {},
+  options: { readonly segregationOfDuties?: boolean; readonly settingsStore?: SettingsStore } = {},
 ) {
   const manifest = await loadBuiltinPack("erp-core");
   const { httpServer } = buildOperateHttpServer({
@@ -752,6 +752,69 @@ describe("a wider search for one line (ADR-0515)", () => {
     const h = await seeded();
     const r = await send(h.server, "GET", `/v1/bank-statements/lines/${h.w1}/candidates?search=deep`, "key-admin");
     expect(r).toMatchObject({ status: 400, json: { error: "invalid_request" } });
+  });
+});
+
+describe("a workspace's spread window (ADR-0519)", () => {
+  /** A 1000.00 payment the bank booked as 600.00 on 12-30 and 400.00 `daysBefore` earlier. */
+  async function spreadAcross(daysBefore: number, settingsStore?: SettingsStore) {
+    const h = await harness(undefined, settingsStore !== undefined ? { settingsStore } : {});
+    const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR" });
+    const early = new Date(Date.UTC(2026, 11, 30 - daysBefore)).toISOString().slice(0, 10);
+    const csv = `date,description,amount,reference,id\n2026-12-30,Acme Ltd,600.00,,W1\n${early},Acme Ltd,400.00,,W2\n`;
+    await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: csv });
+    const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
+    const lineOf = (a: string) => String(lines.find((l) => l["amount"] === a)?.["id"]);
+    const account = await h.seed("Account", { name: "Acme Ltd" });
+    const inv = await h.seed("Invoice", { invoice_number: "INV-98", account_id: account["id"], currency: "EUR", total: "1000.00", state: "sent" });
+    await send(h.server, "POST", "/v1/payments", "key-admin", {
+      direction: "inbound", amount: "1000.00", currency: "EUR", invoice_id: inv["id"], account_id: account["id"],
+    });
+    const r = await send(h.server, "GET", `/v1/bank-statements/lines/${lineOf("600.00")}/candidates`, "key-admin");
+    expect(r.status).toBe(200);
+    return { window: r.json["spreadWindowDays"], spreads: (r.json["spreadSuggestions"] as unknown[]).length };
+  }
+
+  const withWindow = async (days: number) => {
+    const s = new InMemorySettingsStore();
+    await s.put(TENANT, { finance: { bankSpreadWindowDays: days } });
+    return s;
+  };
+
+  it("searches 14 days either side when the workspace has not set a window, and says so", async () => {
+    expect(await spreadAcross(20)).toEqual({ window: 14, spreads: 0 });
+    expect(await spreadAcross(14)).toEqual({ window: 14, spreads: 1 });
+    expect(await spreadAcross(20, new InMemorySettingsStore())).toEqual({ window: 14, spreads: 0 });
+  });
+
+  it("searches the workspace's own window, wider or narrower", async () => {
+    expect(await spreadAcross(20, await withWindow(21))).toEqual({ window: 21, spreads: 1 });
+    expect(await spreadAcross(4, await withWindow(3))).toEqual({ window: 3, spreads: 0 });
+    expect(await spreadAcross(3, await withWindow(3))).toEqual({ window: 3, spreads: 1 });
+  });
+
+  it("refuses rather than searching the default when the workspace's settings cannot be read", async () => {
+    // Readable while the line is set up, so only the candidates request meets the failure.
+    const real = new InMemorySettingsStore();
+    let down = false;
+    const h = await harness(undefined, {
+      settingsStore: {
+        get: (t) => (down ? Promise.reject(new Error("down")) : real.get(t)),
+        put: (t, v) => real.put(t, v),
+      },
+    });
+    const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR" });
+    expect(bank.status).toBe(201);
+    await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: CSV });
+    const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
+    expect(lines).toHaveLength(2);
+    const url = `/v1/bank-statements/lines/${String(lines[0]?.["id"])}/candidates`;
+    expect((await send(h.server, "GET", url, "key-admin")).status).toBe(200);
+    down = true;
+    expect(await send(h.server, "GET", url, "key-admin")).toMatchObject({
+      status: 503,
+      json: { error: "bank_statements_unavailable" },
+    });
   });
 });
 

@@ -92,7 +92,7 @@ export default function SettingsPage() {
     void (async () => {
       try {
         const raw = await getSettings();
-        loadedRef.current = raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+        loadedRef.current = raw !== null && typeof raw === "object" ? raw : {};
         const s = raw as {
           company?: Company;
           defaults?: Record<string, unknown>;
@@ -225,6 +225,7 @@ export default function SettingsPage() {
                 options={ROUNDING_MODES.map((r) => ({ value: r, label: r === "" ? "default" : r.replace("_", " ") }))} />
               <Text label="Default tax jurisdiction" value={finance.defaultTaxJurisdiction ?? ""} onChange={(v) => setD(setFinance, "defaultTaxJurisdiction", v)} />
               <Text label="Payment terms (days)" value={finance.defaultPaymentTermsDays ?? ""} onChange={(v) => setD(setFinance, "defaultPaymentTermsDays", v)} />
+              <Text label="Bank spread window (days, 1–90)" value={finance.bankSpreadWindowDays ?? ""} onChange={(v) => setD(setFinance, "bankSpreadWindowDays", v)} />
               <Toggle label="Multi-currency enabled" checked={finance.multiCurrencyEnabled === "true"} onChange={(b) => setD(setFinance, "multiCurrencyEnabled", b ? "true" : "")} />
               <Toggle label="Prices include tax" checked={finance.pricesIncludeTax === "true"} onChange={(b) => setD(setFinance, "pricesIncludeTax", b ? "true" : "")} />
               {ACCOUNT_CODE_FIELDS.map((f) => (
@@ -233,6 +234,9 @@ export default function SettingsPage() {
               <Select label="Tax return remittance" value={finance.taxRemittancePosting ?? ""} onChange={(v) => setD(setFinance, "taxRemittancePosting", v)}
                 options={TAX_REMITTANCE_POSTING_OPTIONS} />
             </div>
+            <p className="mt-3 text-xs text-ink-faint">
+              Bank spread window: how many days either side of a bank statement line&apos;s date the bank page looks for other lines that, with it, add up to one payment recorded by hand. Blank is 14 days. Widen it when your bank books one transfer as credits further apart; narrow it when sums of unrelated lines are being suggested.
+            </p>
             <p className="mt-3 text-xs text-ink-faint">
               Tax return remittance: with &quot;post on mark paid&quot;, marking a tax return paid posts its remittance from the return&apos;s figures — output tax debited to tax payable, input tax credited to input tax, the net to cash (a withholding return clears WHT payable) — and a return the books, the currency or the account codes cannot serve is refused rather than posted. With manual journal (the default) marking a return paid posts nothing, and the remittance is a journal entry you write yourself. Before switching an existing workspace to posting, mark paid every filed or amended return whose remittance you already journalled, or reverse those journals, or the remittance is posted twice.
             </p>

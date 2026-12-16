@@ -41,6 +41,7 @@ const OTHER_FORM_FINANCE_KEYS: readonly string[] = [
   "rounding",
   "defaultTaxJurisdiction",
   "defaultPaymentTermsDays",
+  "bankSpreadWindowDays",
   "multiCurrencyEnabled",
   "pricesIncludeTax",
   "taxAccountsByJurisdiction",
@@ -78,6 +79,10 @@ export function buildFinance(f: Readonly<Record<string, string>>): Record<string
   if (f.defaultTaxJurisdiction?.trim()) out.defaultTaxJurisdiction = f.defaultTaxJurisdiction.trim();
   if (f.defaultPaymentTermsDays?.trim() && Number.isFinite(Number(f.defaultPaymentTermsDays))) {
     out.defaultPaymentTermsDays = Number(f.defaultPaymentTermsDays);
+  }
+  // Blank is the server's default of 14 days (ADR-0519); a value out of 1..90 is sent and refused by name.
+  if (f.bankSpreadWindowDays?.trim() && Number.isFinite(Number(f.bankSpreadWindowDays))) {
+    out.bankSpreadWindowDays = Number(f.bankSpreadWindowDays);
   }
   if (f.multiCurrencyEnabled === "true") out.multiCurrencyEnabled = true;
   if (f.pricesIncludeTax === "true") out.pricesIncludeTax = true;

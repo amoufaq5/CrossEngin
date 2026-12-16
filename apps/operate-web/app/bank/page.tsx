@@ -369,6 +369,13 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                     <div className="mb-2">
                       <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
                         One payment over several lines
+                        {options.spreadWindowDays !== undefined && (
+                          <span className="normal-case tracking-normal">
+                            {" "}
+                            (lines within {options.spreadWindowDays}{" "}
+                            {options.spreadWindowDays === 1 ? "day" : "days"} of this one)
+                          </span>
+                        )}
                       </div>
                       {(options.spreadSuggestions ?? []).map((s) => (
                         <div
@@ -440,7 +447,11 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                   )}
                   {options.spreadLinesTruncated === true && (
                     <div className="mb-2 text-xs text-ink-faint">
-                      There are more open lines around this date than are read for spreads, so some
+                      There are more open lines{" "}
+                      {options.spreadWindowDays !== undefined
+                        ? `within ${String(options.spreadWindowDays)} days of this date`
+                        : "around this date"}{" "}
+                      than are read for spreads, so some
                       were not considered; a spread not shown can be recorded by linking the payment
                       to each line in turn.
                     </div>

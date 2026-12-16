@@ -69,12 +69,18 @@ describe("a save keeps what the form does not edit", () => {
     expect(
       buildFinance({
         defaultPaymentTermsDays: "30",
+        bankSpreadWindowDays: "21",
         multiCurrencyEnabled: "true",
         pricesIncludeTax: "",
         taxRemittancePosting: "on_mark_paid",
       }),
-    ).toEqual({ defaultPaymentTermsDays: 30, multiCurrencyEnabled: true, taxRemittancePosting: "on_mark_paid" });
-    expect(buildFinance({ defaultPaymentTermsDays: "soon", taxRemittancePosting: "bogus" })).toEqual({});
+    ).toEqual({
+      defaultPaymentTermsDays: 30,
+      bankSpreadWindowDays: 21,
+      multiCurrencyEnabled: true,
+      taxRemittancePosting: "on_mark_paid",
+    });
+    expect(buildFinance({ defaultPaymentTermsDays: "soon", bankSpreadWindowDays: " ", taxRemittancePosting: "bogus" })).toEqual({});
   });
 });
 

@@ -16668,6 +16668,13 @@ around a customer's receipts, those took the places the spread's own lines neede
 `spreadLinesTruncated` now counts only same-way lines. Verified live on both stores as
 `crossengin_app`.
 
+**A workspace sets its spread window (ADR-0519).** `finance.bankSpreadWindowDays` (whole days, 1 to
+90; unset is 14) is how far either side of a line's date the spread search looks. The candidates
+route reads it once and passes the same number to the read around the date and to
+`suggestPaymentSpreads`, answers it as `spreadWindowDays`, and answers 503
+`bank_statements_unavailable` rather than searching 14 days when the settings cannot be read. It is a
+field on the settings page and the bank page names it. The combine search keeps a fixed 14 days.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16691,7 +16698,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 512 records; 433 Accepted, 79 Proposed (the
+title or status change cannot drift. 513 records; 434 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

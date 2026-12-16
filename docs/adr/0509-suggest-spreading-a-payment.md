@@ -151,6 +151,7 @@ person to approve.
    earlier ones. On a completed payment those cannot be removed, so the person finishes by linking
    the rest.
 2. The window is 14 days and fixed. A payment booked in parts further apart is linked line by line.
+   **Closed by ADR-0519**: the window is the workspace's `finance.bankSpreadWindowDays` (1 to 90 days, 14 when unset).
 3. Suggestions look for one payment over several lines. Several recorded payments together making
    up one line (the reverse) are offered one at a time. Closed by ADR-0510.
 4. `--store pg-columns` is not verified.

@@ -1,10 +1,10 @@
 # ADR index
 
-512 records. Generated from the ADR files themselves — regenerate rather than
+513 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 433  **Proposed:** 79
+- **Accepted:** 434  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -524,3 +524,4 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0516](0516-the-wide-search-reads-more-lines.md) | The wide search reads more lines around the date, and shares its budget | — | Accepted | 2026-12-16 |
 | [0517](0517-the-read-takes-the-nearest-lines-first.md) | The read around a bank line takes the nearest lines first | — | Accepted | 2026-12-16 |
 | [0518](0518-the-read-skips-lines-going-the-other-way.md) | The read around a bank line skips lines going the other way | — | Accepted | 2026-12-16 |
+| [0519](0519-a-workspace-sets-its-spread-window.md) | A workspace sets how far apart a spread's lines may be | — | Accepted | 2026-12-16 |

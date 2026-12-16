@@ -66,6 +66,15 @@ describe("TenantSettingsSchema", () => {
     expect(TenantSettingsSchema.safeParse({ features: { f1: "yes" } }).success).toBe(false);
   });
 
+  it("bounds the bank spread window to whole days from 1 to 90 (ADR-0519)", () => {
+    for (const days of [1, 14, 90]) {
+      expect(TenantSettingsSchema.safeParse({ finance: { bankSpreadWindowDays: days } }).success).toBe(true);
+    }
+    for (const days of [0, 91, 2.5, -1, "14"]) {
+      expect(TenantSettingsSchema.safeParse({ finance: { bankSpreadWindowDays: days } }).success).toBe(false);
+    }
+  });
+
   it("accepts the two depreciation account codes and bounds them like every other code", () => {
     const parsed = TenantSettingsSchema.parse({
       finance: { depreciationExpenseAccountCode: "6100", accumulatedDepreciationAccountCode: "1590" },
