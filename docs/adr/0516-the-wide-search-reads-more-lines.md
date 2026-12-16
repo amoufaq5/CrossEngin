@@ -66,7 +66,7 @@ line in a busy window could still have its spread's other lines left unread, wit
 1. The read around the date takes the newest booking dates first (the `BankStatementLine` view sorts
    `booking_date desc`), not the dates nearest the line. For a line early in a busy window, lines
    after it fill the read before lines just before it. Two reads, one each side of the date, would
-   fix it.
+   fix it. **Closed by ADR-0517**, which does exactly that.
 2. The combine search has one walk per line, so it has no per-payment sharing to fix; its budget
    still covers the whole pool at once.
 3. `--store pg-columns` is not verified live.

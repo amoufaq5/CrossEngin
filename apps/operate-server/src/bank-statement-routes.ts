@@ -958,18 +958,52 @@ export function buildBankStatementRoutes(
    * {@link BANK_SPREAD_LINE_WINDOW_DAYS} days of it, in its currency and direction, with something
    * left to record. Read as a bounded window rather than every line the tenant holds, because this is
    * an offer; `truncated` says when the window held more than was read.
+   *
+   * The window is read **nearest the line's date first** (ADR-0517). One read sorted by the view's
+   * default (`booking_date desc`) takes the newest dates first, so for a line early in a busy period
+   * the later lines filled the read before the ones just before it. So it is two reads, each
+   * walking away from the date — on or before it newest first, after it oldest first — and the
+   * union is kept by distance. Each side reads up to `scan`: the nearest `scan` lines overall are a
+   * nearest-first prefix of each side, so that is enough, at worst twice the rows of one read. If a
+   * deployment's view made `booking_date` unsortable the server would fall back to its default
+   * order, which picks other lines but cannot hide a cut: `more` is decided by the cursor, not by
+   * the order.
    */
   const spreadLinesNear = async (c: Caller, line: Rec, st: LineStanding, scan: number) => {
-    const date = str(line, "booking_date");
+    const date = str(line, "booking_date")?.slice(0, 10) ?? null;
     const from = date === null ? null : shiftDate(date, -BANK_SPREAD_LINE_WINDOW_DAYS);
     const to = date === null ? null : shiftDate(date, BANK_SPREAD_LINE_WINDOW_DAYS);
-    if (from === null || to === null) return { lines: [] as SpreadLine[], truncated: false };
-    const nearby = await listBounded(
+    if (date === null || from === null || to === null) return { lines: [] as SpreadLine[], truncated: false };
+    const currency = str(line, "currency") ?? "";
+    const before = await listBounded(
       c,
       "bankStatementLine",
-      { currency: (str(line, "currency") ?? ""), "booking_date[gte]": from, "booking_date[lte]": to },
+      { currency, "booking_date[gte]": from, "booking_date[lte]": date, sort: "booking_date", order: "desc" },
       scan,
     );
+    const after = await listBounded(
+      c,
+      "bankStatementLine",
+      { currency, "booking_date[gt]": date, "booking_date[lte]": to, sort: "booking_date", order: "asc" },
+      scan,
+    );
+    const day = (r: Rec): number => {
+      const d = str(r, "booking_date");
+      const t = d === null ? Number.NaN : Date.parse(`${d.slice(0, 10)}T00:00:00Z`);
+      return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t;
+    };
+    const at = Date.parse(`${date}T00:00:00Z`);
+    // Nearest first; at an equal distance the earlier date first, then the id, so the cut is stable.
+    const merged = [...before.records, ...after.records].sort(
+      (a, b) =>
+        Math.abs(day(a) - at) - Math.abs(day(b) - at) ||
+        day(a) - day(b) ||
+        String(a["id"]).localeCompare(String(b["id"])),
+    );
+    const nearby = {
+      records: merged.slice(0, scan),
+      more: before.more || after.more || merged.length > scan,
+    };
     const lineId = String(line["id"]);
     const sameWay = nearby.records.filter((r) => {
       const a = cents(r["amount"]);

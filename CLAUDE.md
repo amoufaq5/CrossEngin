@@ -16651,9 +16651,15 @@ the spread search's budget was **one counter for all payments**, so at the wide 
 with full 120-line pools spent the 1,000,000 combinations and the fifth was never searched; each
 payment now gets an equal share of what is left, and what it does not use passes on. Live as
 `crossengin_app`, behind 1,005 newer lines on another account: the standard read was cut and offered
-only a cross-account 600 + 400, and the wide one found the payment's own 600 + 250 + 150. Open: that
-read takes the **newest** booking dates in the window first (the view sorts `booking_date desc`),
-not the dates nearest the line.
+only a cross-account 600 + 400, and the wide one found the payment's own 600 + 250 + 150.
+
+**The read around the date takes the nearest lines first (ADR-0517).** It took the newest dates in
+the window first (the view sorts `booking_date desc`), so for a line early in a busy period later
+lines filled the read before the ones just before it. `spreadLinesNear` now reads each side of the
+date (on or before it sorted `desc`, after it sorted `asc`), each up to the scan size, and keeps the
+union nearest first; reading the scan size per side is what makes the cut exact, at up to twice the
+rows. Live as `crossengin_app`: with 2,208 of the window's 2,210 lines dated after a line's own
+neighbours, the standard search now suggests the spread from exactly those neighbours.
 
 ### Demoted, with the measurement that demoted them
 
@@ -16678,7 +16684,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 510 records; 431 Accepted, 79 Proposed (the
+title or status change cannot drift. 511 records; 432 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

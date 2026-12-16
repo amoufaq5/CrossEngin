@@ -1,10 +1,10 @@
 # ADR index
 
-510 records. Generated from the ADR files themselves — regenerate rather than
+511 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 431  **Proposed:** 79
+- **Accepted:** 432  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -522,3 +522,4 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0514](0514-the-combine-search-says-when-it-stops.md) | The combine search says when it stops at its payment pool | — | Accepted | 2026-12-16 |
 | [0515](0515-a-wider-search-for-one-line.md) | A person can ask for a wider search for one line | — | Accepted | 2026-12-16 |
 | [0516](0516-the-wide-search-reads-more-lines.md) | The wide search reads more lines around the date, and shares its budget | — | Accepted | 2026-12-16 |
+| [0517](0517-the-read-takes-the-nearest-lines-first.md) | The read around a bank line takes the nearest lines first | — | Accepted | 2026-12-16 |
