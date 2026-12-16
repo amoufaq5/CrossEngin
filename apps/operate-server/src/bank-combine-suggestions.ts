@@ -77,10 +77,23 @@ export interface PaymentCombineSuggestion {
   readonly reason: string;
 }
 
+/**
+ * The search looked at only the first {@link BANK_COMBINE_PAYMENT_POOL} of the payments that could
+ * have been part of a set (ADR-0514), nearest date first. A set using a payment left out was not
+ * looked for, so the absence of a suggestion says nothing about those payments.
+ */
+export interface CombinePoolCut {
+  readonly paymentsSearched: number;
+  /** Payments small enough and near enough to be part of a set that the search did not look at. */
+  readonly paymentsLeftOut: number;
+}
+
 export interface SuggestPaymentCombinationsResult {
   readonly suggestions: readonly PaymentCombineSuggestion[];
   /** Whether the search stopped at its budget, so a set it did not reach may exist. */
   readonly searchExhausted: boolean;
+  /** Whether the search stopped at its payment pool, and by how much; null when it did not. */
+  readonly poolCut: CombinePoolCut | null;
 }
 
 function render(c: bigint): string {
@@ -96,12 +109,12 @@ function namedBy(narrative: string, p: CombinePayment): boolean {
 
 export function suggestPaymentCombinations(input: SuggestPaymentCombinationsInput): SuggestPaymentCombinationsResult {
   const line = input.line;
-  if (line.remainingCents <= 0n) return { suggestions: [], searchExhausted: false };
+  if (line.remainingCents <= 0n) return { suggestions: [], searchExhausted: false, poolCut: null };
   // A payment with no date is a draft somebody is still entering; it may belong to this line, so it
   // is kept, and ranked as though it were at the edge of the window.
   const distance = (p: CombinePayment): number =>
     p.paidAt === null ? BANK_COMBINE_DATE_WINDOW_DAYS : (daysApart(line.bookingDate, p.paidAt) ?? BANK_COMBINE_DATE_WINDOW_DAYS);
-  const pool = input.payments
+  const eligible = input.payments
     .filter((p) => {
       if (p.recordsLines.has(line.lineId)) return false;
       if (p.unrecordedCents <= 0n || p.unrecordedCents >= line.remainingCents) return false;
@@ -109,8 +122,14 @@ export function suggestPaymentCombinations(input: SuggestPaymentCombinationsInpu
       const d = daysApart(line.bookingDate, p.paidAt);
       return d === null || d <= BANK_COMBINE_DATE_WINDOW_DAYS;
     })
-    .sort((a, b) => distance(a) - distance(b) || a.paymentId.localeCompare(b.paymentId))
-    .slice(0, BANK_COMBINE_PAYMENT_POOL);
+    .sort((a, b) => distance(a) - distance(b) || a.paymentId.localeCompare(b.paymentId));
+  const pool = eligible.slice(0, BANK_COMBINE_PAYMENT_POOL);
+  // Said rather than silent, so "no set adds up" and "the payments that might were never looked at"
+  // read differently (ADR-0514).
+  const poolCut: CombinePoolCut | null =
+    eligible.length > pool.length
+      ? { paymentsSearched: pool.length, paymentsLeftOut: eligible.length - pool.length }
+      : null;
 
   interface Found {
     readonly s: PaymentCombineSuggestion;
@@ -180,5 +199,5 @@ export function suggestPaymentCombinations(input: SuggestPaymentCombinationsInpu
         a.s.payments.map((p) => p.paymentId).join(",").localeCompare(b.s.payments.map((p) => p.paymentId).join(",")),
     )
     .map((f) => f.s);
-  return { suggestions: ranked.slice(0, BANK_COMBINE_SUGGESTION_LIMIT), searchExhausted: exhausted };
+  return { suggestions: ranked.slice(0, BANK_COMBINE_SUGGESTION_LIMIT), searchExhausted: exhausted, poolCut };
 }

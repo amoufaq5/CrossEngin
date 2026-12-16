@@ -16623,8 +16623,15 @@ in the window small enough to be part of a spread of that payment), and the cand
 `spreadPoolCuts`. `/bank` names each payment and both counts with the remedy (link it line by line),
 **also when there is no spread suggestion**, and gives the combination budget, the 1,000-row read and
 the pool three separate sentences where it had folded two into one. Live as `crossengin_app`: a
-1,000.00 payment beside a 600.00 line reported 30 searched and 59 left out, and the page said so. Open:
-the combine search's 30-payment pool (ADR-0510) is still cut silently.
+1,000.00 payment beside a 600.00 line reported 30 searched and 59 left out, and the page said so.
+
+**The combine search says it too (ADR-0514).** `suggestPaymentCombinations` searches at most 30
+payments per line (`BANK_COMBINE_PAYMENT_POOL`, nearest date first, an undated draft at the window's
+edge) and now returns `poolCut: {paymentsSearched, paymentsLeftOut} | null`; one value and not a list,
+because the pool is one per line. The candidates route answers `combinePoolCut`, and `/bank` says it
+whether or not a set was found. It counts payments small enough and near enough to be part of a set,
+so payments the route never read (`existingPaymentsTruncated`, its own sentence) are not in it. Live as
+`crossengin_app`: a 9,000.00 line beside 87 eligible payments reported 30 searched and 57 left out.
 
 ### Demoted, with the measurement that demoted them
 
@@ -16649,7 +16656,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 507 records; 428 Accepted, 79 Proposed (the
+title or status change cannot drift. 508 records; 429 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

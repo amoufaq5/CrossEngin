@@ -127,6 +127,14 @@ export interface LineMatchOptions {
   /** Several recorded payments that together come to what is left of this line (ADR-0510). Absent from an older server. */
   readonly combineSuggestions?: readonly CombineSuggestion[];
   readonly combineSearchExhausted?: boolean;
+  /** Set when the combine search looked at only the nearest payments (ADR-0514). Absent from an older server. */
+  readonly combinePoolCut?: CombinePoolCut | null;
+}
+
+/** The combine search stopped at the server's payment pool (ADR-0514). */
+export interface CombinePoolCut {
+  readonly paymentsSearched: number;
+  readonly paymentsLeftOut: number;
 }
 
 /** A payment whose spread search stopped at the server's line pool (ADR-0513). */

@@ -977,6 +977,7 @@ export function buildBankStatementRoutes(
         spreadPoolCuts: [],
         combineSuggestions: [],
         combineSearchExhausted: false,
+        combinePoolCut: null,
       });
     }
     const existing = await existingPaymentsFor(c, l, st);
@@ -1026,6 +1027,8 @@ export function buildBankStatementRoutes(
       // Several recorded payments that together come to what is left of this line (ADR-0510).
       combineSuggestions: combines.suggestions,
       combineSearchExhausted: combines.searchExhausted,
+      // Whether that search looked at only the nearest BANK_COMBINE_PAYMENT_POOL payments (ADR-0514).
+      combinePoolCut: combines.poolCut,
     });
   });
 

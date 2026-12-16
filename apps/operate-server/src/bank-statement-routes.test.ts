@@ -775,6 +775,7 @@ describe("several recorded payments making up one line (ADR-0510)", () => {
     expect(sets[0]).toMatchObject({ namedCount: 2, sameParty: true, total: "500.00" });
     expect(sets[0]!.payments.map((p) => p.paymentId).sort()).toEqual([h.a, h.b].sort());
     expect(c.json["combineSearchExhausted"]).toBe(false);
+    expect(c.json["combinePoolCut"]).toBeNull();
 
     const r = await send(h.server, "POST", `/v1/bank-statements/lines/${h.c1}/combine`, "key-admin", {
       paymentIds: sets[0]!.payments.map((p) => p.paymentId),

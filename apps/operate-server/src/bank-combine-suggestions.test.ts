@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BANK_COMBINE_DATE_WINDOW_DAYS,
+  BANK_COMBINE_PAYMENT_POOL,
   BANK_COMBINE_SUGGESTION_LIMIT,
   suggestPaymentCombinations,
   type CombineLine,
@@ -38,6 +39,7 @@ describe("suggestPaymentCombinations (ADR-0510)", () => {
       payments: [pay("P1", 30_000n), pay("P2", 20_000n), pay("P3", 19_999n)],
     });
     expect(ids(r)).toEqual(["P1+P2"]);
+    expect(r.poolCut).toBeNull();
     expect(r.suggestions[0]).toMatchObject({ total: "500.00", sameParty: true, namedCount: 0 });
     expect(r.suggestions[0]!.payments.map((p) => p.unrecorded)).toEqual(["300.00", "200.00"]);
   });
@@ -146,6 +148,27 @@ describe("suggestPaymentCombinations (ADR-0510)", () => {
     });
     expect(r.suggestions).toHaveLength(BANK_COMBINE_SUGGESTION_LIMIT);
     expect(r.searchExhausted).toBe(false);
+  });
+
+  it("says when it stopped at its payment pool, and how many payments it left out", () => {
+    // 35 small payments near the line, plus two it never considers: one the line holds whole and one
+    // outside the date window. Only the pool's worth of the 35 are looked at.
+    const near = Array.from({ length: BANK_COMBINE_PAYMENT_POOL + 5 }, (_, i) =>
+      pay(`P${String(i).padStart(2, "0")}`, BigInt(100 + i)),
+    );
+    const r = suggestPaymentCombinations({
+      line: line(1_000_000n),
+      payments: [...near, pay("WHOLE", 1_000_000n), pay("FAR", 100n, { paidAt: "2026-10-01" })],
+    });
+    expect(r.poolCut).toEqual({ paymentsSearched: BANK_COMBINE_PAYMENT_POOL, paymentsLeftOut: 5 });
+  });
+
+  it("does not report a cut at exactly the pool's worth of payments", () => {
+    const r = suggestPaymentCombinations({
+      line: line(1_000_000n),
+      payments: Array.from({ length: BANK_COMBINE_PAYMENT_POOL }, (_, i) => pay(`P${String(i).padStart(2, "0")}`, BigInt(100 + i))),
+    });
+    expect(r.poolCut).toBeNull();
   });
 
   it("answers nothing for a line with nothing left", () => {

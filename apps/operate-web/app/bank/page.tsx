@@ -497,6 +497,16 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                       )}
                     </div>
                   )}
+                  {options.combinePoolCut != null && (
+                    <div className="mb-2 text-xs text-ink-faint">
+                      Only the {options.combinePoolCut.paymentsSearched} payments dated nearest this
+                      line were searched for a set making it up;{" "}
+                      {options.combinePoolCut.paymentsLeftOut} other{" "}
+                      {options.combinePoolCut.paymentsLeftOut === 1 ? "payment was" : "payments were"}{" "}
+                      not looked at. A set using one of them can be recorded by linking each payment
+                      in turn.
+                    </div>
+                  )}
                 </div>
                 {(options.existingPayments ?? []).length > 0 && (
                   <div className="mb-2">
