@@ -54,5 +54,5 @@ nothing saying so, the same silence ADR-0513 removed from the spread search.
 
 ## Open questions
 
-1. Nothing lets a person ask for a wider search for one line.
+1. ~~Nothing lets a person ask for a wider search for one line.~~ Closed by ADR-0515.
 2. `--store pg-columns` is not verified live.

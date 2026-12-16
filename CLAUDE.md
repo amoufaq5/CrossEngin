@@ -16633,6 +16633,18 @@ whether or not a set was found. It counts payments small enough and near enough 
 so payments the route never read (`existingPaymentsTruncated`, its own sentence) are not in it. Live as
 `crossengin_app`: a 9,000.00 line beside 87 eligible payments reported 30 searched and 57 left out.
 
+**A person can ask for a wider search for one line (ADR-0515).** `GET …/lines/{id}/candidates?search=wide`
+searches at `BANK_SEARCH_DEPTHS.wide`: 120 lines per payment and 120 payments (from 30), a
+1,000,000-combination budget per search (from 50,000), and 1,000 recent payments read (from 200);
+any other value is 400 `invalid_request`, so a mistyped depth never reads as a wide answer. The
+answer carries `searchDepth`. Measured worst case, where no amount prunes anything: 44 ms (spread)
+and 36 ms (combine) against 30 and 5 at the standard depth, so it stays bounded per request.
+`listBounded` now asks for a page no larger than it wants (`min(500, max)`). `/bank` offers **Search
+wider** only when `widerSearchCouldHelp` (the answer was standard and a limit the wide depth raises
+was reached; the 1,000-line read around the date is the same at both) and says "Searched wider for
+this line." afterwards. Live as `crossengin_app`: a spread of 600 + 250 + 150 crowded out at the
+standard depth (30 searched, 93 left out) was found at the wide one, through the API and the button.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16656,7 +16668,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 508 records; 429 Accepted, 79 Proposed (the
+title or status change cannot drift. 509 records; 430 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

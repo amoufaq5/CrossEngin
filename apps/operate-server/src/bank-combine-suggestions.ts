@@ -30,6 +30,21 @@ export const BANK_COMBINE_SEARCH_BUDGET = 50_000;
 /** Most combine suggestions one line is answered with. */
 export const BANK_COMBINE_SUGGESTION_LIMIT = 5;
 
+/** How far one search reaches: payments looked at and combinations tried (ADR-0515). */
+export interface CombineSearchLimits {
+  readonly paymentPool: number;
+  readonly budget: number;
+}
+
+/** What every candidates request searches unless a person asks for more. */
+export const BANK_COMBINE_STANDARD_LIMITS: CombineSearchLimits = {
+  paymentPool: BANK_COMBINE_PAYMENT_POOL,
+  budget: BANK_COMBINE_SEARCH_BUDGET,
+};
+
+/** What a person gets by asking for a wider search for one line (ADR-0515). */
+export const BANK_COMBINE_WIDE_LIMITS: CombineSearchLimits = { paymentPool: 120, budget: 1_000_000 };
+
 export interface CombineLine {
   readonly lineId: string;
   readonly bookingDate: string | null;
@@ -56,6 +71,8 @@ export interface CombinePayment {
 export interface SuggestPaymentCombinationsInput {
   readonly line: CombineLine;
   readonly payments: readonly CombinePayment[];
+  /** How far to search; {@link BANK_COMBINE_STANDARD_LIMITS} when absent. */
+  readonly limits?: CombineSearchLimits;
 }
 
 export interface CombineSuggestionPayment {
@@ -78,7 +95,7 @@ export interface PaymentCombineSuggestion {
 }
 
 /**
- * The search looked at only the first {@link BANK_COMBINE_PAYMENT_POOL} of the payments that could
+ * The search looked at only the first `limits.paymentPool` of the payments that could
  * have been part of a set (ADR-0514), nearest date first. A set using a payment left out was not
  * looked for, so the absence of a suggestion says nothing about those payments.
  */
@@ -123,7 +140,8 @@ export function suggestPaymentCombinations(input: SuggestPaymentCombinationsInpu
       return d === null || d <= BANK_COMBINE_DATE_WINDOW_DAYS;
     })
     .sort((a, b) => distance(a) - distance(b) || a.paymentId.localeCompare(b.paymentId));
-  const pool = eligible.slice(0, BANK_COMBINE_PAYMENT_POOL);
+  const limits = input.limits ?? BANK_COMBINE_STANDARD_LIMITS;
+  const pool = eligible.slice(0, limits.paymentPool);
   // Said rather than silent, so "no set adds up" and "the payments that might were never looked at"
   // read differently (ADR-0514).
   const poolCut: CombinePoolCut | null =
@@ -136,7 +154,7 @@ export function suggestPaymentCombinations(input: SuggestPaymentCombinationsInpu
     readonly spanDays: number;
   }
   const found: Found[] = [];
-  let budget = BANK_COMBINE_SEARCH_BUDGET;
+  let budget = limits.budget;
   let exhausted = false;
   const chosen: CombinePayment[] = [];
   const walk = (start: number, left: bigint): void => {

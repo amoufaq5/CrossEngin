@@ -28,6 +28,24 @@ export const BANK_SPREAD_SEARCH_BUDGET = 50_000;
 /** Most spread suggestions one line is answered with. */
 export const BANK_SPREAD_SUGGESTION_LIMIT = 5;
 
+/** How far one search reaches: lines per payment and combinations across all payments (ADR-0515). */
+export interface SpreadSearchLimits {
+  readonly linePool: number;
+  readonly budget: number;
+}
+
+/** What every candidates request searches unless a person asks for more. */
+export const BANK_SPREAD_STANDARD_LIMITS: SpreadSearchLimits = {
+  linePool: BANK_SPREAD_LINE_POOL,
+  budget: BANK_SPREAD_SEARCH_BUDGET,
+};
+
+/**
+ * What a person gets by asking for a wider search for one line (ADR-0515): four times the lines and
+ * twenty times the combinations. Measured worst case (no amount prunes anything) in the ADR.
+ */
+export const BANK_SPREAD_WIDE_LIMITS: SpreadSearchLimits = { linePool: 120, budget: 1_000_000 };
+
 export interface SpreadLine {
   readonly lineId: string;
   readonly reference: string | null;
@@ -54,6 +72,8 @@ export interface SuggestPaymentSpreadsInput {
   /** Other lines in the same direction and currency, with something left to record. */
   readonly otherLines: readonly SpreadLine[];
   readonly payments: readonly SpreadPayment[];
+  /** How far to search; {@link BANK_SPREAD_STANDARD_LIMITS} when absent. */
+  readonly limits?: SpreadSearchLimits;
 }
 
 export interface SpreadSuggestionLine {
@@ -80,7 +100,7 @@ export interface PaymentSpreadSuggestion {
 }
 
 /**
- * A payment whose search looked at only the first {@link BANK_SPREAD_LINE_POOL} of the lines that
+ * A payment whose search looked at only the first `limits.linePool` of the lines that
  * could have been part of a spread of it (ADR-0513). A spread using a line left out was not looked
  * for, so the absence of a suggestion for this payment says nothing about those lines.
  */
@@ -139,7 +159,8 @@ export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): Sugges
     readonly spanDays: number;
   }
   const found: Found[] = [];
-  let budget = BANK_SPREAD_SEARCH_BUDGET;
+  const limits = input.limits ?? BANK_SPREAD_STANDARD_LIMITS;
+  let budget = limits.budget;
   let exhausted = false;
   const poolCuts: SpreadPoolCut[] = [];
 
@@ -161,7 +182,7 @@ export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): Sugges
           (daysApart(here.bookingDate, a.bookingDate) ?? 0) - (daysApart(here.bookingDate, b.bookingDate) ?? 0) ||
           a.lineId.localeCompare(b.lineId),
       );
-    const pool = eligible.slice(0, BANK_SPREAD_LINE_POOL);
+    const pool = eligible.slice(0, limits.linePool);
     // The cut is said rather than silent: a person shown no spread for this payment must be able to
     // tell "none adds up" from "the lines that might were never looked at" (ADR-0513).
     if (eligible.length > pool.length) {

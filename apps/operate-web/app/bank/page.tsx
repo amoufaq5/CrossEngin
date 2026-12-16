@@ -17,6 +17,7 @@ import {
   listBankLines,
   matchLine,
   matchOptions,
+  widerSearchCouldHelp,
   recordSplit,
   splitArithmetic,
   toCents,
@@ -225,10 +226,10 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
   const [note, setNote] = useState<string | null>(null);
   const inbound = !line.amount.startsWith("-");
 
-  const find = () => {
+  const find = (search: "standard" | "wide" = "standard") => {
     setBusy(true);
     setError(null);
-    matchOptions(line.id)
+    matchOptions(line.id, search)
       .then(setOptions)
       .catch((e: unknown) => setError(sentence(e)))
       .finally(() => setBusy(false));
@@ -349,7 +350,7 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
               <button
                 type="button"
                 disabled={busy}
-                onClick={find}
+                onClick={() => find()}
                 className="rounded-lg border border-line px-3 py-1 text-sm text-ink disabled:opacity-50"
               >
                 {line.matchStatus === "partial" ? "Match the rest" : "Find match"}
@@ -496,6 +497,22 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                         </div>
                       )}
                     </div>
+                  )}
+                  {widerSearchCouldHelp(options) && (
+                    <div className="mb-2 flex items-center gap-3 text-xs text-ink-faint">
+                      <span>A wider search looks at more lines and payments, and reads more recent payments.</span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => find("wide")}
+                        className="rounded-lg border border-line px-3 py-1 text-ink disabled:opacity-50"
+                      >
+                        Search wider
+                      </button>
+                    </div>
+                  )}
+                  {options.searchDepth === "wide" && (
+                    <div className="mb-2 text-xs text-ink-faint">Searched wider for this line.</div>
                   )}
                   {options.combinePoolCut != null && (
                     <div className="mb-2 text-xs text-ink-faint">

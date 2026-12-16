@@ -75,5 +75,5 @@ out sooner, which is reported but no more useful. Saying the cut is the decision
 
 1. ~~The combine search (ADR-0510) cuts its payment pool at 30 the same way and still says
    nothing.~~ Closed by ADR-0514.
-2. Nothing lets a person ask for a wider search for one payment.
+2. ~~Nothing lets a person ask for a wider search for one payment.~~ Closed by ADR-0515.
 3. `--store pg-columns` is not verified live.

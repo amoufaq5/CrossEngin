@@ -106,6 +106,8 @@ export const SUGGESTION_KIND_LABEL: Readonly<Record<SuggestionKind, string>> = {
 };
 
 export interface LineMatchOptions {
+  /** The depth the server searched at (ADR-0515). Absent from an older server, which searched at the standard one. */
+  readonly searchDepth?: SearchDepth;
   readonly remaining: string;
   readonly allocated: string;
   readonly matchStatus: LineMatchStatus;
@@ -314,8 +316,31 @@ export async function listBankLines(
   return call("GET", `/api/v1/bank-statements/reconciliation?${q.toString()}`);
 }
 
-export function matchOptions(lineId: string): Promise<LineMatchOptions> {
-  return call("GET", `/api/v1/bank-statements/lines/${encodeURIComponent(lineId)}/candidates`);
+/**
+ * A line's match options. `wide` asks the server to search more payments and lines than it does by
+ * default (ADR-0515); it is still bounded, and the answer says which depth it searched at.
+ */
+export function matchOptions(lineId: string, search: SearchDepth = "standard"): Promise<LineMatchOptions> {
+  const q = search === "wide" ? "?search=wide" : "";
+  return call("GET", `/api/v1/bank-statements/lines/${encodeURIComponent(lineId)}/candidates${q}`);
+}
+
+export type SearchDepth = "standard" | "wide";
+
+/**
+ * Whether asking for a wider search could show something this answer did not: it was not already
+ * wide, and one of the limits a wider search raises was reached. The 1,000-line read around the
+ * date is the same at both depths, so it does not count.
+ */
+export function widerSearchCouldHelp(o: LineMatchOptions): boolean {
+  if (o.searchDepth === "wide") return false;
+  return (
+    (o.spreadPoolCuts ?? []).length > 0 ||
+    o.combinePoolCut != null ||
+    o.spreadSearchExhausted === true ||
+    o.combineSearchExhausted === true ||
+    o.existingPaymentsTruncated === true
+  );
 }
 
 /** Records that a payment already entered by hand is this line, as the signed-in person (ADR-0507). */

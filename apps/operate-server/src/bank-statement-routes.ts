@@ -24,11 +24,20 @@ import {
 } from "./bank-match-suggestions.js";
 import {
   BANK_SPREAD_LINE_WINDOW_DAYS,
+  BANK_SPREAD_STANDARD_LIMITS,
+  BANK_SPREAD_WIDE_LIMITS,
   suggestPaymentSpreads,
   type SpreadLine,
   type SpreadPayment,
+  type SpreadSearchLimits,
 } from "./bank-spread-suggestions.js";
-import { suggestPaymentCombinations, type CombinePayment } from "./bank-combine-suggestions.js";
+import {
+  BANK_COMBINE_STANDARD_LIMITS,
+  BANK_COMBINE_WIDE_LIMITS,
+  suggestPaymentCombinations,
+  type CombinePayment,
+  type CombineSearchLimits,
+} from "./bank-combine-suggestions.js";
 import { refusalOf, writtenRecordId, type OperationDispatcher } from "./operation-dispatch.js";
 
 /**
@@ -91,6 +100,31 @@ export const BANK_ALLOCATION_LIMIT = 20;
 /** Most recorded payments a line is offered to link, and the most recent ones read to find them. */
 export const BANK_EXISTING_PAYMENT_LIMIT = 20;
 export const BANK_EXISTING_PAYMENT_SCAN = 200;
+/**
+ * How far a candidates request searches (ADR-0515). `standard` is every request's; `wide` is what a
+ * person asks for on one line when a search said it stopped short, and reads more recent payments
+ * and searches more lines and payments with a larger combination budget. Both are bounded, so asking
+ * cannot make one request unbounded.
+ */
+export const BANK_SEARCH_DEPTHS: Readonly<
+  Record<
+    "standard" | "wide",
+    {
+      readonly existingPaymentScan: number;
+      readonly spread: SpreadSearchLimits;
+      readonly combine: CombineSearchLimits;
+    }
+  >
+> = {
+  standard: {
+    existingPaymentScan: BANK_EXISTING_PAYMENT_SCAN,
+    spread: BANK_SPREAD_STANDARD_LIMITS,
+    combine: BANK_COMBINE_STANDARD_LIMITS,
+  },
+  wide: { existingPaymentScan: 1_000, spread: BANK_SPREAD_WIDE_LIMITS, combine: BANK_COMBINE_WIDE_LIMITS },
+};
+export type BankSearchDepth = keyof typeof BANK_SEARCH_DEPTHS;
+
 /** Most other lines read around a line's booking date to look for a spread (ADR-0509). */
 export const BANK_SPREAD_LINE_SCAN = 1_000;
 /** Most lines one spread records. */
@@ -778,7 +812,7 @@ export function buildBankStatementRoutes(
    * this is an offer and not a decision; `existingPaymentsTruncated` says when the recent page was not
    * the whole set.
    */
-  const existingPaymentsFor = async (c: Caller, line: Rec, st: LineStanding) => {
+  const existingPaymentsFor = async (c: Caller, line: Rec, st: LineStanding, scan: number) => {
     const lineId = String(line["id"]);
     const base = {
       direction: st.inbound ? "inbound" : "outbound",
@@ -786,7 +820,8 @@ export function buildBankStatementRoutes(
       "state[in]": HOLDING.join(","),
     };
     const exact = await listPage(c, "payment", { ...base, amount: renderCents(st.remaining), limit: "50" });
-    const recent = await listPage(c, "payment", { ...base, limit: String(BANK_EXISTING_PAYMENT_SCAN) });
+    const recentRead = await listBounded(c, "payment", base, scan);
+    const recent = { rows: recentRead.records, more: recentRead.more };
     const narrative = narrativeOf(line).toUpperCase();
     const named = (p: Rec) =>
       [str(p, "reference"), str(p, "payment_number")].some(
@@ -883,7 +918,8 @@ export function buildBankStatementRoutes(
     for (;;) {
       const page = await call(c, `${entity}.list`, {}, null, {
         ...query,
-        limit: "500",
+        // A page no larger than what is wanted, so a 200-row read asks for 200 (ADR-0515).
+        limit: String(Math.min(500, max)),
         ...(cursor !== null ? { cursor } : {}),
       });
       if (page.kind !== "json" || page.status >= 400) throw new Answered(page);
@@ -953,10 +989,19 @@ export function buildBankStatementRoutes(
   const candidates: Handler = guarded(async ({ principal, params, request }) => {
     const c = callerOf(principal, request.id);
     if ("kind" in c) return c;
+    // Checked before anything is read, so a mistyped depth is a refusal and never a standard search
+    // the person believes was wide.
+    const asked = request.query["search"] ?? "standard";
+    if (asked !== "standard" && asked !== "wide") {
+      return refuse(400, "invalid_request", "search is standard or wide");
+    }
+    const depth = BANK_SEARCH_DEPTHS[asked];
     const l = await lineFor(c, params["lineId"]);
     const st = standingOf(l, await holdersOfLine(c, String(l["id"])));
     const base = {
       line: l,
+      // Which depth answered, so a client offers a wider search only where one is left (ADR-0515).
+      searchDepth: asked,
       matchStatus: statusOf(st),
       allocated: renderCents(st.allocated),
       remaining: renderCents(st.remaining),
@@ -980,7 +1025,7 @@ export function buildBankStatementRoutes(
         combinePoolCut: null,
       });
     }
-    const existing = await existingPaymentsFor(c, l, st);
+    const existing = await existingPaymentsFor(c, l, st, depth.existingPaymentScan);
     const near = existing.pool.some((p) => p.unrecordedCents > st.remaining)
       ? await spreadLinesNear(c, l, st)
       : { lines: [] as SpreadLine[], truncated: false };
@@ -988,10 +1033,12 @@ export function buildBankStatementRoutes(
       line: spreadLineOf(l, st.remaining),
       otherLines: near.lines,
       payments: existing.pool,
+      limits: depth.spread,
     });
     const combines = suggestPaymentCombinations({
       line: { lineId: String(l["id"]), bookingDate: str(l, "booking_date"), remainingCents: st.remaining, narrative: narrativeOf(l) },
       payments: existing.combinePool,
+      limits: depth.combine,
     });
     const docs = await openDocumentsFor(c, l);
     const suggested = suggestBankMatches({

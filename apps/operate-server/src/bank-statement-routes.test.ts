@@ -607,6 +607,56 @@ describe("one payment over several lines (ADR-0508)", () => {
 });
 
 
+describe("a wider search for one line (ADR-0515)", () => {
+  // A 1000.00 payment booked as 600 + 250 + 150, with the 250 and 150 at the edge of the date window
+  // and 35 small open lines nearer the 600 crowding them out of the standard 30-line pool.
+  const crowd = Array.from({ length: 35 }, (_, i) => `2026-12-10,Crowd,1.${String(i + 1).padStart(2, "0")},,K${i}\n`).join("");
+  const CSV =
+    "date,description,amount,reference,id\n" +
+    "2026-12-10,Acme Ltd,600.00,,W1\n" +
+    "2026-12-24,Acme Ltd,250.00,,W2\n" +
+    "2026-12-24,Acme Ltd,150.00,,W3\n" +
+    crowd;
+
+  async function seeded() {
+    const h = await harness();
+    const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR" });
+    await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: CSV });
+    const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 100, cursor: null, sort: [], filters: [] })).records;
+    const lineOf = (a: string) => String(lines.find((l) => l["amount"] === a)?.["id"]);
+    const account = await h.seed("Account", { name: "Acme Ltd" });
+    const inv = await h.seed("Invoice", { invoice_number: "INV-88", account_id: account["id"], currency: "EUR", total: "1000.00", state: "sent" });
+    const pay = await send(h.server, "POST", "/v1/payments", "key-admin", {
+      direction: "inbound", amount: "1000.00", currency: "EUR", invoice_id: inv["id"], account_id: account["id"],
+    });
+    return { ...h, w1: lineOf("600.00"), w2: lineOf("250.00"), w3: lineOf("150.00"), payId: String(pay.json["id"]) };
+  }
+
+  it("finds a spread the standard search cut off, and says which depth answered", async () => {
+    const h = await seeded();
+    const standard = await send(h.server, "GET", `/v1/bank-statements/lines/${h.w1}/candidates`, "key-admin");
+    expect(standard.status).toBe(200);
+    expect(standard.json["searchDepth"]).toBe("standard");
+    expect(standard.json["spreadSuggestions"]).toEqual([]);
+    expect(standard.json["spreadPoolCuts"]).toEqual([
+      { paymentId: h.payId, paymentNumber: null, linesSearched: 30, linesLeftOut: 7 },
+    ]);
+
+    const wide = await send(h.server, "GET", `/v1/bank-statements/lines/${h.w1}/candidates?search=wide`, "key-admin");
+    expect(wide.status).toBe(200);
+    expect(wide.json["searchDepth"]).toBe("wide");
+    expect(wide.json["spreadPoolCuts"]).toEqual([]);
+    const spreads = wide.json["spreadSuggestions"] as { paymentId: string; lines: { lineId: string }[] }[];
+    expect(spreads.map((s) => [s.paymentId, s.lines.map((l) => l.lineId)])).toEqual([[h.payId, [h.w1, h.w2, h.w3]]]);
+  });
+
+  it("refuses a depth it does not know rather than searching at the standard one", async () => {
+    const h = await seeded();
+    const r = await send(h.server, "GET", `/v1/bank-statements/lines/${h.w1}/candidates?search=deep`, "key-admin");
+    expect(r).toMatchObject({ status: 400, json: { error: "invalid_request" } });
+  });
+});
+
 describe("suggesting and recording a spread (ADR-0509)", () => {
   // A 1000.00 payment the bank booked as three credits; the 50.00 line is unrelated.
   const THREE =

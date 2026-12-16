@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fromCents, guessFormat, splitArithmetic, toCents } from "./bank-statements";
+import { fromCents, guessFormat, splitArithmetic, toCents, widerSearchCouldHelp, type LineMatchOptions } from "./bank-statements";
 
 describe("split arithmetic", () => {
   it("reads amounts to the cent and refuses anything else", () => {
@@ -22,5 +22,25 @@ describe("split arithmetic", () => {
 
   it("still guesses a statement's format", () => {
     expect(guessFormat("s.xml", "")).toBe("camt053");
+  });
+});
+
+describe("whether a wider search could help (ADR-0515)", () => {
+  const base: LineMatchOptions = {
+    remaining: "600.00", allocated: "0.00", matchStatus: "unmatched",
+    candidates: [], suggestions: [], searchExhausted: false, openDocuments: [],
+  };
+  it("is offered only when a limit the wider search raises was reached", () => {
+    expect(widerSearchCouldHelp(base)).toBe(false);
+    expect(widerSearchCouldHelp({ ...base, spreadPoolCuts: [{ paymentId: "p", paymentNumber: null, linesSearched: 30, linesLeftOut: 2 }] })).toBe(true);
+    expect(widerSearchCouldHelp({ ...base, combinePoolCut: { paymentsSearched: 30, paymentsLeftOut: 1 } })).toBe(true);
+    expect(widerSearchCouldHelp({ ...base, spreadSearchExhausted: true })).toBe(true);
+    expect(widerSearchCouldHelp({ ...base, combineSearchExhausted: true })).toBe(true);
+    expect(widerSearchCouldHelp({ ...base, existingPaymentsTruncated: true })).toBe(true);
+    // The read around the date is the same at both depths, so it alone offers nothing.
+    expect(widerSearchCouldHelp({ ...base, spreadLinesTruncated: true })).toBe(false);
+  });
+  it("is not offered again once the answer was wide", () => {
+    expect(widerSearchCouldHelp({ ...base, searchDepth: "wide", spreadSearchExhausted: true })).toBe(false);
   });
 });
