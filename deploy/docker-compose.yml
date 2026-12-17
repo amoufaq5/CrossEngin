@@ -342,6 +342,11 @@ services:
       # sign-in state, both under a key derived per tenant. Here and never on argv. README "Single
       # sign-on (OIDC)" has the three flags and the per-tenant configuration call.
       OIDC_SSO_SECRET: ${OIDC_SSO_SECRET:-}
+      # E-invoicing (ADR-0542, ADR-0543), read only when `--einvoicing` is on the command (it is not,
+      # by default): it seals each tenant's ZATCA signing key and CSIDs, or UAE ASP credentials, at
+      # rest under a key derived per tenant. Here and never on argv. README "E-invoicing (Saudi
+      # Arabia and the UAE)" has the onboarding steps.
+      EINVOICE_SECRET: ${EINVOICE_SECRET:-}
       # Stripe, for the subscription gate and usage sync (ADR-0418, ADR-0448). Here and never as
       # `--stripe-api-key` / `--stripe-webhook-secret` on `command:` (argv is readable via ps).
       # STRIPE_WEBHOOK_SECRET mounts the webhook that writes meta.billing_subscriptions and gates

@@ -233,9 +233,10 @@ describe("entitySchemas over the real erp-core pack", () => {
         entitySchemas(e, traits, null, surfaceOf(e)).response.properties ?? {},
       ).length;
     }
-    // 452 and 668 until ADR-0522 added ten inventory fields.
-    expect(own).toBe(462);
-    expect(resolved).toBe(678);
+    // 452 and 668 until ADR-0522 added ten inventory fields; 475 and 691 since ADR-0542 added the
+    // thirteen e-invoicing fields (nine on Account, two on InvoiceLine, two on TaxCode).
+    expect(own).toBe(475);
+    expect(resolved).toBe(691);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });

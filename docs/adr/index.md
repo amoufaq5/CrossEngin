@@ -1,10 +1,10 @@
 # ADR index
 
-517 records. Generated from the ADR files themselves — regenerate rather than
+519 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 438  **Proposed:** 79
+- **Accepted:** 440  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -529,3 +529,5 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0521](0521-the-starter-chart-gains-sales-and-marketing-expense-accounts.md) | The starter chart gains one sales and marketing expense account per category | — | Accepted | 2026-12-16 |
 | [0522](0522-a-stock-movement-says-what-moved-and-whose-custody-it-left.md) | A stock movement says what moved, and whose custody it left | — | Accepted | 2026-12-16 |
 | [0523](0523-an-industry-pack-is-sold-to-one-company-on-a-shared-server.md) | An industry pack is sold to one company on a shared server | — | Accepted | 2026-12-16 |
+| [0542](0542-a-saudi-invoice-is-cleared-or-reported-by-zatca-before-it-counts.md) | A Saudi invoice is cleared or reported by ZATCA before it counts | — | Accepted | 2026-12-17 |
+| [0543](0543-a-uae-invoice-goes-to-the-accredited-service-provider-as-pint-ae.md) | A UAE invoice goes to the accredited service provider as PINT AE | — | Accepted | 2026-12-17 |

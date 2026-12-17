@@ -38,6 +38,21 @@ export const ACCOUNT_ENTITY: Entity = {
     { name: "website", type: { kind: "url" } },
     { name: "billing_email", type: { kind: "email" }, required: true, classification: "pii" },
     { name: "country", type: { kind: "country_code" } },
+    // What an e-invoice states about the buyer (ADR-0542, ADR-0543): a Saudi buyer with a VAT number
+    // is given a standard (cleared) tax invoice and one without a simplified one; a UAE buyer's TRN is
+    // their Peppol endpoint. The address is the national address a standard invoice must carry.
+    { name: "vat_number", type: { kind: "text", maxLength: 15 } },
+    {
+      name: "registration_scheme",
+      type: { kind: "enum", values: ["CRN", "MOM", "MLS", "700", "SAG", "NAT", "GCC", "IQA", "PAS", "OTH", "TL"] },
+    },
+    { name: "registration_id", type: { kind: "text", maxLength: 50 } },
+    { name: "street", type: { kind: "text", maxLength: 200 } },
+    { name: "building_number", type: { kind: "text", maxLength: 10 } },
+    { name: "district", type: { kind: "text", maxLength: 127 } },
+    { name: "city", type: { kind: "text", maxLength: 127 } },
+    { name: "postal_code", type: { kind: "text", maxLength: 10 } },
+    { name: "emirate", type: { kind: "enum", values: ["AUH", "DXB", "SHJ", "AJM", "UAQ", "RAK", "FUJ"] } },
   ],
   indexes: [{ fields: ["status"] }, { fields: ["name"] }],
 };
@@ -190,6 +205,10 @@ export const INVOICE_LINE_ENTITY: Entity = {
     // Optional per-line TaxCode: when set, drives a per-code tax line in the
     // recognition GL posting (VAT/GST breakdown), overriding the flat tax_rate_pct.
     { name: "tax_code_id", type: { kind: "reference", target: "TaxCode" }, indexed: true },
+    // A UAE e-invoice classifies every line (ADR-0543): goods by HS code, services by service
+    // accounting code (PINT AE ibr-184-ae / ibr-185-ae).
+    { name: "item_type", type: { kind: "enum", values: ["goods", "services"] } },
+    { name: "classification_code", type: { kind: "text", maxLength: 20 } },
     {
       name: "line_total",
       type: { kind: "decimal", precision: 14, scale: 2, min: 0 },

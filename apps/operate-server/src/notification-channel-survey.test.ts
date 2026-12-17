@@ -220,7 +220,8 @@ describe("the producer map against the workspace", () => {
       if (n > 0) counts.set(f.file, n);
     }
     // node.ts: the design-review notifier's store, the digest assembler's sink, and ADR-0500's
-    // automation notices (constructed only when the shared store was not). A fourth construction is
+    // automation notices (constructed only when the shared store was not, and shared with the
+    // e-invoice rejection notice of ADR-0542 through one memoized helper). A fourth construction is
     // a fourth way into the table — re-adjudicate the producer map before moving this number.
     expect(Object.fromEntries(counts)).toEqual({ "apps/operate-server/src/node.ts": 3 });
   });

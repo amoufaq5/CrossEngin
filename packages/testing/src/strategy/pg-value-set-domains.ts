@@ -731,6 +731,13 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
   { table: "aa_topology", column: "partition_strategy", link: "mirrors", ref: "@crossengin/active-active:PARTITION_STRATEGIES" },
   { table: "access_requests", column: "status", link: "mirrors", ref: "@crossengin/operate-server:ACCESS_REQUEST_STATUSES" },
   { table: "agents", column: "status", link: "mirrors", ref: "@crossengin/operate-server:AGENT_STATUSES" },
+  // E-invoicing (ADR-0542, ADR-0543)
+  { table: "einvoice_units", column: "jurisdiction", link: "mirrors", ref: "@crossengin/operate-server:EINVOICE_JURISDICTIONS" },
+  { table: "einvoice_units", column: "environment", link: "mirrors", ref: "@crossengin/operate-server:EINVOICE_ENVIRONMENTS" },
+  { table: "einvoice_units", column: "status", link: "mirrors", ref: "@crossengin/operate-server:EINVOICE_UNIT_STATUSES" },
+  { table: "einvoice_documents", column: "document_kind", link: "mirrors", ref: "@crossengin/operate-server:EINVOICE_DOCUMENT_KINDS" },
+  { table: "einvoice_documents", column: "document_type", link: "mirrors", ref: "@crossengin/operate-server:EINVOICE_DOCUMENT_TYPES" },
+  { table: "einvoice_documents", column: "status", link: "mirrors", ref: "@crossengin/operate-server:EINVOICE_DOCUMENT_STATUSES" },
   {
     table: "tenant_industry_packs",
     column: "status",

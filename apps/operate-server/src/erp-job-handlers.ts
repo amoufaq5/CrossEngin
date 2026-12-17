@@ -60,8 +60,6 @@ export const ERP_JOB_ABSENCES: Readonly<Record<string, string>> = Object.freeze(
     "polls carrier APIs (FedEx/DHL/UPS); no carrier client exists in this repository",
   "erp-core-tax-calculation":
     "calls an external tax engine (Avalara/TaxJar); no tax-engine client exists in this repository",
-  "erp-core-einvoice-submission":
-    "submits to a clearance portal (Peppol/ZATCA/SAT); no clearance client exists in this repository, and its event name has no producer",
   "erp-core-crm-lead-enrichment":
     "calls a firmographics provider (Clearbit/ZoomInfo); no enrichment client exists in this repository",
   "erp-core-payroll-disbursement":
@@ -89,7 +87,16 @@ interface HandlerRequirements {
 export const ERP_JOB_SOURCE_ABSENCES: Readonly<Record<string, string>> = Object.freeze({
   "erp-core-fx-rate-refresh":
     "pulls daily rates from an outside source and none is configured; pass --fx-rates-source ecb to record the European Central Bank's reference rates",
+  "erp-core-einvoice-submission":
+    "submits e-invoices to ZATCA or a UAE accredited service provider, and e-invoicing is not configured; pass --einvoicing with EINVOICE_SECRET set (ADR-0542, ADR-0543)",
 });
+
+/** Whether the outside source a {@link ERP_JOB_SOURCE_ABSENCES} declaration needs is configured. */
+function sourceConfigured(jobId: string, options: ErpJobCoverageOptions): boolean {
+  if (jobId === "erp-core-fx-rate-refresh") return options.fxRatesSource !== null;
+  if (jobId === "erp-core-einvoice-submission") return options.einvoicing === true;
+  return false;
+}
 
 /** What a handler in this module actually performs, where its declaration promises more. */
 const PARTIAL_COVERAGE: Readonly<Record<string, string>> = Object.freeze({
@@ -104,6 +111,12 @@ const PARTIAL_COVERAGE: Readonly<Record<string, string>> = Object.freeze({
 });
 
 const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freeze({
+  "erp-core-einvoice-submission": {
+    // Writes no entity record: it submits stored e-invoices and records what the authority answered.
+    fields: { Invoice: ["invoice_number", "state", "document_type"] },
+    transitions: [],
+    creates: [],
+  },
   "erp-core-fx-rate-refresh": {
     fields: {
       Currency: ["code", "is_active"],
@@ -188,6 +201,11 @@ export interface ErpJobCoverageOptions {
    * a caller cannot serve the refresh without saying where its rates come from.
    */
   readonly fxRatesSource: FxRatesSourceName | null;
+  /**
+   * `--einvoicing` (ADR-0542, ADR-0543). Absent or false declines the submission job by name — the
+   * safe direction, since a run with nowhere to submit would only fail.
+   */
+  readonly einvoicing?: boolean;
 }
 
 /**
@@ -218,7 +236,7 @@ export function erpJobCoverage(
       continue;
     }
     const sourceAbsence = ERP_JOB_SOURCE_ABSENCES[jobId];
-    if (sourceAbsence !== undefined && options.fxRatesSource === null) {
+    if (sourceAbsence !== undefined && !sourceConfigured(jobId, options)) {
       declined.push({ jobId, reason: sourceAbsence });
       continue;
     }
@@ -311,7 +329,14 @@ export interface ErpJobProvidersInput {
   readonly settings: SettingsStore;
   /** The rates source the refresh reads; null when `--fx-rates-source` names none. */
   readonly fxRates: FxRatesSource | null;
+  /** What the e-invoice submission submits through; null or absent when `--einvoicing` is off. */
+  readonly einvoicing?: EinvoiceSubmitter | null;
   readonly now?: () => Date;
+}
+
+/** The slice of the e-invoicing service the submission job drives (ADR-0542). */
+export interface EinvoiceSubmitter {
+  submitPending(tenantId: string): Promise<{ readonly examined: number; readonly byStatus: Readonly<Record<string, number>>; readonly overdue: number }>;
 }
 
 interface Run {
@@ -320,6 +345,7 @@ interface Run {
   readonly at: Date;
   readonly settings: SettingsStore;
   readonly fxRates: FxRatesSource | null;
+  readonly einvoicing: EinvoiceSubmitter | null;
   readonly tally: Tally;
 }
 
@@ -346,6 +372,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, Impl>> = Object.freeze({
   "erp-core-sales-order-to-invoice": salesOrderToInvoice,
   "erp-core-work-order-completion": workOrderCompletion,
   "erp-core-fx-rate-refresh": fxRateRefresh,
+  "erp-core-einvoice-submission": einvoiceSubmission,
 });
 
 /** The job ids this module has an implementation for — the domain `erpJobCoverage` decides over. */
@@ -385,6 +412,7 @@ export function buildErpJobProviders(input: ErpJobProvidersInput): readonly JobH
             at: fireTime(ctx, now),
             settings: input.settings,
             fxRates: input.fxRates,
+            einvoicing: input.einvoicing ?? null,
             tally,
           });
           return early ?? conclude(tally);
@@ -509,6 +537,29 @@ async function readAll(run: Run, entity: string, filters: readonly ListFilter[],
  * entered for the day wins, and a re-run writes nothing twice, which is the marker this handler is
  * idempotent by. A currency the source does not quote is listed in the output and never derived.
  */
+/**
+ * Submits the tenant's pending e-invoices (ADR-0542, ADR-0543): simplified Saudi invoices to ZATCA's
+ * reporting, standard ones whose clearance was not reached, UAE ones to the ASP. What the authority
+ * answers is recorded on each document by the service, and a rejection notifies the administrators
+ * there; the run itself fails only when a simplified invoice is still unreported past its 24-hour
+ * window, so ADR-0500's failure notice tells someone the deadline was missed. Not retried as a run:
+ * the next scheduled run submits again.
+ */
+async function einvoiceSubmission(run: Run): Promise<JobHandlerResult | null> {
+  if (run.einvoicing === null) return failed("einvoicing_unconfigured", "--einvoicing is not configured", false);
+  const result = await run.einvoicing.submitPending(run.ctx.tenantId);
+  for (const [status, n] of Object.entries(result.byStatus)) run.tally.count(`einvoice_${status}`, n);
+  run.tally.count("einvoice_examined", result.examined);
+  if (result.overdue > 0) {
+    return failed(
+      "einvoice_reporting_overdue",
+      `${result.overdue.toString()} simplified e-invoice(s) are still unreported past ZATCA's 24-hour window; the next run submits them again`,
+      false,
+    );
+  }
+  return null;
+}
+
 async function fxRateRefresh(run: Run): Promise<JobHandlerResult | null> {
   if (run.fxRates === null) return failed("rates_source_unconfigured", "no --fx-rates-source is configured", false);
   const currencies = (await readAll(run, "Currency", [], "the currencies")).filter((c) => c["is_active"] !== false);

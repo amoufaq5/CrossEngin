@@ -201,6 +201,24 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
       },
     ],
   },
+  // E-invoicing (ADR-0542, ADR-0543): the routes' own codes and the issue's refusals, one vocabulary.
+  [`${SERVER}/einvoice-routes.ts::error`]: {
+    occurrences: 1,
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refuse",
+        argument: 1,
+        files: [`${SERVER}/einvoice-routes.ts`],
+        forwarding: { "err.code": "`EINVOICE_REFUSAL_CODES`, the issue's refusal vocabulary, in this file" },
+      },
+      { kind: "vocabulary", file: `${SERVER}/einvoice-routes.ts`, constant: "EINVOICE_REFUSAL_CODES", take: "members" },
+    ],
+  },
+  [`${SERVER}/einvoice-routes.ts::sendRefusal.code`]: {
+    occurrences: 1,
+    sources: [{ kind: "forwarded", reason: "the invoice's own send transition's refusal, relayed by the issue route" }],
+  },
   [`${SERVER}/bank-statement-routes.ts::error`]: {
     occurrences: 1,
     sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/bank-statement-routes.ts`] }],

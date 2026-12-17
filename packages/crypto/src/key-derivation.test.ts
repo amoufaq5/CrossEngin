@@ -32,6 +32,9 @@ import {
   OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO,
   OIDC_STATE_KEY_DERIVATION_INFO,
   parseOidcSsoSecret,
+  EINVOICE_SEALING_KEY_DERIVATION_INFO,
+  deriveEinvoiceSealingKey,
+  parseEinvoiceSecret,
 } from "./key-derivation.js";
 
 const SECRET_TEXT = "crossengin-column-secret-0123456789abcdef";
@@ -913,5 +916,44 @@ describe("OIDC single sign-on derivations (ADR-0490)", () => {
     expect(() => deriveOidcStateKey(new TextEncoder().encode("a".repeat(40)), T1)).toThrow(/too_uniform/);
     expect(() => deriveOidcStateKey(SSO, "")).toThrow(/non-empty/);
     expect(parseOidcSsoSecret(new TextDecoder().decode(SSO))).toEqual(SSO);
+  });
+});
+
+describe("e-invoicing sealing derivation (ADR-0542)", () => {
+  const SECRET_E = new TextEncoder().encode("crossengin-einvoice-secret-0123456789abcdefXYZ");
+  const T1 = "00000000-0000-4000-8000-000000000001";
+  const T2 = "00000000-0000-4000-8000-000000000002";
+
+  it("is HKDF-SHA256 with the tenant as salt and its own label as info", () => {
+    const expected = Buffer.from(
+      hkdfSync("sha256", SECRET_E, new TextEncoder().encode(T1), new TextEncoder().encode("crossengin.einvoice-sealing.v1"), 32),
+    );
+    expect(EINVOICE_SEALING_KEY_DERIVATION_INFO).toBe("crossengin.einvoice-sealing.v1");
+    expect(Buffer.from(deriveEinvoiceSealingKey(SECRET_E, T1)).equals(expected)).toBe(true);
+    expect(deriveEinvoiceSealingKey(SECRET_E, T1)).toHaveLength(AEAD_KEY_BYTES);
+  });
+
+  it("separates tenants and every other label", () => {
+    const k = Buffer.from(deriveEinvoiceSealingKey(SECRET_E, T1));
+    expect(Buffer.from(deriveEinvoiceSealingKey(SECRET_E, T2)).equals(k)).toBe(false);
+    expect(Buffer.from(deriveOidcClientSecretKey(SECRET_E, T1)).equals(k)).toBe(false);
+    expect(
+      new Set([
+        EINVOICE_SEALING_KEY_DERIVATION_INFO,
+        OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO,
+        OIDC_STATE_KEY_DERIVATION_INFO,
+        COLUMN_KEY_DERIVATION_INFO,
+        CURSOR_KEY_DERIVATION_INFO,
+        KEK_KEY_DERIVATION_INFO,
+        ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO,
+        SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO,
+      ]).size,
+    ).toBe(8);
+  });
+
+  it("refuses a weak or placeholder secret by the variable's name, and an empty tenant", () => {
+    expect(() => parseEinvoiceSecret("short")).toThrow(/EINVOICE_SECRET.*too_short/);
+    expect(() => parseEinvoiceSecret("REPLACE_WITH_32_PLUS_RANDOM_CHARS_xxxxx")).toThrow(/unreplaced_placeholder/);
+    expect(() => deriveEinvoiceSealingKey(SECRET_E, "")).toThrow(/non-empty/);
   });
 });

@@ -48,7 +48,7 @@ function kinds(findings: readonly EventNameFinding[]): readonly EventNameFinding
  * A minimal two-pack fixture, so the rule's own branches are driven without the real packs.
  *
  * The declared name is `invoice.issued`, which is grammar-shaped and unproducible — the shape
- * `erp-core-einvoice-submission` would have after a rename that guessed the verb — because the
+ * an event job would have after a rename that guessed the verb — because the
  * paths worth driving are the ones a correction reaches, not the two-part spelling every pack
  * already has a declaration for.
  */
@@ -283,10 +283,10 @@ describe("scanPackEventFacts — the walk", () => {
     expect(grocery.producibleEventNames).toContain("perishablelot.expired");
   });
 
-  it("finds 12 distinct declared event names over 55 (pack, job) instances", () => {
+  it("finds 11 distinct declared event names over 48 (pack, job) instances", () => {
     const instances = scan.packs.flatMap((p) => p.declaredEvents);
-    expect(instances.length).toBe(55);
-    expect(new Set(instances.map((e) => e.eventName)).size).toBe(12);
+    expect(instances.length).toBe(48);
+    expect(new Set(instances.map((e) => e.eventName)).size).toBe(11);
   });
 
   it("finds no delayed trigger, which is why that arm is vacuous and still wired", () => {
@@ -576,12 +576,13 @@ describe("auditManifestEventNames — the live fence", () => {
 
   it("examined something, so the empty result is not an empty walk", () => {
     const instances = scan.packs.flatMap((p) => p.declaredEvents);
-    expect(instances.length).toBeGreaterThan(50);
-    expect(MANIFEST_EVENT_NAME_DECLARATIONS.length).toBe(9);
+    expect(instances.length).toBeGreaterThan(40);
+    expect(MANIFEST_EVENT_NAME_DECLARATIONS.length).toBe(8);
   });
 
-  it("covers 28 of the 55 instances by declaration and the other 27 by a producible name", () => {
-    // The four renames cleared 27 instances; the nine declarations cover the residual 28. Derived
+  it("covers 21 of the 48 instances by declaration and the other 27 by a producible name", () => {
+    // The four renames cleared 27 instances; the eight declarations cover the residual 21
+    // (the e-invoice job left the population when ADR-0542 made it scheduled). Derived
     // from the scan rather than restated, so a rename or a declaration moves both halves.
     const declaredFor = new Map(MANIFEST_EVENT_NAME_DECLARATIONS.map((d) => [d.jobId, d]));
     let covered = 0;
@@ -593,7 +594,7 @@ describe("auditManifestEventNames — the live fence", () => {
         else if (declaredFor.get(event.jobId)?.packs.includes(p.pack) === true) covered += 1;
       }
     }
-    expect({ covered, producible }).toEqual({ covered: 28, producible: 27 });
+    expect({ covered, producible }).toEqual({ covered: 21, producible: 27 });
   });
 
   it("serves the four renamed names on every pack that resolves them", () => {
