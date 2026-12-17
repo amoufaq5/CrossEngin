@@ -13860,6 +13860,160 @@ export const META_BILLING_TRIAL_STARTS: TableDefinition = {
   ],
 };
 
+// ── E-invoicing (ADR-0542, ADR-0543) ── begin ──────────────────────────────────────────────────────
+
+/**
+ * One e-invoicing unit per tenant registration (ADR-0542): for Saudi Arabia a ZATCA "EGS unit" — the
+ * device or solution that signs, with its own ECDSA key, its CSIDs and its own hash chain — and for the
+ * UAE the connection to the tenant's accredited service provider (ADR-0543).
+ *
+ * **Every secret is sealed**, never stored in the clear: the private key, both CSID tokens with their
+ * API secrets, and an ASP's credentials, each AES-256-GCM under a key derived per tenant from
+ * `EINVOICE_SECRET` with the tenant, the unit and the field in the associated data, so a sealed value
+ * copied to another row or another tenant does not open there. The certificate is public and stored
+ * as issued. `last_icv` / `last_invoice_hash` are the chain head, advanced only under a row lock in the
+ * transaction that stores the document they chain to, so one unit has exactly one chain however many
+ * invoices are issued at once. At most one active unit per tenant.
+ */
+export const META_EINVOICE_UNITS: TableDefinition = {
+  schema: "meta",
+  name: "einvoice_units",
+  columns: [
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "unit_id", type: "TEXT", notNull: true, check: "unit_id ~ '^[a-z0-9][a-z0-9-]{0,62}$'" },
+    { name: "jurisdiction", type: "TEXT", notNull: true, check: "jurisdiction IN ('SA', 'AE')" },
+    {
+      name: "environment",
+      type: "TEXT",
+      notNull: true,
+      check: "environment IN ('sandbox', 'simulation', 'production')",
+    },
+    { name: "status", type: "TEXT", notNull: true, check: "status IN ('onboarding', 'active', 'retired')" },
+    { name: "endpoint", type: "TEXT", notNull: true, check: "char_length(endpoint) BETWEEN 1 AND 500" },
+    { name: "egs_serial", type: "TEXT", check: "char_length(egs_serial) BETWEEN 1 AND 200" },
+    { name: "certificate", type: "TEXT", check: "certificate ~ '^[A-Za-z0-9+/=]+$'" },
+    { name: "private_key_sealed", type: "TEXT", check: "private_key_sealed ~ '^[A-Za-z0-9_-]+$'" },
+    {
+      name: "compliance_token_sealed",
+      type: "TEXT",
+      check: "compliance_token_sealed ~ '^[A-Za-z0-9_-]+$'",
+    },
+    {
+      name: "production_token_sealed",
+      type: "TEXT",
+      check: "production_token_sealed ~ '^[A-Za-z0-9_-]+$'",
+    },
+    {
+      name: "asp_credentials_sealed",
+      type: "TEXT",
+      check: "asp_credentials_sealed ~ '^[A-Za-z0-9_-]+$'",
+    },
+    { name: "last_icv", type: "BIGINT", notNull: true, default: "0", check: "last_icv >= 0" },
+    {
+      name: "last_invoice_hash",
+      type: "TEXT",
+      notNull: true,
+      // base64(hex(sha256("0"))): ZATCA's stated previous-invoice hash for a unit's first document.
+      default: "'NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjcyOWQ3M2EyN2ZiNTdlOQ=='",
+      check: "last_invoice_hash ~ '^[A-Za-z0-9+/=]{1,200}$'",
+    },
+    { name: "created_by", type: "TEXT", check: "char_length(created_by) BETWEEN 1 AND 200" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["tenant_id", "unit_id"],
+  indexes: [
+    {
+      name: "uq_einvoice_units_one_active",
+      columns: ["tenant_id"],
+      unique: true,
+      where: "status = 'active'",
+    },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "einvoice_units_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * One e-invoice per issue of an ERP invoice or credit note (ADR-0542, ADR-0543): the document this
+ * platform built (and, in Saudi Arabia, signed), what the authority answered, and where it stands.
+ *
+ * `document_xml` is what was submitted, never rewritten; `authority_xml` is ZATCA's cleared document,
+ * which is the one the buyer must be given for a standard invoice. `icv` is the unit's counter, unique
+ * per unit, so a retry resubmits the stored document rather than taking a new link. A rejected
+ * document keeps its place in the chain — its counter and hash are spent — and a new issue of the same
+ * invoice is a new row; at most one row per source is anything but rejected.
+ */
+export const META_EINVOICE_DOCUMENTS: TableDefinition = {
+  schema: "meta",
+  name: "einvoice_documents",
+  columns: [
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "document_id", type: "TEXT", notNull: true, check: "document_id ~ '^edoc_[0-9a-f]{32}$'" },
+    { name: "unit_id", type: "TEXT", notNull: true, check: "unit_id ~ '^[a-z0-9][a-z0-9-]{0,62}$'" },
+    { name: "source_id", type: "TEXT", notNull: true, check: "char_length(source_id) BETWEEN 1 AND 200" },
+    { name: "source_number", type: "TEXT", notNull: true, check: "char_length(source_number) BETWEEN 1 AND 200" },
+    {
+      name: "document_kind",
+      type: "TEXT",
+      notNull: true,
+      check: "document_kind IN ('zatca_standard', 'zatca_simplified', 'pint_ae')",
+    },
+    { name: "document_type", type: "TEXT", notNull: true, check: "document_type IN ('invoice', 'credit_note')" },
+    { name: "icv", type: "BIGINT", check: "icv >= 1" },
+    { name: "document_uuid", type: "UUID", notNull: true },
+    { name: "previous_invoice_hash", type: "TEXT", check: "previous_invoice_hash ~ '^[A-Za-z0-9+/=]{1,200}$'" },
+    { name: "invoice_hash", type: "TEXT", check: "invoice_hash ~ '^[A-Za-z0-9+/=]{1,200}$'" },
+    { name: "document_xml", type: "TEXT", notNull: true, check: "char_length(document_xml) >= 1" },
+    { name: "authority_xml", type: "TEXT", check: "char_length(authority_xml) >= 1" },
+    { name: "qr", type: "TEXT", check: "qr ~ '^[A-Za-z0-9+/=]+$' AND char_length(qr) <= 700" },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      check: "status IN ('pending', 'cleared', 'reported', 'accepted', 'rejected')",
+    },
+    {
+      name: "messages",
+      type: "JSONB",
+      notNull: true,
+      default: "'[]'::jsonb",
+      check: "jsonb_typeof(messages) = 'array'",
+    },
+    { name: "attempts", type: "INTEGER", notNull: true, default: "0", check: "attempts >= 0" },
+    { name: "last_attempt_at", type: "TIMESTAMPTZ" },
+    { name: "last_failure", type: "TEXT", check: "char_length(last_failure) BETWEEN 1 AND 500" },
+    { name: "report_deadline_at", type: "TIMESTAMPTZ" },
+    { name: "decided_at", type: "TIMESTAMPTZ" },
+    { name: "created_by", type: "TEXT", check: "char_length(created_by) BETWEEN 1 AND 200" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["tenant_id", "document_id"],
+  indexes: [
+    {
+      name: "uq_einvoice_documents_unit_icv",
+      columns: ["tenant_id", "unit_id", "icv"],
+      unique: true,
+      where: "icv IS NOT NULL",
+    },
+    {
+      name: "uq_einvoice_documents_live_source",
+      columns: ["tenant_id", "source_id"],
+      unique: true,
+      where: "status <> 'rejected'",
+    },
+    { name: "idx_einvoice_documents_pending", columns: ["tenant_id", "created_at"], where: "status = 'pending'" },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "einvoice_documents_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+// ── E-invoicing ── end ───────────────────────────────────────────────────────────────────────────
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -14015,6 +14169,8 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_AGENT_RUNS,
   META_TENANT_INDUSTRY_PACKS,
   META_BILLING_TRIAL_STARTS,
+  META_EINVOICE_UNITS,
+  META_EINVOICE_DOCUMENTS,
 ];
 
 /**

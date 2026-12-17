@@ -39,6 +39,7 @@ import { installProcessLifecycle } from "../src/process-lifecycle.js";
 
 /** The time a shutdown may spend past the listener's grace on the drains and the pool's close. */
 const SHUTDOWN_DRAIN_ALLOWANCE_MS = 2_000;
+import { einvoiceCommand } from "../src/einvoice-command.js";
 import { formatRekeyColumnKeys, formatRekeyResult, formatRekeySurvey, formatRewrapKek } from "../src/rekey.js";
 import { formatSetCredentialReport, runSetCredential } from "../src/set-credential.js";
 import { billWithholdingBackfillCommand } from "../src/bill-withholding-backfill-command.js";
@@ -344,6 +345,13 @@ async function main(): Promise<number> {
   // environment only.
   if (argv[0] === "stripe-catalog") {
     return runStripeCatalogCommand(argv.slice(1), {
+      env: process.env,
+      stdout: (text) => process.stdout.write(text),
+      stderr: (text) => process.stderr.write(text),
+    });
+  }
+  if (argv[0] === "einvoice") {
+    return einvoiceCommand(argv.slice(1), {
       env: process.env,
       stdout: (text) => process.stdout.write(text),
       stderr: (text) => process.stderr.write(text),

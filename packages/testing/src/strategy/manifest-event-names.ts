@@ -230,8 +230,10 @@ const ALL_PACKS: readonly string[] = [
  * `erp.lead_created`, `erp.sales_order_fulfilled` and `erp.work_order_completed` each landed on a
  * name the emitter already produces — `quote.sent`, `lead.created`, `salesorder.fulfilled`,
  * `workorder.completed` — so they needed a correction and not an adjudication. **27 of the 55
- * instances** were cleared that way. These nine (over 28 instances) are the residue, and the three
- * that name every pack are core's, inherited by all seven.
+ * instances** were cleared that way. These eight (over 21 instances) are the residue, and the two
+ * that name every pack are core's, inherited by all seven. A ninth, `erp-core-einvoice-submission`
+ * (`erp.invoice_issued`, seven instances), left the population in ADR-0542: the e-invoice job is
+ * scheduled now, because submission is a queue it drains rather than a reaction to one event.
  */
 export const MANIFEST_EVENT_NAME_DECLARATIONS: readonly EventNameDeclaration[] =
   z.array(EventNameDeclarationSchema).parse([
@@ -242,14 +244,6 @@ export const MANIFEST_EVENT_NAME_DECLARATIONS: readonly EventNameDeclaration[] =
       reason: "witness_named_differently",
       witness: "payment.completed",
       note: "Payment's lifecycle is pending → completed / failed / refunded, so `payment.received` is producible nowhere and nothing producible anywhere ends in `.received` but `purchaseorder.received`. Deliberately not repointed: a payment being *received* is money arriving, and `completed` is the processing of it clearing — a received payment may still fail, so firing the invoice-to-paid signal on `completed` is the stricter and probably correct moment, but it is a domain decision and not a rename. (`perishablelot.received` looks like a second candidate and is not producible either: `received` is PerishableLot's *initial* state, reached by a create, so the emitted name is `perishablelot.created`.)",
-    },
-    {
-      jobId: "erp-core-einvoice-submission",
-      eventName: "erp.invoice_issued",
-      packs: [...ALL_PACKS],
-      reason: "witness_named_differently",
-      witness: "invoice.sent",
-      note: "Invoice's lifecycle is draft → sent → overdue / paid / void, and nothing producible in any of the seven packs ends in `.issued` at all. `sent` is the act an e-invoice submission belongs to — the clearance portal is called on issue, which this manifest spells as sending — but 'issued' and 'sent' are separate events in several tax regimes (ZATCA clearance precedes delivery), so repointing is a decision about which one the integration owns.",
     },
     {
       jobId: "erp-core-payroll-disbursement",

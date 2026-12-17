@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**89 packages + 3 apps, 154 meta-schema tables, 25,820 tests**, all green, no
+**90 packages + 3 apps, 156 meta-schema tables, 25,820 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (all 90 members
@@ -4088,7 +4088,7 @@ packages exist at only one layer, noted below where that is true.
 ### Substrate (the kernel itself)
 
 - **`kernel`** — the meta-schema and manifest compiler. Four areas: `bootstrap/`
-  (`META_TABLES`, the catalog of **154** platform Postgres tables, plus deterministic DDL
+  (`META_TABLES`, the catalog of **156** platform Postgres tables, plus deterministic DDL
   emit), `ddl/` (the DDL *vocabulary* — `resolvedFields`, field→Postgres types, built-in
   traits, column naming, default rendering, identifier quoting, structural entity diff;
   it does **not** emit entity tables, `operate-runtime-pg` does — ADR-0284),
@@ -8767,12 +8767,12 @@ Recurring patterns enforced by zod `superRefine`:
 
 ## Meta-schema
 
-`packages/kernel/src/bootstrap/meta-schema.ts` is the central catalog of **154**
+`packages/kernel/src/bootstrap/meta-schema.ts` is the central catalog of **156**
 platform-level Postgres tables. Each new package adds tables there and updates
 `meta-schema.test.ts` (count, sorted expected-names list, column assertions).
 
 **A fresh database holds one more table than the catalog does**, and it is not a stale count:
-`information_schema` reports 155 `meta` base tables against `META_TABLES`' 154, because
+`information_schema` reports 157 `meta` base tables against `META_TABLES`' 156, because
 `_meta_migrations` is created by `kernel-pg`'s applier for its own per-statement hash bookkeeping and
 is deliberately not emitted from the catalog. Verified. Count the catalog, not the database.
 
@@ -16868,6 +16868,38 @@ per-company pack's `unique` declarations are not enforced (a duplicate GTIN is 2
 `pg-columns`), because `document-indexes` builds only the `--pack` manifest's indexes — true of every
 pack ADR-0523 sells. Open: track-and-trace clients, pharmacovigilance, pharma notices, jobs per
 company, per-lot `StockLevel`.
+
+<!-- E-invoicing (ADR-0542, ADR-0543) — begin -->
+**Saudi and UAE invoices are e-invoiced (ADR-0542, ADR-0543).** Off by default: `--einvoicing` plus
+`EINVOICE_SECRET` (environment only). `@crossengin/einvoicing` (89th package, pure) builds ZATCA
+Phase 2 UBL (388/381/383, ICV + previous-invoice hash, C14N 1.1 hash, secp256k1 XAdES stamp, QR TLV)
+and PINT AE (`urn:peppol:pint:billing-1@ae-1`). Two tables: `meta.einvoice_units` (one active per
+tenant; jurisdiction `SA`/`AE`, environment, endpoint, certificate, the chain head, and the private
+key / CSID tokens / ASP token **sealed** with AES-256-GCM under HKDF(`EINVOICE_SECRET`, tenant id),
+AAD = tenant, unit, field) and `meta.einvoice_documents` (one live document per invoice). The chain
+is serialised by `SELECT … FOR UPDATE` on the unit row in the issuing transaction: a refusal spends no
+counter, a rejected document keeps its link, and submission happens after commit in any order (ZATCA's
+Guideline: generation order matters, submission order does not). `POST /v1/einvoicing/invoices/{id}/issue`
+reads the invoice as the caller, issues, clears a standard (B2B) document before dispatching
+`invoice.send`, and reports a simplified (B2C) one after; UAE documents go to the ASP through an
+`AspTransport` seam (`ReferenceAspTransport`: `POST {endpoint}/documents`, Bearer, `Idempotency-Key` =
+document UUID). A write guard (`OperateRuntimeOptions.additionalWriteGuards`) refuses `sent`
+until the e-invoice allows it (`einvoice_issue_required`, `einvoice_clearance_pending`), voiding an
+e-invoiced invoice (`einvoice_void_refused`: credit note instead) and editing one
+(`einvoice_document_frozen`), only on a tenant with an active unit. A rejection is a visible state with
+the authority's messages plus an ADR-0500 notice; `erp-core-einvoice-submission` is now scheduled every
+15 minutes and drains pending documents (non-retryable `einvoice_reporting_overdue` past ZATCA's 24
+hours). `operate-server einvoice onboard-zatca|register-asp|status|submit-pending` (OTP from `ZATCA_OTP`,
+ASP token from `EINVOICE_ASP_TOKEN`) onboards a unit; the invoice page shows an E-invoice panel with the
+QR, messages and XML downloads, and Settings gains an E-invoicing section. Account gains VAT number,
+registration and address fields, InvoiceLine `item_type`/`classification_code`, TaxCode
+`vat_category`/`exemption_code`. Verified live on PG 16 as `crossengin_app` against local fakes only
+(onboarding, clearance, reporting, rejection, credit notes, outages drained by the job, concurrent
+issues with consecutive ICVs); live XML cross-checked with lxml C14N and the official PINT AE
+schematron. Not verified: ZATCA's SDK validator, ZATCA's real sandbox, any real ASP. Open (ADRs):
+CSID renewal, a debit-note document, B2C in the UAE, receiving supplier e-invoices, retention of
+cleared XML after a tenant's erasure, and Egypt's ETA (not built).
+<!-- E-invoicing — end -->
 
 ### Demoted, with the measurement that demoted them
 

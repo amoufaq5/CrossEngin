@@ -342,6 +342,13 @@ export interface OperateRuntimeOptions {
   /** Runtime data invariants checked before each write (e.g. balanced journal postings). */
   readonly writeGuards?: readonly WriteGuard[];
   /**
+   * Guards appended after the resolved ones — additive, `additionalWriteEffects`' shape. A deployment
+   * subsystem that owns a rule about entity records it does not compile (e-invoicing's "an invoice is
+   * sent only once its e-invoice allows it", ADR-0542) adds its guard here rather than replacing the
+   * manifest's inferred guards.
+   */
+  readonly additionalWriteGuards?: readonly WriteGuard[];
+  /**
    * Accepts knowingly that a document may be marked settled while completed payments do not cover
    * its total — the state in which the aging subledger reports nothing open and the GL control
    * account still carries the residual, with nothing reconciling the two.
@@ -1619,9 +1626,11 @@ export function compileOperateServer(
     // comment wanted; the same narrow function called twice was not.
     classifiedFields: classifiedFieldIndex,
     writeMaskMode: options.writeMaskMode ?? "explicit_only",
-    writeGuards:
-      options.writeGuards ??
-      defaultWriteGuards(manifest, options.allowUncoveredSettlement ?? false, effectWiring.stamps, settingsScope?.store, options.clock),
+    writeGuards: [
+      ...(options.writeGuards ??
+        defaultWriteGuards(manifest, options.allowUncoveredSettlement ?? false, effectWiring.stamps, settingsScope?.store, options.clock)),
+      ...(options.additionalWriteGuards ?? []),
+    ],
     writeEffects: [...effectWiring.effects, ...(options.additionalWriteEffects ?? [])],
     writeSurfaces,
     lifecycleStateFields: lifecycleStateFieldIndex(manifest),

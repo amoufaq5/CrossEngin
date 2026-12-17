@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/Badge";
+import { EinvoicePanel } from "@/components/EinvoicePanel";
 import { FieldInput } from "@/components/FieldInput";
 import { ReferenceLabel } from "@/components/ReferenceLabel";
 import { Topbar } from "@/components/Topbar";
@@ -336,6 +337,10 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
               ))}
             </dl>
           </div>
+        )}
+
+        {record !== null && !editing && entity.name === "Invoice" && (
+          <EinvoicePanel invoiceId={id} invoiceState={currentState} onChanged={load} />
         )}
 
         {record !== null && !editing && reverseReferences(schema, entity.name).map((rel) => (

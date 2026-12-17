@@ -1063,6 +1063,82 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The lines in the spread add up to more than the payment's cash not yet on a line.",
     "Record smaller amounts, or leave a line out and match it separately.",
   ),
+  // ── E-invoicing (ADR-0542, ADR-0543) ── begin
+  "einvoicing_unavailable": unavailable("E-invoicing"),
+  "einvoice_unit_absent": e(
+    "This workspace has no active e-invoicing unit, so no e-invoice can be issued.",
+    "Ask your operator to onboard a ZATCA unit or register your UAE service provider with 'operate-server einvoice'.",
+  ),
+  "einvoice_unit_not_ready": e(
+    "The e-invoicing unit is not ready to sign: it holds no production certificate yet.",
+    "Ask your operator to finish onboarding the unit.",
+  ),
+  "einvoice_rejected": e(
+    "The tax authority rejected this e-invoice; its messages are on the invoice.",
+    "Correct the invoice as the messages say and issue it again. If it was already sent, issue a credit note and a new invoice.",
+  ),
+  "einvoice_state_unsupported": e("An invoice in this state is not e-invoiced.", "Issue a draft, sent, overdue or paid invoice."),
+  "einvoice_invoice_incomplete": e("The invoice has no number or no issue date.", "Set both, then issue it again."),
+  "einvoice_currency_unsupported": e(
+    "An e-invoice here is issued in the local currency only (SAR in Saudi Arabia, AED in the UAE).",
+    "Raise the invoice in the local currency.",
+  ),
+  "einvoice_no_lines": e("The invoice has no lines, so there is nothing to state.", "Add its lines, then issue it."),
+  "einvoice_too_many_lines": e("The invoice has more lines than one e-invoice states.", "Split it into several invoices."),
+  "einvoice_credit_reference_required": e(
+    "A credit note must name the invoice it credits.",
+    "Set 'credit note of' to the original invoice.",
+  ),
+  "einvoice_credit_reason_required": e("A credit note must state why it is issued.", "Write the reason in the credit note's notes."),
+  "einvoice_seller_incomplete": e(
+    "Your company's e-invoicing details are incomplete: the response names the missing fields.",
+    "Fill them in under Settings (VAT number, registration and national address).",
+  ),
+  "einvoice_buyer_incomplete": e(
+    "The customer's account is missing details an e-invoice must state: the response names them.",
+    "Complete the customer's address (and, in the UAE, its emirate) on the account.",
+  ),
+  "einvoice_amount_unreadable": e("An amount on the invoice or a line could not be read as a number.", "Correct the figure."),
+  "einvoice_tax_code_unreadable": e("A line names a tax code that could not be read.", "Check the line's tax code."),
+  "einvoice_vat_category_required": e(
+    "A zero-rated, exempt or out-of-scope line must say which, with its exemption reason.",
+    "Name a tax code with its VAT category (Z, E or O) and exemption code on the line.",
+  ),
+  "einvoice_vat_category_unsupported": e(
+    "A line's VAT category is one this country's e-invoice cannot state (a UAE reverse charge on a Saudi invoice).",
+    "Use a tax code meant for this country.",
+  ),
+  "einvoice_line_classification_required": e(
+    "A UAE e-invoice classifies every line as goods or services, with its code.",
+    "Set each line's item type and its HS code (goods) or service accounting code (services).",
+  ),
+  "einvoice_totals_mismatch": e(
+    "The invoice's totals differ from what its lines add up to, and the e-invoice must state what the ledger posts.",
+    "Correct the lines or the totals so they agree, then issue it again.",
+  ),
+  "einvoice_invalid": e(
+    "The e-invoice would break the authority's rules; the response lists each one.",
+    "Correct the invoice as the rules say, then issue it again.",
+  ),
+  "einvoice_issue_in_progress": e("This invoice is being issued by another request.", RETRY),
+  "einvoice_document_not_found": e("No such e-invoice document.", "Open the invoice and download it from its e-invoice panel."),
+  "einvoice_issue_required": e(
+    "This workspace e-invoices its invoices, so an invoice is sent by issuing its e-invoice.",
+    "Use 'Issue e-invoice and send' on the invoice instead of the send action.",
+  ),
+  "einvoice_clearance_pending": e(
+    "A Saudi standard invoice is sent only once ZATCA has cleared it, and this one is not cleared yet.",
+    "Use 'Retry' on the invoice's e-invoice panel.",
+  ),
+  "einvoice_void_refused": e(
+    "An e-invoiced invoice cannot be voided: the tax authority already holds it.",
+    "Issue a credit note naming it, and e-invoice the credit note.",
+  ),
+  "einvoice_document_frozen": e(
+    "This invoice has been e-invoiced, and its e-invoice states its figures as they were signed.",
+    "Correct it with a credit note instead of editing it.",
+  ),
+  // ── E-invoicing ── end
   "bank_combine_invalid": e(
     "Those payments cannot be recorded together on this line as given.",
     "Name each payment once, each in the line's currency and direction (received payments for money in, sent ones for money out).",

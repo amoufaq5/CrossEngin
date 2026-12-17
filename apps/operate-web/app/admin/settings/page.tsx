@@ -44,6 +44,22 @@ const MONTHS = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
 ];
+// The seller details an e-invoice states (ADR-0542, ADR-0543); the server validates each on save.
+const EINVOICING_FIELDS: ReadonlyArray<{ key: string; label: string; hint?: string }> = [
+  { key: "sellerName", label: "Seller name on e-invoices", hint: "blank uses the legal name" },
+  { key: "vatNumber", label: "VAT number (15 digits)" },
+  { key: "registrationScheme", label: "Registration scheme (SA: CRN, MOM, MLS, 700, SAG, OTH)" },
+  { key: "registrationId", label: "Registration number (SA)" },
+  { key: "tradeLicence", label: "Trade licence (UAE)" },
+  { key: "tradeLicenceAuthority", label: "Licence authority (UAE)" },
+  { key: "street", label: "Street" },
+  { key: "buildingNumber", label: "Building number (SA, 4 digits)" },
+  { key: "district", label: "District (SA)" },
+  { key: "city", label: "City" },
+  { key: "postalCode", label: "Postal code (SA, 5 digits)" },
+  { key: "emirate", label: "Emirate (UAE: AUH, DXB, SHJ, AJM, UAQ, RAK, FUJ)" },
+  { key: "iban", label: "IBAN (UAE)" },
+];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 type Company = Record<string, string>;
@@ -74,6 +90,7 @@ export default function SettingsPage() {
   const [company, setCompany] = useState<Company>({});
   const [defaults, setDefaults] = useState<StrMap>({});
   const [finance, setFinance] = useState<StrMap>({});
+  const [einvoicing, setEinvoicing] = useState<StrMap>({});
   const [jurisdictions, setJurisdictions] = useState<JurisdictionRow[]>([]);
   const [features, setFeatures] = useState<FeatureRow[]>([]);
   const [newFeature, setNewFeature] = useState("");
@@ -98,12 +115,14 @@ export default function SettingsPage() {
           company?: Company;
           defaults?: Record<string, unknown>;
           finance?: Record<string, unknown>;
+          einvoicing?: Record<string, unknown>;
           features?: Record<string, boolean>;
           numbering?: Record<string, { format?: string; start?: number; resetPeriod?: string }>;
         };
         setCompany(s.company ?? {});
         setDefaults(toStrMap(s.defaults));
         setFinance(toStrMap(s.finance));
+        setEinvoicing(toStrMap(s.einvoicing));
         const jmap = (s.finance?.["taxAccountsByJurisdiction"] ?? {}) as Record<string, unknown>;
         setJurisdictions(
           Object.entries(jmap)
@@ -157,6 +176,10 @@ export default function SettingsPage() {
       const jmap = jurisdictionRowsToMap(jurisdictions);
       if (Object.keys(jmap).length > 0) fin["taxAccountsByJurisdiction"] = jmap;
       if (Object.keys(fin).length > 0) payload["finance"] = fin;
+
+      const einv: StrMap = {};
+      for (const [k, v] of Object.entries(einvoicing)) if (v.trim() !== "") einv[k] = v.trim();
+      if (Object.keys(einv).length > 0) payload["einvoicing"] = einv;
 
       if (features.length > 0) {
         const map: Record<string, boolean> = {};
@@ -289,6 +312,17 @@ export default function SettingsPage() {
                 </div>
               )}
             </div>
+          </Section>
+
+          <Section title="E-invoicing">
+            <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+              {EINVOICING_FIELDS.map((f) => (
+                <Text label={f.label} value={einvoicing[f.key] ?? ""} onChange={(v) => setD(setEinvoicing, f.key, v)} key={f.key} />
+              ))}
+            </div>
+            <p className="mt-3 text-xs text-ink-faint">
+              What a Saudi (ZATCA) or UAE (PINT AE) e-invoice states about you as the seller. Used only once an operator has onboarded an e-invoicing unit for this workspace; until then invoices are sent as before.
+            </p>
           </Section>
 
           <Section title="Feature toggles">
@@ -427,7 +461,7 @@ function buildDefaults(d: StrMap): Record<string, unknown> {
 }
 
 /** Sections this form owns outright: what it shows is what is saved, so clearing a field removes it. */
-const FORM_SECTIONS = ["company", "defaults", "finance", "features", "numbering"] as const;
+const FORM_SECTIONS = ["company", "defaults", "finance", "einvoicing", "features", "numbering"] as const;
 
 /** {jurisdiction, code} rows ⇄ the taxAccountsByJurisdiction record. */
 function jurisdictionRowsToMap(rows: readonly JurisdictionRow[]): Record<string, string> {

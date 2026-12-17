@@ -1124,6 +1124,104 @@ the `document-indexes` step names it as stale and prints the statement; it is, a
 `DROP INDEX "meta"."operate_entity_records_rt_uq_fdfea9c8c451971b";` (the schema is `--schema`'s,
 `meta` by default). On `--store pg-columns`, `DROP INDEX IF EXISTS "public"."payment_bank_statement_line_id_uniq";`.
 
+## E-invoicing (Saudi Arabia and the UAE, ADR-0542, ADR-0543)
+
+Off by default. With `--einvoicing` on the api command and `EINVOICE_SECRET` set, an invoice of a
+workspace that has an **active e-invoicing unit** is sent only once its e-invoice allows it:
+
+- **Saudi Arabia (ZATCA "FATOORA" Phase 2).** A buyer with a VAT number gets a *standard* tax invoice,
+  which ZATCA must **clear** before the invoice is sent; the GL posts at that moment, as it always
+  does at send. A buyer without one gets a *simplified* invoice, which is signed, sent and then
+  **reported** to ZATCA (within 24 hours). Every document of a unit is one chain: a counter (ICV) and
+  the previous document's hash, kept even across rejections.
+- **UAE (PINT AE through an Accredited Service Provider).** The invoice is sent and its PINT AE XML
+  is handed to your ASP, which delivers it over Peppol and reports it to the FTA.
+
+On the invoice's page, **E-invoice → Issue e-invoice** does this (or `POST
+/v1/einvoicing/invoices/{id}/issue`). It shows the result, ZATCA's or the ASP's messages when one is
+rejected, the QR code a Saudi invoice must carry, and the submitted and cleared XML to download. A
+rejected e-invoice is a visible state with the authority's messages, and the workspace's
+administrators get a notice. A cleared or reported invoice cannot be voided or edited: correct it
+with a credit note (Document type *Credit note*, *Credit note of* the original, the reason in
+*Notes*), which is e-invoiced the same way. A document ZATCA or the ASP could not be reached for is
+kept pending and retried every 15 minutes by the `erp-core-einvoice-submission` job (on with
+`--workflow-workers --schedule-ms … --schedule-all-tenants`, as in the shipped compose).
+
+Before the first invoice, fill **Settings → E-invoicing** (`einvoicing` in `PUT /v1/admin/settings`):
+the legal name (`company.legalName`), VAT number, and the address ZATCA or the FTA requires — for
+Saudi Arabia the CRN (or other registration), street, 4-digit building number, district, city and
+5-digit postal code; for the UAE the trade licence and its issuing authority, emirate and IBAN.
+Customers need a VAT number and address on the account for a standard invoice, tax codes need a VAT
+category (`S`, `Z`, `E`, `O`, and `AE` for UAE reverse charge) with an exemption code where the rate
+is zero, and UAE goods lines need an HS code (`classification_code`).
+
+The secret and the keys:
+
+- `EINVOICE_SECRET` (32+ random bytes, environment only) seals each unit's private key, CSIDs and ASP
+  token at rest under a key derived per tenant. Losing or changing it makes every sealed key
+  unopenable, so each unit must be onboarded again with a new CSID. Back it up with the database
+  backup's key material, not beside the dump.
+- Nothing secret is ever on a command line: the one-time password comes from `ZATCA_OTP`, the ASP's
+  token from `EINVOICE_ASP_TOKEN`.
+
+### Going live in Saudi Arabia
+
+1. Set `EINVOICE_SECRET` in `deploy/.env`, add `--einvoicing` to the api command, `docker compose up -d`.
+   The boot line `[einvoicing] on: …` confirms it.
+2. Fill the workspace's e-invoicing settings (above). The VAT number is the 15-digit number starting
+   and ending with 3.
+3. **Try it against ZATCA's developer portal (sandbox) first.** Its base URL is published on ZATCA's
+   developer portal (it was `https://gw-fatoora.zatca.gov.sa/e-invoicing/developer-portal`; check it
+   there). The sandbox accepts its documented test OTP.
+4. **Simulation, then production, need a real OTP:** sign in to the FATOORA portal
+   (`https://fatoora.zatca.gov.sa`) with the taxpayer's ERAD credentials, choose *Onboard new
+   solution unit/device*, and generate one OTP for this unit. It is valid for **one hour**.
+5. From a shell on the host, within that hour:
+   ```
+   docker compose exec -e ZATCA_OTP=<the six digits> api node apps/operate-server/dist/bin/operate-server.js \
+     einvoice onboard-zatca --tenant <tenant id> --unit egs-1 --environment simulation \
+     --endpoint <the simulation base URL from the portal> --common-name EGS-1 \
+     --serial "1-CrossEngin|2-ERP|3-<your serial>" --branch "<branch name or 10-digit group TIN>" \
+     --invoice-types 1100 --location "<national short address>" --industry "<business category>"
+   ```
+   It generates the key, sends the CSR, passes ZATCA's six compliance checks (standard and
+   simplified invoice, credit note and debit note) and obtains the production CSID. `--invoice-types
+   1100` is both standard and simplified; `1000` standard only, `0100` simplified only. If a step
+   fails it says which; run it again (with a fresh OTP if the compliance CSID step is the one that
+   failed) and it resumes.
+6. `… einvoice status --tenant <tenant id>` shows the unit and its chain head. Issue one invoice,
+   check it in the FATOORA portal, then repeat steps 4–5 with `--environment production` and the
+   production base URL for the unit that will issue real invoices. A unit's environment is fixed; a
+   production unit is a separate onboarding.
+7. A CSID expires. Renew it before it does by onboarding a new unit (renewal through the API is not
+   built yet).
+
+### Going live in the UAE
+
+1. **Choose an Accredited Service Provider** from the Ministry of Finance's published list. The
+   Ministry's own guidance asks you to weigh: how long they have provided e-invoicing and Peppol
+   services, whether the platform is their own, how they integrate (this ERP sends one PINT AE XML
+   document per invoice over HTTPS), retention of your e-invoices, security certifications, support
+   SLAs, and price — every ASP must include 100 free exchanges a year.
+2. Dates (Ministerial Decision 244 of 2025 as amended by 66 of 2026): a business with revenue of AED
+   50 million or more appoints an ASP by 30 October 2026 and goes live on 1 January 2027; a smaller
+   business appoints by 31 March 2027 and goes live on 1 July 2027.
+3. **The ASP's API is not standardised**, so this release speaks a reference protocol: `POST
+   {endpoint}/documents` with the XML, `Authorization: Bearer <token>`, `Idempotency-Key: <document
+   UUID>` and `X-Document-Number`, answering 2xx when accepted and 4xx with `{"messages": [...]}`
+   when rejected. Ask your ASP whether they support it; if not, their API needs an adapter (one class
+   implementing `AspTransport` in `apps/operate-server/src/einvoice-clients.ts`).
+4. Register the unit:
+   ```
+   docker compose exec -e EINVOICE_ASP_TOKEN=<the ASP's API token> api node apps/operate-server/dist/bin/operate-server.js \
+     einvoice register-asp --tenant <tenant id> --unit asp-1 --environment production --endpoint <the ASP's base URL>
+   ```
+5. Fill the workspace's settings (trade licence, emirate, IBAN), give customers a TRN and emirate,
+   and give goods lines an HS code. Only invoices in AED are e-invoiced, and a buyer without a TRN is
+   refused (B2C is not built).
+
+`einvoice submit-pending --tenant <id>` retries pending documents now, as the job would.
+
 ## Answering a subject access request (GDPR Articles 15 and 20)
 
 Erasure is not the only data-subject right with a route. `--subject-access-role <role>` mounts

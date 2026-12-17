@@ -241,6 +241,38 @@ export const InventorySettingsSchema = z
 
 export type InventorySettings = z.infer<typeof InventorySettingsSchema>;
 
+/**
+ * The seller's e-invoicing identity (ADR-0542, ADR-0543): what a Saudi tax invoice states about the
+ * seller (BR-KSA-08 / 09 / 37 / 39 / 40) and what a UAE PINT AE invoice states (IBT-031, BTAE-15,
+ * IBT-035..040). Read only when the tenant holds an active e-invoicing unit, which is what turns
+ * e-invoicing on; the jurisdiction comes from that unit, never from here, so a setting cannot claim
+ * a registration the tenant does not hold.
+ */
+export const EinvoicingSettingsSchema = z
+  .object({
+    /** The registered name (IBT-027). Defaults to `company.legalName`, then `company.name`. */
+    sellerName: z.string().min(1).max(200).optional(),
+    /** Saudi VAT number (15 digits, first and last `3`) or UAE TRN (15 digits). */
+    vatNumber: z.string().regex(/^[0-9]{15}$/).optional(),
+    /** Saudi seller id scheme (CRN, MOM, MLS, 700, SAG, OTH). */
+    registrationScheme: z.enum(["CRN", "MOM", "MLS", "700", "SAG", "OTH"]).optional(),
+    registrationId: z.string().regex(/^[A-Za-z0-9]{1,50}$/).optional(),
+    /** UAE trade licence number (BTAE-15) and its issuing authority. */
+    tradeLicence: z.string().min(1).max(100).optional(),
+    tradeLicenceAuthority: z.string().min(1).max(100).optional(),
+    street: z.string().min(1).max(200).optional(),
+    buildingNumber: z.string().regex(/^[0-9]{4}$/).optional(),
+    district: z.string().min(1).max(127).optional(),
+    city: z.string().min(1).max(127).optional(),
+    postalCode: z.string().regex(/^[0-9]{5}$/).optional(),
+    emirate: z.enum(["AUH", "DXB", "SHJ", "AJM", "UAQ", "RAK", "FUJ"]).optional(),
+    /** The seller's IBAN, stated on a UAE invoice paid by credit transfer (IBT-084). */
+    iban: z.string().regex(/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/).optional(),
+  })
+  .strict();
+
+export type EinvoicingSettings = z.infer<typeof EinvoicingSettingsSchema>;
+
 export const TenantSettingsSchema = z
   .object({
     company: CompanyProfileSchema.optional(),
@@ -256,6 +288,8 @@ export const TenantSettingsSchema = z
     notifications: NotificationSettingsSchema.optional(),
     /** Stock policy read by the inventory postings and the three-way match. */
     inventory: InventorySettingsSchema.optional(),
+    /** The seller's e-invoicing identity (ADR-0542, ADR-0543). */
+    einvoicing: EinvoicingSettingsSchema.optional(),
   })
   .strict();
 

@@ -30,6 +30,7 @@ import {
   type AgentProposalWiring,
 } from "./agent-proposals.js";
 import { buildBankStatementRoutes } from "./bank-statement-routes.js";
+import { buildEinvoiceRoutes, type EinvoiceRoutesWiring } from "./einvoice-routes.js";
 import { buildOperationDispatcher, type OperationDispatcher } from "./operation-dispatch.js";
 import {
   decideCursorDisclosure,
@@ -64,6 +65,7 @@ import {
   type UnusualEntriesScan,
   type RecordQuerySurface,
   type WriteEffect,
+  type WriteGuard,
   type WriteMaskMode,
   bankLineMatchWired,
 } from "@crossengin/operate-runtime";
@@ -618,6 +620,8 @@ export interface BuildOperateHttpServerOptions {
   readonly regionGuard?: RegionGuardConfig;
   /** Extra after-write effects appended to the defaults (e.g. entity-event → job emission). */
   readonly additionalWriteEffects?: readonly WriteEffect[];
+  /** Extra write guards appended to the defaults (e.g. e-invoicing's send rule, ADR-0542). */
+  readonly additionalWriteGuards?: readonly WriteGuard[];
   /** Optional on-demand job invocation route (POST /v1/meta/jobs/invoke). */
   readonly jobInvoker?: JobInvoker;
   /** Roles permitted to call the job-invoke route; omit to leave it open to any tenant principal. */
@@ -661,6 +665,11 @@ export interface BuildOperateHttpServerOptions {
    * runs it through this gateway's own handlers and is checked against this gateway's own manifest.
    */
   readonly agentProposals?: AgentProposalWiring;
+  /**
+   * E-invoicing's routes (ADR-0542, ADR-0543), built per gateway for the bank routes' reason: they
+   * read and send as the caller through *this* gateway's handlers. Absent when `--einvoicing` is off.
+   */
+  readonly einvoicing?: EinvoiceRoutesWiring;
   /**
    * The per-request rate-limit decision maker. Absent ⇒ `buildOperateGateway` installs
    * `InMemoryRateLimitChecker` at 10,000/window, which is today's behaviour and persists nothing:
@@ -973,9 +982,16 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
         () => bankDispatcherCell.value,
       )
     : [];
+  // E-invoicing (ADR-0542, ADR-0543) ── begin
+  const einvoiceRoutes =
+    options.einvoicing !== undefined ? buildEinvoiceRoutes(options.einvoicing, () => bankDispatcherCell.value) : [];
+  // E-invoicing ── end
   const extraRoutes =
-    options.extraRoutes !== undefined || agentProposalRoutes.length > 0 || bankStatementRoutes.length > 0
-      ? [...(options.extraRoutes ?? []), ...agentProposalRoutes, ...bankStatementRoutes]
+    options.extraRoutes !== undefined ||
+    agentProposalRoutes.length > 0 ||
+    bankStatementRoutes.length > 0 ||
+    einvoiceRoutes.length > 0
+      ? [...(options.extraRoutes ?? []), ...agentProposalRoutes, ...bankStatementRoutes, ...einvoiceRoutes]
       : undefined;
   const gateway = buildOperateGateway(options.manifest, {
     store: options.store,
@@ -1019,6 +1035,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     ...(options.entitlementResolver !== undefined ? { entitlementResolver: options.entitlementResolver } : {}),
     ...(options.billingPortal !== undefined ? { billingPortal: options.billingPortal } : {}),
     ...(options.additionalWriteEffects !== undefined ? { additionalWriteEffects: options.additionalWriteEffects } : {}),
+    ...(options.additionalWriteGuards !== undefined ? { additionalWriteGuards: options.additionalWriteGuards } : {}),
     ...(options.jobInvoker !== undefined ? { jobInvoker: options.jobInvoker } : {}),
     ...(options.jobInvokeRoles !== undefined ? { jobInvokeRoles: options.jobInvokeRoles as never } : {}),
     ...(options.jobInvokeActionRoles !== undefined ? { jobInvokeActionRoles: options.jobInvokeActionRoles } : {}),

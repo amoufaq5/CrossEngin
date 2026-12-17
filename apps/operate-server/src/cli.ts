@@ -668,6 +668,13 @@ export interface ServeOptions {
    * Postgres store and `--platform-admin`, whose role grants the routes.
    */
   readonly industryPacks: boolean;
+  /**
+   * E-invoicing (ADR-0542 Saudi ZATCA, ADR-0543 UAE PINT AE) ── begin. Mounts the e-invoicing routes,
+   * the send guard and the submission job's handler; a tenant is e-invoiced once it holds an active
+   * unit (`operate-server einvoice onboard-zatca | register-asp`). Needs a Postgres store and
+   * `EINVOICE_SECRET` in the environment. ── end
+   */
+  readonly einvoicing: boolean;
   /** Model override for the AI designer (defaults per provider). */
   readonly aiModel: string | null;
   /** Poll interval (ms) for cross-replica manifest-activation invalidation of the per-tenant gateway cache; null disables it (TTL-only). */
@@ -1139,6 +1146,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const aiDesignRoles: string[] = [];
   let perTenantManifests = false;
   let industryPacks = false;
+  let einvoicing = false; // E-invoicing (ADR-0542, ADR-0543)
   let aiModel: string | null = null;
   let manifestRefreshMs: number | null = null;
   let aiMaxUsdPerMonth: number | null = null;
@@ -1953,6 +1961,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       perTenantManifests = true;
     } else if (arg === "--industry-packs") {
       industryPacks = true;
+    } else if (arg === "--einvoicing") {
+      einvoicing = true; // E-invoicing (ADR-0542, ADR-0543)
     } else if (arg === "--ai-model" || arg.startsWith("--ai-model=")) {
       aiModel = takeValue(arg, next, "--ai-model");
       i += consumed();
@@ -2535,6 +2545,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     throw new CliUsageError(
       "--industry-packs requires --platform-admin: assigning a company's pack is a platform operator's act, under that grant",
     );
+  }
+  // E-invoicing (ADR-0542, ADR-0543): its units, documents and chain heads are tables.
+  if (einvoicing && store === "memory") {
+    throw new CliUsageError("--einvoicing requires a Postgres store (--store pg or pg-columns)");
   }
   if ((aiDesign || perTenantManifests) && store === "memory") {
     throw new CliUsageError("--ai-design / --per-tenant-manifests require a Postgres store (--store pg or pg-columns)");
@@ -3545,6 +3559,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     aiDesignRoles: aiDesignRoles.length > 0 ? aiDesignRoles : ["erp_admin", "platform_admin"],
     perTenantManifests: perTenantManifests || aiDesign || industryPacks,
     industryPacks,
+    einvoicing,
     aiModel,
     manifestRefreshMs,
     aiMaxUsdPerMonth,
@@ -4049,6 +4064,7 @@ Subcommands (each takes --help):
   set-credential       Set a user's login password (the bootstrap path; no mail channel)
   ai-pseudonym-lookup  Name the tenant an AI provider's report means by its ctp_ pseudonym
   stripe-catalog       Create the Stripe products and prices module billing reads (STRIPE_API_KEY)
+  einvoice             Onboard a ZATCA unit or register a UAE ASP; submit pending e-invoices
 
 Manifest source (exactly one):
   --pack <name>        Built-in vertical pack: ${BUILTIN_PACK_NAMES.join(", ")}
@@ -4802,6 +4818,11 @@ Options:
                        company a pack extending this deployment's manifest under /v1/platform/
                        tenants/{id}/industry-pack and the company is served it. Implies
                        --per-tenant-manifests; needs --platform-admin and a Postgres store
+  --einvoicing         E-invoicing for Saudi Arabia (ZATCA FATOORA, clearance and reporting) and the
+                       UAE (PINT AE through an accredited service provider): routes under
+                       /v1/einvoicing, an invoice sent only once its e-invoice allows it, and the
+                       erp-core-einvoice-submission job. Needs a Postgres store and EINVOICE_SECRET;
+                       a tenant is onboarded with 'operate-server einvoice' (ADR-0542, ADR-0543)
   --region <id>        This instance's serving region (e.g. eu-central) — with --residency-file,
                        enables data-residency edge routing (redirect/deny by tenant home region)
   --residency-file <file>  Residency directory JSON ({tenants:[{tenantId, profile}]}) mapping each

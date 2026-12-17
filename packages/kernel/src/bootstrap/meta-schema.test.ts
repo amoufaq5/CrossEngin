@@ -326,8 +326,8 @@ describe("no table carries the permissive platform arm any more", () => {
 });
 
 describe("META_TABLES", () => {
-  it("contains 154 tables", () => {
-    expect(META_TABLES).toHaveLength(154);
+  it("contains 156 tables", () => {
+    expect(META_TABLES).toHaveLength(156);
   });
 
   it("each table is in the meta schema with a unique name", () => {
@@ -391,6 +391,8 @@ describe("META_TABLES", () => {
       "dr_failover_executions",
       "dr_readiness_snapshots",
       "ediscovery_requests",
+      "einvoice_documents",
+      "einvoice_units",
       "events",
       "extension_packs",
       "failover_records",

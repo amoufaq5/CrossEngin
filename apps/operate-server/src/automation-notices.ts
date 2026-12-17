@@ -27,6 +27,7 @@ export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
   jobFailed: "automation.job_failed",
   unusualEntries: "automation.unusual_entries",
   billingBand: "automation.billing_band",
+  einvoiceRejected: "automation.einvoice_rejected",
 } as const);
 
 export type AutomationNoticeTemplate =
@@ -53,6 +54,8 @@ const JOB_ID = /^[a-z0-9][a-z0-9_.-]{0,99}$/;
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const COUNT = /^[1-9][0-9]{0,6}$/;
+const EINVOICE_DOCUMENT_ID = /^edoc_[0-9a-f]{32}$/;
+const RECORD_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const FINGERPRINT = new RegExp(`^[0-9a-f]{${FINGERPRINT_HEX.toString()}}$`);
 
 /** A failure code the run did not state, or stated in a shape this module will not repeat to a reader. */
@@ -219,6 +222,27 @@ export function buildBillingBandDispatch(tenantId: string, notice: BillingBandNo
   });
 }
 
+/**
+ * One notice per e-invoice the tax authority rejected (ADR-0542, ADR-0543), to the tenant's
+ * administrators. The correlation id carries the document and the invoice it was issued for — ids, and
+ * nothing from either record — and the inbox links to the invoice, where the authority's messages are.
+ */
+export function buildEinvoiceRejectionDispatch(
+  tenantId: string,
+  doc: { readonly documentId: string; readonly sourceId: string },
+  now: string,
+): DispatchInput {
+  return baseDispatch({
+    tenantId,
+    templateId: AUTOMATION_NOTICE_TEMPLATES.einvoiceRejected,
+    idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.einvoiceRejected}:${doc.documentId}`,
+    correlationId: `${doc.documentId}:${doc.sourceId}`,
+    audience: { kind: "tenant_admins", tenantId },
+    priority: "high",
+    queuedAt: now,
+  });
+}
+
 const MODULE_NAMES: Readonly<Record<string, string>> = Object.freeze({
   erp_core: "ERP Core",
   erp_industry_pack: "Industry pack",
@@ -295,6 +319,11 @@ export const JOB_FAILURE_REMEDIES: Readonly<Record<string, { readonly detail: st
         "The job did part of its work and some writes failed on the server's side; it was retried and gave up. What was written stays written. The run's record in meta.job_runs names each failed record.",
       href: null,
     },
+    einvoice_reporting_overdue: {
+      detail:
+        "A simplified e-invoice is still unreported to ZATCA past the 24-hour window, usually because ZATCA could not be reached or the unit's credentials were refused. The job keeps submitting it; check the unit and the invoice's e-invoice panel.",
+      href: null,
+    },
     tenant_not_writable: {
       detail: "The job did not run because this workspace is suspended, archived or being deleted, and nothing may write to it.",
       href: null,
@@ -324,6 +353,17 @@ export function automationNoticeContent(
         remedy?.detail ??
         `The run stopped with "${code}". Its record in meta.job_runs (run ${runId}) says what happened.`,
       href: remedy?.href ?? null,
+    };
+  }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.einvoiceRejected) {
+    if (parts.length !== 2) return null;
+    const [documentId, sourceId] = parts as [string, string];
+    if (!EINVOICE_DOCUMENT_ID.test(documentId) || !RECORD_ID.test(sourceId)) return null;
+    return {
+      title: "E-invoice rejected by the tax authority",
+      detail:
+        "The tax authority rejected an e-invoice. Open the invoice to read its messages; correct the invoice and issue it again, or, if it was already sent, issue a credit note and a new invoice.",
+      href: `/e/invoices/${sourceId}`,
     };
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.unusualEntries) {

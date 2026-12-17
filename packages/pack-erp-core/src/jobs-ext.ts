@@ -81,9 +81,9 @@ export const TAX_CALCULATION_JOB = job(
 export const EINVOICE_SUBMISSION_JOB = job(
   "erp-core-einvoice-submission",
   "E-invoice submission",
-  "On invoice issue, would submit a compliant e-invoice to a government clearance portal (Peppol/ZATCA/ETA/SAT/UAE FTA) and store the clearance reference. No clearance client ships with the platform — each portal needs its own API client, the tenant's portal registration and signing certificate, and the portal's document format — so no invoice is cleared until a deployment registers a handler for this job.",
-  event("erp.invoice_issued"),
-  { inputDataClass: "commercial_sensitive", alertChannel: "finance-ops" },
+  "Submits the e-invoices still waiting for their authority: Saudi simplified invoices reported to ZATCA within 24 hours of issue, standard invoices whose clearance could not be reached, and UAE invoices sent to the tenant's accredited service provider. Served only when the deployment passes --einvoicing (ADR-0542, ADR-0543).",
+  scheduled("*/15 * * * *"),
+  { concurrencyLimit: 1, inputDataClass: "commercial_sensitive", alertChannel: "finance-ops" },
 );
 
 export const SHIPMENT_TRACKING_SYNC_JOB = job(

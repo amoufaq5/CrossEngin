@@ -677,3 +677,50 @@ export function deriveOidcClientSecretKey(secret: Uint8Array, tenantId: string):
 export function deriveOidcStateKey(secret: Uint8Array, tenantId: string): Uint8Array {
   return deriveOidcKey(secret, tenantId, OIDC_STATE_KEY_DERIVATION_INFO);
 }
+
+/**
+ * The info string for the key a tenant's e-invoicing secrets are sealed under at rest (ADR-0542):
+ * the EGS unit's ECDSA private key, its CSID tokens and their API secrets, and an accredited service
+ * provider's credentials. Its own label for the module header's reason, and its own deployment secret
+ * (`EINVOICE_SECRET`) rather than a reuse of `COLUMN_ENCRYPTION_SECRET`: a deployment that serves no
+ * PHI has no column secret, and the key that signs a tax invoice must not become unreadable because
+ * an unrelated variable was rotated.
+ *
+ * No generation suffix, for `OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO`'s reason: the variable has no
+ * rotation path yet, and a suffix nothing varies would claim one. A rotation is re-onboarding the
+ * unit, which issues a new key and a new certificate anyway.
+ */
+export const EINVOICE_SEALING_KEY_DERIVATION_INFO = "crossengin.einvoice-sealing.v1";
+
+const EINVOICE_SECRET_LABEL = "e-invoicing secret (EINVOICE_SECRET)";
+
+/**
+ * The same validation for the e-invoicing deployment secret, differing only in the variable the
+ * refusal names.
+ *
+ * @throws ColumnSecretRefused `unreplaced_placeholder`, `too_short` or `too_uniform`.
+ */
+export function parseEinvoiceSecret(raw: string): Uint8Array {
+  const bytes = new TextEncoder().encode(raw);
+  refuseWeakSecret(bytes, EINVOICE_SECRET_LABEL);
+  return bytes;
+}
+
+/**
+ * HKDF-SHA256(ikm = secret, salt = tenantId utf8, info = `EINVOICE_SEALING_KEY_DERIVATION_INFO`,
+ * `AEAD_KEY_BYTES`) — tenant-salted, so one tenant's sealed signing key does not open under another
+ * tenant's key even when a row is copied between them.
+ */
+export function deriveEinvoiceSealingKey(secret: Uint8Array, tenantId: string): Uint8Array {
+  refuseWeakSecret(secret, EINVOICE_SECRET_LABEL);
+  requireDerivationArguments(tenantId, DEFAULT_KEY_GENERATION);
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      secret,
+      new TextEncoder().encode(tenantId),
+      new TextEncoder().encode(EINVOICE_SEALING_KEY_DERIVATION_INFO),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}

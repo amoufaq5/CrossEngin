@@ -881,6 +881,7 @@ import {
 } from "./stripe-usage-sync.js";
 import { PostgresJobInvoker, buildActionRoleMap, mergeActionRoleMaps } from "./job-invoke.js";
 import { buildErpJobProviders, erpJobCoverage, type JobAccessResolver } from "./erp-job-handlers.js";
+import { buildEinvoicing } from "./einvoice-wiring.js"; // E-invoicing (ADR-0530, ADR-0531)
 import {
   buildEcbRatesSource,
   buildOpenExchangeRatesSource,
@@ -2444,9 +2445,31 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // a run for a declaration nothing in this binary serves would sit `pending` in `meta.job_runs` for
   // ever, which is what every producer did for every declaration until handlers existed (P1.6
   // measured 148 such rows per tenant per day from `--schedule-ms` alone on `erp-core`).
+  // ── E-invoicing (ADR-0542, ADR-0543) ── begin
+  // The store ADR-0500's automation notices write through when the shared notification store is not
+  // built: one construction for both automation producers (an e-invoice rejection and a failed job).
+  let automationNoticeStoreMemo: PostgresNotificationStore | null = null;
+  function automationNoticeStore(): PostgresNotificationStore | null {
+    if (notificationStore !== null) return notificationStore;
+    if (conn === undefined) return null;
+    automationNoticeStoreMemo ??= new PostgresNotificationStore(conn, schemaOpt);
+    return automationNoticeStoreMemo;
+  }
+  const einvoicing = options.einvoicing
+    ? buildEinvoicing({
+        conn,
+        schemaOpt,
+        settings: settingsStore,
+        notices: automationNoticeStore,
+        ambient,
+        env: process.env,
+      })
+    : null;
+  // ── E-invoicing ── end
   const erpJobs = erpJobCoverage(manifest, options.jobActorRoles, {
     segregationOfDuties: options.segregationOfDuties,
     fxRatesSources: options.fxRatesSources,
+    einvoicing: einvoicing !== null,
   });
   const jobsThisBinaryServes = Object.values(manifest.jobs ?? {}).filter((j) => erpJobs.handled.includes(j.id));
   if (options.emitEntityEvents && conn !== undefined) {
@@ -6519,6 +6542,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     ...(webhookRoute !== undefined ? { webhookRoute } : {}),
     ...(billingPortal !== undefined ? { billingPortal } : {}),
     ...(additionalWriteEffects.length > 0 ? { additionalWriteEffects } : {}),
+    ...(einvoicing !== null ? { additionalWriteGuards: [einvoicing.guard], einvoicing: einvoicing.routes } : {}), // E-invoicing
     ...(jobInvoker !== undefined ? { jobInvoker } : {}),
     ...(jobInvoker !== undefined && options.jobInvokeRoles.length > 0
       ? { jobInvokeRoles: options.jobInvokeRoles }
@@ -6721,6 +6745,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     settings: settingsStore,
     tenantStanding: systemWriteStanding,
     fxRates,
+    einvoicing: einvoicing?.service ?? null, // E-invoicing (ADR-0542, ADR-0543)
   });
   // The names this deployment's emitter can actually produce, for `event_unproducible` (ADR-0362).
   // Computed from the same `--event-prefix` `entityEventEffect` is given above, because a prefix on
@@ -6989,7 +7014,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       );
     }
     if ((wantsFailures || wantsScan) && conn !== undefined) {
-      const notices = notificationStore ?? new PostgresNotificationStore(conn, schemaOpt);
+      const notices = automationNoticeStore()!; // conn is defined here, so this is never null (ADR-0542)
       const resolver =
         recipientResolver ??
         new PostgresRecipientResolver(conn, { ...schemaOpt, adminRoles: options.notificationAdminRoles });
@@ -7969,6 +7994,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ...(billingPortal !== undefined ? { billingPortal } : {}),
           ...(regionGuard !== undefined ? { regionGuard } : {}),
           ...(additionalWriteEffects.length > 0 ? { additionalWriteEffects } : {}),
+          ...(einvoicing !== null ? { additionalWriteGuards: [einvoicing.guard], einvoicing: einvoicing.routes } : {}), // E-invoicing
           ...(jobInvoker !== undefined ? { jobInvoker } : {}),
           ...(jobInvoker !== undefined && options.jobInvokeRoles.length > 0
             ? { jobInvokeRoles: options.jobInvokeRoles }
