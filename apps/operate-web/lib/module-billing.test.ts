@@ -5,6 +5,7 @@ import {
   aiSentence,
   bandLabel,
   formatDate,
+  industryPackLineSentence,
   overBandSentence,
   trialStartSentence,
   userCountLabel,
@@ -73,5 +74,24 @@ describe("module billing sentences", () => {
   it("formats an unreadable date as a dash", () => {
     expect(formatDate("not a date")).toBe("—");
     expect(formatDate(null)).toBe("—");
+  });
+});
+
+describe("industryPackLineSentence (ADR-0527)", () => {
+  const pack: ModuleBillingLine = { ...core, module: "erp_industry_pack", name: "Industry pack add-on" };
+
+  it("names the pack the line switches on, and says it moves band with ERP Core", () => {
+    const s = industryPackLineSentence({ ...pack, pack: "erp-retail" });
+    expect(s).toContain("erp-retail");
+    expect(s).toContain("moves band with ERP Core");
+  });
+
+  it("says a line naming no pack switches nothing on", () => {
+    expect(industryPackLineSentence({ ...pack, pack: null })).toContain("names no industry pack");
+  });
+
+  it("says nothing about the pack for an older server, and nothing for another module", () => {
+    expect(industryPackLineSentence(pack)).not.toContain("names no");
+    expect(industryPackLineSentence({ ...core, pack: null })).toBeNull();
   });
 });

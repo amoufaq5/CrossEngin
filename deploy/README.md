@@ -916,8 +916,10 @@ for a company until it is given a pack.
   does; without it an assignment answers `503 industry_pack_storage_unavailable` and changes nothing.
 - **A company's own design** (the AI Architect) now extends **its pack** when it has one, and a
   design naming any other parent is refused at activation.
-- Billing does the same through `buildIndustryPackService` with `source: "billing"`; an operator
-  change and a billing change land in one record, and the last one wins.
+- **Billing can switch it too** (ADR-0527), under `--module-billing`: a company's
+  `erp_industry_pack` subscription line names its pack, and the pack follows the line — see *The
+  industry pack line* under *Billing by module*. A pack an operator assigned here is the
+  operator's: billing never removes it, and adopts it only when the line names that same pack.
 
 ## Agents (ADR-0501)
 
@@ -1953,7 +1955,12 @@ What the deployment then does:
   as `move_up_not_configured`.
 - **Approval starts a trial.** An approved access request creates a Stripe customer (metadata
   `erp_tenant_id`) and a 30-day trial subscription with the ERP Core 10-user line and the AI metered
-  line, cancelled at the end if no payment method was added. The approval never waits on Stripe: if
+  line, cancelled at the end if no payment method was added. **If the company already has a customer
+  and a live subscription** — the Pharma CRM started its trial first, and found by `erp_tenant_id` or
+  `crm_tenant_id` — the ERP adds its two lines to that subscription instead (no proration on a
+  trialing or monthly one), so a company always has one customer and one subscription (ADR-0527).
+  The webhook names the company by `tenant_id`, else `erp_tenant_id`, else `crm_tenant_id`, and does
+  not apply a subscription whose keys name different companies (it logs a warning). The approval never waits on Stripe: if
   Stripe cannot be reached the step is kept in `meta.billing_trial_starts`, retried every minute
   with backoff up to an hour, and the `[billing]` line counts the companies still waiting.
 - **AI past the allowance is billed.** Hourly, each company's AI cost past its allowance (plus 20%)
@@ -1971,6 +1978,46 @@ What the deployment then does:
 - **The billing page** (`/admin/billing`) shows each module, its band, the user count against it,
   the trial's end, the status, the read-only grace and the month's AI use, beside the billing-portal
   link.
+
+**The industry pack line** (ADR-0527). The add-on is one price per band, shared by every pack, so
+the line names **which** pack in its own metadata — the subscription item's, not the price's:
+`crossengin_pack=<pack alias>` (`erp-retail`, `erp-grocery`, `erp-construction`, `erp-education`,
+`erp-healthcare`, `erp-government`; the `[industry-packs]` boot line lists the ones this deployment
+sells). Set it when you add the line, or on the line later:
+
+```sh
+# Add the line to a company's subscription, naming the pack:
+curl https://api.stripe.com/v1/subscriptions/<sub_id> -u "$STRIPE_API_KEY:" \
+  -d "items[0][price]=<price id of crossengin_erp_industry_pack_u10_month>" \
+  -d "items[0][metadata][crossengin_pack]=erp-retail" -d "proration_behavior=always_invoice"
+# Change the pack an existing line sells:
+curl https://api.stripe.com/v1/subscription_items/<si_id> -u "$STRIPE_API_KEY:" \
+  -d "metadata[crossengin_pack]=erp-grocery"
+```
+
+On the line and not on the price because the band reconciler changes the line's price and keeps its
+metadata, so the pack survives a band move, and because it leaves one place that says what was sold.
+With `--industry-packs` as well, the server then reconciles each company's pack with its **stored**
+subscription, after every webhook and on the hourly billing pass:
+
+- **The line names a pack**: it is assigned (`source: billing`), or reactivated if it had lapsed.
+  The ADR-0523 refusals apply unchanged — a pack redefining an entity the company holds records of,
+  a PHI pack this deployment cannot encrypt, a design extending another parent — and are logged at
+  warning (`[billing] industry pack for tenant …: … refused …`) with the subscription still recorded.
+- **The line goes, or the subscription is canceled and its 14-day read-only grace has ended**: a
+  pack billing assigned is removed — detached, or **lapsed** read-only while the company holds records
+  in it, exactly as an operator's removal. A past-due or unpaid subscription keeps its pack.
+- **The line names a different pack**: billing's old pack is removed and the new one assigned only if
+  the old one detached; while it is retained read-only the new one is not assigned and the log says so.
+- **A pack an operator assigned is the operator's.** Billing never removes it; if the line names
+  another pack, nothing changes and the log says an operator must remove the assigned one first; if
+  the line names that same pack, billing **adopts** it (an audited change of owner), so the line
+  governs it from then on.
+- **Ordering.** Stripe does not deliver events in order. The reconcile reads the stored row, which
+  keeps the newest event (`stripe_event_at`), so a late older event re-reads the newer answer and
+  changes nothing, and a replayed event changes nothing.
+- A line with no `crossengin_pack`, or two lines naming different packs, change nothing and are
+  logged at warning until fixed. `/admin/billing` shows which pack the line switches on.
 
 **Annual plans by bank transfer.** Set the subscription's `collection_method` to
 `send_invoice` with `days_until_due` in Stripe for a company that pays annual invoices by transfer;

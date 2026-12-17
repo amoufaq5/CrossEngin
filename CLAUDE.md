@@ -16774,6 +16774,22 @@ coupon idempotently from `STRIPE_API_KEY`, and reports rather than changes a mis
 `STRIPE_API_BASE_URL` points every Stripe client at a stand-in. Verified live on PG 16 as
 `crossengin_app` against a local Stripe stand-in.
 
+**The industry-pack line switches the pack, and the ERP shares the CRM's subscription (ADR-0527).**
+An `erp_industry_pack` line names its pack in its **item** metadata (`crossengin_pack: erp-retail`),
+not on a per-pack price, so the band reconciler's price change keeps it; `SubscriptionLine.pack` records
+it. `IndustryPackBilling` (`industry-pack-billing.ts`) reconciles each company's pack with its **stored**
+snapshot — after every applied webhook event and on the hourly module-billing pass — so a late older
+event or a replay changes nothing. The line names P → assign (source `billing`); the line gone, or a
+cancellation past its 14-day grace → remove (lapse read-only while records are held); a different pack
+→ replace only once the old one detached. **Billing removes only what billing assigned**: an operator's
+pack is kept (warned), and adopted (`outcome: "adopted"`, audited) only when the line names that same
+pack. Refusals (PHI, held records) are logged, never thrown. From the Pharma CRM's billing build: the
+trial starter now finds the customer by `erp_tenant_id`, then `crm_tenant_id`, before creating
+anything, and **adds** ERP Core and the AI line to a live subscription it finds (one customer, one
+subscription per company); the webhook names the company by `tenant_id`, `erp_tenant_id`, then
+`crm_tenant_id`, and does not apply keys that disagree. `/admin/billing` says which pack the line
+switches on.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16797,7 +16813,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 520 records; 441 Accepted, 79 Proposed (the
+title or status change cannot drift. 521 records; 442 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

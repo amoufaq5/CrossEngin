@@ -267,6 +267,29 @@ describe("StripeClient module billing", () => {
     expect(capture[0]!.body).toContain("proration_behavior=always_invoice");
   });
 
+  it("adds a line to an existing subscription, with no quantity on a metered price (ADR-0527)", async () => {
+    const capture: CapturedCall[] = [];
+    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: "{}", capture }) });
+    await client.addSubscriptionItem({ subscriptionId: "sub_crm", priceId: "price_core", prorationBehavior: "none", idempotencyKey: "k1" });
+    await client.addSubscriptionItem({ subscriptionId: "sub_crm", priceId: "price_ai", metered: true, prorationBehavior: "none" });
+    expect(capture[0]!.url).toBe("https://api.stripe.com/v1/subscription_items");
+    expect(capture[0]!.body).toBe("subscription=sub_crm&price=price_core&quantity=1&proration_behavior=none");
+    expect(capture[1]!.body).not.toContain("quantity");
+  });
+
+  it("lists a customer's subscriptions of every status with prices expanded, and sets metadata", async () => {
+    const capture: CapturedCall[] = [];
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ responseBody: `{"data":[${MODULE_SUBSCRIPTION_JSON}]}`, capture }),
+    });
+    const subs = await client.listSubscriptionsForCustomer("cus_1");
+    expect(decodeURIComponent(capture[0]!.url)).toContain("/v1/subscriptions?customer=cus_1&status=all&limit=20&expand[]=data.items.data.price");
+    expect(subs[0]?.items).toHaveLength(2);
+    await client.updateSubscriptionMetadata("sub_1", { tenant_id: "t" });
+    expect(decodeURIComponent(capture[1]!.body ?? "")).toBe("metadata[tenant_id]=t");
+  });
+
   it("reads a subscription back with each line's price expanded", async () => {
     const capture: CapturedCall[] = [];
     const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: MODULE_SUBSCRIPTION_JSON, capture }) });

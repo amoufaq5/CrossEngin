@@ -49,7 +49,12 @@ export interface IndustryPackChangeEvent {
   readonly held: Readonly<Record<string, number>>;
 }
 
-export type IndustryPackChangeOutcome = "assigned" | "reactivated" | "detached" | "retained_read_only";
+/**
+ * `adopted` is billing taking over a pack an operator assigned, when the company's subscription line
+ * names that same pack (ADR-0527): nothing the company is served changes, only who owns the
+ * assignment — so the line's later disappearance removes it.
+ */
+export type IndustryPackChangeOutcome = "assigned" | "reactivated" | "adopted" | "detached" | "retained_read_only";
 
 export type IndustryPackChangeResult =
   | {
@@ -224,8 +229,12 @@ export function buildIndustryPackService(deps: IndustryPackServiceDeps): Industr
         heldInOverridden,
       });
       if (decision.kind === "refused") return decision;
-      if (decision.kind === "unchanged") return { kind: "unchanged", outcome: "already_assigned", assignment: current };
-      const outcome: IndustryPackChangeOutcome = decision.kind === "assign" ? "assigned" : "reactivated";
+      // Billing naming the pack an operator assigned adopts it (ADR-0527): the paid line now governs
+      // it. An operator re-asserting a billed pack changes nothing — the line still governs.
+      const adopt = decision.kind === "unchanged" && actor.source === "billing" && current !== null && current.source !== "billing";
+      if (decision.kind === "unchanged" && !adopt) return { kind: "unchanged", outcome: "already_assigned", assignment: current };
+      const outcome: IndustryPackChangeOutcome =
+        decision.kind === "assign" ? "assigned" : decision.kind === "reactivate" ? "reactivated" : "adopted";
       const refusedToRecord = await record({
         tenantId,
         at: now(),

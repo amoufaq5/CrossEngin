@@ -9,6 +9,7 @@ import {
   accessSentence,
   aiSentence,
   bandLabel,
+  industryPackLineSentence,
   formatDate,
   intervalLabel,
   overBandSentence,
@@ -106,6 +107,9 @@ function ModuleSubscription({ summary }: { summary: ModuleBillingSummary }) {
                   {intervalLabel(m.interval) !== "" ? ` · ${intervalLabel(m.interval)}` : ""}
                   {m.currentPeriodEnd !== null ? ` · renews ${formatDate(m.currentPeriodEnd)}` : ""}
                 </div>
+                {industryPackLineSentence(m) !== null && (
+                  <div className="mt-1 text-xs text-ink-muted">{industryPackLineSentence(m)}</div>
+                )}
                 {over !== null && <div className="mt-1 text-xs text-amber-700">{over}</div>}
               </div>
             );

@@ -66,6 +66,16 @@ export interface UpdateSubscriptionItemPriceInput {
   readonly idempotencyKey?: string;
 }
 
+/** Adds one line to an existing subscription (ADR-0527): how the ERP joins a subscription the CRM made. */
+export interface AddSubscriptionItemInput {
+  readonly subscriptionId: string;
+  readonly priceId: string;
+  /** A metered price carries no quantity. */
+  readonly metered?: boolean;
+  readonly prorationBehavior: "always_invoice" | "create_prorations" | "none";
+  readonly idempotencyKey?: string;
+}
+
 /** A Stripe price, as the catalog set-up and the band mover read one. */
 export interface StripePriceSummary {
   readonly id: string;
@@ -215,6 +225,38 @@ export class StripeClient {
       { price: input.priceId, proration_behavior: input.prorationBehavior },
       input.idempotencyKey,
     );
+  }
+
+  /**
+   * A customer's subscriptions, every status, with each line's price expanded so a line's lookup key
+   * and metadata are present (ADR-0527).
+   */
+  async listSubscriptionsForCustomer(customerId: string): Promise<readonly StripeSubscription[]> {
+    const json = await this.request(
+      "GET",
+      `/v1/subscriptions?customer=${encodeURIComponent(customerId)}&status=all&limit=20&expand[]=data.items.data.price`,
+    );
+    return listData(json).map((o) => mapStripeSubscription(o));
+  }
+
+  /** Adds a line to an existing subscription. Answers nothing: read the subscription back for its new state. */
+  async addSubscriptionItem(input: AddSubscriptionItemInput): Promise<void> {
+    await this.request(
+      "POST",
+      "/v1/subscription_items",
+      {
+        subscription: input.subscriptionId,
+        price: input.priceId,
+        ...(input.metered === true ? {} : { quantity: 1 }),
+        proration_behavior: input.prorationBehavior,
+      },
+      input.idempotencyKey,
+    );
+  }
+
+  /** Sets metadata keys on a subscription; keys not named are left as they are. */
+  async updateSubscriptionMetadata(id: string, metadata: Readonly<Record<string, string>>, idempotencyKey?: string): Promise<void> {
+    await this.request("POST", `/v1/subscriptions/${encodeURIComponent(id)}`, { metadata }, idempotencyKey);
   }
 
   /** Active prices carrying any of these lookup keys (Stripe answers at most 100 per call). */

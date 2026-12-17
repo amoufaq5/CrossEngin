@@ -13,6 +13,22 @@ export interface ModuleBillingLine {
   readonly users: number | null;
   readonly overBand: boolean;
   readonly currentPeriodEnd: string | null;
+  /** The pack an industry-pack line sells (ADR-0527); null on other lines, absent from an older server. */
+  readonly pack?: string | null;
+}
+
+/**
+ * The sentence under an industry-pack line: which pack the line switches on, and that the pack's
+ * users are the ERP's own, so it moves band with ERP Core. Null for every other line.
+ */
+export function industryPackLineSentence(line: ModuleBillingLine): string | null {
+  if (line.module !== "erp_industry_pack") return null;
+  const band = "It is counted on the same users as ERP Core, so it moves band with ERP Core.";
+  if (line.pack === undefined) return band;
+  if (line.pack === null) {
+    return `This line names no industry pack yet, so no pack is switched on; ask your provider to name one. ${band}`;
+  }
+  return `Switches on the ${line.pack} industry pack for this workspace. ${band}`;
 }
 
 export interface ModuleBillingSummary {

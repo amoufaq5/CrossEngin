@@ -59,6 +59,12 @@ export interface StripeSubscriptionItem {
   readonly recurringInterval: string | null;
   /** The price's own metadata: how a quoted price names its module and cap. */
   readonly priceMetadata: Readonly<Record<string, string>>;
+  /**
+   * The line's own metadata (the subscription item's, not its price's): how an industry-pack line
+   * names the pack it sells (ADR-0527). It survives a change of the line's price, so a band move
+   * keeps it.
+   */
+  readonly metadata: Readonly<Record<string, string>>;
   readonly quantity: number | null;
   /** Unix seconds; newer API versions put the period on the item rather than the subscription. */
   readonly currentPeriodEnd: number | null;
@@ -99,6 +105,7 @@ export function mapStripeSubscriptionItems(json: Record<string, unknown>): reado
       lookupKey: asString(price?.["lookup_key"]),
       recurringInterval: asString(recurring?.["interval"]) ?? asString(price?.["interval"]),
       priceMetadata: stringMetadata(price?.["metadata"]),
+      metadata: stringMetadata(item["metadata"]),
       quantity: asNumber(item["quantity"]),
       currentPeriodEnd: asNumber(item["current_period_end"]) ?? asNumber(json["current_period_end"]),
     });

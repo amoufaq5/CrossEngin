@@ -1,4 +1,5 @@
 import type {
+  AddSubscriptionItemInput,
   CreateCustomerInput,
   CreateMeterEventInput,
   CreateModuleSubscriptionInput,
@@ -61,6 +62,12 @@ class FakeStripe implements ModuleBillingStripe {
   readonly customers: CreateCustomerInput[] = [];
   readonly subscriptions: CreateModuleSubscriptionInput[] = [];
   readonly meterEvents: CreateMeterEventInput[] = [];
+  readonly added: AddSubscriptionItemInput[] = [];
+  readonly metadataUpdates: { id: string; metadata: Readonly<Record<string, string>> }[] = [];
+  /** Customers a search finds, keyed `<metadata key>:<value>`. */
+  readonly searchable = new Map<string, StripeCustomer[]>();
+  /** Subscriptions that already exist (the CRM's, say), by customer. */
+  readonly existing: StripeSubscription[] = [];
   failNext = 0;
   constructor(private readonly prices: StripePriceSummary[] = allPrices()) {}
 
@@ -78,15 +85,37 @@ class FakeStripe implements ModuleBillingStripe {
     this.updates.push(input);
   }
   async retrieveSubscriptionWithPrices(id: string): Promise<StripeSubscription> {
-    return subscription(id, "active");
+    return this.existing.find((x) => x.id === id) ?? subscription(id, "active");
+  }
+  async listSubscriptionsForCustomer(customerId: string): Promise<readonly StripeSubscription[]> {
+    this.maybeFail();
+    return this.existing.filter((x) => x.customerId === customerId);
+  }
+  async addSubscriptionItem(input: AddSubscriptionItemInput): Promise<void> {
+    this.maybeFail();
+    this.added.push(input);
+    const i = this.existing.findIndex((x) => x.id === input.subscriptionId);
+    const sub = this.existing[i];
+    if (sub === undefined) throw new Error("no such subscription");
+    const key = input.priceId.replace(/^price_/, "");
+    this.existing[i] = {
+      ...sub,
+      items: [
+        ...sub.items,
+        { id: `si_${sub.items.length}`, priceId: input.priceId, lookupKey: key, recurringInterval: key.endsWith("_year") ? "year" : "month", priceMetadata: {}, metadata: {}, quantity: input.metered === true ? null : 1, currentPeriodEnd: null },
+      ],
+    };
+  }
+  async updateSubscriptionMetadata(id: string, metadata: Readonly<Record<string, string>>): Promise<void> {
+    this.metadataUpdates.push({ id, metadata });
   }
   async createCustomer(input: CreateCustomerInput): Promise<StripeCustomer> {
     this.maybeFail();
     this.customers.push(input);
     return { id: "cus_new", email: input.email, name: input.name ?? null };
   }
-  async searchCustomersByMetadata(): Promise<readonly StripeCustomer[]> {
-    return [];
+  async searchCustomersByMetadata(key: string, value: string): Promise<readonly StripeCustomer[]> {
+    return this.searchable.get(`${key}:${value}`) ?? [];
   }
   async createModuleSubscription(input: CreateModuleSubscriptionInput): Promise<StripeSubscription> {
     this.maybeFail();
@@ -132,6 +161,7 @@ function subscription(id: string, status: StripeSubscription["status"], metadata
         lookupKey: "crossengin_erp_core_u10_month",
         recurringInterval: "month",
         priceMetadata: {},
+        metadata: {},
         quantity: 1,
         currentPeriodEnd: null,
       },
@@ -421,6 +451,93 @@ describe("TrialStarter", () => {
     expect((await trials.get(TENANT))).toMatchObject({ status: "customer_created", stripeCustomerId: "cus_new" });
     await s.retryDue(); // not yet due
     expect(stripe.customers).toHaveLength(1);
+  });
+
+  /** A subscription the Pharma CRM made first: one customer, a CRM line, all three tenant keys. */
+  function crmFirst(stripe: FakeStripe, interval: "month" | "year" = "month", status: StripeSubscription["status"] = "trialing", meta: Record<string, string> = { tenant_id: TENANT, erp_tenant_id: TENANT, crm_tenant_id: TENANT }): void {
+    stripe.searchable.set(`crm_tenant_id:${TENANT}`, [{ id: "cus_crm", email: "owner@acme.test", name: "Acme" }]);
+    const key = catalog.lookupKey("crm_pharma", "u10", interval);
+    stripe.existing.push({
+      ...subscription("sub_crm", status, meta),
+      customerId: "cus_crm",
+      items: [{ id: "si_crm", priceId: `price_${key}`, lookupKey: key, recurringInterval: interval, priceMetadata: {}, metadata: {}, quantity: 1, currentPeriodEnd: null }],
+    });
+  }
+
+  it("joins the CRM's subscription found by crm_tenant_id: no second customer or subscription (ADR-0527)", async () => {
+    const stripe = new FakeStripe();
+    crmFirst(stripe);
+    const { s, writer, trials } = starter(stripe);
+    const answer = await s.start({ tenantId: TENANT, userId: USER });
+    expect(answer).toMatchObject({ outcome: "started", joined: true });
+    expect(stripe.customers).toEqual([]);
+    expect(stripe.subscriptions).toEqual([]);
+    expect(stripe.added).toEqual([
+      expect.objectContaining({ subscriptionId: "sub_crm", priceId: "price_crossengin_erp_core_u10_month", prorationBehavior: "none" }),
+      expect.objectContaining({ subscriptionId: "sub_crm", priceId: "price_crossengin_ai_overage_month", metered: true }),
+    ]);
+    expect(stripe.metadataUpdates).toEqual([]);
+    expect(writer.rows[0]?.lines?.map((l) => l.module ?? l.kind)).toEqual(["crm_pharma", "erp_core", "ai_overage"]);
+    expect(await trials.get(TENANT)).toMatchObject({ status: "started", stripeCustomerId: "cus_crm", stripeSubscriptionId: "sub_crm" });
+  });
+
+  it("adds nothing twice when a retry finds the lines already there", async () => {
+    const stripe = new FakeStripe();
+    crmFirst(stripe);
+    const trials = new MemTrials();
+    const first = starter(stripe, trials);
+    // The first attempt added both lines and then lost the answer before recording the step.
+    const original = trials.markStarted.bind(trials);
+    let fail = true;
+    trials.markStarted = async (...args) => {
+      if (fail) {
+        fail = false;
+        throw new Error("database blip");
+      }
+      return original(...args);
+    };
+    expect((await first.s.start({ tenantId: TENANT, userId: USER })).outcome).toBe("pending");
+    expect(stripe.added).toHaveLength(2);
+    const clock = { now: new Date(NOW.getTime() + 120_000) };
+    const again = starter(stripe, trials, clock);
+    expect((await again.s.retryDue()).map((a) => a.outcome)).toEqual(["started"]);
+    expect(stripe.added).toHaveLength(2);
+    expect(stripe.customers).toEqual([]);
+    expect(stripe.subscriptions).toEqual([]);
+  });
+
+  it("joins an annual active subscription at the yearly prices, prorated now", async () => {
+    const stripe = new FakeStripe();
+    crmFirst(stripe, "year", "active");
+    const { s } = starter(stripe);
+    await s.start({ tenantId: TENANT, userId: USER });
+    expect(stripe.added.map((a) => [a.priceId, a.prorationBehavior])).toEqual([
+      ["price_crossengin_erp_core_u10_year", "always_invoice"],
+      ["price_crossengin_ai_overage_year", "none"],
+    ]);
+  });
+
+  it("sets only the missing tenant keys on a joined subscription, and never joins one naming another company", async () => {
+    const stripe = new FakeStripe();
+    crmFirst(stripe, "month", "active", { crm_tenant_id: TENANT });
+    await starter(stripe).s.start({ tenantId: TENANT, userId: USER });
+    expect(stripe.metadataUpdates).toEqual([{ id: "sub_crm", metadata: { tenant_id: TENANT, erp_tenant_id: TENANT } }]);
+
+    const other = new FakeStripe();
+    crmFirst(other, "month", "active", { tenant_id: "99999999-9999-4999-8999-999999999999" });
+    const answer = await starter(other).s.start({ tenantId: TENANT, userId: USER });
+    expect(answer.outcome).toBe("started");
+    expect(other.added).toEqual([]);
+    expect(other.subscriptions).toHaveLength(1);
+    expect(other.customers).toEqual([]);
+  });
+
+  it("does not join a canceled subscription", async () => {
+    const stripe = new FakeStripe();
+    crmFirst(stripe, "month", "canceled");
+    await starter(stripe).s.start({ tenantId: TENANT, userId: USER });
+    expect(stripe.added).toEqual([]);
+    expect(stripe.subscriptions).toHaveLength(1);
   });
 
   it("calls nothing and records nothing with no Stripe configured", async () => {

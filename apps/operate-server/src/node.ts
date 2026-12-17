@@ -267,6 +267,12 @@ import { formatTenantManifestSurvey, servedFromOf, surveyTenantManifest } from "
 import { readFlagJsonFile } from "./flag-json-file.js";
 import { formatModuleBillingSurvey } from "./module-billing.js";
 import { wireModuleBilling } from "./module-billing-wiring.js";
+import {
+  IndustryPackBilling,
+  formatPackBillingReport,
+  formatPackBillingSurvey,
+  packBillingChanged,
+} from "./industry-pack-billing.js";
 import { resolveStripeApiBaseUrl } from "./stripe-catalog.js";
 import { S3ObjectStore } from "@crossengin/files-s3";
 import { PostgresFileStore } from "./file-store.js";
@@ -2291,6 +2297,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // loopback only); unset means Stripe's own API.
   const stripeBaseUrl = resolveStripeApiBaseUrl(process.env["STRIPE_API_BASE_URL"]);
   const stripeBaseUrlOpt = stripeBaseUrl !== null ? { baseUrl: stripeBaseUrl } : {};
+  // The industry-pack seam (ADR-0527): built with the pack service further down, read late by the
+  // webhook and the hourly billing pass. Null where packs are not sold per company or not billed.
+  let industryPackBilling: IndustryPackBilling | null = null;
   const moduleBilling =
     options.moduleBilling && conn !== undefined
       ? wireModuleBilling({
@@ -2305,6 +2314,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // Its own store over the same connection: the band notices ride the ADR-0500 ledger and
           // drain, and need no flag of their own to be recorded.
           notices: new PostgresNotificationStore(conn, schemaOpt),
+          packs: () => industryPackBilling,
         })
       : null;
   {
@@ -2359,6 +2369,18 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         });
         // A change Stripe reports may move a band or the AI ceiling; recount after it lands.
         if (result.ok && result.applied && result.written) moduleBilling?.onCompanyChanged(result.tenantId);
+        // The pack follows the stored snapshot, not this event, so it is reconciled even when this
+        // event was older than the row (ADR-0527): it then re-reads the newer answer and changes
+        // nothing. Not awaited — a relocation on the column store can outlast Stripe's timeout, and
+        // the answer to Stripe is about the subscription row, which is already written.
+        if (result.ok && result.applied) industryPackBilling?.trigger(result.tenantId);
+        if (result.ok && !result.applied && result.attributionDisagrees !== undefined) {
+          // Answered 200 (a retry would meet the same metadata), and said, so the subscription is fixed.
+          console.warn(
+            `[stripe-webhook] a subscription event was not applied: its metadata names different companies ` +
+              `(${result.attributionDisagrees.join(", ")} across tenant_id, erp_tenant_id, crm_tenant_id)`,
+          );
+        }
         if (result.ok) return jsonRaw(200, { received: true, applied: result.applied });
         // One opaque body for every refusal, the reason in the log (ADR-0473, closing ADR-0393 Q6):
         // the route used to hand `reason` to the caller and log nothing, which is the bounce
@@ -3252,6 +3274,31 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       }),
     );
     for (const line of formatIndustryPackCatalog(industryPackCatalog, storage.kind)) console.info(`[industry-packs] ${line}`);
+    // Billing switches the pack (ADR-0527) where module billing reads the subscription's lines.
+    if (moduleBilling !== null) {
+      const lastSaid = new Map<string, string>();
+      industryPackBilling = new IndustryPackBilling({
+        snapshots: moduleBilling.snapshots,
+        service: industryPackService,
+        onReport: (report) => {
+          const said = formatPackBillingReport(report);
+          // Said when it changes, not every hour: an unclear line or an operator conflict is a
+          // standing condition, and a change of pack is always new.
+          const key = said?.line ?? "";
+          if (packBillingChanged(report) || lastSaid.get(report.tenantId) !== key) {
+            lastSaid.set(report.tenantId, key);
+            if (said !== null) (said.level === "warn" ? console.warn : console.info)(said.line);
+          }
+        },
+      });
+    }
+  }
+  {
+    const packBillingLine = formatPackBillingSurvey({
+      moduleBilling: moduleBilling !== null,
+      industryPacks: industryPackCatalog !== null,
+    });
+    if (packBillingLine !== null) console.info(packBillingLine);
   }
   // ---- end industry packs ------------------------------------------------------------------------
   // Platform design-review queue: /v1/platform/design-reviews lets an operator triage AI-generated

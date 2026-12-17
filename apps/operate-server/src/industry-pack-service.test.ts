@@ -189,6 +189,28 @@ describe("IndustryPackService.assign", () => {
   });
 });
 
+describe("IndustryPackService.assign by billing over an operator's assignment (ADR-0527)", () => {
+  it("adopts the operator's pack when billing names the same one: recorded, source billing, nothing moved", async () => {
+    const { h, service } = await harness({ current: row({ source: "operator", changedBy: "op-1" }) });
+    const result = await service.assign(TENANT, "erp-retail", BILLING);
+    expect(result).toMatchObject({ kind: "changed", outcome: "adopted", relocated: null });
+    expect(h.events).toHaveLength(1);
+    expect(h.events[0]).toMatchObject({ outcome: "adopted", fromStatus: "active", toStatus: "active" });
+    expect(h.rows.get(TENANT)).toMatchObject({ status: "active", source: "billing", changedBy: null });
+    expect(h.relocations).toEqual([]);
+    expect(h.changed).toEqual([TENANT]);
+    // Adopted once: billing naming it again changes nothing.
+    expect(await service.assign(TENANT, "erp-retail", BILLING)).toMatchObject({ kind: "unchanged", outcome: "already_assigned" });
+  });
+
+  it("does not let an operator re-asserting a billed pack take it from billing", async () => {
+    const { h, service } = await harness({ current: row() });
+    expect(await service.assign(TENANT, "erp-retail", OPERATOR)).toMatchObject({ kind: "unchanged", outcome: "already_assigned" });
+    expect(h.rows.get(TENANT)?.source).toBe("billing");
+    expect(h.events).toEqual([]);
+  });
+});
+
 describe("IndustryPackService.remove", () => {
   it("detaches when the company holds nothing the pack contributed, moving its rows back", async () => {
     const { h, service } = await harness({ current: row() });

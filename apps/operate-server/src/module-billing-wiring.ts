@@ -45,10 +45,14 @@ export interface ModuleBillingWiringInput {
   readonly overageCeilingUsd: number;
   readonly tenants: TenantSource;
   readonly notices: NoticeRecorder | null;
+  /** The industry-pack seam (ADR-0527), read late because it is built after module billing. */
+  readonly packs?: () => { reconcile(tenantId: string): Promise<unknown> } | null;
 }
 
 export interface ModuleBillingWiring {
   readonly catalog: ModuleCatalog;
+  /** The stored subscription snapshots, which the industry-pack seam reads (ADR-0527). */
+  readonly snapshots: PostgresEntitlementResolver;
   readonly reconciler: BandReconciler;
   readonly trials: TrialStarter;
   readonly ceilings: AiCeilingResolver;
@@ -149,6 +153,7 @@ export function wireModuleBilling(input: ModuleBillingWiringInput): ModuleBillin
     overage,
     trials,
     onOverage: logOverage,
+    ...(input.packs !== undefined ? { packs: input.packs } : {}),
     onError: (err, where) => {
       console.error(`[billing] ${where}: ${err instanceof Error ? err.message : String(err)}`);
     },
@@ -167,6 +172,7 @@ export function wireModuleBilling(input: ModuleBillingWiringInput): ModuleBillin
   });
   return {
     catalog: input.catalog,
+    snapshots,
     reconciler,
     trials,
     ceilings,

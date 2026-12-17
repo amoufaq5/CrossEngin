@@ -50,6 +50,7 @@ export interface AssignmentView {
 export type IndustryPackChangeOutcome =
   | "assigned"
   | "reactivated"
+  | "adopted"
   | "detached"
   | "retained_read_only"
   | "already_assigned"
@@ -141,6 +142,8 @@ export function describeChange(change: IndustryPackChange): string {
       return `Assigned ${change.assignment?.pack ?? "the pack"}.`;
     case "reactivated":
       return `Reactivated ${change.assignment?.pack ?? "the pack"}; its entities accept writes again.`;
+    case "adopted":
+      return `${change.assignment?.pack ?? "The pack"} is now governed by the company's subscription line.`;
     case "detached":
       return "Removed. The company is served ERP Core.";
     case "retained_read_only": {

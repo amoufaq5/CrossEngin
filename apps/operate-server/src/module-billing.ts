@@ -21,6 +21,7 @@
  * Nothing in this module is reached unless `--module-billing` is passed.
  */
 import type {
+  AddSubscriptionItemInput,
   CreateCustomerInput,
   CreateMeterEventInput,
   CreateModuleSubscriptionInput,
@@ -45,6 +46,7 @@ import {
   type UserBandId,
 } from "@crossengin/operate-runtime";
 import {
+  subscriptionLinesOf,
   subscriptionRowFromSubscription,
   type BillingSnapshot,
   type SubscriptionUpsertRow,
@@ -66,6 +68,10 @@ export interface ModuleBillingStripe {
   searchCustomersByMetadata(key: string, value: string): Promise<readonly StripeCustomer[]>;
   createModuleSubscription(input: CreateModuleSubscriptionInput): Promise<StripeSubscription>;
   createMeterEvent(input: CreateMeterEventInput): Promise<void>;
+  /** The trial joins a subscription the CRM made first (ADR-0527). */
+  listSubscriptionsForCustomer(customerId: string): Promise<readonly StripeSubscription[]>;
+  addSubscriptionItem(input: AddSubscriptionItemInput): Promise<void>;
+  updateSubscriptionMetadata(id: string, metadata: Readonly<Record<string, string>>, idempotencyKey?: string): Promise<void>;
 }
 
 export interface BillingSnapshotSource {
@@ -82,6 +88,21 @@ export interface SnapshotWriter {
 
 /** The Stripe customer metadata key naming the ERP tenant; the CRM will add its own beside it. */
 export const ERP_TENANT_METADATA_KEY = "erp_tenant_id";
+
+/**
+ * The Pharma CRM's own key for the company on the customer and the subscription. Every CRM tenant id
+ * is the ERP tenant id, so a customer the CRM made is found by it (ADR-0527).
+ */
+export const CRM_TENANT_METADATA_KEY = "crm_tenant_id";
+
+/**
+ * The subscription metadata keys that may name the company, in the order the trial checks them. A
+ * subscription naming another company under any of them is not this company's.
+ */
+const SUBSCRIPTION_TENANT_KEYS = ["tenant_id", ERP_TENANT_METADATA_KEY, CRM_TENANT_METADATA_KEY] as const;
+
+/** Statuses of a subscription the trial adds its lines to rather than creating a second one. */
+export const JOINABLE_SUBSCRIPTION_STATUSES: readonly StripeSubscription["status"][] = ["trialing", "active", "past_due"];
 
 /** How long before renewal a band move down is made: it then changes only the next period's price. */
 export const DOWNGRADE_LEAD_MS = 24 * 60 * 60 * 1000;
@@ -427,7 +448,15 @@ export interface TrialIdentitySource {
 export type TrialStartAnswer =
   /** Stripe is not configured: nothing was recorded or called. */
   | { readonly outcome: "not_configured" }
-  | { readonly outcome: "started"; readonly trialEnd: string | null }
+  | {
+      readonly outcome: "started";
+      readonly trialEnd: string | null;
+      /**
+       * True when ERP Core was added to a live subscription the company already had (the CRM's, made
+       * first) rather than a new trial subscription being created (ADR-0527).
+       */
+      readonly joined?: boolean;
+    }
   /** Recorded and not yet started; the retry carries it on. */
   | { readonly outcome: "pending"; readonly reason: string; readonly nextAttemptAt: string }
   /** The record itself could not be written: the approval stands and the trial must be started by hand. */
@@ -523,12 +552,10 @@ export class TrialStarter {
     try {
       let customerId = record.stripeCustomerId;
       if (customerId === null) {
-        // An earlier attempt may have created the customer and lost the answer. Its idempotency key
-        // covers a retry within Stripe's window; past it, a search finds the customer by the tenant id.
-        if (record.attempts > 0) {
-          const found = await stripe.searchCustomersByMetadata(ERP_TENANT_METADATA_KEY, tenantId);
-          customerId = found[0]?.id ?? null;
-        }
+        // Look before creating, on every attempt (ADR-0527): an earlier attempt may have created the
+        // customer and lost the answer, and the Pharma CRM may have made the company's customer first.
+        // The CRM writes `crm_tenant_id` (and `erp_tenant_id`) on it; every CRM tenant id is the ERP's.
+        customerId = await this.findCustomer(stripe, tenantId);
         if (customerId === null) {
           const who = await this.opts.identities.identity(tenantId, record.contactUserId);
           if (who === null) throw new Error("the company or its first administrator could not be read");
@@ -542,6 +569,9 @@ export class TrialStarter {
         }
         await this.opts.trials.markCustomerCreated(tenantId, customerId);
       }
+      // One subscription per company: a live one (the CRM's trial, say) gets the ERP's lines added.
+      const live = await this.liveSubscription(stripe, customerId, tenantId);
+      if (live !== null) return await this.join(stripe, prices, record, customerId, live);
       const { trial } = this.opts.catalog;
       const corePrice = await prices.priceIdFor(this.opts.catalog.lookupKey(trial.module, trial.band, "month"));
       if (corePrice === null) {
@@ -574,6 +604,87 @@ export class TrialStarter {
       }
       return { outcome: "pending", reason, nextAttemptAt: next.toISOString() };
     }
+  }
+
+  /** The company's customer by `erp_tenant_id`, then by the CRM's `crm_tenant_id`; null when neither finds one. */
+  private async findCustomer(stripe: ModuleBillingStripe, tenantId: string): Promise<string | null> {
+    for (const key of [ERP_TENANT_METADATA_KEY, CRM_TENANT_METADATA_KEY]) {
+      const found = await stripe.searchCustomersByMetadata(key, tenantId);
+      if (found[0] !== undefined) return found[0].id;
+    }
+    return null;
+  }
+
+  /**
+   * The customer's live subscription to join, preferring one whose metadata names this company. One
+   * naming **another** company under any key is never joined: it is that company's.
+   */
+  private async liveSubscription(stripe: ModuleBillingStripe, customerId: string, tenantId: string): Promise<StripeSubscription | null> {
+    const subs = (await stripe.listSubscriptionsForCustomer(customerId)).filter(
+      (s) =>
+        JOINABLE_SUBSCRIPTION_STATUSES.includes(s.status) &&
+        SUBSCRIPTION_TENANT_KEYS.every((k) => s.metadata[k] === undefined || s.metadata[k] === tenantId),
+    );
+    const named = subs.find((s) => SUBSCRIPTION_TENANT_KEYS.some((k) => s.metadata[k] === tenantId));
+    return named ?? subs[0] ?? null;
+  }
+
+  /**
+   * Adds the trial's lines (ERP Core at the trial band, and the AI metered line) to a live subscription
+   * that lacks them, at the subscription's own interval, since Stripe refuses mixing intervals. Stripe
+   * cannot trial one item of an existing subscription, so the line is added with no proration on a
+   * trialing or monthly one — free until that subscription's own renewal — and prorated now on an annual
+   * active one. Idempotent: a line already there is not added again, and each add carries a key.
+   */
+  private async join(
+    stripe: ModuleBillingStripe,
+    prices: StripePriceDirectory,
+    record: TrialStartRecord,
+    customerId: string,
+    sub: StripeSubscription,
+  ): Promise<TrialStartAnswer> {
+    const tenantId = record.erpTenantId;
+    const { trial } = this.opts.catalog;
+    const lines = subscriptionLinesOf(sub, this.opts.catalog);
+    const interval = sub.items.map((i) => i.recurringInterval).find((v) => v === "month" || v === "year") ?? "month";
+    const proration = sub.status === "trialing" || interval === "month" ? "none" : "always_invoice";
+    if (!lines.some((l) => l.kind === "module" && l.module === trial.module)) {
+      const key = this.opts.catalog.lookupKey(trial.module, trial.band, interval);
+      const corePrice = await prices.priceIdFor(key);
+      if (corePrice === null) throw new Error(`no active Stripe price carries ${key}; run 'operate-server stripe-catalog'`);
+      await stripe.addSubscriptionItem({
+        subscriptionId: sub.id,
+        priceId: corePrice,
+        prorationBehavior: proration,
+        idempotencyKey: `crossengin-trial-item-${tenantId}-${trial.module}`,
+      });
+    }
+    if (!lines.some((l) => l.kind === "ai_overage")) {
+      const aiPrice = await prices.priceIdFor(this.opts.catalog.aiOverageLookupKey(interval));
+      if (aiPrice !== null) {
+        await stripe.addSubscriptionItem({
+          subscriptionId: sub.id,
+          priceId: aiPrice,
+          metered: true,
+          prorationBehavior: "none",
+          idempotencyKey: `crossengin-trial-item-${tenantId}-ai_overage`,
+        });
+      }
+    }
+    // The ERP's webhook attributes by these keys; set only the ones missing, never one naming another.
+    const missing = (["tenant_id", ERP_TENANT_METADATA_KEY] as const).filter((k) => sub.metadata[k] === undefined);
+    if (missing.length > 0) {
+      await stripe.updateSubscriptionMetadata(
+        sub.id,
+        Object.fromEntries(missing.map((k) => [k, tenantId])),
+        `crossengin-trial-metadata-${tenantId}`,
+      );
+    }
+    const after = await stripe.retrieveSubscriptionWithPrices(sub.id);
+    const row = subscriptionRowFromSubscription(after, this.now(), { moduleCatalog: this.opts.catalog });
+    if (row !== null) await this.opts.writer.insert(row);
+    await this.opts.trials.markStarted(tenantId, customerId, sub.id);
+    return { outcome: "started", trialEnd: row?.trialEnd ?? null, joined: true };
   }
 }
 
@@ -759,6 +870,13 @@ export interface ModuleBillingSchedulerOptions {
   readonly trialTickMs?: number;
   readonly onOverage: (report: OverageReport) => void;
   readonly onError: (err: unknown, where: string) => void;
+  /**
+   * The company's industry pack, reconciled with its stored subscription on the same hourly pass
+   * (ADR-0527): a cancellation's grace ends with no event to say so, and a pack change refused or
+   * raced at webhook time is retried here. Read late, because the pack seam is built after module
+   * billing; `null` where packs are not sold per company.
+   */
+  readonly packs?: () => { reconcile(tenantId: string): Promise<unknown> } | null;
 }
 
 /**
@@ -804,6 +922,14 @@ export class ModuleBillingScheduler {
           this.opts.onError(err, `bands for tenant ${tenantId}`);
         }
         this.opts.onOverage(await this.opts.overage.report(tenantId));
+        const packs = this.opts.packs?.() ?? null;
+        if (packs !== null) {
+          try {
+            await packs.reconcile(tenantId);
+          } catch (err) {
+            this.opts.onError(err, `industry pack for tenant ${tenantId}`);
+          }
+        }
       }
     } finally {
       this.running = false;
@@ -928,6 +1054,8 @@ export function buildBillingSummaryHandler(ctx: BillingSummaryContext): Handler 
             users: m?.counts === "erp" ? users : null,
             overBand: m?.counts === "erp" && l.maxUsers !== null && users > l.maxUsers,
             currentPeriodEnd: l.currentPeriodEnd,
+            // The pack an industry-pack line sells (ADR-0527); null on every other line.
+            pack: l.module === "erp_industry_pack" ? (l.pack ?? null) : null,
           };
         });
       return json(200, {

@@ -44,6 +44,25 @@ export const AI_OVERAGE_METER_EVENT_NAME = "crossengin_ai_overage";
 /** The prefix every catalogued Stripe lookup key, product id and coupon id carries. */
 export const STRIPE_CATALOG_PREFIX = "crossengin";
 
+/**
+ * The subscription-item metadata key on an `erp_industry_pack` line naming the pack it sells, by its
+ * `--pack` alias (`crossengin_pack: erp-retail`; ADR-0527). On the line and not on its price: the
+ * prices are per band and shared by every pack, and a line's metadata survives the band reconciler
+ * changing its price, so the pack's name lives on the one record of the sale and nowhere else.
+ */
+export const INDUSTRY_PACK_ITEM_METADATA_KEY = "crossengin_pack";
+
+/** The longest pack name a line may carry; a longer value is recorded as naming no pack. */
+export const INDUSTRY_PACK_NAME_MAX_LENGTH = 100;
+
+/** The pack an industry-pack line's own metadata names, or null when it names none readable. */
+export function industryPackNamedBy(itemMetadata: Readonly<Record<string, string>> | undefined): string | null {
+  const raw = itemMetadata?.[INDUSTRY_PACK_ITEM_METADATA_KEY];
+  if (raw === undefined) return null;
+  const trimmed = raw.trim();
+  return trimmed.length === 0 || trimmed.length > INDUSTRY_PACK_NAME_MAX_LENGTH ? null : trimmed;
+}
+
 export const UserBandSchema = z
   .object({
     id: z.enum(USER_BAND_IDS),
@@ -324,6 +343,12 @@ export interface SubscriptionLine {
   readonly maxUsers: number | null;
   /** ISO 8601, or null when Stripe gave none for the line. */
   readonly currentPeriodEnd: string | null;
+  /**
+   * The pack an `erp_industry_pack` line sells, from its item metadata (ADR-0527); null when the line
+   * names none. Present only on such lines, and absent on every line recorded before ADR-0527.
+   * Recorded as given: whether this deployment sells the pack is the industry-pack service's question.
+   */
+  readonly pack?: string | null;
 }
 
 export const SubscriptionLineSchema = z
@@ -338,12 +363,16 @@ export const SubscriptionLineSchema = z
     quantity: z.number().int().nonnegative().nullable(),
     maxUsers: z.number().int().positive().nullable(),
     currentPeriodEnd: z.string().datetime({ offset: true }).nullable(),
+    pack: z.string().min(1).max(INDUSTRY_PACK_NAME_MAX_LENGTH).nullable().optional(),
   })
   .strict()
   .superRefine((l, ctx) => {
     const moduleFields = l.module !== null && l.band !== null && l.interval !== null;
     if ((l.kind === "module") !== moduleFields) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "a module line carries module, band and interval, and only it does", path: ["kind"] });
+    }
+    if (l.pack !== undefined && l.module !== "erp_industry_pack") {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "only an industry-pack line names a pack", path: ["pack"] });
     }
   });
 

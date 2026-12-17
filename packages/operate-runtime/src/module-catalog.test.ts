@@ -5,9 +5,12 @@ import {
   ACCEPTED_MODULE_CATALOG_DOCUMENT,
   ANNUAL_PRICE_MONTHS,
   BILLING_INTERVALS,
+  INDUSTRY_PACK_ITEM_METADATA_KEY,
   ModuleCatalog,
+  SubscriptionLineSchema,
   USER_BAND_IDS,
   buildModuleCatalog,
+  industryPackNamedBy,
   type ModuleCatalogDocument,
 } from "./module-catalog.js";
 
@@ -196,5 +199,36 @@ describe("buildModuleCatalog refuses an incoherent document", () => {
   it("refuses a trial on the quoted band", () => {
     const doc = { ...base, trial: { days: 30, module: "erp_core", band: "quoted" } };
     expect(() => buildModuleCatalog(doc)).toThrow(/trial/);
+  });
+});
+
+describe("an industry-pack line's pack (ADR-0527)", () => {
+  const line = {
+    itemId: "si_p",
+    priceId: "price_p",
+    lookupKey: "crossengin_erp_industry_pack_u10_month",
+    kind: "module",
+    module: "erp_industry_pack",
+    band: "u10",
+    interval: "month",
+    quantity: 1,
+    maxUsers: 10,
+    currentPeriodEnd: null,
+  } as const;
+
+  it("reads a stored line with a pack, with null, and with none (written before the field)", () => {
+    expect(SubscriptionLineSchema.safeParse({ ...line, pack: "erp-retail" }).success).toBe(true);
+    expect(SubscriptionLineSchema.safeParse({ ...line, pack: null }).success).toBe(true);
+    expect(SubscriptionLineSchema.safeParse(line).success).toBe(true);
+  });
+
+  it("refuses a pack on any other line", () => {
+    expect(SubscriptionLineSchema.safeParse({ ...line, module: "erp_core", pack: "erp-retail" }).success).toBe(false);
+  });
+
+  it("reads the name from the line's metadata key, trimmed, and nothing else", () => {
+    expect(industryPackNamedBy({ [INDUSTRY_PACK_ITEM_METADATA_KEY]: " erp-retail " })).toBe("erp-retail");
+    expect(industryPackNamedBy({ crossengin_module: "erp-retail" })).toBeNull();
+    expect(industryPackNamedBy(undefined)).toBeNull();
   });
 });

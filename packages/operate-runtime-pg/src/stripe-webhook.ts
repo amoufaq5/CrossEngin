@@ -4,7 +4,7 @@ import {
   type StripeSubscription,
   type StripeWebhookReason,
 } from "@crossengin/billing-stripe";
-import type { ModuleCatalog, PlanLimitsLookup, SubscriptionLine } from "@crossengin/operate-runtime";
+import { industryPackNamedBy, type ModuleCatalog, type PlanLimitsLookup, type SubscriptionLine } from "@crossengin/operate-runtime";
 
 import type { PostgresSubscriptionStore, SubscriptionUpsertRow } from "./subscription-store.js";
 
@@ -82,6 +82,8 @@ export function subscriptionLinesOf(sub: StripeSubscription, catalog: ModuleCata
         band: resolved.band,
         interval: resolved.interval,
         maxUsers: resolved.maxUsers,
+        // The industry-pack line names its pack on the line itself (ADR-0527).
+        ...(resolved.module === "erp_industry_pack" ? { pack: industryPackNamedBy(item.metadata) } : {}),
       };
     }
     return {
@@ -96,6 +98,36 @@ export function subscriptionLinesOf(sub: StripeSubscription, catalog: ModuleCata
 }
 
 /**
+ * The subscription metadata keys that name the company, in the order they are read (ADR-0527):
+ * `tenant_id`, which the ERP's trial writes, then `erp_tenant_id`, then the Pharma CRM's
+ * `crm_tenant_id` — every CRM tenant id is the ERP tenant id, and a subscription made by hand in the
+ * dashboard may carry only one of them.
+ */
+export const SUBSCRIPTION_TENANT_METADATA_KEYS = ["tenant_id", "erp_tenant_id", "crm_tenant_id"] as const;
+
+export type SubscriptionTenantAttribution =
+  | { readonly kind: "tenant"; readonly tenantId: string }
+  | { readonly kind: "none" }
+  /** Two keys name different companies: refused rather than guessed at. */
+  | { readonly kind: "disagrees"; readonly values: readonly string[] };
+
+/** Which company a subscription's metadata names. Pure. */
+export function subscriptionTenantAttribution(
+  metadata: Readonly<Record<string, unknown>>,
+  tenantMetadataKey?: string,
+): SubscriptionTenantAttribution {
+  // A deployment that names its own key reads that key alone, as before.
+  if (tenantMetadataKey !== undefined) {
+    const v = asString(metadata[tenantMetadataKey]);
+    return v === null ? { kind: "none" } : { kind: "tenant", tenantId: v };
+  }
+  const values = [...new Set(SUBSCRIPTION_TENANT_METADATA_KEYS.map((k) => asString(metadata[k])).filter((v): v is string => v !== null))];
+  if (values.length === 0) return { kind: "none" };
+  if (values.length > 1) return { kind: "disagrees", values };
+  return { kind: "tenant", tenantId: values[0] as string };
+}
+
+/**
  * Pure: a mapped Stripe subscription to the snapshot row, or `null` when it carries no tenant id
  * (in `metadata.<tenantMetadataKey>`, default `tenant_id`). `observedAt` is when Stripe described
  * the subscription — an event's `created`, or the moment a read was answered — and it is what the
@@ -107,8 +139,9 @@ export function subscriptionRowFromSubscription(
   opts: StripeSubscriptionEventOptions = {},
 ): SubscriptionUpsertRow | null {
   const metadata = sub.metadata;
-  const tenantId = asString(metadata[opts.tenantMetadataKey ?? "tenant_id"]);
-  if (tenantId === null) return null;
+  const attribution = subscriptionTenantAttribution(metadata, opts.tenantMetadataKey);
+  if (attribution.kind !== "tenant") return null;
+  const tenantId = attribution.tenantId;
 
   const planId = sub.priceId ?? asString(metadata["plan_id"]);
   const limits = planId !== null && opts.planLimits !== undefined ? opts.planLimits(planId) : undefined;
@@ -175,6 +208,17 @@ export function subscriptionRowFromStripeEvent(
   return subscriptionRowFromSubscription(mapped, observedAt, opts);
 }
 
+/** A subscription event's `data.object.metadata`, or null for any other shape. */
+function subscriptionMetadataOf(event: unknown): Record<string, unknown> | null {
+  if (!isRecord(event)) return null;
+  const type = asString(event["type"]);
+  if (type === null || !type.startsWith("customer.subscription.")) return null;
+  const data = event["data"];
+  const obj = isRecord(data) ? data["object"] : null;
+  const meta = isRecord(obj) ? obj["metadata"] : null;
+  return isRecord(meta) ? meta : null;
+}
+
 function coerceInt(v: unknown): number | undefined {
   if (typeof v === "number" && Number.isFinite(v)) return v;
   if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))) return Number(v);
@@ -203,7 +247,12 @@ export interface IngestStripeWebhookInput {
 
 export type IngestStripeWebhookResult =
   | { readonly ok: false; readonly reason: StripeWebhookReason }
-  | { readonly ok: true; readonly applied: false }
+  | {
+      readonly ok: true;
+      readonly applied: false;
+      /** Set when the subscription's metadata names two different companies (ADR-0527). */
+      readonly attributionDisagrees?: readonly string[];
+    }
   | {
       readonly ok: true;
       readonly applied: true;
@@ -236,7 +285,13 @@ export async function ingestStripeWebhook(input: IngestStripeWebhookInput): Prom
     },
     input.now ?? new Date(),
   );
-  if (row === null) return { ok: true, applied: false };
+  if (row === null) {
+    const meta = subscriptionMetadataOf(verified.event);
+    const attribution = meta === null ? null : subscriptionTenantAttribution(meta, input.tenantMetadataKey);
+    return attribution?.kind === "disagrees"
+      ? { ok: true, applied: false, attributionDisagrees: attribution.values }
+      : { ok: true, applied: false };
+  }
 
   const written = await input.store.insert(row);
   return { ok: true, applied: true, tenantId: row.tenantId, status: row.status, written, lines: row.lines ?? [] };
