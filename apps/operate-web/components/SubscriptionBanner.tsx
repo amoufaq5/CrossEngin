@@ -3,15 +3,16 @@
 import Link from "next/link";
 
 import { useSubscriptionProblem } from "@/lib/subscription";
+import { tr } from "@/lib/i18n";
 
 function defaultDetail(reason: string): string {
   if (reason === "subscription_past_due") {
-    return "Your subscription payment is past due. Access is read-only during the grace period — update billing to restore full access.";
+    return tr("subscriptionBanner.yourSubscriptionPaymentPastDue");
   }
   if (reason === "subscription_lapsed") {
-    return "Your subscription has lapsed. Update billing to restore access to this workspace.";
+    return tr("subscriptionBanner.yourSubscriptionHasLapsedUpdate");
   }
-  return "This workspace requires an active subscription. Update billing to restore access.";
+  return tr("subscriptionBanner.workspaceRequiresActiveSubscriptionUpdat");
 }
 
 export function SubscriptionBanner() {
@@ -25,9 +26,7 @@ export function SubscriptionBanner() {
   return (
     <div className={`flex items-center justify-between gap-4 border-b px-8 py-2 text-sm ${tone}`} role="alert">
       <span>{message}</span>
-      <Link href="/admin/settings" className="shrink-0 font-medium underline underline-offset-2">
-        Manage billing
-      </Link>
+      <Link href="/admin/settings" className="shrink-0 font-medium underline underline-offset-2">{tr("common.manageBilling")}</Link>
     </div>
   );
 }

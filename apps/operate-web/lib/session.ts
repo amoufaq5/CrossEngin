@@ -1,3 +1,5 @@
+import { tr } from "@/lib/i18n";
+
 // The one place that names the session cookie, its attributes and the login route.
 //
 // `middleware.ts`, the two `/api/auth/*` handlers, the `/api/[...path]` proxy and the
@@ -39,9 +41,7 @@ export const SIGNED_OUT_PARAM = "signed_out";
 export const SIGNED_OUT_SESSION_OPEN = "session_open";
 
 export const SIGNED_OUT_SESSION_OPEN_NOTICE =
-  "You are signed out in this browser, but the server session could not be ended. It stays valid " +
-  "until it expires at its time limit, so if this was a shared computer, sign in and out again, or " +
-  "ask an administrator to revoke your sessions.";
+  tr("session.youSignedOutBrowserBut");
 
 /**
  * Where a sign-out goes, from the logout handler's body. Only an explicit `ended: false` adds the

@@ -1,5 +1,7 @@
 "use client";
 
+import { enumLabel } from "@/lib/schema";
+import { tr } from "@/lib/i18n";
 import { ReferencePicker } from "@/components/ReferencePicker";
 import type { UiFieldSchema, UiSchema } from "@/lib/schema";
 
@@ -71,7 +73,7 @@ export function FieldInput({
         {!field.required && <option value="">—</option>}
         {(field.enumValues ?? []).map((opt) => (
           <option key={opt} value={opt}>
-            {opt.replace(/_/g, " ")}
+            {enumLabel(field, opt)}
           </option>
         ))}
       </select>
@@ -113,7 +115,7 @@ export function FieldInput({
       disabled={ro}
       {...a11y}
       step={step}
-      placeholder={field.input === "reference" ? `${field.referenceTarget ?? ""} id` : undefined}
+      placeholder={field.input === "reference" ? tr("common.targetId", { target: field.referenceTarget ?? "" }) : undefined}
       onChange={(e) => onChange(e.target.value)}
     />
   );

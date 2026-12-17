@@ -16,6 +16,30 @@
   h3 {
     @apply font-bold tracking-tight;
   }
+
+  /*
+   * Arabic is a joined script: letter-spacing pulls the letters of a word apart, and the console's
+   * `tracking-*` and `uppercase` utilities were written for Latin labels. On an Arabic page every
+   * element tracks at zero; `text-transform` has no effect on Arabic and is left alone so a Latin
+   * code inside an Arabic label still reads as it did.
+   */
+  html:lang(ar) *,
+  html:lang(ar) *::before,
+  html:lang(ar) *::after {
+    letter-spacing: 0 !important;
+  }
+  html:lang(ar) body {
+    line-height: 1.6;
+  }
+
+  /*
+   * What a person types keeps its own direction: an email or a SKU typed into an Arabic form runs
+   * left to right, an Arabic name typed into an English one right to left.
+   */
+  input:not([type="checkbox"]):not([type="radio"]),
+  textarea {
+    unicode-bidi: plaintext;
+  }
 }
 
 @layer components {
@@ -62,7 +86,7 @@
     @apply w-full border-separate border-spacing-0 text-sm;
   }
   .data-table thead th {
-    @apply sticky top-0 z-10 border-b border-line bg-surface-soft/90 px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wide text-ink-muted backdrop-blur;
+    @apply sticky top-0 z-10 border-b border-line bg-surface-soft/90 px-3 py-2 text-start text-[11px] font-bold uppercase tracking-wide text-ink-muted backdrop-blur;
   }
   .data-table tbody td {
     @apply border-b border-line px-3 py-2 text-ink;

@@ -25,6 +25,7 @@ import {
 import { explainRefusal } from "@/lib/refusal-explain";
 import { classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
 import { useSchema, viewerRoles, type UiEntitySchema } from "@/lib/schema";
+import { tr, trn, uiIntlTag } from "@/lib/i18n";
 
 // Settings → Agents (ADR-0501). A person creates an agent, gives it roles they hold, and may let it
 // create or update specific record types without approval. Everything else an agent asks to do —
@@ -44,23 +45,18 @@ const STATUS_STYLE: Readonly<Record<AgentStatus, string>> = {
 };
 
 const ACTION_LABEL: Readonly<Record<AgentStatus, string>> = {
-  active: "Reactivate",
-  suspended: "Suspend",
-  revoked: "Revoke",
+  active: tr("common.reactivate"),
+  suspended: tr("common.suspend"),
+  revoked: tr("common.revoke"),
 };
 
 function TokenNotice({ token, onDone }: { token: string; onDone: () => void }) {
   return (
     <div className="rounded-xl border border-amber-300 bg-amber-50 p-4">
-      <div className="text-sm font-semibold text-amber-900">Copy this token now — it is shown only once</div>
-      <p className="mt-1 text-sm text-amber-900">
-        Give it to the automated worker as the <code>x-api-key</code> header. It cannot be read back; if it is lost,
-        rotate it.
-      </p>
+      <div className="text-sm font-semibold text-amber-900">{tr("adminAgents.copyTokenNowShownOnly")}</div>
+      <p className="mt-1 text-sm text-amber-900">{trn("adminAgents.giveAutomatedWorkerHeaderCannot", { code: <code>{tr("adminAgents.xApiKey")}</code> })}</p>
       <code className="mt-3 block break-all rounded-lg bg-white p-3 font-mono text-xs text-ink">{token}</code>
-      <button type="button" className="mt-3 text-sm font-medium text-amber-900 underline" onClick={onDone}>
-        I have stored it
-      </button>
+      <button type="button" className="mt-3 text-sm font-medium text-amber-900 underline" onClick={onDone}>{tr("adminAgents.iHaveStored")}</button>
     </div>
   );
 }
@@ -127,10 +123,10 @@ function NewAgentForm({
 
   return (
     <div className="rounded-xl border border-line bg-white p-5">
-      <div className="text-sm font-semibold text-ink">New agent</div>
+      <div className="text-sm font-semibold text-ink">{tr("adminAgents.newAgent")}</div>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className="text-sm">
-          <span className="text-ink-muted">Name</span>
+          <span className="text-ink-muted">{tr("common.name")}</span>
           <input
             className="mt-1 w-full rounded-lg border border-line px-3 py-1.5"
             value={name}
@@ -140,7 +136,7 @@ function NewAgentForm({
           />
         </label>
         <label className="text-sm">
-          <span className="text-ink-muted">Main role</span>
+          <span className="text-ink-muted">{tr("adminAgents.mainRole")}</span>
           <select
             className="mt-1 w-full rounded-lg border border-line px-3 py-1.5"
             value={primaryRole}
@@ -154,7 +150,7 @@ function NewAgentForm({
           </select>
         </label>
         <label className="text-sm sm:col-span-2">
-          <span className="text-ink-muted">What it is for (optional)</span>
+          <span className="text-ink-muted">{tr("adminAgents.whatOptional")}</span>
           <input
             className="mt-1 w-full rounded-lg border border-line px-3 py-1.5"
             value={description}
@@ -165,7 +161,7 @@ function NewAgentForm({
       </div>
       {roles.length > 1 && (
         <div className="mt-3 text-sm">
-          <div className="text-ink-muted">Other roles</div>
+          <div className="text-ink-muted">{tr("common.otherRoles")}</div>
           <div className="mt-1 flex flex-wrap gap-3">
             {roles
               .filter((r) => r !== primaryRole)
@@ -179,21 +175,18 @@ function NewAgentForm({
         </div>
       )}
       <div className="mt-4 text-sm">
-        <div className="font-medium text-ink">May do without a person's approval</div>
-        <p className="text-ink-muted">
-          Reads are always allowed. Anything you leave unticked needs a person. Deleting, approving, posting, sending
-          and paying always need a person, and no setting changes that.
-        </p>
+        <div className="font-medium text-ink">{tr("adminAgents.mayDoWithoutPersonS")}</div>
+        <p className="text-ink-muted">{tr("adminAgents.readsAlwaysAllowedAnythingYou")}</p>
         {offered.length === 0 ? (
-          <div className="mt-2 text-ink-muted">The chosen roles cannot create or update any record type.</div>
+          <div className="mt-2 text-ink-muted">{tr("adminAgents.chosenRolesCannotCreateUpdate")}</div>
         ) : (
           <div className="mt-2 max-h-64 overflow-auto rounded-lg border border-line">
             <table className="w-full text-sm">
-              <thead className="bg-surface-soft text-left text-xs uppercase tracking-wide text-ink-faint">
+              <thead className="bg-surface-soft text-start text-xs uppercase tracking-wide text-ink-faint">
                 <tr>
-                  <th className="px-3 py-1.5">Record type</th>
-                  <th className="px-3 py-1.5">Create</th>
-                  <th className="px-3 py-1.5">Update</th>
+                  <th className="px-3 py-1.5">{tr("adminAgents.recordType")}</th>
+                  <th className="px-3 py-1.5">{tr("common.create")}</th>
+                  <th className="px-3 py-1.5">{tr("adminAgents.update")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -225,9 +218,7 @@ function NewAgentForm({
         disabled={busy || name.trim() === "" || primaryRole === ""}
         onClick={submit}
         className="mt-4 rounded-lg bg-brand px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50"
-      >
-        Create agent
-      </button>
+      >{tr("adminAgents.createAgent")}</button>
     </div>
   );
 }
@@ -329,29 +320,29 @@ function TaskPanel({ agent, onChanged }: { agent: Agent; onChanged: () => void }
     <div className="space-y-4 bg-surface-soft px-4 py-4">
       <div className="grid gap-3 md:grid-cols-[1fr_auto]">
         <label className="block text-sm">
-          <span className="text-ink-muted">What it should do</span>
+          <span className="text-ink-muted">{tr("adminAgents.whatShouldDo")}</span>
           <textarea
             className="mt-1 block w-full rounded-lg border border-line bg-white px-3 py-2 text-sm"
             rows={4}
             maxLength={B.instructionsMaxChars}
-            placeholder="For example: look at bills in draft and add the missing due dates from the vendor's payment terms."
+            placeholder={tr("adminAgents.exampleLookBillsDraftAdd")}
             value={instructions}
             onChange={(e) => setInstructions(e.target.value)}
           />
         </label>
         <div className="grid grid-cols-3 gap-3 md:grid-cols-1">
           <label className="block text-sm">
-            <span className="text-ink-muted">Every (minutes)</span>
+            <span className="text-ink-muted">{tr("adminAgents.everyMinutes")}</span>
             <input
               className="mt-1 block w-full rounded-lg border border-line bg-white px-3 py-1.5 text-sm"
               inputMode="numeric"
-              placeholder="Only when run"
+              placeholder={tr("adminAgents.onlyWhenRun")}
               value={every}
               onChange={(e) => setEvery(e.target.value)}
             />
           </label>
           <label className="block text-sm">
-            <span className="text-ink-muted">Steps per run</span>
+            <span className="text-ink-muted">{tr("adminAgents.stepsPerRun")}</span>
             <input
               className="mt-1 block w-full rounded-lg border border-line bg-white px-3 py-1.5 text-sm"
               inputMode="numeric"
@@ -360,7 +351,7 @@ function TaskPanel({ agent, onChanged }: { agent: Agent; onChanged: () => void }
             />
           </label>
           <label className="block text-sm">
-            <span className="text-ink-muted">Monthly AI budget (USD)</span>
+            <span className="text-ink-muted">{tr("adminAgents.monthlyAiBudgetUsd")}</span>
             <input
               className="mt-1 block w-full rounded-lg border border-line bg-white px-3 py-1.5 text-sm"
               inputMode="decimal"
@@ -370,53 +361,35 @@ function TaskPanel({ agent, onChanged }: { agent: Agent; onChanged: () => void }
           </label>
         </div>
       </div>
-      <div className="text-xs text-ink-muted">
-        The shortest schedule is every {B.runEveryMinutes.min} minutes; leave it empty to run only
-        when you press Run now. Steps are {B.maxStepsPerRun.min} to {B.maxStepsPerRun.max}. The
-        budget counts this agent&apos;s own model calls in the calendar month, and a run stops
-        before a step that could pass it.
-        {schedulerRunning === false && (
-          <span className="text-amber-700">
-            {" "}
-            This deployment does not run agents on a schedule, so a schedule is saved but only Run
-            now starts a run.
-          </span>
-        )}
-      </div>
+      <div className="text-xs text-ink-muted">{trn("adminAgents.shortestScheduleEveryMinutesLeave", { min: B.runEveryMinutes.min, min2: B.maxStepsPerRun.min, max: B.maxStepsPerRun.max, v0: schedulerRunning === false && (
+          <span className="text-amber-700">{tr("adminAgents.deploymentDoesNotRunAgents")}</span>
+        ) })}</div>
       <div className="flex flex-wrap items-center gap-3">
         <button
           type="button"
           disabled={busy || invalid}
           onClick={save}
           className="rounded-lg bg-brand px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50"
-        >
-          Save
-        </button>
+        >{tr("common.save")}</button>
         {agent.status === "active" && (
           <button
             type="button"
             disabled={busy || running || t.instructions === null}
             onClick={runNow}
             className="rounded-lg border border-line bg-white px-4 py-1.5 text-sm font-medium text-ink disabled:opacity-50"
-          >
-            Run now
-          </button>
+          >{tr("adminAgents.runNow")}</button>
         )}
-        {saved && <span className="text-sm text-emerald-700">Saved.</span>}
+        {saved && <span className="text-sm text-emerald-700">{tr("common.saved")}</span>}
         {invalid && (
-          <span className="text-sm text-amber-700">
-            Check the numbers: they are outside the limits above.
-          </span>
+          <span className="text-sm text-amber-700">{tr("adminAgents.checkNumbersTheyOutsideLimits")}</span>
         )}
         {error !== null && <span className="text-sm text-red-600">{error}</span>}
       </div>
       {runs !== null && (
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-ink-faint">
-            Recent runs
-          </div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-ink-faint">{tr("adminAgents.recentRuns")}</div>
           {runs.length === 0 ? (
-            <div className="mt-1 text-sm text-ink-muted">No runs yet.</div>
+            <div className="mt-1 text-sm text-ink-muted">{tr("adminAgents.noRunsYet")}</div>
           ) : (
             <ul className="mt-1 space-y-2">
               {runs.map((r) => (
@@ -427,11 +400,7 @@ function TaskPanel({ agent, onChanged }: { agent: Agent; onChanged: () => void }
                     >
                       {r.status}
                     </span>
-                    <span className="text-ink-muted">
-                      {r.trigger === "schedule" ? "Scheduled" : "Run now"} ·{" "}
-                      {new Date(r.startedAt).toLocaleString()} · {r.steps} steps · {r.writes}{" "}
-                      written · {r.proposals} sent for approval · ${r.costUsd.toFixed(4)}
-                    </span>
+                    <span className="text-ink-muted">{trn("adminAgents.stepsWrittenSentApproval", { v0: r.trigger === "schedule" ? tr("adminAgents.scheduled") : tr("adminAgents.runNow"), v1: new Date(r.startedAt).toLocaleString(uiIntlTag()), steps: r.steps, writes: r.writes, proposals: r.proposals, v2: r.costUsd.toFixed(4) })}</span>
                     {r.stopReason !== null && (
                       <span className="text-xs text-ink-faint">({r.stopReason})</span>
                     )}
@@ -439,9 +408,7 @@ function TaskPanel({ agent, onChanged }: { agent: Agent; onChanged: () => void }
                       <Link
                         href="/agent-requests"
                         className="text-xs text-brand-700 hover:underline"
-                      >
-                        Review requests
-                      </Link>
+                      >{tr("adminAgents.reviewRequests")}</Link>
                     )}
                   </div>
                   {r.summary !== null && <div className="mt-1 text-ink">{r.summary}</div>}
@@ -481,14 +448,12 @@ function AgentRow({ agent, onChanged, onToken }: { agent: Agent; onChanged: () =
       <td className="px-4 py-3 text-sm">{[agent.primaryRole, ...agent.secondaryRoles].join(", ")}</td>
       <td className="px-4 py-3 text-sm">
         {agent.automaticWrites.length === 0 ? (
-          <span className="text-ink-muted">None — every write needs a person</span>
+          <span className="text-ink-muted">{tr("adminAgents.noneEveryWriteNeedsPerson")}</span>
         ) : (
           agent.automaticWrites.join(", ")
         )}
         {summary !== null && (
-          <div className="mt-1 text-xs text-ink-muted">
-            {summary.automatic} operations on its own, {summary.approval} need a person
-          </div>
+          <div className="mt-1 text-xs text-ink-muted">{trn("adminAgents.operationsItsOwnNeedPerson", { automatic: summary.automatic, approval: summary.approval })}</div>
         )}
       </td>
       <td className="px-4 py-3">
@@ -496,7 +461,7 @@ function AgentRow({ agent, onChanged, onToken }: { agent: Agent; onChanged: () =
           {agent.status}
         </span>
       </td>
-      <td className="space-x-2 whitespace-nowrap px-4 py-3 text-right text-sm">
+      <td className="space-x-2 rtl:space-x-reverse whitespace-nowrap px-4 py-3 text-end text-sm">
         {table === null && (
           <button
             type="button"
@@ -506,13 +471,11 @@ function AgentRow({ agent, onChanged, onToken }: { agent: Agent; onChanged: () =
                 .then((r) => setTable(r.autonomy))
                 .catch((e: unknown) => setError(sentence(e)));
             }}
-          >
-            What it may do
-          </button>
+          >{tr("adminAgents.whatMayDo")}</button>
         )}
         {agent.status !== "revoked" && (
           <button type="button" className="text-brand-700 hover:underline" onClick={() => setOpen((o) => !o)}>
-            {open ? "Hide task" : "Task and runs"}
+            {open ? tr("adminAgents.hideTask") : tr("adminAgents.taskRuns")}
           </button>
         )}
         {AGENT_STATUS_TRANSITIONS[agent.status].map((to) => (
@@ -522,7 +485,7 @@ function AgentRow({ agent, onChanged, onToken }: { agent: Agent; onChanged: () =
             disabled={busy}
             className={to === "revoked" ? "text-red-600 hover:underline" : "text-brand-700 hover:underline"}
             onClick={() => {
-              if (to === "revoked" && !window.confirm(`Revoke ${agent.name}? This cannot be undone.`)) return;
+              if (to === "revoked" && !window.confirm(tr("adminAgents.revokeCannotUndone", { name: agent.name }))) return;
               run(setAgentStatus(agent.id, to));
             }}
           >
@@ -541,9 +504,7 @@ function AgentRow({ agent, onChanged, onToken }: { agent: Agent; onChanged: () =
                 }),
               )
             }
-          >
-            New token
-          </button>
+          >{tr("adminAgents.newToken")}</button>
         )}
       </td>
     </tr>
@@ -580,19 +541,12 @@ export default function AgentsPage() {
   const roles = viewerRoles(schema).filter((r) => declared.has(r));
   return (
     <div>
-      <Topbar title="Agents" subtitle="Automated workers, each with its own identity and limits" />
+      <Topbar title={tr("common.agents")} subtitle={tr("adminAgents.automatedWorkersEachItsOwn")} />
       <div className="space-y-5 p-6">
-        <p className="max-w-3xl text-sm text-ink-muted">
-          An agent signs in with its own token and can only use roles you hold. It reads what its roles allow. Creating
-          or updating a record needs a person unless you allow that record type below. Deleting, approving, posting,
-          sending and paying always need a person, and every other part of the system is closed to agents. Everything an
-          agent does is recorded under its name.
-        </p>
+        <p className="max-w-3xl text-sm text-ink-muted">{tr("adminAgents.agentSignsItsOwnToken")}</p>
         {token !== null && <TokenNotice token={token} onDone={() => setToken(null)} />}
         {schema !== null && roles.length === 0 && (
-          <div className="text-sm text-ink-muted">
-            You hold no role this workspace declares, so you cannot give an agent any role.
-          </div>
+          <div className="text-sm text-ink-muted">{tr("adminAgents.youHoldNoRoleWorkspace")}</div>
         )}
         {schema !== null && roles.length > 0 && (
           <NewAgentForm
@@ -608,21 +562,19 @@ export default function AgentsPage() {
         {agents !== null && (
           <div className="overflow-hidden rounded-xl border border-line bg-white">
             <table className="w-full">
-              <thead className="bg-surface-soft text-left text-xs uppercase tracking-wide text-ink-faint">
+              <thead className="bg-surface-soft text-start text-xs uppercase tracking-wide text-ink-faint">
                 <tr>
-                  <th className="px-4 py-2">Agent</th>
-                  <th className="px-4 py-2">Roles</th>
-                  <th className="px-4 py-2">Without approval</th>
-                  <th className="px-4 py-2">Status</th>
+                  <th className="px-4 py-2">{tr("adminAgents.agent")}</th>
+                  <th className="px-4 py-2">{tr("common.roles")}</th>
+                  <th className="px-4 py-2">{tr("adminAgents.withoutApproval")}</th>
+                  <th className="px-4 py-2">{tr("common.status")}</th>
                   <th className="px-4 py-2" />
                 </tr>
               </thead>
               <tbody>
                 {agents.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-6 text-center text-sm text-ink-muted">
-                      No agents yet.
-                    </td>
+                    <td colSpan={5} className="px-4 py-6 text-center text-sm text-ink-muted">{tr("adminAgents.noAgentsYet")}</td>
                   </tr>
                 ) : (
                   agents.map((a) => <AgentRow key={a.id} agent={a} onChanged={load} onToken={setToken} />)

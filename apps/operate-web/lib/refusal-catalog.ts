@@ -12,7 +12,8 @@
 // written for a developer and may be reworded.
 
 export type RefusalFields = Readonly<Record<string, unknown>>;
-type Text = string | ((fields: RefusalFields) => string);
+export type RefusalText = string | ((fields: RefusalFields) => string);
+type Text = RefusalText;
 
 export interface RefusalEntry {
   /** What happened, for the person who met it. */
@@ -31,13 +32,13 @@ const FIX_INPUT = "Check what you entered against the message below and submit i
 const ASK_ROLE = `Ask ${ADMIN} for a role that allows it.`;
 const DEPLOYMENT = `This is decided by how the deployment is configured; tell ${OPERATOR}.`;
 
-function str(fields: RefusalFields, key: string): string | null {
+export function str(fields: RefusalFields, key: string): string | null {
   const v = fields[key];
   return typeof v === "string" && v.trim() !== "" ? v : null;
 }
 
 /** The `reference` object a `server_reference_unresolved` body carries: which record, field and target. */
-function referenceTarget(fields: RefusalFields): string | null {
+export function referenceTarget(fields: RefusalFields): string | null {
   const ref = fields["reference"];
   if (typeof ref !== "object" || ref === null || !("target" in ref)) return null;
   const target = (ref as { readonly target: unknown }).target;

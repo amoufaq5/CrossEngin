@@ -8,6 +8,7 @@
 import type { BoundedReadDeclaration } from "@/lib/bounded-read";
 import { ApiError } from "@/lib/request-failure";
 import { handleUnauthorized } from "@/lib/unauthorized";
+import { tr } from "@/lib/i18n";
 
 export const UNUSUAL_ENTRY_DETECTORS = [
   "duplicate_bills",
@@ -29,23 +30,23 @@ export type UnusualEntrySkipReason = (typeof UNUSUAL_ENTRY_SKIP_REASONS)[number]
 
 /** A short heading per rule. The full rule, with its threshold, comes from the server. */
 export const DETECTOR_TITLE: Readonly<Record<UnusualEntryDetector, string>> = {
-  duplicate_bills: "Likely duplicate bills",
-  off_hours_manual_journal: "Manual journals posted out of hours",
-  round_amount_manual_journal: "Manual journals with large round amounts",
-  overpaid_invoices: "Invoices paid more than is due",
-  overpaid_bills: "Bills paid more than is due",
-  credit_notes_exceed_invoice: "Invoices credited more than their total",
+  duplicate_bills: tr("unusualEntries.likelyDuplicateBills"),
+  off_hours_manual_journal: tr("unusualEntries.manualJournalsPostedOutHours"),
+  round_amount_manual_journal: tr("unusualEntries.manualJournalsLargeRoundAmounts"),
+  overpaid_invoices: tr("unusualEntries.invoicesPaidMoreThanDue"),
+  overpaid_bills: tr("unusualEntries.billsPaidMoreThanDue"),
+  credit_notes_exceed_invoice: tr("unusualEntries.invoicesCreditedMoreThanTheir"),
 };
 
 /** Why a rule did not run for this reader, in the reader's terms and with the remedy that is theirs. */
 export const SKIP_REASON_SENTENCE: Readonly<Record<UnusualEntrySkipReason, (entity: string | undefined, fields: readonly string[]) => string>> = {
   entity_list_not_granted: (entity) =>
-    `Not run: your role cannot list ${entity ?? "the records it reads"}, so this rule was not run on your behalf.`,
+    tr("unusualEntries.notRunYourRoleCannot", { v0: entity ?? tr("unusualEntries.recordsReads") }),
   field_not_readable: (entity, fields) =>
-    `Not run: your role cannot read ${fields.length > 0 ? fields.map((f) => `${entity ?? ""}.${f}`).join(", ") : "a field it needs"}.`,
+    tr("unusualEntries.notRunYourRoleCannot2", { v0: fields.length > 0 ? fields.map((f) => `${entity ?? ""}.${f}`).join(", ") : tr("unusualEntries.fieldNeeds") }),
   timezone_unresolvable: () =>
-    "Not run: the workspace timezone in Settings is not one the server recognises, so posting hours cannot be read.",
-  timezone_unreadable: () => "Not run: the workspace settings could not be read, so posting hours cannot be placed in a timezone.",
+    tr("unusualEntries.notRunWorkspaceTimezoneSettings"),
+  timezone_unreadable: () => tr("unusualEntries.notRunWorkspaceSettingsCould"),
 };
 
 export interface UnusualEntryRecordRef {
@@ -100,7 +101,7 @@ export function detectorStatusSentence(d: UnusualEntryDetectorReport): string {
   switch (d.status) {
     case "ran": {
       const found = d.findings ?? 0;
-      const parts = [`Checked ${String(d.examined ?? 0)} record(s); ${found === 0 ? "nothing flagged" : `${String(found)} flagged`}.`];
+      const parts = [tr("unusualEntries.checkedRecordS", { v0: String(d.examined ?? 0), v1: found === 0 ? tr("unusualEntries.nothingFlagged") : tr("unusualEntries.nFlagged", { count: found }) })];
       if ((d.withheld ?? 0) > 0) parts.push(`${String(d.withheld)} withheld from you by policy.`);
       if ((d.unreadable ?? 0) > 0) parts.push(`${String(d.unreadable)} could not be read.`);
       if (d.complete === false) parts.push("Stopped at the row ceiling, so later records were not checked.");
@@ -109,22 +110,22 @@ export function detectorStatusSentence(d: UnusualEntryDetectorReport): string {
     case "skipped":
       return d.reason !== undefined
         ? SKIP_REASON_SENTENCE[d.reason](d.entity, d.fields ?? [])
-        : "Not run for your role.";
+        : tr("unusualEntries.notRunYourRole");
     case "not_applicable":
-      return `Not applicable: this workspace has no ${d.entity ?? "records"}${(d.fields ?? []).length > 0 ? ` field(s) ${(d.fields ?? []).join(", ")}` : ""}.`;
+      return tr("unusualEntries.notApplicableWorkspaceHasNo", { v0: d.entity ?? tr("unusualEntries.recordsWord"), v1: (d.fields ?? []).length > 0 ? tr("unusualEntries.fieldS", { v0: (d.fields ?? []).join(", ") }) : "" });
     case "read_failed":
-      return `Not run: ${d.entity ?? "a record set"} could not be read. The cause is in the server log under this request.`;
+      return tr("unusualEntries.notRunCouldNotRead", { v0: d.entity ?? tr("unusualEntries.recordSet") });
   }
 }
 
 /** The narrative route's own refusals, in the reader's terms; null for anything else. */
 export const NARRATIVE_REFUSAL_MEANING: Readonly<Record<string, string>> = {
-  unusual_entries_ai_unavailable: "No AI provider is configured on this deployment, so no summary can be written.",
+  unusual_entries_ai_unavailable: tr("unusualEntries.noAiProviderConfiguredDeployment"),
   unusual_entries_narrative_unrecordable:
-    "The AI call could not be recorded in the audit log, so its summary was not shown. Try again later.",
-  monthly_budget_exhausted: "This workspace's monthly AI budget is spent.",
-  request_cost_ceiling: "There are too many findings to summarise within the AI cost limit for one request.",
-  residency_refused: "This workspace's data-residency profile does not allow the configured AI provider.",
+    tr("unusualEntries.aiCallCouldNotRecorded"),
+  monthly_budget_exhausted: tr("unusualEntries.workspaceSMonthlyAiBudget"),
+  request_cost_ceiling: tr("unusualEntries.thereTooManyFindingsSummarise"),
+  residency_refused: tr("unusualEntries.workspaceSDataResidencyProfile"),
 };
 
 export function narrativeRefusalMeaning(err: unknown): string | null {

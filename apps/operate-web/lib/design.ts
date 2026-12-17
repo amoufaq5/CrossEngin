@@ -6,6 +6,7 @@ import type { ManifestDiffView } from "@/components/DiffView";
 import type { ManifestView } from "@/components/SchemaView";
 import type { RevisionFragment } from "@/lib/revision";
 import { handleUnauthorized } from "@/lib/unauthorized";
+import { tr } from "@/lib/i18n";
 
 export type { ManifestDiffView, ManifestView, RevisionFragment };
 
@@ -146,13 +147,13 @@ function apiPath(suffix = ""): string {
   return `/api/v1/ai${suffix}`;
 }
 
-const NO_PROVIDER = "No AI provider is configured on the server.";
-const NO_ASYNC = "Background design is not enabled on this server.";
+const NO_PROVIDER = tr("common.noAiProviderConfiguredServer");
+const NO_ASYNC = tr("common.backgroundDesignNotEnabledServer");
 
 async function throwDesignError(res: Response): Promise<never> {
   // The single error path of this module's six requests, so one call covers all of them.
   handleUnauthorized(res);
-  let message = res.statusText || `Request failed (${res.status})`;
+  let message = res.statusText || tr("common.requestFailed", { status: res.status });
   let kind: DesignErrorKind = res.status === 503 ? "ai_unavailable" : "http";
   let issues: string[] = [];
   let attempts: number | undefined;
@@ -206,19 +207,19 @@ async function throwDesignError(res: Response): Promise<never> {
             issues = body.issues.filter((i): i is string => typeof i === "string");
           }
           if (typeof body.attempts === "number") attempts = body.attempts;
-          message = "The AI could not produce a valid system from that description.";
+          message = tr("common.aiCouldNotProduceValid");
         } else if (res.status === 402 && body.error === "ai_budget_exceeded") {
           kind = "ai_budget_exceeded";
           details = {
             spentUsd: typeof body.spentUsd === "number" ? body.spentUsd : undefined,
             limitUsd: typeof body.limitUsd === "number" ? body.limitUsd : undefined,
           };
-          message = "The monthly AI budget for this workspace is exhausted.";
+          message = tr("design.monthlyAiBudgetWorkspaceExhausted");
         } else if (res.status === 503 && body.error === "async_unavailable") {
           kind = "async_unavailable";
           message = NO_ASYNC;
         } else if (res.status === 404 && body.error === "job_not_found") {
-          message = "That design job is no longer available on the server.";
+          message = tr("design.designJobNoLongerAvailable");
         } else if (kind === "ai_unavailable") {
           message = NO_PROVIDER;
         } else {

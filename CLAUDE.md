@@ -4283,7 +4283,7 @@ packages exist at only one layer, noted below where that is true.
   "manifestVersion">` over **17** sections, so adding one to `ManifestSchema` is a compile error at
   all three total maps. The exclusion is a **proof** and not a convention — `manifestVersion` is
   `z.literal("1.0")`, so two manifests that both parse cannot disagree about it. `MANIFEST_SECTION_REACH`
-  (served 9 / validated_only 5 / unread 3) is a *measured* claim about the committed tree and takes
+  (served 10 / validated_only 5 / unread 2 since ADR-0544 served `i18n`) is a *measured* claim about the committed tree and takes
   `served` wherever **any** key of the section is served, because under-reporting a reach is the
   dangerous direction; `MANIFEST_SECTION_REACH_MEANINGS` is keyed by **reach** and not by section, so
   there are three sentences to keep true rather than seventeen — and since ADR-0388's addendum
@@ -8588,6 +8588,12 @@ shape — `entities` / `relations` / `roles` / `permissions` / `workflows` / `jo
   from the server's `UiSchema`, an inbox, reports (aging, WHT, period close), tenant admin
   (settings, billing), a setup wizard, and a platform console for tenant provisioning and
   design reviews. No package `bin`; deployed as a web server, not a CLI.
+  **It speaks English and Arabic since ADR-0544**: every visible string is a `lib/i18n` catalog key,
+  the layout reads the `ce_locale`/`ce_digits` cookies into `<html lang dir data-digits>`, and
+  `LocaleGate` renders the console in the browser only — so the "11 statically prerendered" pages
+  below are now rendered per request, and a CSP nonce would be available. Adding a string means
+  adding it to both catalogs; `lib/i18n/messages.test.ts` fails otherwise, and its source scan fails
+  on an English literal or a bare arrow left in JSX.
   **It authenticates people since ADR-0358, and until then it authenticated nobody** — one fixed
   `OPERATE_API_KEY` as `x-api-key` on every request, defaulting to the literal `"devkey"` when
   unset, so every browser that could reach the domain was that principal. What is there now:
@@ -16740,6 +16746,29 @@ while the handler tests passed. Verified live on both stores as `crossengin_app`
 Open: jobs and the starter-chart route still read the deployment's manifest, the lapsed 409 is
 undeclared in the API description, and one pack per company.
 
+**The console speaks Arabic, right to left (ADR-0544).** Every string `apps/operate-web` shows comes
+from `lib/i18n` — an English catalog in 64 area files (about 1,500 keys) and an Arabic one typed
+`TranslationOf<typeof en>`, so a missing key is a compile error — through `tr(key, params)` (a string)
+or `trn(key, params)` (a node), with Arabic plural forms chosen by `Intl.PluralRules` and every
+interpolated value bidi-isolated in right-to-left text. The language and digits are two cookies,
+`ce_locale` and `ce_digits` (per **browser**, not per user; default from `Accept-Language`, digits
+Western), which the root layout turns into `<html lang dir data-digits>`; a change reloads. The
+console renders only in the browser (`LocaleGate`), so nothing language-dependent is server-rendered
+and every page now renders per request. IBM Plex Sans Arabic is self-hosted by `next/font`, physical
+direction classes are logical, `forwardArrow()`/`backArrow()` point by direction, and below `md` the
+sidebar is a drawer. **Five fences**: catalog parity (keys, placeholders, plural shape), Arabic
+messages are Arabic, the TypeScript-compiler scan `literal-scan.ts` finds zero English literals and
+zero bare arrows in any page, component or library (`// i18n-exempt: <reason>` is the escape), the
+Arabic refusal catalog `lib/refusal-catalog-ar.ts` holds exactly the English catalog's codes, and
+`erp-core`'s labels cover every entity, field, enum value, transition, department and role.
+**The manifest's `i18n` section is served now** (`MANIFEST_SECTION_REACH.i18n`): `labels.ts` in the
+kernel is the key convention (`entity.<E>`, `.singular`, `field.<f>`, `value.<v>`, `transition.<t>`,
+`module.<slug>`, `role.<r>.description`, a role's label in `RoleDefinition.label[locale]`, most specific
+first, falling back to derived English), and `localizeUiSchema` serves `/v1/meta/schema?locale=ar`.
+`erp-core` carries 662 Arabic labels and the extending packs inherit them. Open: the industry packs'
+own entities stay English; the AI designer writes no Arabic labels; the starter chart's account names
+are English records; server `detail` sentences stay English.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16763,7 +16792,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 517 records; 438 Accepted, 79 Proposed (the
+title or status change cannot drift. 518 records; 439 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

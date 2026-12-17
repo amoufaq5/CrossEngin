@@ -9,6 +9,7 @@ import { useState } from "react";
 
 import { explainRefusal, explainRequestBody, refusalFacts } from "@/lib/refusal-explain";
 import { ApiError, requestFailureSentence } from "@/lib/request-failure";
+import { tr } from "@/lib/i18n";
 
 /**
  * A page's caught refusal beside the message it set as its error. A page renders the notice only
@@ -55,11 +56,11 @@ export function RefusalNotice({
       <div className="space-y-1">
         <p className="font-medium">{explained.what}</p>
         <p>
-          <span className="font-semibold">What you can do: </span>
+          <span className="font-semibold">{tr("refusalNotice.whatYouCanDo")}</span>
           {explained.fix}
         </p>
         <details className="text-xs opacity-80">
-          <summary className="cursor-pointer">Technical detail</summary>
+          <summary className="cursor-pointer">{tr("refusalNotice.technicalDetail")}</summary>
           <p className="mt-1 font-mono">
             {explained.code}
             {explained.status !== null ? ` · ${explained.status.toString()}` : ""}
@@ -88,7 +89,7 @@ export function RefusalNotice({
           kind: "failed",
           text:
             res.status === 404
-              ? "AI explanations are not available on this deployment."
+              ? tr("refusalNotice.aiExplanationsNotAvailableDeployment")
               : requestFailureSentence(err),
         });
         return;
@@ -97,7 +98,7 @@ export function RefusalNotice({
       setAi(
         typeof body.explanation === "string"
           ? { kind: "answered", text: body.explanation }
-          : { kind: "failed", text: "The AI service answered with nothing that could be shown." },
+          : { kind: "failed", text: tr("refusalNotice.aiServiceAnsweredNothingCould") },
       );
     } catch (e) {
       setAi({ kind: "failed", text: requestFailureSentence(e) });
@@ -113,14 +114,12 @@ export function RefusalNotice({
           type="button"
           onClick={() => void askAi()}
           className="rounded-md border border-current px-2 py-0.5 text-xs font-medium hover:opacity-80"
-        >
-          Explain this (AI)
-        </button>
+        >{tr("refusalNotice.explainAi")}</button>
       )}
-      {ai.kind === "asking" && <p className="text-xs">Asking the AI…</p>}
+      {ai.kind === "asking" && <p className="text-xs">{tr("refusalNotice.askingAi")}</p>}
       {ai.kind === "answered" && (
         <div className="rounded-md border border-current/30 bg-white/60 p-2 text-ink">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Written by AI — it may be wrong</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">{tr("refusalNotice.writtenAiMayWrong")}</p>
           <p className="mt-1 whitespace-pre-line">{ai.text}</p>
         </div>
       )}

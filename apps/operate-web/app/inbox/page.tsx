@@ -6,9 +6,10 @@ import { useState } from "react";
 import { Badge } from "@/components/Badge";
 import { Topbar } from "@/components/Topbar";
 import { runTransition } from "@/lib/api";
-import { formatAge } from "@/lib/format";
+import { formatAge, formatCount } from "@/lib/format";
 import { useInbox, type InboxItem } from "@/lib/inbox";
-import { roleLabel, useSchema } from "@/lib/schema";
+import { roleLabel, useSchema, stateLabel } from "@/lib/schema";
+import { tr } from "@/lib/i18n";
 
 /** Items older than this are visually flagged as overdue. */
 const STALE_MS = 3 * 24 * 60 * 60 * 1000;
@@ -38,7 +39,7 @@ export default function InboxPage() {
     setNotice(null);
     try {
       await runTransition(item.entity.slug, item.id, transition);
-      setNotice(`${item.entity.singular} "${item.label}" — ${transition} applied.`);
+      setNotice(tr("inbox.applied", { singular: item.entity.singular, label: item.label, transition }));
       refresh();
     } catch (e) {
       setActionError(e instanceof Error ? e.message : String(e));
@@ -50,24 +51,22 @@ export default function InboxPage() {
   return (
     <>
       <Topbar
-        title="My Inbox"
+        title={tr("inbox.myInbox")}
         subtitle={
           viewer
-            ? `Items awaiting ${roleLabel(schema, viewer.primaryRole)} action across all departments`
-            : "Items awaiting your action across all departments"
+            ? tr("inbox.itemsAwaitingActionAcrossAll", { v0: roleLabel(schema, viewer.primaryRole) })
+            : tr("inbox.itemsAwaitingYourActionAcross")
         }
       />
       <div className="px-8 py-6">
         <div className="mb-5 flex items-center gap-3">
           <span className="text-sm text-ink-muted">
-            {loading ? "Loading…" : `${items.length} item${items.length === 1 ? "" : "s"} pending`}
+            {loading ? tr("common.loading") : tr("inbox.itemPending", { count: items.length })}
           </span>
           <button
             onClick={refresh}
-            className="ml-auto rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft"
-          >
-            Refresh
-          </button>
+            className="ms-auto rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft"
+          >{tr("common.refresh")}</button>
         </div>
 
         {notice && (
@@ -81,9 +80,7 @@ export default function InboxPage() {
         )}
 
         {!loading && items.length === 0 && (
-          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">
-            🎉 You&apos;re all caught up — nothing is waiting on you right now.
-          </div>
+          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">{tr("inbox.youReAllCaughtUp")}</div>
         )}
 
         <div className="space-y-7">
@@ -91,8 +88,8 @@ export default function InboxPage() {
             <section key={module}>
               <div className="mb-3 flex items-center gap-2">
                 <span className="h-2.5 w-2.5 rounded-full bg-brand" />
-                <h2 className="text-sm font-bold uppercase tracking-wide text-ink">{module}</h2>
-                <span className="text-xs text-ink-faint">{list.length}</span>
+                <h2 className="text-sm font-bold uppercase tracking-wide text-ink">{list[0]?.entity.moduleLabel ?? module}</h2>
+                <span className="text-xs text-ink-faint">{formatCount(list.length)}</span>
               </div>
               <div className="overflow-hidden rounded-xl border border-line bg-white">
                 {list.map((item, i) => {
@@ -111,7 +108,7 @@ export default function InboxPage() {
                         <div className="text-xs text-ink-faint">{item.entity.singular}</div>
                       </Link>
                       <span
-                        title={item.waitingSince ?? "age unknown"}
+                        title={item.waitingSince ?? tr("inbox.ageUnknown")}
                         className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
                           stale ? "bg-brand-50 text-brand-700" : "text-ink-faint"
                         }`}
@@ -119,7 +116,7 @@ export default function InboxPage() {
                         {stale ? "⏰ " : ""}
                         {formatAge(item.ageMs)}
                       </span>
-                      <Badge value={item.state} />
+                      <Badge value={item.state} label={stateLabel(item.entity, item.state)} />
                       <div className="flex flex-wrap gap-1.5">
                         {item.actions.map((a) => (
                           <button

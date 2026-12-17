@@ -1,4 +1,5 @@
 import { getActiveFormatting, type UiFieldSchema, type UiFormatting } from "@/lib/schema";
+import { isRtl, localizeDigits, tr, uiIntlTag } from "@/lib/i18n";
 
 export function titleCase(value: string): string {
   return value
@@ -128,26 +129,42 @@ export function formatCell(value: unknown, kind?: string, currency?: string | nu
   if (kind === "money") {
     const text = moneyText(value);
     if (text === null) return String(value);
-    const grouped = groupDecimalText(text, fmt);
-    return typeof currency === "string" && currency !== "" ? `${grouped} ${currency}` : grouped;
+    const grouped = localizeDigits(groupDecimalText(text, fmt));
+    const shown = typeof currency === "string" && currency !== "" ? `${grouped} ${currency}` : grouped;
+    return leftToRight(shown);
   }
   if (kind === "date") {
-    return formatDate(String(value), fmt);
+    return leftToRight(localizeDigits(formatDate(String(value), fmt)));
   }
   return String(value);
+}
+
+/**
+ * An amount or a date kept left to right inside right-to-left text. Without it an Arabic page
+ * renders `-12.30 USD` as `USD 12.30-`, moving the sign to the far end, and a date's separators can
+ * swap sides. Applied only on a right-to-left page (LRI … PDI), so English output and anything
+ * compared or exported in English is byte-for-byte what it was.
+ */
+export function leftToRight(text: string): string {
+  return isRtl() ? `\u2066${text}\u2069` : text;
+}
+
+/** A whole number in this page's language and digits, grouped (`1,234` / `١٬٢٣٤`). */
+export function formatCount(n: number): string {
+  return new Intl.NumberFormat(uiIntlTag()).format(n);
 }
 
 /** Compact human age from a millisecond duration: "just now", "5m", "3h", "4d", "2w". */
 export function formatAge(ms: number | null): string {
   if (ms === null) return "—";
   const m = Math.floor(ms / 60000);
-  if (m < 1) return "just now";
-  if (m < 60) return `${m}m`;
+  if (m < 1) return tr("format.justNow");
+  if (m < 60) return tr("format.ageMinutes", { count: m });
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h`;
+  if (h < 24) return tr("format.ageHours", { count: h });
   const d = Math.floor(h / 24);
-  if (d < 14) return `${d}d`;
-  return `${Math.floor(d / 7)}w`;
+  if (d < 14) return tr("format.ageDays", { count: d });
+  return tr("format.ageWeeks", { count: Math.floor(d / 7) });
 }
 
 /** A deterministic surface tone for an enum/badge value. */

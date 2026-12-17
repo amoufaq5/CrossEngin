@@ -98,9 +98,12 @@ export type ManifestSectionReach = (typeof MANIFEST_SECTION_REACHES)[number];
  * claim that went stale, and a named reader is checkable where an absence is not.
  * `validated_only`: `integrations`, `files`, `reports`, `dashboards` and `search` are each named by
  * one `validateManifest` call and by nothing on the request path. `unread`: `validateManifest`
- * names `customWidgets`, `theme` and `i18n` nowhere — it is a hand-written sequence of twelve
- * calls and those three are not among them, which is why they are a reach of their own rather than
- * `validated_only`.
+ * names `customWidgets` and `theme` nowhere — it is a hand-written sequence of twelve calls and
+ * those are not among them, which is why they are a reach of their own rather than
+ * `validated_only`. `i18n` was the third member until ADR-0544, which made its `translations` the
+ * carrier of entity, field, value and role labels: `localizeUiSchema` reads it on every
+ * `GET /v1/meta/schema?locale=`, so it is `served` (and its shape is held by
+ * `TenantI18nConfigSchema` at parse rather than by a `validateManifest` call).
  *
  * That figure read **thirteen** and was 12 at `bc91803`, the commit that wrote it — wrong when
  * written rather than drifted, which is the distinction register P3.1 draws because the remedies
@@ -129,7 +132,7 @@ export const MANIFEST_SECTION_REACH: Readonly<Record<ManifestSectionName, Manife
   views: "served",
   customWidgets: "unread",
   theme: "unread",
-  i18n: "unread",
+  i18n: "served",
   search: "validated_only",
 };
 

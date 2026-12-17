@@ -3,6 +3,7 @@
 // `throwProblem` is imported rather than restated.
 
 import { throwProblem } from "@/lib/platform";
+import { tr } from "@/lib/i18n";
 
 export type IndustryPackStatus = "active" | "lapsed" | "removed";
 export type IndustryPackSource = "operator" | "billing";
@@ -129,44 +130,41 @@ export function assignmentConsequences(pack: IndustryPackSummary): readonly stri
 
 /** What removing the pack will do. The server decides between the two by what the company holds. */
 export const REMOVAL_CONSEQUENCES: readonly string[] = [
-  "If the company holds no records in the pack's own entities and no active design extends it, the pack is " +
-    "removed and the company is served ERP Core.",
-  "Otherwise the pack stays readable and lapses: records in its entities are kept, and writes to them are " +
-    "refused until the pack is assigned again. Nothing is deleted either way.",
+  tr("industryPacks.ifCompanyHoldsNoRecords"),
+  tr("industryPacks.otherwisePackStaysReadableLapses"),
 ];
 
 export function describeChange(change: IndustryPackChange): string {
   switch (change.outcome) {
     case "assigned":
-      return `Assigned ${change.assignment?.pack ?? "the pack"}.`;
+      return tr("industryPacks.assigned", { v0: change.assignment?.pack ?? tr("common.pack") });
     case "reactivated":
-      return `Reactivated ${change.assignment?.pack ?? "the pack"}; its entities accept writes again.`;
+      return tr("industryPacks.reactivatedItsEntitiesAcceptWrites", { v0: change.assignment?.pack ?? tr("common.pack") });
     case "detached":
-      return "Removed. The company is served ERP Core.";
+      return tr("industryPacks.removedCompanyServedErpCore");
     case "retained_read_only": {
       const held = Object.entries(change.held ?? {})
         .map(([k, v]) => `${k} (${v})`)
         .join(", ");
       return (
-        `The pack lapsed rather than being removed, because the company holds records in it${held === "" ? "" : `: ${held}`}. ` +
-        "They stay readable; writes to them are refused."
+        tr("industryPacks.packLapsedRatherThanBeing", { v0: held === "" ? "" : `: ${held}` })
       );
     }
     case "already_assigned":
-      return "The company already has this pack. Nothing changed.";
+      return tr("industryPacks.companyAlreadyHasPackNothing");
     case "not_assigned":
-      return "The company has no pack. Nothing changed.";
+      return tr("industryPacks.companyHasNoPackNothing");
     case "already_retained":
-      return "The pack has already lapsed. Nothing changed.";
+      return tr("industryPacks.packHasAlreadyLapsedNothing");
   }
 }
 
 export function describeStatus(view: AssignmentView): string {
   const a = view.assignment;
-  if (a === null || a.status === "removed") return "No industry pack: served ERP Core.";
+  if (a === null || a.status === "removed") return tr("industryPacks.noIndustryPackServedErp");
   if (a.status === "lapsed") {
-    return `${a.pack} has lapsed: its records stay readable and writes to ${view.served.readOnlyEntities.join(", ") || "its entities"} are refused.`;
+    return tr("industryPacks.packLapsed", { pack: a.pack, entities: view.served.readOnlyEntities.join(", ") || tr("industryPacks.itsEntities") });
   }
-  if (view.served.unservable === true) return `${a.pack} is assigned but this deployment does not serve it.`;
-  return `${a.pack} (${view.served.slug}), assigned by ${a.source === "billing" ? "billing" : "an operator"}.`;
+  if (view.served.unservable === true) return tr("industryPacks.assignedButDeploymentDoesNot", { pack: a.pack });
+  return tr("industryPacks.assigned2", { pack: a.pack, slug: view.served.slug, v0: a.source === "billing" ? tr("industryPacks.billingWord") : tr("industryPacks.operator") });
 }

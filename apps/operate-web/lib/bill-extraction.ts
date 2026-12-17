@@ -5,6 +5,7 @@
 
 import { ApiError } from "@/lib/request-failure";
 import { handleUnauthorized } from "@/lib/unauthorized";
+import { tr } from "@/lib/i18n";
 
 /** `BILL_EXTRACTION_PATH_SEGMENTS` in operate-runtime; a test compares the two as text. */
 export const BILL_EXTRACTION_PATH = "/api/v1/ai/document-extraction/bill";
@@ -56,10 +57,10 @@ export interface BillExtraction {
 /** Why a chosen file is not sent, or null. Checked in the browser so a wrong file costs no round trip. */
 export function documentFileRefusal(file: { readonly type: string; readonly size: number }): string | null {
   if (!isDocumentMediaType(file.type)) {
-    return `Choose a PNG, JPEG or PDF (this file is ${file.type === "" ? "of an unknown type" : file.type}).`;
+    return tr("billExtraction.choosePngJpegPdfFile", { v0: file.type === "" ? tr("billExtraction.unknownType") : file.type });
   }
   if (file.size > MAX_DOCUMENT_BYTES) {
-    return `This file is larger than ${(MAX_DOCUMENT_BYTES / (1024 * 1024)).toString()} MB; scan it at a lower resolution.`;
+    return tr("billExtraction.fileLargerThanMbScan", { v0: (MAX_DOCUMENT_BYTES / (1024 * 1024)).toString() });
   }
   return null;
 }
@@ -113,11 +114,11 @@ export function checkSentences(checks: readonly BillCheckResult[]): string[] {
     .map((c) => {
       switch (c.check) {
         case "line_amount":
-          return `Line ${String((c.line ?? 0) + 1)}: quantity × unit price is ${c.computed}, the document says ${c.stated}.`;
+          return tr("billExtraction.lineQuantityUnitPriceDocument", { v0: String((c.line ?? 0) + 1), computed: c.computed, stated: c.stated });
         case "lines_sum_to_subtotal":
-          return `The lines add up to ${c.computed}, the document's subtotal says ${c.stated}.`;
+          return tr("billExtraction.linesAddUpDocumentS", { computed: c.computed, stated: c.stated });
         case "subtotal_plus_tax_is_total":
-          return `Subtotal plus tax is ${c.computed}, the document's total says ${c.stated}.`;
+          return tr("billExtraction.subtotalPlusTaxDocumentS", { computed: c.computed, stated: c.stated });
       }
     });
 }
@@ -128,12 +129,12 @@ export function vendorSentence(vendor: BillExtraction["vendor"]): string {
     vendor.complete === false && vendor.searched !== undefined ? ` among the first ${vendor.searched.toString()} vendors` : "";
   switch (vendor.status) {
     case "matched":
-      return `Matched vendor ${vendor.name ?? vendor.vendorId} by ${vendor.by === "tax_id" ? "tax id" : "name"}.`;
+      return tr("billExtraction.matchedVendor", { v0: vendor.name ?? vendor.vendorId, v1: vendor.by === "tax_id" ? tr("billExtraction.taxId") : tr("billExtraction.nameWord") });
     case "ambiguous":
-      return `${vendor.vendorIds.length.toString()} vendors match by ${vendor.by === "tax_id" ? "tax id" : "name"}${scope}; pick one.`;
+      return tr("billExtraction.vendorsMatchPickOne", { v0: vendor.vendorIds.length.toString(), v1: vendor.by === "tax_id" ? tr("billExtraction.taxId") : tr("billExtraction.nameWord"), scope });
     case "new":
-      return `New vendor: ${vendor.name ?? "(no name printed)"}${vendor.taxId !== null ? `, tax id ${vendor.taxId}` : ""} — not found${scope}. Add the vendor first; nothing was created.`;
+      return tr("billExtraction.newVendorNotFoundAdd", { v0: vendor.name ?? tr("billExtraction.noNamePrinted"), v1: vendor.taxId !== null ? tr("billExtraction.taxId2", { taxId: vendor.taxId }) : "", scope });
     case "not_searched":
-      return `Vendor not searched: ${vendor.reason}.`;
+      return tr("billExtraction.vendorNotSearched", { reason: vendor.reason });
   }
 }

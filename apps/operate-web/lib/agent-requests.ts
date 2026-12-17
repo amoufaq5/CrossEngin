@@ -5,6 +5,7 @@
 
 import { ApiError } from "@/lib/request-failure";
 import { handleUnauthorized } from "@/lib/unauthorized";
+import { tr } from "@/lib/i18n";
 
 export type AgentRequestStatus =
   | "pending"
@@ -95,11 +96,11 @@ export function describeRequest(
   const id = r.params["id"];
   switch (r.action) {
     case "create":
-      return `create a ${label}`;
+      return tr("agentRequests.create", { label });
     case "update":
-      return `change ${label} ${id ?? ""}`.trim();
+      return tr("agentRequests.change", { label, id: id ?? "" }).trim();
     case "delete":
-      return `delete ${label} ${id ?? ""}`.trim();
+      return tr("agentRequests.delete", { label, id: id ?? "" }).trim();
     case "transition":
       return `${r.transition ?? "move"} ${label} ${id ?? ""}`.trim();
   }

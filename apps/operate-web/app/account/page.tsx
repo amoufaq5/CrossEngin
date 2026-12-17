@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { useState } from "react";
 
+import { DisplayPreferences } from "@/components/DisplayPreferences";
 import { Topbar } from "@/components/Topbar";
 import { detailNamesNoRoute } from "@/lib/request-failure";
 import { roleLabel, useSchema, viewerIsPerson, viewerName, viewerRoles } from "@/lib/schema";
 import { redirectToLogin } from "@/lib/unauthorized";
 import type { PasswordChangeResult } from "@/lib/users";
+import { tr, trn } from "@/lib/i18n";
 
 /**
  * The server enforces this and owns it (`MAX_PASSWORD_LENGTH` in `credential-routes.ts`); this app
@@ -80,7 +82,7 @@ async function postPasswordChange(
 
   if (res.ok) {
     if (parsed === null || typeof parsed !== "object" || !isPasswordChangeResult(parsed)) {
-      throw new Error(`The server answered ${res.status} with a body this page could not read.`);
+      throw new Error(tr("account.serverAnsweredBodyPageCould", { status: res.status }));
     }
     return { kind: "changed", result: parsed };
   }
@@ -95,7 +97,7 @@ async function postPasswordChange(
       ? doc.detail
       : text.trim() !== ""
         ? text
-        : `Request failed (${res.status}).`;
+        : tr("account.requestFailed", { status: res.status });
 
   if (res.status === 401 && code !== "current_password_wrong") {
     redirectToLogin();
@@ -109,7 +111,7 @@ async function postPasswordChange(
  * sentence — so this is the set for which a remedy exists rather than a translation of the enum.
  */
 const REFUSAL_SENTENCE: Readonly<Record<string, string>> = Object.freeze({
-  current_password_wrong: "The current password did not match. Nothing was changed.",
+  current_password_wrong: tr("account.currentPasswordDidNotMatch"),
   // 429, and the one refusal here whose remedy is to stop: the same lock the sign-in page enforces,
   // advanced by the same counter, because a wrong current password on this form is a failed
   // possession proof exactly as a wrong password at the login is. Named rather than left to the
@@ -117,25 +119,19 @@ const REFUSAL_SENTENCE: Readonly<Record<string, string>> = Object.freeze({
   // window is the deployment's `--login-lockout-seconds`, which the browser never sees. So the one
   // honest instruction is to wait, and to say the lock clears itself rather than needing anybody.
   account_locked:
-    "Too many failed attempts, so this account is locked for a while. Nothing was changed. The " +
-    "lock lapses on its own — wait and try again, or ask an operator to set a new password, which " +
-    "clears it immediately.",
+    tr("account.tooManyFailedAttemptsSo"),
   // 403, and the one that is not about the password at all: the API refuses a suspended person's
   // session per request, but only once its short cache has turned over, so inside that window this
   // form is reachable by someone who can no longer sign in.
   user_not_active:
-    "This account is not active, so its password cannot be changed here. An operator can set one " +
-    "for a suspended account, and reactivating it is what restores sign-in.",
+    tr("account.accountNotActiveSoIts"),
   no_current_credential:
-    "This account has no password yet, so there is none to change — an operator has to set the " +
-    "first one before you can change it yourself.",
+    tr("account.accountHasNoPasswordYet"),
   not_a_person:
-    "This is a service credential (an API key) rather than a person, so it has no password to " +
-    "change. A key is replaced by the deployment that issued it.",
+    tr("account.serviceCredentialApiKeyRather"),
   unrecordable:
-    "The change could not be recorded, so it was not made: a password change has to be auditable " +
-    "before it lands. Nothing changed — try again.",
-  invalid_request: "The server rejected the request. Check both passwords and try again.",
+    tr("account.changeCouldNotRecordedSo"),
+  invalid_request: tr("account.serverRejectedRequestCheckBoth"),
 });
 
 function refusalMessage(status: number, code: string | null, detail: string): string {
@@ -147,8 +143,7 @@ function refusalMessage(status: number, code: string | null, detail: string): st
   // two 404s the same way.
   if (status === 404 && detailNamesNoRoute(detail)) {
     return (
-      "This deployment serves no password-change route, so there is nothing to change here. It " +
-      "arrives with --credential-login on the API."
+      tr("account.deploymentServesNoPasswordChange")
     );
   }
   return detail;
@@ -182,7 +177,7 @@ export default function AccountPage() {
     // a password you mistyped and then cannot log in with — the one failure mode a server given two
     // fields cannot see, since both of its fields were well-formed.
     if (next !== confirm) {
-      setError("The two new passwords do not match.");
+      setError(tr("account.twoNewPasswordsDoNot"));
       return;
     }
     setChanging(true);
@@ -206,24 +201,24 @@ export default function AccountPage() {
   return (
     <>
       <Topbar
-        title="Your account"
+        title={tr("common.yourAccount")}
         subtitle={viewer === undefined ? undefined : roleLabel(schema, viewer.primaryRole)}
       />
       <div className="px-8 py-6">
         <div className="mb-4 flex items-center gap-3">
-          <Link href="/" className="text-sm text-ink-muted hover:text-ink">
-            ← Dashboard
-          </Link>
+          <Link href="/" className="text-sm text-ink-muted hover:text-ink">{tr("account.dashboard")}</Link>
         </div>
 
+        <DisplayPreferences />
+
         <div className="rounded-xl border border-line bg-white p-6">
-          <h2 className="text-sm font-bold tracking-tight text-ink">Signed in as</h2>
+          <h2 className="text-sm font-bold tracking-tight text-ink">{tr("common.signed")}</h2>
           {loading ? (
-            <p className="mt-2 text-sm text-ink-muted">Loading…</p>
+            <p className="mt-2 text-sm text-ink-muted">{tr("common.loading")}</p>
           ) : viewer === undefined ? (
             <p className="mt-2 text-sm text-ink-muted">
               {schemaError ??
-                "This deployment’s schema carries no viewer, so the role you signed in with cannot be named here."}
+                tr("account.deploymentSSchemaCarriesNo")}
             </p>
           ) : (
             <>
@@ -234,9 +229,7 @@ export default function AccountPage() {
                 {viewerName(schema) !== null && (
                   <>
                     <div>
-                      <dt className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">
-                        Name
-                      </dt>
+                      <dt className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("common.name")}</dt>
                       <dd className="text-ink">
                         {typeof viewer.displayName === "string" ? (
                           viewer.displayName
@@ -246,9 +239,7 @@ export default function AccountPage() {
                       </dd>
                     </div>
                     <div>
-                      <dt className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">
-                        Email
-                      </dt>
+                      <dt className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("common.email")}</dt>
                       <dd className="text-ink">
                         {viewer.email ?? <span className="text-ink-muted">—</span>}
                       </dd>
@@ -256,18 +247,14 @@ export default function AccountPage() {
                   </>
                 )}
                 <div>
-                  <dt className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">
-                    Primary role
-                  </dt>
+                  <dt className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("common.primaryRole")}</dt>
                   <dd>
                     <span className="text-ink">{roleLabel(schema, viewer.primaryRole)}</span>{" "}
                     <span className="font-mono text-sm text-ink-muted">{viewer.primaryRole}</span>
                   </dd>
                 </div>
                 <div>
-                  <dt className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">
-                    Other roles
-                  </dt>
+                  <dt className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("common.otherRoles")}</dt>
                   <dd>
                     {secondaryRoles.length === 0 ? (
                       <span className="text-ink-muted">—</span>
@@ -286,8 +273,8 @@ export default function AccountPage() {
               {viewerName(schema) === null && (
                 <p className="mt-5 text-xs text-ink-faint">
                   {viewerIsPerson(schema)
-                    ? "Your name and email could not be resolved — this deployment's user directory did not answer. The roles above come from your session and are correct either way."
-                    : "You are signed in with a machine credential (an API key), which names no person, so there is no name or email to show. The roles above are the ones that credential carries."}
+                    ? tr("account.yourNameEmailCouldNot")
+                    : tr("account.youSignedMachineCredentialApi")}
                 </p>
               )}
             </>
@@ -295,24 +282,20 @@ export default function AccountPage() {
         </div>
 
         <div className="mt-5 rounded-xl border border-line bg-white p-6">
-          <h2 className="text-sm font-bold tracking-tight text-ink">Change password</h2>
-          <p className="mt-1 text-sm text-ink-muted">
-            This changes <span className="font-medium text-ink">your own</span> password, and the
-            current one is what authorises it — so it needs no grant and names no user. An operator
-            setting someone else’s uses the other route, which cannot be aimed at the caller.
-          </p>
+          <h2 className="text-sm font-bold tracking-tight text-ink">{tr("account.changePassword")}</h2>
+          <p className="mt-1 text-sm text-ink-muted">{trn("account.changesPasswordCurrentOneWhat", { span: <span className="font-medium text-ink">{tr("account.yourOwn")}</span> })}</p>
 
           {result && (
             <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-              <p className="font-medium">Password changed.</p>
+              <p className="font-medium">{tr("account.passwordChanged")}</p>
               {/* The server's own sentence, verbatim, and the line below reads the field rather than
                   restating it: a server that ends sessions on a password change (every one since
                   the session generation) says so, and an older one that does not says that. */}
               <p className="mt-1 text-xs">{result.detail}</p>
               <p className="mt-1 text-xs">
                 {result.sessionsRevoked
-                  ? "Every session for this account has ended, including this one — sign in again with the new password."
-                  : "Existing sessions were not revoked — including any you have open elsewhere. Each stays valid until it expires."}
+                  ? tr("account.everySessionAccountHasEnded")
+                  : tr("account.existingSessionsWereNotRevoked")}
               </p>
             </div>
           )}
@@ -324,9 +307,7 @@ export default function AccountPage() {
 
           <div className="mt-4 max-w-md space-y-4">
             <div>
-              <label className="label" htmlFor="current-password">
-                Current password
-              </label>
+              <label className="label" htmlFor="current-password">{tr("account.currentPassword")}</label>
               <input
                 id="current-password"
                 type="password"
@@ -339,9 +320,7 @@ export default function AccountPage() {
               />
             </div>
             <div>
-              <label className="label" htmlFor="new-password">
-                New password
-              </label>
+              <label className="label" htmlFor="new-password">{tr("common.newPassword")}</label>
               <input
                 id="new-password"
                 type="password"
@@ -352,14 +331,10 @@ export default function AccountPage() {
                 onChange={(e) => setNext(e.target.value)}
                 disabled={changing}
               />
-              <p className="mt-1 text-xs text-ink-faint">
-                Any passphrase, up to {MAX_PASSWORD_LENGTH} characters. There is no strength floor.
-              </p>
+              <p className="mt-1 text-xs text-ink-faint">{trn("account.anyPassphraseUpCharactersThere", { MAX_PASSWORD_LENGTH })}</p>
             </div>
             <div>
-              <label className="label" htmlFor="confirm-password">
-                New password again
-              </label>
+              <label className="label" htmlFor="confirm-password">{tr("account.newPasswordAgain")}</label>
               <input
                 id="confirm-password"
                 type="password"
@@ -379,23 +354,13 @@ export default function AccountPage() {
               disabled={changing || !filled}
               className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
             >
-              {changing ? "Changing…" : "Change password"}
+              {changing ? tr("account.changing") : tr("account.changePassword")}
             </button>
-            <span className="text-xs text-ink-faint">
-              Recorded before it lands, with who and never the value.
-            </span>
+            <span className="text-xs text-ink-faint">{tr("account.recordedBeforeLandsWhoNever")}</span>
           </div>
         </div>
 
-        <div className="mt-5 rounded-xl border border-line bg-surface-soft p-4 text-sm text-ink-muted">
-          There is no “forgot password” here, because this deployment has no mail channel to send a
-          reset through. If you cannot sign in, an operator sets a new one from the{" "}
-          <Link href="/platform/users" className="font-medium text-ink hover:underline">
-            user console
-          </Link>{" "}
-          or with <span className="font-mono text-xs">operate-server set-credential</span> on the
-          API host.
-        </div>
+        <div className="mt-5 rounded-xl border border-line bg-surface-soft p-4 text-sm text-ink-muted">{trn("account.thereNoForgotPasswordHere", { link: <Link href="/platform/users" className="font-medium text-ink hover:underline">{tr("account.userConsole")}</Link>, span: <span className="font-mono text-xs">{tr("account.operateServerSetCredential")}</span> })}</div>
       </div>
     </>
   );

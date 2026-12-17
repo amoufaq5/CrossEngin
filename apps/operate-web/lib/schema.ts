@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { codeLabel, currentLocale } from "@/lib/i18n";
 import { ApiError, requestFailureSentence } from "@/lib/request-failure";
 import { handleUnauthorized } from "@/lib/unauthorized";
 
@@ -22,6 +23,8 @@ export interface UiFieldSchema {
   readonly input: UiInputType;
   readonly required: boolean;
   readonly enumValues?: readonly string[];
+  /** What to show for each enum value, in the schema's language; the raw value is what is sent. */
+  readonly enumLabels?: Readonly<Record<string, string>>;
   readonly referenceTarget?: string;
   readonly classification?: string;
   readonly unique?: boolean;
@@ -65,7 +68,10 @@ export interface UiEntitySchema {
   readonly slug: string;
   readonly label: string;
   readonly singular: string;
+  /** The department's code — grouped and ordered on, never shown. */
   readonly module: string;
+  /** The department's name in the schema's language. Absent from a server a build behind. */
+  readonly moduleLabel?: string;
   readonly access: UiEntityAccess;
   readonly fields: readonly UiFieldSchema[];
   readonly listColumns: readonly string[];
@@ -147,6 +153,9 @@ export interface UiFormatting {
 }
 
 export interface UiSchema {
+  /** The language the server's labels are in; absent from a server a build behind (English). */
+  readonly locale?: string;
+  readonly labelLocales?: readonly string[];
   readonly entities: readonly UiEntitySchema[];
   readonly roles: readonly UiRoleSchema[];
   readonly generatedAt: string;
@@ -169,7 +178,11 @@ export async function fetchSchema(): Promise<UiSchema> {
   if (cache !== null) return cache;
   if (inflight !== null) return inflight;
   inflight = (async () => {
-    const res = await fetch("/api/v1/meta/schema", { headers: { accept: "application/json" } });
+    // The labels in the page's language: the server picks the closest bundle the manifest carries
+    // and says which in `locale`, so a pack with no Arabic answers in English rather than refusing.
+    const res = await fetch(`/api/v1/meta/schema?locale=${encodeURIComponent(currentLocale())}`, {
+      headers: { accept: "application/json" },
+    });
     // This module's only request, and the one the whole app waits on — so a 401 here is the
     // first thing an expired session hits, and the redirect has to start from here too.
     handleUnauthorized(res);
@@ -269,7 +282,12 @@ export function reverseReferences(schema: UiSchema | null, targetName: string): 
   return out;
 }
 
-/** Preferred department display order; anything else sorts after, alphabetically. */
+/**
+ * Preferred department display order; anything else sorts after, alphabetically. These are the
+ * manifest's `module` codes compared against `UiEntitySchema.module`, not text a person reads — the
+ * shown name is the server's `moduleLabel`.
+ */
+// i18n-exempt: module codes compared with entity.module, never displayed
 export const DEPARTMENT_ORDER: readonly string[] = [
   "Sales & CRM",
   "Finance",
@@ -421,6 +439,8 @@ export function recordLabel(entity: UiEntitySchema, record: Record<string, unkno
 
 export interface DepartmentGroup {
   readonly module: string;
+  /** The department's name to show. */
+  readonly label: string;
   readonly entities: readonly UiEntitySchema[];
 }
 
@@ -437,6 +457,24 @@ export function groupByModule(entities: readonly UiEntitySchema[]): readonly Dep
     return i === -1 ? DEPARTMENT_ORDER.length : i;
   };
   return [...byModule.entries()]
-    .map(([module, list]) => ({ module, entities: [...list].sort((a, b) => a.label.localeCompare(b.label)) }))
+    .map(([module, list]) => ({
+      module,
+      label: list[0]?.moduleLabel ?? module,
+      entities: [...list].sort((a, b) => a.label.localeCompare(b.label, currentLocale())),
+    }))
     .sort((a, b) => rank(a.module) - rank(b.module) || a.module.localeCompare(b.module));
+}
+
+/**
+ * What to show for a field's value: the server's label for an enum value (in the page's language),
+ * else the value itself. Only an enum carries labels; every other value is data and shown as it is.
+ */
+export function enumLabel(field: UiFieldSchema | undefined, value: string): string {
+  return field?.enumLabels?.[value] ?? (field?.enumValues !== undefined ? codeLabel(value) : value);
+}
+
+/** The label for a record's lifecycle state, from its entity's state field. */
+export function stateLabel(entity: UiEntitySchema, value: string): string {
+  const field = entity.stateField === null ? undefined : entity.fields.find((f) => f.name === entity.stateField);
+  return enumLabel(field, value);
 }

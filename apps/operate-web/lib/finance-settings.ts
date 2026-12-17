@@ -1,3 +1,5 @@
+import { tr } from "@/lib/i18n";
+
 // The finance section of the tenant settings form, as data: which account-code keys the form edits,
 // how each is labelled, and how a save keeps every finance key the form does not edit.
 //
@@ -14,27 +16,27 @@ export interface AccountCodeField {
 }
 
 export const ACCOUNT_CODE_FIELDS: readonly AccountCodeField[] = Object.freeze([
-  { key: "arAccountCode", label: "AR account code" },
-  { key: "revenueAccountCode", label: "Revenue account code" },
-  { key: "apAccountCode", label: "AP account code" },
-  { key: "expenseAccountCode", label: "Expense account code" },
-  { key: "cashAccountCode", label: "Cash / bank account code" },
-  { key: "bankChargesAccountCode", label: "Bank charges code" },
-  { key: "taxPayableAccountCode", label: "Tax payable (output) code" },
-  { key: "taxInputAccountCode", label: "Input tax code" },
-  { key: "fxGainLossAccountCode", label: "FX gain/loss code" },
-  { key: "unrealizedFxGainLossAccountCode", label: "Unrealized FX code" },
-  { key: "whtReceivableAccountCode", label: "WHT receivable code" },
-  { key: "whtPayableAccountCode", label: "WHT payable code" },
-  { key: "taxRecoverableAccountCode", label: "Tax recoverable code" },
-  { key: "depreciationExpenseAccountCode", label: "Depreciation expense code" },
-  { key: "accumulatedDepreciationAccountCode", label: "Accumulated depreciation code" },
-  { key: "inventoryAccountCode", label: "Inventory code" },
-  { key: "cogsAccountCode", label: "Cost of goods sold code" },
-  { key: "grniAccountCode", label: "Goods received not invoiced (GRNI) code" },
-  { key: "inventoryVarianceAccountCode", label: "Inventory price variance code" },
-  { key: "inventoryWriteOffAccountCode", label: "Inventory write-off code (stock destroyed)" },
-  { key: "sampleDisbursementAccountCode", label: "Sample disbursement code (samples to prescribers)" },
+  { key: "arAccountCode", label: tr("financeSettings.arAccountCode") },
+  { key: "revenueAccountCode", label: tr("financeSettings.revenueAccountCode") },
+  { key: "apAccountCode", label: tr("financeSettings.apAccountCode") },
+  { key: "expenseAccountCode", label: tr("financeSettings.expenseAccountCode") },
+  { key: "cashAccountCode", label: tr("financeSettings.cashBankAccountCode") },
+  { key: "bankChargesAccountCode", label: tr("financeSettings.bankChargesCode") },
+  { key: "taxPayableAccountCode", label: tr("financeSettings.taxPayableOutputCode") },
+  { key: "taxInputAccountCode", label: tr("financeSettings.inputTaxCode") },
+  { key: "fxGainLossAccountCode", label: tr("financeSettings.fxGainLossCode") },
+  { key: "unrealizedFxGainLossAccountCode", label: tr("financeSettings.unrealizedFxCode") },
+  { key: "whtReceivableAccountCode", label: tr("financeSettings.whtReceivableCode") },
+  { key: "whtPayableAccountCode", label: tr("financeSettings.whtPayableCode") },
+  { key: "taxRecoverableAccountCode", label: tr("financeSettings.taxRecoverableCode") },
+  { key: "depreciationExpenseAccountCode", label: tr("financeSettings.depreciationExpenseCode") },
+  { key: "accumulatedDepreciationAccountCode", label: tr("financeSettings.accumulatedDepreciationCode") },
+  { key: "inventoryAccountCode", label: tr("financeSettings.inventoryCode") },
+  { key: "cogsAccountCode", label: tr("financeSettings.costGoodsSoldCode") },
+  { key: "grniAccountCode", label: tr("financeSettings.goodsReceivedNotInvoicedGrni") },
+  { key: "inventoryVarianceAccountCode", label: tr("financeSettings.inventoryPriceVarianceCode") },
+  { key: "inventoryWriteOffAccountCode", label: tr("financeSettings.inventoryWriteOffCodeStock") },
+  { key: "sampleDisbursementAccountCode", label: tr("financeSettings.sampleDisbursementCodeSamplesPrescribers") },
 ]);
 
 /** The finance keys the form edits other than the account codes. */

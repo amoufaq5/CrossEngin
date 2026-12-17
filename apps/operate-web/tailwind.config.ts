@@ -43,6 +43,7 @@ const config: Config = {
       fontFamily: {
         sans: [
           "var(--font-sans)",
+          "var(--font-arabic)",
           "-apple-system",
           "BlinkMacSystemFont",
           "Segoe UI",

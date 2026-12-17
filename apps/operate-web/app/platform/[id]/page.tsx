@@ -7,7 +7,7 @@ import { Badge } from "@/components/Badge";
 import { IndustryPackPanel } from "@/components/IndustryPackPanel";
 import { RoleWarnings } from "@/components/RoleWarnings";
 import { Topbar } from "@/components/Topbar";
-import { formatCell, titleCase } from "@/lib/format";
+import { formatCell } from "@/lib/format";
 import {
   getTenant,
   PlatformError,
@@ -17,6 +17,8 @@ import {
   type StarterChartReport,
   type Tenant,
   type TenantAction,
+  tenantRegionLabel,
+  tenantTierLabel,
 } from "@/lib/platform";
 import { detailNamesNoRoute, requestFailureSentence } from "@/lib/request-failure";
 import {
@@ -32,17 +34,25 @@ import {
   type MembershipStatus,
   type RoleWarnings as RoleWarningsValue,
 } from "@/lib/users";
+import { codeLabel, tr, trn, type MessageKey } from "@/lib/i18n";
+
+/** The notice after a tenant status change, one sentence per action. */
+const TENANT_ACTION_DONE: Readonly<Record<TenantAction, MessageKey>> = {
+  suspend: "platformDetail.tenantSuspended",
+  archive: "platformDetail.tenantArchived",
+  reactivate: "platformDetail.tenantReactivated",
+};
 
 const FIELDS: ReadonlyArray<{ key: keyof Tenant; label: string; kind?: "date" }> = [
-  { key: "slug", label: "Slug" },
-  { key: "name", label: "Name" },
-  { key: "tier", label: "Tier" },
-  { key: "region", label: "Region" },
-  { key: "schemaName", label: "Schema name" },
-  { key: "searchLocale", label: "Search locale" },
-  { key: "id", label: "Tenant ID" },
-  { key: "createdAt", label: "Created", kind: "date" },
-  { key: "updatedAt", label: "Updated", kind: "date" },
+  { key: "slug", label: tr("common.slug") },
+  { key: "name", label: tr("common.name") },
+  { key: "tier", label: tr("common.tier") },
+  { key: "region", label: tr("common.region") },
+  { key: "schemaName", label: tr("platformDetail.schemaName") },
+  { key: "searchLocale", label: tr("platformDetail.searchLocale") },
+  { key: "id", label: tr("platformDetail.tenantId") },
+  { key: "createdAt", label: tr("common.created"), kind: "date" },
+  { key: "updatedAt", label: tr("common.updated"), kind: "date" },
 ];
 
 // A total map, so a third `MembershipAction` is a compile error here rather than a row with a
@@ -50,8 +60,8 @@ const FIELDS: ReadonlyArray<{ key: keyof Tenant; label: string; kind?: "date" }>
 const MEMBERSHIP_ACTION_LABELS: Readonly<
   Record<MembershipAction, { readonly idle: string; readonly busy: string; readonly done: string }>
 > = Object.freeze({
-  activate: { idle: "Activate", busy: "Activating…", done: "activated" },
-  revoke: { idle: "Revoke", busy: "Revoking…", done: "revoked" },
+  activate: { idle: tr("common.activate"), busy: tr("common.activating"), done: "activated" },
+  revoke: { idle: tr("common.revoke"), busy: tr("platformDetail.revoking"), done: "revoked" },
 });
 
 const MEMBERSHIP_ACTION_ORDER: ReadonlyArray<MembershipAction> = ["activate", "revoke"];
@@ -98,15 +108,13 @@ function describeMemberListFailure(e: unknown): {
 } {
   if (e instanceof PlatformError) {
     if (e.status === 404) {
-      return { unmounted: true, message: "This deployment does not serve the user registry." };
+      return { unmounted: true, message: tr("common.deploymentDoesNotServeUser") };
     }
     if (e.status === 403) {
       return {
         unmounted: false,
         message:
-          "Your role does not grant the user registry. It is gated separately from tenant " +
-          "administration, so the grant that let you open this tenant does not reach its members " +
-          "(--platform-user-role).",
+          tr("platformDetail.yourRoleDoesNotGrant"),
       };
     }
   }
@@ -138,15 +146,11 @@ function describeGrantFailure(e: unknown): string {
   switch (e.status) {
     case 409:
       return (
-        "This user already holds a membership in this tenant — there is one row per user per " +
-        "tenant, so a second grant is a conflict rather than a second role. Change the existing " +
-        "row instead; a revoked membership is restored with Activate."
+        tr("platformDetail.userAlreadyHoldsMembershipTenant")
       );
     case 422:
       return (
-        "The registry has never heard of that id. A membership is the join between a user and a " +
-        "tenant, so this means no meta.users row holds the id you pasted (or this tenant's own " +
-        "row has gone away). Provision the user first, from /platform/users."
+        tr("platformDetail.registryHasNeverHeardId")
       );
     case 400:
       // The server's detail is a zod issue array, so it is described rather than shown — and this
@@ -156,18 +160,15 @@ function describeGrantFailure(e: unknown): string {
       // listed clauses were satisfied, no field was highlighted, and the operator had no way to
       // learn that the space was the problem. Describing a zod issue array means owning this list.
       return (
-        "The registry rejected these details. The user id must be a uuid, and a role must not be " +
-        "empty or contain a space — the session's scope claim is space-delimited, so a role name " +
-        "with a space in it would be read back as two roles."
+        tr("platformDetail.registryRejectedTheseDetailsUser")
       );
     case 403:
-      return "Your role does not grant membership administration (--platform-user-role).";
+      return tr("platformDetail.yourRoleDoesNotGrant2");
     case 404:
-      return "This deployment does not serve the user registry (--platform-user-routes).";
+      return tr("common.deploymentDoesNotServeUser2");
     case 503:
       return (
-        "The grant could not be recorded, so it was refused rather than performed unaudited. " +
-        "Nothing was written, and this is retryable."
+        tr("platformDetail.grantCouldNotRecordedSo")
       );
     default:
       return e.message;
@@ -186,22 +187,19 @@ function describeMembershipActionFailure(e: unknown, action: MembershipAction): 
   switch (e.status) {
     case 409:
       return (
-        "This membership is no longer in the state shown here, so the change was refused rather " +
-        `than applied from a state it is not legal from (${e.message}). Refresh the members list.`
+        tr("platformDetail.membershipNoLongerStateShown", { message: e.message })
       );
     case 404:
       // All ten registry routes mount together, so a row cannot be clickable unless this one is
       // mounted: the only remaining reading is that the membership itself went away.
-      return "This membership no longer exists. Refresh the members list.";
+      return tr("platformDetail.membershipNoLongerExistsRefresh");
     case 403:
       return (
-        "Refused: this session holds no role in --platform-user-role, which is the grant " +
-        `${action} needs.`
+        tr("platformDetail.refusedSessionHoldsNoRole", { action })
       );
     case 503:
       return (
-        "The change could not be recorded, so it was refused rather than applied unaudited. " +
-        "Nothing was written, and this is retryable."
+        tr("platformDetail.changeCouldNotRecordedSo")
       );
     default:
       return e.message;
@@ -325,7 +323,7 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
       // Replaced in place rather than reloading: `(userId, tenantId)` is the natural key and this
       // panel is scoped to one tenant, so a reload would only discard the pages already loaded.
       setMembers((prev) => prev.map((m) => (m.userId === updated.userId ? updated : m)));
-      setMemberNotice(`Membership ${MEMBERSHIP_ACTION_LABELS[action].done}.`);
+      setMemberNotice(tr("platformDetail.membership", { done: MEMBERSHIP_ACTION_LABELS[action].done }));
     } catch (e) {
       setMembersError(describeMembershipActionFailure(e, action));
     } finally {
@@ -342,22 +340,22 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
       secondaryRoles?: string;
       status?: string;
     } = {};
-    if (userId === "") errs.userId = "A user id is required";
+    if (userId === "") errs.userId = tr("platformDetail.userIdRequired");
     else if (!UUID_RE.test(userId)) {
-      errs.userId = "That is not a uuid — copy the id from /platform/users";
+      errs.userId = tr("platformDetail.notUuidCopyIdFrom");
     }
-    if (primaryRole === "") errs.primaryRole = "A primary role is required";
+    if (primaryRole === "") errs.primaryRole = tr("platformDetail.primaryRoleRequired");
     else if (/\s/.test(primaryRole)) {
-      errs.primaryRole = "A role name cannot contain a space — the session's scope claim is space-delimited";
+      errs.primaryRole = tr("platformDetail.roleNameCannotContainSpace");
     }
     // Checked client-side as well as server-side because the 400 arm can only *describe* a zod
     // issue array, so a refusal that reaches it highlights no field. The server is still the
     // authority (`roleNameIsScopeSafe`); this is what puts the message next to the input.
     const spacedSecondary = secondaryRolesFrom(grantSecondary).find((r) => /\s/.test(r));
     if (spacedSecondary !== undefined) {
-      errs.secondaryRoles = `Secondary role ${JSON.stringify(spacedSecondary)} cannot contain a space`;
+      errs.secondaryRoles = tr("platformDetail.secondaryRoleCannotContainSpace", { v0: JSON.stringify(spacedSecondary) });
     }
-    if (grantStatus === "") errs.status = "Choose whether this grants access now or only invites";
+    if (grantStatus === "") errs.status = tr("platformDetail.chooseWhetherGrantsAccessNow");
     // The unchosen status leads the disjunction so that the body below is typed by this guard
     // rather than by a second check beside it that could drift from it.
     if (
@@ -367,7 +365,7 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
       errs.secondaryRoles !== undefined
     ) {
       setGrantFieldErrors(errs);
-      setGrantError("Please fix the highlighted fields.");
+      setGrantError(tr("common.pleaseFixHighlightedFields"));
       return;
     }
 
@@ -389,8 +387,7 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
       setGrantStatus("");
       setGrantOpen(false);
       setMemberNotice(
-        `Granted ${granted.membership.primaryRole} to ${granted.membership.userId} as ` +
-          `${granted.membership.status}.`,
+        tr("platformDetail.granted", { primaryRole: granted.membership.primaryRole, userId: granted.membership.userId, status: granted.membership.status }),
       );
       // Beside the success notice and not instead of it: the grant landed either way, because the
       // fence reports and never refuses — under per-tenant manifests a role this deployment cannot
@@ -408,7 +405,7 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
     const trimmed = reason.trim();
     if (trimmed === "") return;
     if (action === "archive") {
-      if (!confirm("Archive this tenant? Its workspace becomes inaccessible until reactivated.")) return;
+      if (!confirm(tr("platformDetail.archiveTenantItsWorkspaceBecomes"))) return;
     }
     setActing(action);
     setError(null);
@@ -417,13 +414,13 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
       const updated = await setTenantStatus(id, action, trimmed);
       setTenant(updated);
       setReason("");
-      setNotice(`Tenant ${action === "reactivate" ? "reactivated" : `${action}d`}.`);
+      setNotice(tr(TENANT_ACTION_DONE[action]));
     } catch (e) {
       if (e instanceof PlatformError && e.status === 409) {
         // Illegal transition for the current status — explain rather than fail loudly.
-        setError(e.message || `Cannot ${action} a tenant in its current state.`);
+        setError(e.message || tr("platformDetail.cannotTenantItsCurrentState", { action }));
       } else if (e instanceof PlatformError && e.status === 404) {
-        setError("This tenant no longer exists.");
+        setError(tr("platformDetail.tenantNoLongerExists"));
       } else {
         setError(e instanceof Error ? e.message : String(e));
       }
@@ -441,12 +438,10 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
 
   return (
     <>
-      <Topbar title="Tenant" subtitle={tenant?.name ?? id} />
+      <Topbar title={tr("common.tenant")} subtitle={tenant?.name ?? id} />
       <div className="px-8 py-6">
         <div className="mb-4 flex items-center gap-3">
-          <Link href="/platform" className="text-sm text-ink-muted hover:text-ink">
-            ← Platform
-          </Link>
+          <Link href="/platform" className="text-sm text-ink-muted hover:text-ink">{tr("common.platform")}</Link>
           {tenant && <Badge value={tenant.status} />}
         </div>
 
@@ -462,32 +457,27 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
         )}
 
         {busy && tenant === null ? (
-          <p className="text-sm text-ink-muted">Loading…</p>
+          <p className="text-sm text-ink-muted">{tr("common.loading")}</p>
         ) : absent !== null ? (
           <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">
             {absent === "route" ? (
-              <>
-                This deployment serves no tenant registry, so there is nothing to show here. It
-                arrives with <span className="font-mono">--platform-admin</span> and{" "}
-                <span className="font-mono">--platform-admin-role</span> on the API — a deployment
-                flag rather than anything about this id.
-              </>
+              <>{trn("platformDetail.deploymentServesNoTenantRegistry", { span: <span className="font-mono">{tr("platformDetail.platformAdmin")}</span>, span2: <span className="font-mono">{tr("platformDetail.platformAdminRole")}</span> })}</>
             ) : (
-              <>No tenant found for this id.</>
+              <>{tr("platformDetail.noTenantFoundId")}</>
             )}
           </div>
         ) : tenant === null ? (
-          <p className="text-sm text-ink-muted">Not found.</p>
+          <p className="text-sm text-ink-muted">{tr("common.notFound")}</p>
         ) : (
           <>
             {hasActions && (
               <div className="mb-5 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white p-4">
-                <span className="text-xs font-semibold uppercase tracking-wide text-ink-faint">Actions</span>
+                <span className="text-xs font-semibold uppercase tracking-wide text-ink-faint">{tr("common.actions")}</span>
                 <input
-                  aria-label="Reason for this change"
+                  aria-label={tr("platformDetail.reasonChange")}
                   className="field w-72"
                   maxLength={500}
-                  placeholder="Reason (required, recorded permanently)"
+                  placeholder={tr("platformDetail.reasonRequiredRecordedPermanently")}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   disabled={acting !== null}
@@ -498,7 +488,7 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                     disabled={acting !== null || !reasonGiven}
                     className="rounded-lg bg-brand-50 px-3 py-1.5 text-sm font-medium text-brand-700 hover:bg-brand-100 disabled:opacity-60"
                   >
-                    {acting === "suspend" ? "Suspending…" : "Suspend"}
+                    {acting === "suspend" ? tr("common.suspending") : tr("common.suspend")}
                   </button>
                 )}
                 {canReactivate && (
@@ -507,16 +497,16 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                     disabled={acting !== null || !reasonGiven}
                     className="rounded-lg bg-emerald-50 px-3 py-1.5 text-sm font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-60"
                   >
-                    {acting === "reactivate" ? "Reactivating…" : "Reactivate"}
+                    {acting === "reactivate" ? tr("common.reactivating") : tr("common.reactivate")}
                   </button>
                 )}
                 {canArchive && (
                   <button
                     onClick={() => void runAction("archive")}
                     disabled={acting !== null || !reasonGiven}
-                    className="ml-auto rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
+                    className="ms-auto rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
                   >
-                    {acting === "archive" ? "Archiving…" : "Archive"}
+                    {acting === "archive" ? tr("platformDetail.archiving") : tr("common.archive")}
                   </button>
                 )}
               </div>
@@ -532,6 +522,8 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                     <dd>
                       {f.key === "id" || f.key === "schemaName" ? (
                         <span className="font-mono text-sm text-ink">{String(tenant[f.key])}</span>
+                      ) : f.key === "tier" || f.key === "region" ? (
+                        <span className="text-ink">{(f.key === "tier" ? tenantTierLabel : tenantRegionLabel)(String(tenant[f.key]))}</span>
                       ) : (
                         <span className="text-ink">{formatCell(tenant[f.key], f.kind)}</span>
                       )}
@@ -548,19 +540,15 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
             <div className="mt-5 rounded-xl border border-line bg-white p-6">
               <div className="flex flex-wrap items-center gap-3">
                 <div className="flex-1">
-                  <h2 className="text-sm font-bold tracking-tight text-ink">Members</h2>
-                  <p className="mt-1 text-sm text-ink-muted">
-                    Who holds access inside this tenant, and with which role. Memberships are
-                    reached from the tenant because that is the scope they belong to — there is no
-                    read that lists one user&rsquo;s memberships across tenants.
-                  </p>
+                  <h2 className="text-sm font-bold tracking-tight text-ink">{tr("platformDetail.members")}</h2>
+                  <p className="mt-1 text-sm text-ink-muted">{tr("platformDetail.whoHoldsAccessInsideTenant")}</p>
                 </div>
                 <button
                   onClick={loadMembers}
                   disabled={membersBusy || registryUnmounted}
                   className="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink-muted hover:bg-surface-soft disabled:opacity-60"
                 >
-                  {membersBusy ? "Loading…" : "Refresh"}
+                  {membersBusy ? tr("common.loading") : tr("common.refresh")}
                 </button>
                 <button
                   onClick={() => {
@@ -572,7 +560,7 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                   disabled={registryUnmounted}
                   className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
                 >
-                  {grantOpen ? "Cancel" : "Grant membership"}
+                  {grantOpen ? tr("common.cancel") : tr("platformDetail.grantMembership")}
                 </button>
               </div>
 
@@ -588,12 +576,7 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                 <div className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
                   {membersError}
                   {registryUnmounted && (
-                    <span>
-                      {" "}
-                      Start <span className="font-mono">operate-server</span> with{" "}
-                      <span className="font-mono">--platform-user-routes</span> and{" "}
-                      <span className="font-mono">--platform-user-role</span>.
-                    </span>
+                    <span>{trn("common.start", { span: <span className="font-mono">{tr("common.operateServer")}</span>, span2: <span className="font-mono">{tr("common.platformUserRoutes")}</span>, span3: <span className="font-mono">{tr("common.platformUserRole")}</span> })}</span>
                   )}
                 </div>
               )}
@@ -602,14 +585,12 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                 <div className="mt-4 rounded-xl border border-line bg-surface-soft p-5">
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                     <div>
-                      <label htmlFor="grant-user-id" className="label">
-                        User ID <span className="text-brand-600">*</span>
-                      </label>
+                      <label htmlFor="grant-user-id" className="label">{trn("platformDetail.userId", { span: <span className="text-brand-600">*</span> })}</label>
                       <input
                         id="grant-user-id"
                         className="field font-mono"
                         autoComplete="off"
-                        placeholder="Paste from /platform/users"
+                        placeholder={tr("platformDetail.pasteFromPlatformUsers")}
                         value={grantUserId}
                         disabled={granting}
                         aria-invalid={grantFieldErrors.userId !== undefined}
@@ -621,22 +602,14 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                       {grantFieldErrors.userId ? (
                         <p className="mt-1 text-xs text-brand-600">{grantFieldErrors.userId}</p>
                       ) : (
-                        <p className="mt-1 text-xs text-ink-faint">
-                          The principal id of an existing user.{" "}
-                          <Link
+                        <p className="mt-1 text-xs text-ink-faint">{trn("platformDetail.principalIdExistingUserFind", { link: <Link
                             href="/platform/users"
                             className="font-medium text-ink hover:underline"
-                          >
-                            Open the registry
-                          </Link>{" "}
-                          to find or provision one.
-                        </p>
+                          >{tr("platformDetail.openRegistry")}</Link> })}</p>
                       )}
                     </div>
                     <div>
-                      <label htmlFor="grant-status" className="label">
-                        Status <span className="text-brand-600">*</span>
-                      </label>
+                      <label htmlFor="grant-status" className="label">{trn("platformDetail.status", { span: <span className="text-brand-600">*</span> })}</label>
                       <select
                         id="grant-status"
                         className="field"
@@ -648,29 +621,21 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                           setGrantFieldErrors((p) => ({ ...p, status: undefined }));
                         }}
                       >
-                        <option value="" disabled>
-                          Choose…
-                        </option>
+                        <option value="" disabled>{tr("common.choose")}</option>
                         {MEMBERSHIP_STATUSES.map((s) => (
                           <option key={s} value={s}>
-                            {titleCase(s)}
+                            {codeLabel(s)}
                           </option>
                         ))}
                       </select>
                       {grantFieldErrors.status ? (
                         <p className="mt-1 text-xs text-brand-600">{grantFieldErrors.status}</p>
                       ) : (
-                        <p className="mt-1 text-xs text-ink-faint">
-                          Nothing is preselected. <span className="font-medium">Invited</span>{" "}
-                          promises access and <span className="font-medium">active</span> grants it,
-                          and only an active membership resolves as a notification recipient.
-                        </p>
+                        <p className="mt-1 text-xs text-ink-faint">{trn("platformDetail.nothingPreselectedPromisesAccessGrants", { span: <span className="font-medium">{tr("platformDetail.invited")}</span>, span2: <span className="font-medium">{tr("common.active")}</span> })}</p>
                       )}
                     </div>
                     <div>
-                      <label htmlFor="grant-primary-role" className="label">
-                        Primary role <span className="text-brand-600">*</span>
-                      </label>
+                      <label htmlFor="grant-primary-role" className="label">{trn("platformDetail.primaryRole", { span: <span className="text-brand-600">*</span> })}</label>
                       <input
                         id="grant-primary-role"
                         className="field"
@@ -709,25 +674,16 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                           {grantFieldErrors.primaryRole}
                         </p>
                       ) : (
-                        <p className="mt-1 text-xs text-ink-faint">
-                          Must name a role this tenant&rsquo;s manifest declares. Free text, because
-                          the route that serves the list answers for <em>your</em> tenant rather
-                          than this one &mdash; but the grant is checked against the right manifest,
-                          and a role that is not declared comes back named below, with the ones that
-                          are. An undeclared role is still accepted and stored; it grants nothing at
-                          serve time.
-                        </p>
+                        <p className="mt-1 text-xs text-ink-faint">{trn("platformDetail.mustNameRoleTenantS", { em: <em>{tr("platformDetail.your")}</em> })}</p>
                       )}
                     </div>
                     <div>
-                      <label htmlFor="grant-secondary-roles" className="label">
-                        Secondary roles
-                      </label>
+                      <label htmlFor="grant-secondary-roles" className="label">{tr("platformDetail.secondaryRoles")}</label>
                       <input
                         id="grant-secondary-roles"
                         className="field"
                         autoComplete="off"
-                        placeholder="hr_manager, erp_viewer"
+                        placeholder={tr("platformDetail.hrManagerErpViewer")}
                         value={grantSecondary}
                         disabled={granting}
                         aria-invalid={grantFieldErrors.secondaryRoles !== undefined}
@@ -738,10 +694,7 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                           {grantFieldErrors.secondaryRoles}
                         </p>
                       ) : (
-                        <p className="mt-1 text-xs text-ink-faint">
-                          Optional, comma separated. The same rule applies to each, and each is
-                          additive: a session carries every role its membership grants.
-                        </p>
+                        <p className="mt-1 text-xs text-ink-faint">{tr("platformDetail.optionalCommaSeparatedSameRule")}</p>
                       )}
                     </div>
                   </div>
@@ -754,7 +707,7 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                       disabled={granting}
                       className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
                     >
-                      {granting ? "Granting…" : "Grant"}
+                      {granting ? tr("platformDetail.granting") : tr("platformDetail.grant")}
                     </button>
                     <button
                       onClick={() => {
@@ -764,45 +717,34 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                       }}
                       disabled={granting}
                       className="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink-muted hover:bg-surface-soft disabled:opacity-60"
-                    >
-                      Cancel
-                    </button>
+                    >{tr("common.cancel")}</button>
                   </div>
                 </div>
               )}
 
               <div className="mt-4 overflow-hidden rounded-xl border border-line">
                 <table className="w-full text-sm">
-                  <thead className="bg-surface-soft text-left text-xs uppercase tracking-wide text-ink-faint">
+                  <thead className="bg-surface-soft text-start text-xs uppercase tracking-wide text-ink-faint">
                     <tr>
-                      <th className="px-4 py-2.5 font-semibold">User ID</th>
-                      <th className="px-4 py-2.5 font-semibold">Primary role</th>
-                      <th className="px-4 py-2.5 font-semibold">Secondary roles</th>
-                      <th className="px-4 py-2.5 font-semibold">Status</th>
-                      <th className="px-4 py-2.5 font-semibold">Created</th>
+                      <th className="px-4 py-2.5 font-semibold">{tr("common.userId")}</th>
+                      <th className="px-4 py-2.5 font-semibold">{tr("common.primaryRole")}</th>
+                      <th className="px-4 py-2.5 font-semibold">{tr("platformDetail.secondaryRoles")}</th>
+                      <th className="px-4 py-2.5 font-semibold">{tr("common.status")}</th>
+                      <th className="px-4 py-2.5 font-semibold">{tr("common.created")}</th>
                       <th className="px-4 py-2.5" />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
                     {membersBusy && members.length === 0 && (
                       <tr>
-                        <td colSpan={6} className="px-4 py-8 text-center text-ink-faint">
-                          Loading…
-                        </td>
+                        <td colSpan={6} className="px-4 py-8 text-center text-ink-faint">{tr("common.loading")}</td>
                       </tr>
                     )}
                     {!membersBusy && members.length === 0 && membersError === null && (
                       <tr>
                         <td colSpan={6} className="px-4 py-10 text-center">
-                          <p className="text-sm font-medium text-ink-muted">
-                            Nobody holds a membership in this tenant.
-                          </p>
-                          <p className="mx-auto mt-1.5 max-w-lg text-xs text-ink-faint">
-                            A tenant can be provisioned and served with no members — the
-                            credentials that reach it are separate — but until someone is granted
-                            one, no person can sign in to it and no notification resolves an
-                            audience here.
-                          </p>
+                          <p className="text-sm font-medium text-ink-muted">{tr("platformDetail.nobodyHoldsMembershipTenant")}</p>
+                          <p className="mx-auto mt-1.5 max-w-lg text-xs text-ink-faint">{tr("platformDetail.tenantCanProvisionedServedNo")}</p>
                         </td>
                       </tr>
                     )}
@@ -856,26 +798,19 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
               </div>
 
               <div className="mt-3 flex items-center gap-3">
-                <p className="text-xs text-ink-faint">
-                  {members.length} shown
-                  {memberCursor !== null ? " · more available" : ""}
-                </p>
+                <p className="text-xs text-ink-faint">{trn("common.shown", { length: members.length, v0: memberCursor !== null ? tr("common.moreAvailable") : "" })}</p>
                 {memberCursor !== null && (
                   <button
                     onClick={loadMoreMembers}
                     disabled={loadingMoreMembers}
                     className="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink-muted hover:bg-surface-soft disabled:opacity-60"
                   >
-                    {loadingMoreMembers ? "Loading…" : "Load more"}
+                    {loadingMoreMembers ? tr("common.loading") : tr("common.loadMore")}
                   </button>
                 )}
               </div>
 
-              <p className="mt-4 max-w-2xl text-xs text-ink-faint">
-                Revoking is not the end of a membership: there is one row per user per tenant, so a
-                revoked membership is restored with Activate rather than granted again — and
-                granting one that already exists is refused as a conflict.
-              </p>
+              <p className="mt-4 max-w-2xl text-xs text-ink-faint">{tr("platformDetail.revokingNotEndMembershipThere")}</p>
             </div>
           </>
         )}
@@ -913,27 +848,19 @@ function StarterChartPanel({ tenantId, status }: { tenantId: string; status: str
     <div className="mt-5 rounded-xl border border-line bg-white p-6">
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex-1">
-          <h2 className="text-sm font-bold tracking-tight text-ink">Chart of accounts</h2>
-          <p className="mt-1 text-sm text-ink-muted">
-            Creates the 21 starter ledger accounts this workspace lacks and points its unset finance account
-            settings at them, so an invoice, bill or payment can post. Accounts that already exist and settings
-            already chosen are left as they are, so running it again changes nothing that is already in place. A
-            setting is pointed at an account the workspace already had only if that account has the chart&apos;s
-            type and is active and postable; otherwise it is listed for the workspace&apos;s admin to choose.
-          </p>
+          <h2 className="text-sm font-bold tracking-tight text-ink">{tr("platformDetail.chartAccounts")}</h2>
+          <p className="mt-1 text-sm text-ink-muted">{tr("platformDetail.creates21StarterLedgerAccounts")}</p>
         </div>
         <button
           onClick={() => void run()}
           disabled={running || status !== "active"}
           className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
         >
-          {running ? "Creating…" : "Create starter chart of accounts"}
+          {running ? tr("common.creating") : tr("platformDetail.createStarterChartAccounts")}
         </button>
       </div>
       {status !== "active" && (
-        <p className="mt-3 text-sm text-ink-muted">
-          Only an active workspace can be given a chart; this one is {status}.
-        </p>
+        <p className="mt-3 text-sm text-ink-muted">{trn("platformDetail.onlyActiveWorkspaceCanGiven", { status })}</p>
       )}
       {failure !== null && (
         <div className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700" role="alert">
@@ -946,23 +873,23 @@ function StarterChartPanel({ tenantId, status }: { tenantId: string; status: str
 }
 
 function describeStarterChartFailure(e: unknown): string {
-  if (!(e instanceof PlatformError)) return `The chart was not created: ${requestFailureSentence(e)}`;
+  if (!(e instanceof PlatformError)) return tr("platformDetail.chartWasNotCreated", { v0: requestFailureSentence(e) });
   switch (e.code) {
     case "tenant_not_active":
-      return `The chart was not created: ${e.message}`;
+      return tr("platformDetail.chartWasNotCreated2", { message: e.message });
     case "tenant_not_found":
-      return "This tenant no longer exists.";
+      return tr("platformDetail.tenantNoLongerExists");
     case "forbidden":
-      return "Creating a chart of accounts needs the platform-admin grant, which your role does not hold.";
+      return tr("platformDetail.creatingChartAccountsNeedsPlatform");
     case "audit_unavailable":
-      return "The chart was not created, because the act could not be recorded. Try again once the audit log is reachable.";
+      return tr("platformDetail.chartWasNotCreatedBecause");
     case "starter_chart_failed":
-      return `The chart was not finished (${e.message}).`;
+      return tr("platformDetail.chartWasNotFinished", { message: e.message });
     default:
       if (e.status === 404 && detailNamesNoRoute(e.message)) {
-        return "This API does not serve the starter chart route; it needs an operate-server that includes it.";
+        return tr("platformDetail.apiDoesNotServeStarter");
       }
-      return `The chart was not created: ${requestFailureSentence(e)}`;
+      return tr("platformDetail.chartWasNotCreated", { v0: requestFailureSentence(e) });
   }
 }
 
@@ -976,13 +903,13 @@ function StarterChartReportView({ report }: { report: StarterChartReport }): Rea
       <p className="font-medium">{d.headline}</p>
       <p className="mt-1">{d.counts}</p>
       {d.details.length > 0 && (
-        <ul className="mt-2 list-disc pl-5 text-xs">
+        <ul className="mt-2 list-disc ps-5 text-xs">
           {d.details.map((line) => (
             <li key={line}>{line}</li>
           ))}
         </ul>
       )}
-      <p className="mt-1 text-xs">Chart version {report.version}.</p>
+      <p className="mt-1 text-xs">{trn("platformDetail.chartVersion", { version: report.version })}</p>
     </div>
   );
 }

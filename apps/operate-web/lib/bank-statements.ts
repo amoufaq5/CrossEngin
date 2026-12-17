@@ -4,14 +4,15 @@
 
 import { ApiError } from "@/lib/request-failure";
 import { handleUnauthorized } from "@/lib/unauthorized";
+import { tr } from "@/lib/i18n";
 
 export const BANK_STATEMENT_FORMATS = ["camt053", "mt940", "csv"] as const;
 export type BankStatementFormat = (typeof BANK_STATEMENT_FORMATS)[number];
 
 export const BANK_FORMAT_LABEL: Readonly<Record<BankStatementFormat, string>> = {
-  camt053: "CAMT.053 (ISO 20022 XML)",
-  mt940: "MT940 (SWIFT text)",
-  csv: "CSV (date, amount, description…)",
+  camt053: tr("bankStatements.camt053Iso20022Xml"),
+  mt940: tr("bankStatements.mt940SwiftText"),
+  csv: tr("bankStatements.csvDateAmountDescription"),
 };
 
 export interface BankAccount {
@@ -100,9 +101,9 @@ export interface MatchSuggestion {
 }
 
 export const SUGGESTION_KIND_LABEL: Readonly<Record<SuggestionKind, string>> = {
-  split: "Split",
-  fee_netted: "Net of a bank fee",
-  part_payment: "Part payment",
+  split: tr("bankStatements.split"),
+  fee_netted: tr("bankStatements.netBankFee"),
+  part_payment: tr("bankStatements.partPayment"),
 };
 
 export interface LineMatchOptions {

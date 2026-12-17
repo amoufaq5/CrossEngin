@@ -8,6 +8,7 @@ import type { ChangeSummary } from "@/lib/change-summary";
 import type { ManifestView } from "@/components/SchemaView";
 import type { RevisionFragment } from "@/lib/revision";
 import { handleUnauthorized } from "@/lib/unauthorized";
+import { tr } from "@/lib/i18n";
 
 export type { ManifestDiffView, ManifestView };
 
@@ -46,7 +47,7 @@ export interface Review {
  */
 export function designedByLabel(review: Pick<Review, "designedBy">): string | null {
   if (!("designedBy" in review) || review.designedBy === undefined) return null;
-  return review.designedBy === null || review.designedBy.trim() === "" ? "not recorded" : review.designedBy;
+  return review.designedBy === null || review.designedBy.trim() === "" ? tr("reviews.notRecorded") : review.designedBy;
 }
 
 /** The detail endpoint is the only one that ships the manifest document. */
@@ -147,8 +148,8 @@ export class ReviewConflictError extends ReviewError {
 
 const CODE_MESSAGES: Record<string, string> = {
   illegal_transition:
-    "This proposal has already been reviewed — its current decision is shown below.",
-  not_found: "This proposal no longer exists.",
+    tr("reviews.proposalHasAlreadyBeenReviewed"),
+  not_found: tr("reviews.proposalNoLongerExists"),
 };
 
 function apiPath(suffix = ""): string {
@@ -164,7 +165,7 @@ function apiPath(suffix = ""): string {
 async function throwProblem(res: Response): Promise<never> {
   // The single error path of this module's two requests, so one call covers both.
   handleUnauthorized(res);
-  let message = res.statusText || `Request failed (${res.status})`;
+  let message = res.statusText || tr("common.requestFailed", { status: res.status });
   let code: string | null = null;
   try {
     const text = await res.text();

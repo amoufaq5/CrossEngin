@@ -2,92 +2,92 @@ import type { RoleDefinition } from "@crossengin/auth";
 
 export const ROLE_ADMIN: RoleDefinition = {
   name: "erp_admin",
-  label: { en: "ERP Administrator" },
+  label: { en: "ERP Administrator", ar: "مدير نظام تخطيط الموارد" },
   description: "Full CRUD across every ERP domain — CRM, inventory, procurement, finance, and HR.",
 };
 
 export const ROLE_ACCOUNTANT: RoleDefinition = {
   name: "erp_accountant",
-  label: { en: "Accountant" },
+  label: { en: "Accountant", ar: "محاسب" },
   description:
     "Creates and sends invoices, marks them paid, reads accounts and contacts.",
 };
 
 export const ROLE_VIEWER: RoleDefinition = {
   name: "erp_viewer",
-  label: { en: "Read-only viewer" },
+  label: { en: "Read-only viewer", ar: "مطّلع (قراءة فقط)" },
   description: "Read-only access for auditors and observers.",
 };
 
 export const ROLE_INVENTORY_MANAGER: RoleDefinition = {
   name: "inventory_manager",
-  label: { en: "Inventory Manager" },
+  label: { en: "Inventory Manager", ar: "مدير المخزون" },
   description: "Manages items, warehouses, stock levels, and stock movements.",
 };
 
 export const ROLE_WAREHOUSE_CLERK: RoleDefinition = {
   name: "warehouse_clerk",
-  label: { en: "Warehouse Clerk" },
+  label: { en: "Warehouse Clerk", ar: "أمين المستودع" },
   description: "Records stock movements and goods receipts; reads items and warehouses.",
 };
 
 export const ROLE_PROCUREMENT_MANAGER: RoleDefinition = {
   name: "procurement_manager",
-  label: { en: "Procurement Manager" },
+  label: { en: "Procurement Manager", ar: "مدير المشتريات" },
   description: "Manages vendors and purchase orders, approves procurement, posts goods receipts.",
 };
 
 export const ROLE_AP_CLERK: RoleDefinition = {
   name: "ap_clerk",
-  label: { en: "Accounts Payable Clerk" },
+  label: { en: "Accounts Payable Clerk", ar: "موظف الذمم الدائنة" },
   description: "Manages vendor bills and outbound payments.",
 };
 
 export const ROLE_CONTROLLER: RoleDefinition = {
   name: "controller",
-  label: { en: "Financial Controller" },
+  label: { en: "Financial Controller", ar: "المراقب المالي" },
   description: "Owns the general ledger — ledger accounts, journal entries, and posting.",
 };
 
 export const ROLE_HR_MANAGER: RoleDefinition = {
   name: "hr_manager",
-  label: { en: "HR Manager" },
+  label: { en: "HR Manager", ar: "مدير الموارد البشرية" },
   description: "Manages departments, positions, employees, and leave requests (incl. PII).",
 };
 
 export const ROLE_SALES_MANAGER: RoleDefinition = {
   name: "sales_manager",
-  label: { en: "Sales Manager" },
+  label: { en: "Sales Manager", ar: "مدير المبيعات" },
   description: "Owns the sales pipeline — leads, opportunities, quotes, sales orders, and shipments.",
 };
 
 export const ROLE_SALES_REP: RoleDefinition = {
   name: "sales_rep",
-  label: { en: "Sales Representative" },
+  label: { en: "Sales Representative", ar: "مندوب مبيعات" },
   description: "Works leads, opportunities, and quotes; reads accounts and price lists.",
 };
 
 export const ROLE_PRODUCTION_MANAGER: RoleDefinition = {
   name: "production_manager",
-  label: { en: "Production Manager" },
+  label: { en: "Production Manager", ar: "مدير الإنتاج" },
   description: "Manages bills of materials and work orders on the shop floor.",
 };
 
 export const ROLE_PROJECT_MANAGER: RoleDefinition = {
   name: "project_manager",
-  label: { en: "Project Manager" },
+  label: { en: "Project Manager", ar: "مدير المشاريع" },
   description: "Manages projects, tasks, and timesheets for services delivery.",
 };
 
 export const ROLE_ASSET_MANAGER: RoleDefinition = {
   name: "asset_manager",
-  label: { en: "Asset Manager" },
+  label: { en: "Asset Manager", ar: "مدير الأصول" },
   description: "Manages fixed assets and maintenance orders.",
 };
 
 export const ROLE_TAX_MANAGER: RoleDefinition = {
   name: "tax_manager",
-  label: { en: "Tax Manager" },
+  label: { en: "Tax Manager", ar: "مدير الضرائب" },
   description:
     "Owns indirect-tax configuration and compliance — jurisdictions, country tax rules, and periodic VAT/GST/withholding returns.",
 };

@@ -7,6 +7,7 @@ import { RefusalNotice } from "@/components/RefusalNotice";
 import { ACCOUNT_CODE_FIELDS, buildFinance, unmanagedFinance } from "@/lib/finance-settings";
 import { OwnIndustryPack } from "@/components/OwnIndustryPack";
 import { getSettings, putSettings } from "@/lib/api";
+import { tr, trn } from "@/lib/i18n";
 
 interface NumberingRow {
   readonly key: string;
@@ -17,14 +18,14 @@ interface NumberingRow {
 }
 
 const KNOWN_SEQUENCES: ReadonlyArray<{ key: string; label: string; sample: string }> = [
-  { key: "erp.invoice", label: "Invoices", sample: "INV-{YYYY}-{SEQ:5}" },
-  { key: "erp.bill", label: "Vendor Bills", sample: "BILL-{YYYY}-{SEQ:5}" },
-  { key: "erp.payment", label: "Payments", sample: "PAY-{YYYY}-{SEQ:5}" },
-  { key: "erp.purchase_order", label: "Purchase Orders", sample: "PO-{YYYY}-{SEQ:5}" },
-  { key: "erp.journal_entry", label: "Journal Entries", sample: "JE-{YYYY}-{SEQ:5}" },
-  { key: "erp.expense", label: "Expenses", sample: "EXP-{YYYY}-{SEQ:5}" },
-  { key: "erp.goods_receipt", label: "Goods Receipts", sample: "GRN-{YYYY}-{SEQ:5}" },
-  { key: "erp.tax_return", label: "Tax Returns", sample: "TAX-{YYYY}-{SEQ:5}" },
+  { key: "erp.invoice", label: tr("adminSettings.invoices"), sample: "INV-{YYYY}-{SEQ:5}" },
+  { key: "erp.bill", label: tr("adminSettings.vendorBills"), sample: "BILL-{YYYY}-{SEQ:5}" },
+  { key: "erp.payment", label: tr("adminSettings.payments"), sample: "PAY-{YYYY}-{SEQ:5}" },
+  { key: "erp.purchase_order", label: tr("adminSettings.purchaseOrders"), sample: "PO-{YYYY}-{SEQ:5}" },
+  { key: "erp.journal_entry", label: tr("adminSettings.journalEntries"), sample: "JE-{YYYY}-{SEQ:5}" },
+  { key: "erp.expense", label: tr("adminSettings.expenses"), sample: "EXP-{YYYY}-{SEQ:5}" },
+  { key: "erp.goods_receipt", label: tr("adminSettings.goodsReceipts"), sample: "GRN-{YYYY}-{SEQ:5}" },
+  { key: "erp.tax_return", label: tr("adminSettings.taxReturns"), sample: "TAX-{YYYY}-{SEQ:5}" },
 ];
 
 const RESET_PERIODS = ["", "never", "yearly", "monthly", "daily"];
@@ -32,32 +33,47 @@ const DATE_FORMATS = ["", "YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY", "DD.MM.YYYY"
 const NUMBER_FORMATS = ["", "1,234.56", "1.234,56", "1 234,56", "1234.56"];
 const ACCOUNTING_STANDARDS = ["", "ifrs", "us_gaap", "local_gaap"];
 const ROUNDING_MODES = ["", "half_up", "half_even", "down", "up"];
+
+/** The label a person reads for a stored settings code; an unknown code is shown as stored. */
+const SETTINGS_CODE_LABELS: Readonly<Record<string, () => string>> = {
+  ifrs: () => tr("adminSettings.standardIfrs"),
+  us_gaap: () => tr("adminSettings.standardUsGaap"),
+  local_gaap: () => tr("adminSettings.standardLocalGaap"),
+  half_up: () => tr("adminSettings.roundingHalfUp"),
+  half_even: () => tr("adminSettings.roundingHalfEven"),
+  down: () => tr("adminSettings.roundingDown"),
+  up: () => tr("adminSettings.roundingUp"),
+};
+function settingsCodeLabel(code: string): string {
+  if (code === "") return tr("adminSettings.defaultWord");
+  return SETTINGS_CODE_LABELS[code]?.() ?? code;
+}
 // "" leaves the setting unset, which the server reads as manual_journal.
 const TAX_REMITTANCE_POSTING_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   // Unset reads as manual journal. Only a new workspace's approval fills it (ADR-0467); the console's
   // starter-chart run on an existing workspace leaves it unset.
-  { value: "", label: "unset (manual journal)" },
-  { value: "manual_journal", label: "manual journal" },
-  { value: "on_mark_paid", label: "post on mark paid" },
+  { value: "", label: tr("adminSettings.unsetManualJournal") },
+  { value: "manual_journal", label: tr("adminSettings.manualJournal") },
+  { value: "on_mark_paid", label: tr("adminSettings.postMarkPaid") },
 ];
 const MONTHS = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
+  tr("adminSettings.january"), tr("adminSettings.february"), tr("adminSettings.march"), tr("adminSettings.april"), tr("adminSettings.may"), tr("adminSettings.june"),
+  tr("adminSettings.july"), tr("adminSettings.august"), tr("adminSettings.september"), tr("adminSettings.october"), tr("adminSettings.november"), tr("adminSettings.december"),
 ];
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const WEEKDAYS = [tr("adminSettings.sunday"), tr("adminSettings.monday"), tr("adminSettings.tuesday"), tr("adminSettings.wednesday"), tr("adminSettings.thursday"), tr("adminSettings.friday"), tr("adminSettings.saturday")];
 
 type Company = Record<string, string>;
 type StrMap = Record<string, string>;
 
 const COMPANY_FIELDS: ReadonlyArray<{ key: string; label: string }> = [
-  { key: "name", label: "Company name" },
-  { key: "legalName", label: "Legal name" },
-  { key: "taxId", label: "Tax ID" },
-  { key: "email", label: "Billing email" },
-  { key: "phone", label: "Phone" },
-  { key: "addressLine1", label: "Address" },
-  { key: "city", label: "City" },
-  { key: "country", label: "Country (ISO-2)" },
+  { key: "name", label: tr("adminSettings.companyName") },
+  { key: "legalName", label: tr("adminSettings.legalName") },
+  { key: "taxId", label: tr("adminSettings.taxId") },
+  { key: "email", label: tr("adminSettings.billingEmail") },
+  { key: "phone", label: tr("common.phone") },
+  { key: "addressLine1", label: tr("adminSettings.address") },
+  { key: "city", label: tr("adminSettings.city") },
+  { key: "country", label: tr("adminSettings.countryIso2") },
 ];
 
 interface FeatureRow {
@@ -175,7 +191,7 @@ export default function SettingsPage() {
       if (Object.keys(numbering).length > 0) payload["numbering"] = numbering;
 
       await putSettings(payload);
-      setStatus({ kind: "ok", msg: "Settings saved." });
+      setStatus({ kind: "ok", msg: tr("adminSettings.settingsSaved") });
     } catch (err) {
       setStatus({ kind: "error", msg: String(err instanceof Error ? err.message : err), err, op: "PUT /v1/admin/settings" });
     }
@@ -184,18 +200,16 @@ export default function SettingsPage() {
   return (
     <div className="mx-auto max-w-4xl px-8 py-8">
       <header className="mb-6">
-        <h1 className="text-2xl font-bold text-ink">Admin · Settings</h1>
-        <p className="mt-1 text-sm text-ink-muted">
-          Company profile, regional defaults, finance &amp; tax posture, feature toggles, and document numbering.
-        </p>
+        <h1 className="text-2xl font-bold text-ink">{tr("adminSettings.adminSettings")}</h1>
+        <p className="mt-1 text-sm text-ink-muted">{tr("adminSettings.companyProfileRegionalDefaultsFinance")}</p>
         <OwnIndustryPack />
       </header>
 
       {loading ? (
-        <div className="text-sm text-ink-muted">Loading…</div>
+        <div className="text-sm text-ink-muted">{tr("common.loading")}</div>
       ) : (
         <div className="space-y-8">
-          <Section title="Company profile">
+          <Section title={tr("adminSettings.companyProfile")}>
             <div className="grid grid-cols-2 gap-4">
               {COMPANY_FIELDS.map((f) => (
                 <Text label={f.label} value={company[f.key] ?? ""} onChange={(v) => setCompany((c) => ({ ...c, [f.key]: v }))} key={f.key} />
@@ -203,71 +217,61 @@ export default function SettingsPage() {
             </div>
           </Section>
 
-          <Section title="Regional & operational defaults">
+          <Section title={tr("adminSettings.regionalOperationalDefaults")}>
             <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
-              <Text label="Default currency (ISO-3)" value={defaults.currency ?? ""} maxLength={3} uppercase onChange={(v) => setD(setDefaults, "currency", v)} />
-              <Text label="Locale (e.g. en-US)" value={defaults.locale ?? ""} onChange={(v) => setD(setDefaults, "locale", v)} />
-              <Text label="Timezone (IANA)" value={defaults.timezone ?? ""} onChange={(v) => setD(setDefaults, "timezone", v)} />
-              <Select label="Fiscal year starts" value={defaults.fiscalYearStartMonth ?? ""} onChange={(v) => setD(setDefaults, "fiscalYearStartMonth", v)}
-                options={[{ value: "", label: "default (January)" }, ...MONTHS.map((m, i) => ({ value: String(i + 1), label: m }))]} />
-              <Select label="Date format" value={defaults.dateFormat ?? ""} onChange={(v) => setD(setDefaults, "dateFormat", v)}
-                options={DATE_FORMATS.map((f) => ({ value: f, label: f === "" ? "default" : f }))} />
-              <Select label="Number format" value={defaults.numberFormat ?? ""} onChange={(v) => setD(setDefaults, "numberFormat", v)}
-                options={NUMBER_FORMATS.map((f) => ({ value: f, label: f === "" ? "default" : f }))} />
-              <Select label="Week starts on" value={defaults.weekStartDay ?? ""} onChange={(v) => setD(setDefaults, "weekStartDay", v)}
-                options={[{ value: "", label: "default (Sunday)" }, ...WEEKDAYS.map((d, i) => ({ value: String(i), label: d }))]} />
+              <Text label={tr("adminSettings.defaultCurrencyIso3")} value={defaults.currency ?? ""} maxLength={3} uppercase onChange={(v) => setD(setDefaults, "currency", v)} />
+              <Text label={tr("adminSettings.localeEGEnUs")} value={defaults.locale ?? ""} onChange={(v) => setD(setDefaults, "locale", v)} />
+              <Text label={tr("adminSettings.timezoneIana")} value={defaults.timezone ?? ""} onChange={(v) => setD(setDefaults, "timezone", v)} />
+              <Select label={tr("adminSettings.fiscalYearStarts")} value={defaults.fiscalYearStartMonth ?? ""} onChange={(v) => setD(setDefaults, "fiscalYearStartMonth", v)}
+                options={[{ value: "", label: tr("adminSettings.defaultJanuary") }, ...MONTHS.map((m, i) => ({ value: String(i + 1), label: m }))]} />
+              <Select label={tr("adminSettings.dateFormat")} value={defaults.dateFormat ?? ""} onChange={(v) => setD(setDefaults, "dateFormat", v)}
+                options={DATE_FORMATS.map((f) => ({ value: f, label: f === "" ? tr("adminSettings.defaultWord") : f }))} />
+              <Select label={tr("adminSettings.numberFormat")} value={defaults.numberFormat ?? ""} onChange={(v) => setD(setDefaults, "numberFormat", v)}
+                options={NUMBER_FORMATS.map((f) => ({ value: f, label: f === "" ? tr("adminSettings.defaultWord") : f }))} />
+              <Select label={tr("adminSettings.weekStarts")} value={defaults.weekStartDay ?? ""} onChange={(v) => setD(setDefaults, "weekStartDay", v)}
+                options={[{ value: "", label: tr("adminSettings.defaultSunday") }, ...WEEKDAYS.map((d, i) => ({ value: String(i), label: d }))]} />
             </div>
           </Section>
 
-          <Section title="Finance & tax">
+          <Section title={tr("adminSettings.financeTax")}>
             <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
-              <Select label="Accounting standard" value={finance.accountingStandard ?? ""} onChange={(v) => setD(setFinance, "accountingStandard", v)}
-                options={ACCOUNTING_STANDARDS.map((a) => ({ value: a, label: a === "" ? "default" : a.replace("_", " ").toUpperCase() }))} />
-              <Select label="Rounding mode" value={finance.rounding ?? ""} onChange={(v) => setD(setFinance, "rounding", v)}
-                options={ROUNDING_MODES.map((r) => ({ value: r, label: r === "" ? "default" : r.replace("_", " ") }))} />
-              <Text label="Default tax jurisdiction" value={finance.defaultTaxJurisdiction ?? ""} onChange={(v) => setD(setFinance, "defaultTaxJurisdiction", v)} />
-              <Text label="Payment terms (days)" value={finance.defaultPaymentTermsDays ?? ""} onChange={(v) => setD(setFinance, "defaultPaymentTermsDays", v)} />
-              <Text label="Bank spread window (days, 1–90)" value={finance.bankSpreadWindowDays ?? ""} onChange={(v) => setD(setFinance, "bankSpreadWindowDays", v)} />
-              <Toggle label="Multi-currency enabled" checked={finance.multiCurrencyEnabled === "true"} onChange={(b) => setD(setFinance, "multiCurrencyEnabled", b ? "true" : "")} />
-              <Toggle label="Prices include tax" checked={finance.pricesIncludeTax === "true"} onChange={(b) => setD(setFinance, "pricesIncludeTax", b ? "true" : "")} />
+              <Select label={tr("adminSettings.accountingStandard")} value={finance.accountingStandard ?? ""} onChange={(v) => setD(setFinance, "accountingStandard", v)}
+                options={ACCOUNTING_STANDARDS.map((a) => ({ value: a, label: settingsCodeLabel(a) }))} />
+              <Select label={tr("adminSettings.roundingMode")} value={finance.rounding ?? ""} onChange={(v) => setD(setFinance, "rounding", v)}
+                options={ROUNDING_MODES.map((r) => ({ value: r, label: settingsCodeLabel(r) }))} />
+              <Text label={tr("adminSettings.defaultTaxJurisdiction")} value={finance.defaultTaxJurisdiction ?? ""} onChange={(v) => setD(setFinance, "defaultTaxJurisdiction", v)} />
+              <Text label={tr("common.paymentTermsDays")} value={finance.defaultPaymentTermsDays ?? ""} onChange={(v) => setD(setFinance, "defaultPaymentTermsDays", v)} />
+              <Text label={tr("adminSettings.bankSpreadWindowDays1")} value={finance.bankSpreadWindowDays ?? ""} onChange={(v) => setD(setFinance, "bankSpreadWindowDays", v)} />
+              <Toggle label={tr("adminSettings.multiCurrencyEnabled")} checked={finance.multiCurrencyEnabled === "true"} onChange={(b) => setD(setFinance, "multiCurrencyEnabled", b ? "true" : "")} />
+              <Toggle label={tr("adminSettings.pricesIncludeTax")} checked={finance.pricesIncludeTax === "true"} onChange={(b) => setD(setFinance, "pricesIncludeTax", b ? "true" : "")} />
               {ACCOUNT_CODE_FIELDS.map((f) => (
                 <AccountCodePicker key={f.key} label={f.label} value={finance[f.key] ?? ""} onChange={(v) => setD(setFinance, f.key, v)} />
               ))}
-              <Select label="Tax return remittance" value={finance.taxRemittancePosting ?? ""} onChange={(v) => setD(setFinance, "taxRemittancePosting", v)}
+              <Select label={tr("adminSettings.taxReturnRemittance")} value={finance.taxRemittancePosting ?? ""} onChange={(v) => setD(setFinance, "taxRemittancePosting", v)}
                 options={TAX_REMITTANCE_POSTING_OPTIONS} />
             </div>
-            <p className="mt-3 text-xs text-ink-faint">
-              Bank spread window: how many days either side of a bank statement line&apos;s date the bank page looks for other lines that, with it, add up to one payment recorded by hand. Blank is 14 days. Widen it when your bank books one transfer as credits further apart; narrow it when sums of unrelated lines are being suggested.
-            </p>
-            <p className="mt-3 text-xs text-ink-faint">
-              Tax return remittance: with &quot;post on mark paid&quot;, marking a tax return paid posts its remittance from the return&apos;s figures — output tax debited to tax payable, input tax credited to input tax, the net to cash (a withholding return clears WHT payable) — and a return the books, the currency or the account codes cannot serve is refused rather than posted. With manual journal (the default) marking a return paid posts nothing, and the remittance is a journal entry you write yourself. Before switching an existing workspace to posting, mark paid every filed or amended return whose remittance you already journalled, or reverse those journals, or the remittance is posted twice.
-            </p>
-            <p className="mt-3 text-xs text-ink-faint">
-              Account codes map to your chart of accounts (LedgerAccount): invoice issue posts AR / revenue / tax-payable; bill approval posts expense / input-tax / AP, with tax withheld from the supplier credited to WHT-payable; a completed payment settles cash against AR/AP, booking any cash-vs-balance gap to FX gain/loss. Tax a customer withheld from an invoice is debited to WHT-receivable, and confirming its WHT certificate reclasses it to tax-recoverable. A tax code that names its own GL account overrides the withholding codes. The monthly depreciation run debits depreciation expense and credits accumulated depreciation, and refuses until both are set. A goods receipt debits inventory (at standard cost) and credits GRNI, which the matched bill's approval clears; a shipment debits COGS against inventory; purchase price variance, stock adjustments and standard-cost revaluation post to inventory variance. Finance settings this form does not show are kept by a save.
-            </p>
+            <p className="mt-3 text-xs text-ink-faint">{tr("adminSettings.bankSpreadWindowHowMany")}</p>
+            <p className="mt-3 text-xs text-ink-faint">{tr("adminSettings.taxReturnRemittancePostMark")}</p>
+            <p className="mt-3 text-xs text-ink-faint">{tr("adminSettings.accountCodesMapYourChart")}</p>
 
             <div className="mt-5 border-t border-line pt-4">
               <div className="mb-1 flex items-center gap-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-faint">Tax accounts by jurisdiction</h3>
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-faint">{tr("adminSettings.taxAccountsJurisdiction")}</h3>
                 <button
                   onClick={() => setJurisdictions((prev) => [...prev, { jurisdiction: "", code: "" }])}
-                  className="ml-auto rounded-lg border border-line px-2.5 py-1 text-xs font-medium text-ink-muted hover:bg-surface-soft"
-                >
-                  + Add
-                </button>
+                  className="ms-auto rounded-lg border border-line px-2.5 py-1 text-xs font-medium text-ink-muted hover:bg-surface-soft"
+                >{tr("adminSettings.add")}</button>
               </div>
-              <p className="mb-3 text-xs text-ink-faint">
-                A tax code&apos;s tax line posts to its own account if set, else the account mapped here for its jurisdiction, else the default tax account above.
-              </p>
+              <p className="mb-3 text-xs text-ink-faint">{tr("adminSettings.taxCodeSTaxLine")}</p>
               {jurisdictions.length === 0 ? (
-                <p className="text-xs text-ink-faint">No per-jurisdiction accounts. Add one to override the default for a jurisdiction.</p>
+                <p className="text-xs text-ink-faint">{tr("adminSettings.noPerJurisdictionAccountsAdd")}</p>
               ) : (
                 <div className="space-y-2">
                   {jurisdictions.map((row, i) => (
                     <div key={i} className="flex items-center gap-2">
                       <input
                         value={row.jurisdiction}
-                        placeholder="Jurisdiction (e.g. UK)"
+                        placeholder={tr("adminSettings.jurisdictionEGUk")}
                         onChange={(e) => setJurisdictions((prev) => prev.map((r, j) => (j === i ? { ...r, jurisdiction: e.target.value } : r)))}
                         className="w-1/2 rounded-lg border border-line px-3 py-2 text-sm outline-none focus:border-brand"
                       />
@@ -281,9 +285,7 @@ export default function SettingsPage() {
                       <button
                         onClick={() => setJurisdictions((prev) => prev.filter((_, j) => j !== i))}
                         className="text-xs font-medium text-brand-600 hover:text-brand-700"
-                      >
-                        Remove
-                      </button>
+                      >{tr("common.remove")}</button>
                     </div>
                   ))}
                 </div>
@@ -291,17 +293,15 @@ export default function SettingsPage() {
             </div>
           </Section>
 
-          <Section title="Feature toggles">
-            {features.length === 0 && <p className="mb-3 text-xs text-ink-faint">No feature flags set. Add one below.</p>}
+          <Section title={tr("adminSettings.featureToggles")}>
+            {features.length === 0 && <p className="mb-3 text-xs text-ink-faint">{tr("adminSettings.noFeatureFlagsSetAdd")}</p>}
             <div className="space-y-2">
               {features.map((f) => (
                 <div key={f.key} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2">
                   <code className="text-sm text-ink">{f.key}</code>
-                  <div className="ml-auto flex items-center gap-3">
+                  <div className="ms-auto flex items-center gap-3">
                     <Toggle label="" checked={f.enabled} onChange={(b) => setFeatures((prev) => prev.map((x) => (x.key === f.key ? { ...x, enabled: b } : x)))} />
-                    <button onClick={() => setFeatures((prev) => prev.filter((x) => x.key !== f.key))} className="text-xs font-medium text-brand-600 hover:text-brand-700">
-                      Remove
-                    </button>
+                    <button onClick={() => setFeatures((prev) => prev.filter((x) => x.key !== f.key))} className="text-xs font-medium text-brand-600 hover:text-brand-700">{tr("common.remove")}</button>
                   </div>
                 </div>
               ))}
@@ -309,25 +309,23 @@ export default function SettingsPage() {
             <div className="mt-3 flex gap-2">
               <input
                 className="w-64 rounded-lg border border-line px-3 py-1.5 text-sm outline-none focus:border-brand"
-                placeholder="feature_id (e.g. beta_reports)"
+                placeholder={tr("adminSettings.featureIdEGBeta")}
                 value={newFeature}
                 onChange={(e) => setNewFeature(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && addFeature()}
               />
-              <button onClick={addFeature} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft">
-                Add feature
-              </button>
+              <button onClick={addFeature} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft">{tr("adminSettings.addFeature")}</button>
             </div>
           </Section>
 
-          <Section title="Document numbering">
+          <Section title={tr("adminSettings.documentNumbering")}>
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-left text-xs uppercase tracking-wide text-ink-faint">
-                  <th className="pb-2 pr-3 font-medium">Document</th>
-                  <th className="pb-2 pr-3 font-medium">Format</th>
-                  <th className="pb-2 pr-3 font-medium">Start</th>
-                  <th className="pb-2 font-medium">Reset</th>
+                <tr className="text-start text-xs uppercase tracking-wide text-ink-faint">
+                  <th className="pb-2 pe-3 font-medium">{tr("common.document")}</th>
+                  <th className="pb-2 pe-3 font-medium">{tr("adminSettings.format")}</th>
+                  <th className="pb-2 pe-3 font-medium">{tr("adminSettings.start")}</th>
+                  <th className="pb-2 font-medium">{tr("common.reset")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -335,8 +333,8 @@ export default function SettingsPage() {
                   const seq = KNOWN_SEQUENCES.find((s) => s.key === r.key);
                   return (
                     <tr key={r.key} className="border-t border-line">
-                      <td className="py-2 pr-3 font-medium text-ink">{r.label}</td>
-                      <td className="py-2 pr-3">
+                      <td className="py-2 pe-3 font-medium text-ink">{r.label}</td>
+                      <td className="py-2 pe-3">
                         <input
                           className="w-44 rounded-lg border border-line px-2 py-1.5 font-mono text-xs outline-none focus:border-brand"
                           placeholder={seq?.sample}
@@ -344,7 +342,7 @@ export default function SettingsPage() {
                           onChange={(e) => updateRow(r.key, { format: e.target.value })}
                         />
                       </td>
-                      <td className="py-2 pr-3">
+                      <td className="py-2 pe-3">
                         <input
                           className="w-20 rounded-lg border border-line px-2 py-1.5 text-xs outline-none focus:border-brand"
                           placeholder="1"
@@ -360,7 +358,7 @@ export default function SettingsPage() {
                         >
                           {RESET_PERIODS.map((p) => (
                             <option key={p} value={p}>
-                              {p === "" ? "default" : p}
+                              {p === "" ? tr("adminSettings.defaultWord") : p}
                             </option>
                           ))}
                         </select>
@@ -370,13 +368,8 @@ export default function SettingsPage() {
                 })}
               </tbody>
             </table>
-            <p className="mt-3 text-xs text-ink-faint">
-              Numbering tokens: <code className="rounded bg-surface-soft px-1">{"{SEQ:6}"}</code>{" "}
-              <code className="rounded bg-surface-soft px-1">{"{YYYY}"}</code>{" "}
-              <code className="rounded bg-surface-soft px-1">{"{YY}"}</code>{" "}
-              <code className="rounded bg-surface-soft px-1">{"{MM}"}</code>{" "}
-              <code className="rounded bg-surface-soft px-1">{"{DD}"}</code>. Blank keeps the manifest default; overrides apply to new documents only.
-            </p>
+            {/* i18n-exempt: the sequence tokens below are literal syntax the server reads, shown as code */}
+            <p className="mt-3 text-xs text-ink-faint">{trn("adminSettings.numberingTokensBlankKeepsManifest", { code: <code className="rounded bg-surface-soft px-1">{"{SEQ:6}"}</code>, code2: <code className="rounded bg-surface-soft px-1">{"{YYYY}"}</code>, code3: <code className="rounded bg-surface-soft px-1">{"{YY}"}</code>, code4: <code className="rounded bg-surface-soft px-1">{"{MM}"}</code>, code5: <code className="rounded bg-surface-soft px-1">{"{DD}"}</code> })}</p>
           </Section>
 
           <div className="flex items-center gap-4">
@@ -385,7 +378,7 @@ export default function SettingsPage() {
               disabled={status.kind === "saving"}
               className="rounded-lg bg-brand px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-600 disabled:opacity-60"
             >
-              {status.kind === "saving" ? "Saving…" : "Save settings"}
+              {status.kind === "saving" ? tr("adminSettings.saving") : tr("adminSettings.saveSettings")}
             </button>
             {status.kind === "ok" && <span className="text-sm font-medium text-green-600">{status.msg}</span>}
             {status.kind === "error" && (

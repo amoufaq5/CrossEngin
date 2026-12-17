@@ -5,26 +5,15 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Topbar } from "@/components/Topbar";
-import { createTenant, PlatformError } from "@/lib/platform";
+import { createTenant, PlatformError, TENANT_REGIONS, TENANT_TIERS } from "@/lib/platform";
+import { tr, trn } from "@/lib/i18n";
 
 // Mirrors of the server's vocabularies. The authority is
 // apps/operate-server/src/platform-tenants.ts (TENANT_TIERS, TENANT_REGIONS and SLUG_RE): its body
 // schema is `.strict()` over those enums, so any other value here is a 400 on every submit, which is
 // what this page did until the lists were copied from the server rather than invented.
-const TIERS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: "small", label: "Small" },
-  { value: "enterprise", label: "Enterprise" },
-  { value: "regulated", label: "Regulated" },
-  { value: "on-prem", label: "On-prem" },
-];
-
-const REGIONS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: "eu", label: "Europe" },
-  { value: "us", label: "United States" },
-  { value: "me", label: "Middle East" },
-  { value: "ap", label: "Asia-Pacific" },
-  { value: "sa", label: "South America" },
-];
+const TIERS = TENANT_TIERS;
+const REGIONS = TENANT_REGIONS;
 
 const SLUG_RE = /^[a-z][a-z0-9-]{1,48}$/;
 
@@ -42,13 +31,13 @@ export default function NewTenantPage() {
     const errs: { slug?: string; name?: string } = {};
     const s = slug.trim();
     const n = name.trim();
-    if (s === "") errs.slug = "Slug is required";
+    if (s === "") errs.slug = tr("platformNew.slugRequired");
     else if (!SLUG_RE.test(s))
-      errs.slug = "2–49 characters: a lowercase letter first, then lowercase letters, digits or hyphens";
-    if (n === "") errs.name = "Name is required";
+      errs.slug = tr("platformNew.n249CharactersLowercaseLetter");
+    if (n === "") errs.name = tr("platformNew.nameRequired");
     if (Object.keys(errs).length > 0) {
       setFieldErrors(errs);
-      setError("Please fix the highlighted fields.");
+      setError(tr("common.pleaseFixHighlightedFields"));
       return;
     }
 
@@ -62,9 +51,9 @@ export default function NewTenantPage() {
       if (e instanceof PlatformError && e.status === 409) {
         // Duplicate slug — flag the field so the fix is obvious.
         setFieldErrors({ slug: e.message || "That slug is already taken." });
-        setError("A tenant with that slug already exists.");
+        setError(tr("platformNew.tenantSlugAlreadyExists"));
       } else if (e instanceof PlatformError && e.status === 400) {
-        setError(e.message || "The tenant details were rejected.");
+        setError(e.message || tr("platformNew.tenantDetailsWereRejected"));
       } else {
         setError(e instanceof Error ? e.message : String(e));
       }
@@ -74,18 +63,14 @@ export default function NewTenantPage() {
 
   return (
     <>
-      <Topbar title="New tenant" subtitle="Provision a workspace" />
+      <Topbar title={tr("common.newTenant")} subtitle={tr("platformNew.provisionWorkspace")} />
       <div className="mx-auto max-w-xl px-8 py-6">
-        <Link href="/platform" className="mb-4 inline-block text-sm text-ink-muted hover:text-ink">
-          ← Platform
-        </Link>
+        <Link href="/platform" className="mb-4 inline-block text-sm text-ink-muted hover:text-ink">{tr("common.platform")}</Link>
 
         <div className="card p-6">
           <div className="space-y-5">
             <div>
-              <label htmlFor="tenant-slug" className="label">
-                Slug <span className="text-brand-600">*</span>
-              </label>
+              <label htmlFor="tenant-slug" className="label">{trn("platformNew.slug", { span: <span className="text-brand-600">*</span> })}</label>
               <input
                 id="tenant-slug"
                 className="field"
@@ -100,20 +85,16 @@ export default function NewTenantPage() {
               {fieldErrors.slug ? (
                 <p className="mt-1 text-xs text-red-600">{fieldErrors.slug}</p>
               ) : (
-                <p className="mt-1 text-xs text-ink-faint">
-                  Unique, URL-safe identifier, used as the workspace name at sign-in. Starts with a letter.
-                </p>
+                <p className="mt-1 text-xs text-ink-faint">{tr("platformNew.uniqueUrlSafeIdentifierUsed")}</p>
               )}
             </div>
 
             <div>
-              <label htmlFor="tenant-name" className="label">
-                Name <span className="text-brand-600">*</span>
-              </label>
+              <label htmlFor="tenant-name" className="label">{trn("platformNew.name", { span: <span className="text-brand-600">*</span> })}</label>
               <input
                 id="tenant-name"
                 className="field"
-                placeholder="Acme Corporation"
+                placeholder={tr("platformNew.acmeCorporation")}
                 value={name}
                 aria-invalid={fieldErrors.name !== undefined}
                 onChange={(e) => {
@@ -126,9 +107,7 @@ export default function NewTenantPage() {
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label htmlFor="tenant-tier" className="label">
-                  Tier
-                </label>
+                <label htmlFor="tenant-tier" className="label">{tr("common.tier")}</label>
                 <select
                   id="tenant-tier"
                   className="field"
@@ -137,15 +116,13 @@ export default function NewTenantPage() {
                 >
                   {TIERS.map((t) => (
                     <option key={t.value} value={t.value}>
-                      {t.label}
+                      {t.label()}
                     </option>
                   ))}
                 </select>
               </div>
               <div>
-                <label htmlFor="tenant-region" className="label">
-                  Region
-                </label>
+                <label htmlFor="tenant-region" className="label">{tr("common.region")}</label>
                 <select
                   id="tenant-region"
                   className="field"
@@ -154,7 +131,7 @@ export default function NewTenantPage() {
                 >
                   {REGIONS.map((r) => (
                     <option key={r.value} value={r.value}>
-                      {r.label}
+                      {r.label()}
                     </option>
                   ))}
                 </select>
@@ -166,11 +143,9 @@ export default function NewTenantPage() {
 
           <div className="mt-6 flex gap-3">
             <button onClick={() => void submit()} disabled={busy} className="btn-primary">
-              {busy ? "Creating…" : "Create tenant"}
+              {busy ? tr("common.creating") : tr("platformNew.createTenant")}
             </button>
-            <Link href="/platform" className="btn-ghost">
-              Cancel
-            </Link>
+            <Link href="/platform" className="btn-ghost">{tr("common.cancel")}</Link>
           </div>
         </div>
       </div>

@@ -3,15 +3,17 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactElement } from "react";
 
+import { LanguageSwitch } from "@/components/LanguageSwitch";
 import { ssoNotice } from "@/lib/oidc-notice";
 import { NEXT_PARAM, REQUEST_ACCESS_PATH, safeNextPath, signOutNotice } from "@/lib/session";
+import { tr, trn } from "@/lib/i18n";
 
 /**
  * One generic failure. The API refuses to distinguish an unknown email from a wrong password
  * and `/api/auth/login` refuses to echo its `detail`, so there is one message here too — a
  * third layer narrowing it would be the only one that leaked.
  */
-const REFUSED = "Those credentials were not accepted. Check the workspace, email and password.";
+const REFUSED = tr("login.thoseCredentialsWereNotAccepted");
 
 export default function LoginPage(): ReactElement {
   const [tenant, setTenant] = useState("");
@@ -32,7 +34,7 @@ export default function LoginPage(): ReactElement {
   async function startSso(): Promise<void> {
     if (ssoBusy || busy) return;
     if (tenant.trim() === "") {
-      setError("Enter the workspace first, then choose single sign-on.");
+      setError(tr("login.enterWorkspaceFirstThenChoose"));
       return;
     }
     setSsoBusy(true);
@@ -49,9 +51,9 @@ export default function LoginPage(): ReactElement {
         window.location.href = body.authorizationUrl;
         return;
       }
-      setError(typeof body?.error === "string" ? body.error : "Single sign-on could not be started.");
+      setError(typeof body?.error === "string" ? body.error : tr("login.singleSignCouldNotStarted"));
     } catch {
-      setError("Could not reach the server. Check your connection and try again.");
+      setError(tr("common.couldNotReachServerCheck"));
     }
     setSsoBusy(false);
   }
@@ -71,14 +73,14 @@ export default function LoginPage(): ReactElement {
         body: JSON.stringify({ tenant, email, password }),
       });
     } catch {
-      setError("Could not reach the server. Check your connection and try again.");
+      setError(tr("common.couldNotReachServerCheck"));
       setBusy(false);
       return;
     }
 
     if (!res.ok) {
       const detail =
-        res.status === 502 || res.status === 504 ? "The API is not reachable. Try again shortly." : REFUSED;
+        res.status === 502 || res.status === 504 ? tr("login.apiNotReachableTryAgain") : REFUSED;
       setError(detail);
       setPassword("");
       setBusy(false);
@@ -90,8 +92,8 @@ export default function LoginPage(): ReactElement {
     // client-side navigation would carry the *previous* principal's entity list, role label,
     // resolved reference labels and subscription banner into the new session — the one
     // browser state a login must not inherit. Reading the destination from
-    // `window.location` rather than `useSearchParams()` keeps this page statically
-    // prerenderable, and costs nothing because the value is needed once, here.
+    // `window.location` rather than `useSearchParams()` needs no Suspense boundary, and costs
+    // nothing because the value is needed once, here.
     const params = new URLSearchParams(window.location.search);
     window.location.href = safeNextPath(params.get(NEXT_PARAM));
   }
@@ -100,17 +102,14 @@ export default function LoginPage(): ReactElement {
     <div className="flex min-h-screen items-center justify-center px-6 py-12">
       <div className="w-full max-w-sm">
         <div className="mb-6 flex items-center justify-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-sm font-black text-white shadow-tile">
-            CE
-          </span>
-          <span className="text-[15px] font-extrabold tracking-tight text-ink">
-            CrossEngin <span className="font-semibold text-ink-muted">Operate</span>
-          </span>
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-sm font-black text-white shadow-tile">{tr("common.ce")}</span>
+          <span className="text-[15px] font-extrabold tracking-tight text-ink">{trn("common.crossengin", { span: <span className="font-semibold text-ink-muted">{tr("common.operate")}</span> })}</span>
+          <LanguageSwitch className="ms-auto" />
         </div>
 
         <form onSubmit={(e) => void submit(e)} className="card p-6">
-          <h1 className="text-lg font-bold text-ink">Sign in</h1>
-          <p className="mt-1 text-xs text-ink-faint">Use your workspace credentials.</p>
+          <h1 className="text-lg font-bold text-ink">{tr("common.sign")}</h1>
+          <p className="mt-1 text-xs text-ink-faint">{tr("login.useYourWorkspaceCredentials")}</p>
 
           {signedOutNotice !== null && (
             <p className="mt-4 rounded-md bg-amber-50 p-3 text-xs text-amber-800" role="status">
@@ -120,9 +119,7 @@ export default function LoginPage(): ReactElement {
 
           <div className="mt-5 space-y-5">
             <div>
-              <label htmlFor="login-tenant" className="label">
-                Workspace <span className="text-brand-600">*</span>
-              </label>
+              <label htmlFor="login-tenant" className="label">{trn("login.workspace", { span: <span className="text-brand-600">*</span> })}</label>
               <input
                 id="login-tenant"
                 name="tenant"
@@ -135,13 +132,11 @@ export default function LoginPage(): ReactElement {
                 value={tenant}
                 onChange={(e) => setTenant(e.target.value)}
               />
-              <p className="mt-1 text-xs text-ink-faint">The workspace slug, or its id.</p>
+              <p className="mt-1 text-xs text-ink-faint">{tr("login.workspaceSlugItsId")}</p>
             </div>
 
             <div>
-              <label htmlFor="login-email" className="label">
-                Email <span className="text-brand-600">*</span>
-              </label>
+              <label htmlFor="login-email" className="label">{trn("common.email2", { span: <span className="text-brand-600">*</span> })}</label>
               <input
                 id="login-email"
                 name="email"
@@ -158,9 +153,7 @@ export default function LoginPage(): ReactElement {
             </div>
 
             <div>
-              <label htmlFor="login-password" className="label">
-                Password <span className="text-brand-600">*</span>
-              </label>
+              <label htmlFor="login-password" className="label">{trn("login.password", { span: <span className="text-brand-600">*</span> })}</label>
               <input
                 id="login-password"
                 name="password"
@@ -181,7 +174,7 @@ export default function LoginPage(): ReactElement {
           )}
 
           <button type="submit" disabled={busy} className="btn-primary mt-6 w-full">
-            {busy ? "Signing in…" : "Sign in"}
+            {busy ? tr("login.signing") : tr("common.sign")}
           </button>
           <button
             type="button"
@@ -189,19 +182,14 @@ export default function LoginPage(): ReactElement {
             onClick={() => void startSso()}
             className="btn-ghost mt-3 w-full"
           >
-            {ssoBusy ? "Redirecting…" : "Sign in with single sign-on"}
+            {ssoBusy ? tr("login.redirecting") : tr("login.signSingleSign")}
           </button>
-          <p className="mt-1 text-center text-xs text-ink-faint">Uses only the workspace above.</p>
+          <p className="mt-1 text-center text-xs text-ink-faint">{tr("login.usesOnlyWorkspaceAbove")}</p>
         </form>
 
         {/* Offered whether or not this deployment takes requests: the page itself asks the API and
             says "not open" when it does not, which is one round trip a visitor pays to learn it. */}
-        <p className="mt-4 text-center text-xs text-ink-faint">
-          No workspace yet?{" "}
-          <Link href={REQUEST_ACCESS_PATH} className="font-medium text-brand-600 hover:text-brand-700">
-            Request access
-          </Link>
-        </p>
+        <p className="mt-4 text-center text-xs text-ink-faint">{trn("login.noWorkspaceYet", { link: <Link href={REQUEST_ACCESS_PATH} className="font-medium text-brand-600 hover:text-brand-700">{tr("common.requestAccess")}</Link> })}</p>
       </div>
     </div>
   );

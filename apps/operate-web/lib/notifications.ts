@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from "react";
 
 import { handleUnauthorized } from "@/lib/unauthorized";
+import { tr } from "@/lib/i18n";
 
 export type ReviewDecision = "approved" | "rejected";
 
@@ -99,7 +100,7 @@ function apiPath(suffix = ""): string {
 async function throwProblem(res: Response): Promise<never> {
   // The single error path of this module's four requests, so one call covers all of them.
   handleUnauthorized(res);
-  let message = res.statusText || `Request failed (${res.status})`;
+  let message = res.statusText || tr("common.requestFailed", { status: res.status });
   try {
     const text = await res.text();
     if (text !== "") {
@@ -440,7 +441,7 @@ export function extendPartitionOnto(
  * build behind ADR-0476 — is a floor and keeps its "+".
  */
 export function unreadCountLabel(c: UnreadCount): string {
-  return `${c.unread.toString()}${c.exact ? "" : "+"} unread`;
+  return c.exact ? tr("notifications.nUnread", { count: c.unread }) : tr("notifications.nUnreadAtLeast", { count: c.unread });
 }
 
 /**
@@ -675,9 +676,9 @@ export const READ_STATE_MAY_MARK: Readonly<Record<ReadStateKind, boolean>> = Obj
 export const READ_STATE_FAILURE_HEADING: Readonly<
   Record<Exclude<ReadStateKind, "available">, string>
 > = Object.freeze({
-  unmounted: "Read state is not served here.",
-  ungranted: "Read state is not granted to you.",
-  unavailable: "Read state could not be read.",
+  unmounted: tr("notifications.readStateNotServedHere"),
+  ungranted: tr("notifications.readStateNotGrantedYou"),
+  unavailable: tr("notifications.readStateCouldNotRead"),
 });
 
 export interface ReadStateFailure {
@@ -699,8 +700,8 @@ export function readStateFailureHeading(f: ReadStateFailure): string {
 export const NOTICE_READ_STATE_TITLE: Readonly<
   Record<Exclude<NoticeReadState, "unexamined">, string>
 > = Object.freeze({
-  unread: "You have not opened this notice",
-  read: "You have opened this notice",
+  unread: tr("notifications.youHaveNotOpenedNotice"),
+  read: tr("notifications.youHaveOpenedNotice"),
 });
 
 /**
@@ -717,17 +718,13 @@ export const NOTICE_READ_STATE_TITLE: Readonly<
  */
 export const UNEXAMINED_TITLE_BY_KIND: Readonly<Record<ReadStateKind, string>> = Object.freeze({
   available:
-    "Read state unknown for this notice: it arrived after this page read that answer, or the " +
-    "read-state answer has not reached it yet. Refresh to re-ask.",
+    tr("notifications.readStateUnknownNoticeArrived"),
   unmounted:
-    "Read state unknown for this notice: this deployment does not serve notification read state " +
-    "(`--read-state-routes`), so nothing has an answer and refreshing cannot produce one.",
+    tr("notifications.readStateUnknownNoticeDeployment"),
   ungranted:
-    "Read state unknown for this notice: read state is not granted to your role " +
-    "(`--read-state-role`), so nothing will answer for you and refreshing cannot change it.",
+    tr("notifications.readStateUnknownNoticeRead"),
   unavailable:
-    "Read state unknown for this notice: the server could not answer just now. That may be " +
-    "transient, so a refresh may get an answer.",
+    tr("notifications.readStateUnknownNoticeServer"),
 });
 
 /** The one producer of a row's read-state title, over both maps above. */
@@ -789,8 +786,8 @@ export function subscribeUnreadBadge(cb: () => void): () => void {
 }
 
 export function useUnreadBadgeCount(): number | null {
-  // The server snapshot is `null` and so is the module's initial value, so a prerendered badge and
-  // its first client render agree — which is what keeps every page's static prerendering intact.
+  // The server snapshot is `null` and so is the module's initial value, so a server-rendered badge
+  // and its first client render agree (no hydration mismatch).
   return useSyncExternalStore(subscribeUnreadBadge, getUnreadBadgeCount, () => null);
 }
 
@@ -811,8 +808,7 @@ export function describeReadStateFailure(e: unknown): ReadStateFailure {
       return {
         kind: "unmounted",
         detail:
-          "This deployment does not serve notification read state, so nothing can record that you " +
-          "have seen a notice. It is mounted with `--read-state-routes` on operate-server.",
+          tr("notifications.deploymentDoesNotServeNotification"),
       };
     }
     if (e.status === 403) {
@@ -823,8 +819,7 @@ export function describeReadStateFailure(e: unknown): ReadStateFailure {
       return {
         kind: "ungranted",
         detail:
-          `${sentence(e.message)} This surface is governed by \`--read-state-routes\`, which ` +
-          "mounts it, and `--read-state-role`, which grants it per role.",
+          tr("notifications.surfaceGovernedReadStateRoutes", { v0: sentence(e.message) }),
       };
     }
   }

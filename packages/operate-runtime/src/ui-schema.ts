@@ -1,6 +1,21 @@
 import { principalUserId, type ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
-import type { Manifest } from "@crossengin/kernel/manifest";
+import {
+  entityLabelKey,
+  entityPluralWords,
+  entitySingularKey,
+  entityWords,
+  fieldLabelKeys,
+  manifestLabel,
+  manifestLabelLocales,
+  moduleLabelKey,
+  pickManifestLocale,
+  roleDescriptionKey,
+  titleCaseIdentifier,
+  transitionLabelKeys,
+  valueLabelKeys,
+  type Manifest,
+} from "@crossengin/kernel/manifest";
 import type { Entity, Field } from "@crossengin/types/meta-schema";
 
 import { listConfigForEntity, listViewVisibleColumns } from "./list-query.js";
@@ -26,6 +41,12 @@ export interface UiFieldSchema {
   readonly input: UiInputType;
   readonly required: boolean;
   readonly enumValues?: readonly string[];
+  /**
+   * What to show for each enum value, in the schema's `locale`. Derived English (`net_30` →
+   * `Net 30`) unless the manifest's `i18n` bundle says otherwise. A client shows these and keeps the
+   * raw values for what it sends and compares.
+   */
+  readonly enumLabels?: Readonly<Record<string, string>>;
   readonly referenceTarget?: string;
   readonly classification?: string;
   readonly unique?: boolean;
@@ -65,8 +86,10 @@ export interface UiEntitySchema {
   readonly slug: string;
   readonly label: string;
   readonly singular: string;
-  /** Functional department this entity belongs to (UI grouping). */
+  /** Functional department this entity belongs to (UI grouping) — a code, compared and sorted on. */
   readonly module: string;
+  /** The department's name in the schema's `locale`, for display. */
+  readonly moduleLabel: string;
   /** Roles permitted per operation (drives role-based navigation + dashboards). */
   readonly access: UiEntityAccess;
   readonly fields: readonly UiFieldSchema[];
@@ -160,6 +183,14 @@ export interface UiFormatting {
 }
 
 export interface UiSchema {
+  /**
+   * The language every label in this schema is in: the locale asked for (`?locale=`) when the
+   * manifest carries labels for it, else the manifest's default. A client compares it with what it
+   * asked for rather than assuming.
+   */
+  readonly locale: string;
+  /** The locales this manifest carries labels for (its `i18n` bundle's keys); empty when it has none. */
+  readonly labelLocales: readonly string[];
   readonly entities: readonly UiEntitySchema[];
   readonly roles: readonly UiRoleSchema[];
   readonly generatedAt: string;
@@ -168,13 +199,8 @@ export interface UiSchema {
   readonly features?: Readonly<Record<string, boolean>>;
 }
 
-function titleCase(s: string): string {
-  return s.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
-function pluralLabel(name: string): string {
-  return `${titleCase(name.replace(/([a-z0-9])([A-Z])/g, "$1 $2"))}s`;
-}
+const titleCase = titleCaseIdentifier;
+const pluralLabel = entityPluralWords;
 
 function uiInput(field: Field): UiInputType {
   const k = field.type.kind;
@@ -227,7 +253,11 @@ function uiField(field: Field): UiFieldSchema {
     ...(isServerDefaulted(field) ? { defaulted: true } : {}),
   };
   if (field.type.kind === "enum") {
-    return { ...base, enumValues: [...field.type.values] };
+    return {
+      ...base,
+      enumValues: [...field.type.values],
+      enumLabels: Object.fromEntries(field.type.values.map((v) => [v, titleCase(v)])),
+    };
   }
   if (field.type.kind === "reference") {
     return { ...base, referenceTarget: field.type.target };
@@ -321,8 +351,9 @@ export function buildUiSchema(
       name: entity.name,
       slug: resourceSlug(entity.name),
       label: pluralLabel(entity.name),
-      singular: titleCase(entity.name.replace(/([a-z0-9])([A-Z])/g, "$1 $2")),
+      singular: entityWords(entity.name),
       module: entity.module ?? "General",
+      moduleLabel: entity.module ?? "General",
       access: accessFor(manifest, entity.name),
       // A lifecycle state field with a default is read-only to a form: an update may not change it
       // and a create lands in the initial state, so offering it as an input invites a 422. One with
@@ -357,7 +388,61 @@ export function buildUiSchema(
       ...(def.description !== undefined ? { description: def.description } : {}),
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
-  return { entities, roles, generatedAt: now.toISOString() };
+  return {
+    locale: manifest.i18n?.defaultLocale ?? "en",
+    labelLocales: manifestLabelLocales(manifest),
+    entities,
+    roles,
+    generatedAt: now.toISOString(),
+  };
+}
+
+/**
+ * The schema with every label in `requested`'s language, from the manifest's `i18n` bundle — the
+ * first request path that section has ever had. Identifiers (`name`, `slug`, field `name`, enum
+ * values, `module`) are untouched, because a client sends and compares those; only what a person
+ * reads changes. A label the bundle lacks keeps the derived English rather than borrowing another
+ * language's text, so a half-translated pack reads as half English and not as a third language.
+ */
+export function localizeUiSchema(schema: UiSchema, manifest: Manifest, requested: string | null | undefined): UiSchema {
+  const locale = pickManifestLocale(manifest, requested);
+  if (manifestLabelLocales(manifest).length === 0) return { ...schema, locale };
+  const label = (keys: readonly string[], fallback: string): string => manifestLabel(manifest, locale, keys, fallback);
+  const roleDefs = manifest.roles ?? {};
+  const entityLabel = (name: string, fallback: string): string => label([entityLabelKey(name)], fallback);
+  const entities = schema.entities
+    .map((e): UiEntitySchema => ({
+      ...e,
+      label: entityLabel(e.name, e.label),
+      singular: label([entitySingularKey(e.name)], e.singular),
+      moduleLabel: label([moduleLabelKey(e.module)], e.moduleLabel),
+      fields: e.fields.map((f): UiFieldSchema => ({
+        ...f,
+        label: label(fieldLabelKeys(e.name, f.name), f.label),
+        ...(f.enumLabels !== undefined
+          ? {
+              enumLabels: Object.fromEntries(
+                Object.entries(f.enumLabels).map(([v, l]) => [v, label(valueLabelKeys(e.name, f.name, v), l)]),
+              ),
+            }
+          : {}),
+      })),
+      transitions: e.transitions.map((t) => ({ ...t, label: label(transitionLabelKeys(e.name, t.name), t.label) })),
+      associations: e.associations.map((a) => ({ ...a, relatedLabel: entityLabel(a.relatedEntity, a.relatedLabel) })),
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label, locale));
+  const roles = schema.roles
+    .map((r): UiRoleSchema => {
+      const own = roleDefs[r.name]?.label?.[locale];
+      const description = r.description !== undefined ? label([roleDescriptionKey(r.name)], r.description) : undefined;
+      return {
+        ...r,
+        label: typeof own === "string" && own.trim() !== "" ? own : r.label,
+        ...(description !== undefined ? { description } : {}),
+      };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label, locale));
+  return { ...schema, locale, entities, roles };
 }
 
 function json(status: number, body: unknown): HandlerOutput {
@@ -366,6 +451,11 @@ function json(status: number, body: unknown): HandlerOutput {
 
 export interface UiSchemaContext {
   readonly schema: UiSchema;
+  /**
+   * The manifest the schema was built from, whose `i18n` bundle localizes it per request
+   * (`?locale=ar`). Absent, every request gets the schema as built.
+   */
+  readonly manifest?: Manifest;
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
   /** Optional: surfaces per-tenant formatting + feature flags so the UI can adapt. */
   readonly settingsStore?: SettingsStore;
@@ -386,7 +476,20 @@ function formattingFromSettings(settings: TenantSettings): UiFormatting {
 
 /** Read-only schema endpoint: any authenticated principal may read the UI shape. */
 export function buildUiSchemaHandler(ctx: UiSchemaContext): Handler {
-  return async ({ principal }) => {
+  // One localized schema per locale actually served, built on first request: the schema is fixed
+  // for the life of this compiled server, so its labels in a given language are too.
+  const localized = new Map<string, UiSchema>();
+  const schemaFor = (requested: string | null): UiSchema => {
+    if (ctx.manifest === undefined) return ctx.schema;
+    const locale = pickManifestLocale(ctx.manifest, requested);
+    let built = localized.get(locale);
+    if (built === undefined) {
+      built = localizeUiSchema(ctx.schema, ctx.manifest, locale);
+      localized.set(locale, built);
+    }
+    return built;
+  };
+  return async ({ principal, request }) => {
     const tenantId = principal?.tenantId ?? null;
     if (tenantId === null) {
       return json(401, { error: "tenant_required" });
@@ -417,6 +520,8 @@ export function buildUiSchemaHandler(ctx: UiSchemaContext): Handler {
         ...(settings.features !== undefined ? { features: settings.features } : {}),
       };
     }
-    return json(200, { ...ctx.schema, viewer, ...extra });
+    const requestedLocale = request.query["locale"];
+    const schema = schemaFor(typeof requestedLocale === "string" ? requestedLocale : (requestedLocale?.[0] ?? null));
+    return json(200, { ...schema, viewer, ...extra });
   };
 }

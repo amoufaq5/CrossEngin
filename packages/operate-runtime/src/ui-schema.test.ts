@@ -3,7 +3,7 @@ import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import { buildErpCorePack } from "@crossengin/pack-erp-core";
 
-import { buildUiSchema, buildUiSchemaHandler } from "./ui-schema.js";
+import { buildUiSchema, buildUiSchemaHandler, localizeUiSchema } from "./ui-schema.js";
 import type { UiUserIdentity, UiViewer } from "./ui-schema.js";
 
 const schema = buildUiSchema(buildErpCorePack(), new Date("2026-06-20T00:00:00Z"));
@@ -267,7 +267,7 @@ async function viewerFor(
     ...(userIdentity !== undefined ? { userIdentity } : {}),
   });
   const out = await handler({
-    request: {} as never,
+    request: { query: {} } as never,
     route: {} as never,
     principal,
     params: {},
@@ -363,5 +363,81 @@ describe("buildUiSchemaHandler — the viewer's identity", () => {
     });
     expect(status).toBe(401);
     expect(calls).toBe(0);
+  });
+});
+
+// ADR-0544: the manifest's `i18n` bundle localizes the schema per request.
+describe("localizeUiSchema", () => {
+  const manifest = buildErpCorePack();
+  const ar = localizeUiSchema(schema, manifest, "ar");
+  const arEntity = (name: string) => ar.entities.find((e) => e.name === name)!;
+
+  it("answers in Arabic for an Arabic request, and says which locales the manifest carries", () => {
+    expect(ar.locale).toBe("ar");
+    expect(ar.labelLocales).toEqual(expect.arrayContaining(["en", "ar"]));
+    expect(localizeUiSchema(schema, manifest, "ar-AE").locale).toBe("ar");
+    expect(localizeUiSchema(schema, manifest, "fr").locale).toBe("en");
+  });
+
+  it("translates what a person reads and leaves every identifier alone", () => {
+    const invoice = arEntity("Invoice");
+    expect(invoice.label).toBe("الفواتير");
+    expect(invoice.singular).toBe("فاتورة");
+    expect(invoice.name).toBe("Invoice");
+    expect(invoice.slug).toBe("invoices");
+    expect(invoice.module).toBe(entity("Invoice").module);
+    expect(invoice.moduleLabel).toMatch(/[\u0600-\u06FF]/);
+    const state = invoice.fields.find((f) => f.name === "state")!;
+    expect(state.label).toMatch(/[\u0600-\u06FF]/);
+    expect(state.enumValues).toEqual(entity("Invoice").fields.find((f) => f.name === "state")!.enumValues);
+    expect(state.enumLabels?.["draft"]).toBe("مسودة");
+    for (const t of invoice.transitions) expect(t.label, t.name).toMatch(/[\u0600-\u06FF]/);
+  });
+
+  it("labels every role in Arabic", () => {
+    for (const role of ar.roles) expect(role.label, role.name).toMatch(/[\u0600-\u06FF]/);
+    expect(ar.roles.map((r) => r.name).sort()).toEqual(schema.roles.map((r) => r.name).sort());
+  });
+
+  it("keeps the built schema for English and for a manifest with no bundle", () => {
+    const en = localizeUiSchema(schema, manifest, "en");
+    expect(en.entities.find((e) => e.name === "Invoice")?.label).toBe(entity("Invoice").label);
+    const bare = { ...manifest, i18n: undefined } as Manifest;
+    const plain = buildUiSchema(bare, new Date("2026-06-20T00:00:00Z"));
+    expect(localizeUiSchema(plain, bare, "ar").entities).toEqual(plain.entities);
+  });
+
+  it("falls back to the derived English for a key the bundle lacks, never to the key", () => {
+    const m = {
+      ...manifest,
+      i18n: { ...manifest.i18n!, translations: { en: {}, ar: { "entity.Invoice": "الفواتير" } } },
+    } as Manifest;
+    const out = localizeUiSchema(schema, m, "ar");
+    const invoice = out.entities.find((e) => e.name === "Invoice")!;
+    expect(invoice.label).toBe("الفواتير");
+    expect(invoice.singular).toBe(entity("Invoice").singular);
+  });
+
+  it("is what the handler serves for ?locale=ar", async () => {
+    const handler = buildUiSchemaHandler({
+      schema,
+      manifest,
+      principalRoles: () => ({ primaryRole: "erp_admin", secondaryRoles: [] }),
+    });
+    const principal = {
+      principalId: "00000000-0000-4000-8000-000000000001",
+      principalKind: "user",
+      tenantId: "00000000-0000-4000-8000-000000000002",
+      grantedScopes: ["erp_admin"],
+    } as unknown as ResolvedPrincipal;
+    const call = (query: Record<string, string>) =>
+      handler({ request: { query } as never, route: {} as never, principal, params: {}, parsedBody: null });
+    const out = await call({ locale: "ar" });
+    expect(out.kind).toBe("json");
+    const body = (out as { body: { locale: string; entities: { name: string; label: string }[] } }).body;
+    expect(body.locale).toBe("ar");
+    expect(body.entities.find((e) => e.name === "Invoice")?.label).toBe("الفواتير");
+    const en = (await call({})) as { body: { locale: string } };
+    expect(en.body.locale).toBe("en");
   });
 });

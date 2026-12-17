@@ -1,0 +1,133 @@
+import { account } from "./account";
+import { accountCodePicker } from "./accountCodePicker";
+import { adminAgents } from "./adminAgents";
+import { adminBilling } from "./adminBilling";
+import { adminSettings } from "./adminSettings";
+import { agentRequests } from "./agentRequests";
+import { aging } from "./aging";
+import { bank } from "./bank";
+import { bankStatements } from "./bankStatements";
+import { billExtraction } from "./billExtraction";
+import { boundedRead } from "./boundedRead";
+import { changeSummary } from "./changeSummary";
+import { columnChooser } from "./columnChooser";
+import { code } from "./code";
+import { common } from "./common";
+import { design } from "./design";
+import { designSummary } from "./designSummary";
+import { diffView } from "./diffView";
+import { displayPreferences } from "./displayPreferences";
+import { entityList } from "./entityList";
+import { entityRecord } from "./entityRecord";
+import { financeSettings } from "./financeSettings";
+import { format } from "./format";
+import { home } from "./home";
+import { importPage } from "./import";
+import { inbox } from "./inbox";
+import { incidents } from "./incidents";
+import { industryPackPanel } from "./industryPackPanel";
+import { industryPacks } from "./industryPacks";
+import { layout } from "./layout";
+import { login } from "./login";
+import { notifications } from "./notifications";
+import { oidcNotice } from "./oidcNotice";
+import { ownIndustryPack } from "./ownIndustryPack";
+import { platform } from "./platform";
+import { platformAccessRequests } from "./platformAccessRequests";
+import { platformDetail } from "./platformDetail";
+import { platformIncidents } from "./platformIncidents";
+import { platformIncidentsDetail } from "./platformIncidentsDetail";
+import { platformNew } from "./platformNew";
+import { platformReviews } from "./platformReviews";
+import { platformUsers } from "./platformUsers";
+import { platformUsersDetail } from "./platformUsersDetail";
+import { readBillPanel } from "./readBillPanel";
+import { recordQuery } from "./recordQuery";
+import { recordQuestionBox } from "./recordQuestionBox";
+import { referencePicker } from "./referencePicker";
+import { refusalNotice } from "./refusalNotice";
+import { reportsAging } from "./reportsAging";
+import { reportsPeriodClose } from "./reportsPeriodClose";
+import { reportsWht } from "./reportsWht";
+import { requestAccess } from "./requestAccess";
+import { requestFailure } from "./requestFailure";
+import { review } from "./review";
+import { reviews } from "./reviews";
+import { revisionNotice } from "./revisionNotice";
+import { roleWarnings } from "./roleWarnings";
+import { schemaView } from "./schemaView";
+import { session } from "./session";
+import { setup } from "./setup";
+import { shellBar } from "./shellBar";
+import { sidebar } from "./sidebar";
+import { subscriptionBanner } from "./subscriptionBanner";
+import { unusualEntries } from "./unusualEntries";
+
+export const EN = {
+  ...account,
+  ...accountCodePicker,
+  ...adminAgents,
+  ...adminBilling,
+  ...adminSettings,
+  ...agentRequests,
+  ...aging,
+  ...bank,
+  ...bankStatements,
+  ...billExtraction,
+  ...boundedRead,
+  ...changeSummary,
+  ...columnChooser,
+  ...code,
+  ...common,
+  ...design,
+  ...designSummary,
+  ...diffView,
+  ...displayPreferences,
+  ...entityList,
+  ...entityRecord,
+  ...financeSettings,
+  ...format,
+  ...home,
+  ...importPage,
+  ...inbox,
+  ...incidents,
+  ...industryPackPanel,
+  ...industryPacks,
+  ...layout,
+  ...login,
+  ...notifications,
+  ...oidcNotice,
+  ...ownIndustryPack,
+  ...platform,
+  ...platformAccessRequests,
+  ...platformDetail,
+  ...platformIncidents,
+  ...platformIncidentsDetail,
+  ...platformNew,
+  ...platformReviews,
+  ...platformUsers,
+  ...platformUsersDetail,
+  ...readBillPanel,
+  ...recordQuery,
+  ...recordQuestionBox,
+  ...referencePicker,
+  ...refusalNotice,
+  ...reportsAging,
+  ...reportsPeriodClose,
+  ...reportsWht,
+  ...requestAccess,
+  ...requestFailure,
+  ...review,
+  ...reviews,
+  ...revisionNotice,
+  ...roleWarnings,
+  ...schemaView,
+  ...session,
+  ...setup,
+  ...shellBar,
+  ...sidebar,
+  ...subscriptionBanner,
+  ...unusualEntries,
+} as const;
+
+export const EN_AREAS = { code, account, accountCodePicker, adminAgents, adminBilling, adminSettings, agentRequests, aging, bank, bankStatements, billExtraction, boundedRead, changeSummary, columnChooser, common, design, designSummary, diffView, displayPreferences, entityList, entityRecord, financeSettings, format, home, importPage, inbox, incidents, industryPackPanel, industryPacks, layout, login, notifications, oidcNotice, ownIndustryPack, platform, platformAccessRequests, platformDetail, platformIncidents, platformIncidentsDetail, platformNew, platformReviews, platformUsers, platformUsersDetail, readBillPanel, recordQuery, recordQuestionBox, referencePicker, refusalNotice, reportsAging, reportsPeriodClose, reportsWht, requestAccess, requestFailure, review, reviews, revisionNotice, roleWarnings, schemaView, session, setup, shellBar, sidebar, subscriptionBanner, unusualEntries } as const;

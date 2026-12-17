@@ -142,3 +142,13 @@ describe("buildErpRetailPack — determinism + options", () => {
     ]);
   });
 });
+
+describe("buildErpRetailPack — labels inherited from erp-core (ADR-0544)", () => {
+  it("carries core's Arabic labels once resolved, so a retail company reads core entities in Arabic", async () => {
+    const resolved = await resolveManifest(buildErpRetailPack(), { registry: coreRegistry() });
+    const ar = resolved.i18n?.translations["ar"] ?? {};
+    expect(ar["entity.Invoice"]).toBe("الفواتير");
+    expect(resolved.i18n?.supportedLocales).toContain("ar");
+    expect(resolved.roles?.["erp_admin"]?.label?.["ar"]).toBeTruthy();
+  });
+});

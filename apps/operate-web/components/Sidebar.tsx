@@ -26,6 +26,8 @@ import {
   viewerName,
 } from "@/lib/schema";
 import { canAccess } from "@/lib/schema";
+import { formatCount } from "@/lib/format";
+import { tr, trn } from "@/lib/i18n";
 
 /**
  * The Platform group's links, declared rather than written out three times.
@@ -36,11 +38,11 @@ import { canAccess } from "@/lib/schema";
  * prefix** over this array instead, which makes a fourth entry one line and cannot be forgotten.
  */
 const PLATFORM_LINKS: ReadonlyArray<{ href: string; label: string }> = [
-  { href: "/platform", label: "Tenants" },
-  { href: "/platform/users", label: "Users" },
-  { href: "/platform/reviews", label: "Design Reviews" },
-  { href: "/platform/access-requests", label: "Access requests" },
-  { href: "/platform/incidents", label: "Incidents" },
+  { href: "/platform", label: tr("sidebar.tenants") },
+  { href: "/platform/users", label: tr("common.users") },
+  { href: "/platform/reviews", label: tr("common.designReviews") },
+  { href: "/platform/access-requests", label: tr("common.accessRequests") },
+  { href: "/platform/incidents", label: tr("common.incidents") },
 ];
 
 /** The one platform link that carries a count: the requests a customer is waiting on. */
@@ -57,7 +59,7 @@ function activePlatformHref(pathname: string): string | null {
   return best;
 }
 
-export function Sidebar() {
+export function Sidebar({ open = false }: { open?: boolean } = {}) {
   const pathname = usePathname();
   const { schema } = useSchema();
   const [q, setQ] = useState("");
@@ -69,7 +71,7 @@ export function Sidebar() {
     const filtered =
       needle === ""
         ? all
-        : all.filter((e) => e.label.toLowerCase().includes(needle) || e.module.toLowerCase().includes(needle));
+        : all.filter((e) => e.label.toLowerCase().includes(needle) || (e.moduleLabel ?? e.module).toLowerCase().includes(needle));
     return groupByModule(filtered);
   }, [schema, q]);
 
@@ -160,10 +162,10 @@ export function Sidebar() {
   }, []);
 
   return (
-    <aside className="sticky top-14 flex h-[calc(100vh-3.5rem)] w-64 shrink-0 flex-col border-r border-line bg-white/60 backdrop-blur">
+    <aside className={`${open ? "fixed inset-y-0 start-0 top-14 z-40 flex bg-white shadow-xl" : "hidden"} h-[calc(100vh-3.5rem)] w-64 shrink-0 flex-col border-e border-line md:sticky md:top-14 md:z-auto md:flex md:bg-white/60 md:shadow-none md:backdrop-blur`}>
       {primaryRole ? (
         <div className="px-5 pt-4 pb-1">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Signed in as</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">{tr("common.signed")}</div>
           {/*
             The person when the server resolves one, else the role — which is what this showed
             before `UiViewer` carried an identity, and is still the right answer for a machine
@@ -174,7 +176,7 @@ export function Sidebar() {
             className={`block text-sm font-bold transition ${
               pathname === "/account" ? "text-brand-700" : "text-ink hover:text-brand-700"
             }`}
-            title="Your account"
+            title={tr("common.yourAccount")}
           >
             {viewerLabel(schema)}
           </Link>
@@ -183,34 +185,27 @@ export function Sidebar() {
           )}
         </div>
       ) : (
-        <div className="px-5 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
-          Navigation
-        </div>
+        <div className="px-5 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">{tr("sidebar.navigation")}</div>
       )}
 
       <div className="px-3 pt-2 pb-2">
         <Link
           href="/"
           className={`mb-1 block rounded-lg px-3 py-2 text-sm font-semibold transition ${
-            pathname === "/" ? "border-l-2 border-brand bg-brand-50 text-brand-700" : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+            pathname === "/" ? "border-s-2 border-brand bg-brand-50 text-brand-700" : "text-ink-muted hover:bg-surface-soft hover:text-ink"
           }`}
-        >
-          Dashboard
-        </Link>
+        >{tr("common.dashboard")}</Link>
         {inboxEnabled && (
           <Link
             href="/inbox"
             className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
-              pathname === "/inbox" ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700" : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+              pathname === "/inbox" ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700" : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >
-            My Inbox
-            {inboxCount > 0 && (
-              <span className="ml-auto rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-white">
-                {inboxCount}
+          >{trn("sidebar.myInbox", { v0: inboxCount > 0 && (
+              <span className="ms-auto rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-white">
+                {formatCount(inboxCount)}
               </span>
-            )}
-          </Link>
+            ) })}</Link>
         )}
         {/* Not behind `inboxEnabled`: that flag gates the APPROVALS inbox, which is entity records
             awaiting a workflow transition — a different subject that shares no code and no table
@@ -220,33 +215,27 @@ export function Sidebar() {
           href="/notifications"
           className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
             pathname === "/notifications"
-              ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+              ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
               : "text-ink-muted hover:bg-surface-soft hover:text-ink"
           }`}
-        >
-          Notifications
-          {unreadCount > 0 && (
-            <span className="ml-auto rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-white">
-              {unreadCount}
+        >{trn("sidebar.notifications", { v0: unreadCount > 0 && (
+            <span className="ms-auto rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-white">
+              {formatCount(unreadCount)}
             </span>
-          )}
-        </Link>
+          ) })}</Link>
         {agentRequests !== null && (
           <Link
             href="/agent-requests"
             className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
               pathname === "/agent-requests"
-                ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >
-            Agent requests
-            {agentRequests > 0 && (
-              <span className="ml-auto rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-semibold text-white">
-                {agentRequests}
+          >{trn("sidebar.agentRequests", { v0: agentRequests > 0 && (
+              <span className="ms-auto rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-semibold text-white">
+                {formatCount(agentRequests)}
               </span>
-            )}
-          </Link>
+            ) })}</Link>
         )}
         {/* Bank statements (ADR-0504): offered when this workspace's manifest has statement lines
             and the viewer may list them. */}
@@ -256,12 +245,10 @@ export function Sidebar() {
               href="/bank"
               className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
                 pathname === "/bank"
-                  ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                  ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                   : "text-ink-muted hover:bg-surface-soft hover:text-ink"
               }`}
-            >
-              Bank statements
-            </Link>
+            >{tr("common.bankStatements")}</Link>
           )}
         {/* Spreadsheet import (ADR-0497): offered when the viewer may create some entity, since the
             rows are written by the viewer's own creates. A deployment without --record-import answers
@@ -271,17 +258,15 @@ export function Sidebar() {
             href="/import"
             className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
               pathname === "/import"
-                ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >
-            Import
-          </Link>
+          >{tr("common.import")}</Link>
         )}
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Search…"
+          placeholder={tr("sidebar.search")}
           className="w-full rounded-lg border border-line px-3 py-1.5 text-sm outline-none focus:border-brand"
         />
       </div>
@@ -293,11 +278,11 @@ export function Sidebar() {
             <div key={group.module} className="mt-3">
               <button
                 onClick={() => setCollapsed((c) => ({ ...c, [group.module]: !(c[group.module] !== true) }))}
-                className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-[11px] font-semibold uppercase tracking-wider text-ink-faint hover:text-ink-muted"
+                className="flex w-full items-center gap-1.5 px-2 py-1 text-start text-[11px] font-semibold uppercase tracking-wider text-ink-faint hover:text-ink-muted"
               >
                 <span className={`transition ${open ? "rotate-90" : ""}`}>›</span>
-                <span>{group.module}</span>
-                <span className="ml-auto text-ink-faint/70">{group.entities.length}</span>
+                <span>{group.label}</span>
+                <span className="ms-auto text-ink-faint/70">{formatCount(group.entities.length)}</span>
               </button>
               {open &&
                 group.entities.map((e) => {
@@ -309,7 +294,7 @@ export function Sidebar() {
                       href={href}
                       className={`block rounded-lg px-3 py-1.5 text-sm transition ${
                         active
-                          ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                          ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                           : "text-ink-muted hover:bg-surface-soft hover:text-ink"
                       }`}
                     >
@@ -323,115 +308,99 @@ export function Sidebar() {
 
         {showReports && (
           <div className="mt-5 border-t border-line pt-3">
-            <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Reports</div>
+            <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">{tr("sidebar.reports")}</div>
             <Link
               href="/reports/aging"
               className={`block rounded-lg px-3 py-1.5 text-sm transition ${
                 pathname === "/reports/aging"
-                  ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                  ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                   : "text-ink-muted hover:bg-surface-soft hover:text-ink"
               }`}
-            >
-              Aging
-            </Link>
+            >{tr("common.aging")}</Link>
             <Link
               href="/reports/period-close"
               className={`block rounded-lg px-3 py-1.5 text-sm transition ${
                 pathname === "/reports/period-close"
-                  ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                  ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                   : "text-ink-muted hover:bg-surface-soft hover:text-ink"
               }`}
-            >
-              Period Close
-            </Link>
+            >{tr("common.periodClose")}</Link>
             {/* Shown to the finance roles beside the reports; the scan itself reads through the viewer's
                 own grants, and a role the deployment did not grant it is told so on the page. */}
             <Link
               href="/review"
               className={`block rounded-lg px-3 py-1.5 text-sm transition ${
                 pathname === "/review"
-                  ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                  ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                   : "text-ink-muted hover:bg-surface-soft hover:text-ink"
               }`}
-            >
-              Unusual entries
-            </Link>
+            >{tr("common.unusualEntries")}</Link>
             {hasWht && (
               <Link
                 href="/reports/wht"
                 className={`block rounded-lg px-3 py-1.5 text-sm transition ${
                   pathname === "/reports/wht"
-                    ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                    ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                     : "text-ink-muted hover:bg-surface-soft hover:text-ink"
                 }`}
-              >
-                Withholding Tax
-              </Link>
+              >{tr("sidebar.withholdingTax")}</Link>
             )}
           </div>
         )}
 
         <div className="mt-5 border-t border-line pt-3">
-          <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Administration</div>
+          <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">{tr("sidebar.administration")}</div>
           <Link
             href="/admin/settings"
             className={`block rounded-lg px-3 py-1.5 text-sm transition ${
               pathname === "/admin/settings"
-                ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >
-            Settings
-          </Link>
+          >{tr("sidebar.settings")}</Link>
           <Link
             href="/admin/billing"
             className={`block rounded-lg px-3 py-1.5 text-sm transition ${
               pathname === "/admin/billing"
-                ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >
-            Billing
-          </Link>
+          >{tr("sidebar.billing")}</Link>
           <Link
             href="/admin/agents"
             className={`block rounded-lg px-3 py-1.5 text-sm transition ${
               pathname === "/admin/agents"
-                ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >
-            Agents
-          </Link>
+          >{tr("common.agents")}</Link>
           {/* No badge here any more. /setup renders review decisions and digests — its own
               content — and a count of every unread in-app notice was never a count of those. */}
           <Link
             href="/setup"
             className={`block rounded-lg px-3 py-1.5 text-sm transition ${
               pathname === "/setup"
-                ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >
-            AI Studio
-          </Link>
+          >{tr("common.aiStudio")}</Link>
         </div>
 
         <div className="mt-5 border-t border-line pt-3">
-          <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Platform</div>
+          <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">{tr("common.platform2")}</div>
           {PLATFORM_LINKS.map((link) => (
             <Link
               key={link.href}
               href={link.href}
               className={`flex items-center rounded-lg px-3 py-1.5 text-sm transition ${
                 activePlatformHref(pathname) === link.href
-                  ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                  ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                   : "text-ink-muted hover:bg-surface-soft hover:text-ink"
               }`}
             >
               {link.label}
               {link.href === ACCESS_REQUESTS_HREF && pendingRequests !== null && pendingRequests > 0 && (
-                <span className="ml-auto rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-white">
+                <span className="ms-auto rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-white">
                   {pendingRequests}
                 </span>
               )}

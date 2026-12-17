@@ -209,5 +209,6 @@ export function errorReportCsv(preview: ImportPreview, outcomes: readonly Commit
     lines.push({ row: o.rowNumber, line: [o.rowNumber, "create", "", "", o.code, o.detail].map(csvCell).join(",") });
   }
   lines.sort((a, b) => a.row - b.row);
+  // i18n-exempt: a CSV header row a spreadsheet reads back by column name
   return ["row,stage,column,field,code,detail", ...lines.map((l) => l.line)].join("\r\n") + "\r\n";
 }

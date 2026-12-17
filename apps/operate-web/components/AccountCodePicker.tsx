@@ -3,6 +3,7 @@
 import { useEffect, useId, useState } from "react";
 
 import { listRecords } from "@/lib/api";
+import { tr } from "@/lib/i18n";
 
 interface AccountOption {
   readonly code: string;
@@ -86,7 +87,7 @@ export function AccountCodePicker({
           </option>
         ))}
       </datalist>
-      {showUnknown && <span className="mt-1 block text-xs text-amber-600">unknown code</span>}
+      {showUnknown && <span className="mt-1 block text-xs text-amber-600">{tr("accountCodePicker.unknownCode")}</span>}
     </label>
   );
 }

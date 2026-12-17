@@ -24,20 +24,21 @@ import {
   type RiskFinding,
   type RiskLevel,
 } from "@/lib/reviews";
+import { tr, trn, uiIntlTag } from "@/lib/i18n";
 
 const STATUS_FILTERS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: "all", label: "All" },
-  { value: "pending", label: "Pending" },
-  { value: "approved", label: "Approved" },
-  { value: "rejected", label: "Rejected" },
+  { value: "all", label: tr("common.all") },
+  { value: "pending", label: tr("platformReviews.pending") },
+  { value: "approved", label: tr("platformReviews.approved") },
+  { value: "rejected", label: tr("platformReviews.rejected") },
 ];
 
 const NOTES_MAX = 2000;
 
 const RISK_LABEL: Record<RiskLevel, string> = {
-  high: "High",
-  medium: "Medium",
-  low: "Low",
+  high: tr("platformReviews.high"),
+  medium: tr("platformReviews.medium"),
+  low: tr("platformReviews.low"),
 };
 
 const RISK_CHIP: Record<RiskLevel, string> = {
@@ -48,7 +49,7 @@ const RISK_CHIP: Record<RiskLevel, string> = {
 
 function formatWhen(iso: string): string {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(uiIntlTag());
 }
 
 export default function DesignReviewsPage() {
@@ -138,7 +139,7 @@ export default function DesignReviewsPage() {
         ? approveReview(id, notes)
         : rejectReview(id, notes));
       setDetail((prev) => (prev === null ? prev : { ...prev, review: { ...prev.review, ...review } }));
-      setNotice(`${decision === "approve" ? "Approved" : "Rejected"} “${review.name}”.`);
+      setNotice(`${decision === "approve" ? tr("platformReviews.approved") : tr("platformReviews.rejected")} “${review.name}”.`);
       setNotes("");
       load();
       refreshStats();
@@ -161,13 +162,13 @@ export default function DesignReviewsPage() {
 
   return (
     <>
-      <Topbar title="Design Reviews" subtitle="AI-generated systems awaiting platform approval" />
+      <Topbar title={tr("common.designReviews")} subtitle={tr("platformReviews.aiGeneratedSystemsAwaitingPlatform")} />
       <div className="px-8 py-6">
         <section className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Stat label="Pending" value={counts ? counts.pending : null} accent={(counts?.pending ?? 0) > 0} />
-          <Stat label="Approved" value={counts ? counts.approved : null} />
-          <Stat label="Rejected" value={counts ? counts.rejected : null} />
-          <Stat label="Total" value={counts ? counts.total : null} />
+          <Stat label={tr("platformReviews.pending")} value={counts ? counts.pending : null} accent={(counts?.pending ?? 0) > 0} />
+          <Stat label={tr("platformReviews.approved")} value={counts ? counts.approved : null} />
+          <Stat label={tr("platformReviews.rejected")} value={counts ? counts.rejected : null} />
+          <Stat label={tr("platformReviews.total")} value={counts ? counts.total : null} />
         </section>
 
         <div className="mb-4 flex flex-wrap items-center gap-3">
@@ -197,8 +198,8 @@ export default function DesignReviewsPage() {
             <input
               value={tenantInput}
               onChange={(e) => setTenantInput(e.target.value)}
-              placeholder="Filter by tenant id…"
-              aria-label="Tenant id"
+              placeholder={tr("platformReviews.filterTenantId")}
+              aria-label={tr("platformReviews.tenantId")}
               className="w-56 rounded-lg border border-line bg-white px-3 py-2 font-mono text-xs text-ink outline-none placeholder:font-sans placeholder:text-ink-faint focus:border-brand"
             />
             {tenantId !== "" && (
@@ -209,9 +210,7 @@ export default function DesignReviewsPage() {
                   setTenantId("");
                 }}
                 className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft"
-              >
-                Clear
-              </button>
+              >{tr("common.clear")}</button>
             )}
           </form>
 
@@ -221,14 +220,10 @@ export default function DesignReviewsPage() {
               refreshStats();
             }}
             className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft"
-          >
-            Refresh
-          </button>
+          >{tr("common.refresh")}</button>
 
           {highCount > 0 && (
-            <span className="ml-auto inline-flex items-center gap-2 rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white shadow-tile">
-              {highCount} high-risk {highCount === 1 ? "proposal" : "proposals"} in view
-            </span>
+            <span className="ms-auto inline-flex items-center gap-2 rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white shadow-tile">{trn("platformReviews.highRiskView", { count: highCount })}</span>
           )}
         </div>
 
@@ -238,37 +233,31 @@ export default function DesignReviewsPage() {
           </div>
         )}
         {error && (
-          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
-            Could not load design reviews: {error}
-          </div>
+          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{trn("platformReviews.couldNotLoadDesignReviews", { error })}</div>
         )}
 
         <div className="overflow-hidden rounded-xl border border-line bg-white">
           <table className="data-table">
             <thead>
               <tr>
-                <th>Proposal</th>
-                <th>Tenant</th>
-                <th>Risk</th>
-                <th>Provider</th>
-                <th>Created</th>
-                <th>Review</th>
+                <th>{tr("platformReviews.proposal")}</th>
+                <th>{tr("common.tenant")}</th>
+                <th>{tr("platformReviews.risk")}</th>
+                <th>{tr("common.provider")}</th>
+                <th>{tr("common.created")}</th>
+                <th>{tr("common.review")}</th>
                 <th />
               </tr>
             </thead>
             <tbody>
               {busy && items.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-ink-faint">
-                    Loading…
-                  </td>
+                  <td colSpan={7} className="py-8 text-center text-ink-faint">{tr("common.loading")}</td>
                 </tr>
               )}
               {!busy && items.length === 0 && !error && (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-ink-faint">
-                    Nothing awaiting review.
-                  </td>
+                  <td colSpan={7} className="py-8 text-center text-ink-faint">{tr("platformReviews.nothingAwaitingReview")}</td>
                 </tr>
               )}
               {items.map((r) => {
@@ -277,7 +266,7 @@ export default function DesignReviewsPage() {
                 return (
                   <Fragment key={r.id}>
                     <tr>
-                      <td className={high ? "border-l-4 border-l-brand" : "border-l-4 border-l-transparent"}>
+                      <td className={high ? "border-s-4 border-s-brand" : "border-s-4 border-s-transparent"}>
                         <div className="max-w-[24rem]">
                           <div className="truncate font-semibold text-ink" title={r.name}>
                             {r.name}
@@ -303,21 +292,21 @@ export default function DesignReviewsPage() {
                       <td>
                         <Badge value={r.reviewStatus} />
                       </td>
-                      <td className="text-right">
+                      <td className="text-end">
                         <button
                           onClick={() => toggleRow(r.id)}
                           className="text-sm font-semibold text-brand-600 hover:text-brand-700"
                         >
-                          {open ? "Close" : "Review"}
+                          {open ? tr("common.close") : tr("common.review")}
                         </button>
                       </td>
                     </tr>
                     {open && (
                       <tr>
                         <td colSpan={7}>
-                          <div className={`-mx-3 -my-2 bg-white px-6 py-5 ${high ? "border-l-4 border-l-brand" : ""}`}>
+                          <div className={`-mx-3 -my-2 bg-white px-6 py-5 ${high ? "border-s-4 border-s-brand" : ""}`}>
                             {detailBusy && detail === null && (
-                              <p className="text-sm text-ink-muted">Loading risk report…</p>
+                              <p className="text-sm text-ink-muted">{tr("platformReviews.loadingRiskReport")}</p>
                             )}
                             {detailError && (
                               <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
@@ -350,17 +339,14 @@ export default function DesignReviewsPage() {
         </div>
 
         <div className="mt-3 flex items-center gap-3">
-          <p className="text-xs text-ink-faint">
-            {items.length} shown
-            {nextCursor !== null ? " · more available" : ""}
-          </p>
+          <p className="text-xs text-ink-faint">{trn("common.shown", { length: items.length, v0: nextCursor !== null ? tr("common.moreAvailable") : "" })}</p>
           {nextCursor !== null && (
             <button
               onClick={loadMore}
               disabled={loadingMore}
               className="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink-muted hover:bg-surface-soft disabled:opacity-60"
             >
-              {loadingMore ? "Loading…" : "Load more"}
+              {loadingMore ? tr("common.loading") : tr("common.loadMore")}
             </button>
           )}
         </div>
@@ -400,20 +386,20 @@ function DetailPanel({
         <RiskChip level={risk.level} findings={risk.findings.length} />
         <span className={`text-sm font-semibold ${high ? "text-brand-700" : "text-ink"}`}>
           {high
-            ? "High risk — work through every finding before approving."
+            ? tr("platformReviews.highRiskWorkThroughEvery")
             : risk.level === "medium"
-              ? "Medium risk — check the findings below."
-              : "Low risk — no blocking issues detected."}
+              ? tr("platformReviews.mediumRiskCheckFindingsBelow")
+              : tr("platformReviews.lowRiskNoBlockingIssues")}
         </span>
-        <span className="ml-auto font-mono text-[11px] text-ink-faint" title={review.manifestHash}>
+        <span className="ms-auto font-mono text-[11px] text-ink-faint" title={review.manifestHash}>
           {review.manifestHash.slice(0, 16)}
         </span>
       </div>
 
       <div>
-        <div className="label">Findings</div>
+        <div className="label">{tr("platformReviews.findings")}</div>
         {risk.findings.length === 0 ? (
-          <p className="text-sm text-ink-muted">The automated check raised no findings.</p>
+          <p className="text-sm text-ink-muted">{tr("platformReviews.automatedCheckRaisedNoFindings")}</p>
         ) : (
           <ul className="divide-y divide-line rounded-xl border border-line">
             {risk.findings.map((f, i) => (
@@ -424,40 +410,38 @@ function DetailPanel({
       </div>
 
       <div className="flex flex-wrap gap-2">
-        <CountPill label="Entities" value={risk.counts.entities} />
-        <CountPill label="Fields" value={risk.counts.fields} />
-        <CountPill label="Roles" value={risk.counts.roles} />
-        <CountPill label="Relations" value={risk.counts.relations} />
-        <CountPill label="Sensitive fields" value={risk.counts.sensitiveFields} accent={risk.counts.sensitiveFields > 0} />
+        <CountPill label={tr("common.entities")} value={risk.counts.entities} />
+        <CountPill label={tr("common.fields")} value={risk.counts.fields} />
+        <CountPill label={tr("common.roles")} value={risk.counts.roles} />
+        <CountPill label={tr("common.relations")} value={risk.counts.relations} />
+        <CountPill label={tr("common.sensitiveFields")} value={risk.counts.sensitiveFields} accent={risk.counts.sensitiveFields > 0} />
       </div>
 
       {revision !== undefined && (
         <div>
-          <div className="label">Revision</div>
+          <div className="label">{tr("platformReviews.revision")}</div>
           <RevisionNotice revision={revision} />
         </div>
       )}
 
       {detail.changeSummary !== undefined && (
         <div>
-          <div className="label">In plain language</div>
+          <div className="label">{tr("common.plainLanguage")}</div>
           <DesignSummaryPanel summary={detail.changeSummary} audience="reviewer" proposalId={review.id} />
         </div>
       )}
 
       {diff !== undefined && (
         <div>
-          <div className="label">Changes on activation</div>
-          <p className="mb-3 text-sm text-ink-muted">
-            What approving this proposal will do to the tenant&rsquo;s currently-active system.
-          </p>
+          <div className="label">{tr("common.changesActivation")}</div>
+          <p className="mb-3 text-sm text-ink-muted">{tr("platformReviews.whatApprovingProposalWillDo")}</p>
           <DiffView diff={diff} />
         </div>
       )}
 
       {schema !== undefined && (
         <div>
-          <div className="label">Designed schema</div>
+          <div className="label">{tr("common.designedSchema")}</div>
           {/* Keyed by review: collapse state must not leak between proposals. */}
           <SchemaView key={review.id} schema={schema} />
         </div>
@@ -467,49 +451,43 @@ function DetailPanel({
         <div className="rounded-xl border border-line bg-surface-soft px-4 py-3 text-sm">
           <div className="flex flex-wrap items-center gap-2">
             <Badge value={review.reviewStatus} />
-            <span className="text-ink-muted">
-              by {review.reviewedBy ?? "—"}
-              {review.reviewedAt ? ` · ${formatWhen(review.reviewedAt)}` : ""}
-              {designedByLabel(review) !== null ? ` · designed by ${designedByLabel(review) ?? ""}` : ""}
-            </span>
+            <span className="text-ink-muted">{trn("platformReviews.by", { v0: review.reviewedBy ?? "—", v1: review.reviewedAt ? ` · ${formatWhen(review.reviewedAt)}` : "", v2: designedByLabel(review) !== null ? tr("platformReviews.designed2", { v0: designedByLabel(review) ?? "" }) : "" })}</span>
           </div>
           {review.reviewNotes && <p className="mt-2 text-ink">{review.reviewNotes}</p>}
         </div>
       ) : (
         <div className="space-y-2">
           {designedByLabel(review) !== null && (
-            <p className="text-sm text-ink-muted">Designed by {designedByLabel(review)}</p>
+            <p className="text-sm text-ink-muted">{trn("platformReviews.designed", { v0: designedByLabel(review) })}</p>
           )}
-          <label className="label" htmlFor={`notes-${review.id}`}>
-            Review notes
-          </label>
+          <label className="label" htmlFor={`notes-${review.id}`}>{tr("platformReviews.reviewNotes")}</label>
           <textarea
             id={`notes-${review.id}`}
             value={notes}
             maxLength={NOTES_MAX}
             rows={3}
             onChange={(e) => onNotes(e.target.value.slice(0, NOTES_MAX))}
-            placeholder="Why this decision? Recorded with the review."
+            placeholder={tr("platformReviews.whyDecisionRecordedReview")}
             className="field font-normal"
           />
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-[11px] text-ink-faint">
               {notes.length} / {NOTES_MAX}
             </span>
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ms-auto flex items-center gap-2">
               <button
                 onClick={() => onDecide("reject")}
                 disabled={acting !== null}
                 className="btn-danger"
               >
-                {acting === "reject" ? "Rejecting…" : "Reject"}
+                {acting === "reject" ? tr("common.rejecting") : tr("common.reject")}
               </button>
               <button
                 onClick={() => onDecide("approve")}
                 disabled={acting !== null}
                 className="btn-primary"
               >
-                {acting === "approve" ? "Approving…" : "Approve"}
+                {acting === "approve" ? tr("common.approving") : tr("common.approve")}
               </button>
             </div>
           </div>
@@ -543,14 +521,11 @@ function FindingRow({ finding }: { finding: RiskFinding }) {
 }
 
 function RiskChip({ level, findings }: { level: RiskLevel; findings: number }) {
-  const suffix = findings === 0 ? "no findings" : `${findings} finding${findings === 1 ? "" : "s"}`;
+  const suffix = findings === 0 ? tr("platformReviews.noFindings") : tr("platformReviews.nFindings", { count: findings });
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-bold ${RISK_CHIP[level]}`}
-    >
-      {RISK_LABEL[level]} risk
-      <span className={`font-medium ${level === "high" ? "text-white/80" : "opacity-70"}`}>· {suffix}</span>
-    </span>
+    >{trn("platformReviews.risk2", { v0: RISK_LABEL[level], span: <span className={`font-medium ${level === "high" ? "text-white/80" : "opacity-70"}`}>· {suffix}</span> })}</span>
   );
 }
 
@@ -562,7 +537,7 @@ function CountPill({ label, value, accent }: { label: string; value: number; acc
       }`}
     >
       <div className={`text-sm font-black ${accent ? "text-brand-700" : "text-ink"}`}>
-        {value.toLocaleString()}
+        {value.toLocaleString(uiIntlTag())}
       </div>
       <div className="text-[11px] font-medium uppercase tracking-wide text-ink-faint">{label}</div>
     </div>
@@ -573,7 +548,7 @@ function Stat({ label, value, accent }: { label: string; value: number | null; a
   return (
     <div className={`card p-4 ${accent ? "ring-1 ring-brand/20" : ""}`}>
       <div className={`text-2xl font-black ${accent ? "text-brand" : "text-ink"}`}>
-        {value === null ? "—" : value.toLocaleString()}
+        {value === null ? "—" : value.toLocaleString(uiIntlTag())}
       </div>
       <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{label}</div>
     </div>

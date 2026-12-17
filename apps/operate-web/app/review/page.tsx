@@ -17,6 +17,8 @@ import {
   type UnusualEntriesReport,
   type UnusualEntryRecordRef,
 } from "@/lib/unusual-entries";
+import { formatCount } from "@/lib/format";
+import { tr, trn, uiIntlTag } from "@/lib/i18n";
 
 export default function UnusualEntriesPage() {
   const { schema } = useSchema();
@@ -53,7 +55,7 @@ export default function UnusualEntriesPage() {
         // The narrative is written from a fresh scan; show that scan, so text and list agree.
         setReport(r);
         setNarrative(r.narrative);
-        if (r.narrative === null) setNarrativeError("Nothing was flagged, so there is nothing to summarise.");
+        if (r.narrative === null) setNarrativeError(tr("review.nothingWasFlaggedSoThere"));
       })
       .catch((e: unknown) => setNarrativeError(narrativeRefusalMeaning(e) ?? refusalSentence(e)))
       .finally(() => setNarrating(false));
@@ -73,36 +75,32 @@ export default function UnusualEntriesPage() {
 
   return (
     <>
-      <Topbar title="Unusual entries" subtitle="Leads for review, found by fixed rules. Nothing here changes a record." />
+      <Topbar title={tr("common.unusualEntries")} subtitle={tr("review.leadsReviewFoundFixedRules")} />
       <div className="px-8 py-6">
-        {loading && <p className="text-sm text-ink-muted">Checking your records…</p>}
+        {loading && <p className="text-sm text-ink-muted">{tr("review.checkingYourRecords")}</p>}
         {error && (
-          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
-            Could not check for unusual entries: {error}
-          </div>
+          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{trn("review.couldNotCheckUnusualEntries", { error })}</div>
         )}
 
         {report && (
           <div className="space-y-8">
             {boundedReadNotice(report, "records") !== null && (
               <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                <span className="font-semibold">Partial check. </span>
+                <span className="font-semibold">{tr("review.partialCheck")}</span>
                 {boundedReadNotice(report, "records")}
               </div>
             )}
 
             <section>
               <div className="mb-3 flex flex-wrap items-center gap-3">
-                <h2 className="text-sm font-bold uppercase tracking-wide text-ink">
-                  Flagged <span className="text-ink-faint">{report.findings.length}</span>
-                </h2>
+                <h2 className="text-sm font-bold uppercase tracking-wide text-ink">{trn("review.flagged", { span: <span className="text-ink-faint">{formatCount(report.findings.length)}</span> })}</h2>
                 <button
                   type="button"
                   onClick={narrate}
                   disabled={narrating || report.findings.length === 0}
-                  className="ml-auto rounded-lg border border-line bg-white px-3 py-1.5 text-sm text-ink hover:bg-surface-soft disabled:opacity-50"
+                  className="ms-auto rounded-lg border border-line bg-white px-3 py-1.5 text-sm text-ink hover:bg-surface-soft disabled:opacity-50"
                 >
-                  {narrating ? "Writing a summary…" : "Write a summary (AI)"}
+                  {narrating ? tr("review.writingSummary") : tr("review.writeSummaryAi")}
                 </button>
               </div>
 
@@ -113,17 +111,13 @@ export default function UnusualEntriesPage() {
               )}
               {narrative && (
                 <div className="mb-4 rounded-xl border border-line bg-surface-soft px-4 py-3">
-                  <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
-                    AI-written summary · {narrative.provider} — check it against the list below, which is what the rules found
-                  </div>
+                  <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">{trn("review.aiWrittenSummaryCheckAgainst", { provider: narrative.provider })}</div>
                   <p className="whitespace-pre-wrap text-sm text-ink">{narrative.text}</p>
                 </div>
               )}
 
               {report.findings.length === 0 ? (
-                <div className="rounded-xl border border-line bg-surface-soft px-4 py-8 text-center text-sm text-ink-muted">
-                  Nothing flagged by the rules you can run.
-                </div>
+                <div className="rounded-xl border border-line bg-surface-soft px-4 py-8 text-center text-sm text-ink-muted">{tr("review.nothingFlaggedRulesYouCan")}</div>
               ) : (
                 <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-white">
                   {report.findings.map((f, i) => (
@@ -142,7 +136,7 @@ export default function UnusualEntriesPage() {
             </section>
 
             <section>
-              <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-ink">Rules</h2>
+              <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-ink">{tr("review.rules")}</h2>
               <ul className="space-y-2">
                 {report.detectors.map((d) => (
                   <li key={d.detector} className="rounded-lg border border-line bg-white px-4 py-2.5 text-sm">
@@ -154,18 +148,14 @@ export default function UnusualEntriesPage() {
                   </li>
                 ))}
               </ul>
-              <p className="mt-3 text-xs text-ink-faint">
-                Checked {new Date(report.generatedAt).toLocaleString()}
-                {report.timezone !== null &&
-                  ` · posting hours read in ${report.timezone.zone}${report.timezone.source === "default_utc" ? " (no workspace timezone is set)" : ""}`}
-                {` · at most ${String(report.ceiling)} records per kind`}
-              </p>
+              <p className="mt-3 text-xs text-ink-faint">{trn("review.checked", { v0: new Date(report.generatedAt).toLocaleString(uiIntlTag()), v1: report.timezone !== null &&
+                  tr("review.postingHoursRead", { zone: report.timezone.zone, v0: report.timezone.source === "default_utc" ? tr("review.noWorkspaceTimezoneSet") : "" }), v2: tr("review.mostRecordsPerKind", { v0: String(report.ceiling) }) })}</p>
             </section>
 
             {report.notChecked.length > 0 && (
               <section>
-                <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-ink">Not checked</h2>
-                <ul className="list-disc space-y-1 pl-5 text-xs text-ink-muted">
+                <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-ink">{tr("review.notChecked")}</h2>
+                <ul className="list-disc space-y-1 ps-5 text-xs text-ink-muted">
                   {report.notChecked.map((n) => (
                     <li key={n}>{n}</li>
                   ))}
@@ -182,10 +172,10 @@ export default function UnusualEntriesPage() {
 /** The route's own role and person refusals first, then the app's shared reading of a failure. */
 function refusalSentence(err: unknown): string {
   if (err instanceof ApiError && err.code === "unusual_entries_role_required") {
-    return "your role is not one this deployment lets review unusual entries. Ask an administrator.";
+    return tr("review.yourRoleNotOneDeployment");
   }
   if (err instanceof ApiError && err.code === "unusual_entries_needs_person") {
-    return "this check runs as a signed-in person, not a shared key. Sign in with your own account.";
+    return tr("review.checkRunsSignedPersonNot");
   }
   return requestFailureSentence(err);
 }

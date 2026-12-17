@@ -11,3 +11,4 @@ export * from "./patch.js";
 export * from "./try-validate.js";
 export * from "./event-names.js";
 export * from "./data-subject.js";
+export * from "./labels.js";

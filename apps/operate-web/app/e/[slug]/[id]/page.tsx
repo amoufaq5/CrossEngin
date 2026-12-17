@@ -24,21 +24,8 @@ import { RefusalNotice, type RefusalFailure } from "@/components/RefusalNotice";
 import { ApiError } from "@/lib/request-failure";
 import { formatCell } from "@/lib/format";
 import { invalidateReferenceCache } from "@/lib/reference-cache";
-import {
-  canAccess,
-  entityByName,
-  entityBySlug,
-  fieldErrorMap,
-  parseValidationErrors,
-  postsAsNumber,
-  reverseReferences,
-  slugForEntityName,
-  useSchema,
-  type ReverseReference,
-  type UiAssociationSchema,
-  type UiEntitySchema,
-  type UiFieldSchema,
-} from "@/lib/schema";
+import { canAccess, entityByName, entityBySlug, fieldErrorMap, parseValidationErrors, postsAsNumber, reverseReferences, slugForEntityName, useSchema, type ReverseReference, type UiAssociationSchema, type UiEntitySchema, type UiFieldSchema, enumLabel, stateLabel } from "@/lib/schema";
+import { backArrow, forwardArrow, tr, trn } from "@/lib/i18n";
 
 /** Moves keyboard focus to the first invalid input inside a container, scrolling it into view. */
 function focusFirstInvalid(container: HTMLElement | null): void {
@@ -60,16 +47,16 @@ export default function RecordPage({ params }: { params: Promise<{ slug: string;
   if (loading) {
     return (
       <>
-        <Topbar title="Loading…" />
-        <div className="px-8 py-6 text-sm text-ink-muted">Loading…</div>
+        <Topbar title={tr("common.loading")} />
+        <div className="px-8 py-6 text-sm text-ink-muted">{tr("common.loading")}</div>
       </>
     );
   }
   if (entity === undefined) {
     return (
       <>
-        <Topbar title="Unknown entity" />
-        <div className="px-8 py-6 text-sm text-ink-muted">No entity for &quot;/e/{slug}&quot;.</div>
+        <Topbar title={tr("common.unknownEntity")} />
+        <div className="px-8 py-6 text-sm text-ink-muted">{trn("common.noEntityE", { slug })}</div>
       </>
     );
   }
@@ -154,13 +141,13 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
         invalidateReferenceCache(entity.slug);
       }
       setEditing(false);
-      setNotice("Saved.");
+      setNotice(tr("common.saved"));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       const fields = parseValidationErrors(msg);
       if (fields !== null) {
         // Stay in edit mode so the user can fix the flagged fields (highlighted inline).
-        setError("Please fix the highlighted fields.");
+        setError(tr("common.pleaseFixHighlightedFields"));
         setFieldErrors(fieldErrorMap(fields));
         focusFirstInvalid(fieldsRef.current);
       } else if (e instanceof ApiError && (e.code === "conflict" || e.code === "state_changed")) {
@@ -168,7 +155,7 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
         // user re-applies their edits against current data rather than clobbering it. Keyed on the
         // code and not on the status: a 409 is also a duplicate unique value or an unresolved
         // reference, and telling that person someone else edited the record would be false.
-        setError("This record was changed by someone else. Reloaded the latest — please re-apply your edits.");
+        setError(tr("entityRecord.recordWasChangedSomeoneElse"));
         setEditing(false);
         load();
       } else {
@@ -180,7 +167,7 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
   }
 
   async function remove() {
-    if (!confirm(`Delete this ${entity.singular}?`)) return;
+    if (!confirm(tr("entityRecord.delete", { singular: entity.singular }))) return;
     setBusy(true);
     try {
       await deleteRecord(entity.slug, id);
@@ -200,7 +187,7 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
       const updated = await runTransition(entity.slug, id, name);
       setRecord(updated);
       invalidateReferenceCache(entity.slug);
-      setNotice(`Transition "${name}" applied.`);
+      setNotice(tr("entityRecord.transitionApplied", { name }));
     } catch (e) {
       fail(e, `POST /v1/${entity.slug}/${id}/${name}`);
     } finally {
@@ -231,33 +218,23 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
       <div className="px-8 py-6">
         <div className="mb-4 flex items-center gap-3">
           <Link href={`/e/${entity.slug}`} className="text-sm text-ink-muted hover:text-ink">
-            ← {entity.label}
+            {backArrow()} {entity.label}
           </Link>
-          {entity.stateField && currentState && <Badge value={currentState} />}
-          <div className="ml-auto flex gap-2">
+          {entity.stateField && currentState && <Badge value={currentState} label={stateLabel(entity, currentState)} />}
+          <div className="ms-auto flex gap-2">
             {!editing && whtHref !== undefined && (
-              <Link href={whtHref} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft">
-                Raise WHT certificate
-              </Link>
+              <Link href={whtHref} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft">{tr("entityRecord.raiseWhtCertificate")}</Link>
             )}
             {!editing && (
-              <button onClick={startEdit} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft">
-                Edit
-              </button>
+              <button onClick={startEdit} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft">{tr("common.edit")}</button>
             )}
             {editing && (
               <>
-                <button onClick={() => setEditing(false)} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft">
-                  Cancel
-                </button>
-                <button onClick={() => void save()} disabled={busy} className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-60">
-                  Save
-                </button>
+                <button onClick={() => setEditing(false)} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft">{tr("common.cancel")}</button>
+                <button onClick={() => void save()} disabled={busy} className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-60">{tr("common.save")}</button>
               </>
             )}
-            <button onClick={() => void remove()} className="rounded-lg border border-brand-200 px-3 py-1.5 text-sm font-medium text-brand-600 hover:bg-brand-50">
-              Delete
-            </button>
+            <button onClick={() => void remove()} className="rounded-lg border border-brand-200 px-3 py-1.5 text-sm font-medium text-brand-600 hover:bg-brand-50">{tr("entityRecord.delete2")}</button>
           </div>
         </div>
 
@@ -274,7 +251,7 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
 
         {available.length > 0 && !editing && (
           <div className="mb-5 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white p-4">
-            <span className="text-xs font-semibold uppercase tracking-wide text-ink-faint">Actions</span>
+            <span className="text-xs font-semibold uppercase tracking-wide text-ink-faint">{tr("common.actions")}</span>
             {available.map((t) => (
               <button
                 key={t.name}
@@ -282,16 +259,16 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
                 disabled={busy}
                 className="rounded-lg bg-brand-50 px-3 py-1.5 text-sm font-medium text-brand-700 hover:bg-brand-100 disabled:opacity-60"
               >
-                {t.label} → {t.to}
+                {t.label} {forwardArrow()} {stateLabel(entity, t.to)}
               </button>
             ))}
           </div>
         )}
 
         {busy && record === null ? (
-          <p className="text-sm text-ink-muted">Loading…</p>
+          <p className="text-sm text-ink-muted">{tr("common.loading")}</p>
         ) : record === null ? (
-          <p className="text-sm text-ink-muted">Not found.</p>
+          <p className="text-sm text-ink-muted">{tr("common.notFound")}</p>
         ) : (
           <div className="rounded-xl border border-line bg-white p-6">
             <dl ref={fieldsRef} className="grid grid-cols-1 gap-x-8 gap-y-5 md:grid-cols-2">
@@ -414,28 +391,26 @@ function RelatedRecords({
       <div className="mb-3 flex items-center justify-between">
         <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
           <span>
-            {child.label} <span className="font-normal text-ink-faint">via {field.label}</span>
+            {child.label} <span className="font-normal text-ink-faint">{trn("entityRecord.via", { label: field.label })}</span>
           </span>
           {countLabel !== "" && <CountBadge label={countLabel} />}
         </h2>
         <Link
           href={`/e/${child.slug}?fl_${encodeURIComponent(field.name)}=${encodeURIComponent(parentId)}`}
           className="text-xs text-brand-600 hover:text-brand-700"
-        >
-          View all →
-        </Link>
+        >{tr("entityRecord.viewAll")}</Link>
       </div>
       {busy ? (
-        <p className="text-sm text-ink-muted">Loading…</p>
+        <p className="text-sm text-ink-muted">{tr("common.loading")}</p>
       ) : error !== null ? (
         <p className="text-sm text-red-600">{error}</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-faint">
+              <tr className="border-b border-line text-start text-xs uppercase tracking-wide text-ink-faint">
                 {columns.map((c) => (
-                  <th key={c} className="py-2 pr-4 font-medium">
+                  <th key={c} className="py-2 pe-4 font-medium">
                     {columnLabel(c)}
                   </th>
                 ))}
@@ -447,7 +422,7 @@ function RelatedRecords({
                 return (
                   <tr key={rowId} className="border-b border-line/60 last:border-0 hover:bg-surface">
                     {columns.map((c, idx) => (
-                      <td key={c} className="py-2 pr-4">
+                      <td key={c} className="py-2 pe-4">
                         {idx === 0 ? (
                           <Link
                             href={`/e/${child.slug}/${encodeURIComponent(rowId)}`}
@@ -592,19 +567,19 @@ function AssociatedRecords({
     <section className="mt-6 rounded-xl border border-line bg-white p-6">
       <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-ink">
         <span>
-          {assoc.relatedLabel} <span className="font-normal text-ink-faint">linked</span>
+          {assoc.relatedLabel} <span className="font-normal text-ink-faint">{tr("entityRecord.linked")}</span>
         </span>
         {!busy && total > 0 && <CountBadge label={String(total)} />}
       </h2>
       {busy ? (
-        <p className="text-sm text-ink-muted">Loading…</p>
+        <p className="text-sm text-ink-muted">{tr("common.loading")}</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-faint">
+              <tr className="border-b border-line text-start text-xs uppercase tracking-wide text-ink-faint">
                 {columns.map((c) => (
-                  <th key={c} className="py-2 pr-4 font-medium">
+                  <th key={c} className="py-2 pe-4 font-medium">
                     {columnLabel(c)}
                   </th>
                 ))}
@@ -614,9 +589,7 @@ function AssociatedRecords({
             <tbody>
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={columns.length + (canWrite ? 1 : 0)} className="py-2 text-ink-faint">
-                    No links yet.
-                  </td>
+                  <td colSpan={columns.length + (canWrite ? 1 : 0)} className="py-2 text-ink-faint">{tr("entityRecord.noLinksYet")}</td>
                 </tr>
               )}
               {rows.map((row) => {
@@ -624,7 +597,7 @@ function AssociatedRecords({
                 return (
                   <tr key={rowId} className="border-b border-line/60 last:border-0 hover:bg-surface">
                     {columns.map((c, idx) => (
-                      <td key={c} className="py-2 pr-4">
+                      <td key={c} className="py-2 pe-4">
                         {idx === 0 && related !== undefined ? (
                           <Link
                             href={`/e/${related.slug}/${encodeURIComponent(rowId)}`}
@@ -638,14 +611,12 @@ function AssociatedRecords({
                       </td>
                     ))}
                     {canWrite && (
-                      <td className="py-2 text-right">
+                      <td className="py-2 text-end">
                         <button
                           onClick={() => void unlink(rowId)}
                           disabled={writing}
                           className="text-xs text-ink-muted hover:text-red-600 disabled:opacity-50"
-                        >
-                          Remove
-                        </button>
+                        >{tr("common.remove")}</button>
                       </td>
                     )}
                   </tr>
@@ -662,11 +633,9 @@ function AssociatedRecords({
             disabled={loadingMore}
             className="rounded-lg border border-line px-3 py-1.5 text-xs text-ink-muted hover:bg-surface-soft disabled:opacity-50"
           >
-            {loadingMore ? "Loading…" : "Load more"}
+            {loadingMore ? tr("common.loading") : tr("common.loadMore")}
           </button>
-          <span className="text-xs text-ink-faint">
-            Showing {rows.length} of {total}.
-          </span>
+          <span className="text-xs text-ink-faint">{trn("entityRecord.showing", { length: rows.length, total })}</span>
         </div>
       )}
       {canWrite && !busy && (
@@ -678,9 +647,7 @@ function AssociatedRecords({
             onClick={() => void link()}
             disabled={picked === "" || writing}
             className="rounded-lg bg-brand-600 px-3 py-1.5 text-sm text-white hover:bg-brand-700 disabled:opacity-50"
-          >
-            Link
-          </button>
+          >{tr("common.link")}</button>
         </div>
       )}
       {writeError !== null && <p className="mt-2 text-xs text-red-600">{writeError}</p>}
@@ -698,8 +665,8 @@ function ReadValue({
   schema: ReturnType<typeof useSchema>["schema"];
 }) {
   if (value === null || value === undefined || value === "") return <span className="text-ink-faint">—</span>;
-  if (field.input === "select") return <Badge value={String(value)} />;
-  if (field.input === "boolean") return <span className="text-ink">{value === true ? "Yes" : "No"}</span>;
+  if (field.input === "select") return <Badge value={String(value)} label={enumLabel(field, String(value))} />;
+  if (field.input === "boolean") return <span className="text-ink">{value === true ? tr("entityRecord.yes") : tr("entityRecord.no")}</span>;
   if (field.input === "reference" && field.referenceTarget) {
     const slug = slugForEntityName(schema, field.referenceTarget);
     if (slug) {
