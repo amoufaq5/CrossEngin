@@ -4,7 +4,6 @@ import { InMemoryEntityStore, type ListPage, type ListQuery } from "./store.js";
 import {
   currencyPrecisionGuard,
   amountOwed,
-  APPLIED_PAYMENT_EPSILON,
   childParentRefs,
   declaredSettlementSpec,
   ENTRY_NUMBER_RESERVED_DETAIL,
@@ -244,7 +243,7 @@ describe("journalPostingGuard", () => {
         error: "functional_amount_mismatch",
         detail:
           "a line's functional amount 7.00 is not its amount 100.00 at its fx_rate 3.6725 " +
-          "(367.250000, to two places) (and 1 more line amount(s) like it)",
+          "(367.250000, to 2 places) (and 1 more line amount(s) like it)",
       });
     });
 
@@ -936,9 +935,12 @@ describe("settlementIsCovered", () => {
     // The pair is only sound if the two agree exactly, which is why this is one function:
     // `paymentApplicationEffect` settles when this is true and the guard refuses when it is false.
     expect(settlementIsCovered(100, 100)).toBe(true);
-    expect(settlementIsCovered(100, 99.996)).toBe(true); // inside the epsilon
     expect(settlementIsCovered(100, 99.99)).toBe(false);
     expect(settlementIsCovered(100, 101)).toBe(true);
+    // ADR-0540: exact, to the fils. A half-cent epsilon read a KWD invoice four fils short as covered.
+    expect(settlementIsCovered(100.5, 100.496)).toBe(false);
+    expect(settlementIsCovered(100.5, 100.5)).toBe(true);
+    expect(settlementIsCovered(155.149, 155.148)).toBe(false);
   });
 
   it("covers a total of zero or less, which is what makes an absent total unguardable", () => {
@@ -948,9 +950,9 @@ describe("settlementIsCovered", () => {
     expect(settlementIsCovered(-50, 0)).toBe(true);
   });
 
-  it("uses the epsilon the module exports, not a second constant", () => {
-    expect(settlementIsCovered(100, 100 - APPLIED_PAYMENT_EPSILON)).toBe(true);
-    expect(settlementIsCovered(100, 100 - APPLIED_PAYMENT_EPSILON * 2)).toBe(false);
+  it("is exact in the ledger unit, not within a tolerance", () => {
+    expect(settlementIsCovered(100, 99.999)).toBe(false);
+    expect(settlementIsCovered(0.3, 0.1 + 0.2)).toBe(true); // a double sum that is exact once quantised
   });
 });
 
@@ -1294,33 +1296,52 @@ describe("amountOwed", () => {
 
 describe("currencyPrecisionGuard", () => {
   const store = new InMemoryEntityStore();
-  const input = (operation: "create" | "update" | "delete", after: number, before?: number) => ({
+  const input = (operation: "create" | "update" | "delete", after: number, before?: number, code = "USD") => ({
     operation,
     entity: "Currency",
     tenantId: "t",
     id: operation === "create" ? null : "c1",
-    before: before === undefined ? null : { decimal_places: before },
-    after: { decimal_places: after },
+    before: before === undefined ? null : { code, decimal_places: before },
+    after: { code, decimal_places: after },
     store,
   });
   const guard = currencyPrecisionGuard();
 
-  it("refuses a minor unit finer than the ledger on create and on a change", async () => {
-    expect((await guard(input("create", 3)))?.error).toBe("currency_precision_unsupported");
-    expect((await guard(input("update", 3, 2)))?.error).toBe("currency_precision_unsupported");
+  // ADR-0540: decimal_places must be the code's ISO 4217 minor unit, because that is what every
+  // amount in it is stored and posted to; the row cannot choose otherwise.
+  it("admits each currency at its ISO minor unit: KWD 3, USD 2, JPY 0", async () => {
+    expect(await guard(input("create", 3, undefined, "KWD"))).toBeNull();
+    expect(await guard(input("create", 2, undefined, "USD"))).toBeNull();
+    expect(await guard(input("create", 0, undefined, "JPY"))).toBeNull();
+    expect(await guard(input("create", 3, undefined, "bhd"))).toBeNull();
   });
 
-  it("admits the ledger's own scale and coarser ones", async () => {
-    for (const dp of [0, 1, 2]) expect(await guard(input("create", dp))).toBeNull();
+  it("refuses a row whose decimal places disagree with ISO, on create and on a change", async () => {
+    expect((await guard(input("create", 2, undefined, "KWD")))?.error).toBe("currency_precision_mismatch");
+    expect((await guard(input("create", 3, undefined, "USD")))?.error).toBe("currency_precision_mismatch");
+    expect((await guard(input("create", 2, undefined, "JPY")))?.error).toBe("currency_precision_mismatch");
+    const changed = await guard(input("update", 2, 3, "KWD"));
+    expect(changed?.error).toBe("currency_precision_mismatch");
+    expect(changed?.detail).toContain("set decimal_places to 3");
   });
 
-  it("leaves a row stored before the guard editable and deletable", async () => {
-    expect(await guard(input("update", 3, 3))).toBeNull();
-    expect(await guard(input("delete", 3, 3))).toBeNull();
+  it("refuses a currency the ledger cannot hold: four decimals, or no minor unit at all", async () => {
+    expect((await guard(input("create", 4, undefined, "CLF")))?.error).toBe("currency_precision_unsupported");
+    expect((await guard(input("create", 2, undefined, "XAU")))?.error).toBe("currency_precision_unsupported");
+  });
+
+  it("holds a code ISO does not list to two decimals", async () => {
+    expect(await guard(input("create", 2, undefined, "XBT"))).toBeNull();
+    expect((await guard(input("create", 3, undefined, "XBT")))?.error).toBe("currency_precision_unsupported");
+  });
+
+  it("leaves an unchanged row editable and any row deletable", async () => {
+    expect(await guard(input("update", 2, 2, "KWD"))).toBeNull();
+    expect(await guard(input("delete", 2, 2, "KWD"))).toBeNull();
   });
 
   it("reads no other entity", async () => {
-    expect(await guard({ ...input("create", 3), entity: "Invoice" })).toBeNull();
+    expect(await guard({ ...input("create", 2, undefined, "KWD"), entity: "Invoice" })).toBeNull();
   });
 });
 

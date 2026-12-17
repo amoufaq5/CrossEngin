@@ -27,3 +27,4 @@ export * from "./stripe-webhook.js";
 export * from "./search-extension.js";
 export * from "./search-function.js";
 export * from "./trigram-index-audit.js";
+export * from "./numeric-widening.js";

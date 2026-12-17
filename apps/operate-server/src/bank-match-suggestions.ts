@@ -1,3 +1,5 @@
+import { renderMoney } from "@crossengin/operate-runtime";
+
 /**
  * Suggested ways to record one bank statement line against several documents, part of one, or one
  * net of a bank's fee (ADR-0505).
@@ -68,9 +70,8 @@ export const BANK_SPLIT_SEARCH_BUDGET = 50_000;
 export const BANK_SUGGESTION_LIMIT = 8;
 
 export function renderCents(c: bigint): string {
-  const neg = c < 0n;
-  const abs = neg ? -c : c;
-  return `${neg ? "-" : ""}${(abs / 100n).toString()}.${(abs % 100n).toString().padStart(2, "0")}`;
+  // Ledger units (thousandths, ADR-0540): two places for a whole cent, three for a fils.
+  return renderMoney(c);
 }
 
 export interface SuggestBankMatchesInput {

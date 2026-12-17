@@ -1,3 +1,5 @@
+import { renderMoney } from "@crossengin/operate-runtime";
+
 /**
  * Suggested sets of payments already recorded by hand that together make up one bank statement line
  * (ADR-0510): a customer who settled two invoices with one transfer while the clerk recorded a payment
@@ -114,9 +116,8 @@ export interface SuggestPaymentCombinationsResult {
 }
 
 function render(c: bigint): string {
-  const neg = c < 0n;
-  const abs = neg ? -c : c;
-  return `${neg ? "-" : ""}${(abs / 100n).toString()}.${(abs % 100n).toString().padStart(2, "0")}`;
+  // Ledger units (thousandths, ADR-0540): two places for a whole cent, three for a fils.
+  return renderMoney(c);
 }
 
 function namedBy(narrative: string, p: CombinePayment): boolean {

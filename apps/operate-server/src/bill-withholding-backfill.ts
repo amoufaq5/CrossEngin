@@ -31,7 +31,6 @@
 import type { ClassifiedField } from "@crossengin/auth";
 import type { Manifest } from "@crossengin/kernel";
 import {
-  APPLIED_PAYMENT_EPSILON,
   BILL_CONTROL_DESCRIPTION,
   WITHHOLDING_LINE_DESCRIPTION_PREFIX,
   declaredSettlementSpec,
@@ -359,7 +358,8 @@ export function classifyCoverage(input: {
   const appliedUnits = moneyUnits(input.applied) ?? 0n;
   const owed = renderMoney(owedUnits);
   const applied = renderMoney(appliedUnits);
-  if (appliedUnits - owedUnits > 0n && unitsToNumber(appliedUnits - owedUnits) > APPLIED_PAYMENT_EPSILON) {
+  // Exact, as `settlementIsCovered` is since ADR-0540: any amount applied beyond what is owed is over.
+  if (appliedUnits - owedUnits > 0n) {
     return { kind: "overpaid", owed, applied, overpaidBy: renderMoney(appliedUnits - owedUnits) };
   }
   if (settlementIsCovered(unitsToNumber(owedUnits), input.applied)) {

@@ -8,6 +8,11 @@ import { manifestAssociationRoutes } from "./association.js";
 import type { SettingsStore, TenantSettings } from "./settings.js";
 import { entityCamel, resourceSlug } from "./slugs.js";
 import { SERVER_OWNED_ADMITTED, type WriteSurface } from "./write-surface.js";
+import { ISO_4217_MINOR_UNITS } from "./currency-minor-units.js";
+
+const CURRENCY_MINOR_UNITS_RECORD: Readonly<Record<string, number>> = Object.freeze(
+  Object.fromEntries(ISO_4217_MINOR_UNITS),
+);
 
 export type UiInputType =
   | "text"
@@ -39,7 +44,17 @@ export interface UiFieldSchema {
    * right control is still a numeric one (and `scale` gives it a `step`), but a form that coerces
    * with `Number()` before posting would throw away the precision the wire type exists to keep.
    */
-  readonly decimal?: { readonly precision: number; readonly scale: number };
+  readonly decimal?: {
+    readonly precision: number;
+    readonly scale: number;
+    /**
+     * Present on a money field (ADR-0540): which currency its value is in — the record's own
+     * `currency` (or, on a line, its document's) or the tenant's functional one. A client formats
+     * it to that currency's minor unit from `UiSchema.currencyMinorUnits`, not to `scale`, which is
+     * the three decimals every money column is stored at.
+     */
+    readonly money?: "transaction" | "functional";
+  };
 }
 
 export interface UiTransitionSchema {
@@ -166,6 +181,12 @@ export interface UiSchema {
   readonly viewer?: UiViewer;
   readonly formatting?: UiFormatting;
   readonly features?: Readonly<Record<string, boolean>>;
+  /**
+   * Every ISO 4217 currency's minor unit (ADR-0540), the server's own table — so a client shows a
+   * KWD amount to three places and a JPY one to none from the same answer the ledger rounds to,
+   * rather than from a second copy of the table. A code it does not list is shown to two.
+   */
+  readonly currencyMinorUnits: Readonly<Record<string, number>>;
 }
 
 function titleCase(s: string): string {
@@ -233,7 +254,15 @@ function uiField(field: Field): UiFieldSchema {
     return { ...base, referenceTarget: field.type.target };
   }
   if (field.type.kind === "decimal") {
-    return { ...base, decimal: { precision: field.type.precision, scale: field.type.scale } };
+    const money = field.type.money;
+    return {
+      ...base,
+      decimal: {
+        precision: field.type.precision,
+        scale: field.type.scale,
+        ...(money !== undefined ? { money } : {}),
+      },
+    };
   }
   return base;
 }
@@ -357,7 +386,7 @@ export function buildUiSchema(
       ...(def.description !== undefined ? { description: def.description } : {}),
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
-  return { entities, roles, generatedAt: now.toISOString() };
+  return { entities, roles, generatedAt: now.toISOString(), currencyMinorUnits: CURRENCY_MINOR_UNITS_RECORD };
 }
 
 function json(status: number, body: unknown): HandlerOutput {

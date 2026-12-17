@@ -149,9 +149,11 @@ describe("bankStatementLineFixedGuard", () => {
 
 describe("paymentNetCents", () => {
   it("is the amount less the fee on money in and plus it on money out", () => {
-    expect(paymentNetCents({ direction: "inbound", amount: "100.00", fee_amount: "2.50" })).toBe(9750n);
-    expect(paymentNetCents({ direction: "outbound", amount: "100.00", fee_amount: "2.50" })).toBe(10250n);
-    expect(paymentNetCents({ direction: "inbound", amount: "100.00" })).toBe(10000n);
+    // In the ledger unit, thousandths (ADR-0540), so a KWD fee keeps its fils.
+    expect(paymentNetCents({ direction: "inbound", amount: "100.00", fee_amount: "2.50" })).toBe(97500n);
+    expect(paymentNetCents({ direction: "outbound", amount: "100.00", fee_amount: "2.50" })).toBe(102500n);
+    expect(paymentNetCents({ direction: "inbound", amount: "100.00" })).toBe(100000n);
+    expect(paymentNetCents({ direction: "inbound", amount: "100.500", fee_amount: "0.125" })).toBe(100375n);
     expect(paymentNetCents({ direction: "inbound", amount: "100.00", fee_amount: "100.00" })).toBeNull();
     expect(paymentNetCents({ direction: "outbound", amount: "100.00", fee_amount: "-1" })).toBeNull();
   });

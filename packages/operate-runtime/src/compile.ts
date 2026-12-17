@@ -1,3 +1,4 @@
+import { moneyFieldIndexFromManifest, moneyMinorUnitGuard } from "./money-fields.js";
 import type {
   AbacBatchEvaluator,
   AbacEvaluator,
@@ -575,12 +576,31 @@ function defaultWriteGuards(
     );
   }
   if (names.has("Currency")) guards.push(currencyPrecisionGuard());
+  // Every money amount a client writes is a whole minor unit of its own currency (ADR-0540), now
+  // that the column holds three decimals and no longer refuses a USD 10.005 by itself.
+  const moneyIndex = moneyFieldIndexFromManifest(manifest);
+  if (moneyIndex.size > 0) {
+    guards.push(
+      moneyMinorUnitGuard({
+        index: moneyIndex,
+        ...(settingsStore !== undefined
+          ? { resolveFunctionalCurrency: async (tenantId: string) => (await settingsStore.get(tenantId)).defaults?.currency }
+          : {}),
+      }),
+    );
+  }
   if (names.has("JournalEntry") && names.has("JournalLine")) {
     // A caller may not take a number the remittance posting reserves (ADR-0480): first, so a
     // reserved number is answered as that before the posting rules read the entry.
     if (taxRemittanceWiring(manifest) !== null) guards.push(reservedRemittanceEntryNumberGuard());
     guards.push(
-      journalPostingGuard(postingPeriodsOf(manifest) !== undefined ? { postingPeriods: {} } : {}),
+      journalPostingGuard({
+        ...(postingPeriodsOf(manifest) !== undefined ? { postingPeriods: {} } : {}),
+        // The functional currency's minor unit is the tolerance a converted line is held to (ADR-0540).
+        ...(settingsStore !== undefined
+          ? { resolveFunctionalCurrency: async (tenantId: string) => (await settingsStore.get(tenantId)).defaults?.currency }
+          : {}),
+      }),
       // With no lifecycle the guard's own default stands: its `posted → reversed` plain update is the
       // route a lifecycle-less entry is reversed by, so `reverse it instead` is real there.
       postedEntryImmutabilityGuard(
@@ -1032,6 +1052,9 @@ function defaultWriteEffectsWithStamps(
           // The mirror of the recognition entry: its accounts are the ones recognition resolved, so
           // this effect resolves none of its own (ADR-0475 deleted the two-line pair that did).
           recognitionEntrySuffix: "-AR",
+          // Only which currency the functional amounts are in, so a partial credit rounds them to its
+          // minor unit (ADR-0540); the rate is recognition's own, read off the mirrored lines.
+          ...(hasFx ? { fx: { ...functionalResolver } } : {}),
           ...clockOpt,
           ...periodsOpt,
         }),

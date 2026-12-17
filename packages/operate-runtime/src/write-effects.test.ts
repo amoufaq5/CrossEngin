@@ -390,6 +390,7 @@ describe("computeLineTaxBreakdown", () => {
         { net: 100, taxCodeId: "red", flatRatePct: null },
       ],
       codes,
+      2,
     );
     expect(b.netTotal).toBe(400);
     expect(b.taxTotal).toBe(65); // (300×20%) + (100×5%) = 60 + 5
@@ -401,7 +402,7 @@ describe("computeLineTaxBreakdown", () => {
 
   it("carries the per-code GL account code onto its group", () => {
     const codes = new Map([["wht", { rate: 10, label: "WHT10", accountCode: "2155" }]]);
-    const b = computeLineTaxBreakdown([{ net: 100, taxCodeId: "wht", flatRatePct: null }], codes);
+    const b = computeLineTaxBreakdown([{ net: 100, taxCodeId: "wht", flatRatePct: null }], codes, 2);
     expect(b.groups).toEqual([{ label: "WHT10", tax: 10, accountCode: "2155", jurisdiction: null, withholding: false, selfAssessed: false }]);
   });
 
@@ -416,6 +417,7 @@ describe("computeLineTaxBreakdown", () => {
         { net: 1000, taxCodeId: "wht", flatRatePct: null },
       ],
       codes,
+      2,
     );
     expect(b.netTotal).toBe(2000);
     expect(b.taxTotal).toBe(200); // VAT only, part of total
@@ -427,7 +429,7 @@ describe("computeLineTaxBreakdown", () => {
   });
 
   it("falls back to the flat rate when no code, labelled by rate", () => {
-    const b = computeLineTaxBreakdown([{ net: 100, taxCodeId: null, flatRatePct: 10 }], new Map());
+    const b = computeLineTaxBreakdown([{ net: 100, taxCodeId: null, flatRatePct: 10 }], new Map(), 2);
     expect(b.taxTotal).toBe(10);
     expect(b.withholdingTotal).toBe(0);
     expect(b.groups).toEqual([{ label: "10%", tax: 10, accountCode: null, jurisdiction: null, withholding: false, selfAssessed: false }]);
@@ -440,6 +442,7 @@ describe("computeLineTaxBreakdown", () => {
         { net: 50, taxCodeId: null, flatRatePct: null },
       ],
       new Map(),
+      2,
     );
     expect(b.netTotal).toBe(150);
     expect(b.taxTotal).toBe(0);
@@ -469,10 +472,10 @@ describe("computeLineTaxBreakdown — the half-cent boundary", () => {
 
   it("owes the cent up when the true tax is an exact half-cent", () => {
     // 0.70 × 5% = 0.035 exactly. Half-away-from-zero owes 0.04; the double form answered 0.03.
-    const b = computeLineTaxBreakdown([{ net: 0.7, taxCodeId: null, flatRatePct: 5 }], new Map());
+    const b = computeLineTaxBreakdown([{ net: 0.7, taxCodeId: null, flatRatePct: 5 }], new Map(), 2);
     expect(b.taxTotal).toBe(0.04);
     // 13.40 × 7.5% = 1.005 exactly -> 1.01, not 1.00.
-    const c = computeLineTaxBreakdown([{ net: 13.4, taxCodeId: null, flatRatePct: 7.5 }], new Map());
+    const c = computeLineTaxBreakdown([{ net: 13.4, taxCodeId: null, flatRatePct: 7.5 }], new Map(), 2);
     expect(c.taxTotal).toBe(1.01);
   });
 
@@ -486,7 +489,7 @@ describe("computeLineTaxBreakdown — the half-cent boundary", () => {
         pairs++;
         const want = exactCents(netCents, rate);
         const got = Math.round(
-          computeLineTaxBreakdown([{ net: netCents / 100, taxCodeId: null, flatRatePct: rate }], new Map())
+          computeLineTaxBreakdown([{ net: netCents / 100, taxCodeId: null, flatRatePct: rate }], new Map(), 2)
             .taxTotal * 100,
         );
         if (got !== want) {
@@ -504,7 +507,7 @@ describe("computeLineTaxBreakdown — the half-cent boundary", () => {
     // No declared field can produce a 4th decimal, but truncating one is not the safe failure:
     // 1234.56 @ 0.0625% truncated to 0.063% answers 0.78 where the exact figure is 0.77 — wrong,
     // and in the over direction. The fallback keeps the rate the caller stated.
-    const b = computeLineTaxBreakdown([{ net: 1234.56, taxCodeId: null, flatRatePct: 0.0625 }], new Map());
+    const b = computeLineTaxBreakdown([{ net: 1234.56, taxCodeId: null, flatRatePct: 0.0625 }], new Map(), 2);
     expect(b.taxTotal).toBe(0.77);
     expect(b.taxTotal).not.toBe(0.78);
   });
@@ -517,7 +520,7 @@ describe("computeLineTaxBreakdown — the half-cent boundary", () => {
     // measured, summing 2-dp doubles and rounding once first disagrees with an integer sum at
     // 10^6 lines of ~1000 units, which no document reaches.)
     const lines = Array.from({ length: 100 }, () => ({ net: 0.7, taxCodeId: null, flatRatePct: 5 }));
-    const b = computeLineTaxBreakdown(lines, new Map());
+    const b = computeLineTaxBreakdown(lines, new Map(), 2);
     expect(b.netTotal).toBe(70);
     expect(b.taxTotal).toBe(4);
   });
@@ -528,7 +531,7 @@ describe("computeLineTaxBreakdown — the half-cent boundary", () => {
     // amount (total − withholdingTotal) and on the document's stamped withholding_total, which a
     // WHT certificate's amount is prefilled from. 0.70 @ 5% withholding: 0.04, so AR is 0.66.
     const codes = new Map([["wht", { rate: 5, label: "WHT5", accountCode: "2155", withholding: true }]]);
-    const b = computeLineTaxBreakdown([{ net: 0.7, taxCodeId: "wht", flatRatePct: null }], codes);
+    const b = computeLineTaxBreakdown([{ net: 0.7, taxCodeId: "wht", flatRatePct: null }], codes, 2);
     expect(b.withholdingTotal).toBe(0.04);
     expect(b.taxTotal).toBe(0);
     // In minor units, and deliberately: `0.7 - 0.04` is 0.6599999999999999, which is the drift this
@@ -537,6 +540,49 @@ describe("computeLineTaxBreakdown — the half-cent boundary", () => {
     // a double comparison that is false for a reason this function cannot fix.
     expect(Math.round(b.netTotal * 100) - Math.round(b.withholdingTotal * 100)).toBe(66);
     expect(b.netTotal - b.withholdingTotal).not.toBe(0.66);
+  });
+});
+
+describe("computeLineTaxBreakdown — the currency's own minor unit (ADR-0540)", () => {
+  it("keeps a KWD line's fils and rounds a JPY line to the yen, where USD rounds to the cent", () => {
+    // 13.405 × 7.5% = 1.005375. KWD owes 1.005; USD (net 13.41) owes 1.01; JPY 1340 owes 101.
+    expect(computeLineTaxBreakdown([{ net: 13.405, taxCodeId: null, flatRatePct: 7.5 }], new Map(), 3).taxTotal).toBe(1.005);
+    expect(computeLineTaxBreakdown([{ net: 13.41, taxCodeId: null, flatRatePct: 7.5 }], new Map(), 2).taxTotal).toBe(1.01);
+    expect(computeLineTaxBreakdown([{ net: 1340, taxCodeId: null, flatRatePct: 7.5 }], new Map(), 0).taxTotal).toBe(101);
+  });
+
+  it("owes the fils up at an exact half-fils, never the cent", () => {
+    // 0.070 × 5% = 0.0035 exactly → 0.004 in KWD; a two-place answer of 0.00 would lose four fils
+    // a line, and 0.01 would overstate it by six.
+    expect(computeLineTaxBreakdown([{ net: 0.07, taxCodeId: null, flatRatePct: 5 }], new Map(), 3).taxTotal).toBe(0.004);
+  });
+
+  it("is exact over the same sweep in fils, and never errs upward", () => {
+    const exactFils = (netFils: number, rate: number): number => {
+      const s = rate.toString();
+      const dot = s.indexOf(".");
+      const k = dot < 0 ? 0 : s.length - dot - 1;
+      const num = BigInt(netFils) * BigInt(s.replace(".", ""));
+      const den = 100n * 10n ** BigInt(k);
+      return Number((2n * num + den) / (2n * den));
+    };
+    let divergent = 0;
+    for (const rate of [5, 7.5, 2.28, 0.175, 12.5, 15, 20]) {
+      for (const netFils of [7, 70, 1250, 13405, 99999, 1000001, 123456789]) {
+        const got = Math.round(
+          computeLineTaxBreakdown([{ net: netFils / 1000, taxCodeId: null, flatRatePct: rate }], new Map(), 3).taxTotal * 1000,
+        );
+        if (got !== exactFils(netFils, rate)) divergent++;
+      }
+    }
+    expect(divergent).toBe(0);
+  });
+
+  it("splits a KWD withholding figure to the fils, so AR is total less withholding exactly", () => {
+    const codes = new Map([["wht", { rate: 5, label: "WHT5", accountCode: "2155", withholding: true }]]);
+    const b = computeLineTaxBreakdown([{ net: 100.125, taxCodeId: "wht", flatRatePct: null }], codes, 3);
+    expect(b.withholdingTotal).toBe(5.006); // 5.00625 → 5.006
+    expect(Math.round(b.netTotal * 1000) - Math.round(b.withholdingTotal * 1000)).toBe(95119);
   });
 });
 

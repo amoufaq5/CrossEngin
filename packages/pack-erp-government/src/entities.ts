@@ -113,7 +113,7 @@ export const PERMIT_ENTITY: Entity = {
     },
     {
       name: "fee_amount",
-      type: { kind: "decimal", precision: 12, scale: 2, min: 0 },
+      type: { kind: "decimal", precision: 13, scale: 3, money: "functional", min: 0 },
       required: true,
       // The assessed fee is treated as commercial-sensitive revenue data.
       classification: "commercial_sensitive",

@@ -58,10 +58,11 @@ function refusalOf(overrides: Readonly<Record<string, unknown>>): TaxRemittanceR
   return isTaxRemittanceRefusal(result) ? result.refusal : null;
 }
 
-const leg = (role: TaxRemittanceLeg["role"], side: TaxRemittanceLeg["side"], units: bigint): TaxRemittanceLeg => ({
+/** In cents, for readability; a leg carries ledger units, thousandths (ADR-0540). */
+const leg = (role: TaxRemittanceLeg["role"], side: TaxRemittanceLeg["side"], cents: bigint): TaxRemittanceLeg => ({
   role,
   side,
-  units,
+  units: cents * 10n,
 });
 
 function balance(legs: readonly TaxRemittanceLeg[]): bigint {
@@ -190,6 +191,14 @@ describe("planTaxRemittance: the postings", () => {
     expect(
       plan({ output_tax: "0", input_tax: "50.00", net_payable: "-50.00", credit_disposition: "carried_forward" }).legs,
     ).toEqual([]);
+  });
+
+  it("keeps a KWD return's fils: no rounding to two places", () => {
+    expect(plan({ output_tax: "12.345", input_tax: "2.340", net_payable: "10.005" }).legs).toEqual([
+      { role: "output", side: "debit", units: 12345n },
+      { role: "input", side: "credit", units: 2340n },
+      { role: "cash", side: "credit", units: 10005n },
+    ]);
   });
 
   it("is exact in cents: no double arithmetic", () => {

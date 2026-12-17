@@ -19,7 +19,7 @@ export const PROJECT_ENTITY: Entity = {
     },
     { name: "start_date", type: { kind: "date" } },
     { name: "end_date", type: { kind: "date" } },
-    { name: "budget", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, classification: "commercial_sensitive" },
+    { name: "budget", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, classification: "commercial_sensitive" },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
   ],
   indexes: [{ fields: ["state", "manager_id"] }],

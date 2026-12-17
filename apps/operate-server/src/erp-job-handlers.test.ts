@@ -288,8 +288,8 @@ describe("depreciation handler", () => {
     const lines = (await h.store.listPage(TENANT, "JournalLine", { filters: [], sort: [], limit: 10, cursor: null })).records;
     expect(lines.map((l) => [l["ledger_account_id"], l["debit"], l["credit"]]).sort()).toEqual(
       [
-        [cr["id"], "0.00", "100.00"],
-        [dr["id"], "100.00", "0.00"],
+        [cr["id"], "0.000", "100.000"],
+        [dr["id"], "100.000", "0.000"],
       ].sort(),
     );
     expect(await h.run("erp-core-depreciation-run")).toEqual({
@@ -507,9 +507,9 @@ describe("inventory reorder handler", () => {
     });
     const drafts = (await h.store.listPage(TENANT, "PurchaseOrder", { filters: [{ field: "state", value: "draft" }], sort: [], limit: 10, cursor: null })).records;
     expect(drafts).toHaveLength(1);
-    expect(drafts[0]).toMatchObject({ vendor_id: "v1", currency: "EUR", total: "125.00" });
+    expect(drafts[0]).toMatchObject({ vendor_id: "v1", currency: "EUR", total: "125.000" });
     const line = (await h.store.listPage(TENANT, "PurchaseOrderLine", { filters: [{ field: "purchase_order_id", value: drafts[0]!["id"] as string }], sort: [], limit: 10, cursor: null })).records[0];
-    expect(line).toMatchObject({ quantity: "50.000", unit_price: "2.5000", line_total: "125.00" });
+    expect(line).toMatchObject({ quantity: "50.000", unit_price: "2.5000", line_total: "125.000" });
     const again = await h.run("erp-core-inventory-reorder");
     expect(again).toMatchObject({ status: "completed", output: { already_on_order: 1, no_supplier_history: 1 } });
   });
@@ -531,7 +531,7 @@ describe("sales order to invoice handler", () => {
     const result = await h.run("erp-core-sales-order-to-invoice", { jobKind: "event", input: { id: so["id"] } });
     expect(result).toEqual({ status: "completed", output: { invoices_created: 1, lines_created: 2, sales_order_invoiced: 1 } });
     const inv = (await h.store.listPage(TENANT, "Invoice", { filters: [], sort: [], limit: 10, cursor: null })).records[0];
-    expect(inv).toMatchObject({ state: "draft", subtotal: "50.00", tax_total: "5.00", total: "55.00", due_date: "2026-03-31" });
+    expect(inv).toMatchObject({ state: "draft", subtotal: "50.000", tax_total: "5.000", total: "55.000", due_date: "2026-03-31" });
     expect((await h.store.get(TENANT, "SalesOrder", so["id"] as string))?.["state"]).toBe("invoiced");
     const again = await h.run("erp-core-sales-order-to-invoice", { jobKind: "event", input: { id: so["id"] } });
     expect(again).toEqual({ status: "completed", output: { already_invoiced: 1 } });

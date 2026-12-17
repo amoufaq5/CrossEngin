@@ -1,3 +1,5 @@
+import { renderMoney } from "@crossengin/operate-runtime";
+
 /**
  * Suggested ways to spread a payment already recorded by hand over several bank statement lines
  * (ADR-0509): one payment the bank booked as two or three credits on different days, or across two
@@ -127,9 +129,8 @@ export interface SuggestPaymentSpreadsResult {
 }
 
 function render(c: bigint): string {
-  const neg = c < 0n;
-  const abs = neg ? -c : c;
-  return `${neg ? "-" : ""}${(abs / 100n).toString()}.${(abs % 100n).toString().padStart(2, "0")}`;
+  // Ledger units (thousandths, ADR-0540): two places for a whole cent, three for a fils.
+  return renderMoney(c);
 }
 
 const DAY_MS = 86_400_000;

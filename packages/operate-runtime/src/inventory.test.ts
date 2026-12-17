@@ -193,10 +193,12 @@ describe("exact arithmetic", () => {
     expect(toUnits(null, 3)).toBeNull();
   });
 
-  it("extends a standard cost by a quantity in exact cents", () => {
-    // 10.0050 × 3.333 = 33.3466665 → 33.35
-    expect(extendedCents(100050n, 3333n, 4)).toBe(3335n);
-    expect(extendedCents(100050n, -3333n, 4)).toBe(-3335n);
+  it("extends a standard cost by a quantity to the currency's minor unit, in thousandths", () => {
+    // 10.0050 × 3.333 = 33.3466665 → USD 33.35, KWD 33.347, JPY 33
+    expect(extendedCents(100050n, 3333n, 4, 10n)).toBe(33350n);
+    expect(extendedCents(100050n, -3333n, 4, 10n)).toBe(-33350n);
+    expect(extendedCents(100050n, 3333n, 4, 1n)).toBe(33347n);
+    expect(extendedCents(100050n, 3333n, 4, 1000n)).toBe(33000n);
   });
 
   it("reads a movement's direction from its type and an adjustment's from its sign", () => {

@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto";
 
 import { parseCsv } from "@crossengin/migration";
+import {
+  currencyMinorUnits,
+  isWholeQuantum,
+  moneyUnits,
+  quantumOfCurrency,
+  renderMoney,
+} from "@crossengin/operate-runtime";
 
 /**
  * Bank statement files (ADR-0504): the three forms a bank exports a statement in, read into one
@@ -71,20 +78,27 @@ function date(raw: string, where: string): string {
   return d;
 }
 
-/** An unsigned decimal with at most two places, as integer cents. */
+/**
+ * An unsigned decimal with at most three places — a fils of KWD, BHD or OMR (ADR-0540) — as ledger
+ * units (thousandths). Whether the places fit the line's own currency is `finish`'s question, asked
+ * once the currency is known.
+ */
 function cents(raw: string, where: string): bigint {
-  const m = /^(\d{1,15})(?:\.(\d{1,2}))?$/.exec(raw.trim());
+  const m = /^(\d{1,15})(?:\.(\d{1,3}))?$/.exec(raw.trim());
   if (m === null)
     throw new BankStatementUnreadable(
-      `${where}: the amount is not a decimal with at most two places`,
+      `${where}: the amount is not a decimal with at most three places`,
     );
-  return BigInt(m[1] ?? "0") * 100n + BigInt((m[2] ?? "").padEnd(2, "0"));
+  return BigInt(m[1] ?? "0") * 1000n + BigInt((m[2] ?? "").padEnd(3, "0"));
 }
 
+/**
+ * Ledger units as the amount text a line carries: two places for a whole cent, three otherwise —
+ * which keeps every two-decimal line spelled exactly as before, so a re-import of a line with no bank
+ * reference reproduces the content fingerprint it was first stored under.
+ */
 function renderCents(c: bigint): string {
-  const neg = c < 0n;
-  const abs = neg ? -c : c;
-  return `${neg ? "-" : ""}${(abs / 100n).toString()}.${(abs % 100n).toString().padStart(2, "0")}`;
+  return renderMoney(c);
 }
 
 function clean(text: string | null | undefined, max: number): string | null {
@@ -148,7 +162,20 @@ function finish(
   const ids = new Set<string>();
   const lines: ParsedBankLine[] = [];
   let duplicatesInFile = 0;
-  for (const l of raw) {
+  for (const [i, l] of raw.entries()) {
+    // A line's amount must be a whole minor unit of its own currency (ADR-0540): a USD line of
+    // 10.005 or a JPY line of 1.50 is a file the bank did not produce, and storing it would hand the
+    // matching a figure no document in that currency can equal. Refused whole, as any unreadable line is.
+    const lineCurrency = l.currency ?? currency;
+    if (lineCurrency !== null) {
+      const units = moneyUnits(l.amount);
+      if (units !== null && !isWholeQuantum(units, quantumOfCurrency(lineCurrency))) {
+        throw new BankStatementUnreadable(
+          `line ${(i + 1).toString()}: the amount ${l.amount} is finer than ${lineCurrency}'s ` +
+            `${currencyMinorUnits(lineCurrency).toString()} decimal places`,
+        );
+      }
+    }
     if (ids.has(l.externalId)) {
       duplicatesInFile += 1;
       continue;
@@ -251,7 +278,7 @@ export function parseCamt053(xml: string): ParsedStatement {
 // ---- MT940 ----------------------------------------------------------------------------------------
 
 const MT940_61 =
-  /^(\d{2})(\d{2})(\d{2})(\d{4})?(RC|RD|C|D)([A-Z])?(\d{1,15}),(\d{0,2})([NFS][A-Z0-9]{3})([^/\r\n]*)(?:\/\/([^\r\n]*))?/;
+  /^(\d{2})(\d{2})(\d{2})(\d{4})?(RC|RD|C|D)([A-Z])?(\d{1,15}),(\d{0,3})([NFS][A-Z0-9]{3})([^/\r\n]*)(?:\/\/([^\r\n]*))?/;
 
 function mt940Date(yymmdd: [string, string, string], where: string): string {
   const [yy, mm, dd] = yymmdd;
@@ -310,7 +337,7 @@ export function parseMt940(input: string): ParsedStatement {
       }
       const mark = m[5] ?? "";
       const credit = mark === "C" || mark === "RD";
-      const c = BigInt(m[7] ?? "0") * 100n + BigInt((m[8] ?? "").padEnd(2, "0"));
+      const c = BigInt(m[7] ?? "0") * 1000n + BigInt((m[8] ?? "").padEnd(3, "0"));
       const amount = renderCents(credit ? c : -c);
       const customerRef = (m[10] ?? "").trim();
       const bankRef = clean(m[11], 120);

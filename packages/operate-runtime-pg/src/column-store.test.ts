@@ -21,6 +21,7 @@ import {
   decimalSpecFromSqlType,
   ENCRYPTED_COLUMN_TYPE_SQL,
   EncryptedColumnNotCiphertext,
+  NUMERIC_COLUMN_TYPE_SQL,
   BootDdlStopped,
   UNIQUE_INDEX_REFUSAL_CAUSES,
   describeBootDdlStatement,
@@ -37,6 +38,7 @@ import {
   COLUMN_SCHEMA_AUTHORITY_PROBE_MATCH,
   COLUMN_SCHEMA_OWNER_AUTHORITY_ROW,
 } from "./column-schema-provisioning.js";
+import { NumericColumnsNarrowerThanPlanned } from "./numeric-widening.js";
 import { SET_EXTRA_SETTING_SQL } from "./tenant-context.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
@@ -2086,5 +2088,45 @@ describe("ColumnMappedEntityStore — why a unique index was refused", () => {
     }
     expect(UNIQUE_INDEX_REFUSAL_CAUSES).toEqual(["duplicates", "timed_out", "other"]);
     expect(uniqueIndexRefusalCause("not an error")).toBe("other");
+  });
+});
+
+describe("ColumnMappedEntityStore — a money column at a coarser scale than planned (ADR-0540)", () => {
+  /** A fake whose `price` column is `numeric(11,1)` against a plan of `NUMERIC(12, 2)`, answered as an owner or not. */
+  function narrowPrice(owner: boolean): Captured {
+    const cap = capturePg();
+    const inner = cap.conn.query;
+    cap.conn.query = (async (sql: string, params?: readonly unknown[]) => {
+      if (sql.includes(COLUMN_SCHEMA_AUTHORITY_PROBE_MATCH) && !owner) {
+        return { rows: [{ ...COLUMN_SCHEMA_OWNER_AUTHORITY_ROW, role: "app", may_apply: false }], rowCount: 1 };
+      }
+      if (sql === NUMERIC_COLUMN_TYPE_SQL) {
+        cap.calls.push({ sql, params: params ?? [] });
+        return { rows: [{ table_name: "widget", column_name: "price", column_type: "numeric(11,1)" }], rowCount: 1 };
+      }
+      return inner(sql, params);
+    }) as PgConnection["query"];
+    return cap;
+  }
+
+  it("widens it as the owner, before any other DDL, and leaves a matching column alone", async () => {
+    const cap = narrowPrice(true);
+    await store(cap).ensureSchema();
+    const alter = cap.calls.findIndex((c) => c.sql.includes('ALTER COLUMN "price" TYPE NUMERIC(12, 2)'));
+    expect(alter).toBeGreaterThanOrEqual(0);
+    expect(cap.calls[alter]!.sql).toBe('ALTER TABLE "tenant_app"."widget" ALTER COLUMN "price" TYPE NUMERIC(12, 2);');
+    expect(cap.calls.findIndex((c) => /CREATE TABLE/.test(c.sql))).toBeGreaterThan(alter);
+  });
+
+  it("refuses on the verifying arm, naming the column and the statement, rather than round on write", async () => {
+    const err = await store(narrowPrice(false))
+      .ensureSchema()
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect(err).toBeInstanceOf(NumericColumnsNarrowerThanPlanned);
+    expect((err as NumericColumnsNarrowerThanPlanned).columns).toEqual(["tenant_app.widget.price (numeric(11,1) → NUMERIC(12, 2))"]);
+    expect((err as Error).message).toContain("operate-server column-schema");
   });
 });

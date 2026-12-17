@@ -243,8 +243,16 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   ),
   "currency_invalid": badInput("A currency must be a three-letter code such as USD or EUR."),
   "currency_precision_unsupported": e(
-    "That currency uses more decimal places than the ledger can hold.",
-    "Currencies with more than two decimal places are not supported yet; use a supported currency.",
+    "That currency cannot be booked here: it has more than three decimal places, or no minor unit at all.",
+    "Use a circulating currency. The ledger holds up to three decimal places (such as KWD, BHD or OMR).",
+  ),
+  "currency_precision_mismatch": e(
+    "The decimal places you set do not match the currency's standard (ISO 4217) minor unit.",
+    "Set the decimal places to the currency's own: 3 for KWD, BHD, OMR and JOD, 0 for JPY, 2 for most others.",
+  ),
+  "amount_finer_than_currency": e(
+    "An amount has more decimal places than its currency has.",
+    "Enter it in the currency's own unit: whole cents for USD, whole fils for KWD, whole yen for JPY. It is refused rather than rounded.",
   ),
   "functional_amount_mismatch": badInput("A line's home-currency amount does not match its amount at its exchange rate."),
   "functional_currency_undeclared": e(

@@ -99,6 +99,13 @@ import {
   verifyUniqueIndexes,
   type UniqueIndexShortfall,
 } from "./column-schema-provisioning.js";
+import {
+  isLosslessNumericWidening,
+  NumericColumnsNarrowerThanPlanned,
+  numericNarrowerThanPlanned,
+  numericTypmod,
+  numericWideningSql,
+} from "./numeric-widening.js";
 
 /**
  * What `ensureSchema` did: applied the DDL (this session may), or verified a schema an owner had
@@ -258,6 +265,18 @@ export const ENCRYPTED_COLUMN_TYPE_SQL =
   "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid " +
   "JOIN pg_namespace n ON n.oid = c.relnamespace " +
   "WHERE n.nspname = $1 AND c.relname = ANY($2::text[]) AND a.attnum > 0 AND NOT a.attisdropped";
+
+/**
+ * The live type of every `numeric` column of the named tables (ADR-0540) — the widening's own read,
+ * kept apart from {@link ENCRYPTED_COLUMN_TYPE_SQL} so each probe is asked only when its question is.
+ */
+export const NUMERIC_COLUMN_TYPE_SQL =
+  "SELECT c.relname AS table_name, a.attname AS column_name, " +
+  "format_type(a.atttypid, a.atttypmod) AS column_type " +
+  "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid " +
+  "JOIN pg_namespace n ON n.oid = c.relnamespace " +
+  "WHERE n.nspname = $1 AND c.relname = ANY($2::text[]) AND a.attnum > 0 AND NOT a.attisdropped " +
+  "AND a.atttypid = 'numeric'::regtype";
 
 /** Postgres's unique-violation SQLSTATE. One spelling, named rather than inline. */
 const PG_UNIQUE_VIOLATION = "23505";
@@ -569,6 +588,19 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
       // that rules out skipping the already-satisfied statements.
       const probe = await probeColumnSchemaAuthority(this.conn, schema);
       await this.refuseUnencryptedColumns(schema);
+      // A money column the manifest now declares at a finer scale (ADR-0540) is widened here by the
+      // owner, losslessly, before anything else — or, for a session that only verifies, refused by
+      // name: serving it unwidened would round a fils to a cent on every write, silently.
+      const widenings = await this.numericWidenings(schema);
+      if (widenings.length > 0) {
+        if (probe.authority === "verifies") {
+          throw new NumericColumnsNarrowerThanPlanned(
+            widenings.map((w) => w.column),
+            widenings.map((w) => w.sql),
+          );
+        }
+        for (const w of widenings) await this.applyNamingStop(schema, w.sql);
+      }
       if (probe.authority === "verifies") {
         const shortfalls = await verifyColumnSchema(this.conn, this.plans, this.joinPlans);
         if (shortfalls.length > 0) throw new ColumnSchemaNotProvisioned(probe, schema, shortfalls);
@@ -647,6 +679,43 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
   /** The manifest's declared lookup indexes this store builds, and those it does not, with why. */
   declaredIndexPlan(): DeclaredIndexPlan {
     return this.declaredIndexes;
+  }
+
+  /**
+   * The planned decimal columns whose live type holds fewer decimals than the plan declares, with the
+   * statement that widens each (ADR-0540). Only a lossless widening is offered; a live column that
+   * is narrower in its integer digits as well is left to the additive migration's report, since
+   * widening it is not this function's decision. No query when nothing is planned as `NUMERIC`.
+   */
+  private async numericWidenings(schema: string): Promise<{ column: string; sql: string }[]> {
+    const wanted = new Map<string, Map<string, string>>();
+    for (const plan of this.plans.values()) {
+      const cols = plan.columns.filter((c) => !c.encryptAtRest && numericTypmod(c.sqlType) !== null);
+      if (cols.length > 0) wanted.set(plan.table, new Map(cols.map((c) => [c.column, c.sqlType])));
+    }
+    if (wanted.size === 0) return [];
+    const res = await this.conn.query<{ table_name: unknown; column_name: unknown; column_type: unknown }>(
+      NUMERIC_COLUMN_TYPE_SQL,
+      [schema, [...wanted.keys()]],
+    );
+    // The live types first, keyed by table and column; the comparison then walks the plan, so no
+    // step past this line can throw on a row (every value is a `String`).
+    const liveTypes = new Map(
+      res.rows.map((r) => [`${String(r.table_name)}\u0000${String(r.column_name)}`, String(r.column_type)] as const),
+    );
+    const out: { column: string; sql: string }[] = [];
+    for (const [table, columns] of wanted) {
+      for (const [column, want] of columns) {
+        const live = liveTypes.get(`${table}\u0000${column}`);
+        if (live === undefined) continue;
+        if (!numericNarrowerThanPlanned(live, want) || !isLosslessNumericWidening(live, want)) continue;
+        out.push({
+          column: `${schema}.${table}.${column} (${live} → ${want})`,
+          sql: numericWideningSql(`${quoteIdent(schema)}.${quoteIdent(table)}`, column, want),
+        });
+      }
+    }
+    return out.sort((a, b) => a.column.localeCompare(b.column));
   }
 
   /**

@@ -11,7 +11,8 @@ import {
 const line = (remaining: bigint, narrative = "", bookingDate = "2026-12-10"): CombineLine => ({
   lineId: "L",
   bookingDate,
-  remainingCents: remaining,
+  // Cents in these fixtures; the suggestion reads ledger units (thousandths, ADR-0540).
+  remainingCents: remaining * 10n,
   narrative,
 });
 
@@ -25,7 +26,7 @@ const pay = (
   reference: extra.reference ?? null,
   paidAt: extra.paidAt === undefined ? "2026-12-09" : extra.paidAt,
   partyId: extra.partyId === undefined ? "A" : extra.partyId,
-  unrecordedCents: cents,
+  unrecordedCents: cents * 10n,
   recordsLines: extra.recordsLines ?? new Set<string>(),
 });
 

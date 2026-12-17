@@ -42,7 +42,7 @@ export const ITEM_ENTITY: Entity = {
       type: { kind: "decimal", precision: 14, scale: 4, min: 0 },
       classification: "commercial_sensitive",
     },
-    { name: "list_price", type: { kind: "decimal", precision: 14, scale: 2, min: 0 } },
+    { name: "list_price", type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 } },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
     { name: "reorder_point", type: { kind: "decimal", precision: 14, scale: 3, min: 0 } },
     { name: "reorder_quantity", type: { kind: "decimal", precision: 14, scale: 3, min: 0 } },

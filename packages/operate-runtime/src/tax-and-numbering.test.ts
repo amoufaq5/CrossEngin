@@ -117,7 +117,7 @@ describe("tax determination through the compiled server", () => {
     const id = await seed(h, "UK");
     expect((await h.call("invoice.send", { params: { id } })).status).toBe(200);
     const lines = await h.store.list(TENANT, "JournalLine");
-    expect(lines.find((l) => String(l["description"]).includes("(VAT)"))?.["credit"]).toBe("20.00");
+    expect(lines.find((l) => String(l["description"]).includes("(VAT)"))?.["credit"]).toBe("20.000"); // money is stored to three decimals (ADR-0540)
     const cents = (k: string) => lines.reduce((s, l) => s + Math.round(Number(l[k] ?? 0) * 100), 0);
     expect(cents("debit")).toBe(cents("credit"));
   });
@@ -141,7 +141,7 @@ describe("tax determination through the compiled server", () => {
     // per-code line exists.
     const lines = await h.store.list(TENANT, "JournalLine");
     expect(lines.some((l) => String(l["description"]).includes("(VAT)"))).toBe(false);
-    expect(lines.find((l) => l["description"] === "Invoice — tax payable")?.["credit"]).toBe("20.00");
-    expect(lines.find((l) => l["description"] === "Invoice — revenue")?.["credit"]).toBe("100.00");
+    expect(lines.find((l) => l["description"] === "Invoice — tax payable")?.["credit"]).toBe("20.000");
+    expect(lines.find((l) => l["description"] === "Invoice — revenue")?.["credit"]).toBe("100.000");
   });
 });

@@ -26,12 +26,12 @@ export const PRODUCT_ENTITY: Entity = {
     { name: "barcode", type: { kind: "text", maxLength: 64 } },
     {
       name: "unit_price",
-      type: { kind: "decimal", precision: 12, scale: 2, min: 0 },
+      type: { kind: "decimal", precision: 13, scale: 3, money: "functional", min: 0 },
       required: true,
     },
     {
       name: "unit_cost",
-      type: { kind: "decimal", precision: 12, scale: 2, min: 0 },
+      type: { kind: "decimal", precision: 13, scale: 3, money: "functional", min: 0 },
       required: true,
       // Wholesale cost is a competitive secret — redacted from cashiers by default.
       classification: "commercial_sensitive",
@@ -117,7 +117,7 @@ export const SALES_ORDER_ENTITY: Entity = {
     { name: "customer_email", type: { kind: "email" }, classification: "pii" },
     {
       name: "total",
-      type: { kind: "decimal", precision: 14, scale: 2, min: 0 },
+      type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 },
       required: true,
       default: { kind: "literal", value: 0 },
     },
@@ -151,12 +151,12 @@ export const ORDER_LINE_ENTITY: Entity = {
     },
     {
       name: "unit_price",
-      type: { kind: "decimal", precision: 12, scale: 2, min: 0 },
+      type: { kind: "decimal", precision: 13, scale: 3, money: "transaction", min: 0 },
       required: true,
     },
     {
       name: "line_total",
-      type: { kind: "decimal", precision: 14, scale: 2, min: 0 },
+      type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 },
       required: true,
     },
   ],

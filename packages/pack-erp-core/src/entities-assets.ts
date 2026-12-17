@@ -17,7 +17,7 @@ export const FIXED_ASSET_ENTITY: Entity = {
     },
     { name: "ledger_account_id", type: { kind: "reference", target: "LedgerAccount" }, indexed: true },
     { name: "acquisition_date", type: { kind: "date" }, required: true },
-    { name: "acquisition_cost", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true, classification: "commercial_sensitive" },
+    { name: "acquisition_cost", type: { kind: "decimal", precision: 17, scale: 3, money: "functional", min: 0 }, required: true, classification: "commercial_sensitive" },
     {
       name: "depreciation_method",
       type: { kind: "enum", values: ["straight_line", "declining_balance", "units_of_production", "none"] },
@@ -25,7 +25,7 @@ export const FIXED_ASSET_ENTITY: Entity = {
       default: { kind: "literal", value: "straight_line" },
     },
     { name: "useful_life_months", type: { kind: "integer", min: 0 } },
-    { name: "salvage_value", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, classification: "commercial_sensitive" },
+    { name: "salvage_value", type: { kind: "decimal", precision: 17, scale: 3, money: "functional", min: 0 }, classification: "commercial_sensitive" },
     {
       name: "state",
       type: { kind: "enum", values: ["in_service", "under_maintenance", "retired", "disposed"] },
@@ -65,7 +65,7 @@ export const MAINTENANCE_ORDER_ENTITY: Entity = {
     },
     { name: "scheduled_date", type: { kind: "date" }, indexed: true },
     { name: "completed_at", type: { kind: "datetime" } },
-    { name: "cost", type: { kind: "decimal", precision: 14, scale: 2, min: 0 }, classification: "commercial_sensitive" },
+    { name: "cost", type: { kind: "decimal", precision: 15, scale: 3, money: "functional", min: 0 }, classification: "commercial_sensitive" },
     { name: "description", type: { kind: "long_text" } },
   ],
   indexes: [{ fields: ["state", "scheduled_date"] }, { fields: ["fixed_asset_id"] }],

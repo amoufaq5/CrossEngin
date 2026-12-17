@@ -172,7 +172,7 @@ describe("the period-close revaluation of a bill (ADR-0441 Q5)", () => {
     const lines = await closeJune(h);
     // EUR 100 carried at 110.00 and owed at 120.00: a loss of 10.00 on the payable.
     expect(lines.map((l) => [l["ledger_account_id"], net(l)]).sort()).toEqual(
-      [["accounts_payable", -1000n], ["unrealized_fx_gain_loss", 1000n]].sort(),
+      [["accounts_payable", -10000n], ["unrealized_fx_gain_loss", 10000n]].sort(), // thousandths
     );
   });
 

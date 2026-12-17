@@ -2,6 +2,7 @@ import { qualifyTable, quoteIdent } from "@crossengin/kernel/ddl";
 import type { PgConnection } from "@crossengin/kernel-pg";
 
 import type { ColumnMapping, EntityTablePlan, JoinTablePlan } from "./column-plan.js";
+import { isLosslessNumericWidening, numericWideningSql } from "./numeric-widening.js";
 
 /**
  * One column as Postgres currently has it. `formattedType` is `format_type`'s
@@ -130,6 +131,7 @@ export function storedTypeOf(mapping: ColumnMapping): string {
 
 export const TENANT_SCHEMA_CHANGE_KINDS = [
   "column_type_change",
+  "numeric_widening",
   "column_encryption_change",
   "not_null_tightening",
   "not_null_relaxation",
@@ -204,6 +206,20 @@ function entityChangesFor(plan: EntityTablePlan, live: ReadonlyMap<string, LiveC
           : `the column is encrypted (bytea) but the manifest no longer classifies it for encryption; the existing rows would have to be decrypted first`,
         blocking: true,
         sql: null,
+      });
+      continue;
+    }
+
+    // A money column widened to a finer scale (ADR-0540) holds every existing value exactly, so it is
+    // applied rather than reported: not blocking, and `applyTenantManifestSchema` runs its SQL.
+    if (want !== null && want !== existing.formattedType && isLosslessNumericWidening(existing.formattedType, wantRaw)) {
+      out.push({
+        kind: "numeric_widening",
+        table: plan.table,
+        column: mapping.column,
+        detail: `declared ${wantRaw}, live ${existing.formattedType}: widened losslessly so a finer minor unit is stored exactly`,
+        blocking: false,
+        sql: numericWideningSql(qualified, mapping.column, wantRaw),
       });
       continue;
     }

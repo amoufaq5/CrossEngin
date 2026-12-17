@@ -1,21 +1,27 @@
 import { describe, expect, it } from "vitest";
 
-import { fromCents, guessFormat, splitArithmetic, toCents, widerSearchCouldHelp, type LineMatchOptions } from "./bank-statements";
+import { fromUnits, guessFormat, splitArithmetic, toUnits, widerSearchCouldHelp, type LineMatchOptions } from "./bank-statements";
 
 describe("split arithmetic", () => {
-  it("reads amounts to the cent and refuses anything else", () => {
-    expect(toCents("12.3")).toBe(1230);
-    expect(toCents(" 100 ")).toBe(10000);
-    expect(toCents("1.234")).toBeNull();
-    expect(toCents("-5")).toBeNull();
-    expect(fromCents(1230)).toBe("12.30");
-    expect(fromCents(-5)).toBe("-0.05");
+  it("reads amounts to the fils (ADR-0540) and refuses anything else", () => {
+    expect(toUnits("12.3")).toBe(12300);
+    expect(toUnits(" 100 ")).toBe(100000);
+    expect(toUnits("1.234")).toBe(1234);
+    expect(toUnits("1.2345")).toBeNull();
+    expect(toUnits("-5")).toBeNull();
+    expect(fromUnits(12300)).toBe("12.30");
+    expect(fromUnits(-50)).toBe("-0.05");
+    expect(fromUnits(1234)).toBe("1.234");
+  });
+
+  it("keeps a three-decimal line's running figure instead of reading it as zero", () => {
+    expect(splitArithmetic(true, "100.105", ["60.100", "40.005"], "")).toEqual({ valid: true, net: 100105, left: 0 });
   });
 
   it("counts a fee against money in and on top of money out, as the server does", () => {
-    expect(splitArithmetic(true, "98.00", ["100.00"], "2.00")).toEqual({ valid: true, net: 9800, left: 0 });
-    expect(splitArithmetic(false, "102.00", ["100.00"], "2.00")).toEqual({ valid: true, net: 10200, left: 0 });
-    expect(splitArithmetic(true, "300.00", ["100.00", "150.00"], "")).toEqual({ valid: true, net: 25000, left: 5000 });
+    expect(splitArithmetic(true, "98.00", ["100.00"], "2.00")).toEqual({ valid: true, net: 98000, left: 0 });
+    expect(splitArithmetic(false, "102.00", ["100.00"], "2.00")).toEqual({ valid: true, net: 102000, left: 0 });
+    expect(splitArithmetic(true, "300.00", ["100.00", "150.00"], "")).toEqual({ valid: true, net: 250000, left: 50000 });
     expect(splitArithmetic(true, "300.00", ["100.00", "x"], "").valid).toBe(false);
     expect(splitArithmetic(true, "10.00", ["2.00"], "2.00").valid).toBe(false);
   });

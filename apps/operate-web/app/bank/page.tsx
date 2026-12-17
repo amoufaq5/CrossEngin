@@ -10,7 +10,7 @@ import {
   guessFormat,
   importStatement,
   listBankAccounts,
-  fromCents,
+  fromUnits,
   linkPayment,
   spreadPayment,
   combinePayments,
@@ -20,7 +20,7 @@ import {
   widerSearchCouldHelp,
   recordSplit,
   splitArithmetic,
-  toCents,
+  toUnits,
   SUGGESTION_KIND_LABEL,
   type BankAccount,
   type BankLine,
@@ -182,12 +182,12 @@ function SplitEditor({
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
             <span className={figures.left < 0 ? "text-red-600" : "text-ink-muted"}>
-              Records {fromCents(figures.net)} of the {options.remaining} left on the line
+              Records {fromUnits(figures.net)} of the {options.remaining} left on the line
               {figures.left === 0
                 ? " — all of it."
                 : figures.left > 0
-                  ? `; ${fromCents(figures.left)} would still be left.`
-                  : `, ${fromCents(-figures.left)} too much.`}
+                  ? `; ${fromUnits(figures.left)} would still be left.`
+                  : `, ${fromUnits(-figures.left)} too much.`}
             </span>
             <button
               type="button"
@@ -558,12 +558,12 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                           {p.wouldRecord !== undefined ? ` · links ${p.wouldRecord} here` : ""}
                           {p.fillsLine
                             ? ""
-                            : ` · leaves ${fromCents((toCents(options.remaining) ?? 0) - (toCents(p.wouldRecord ?? p.net) ?? 0))} of the line`}
+                            : ` · leaves ${fromUnits((toUnits(options.remaining) ?? 0) - (toUnits(p.wouldRecord ?? p.net) ?? 0))} of the line`}
                           {p.spreads === true &&
                           p.unrecorded !== undefined &&
                           p.wouldRecord !== undefined &&
                           p.unrecorded !== p.wouldRecord
-                            ? ` · ${fromCents((toCents(p.unrecorded) ?? 0) - (toCents(p.wouldRecord) ?? 0))} of the payment left for another line`
+                            ? ` · ${fromUnits((toUnits(p.unrecorded) ?? 0) - (toUnits(p.wouldRecord) ?? 0))} of the payment left for another line`
                             : ""}
                         </span>
                         {p.referenceMatches && (

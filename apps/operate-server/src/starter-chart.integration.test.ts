@@ -279,8 +279,8 @@ describe("an invoice on erp-core, with and without the starter chart", () => {
     expect(sent).toMatchObject({ kind: "written", status: 200 });
     const lines = await h.rowsOf("JournalLine");
     expect(lines).toHaveLength(2);
-    const debit = lines.find((l) => l["debit"] === "100.00");
-    const credit = lines.find((l) => l["credit"] === "100.00");
+    const debit = lines.find((l) => l["debit"] === "100.000");
+    const credit = lines.find((l) => l["credit"] === "100.000");
     expect(debit?.["ledger_account_id"]).toBe(byCode.get("1100"));
     expect(credit?.["ledger_account_id"]).toBe(byCode.get("4000"));
   });

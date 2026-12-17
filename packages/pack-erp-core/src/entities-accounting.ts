@@ -206,9 +206,9 @@ export const TAX_RETURN_ENTITY: Entity = {
     },
     { name: "period_start", type: { kind: "date" }, required: true },
     { name: "period_end", type: { kind: "date" }, required: true },
-    { name: "output_tax", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true, default: { kind: "literal", value: 0 } },
-    { name: "input_tax", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true, default: { kind: "literal", value: 0 } },
-    { name: "net_payable", type: { kind: "decimal", precision: 16, scale: 2 }, required: true, default: { kind: "literal", value: 0 } },
+    { name: "output_tax", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
+    { name: "input_tax", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
+    { name: "net_payable", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction" }, required: true, default: { kind: "literal", value: 0 } },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
     {
       name: "state",

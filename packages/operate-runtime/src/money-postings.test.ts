@@ -83,9 +83,15 @@ function errorOf(out: HandlerOutput): [number, string] | null {
   return out.kind === "json" ? [out.status, String((out.body as { error?: string }).error)] : null;
 }
 
-/** Units of a field, exactly. */
+/**
+ * A field in exact **cents**. Every currency these tests post in has two decimals, so every amount is
+ * a whole cent; the ledger's own unit is the thousandth since ADR-0540, and a fils here would be a
+ * defect, so it throws rather than truncating.
+ */
 function u(v: unknown): bigint {
-  return moneyUnits(v) ?? 0n;
+  const units = moneyUnits(v) ?? 0n;
+  if (units % 10n !== 0n) throw new Error(`not a whole cent: ${String(v)}`);
+  return units / 10n;
 }
 
 /**
@@ -110,8 +116,9 @@ async function assertLedgerSound(h: Harness): Promise<void> {
       const rate = parseDecimal(l["fx_rate"] ?? 1)!;
       for (const [amount, fn] of [["debit", "functional_debit"], ["credit", "functional_credit"]] as const) {
         if (u(l["debit"]) === 0n && u(l["credit"]) === 0n) continue; // a functional-only adjustment
-        const exact = multiplyDecimal(unitsToDecimal(u(l[amount])), rate);
-        expect(withinOneUnitAtScale(unitsToDecimal(u(l[fn])), exact, 2), `${entry} ${amount}@${String(l["fx_rate"])}`).toBe(true);
+        // In ledger units, which `unitsToDecimal` reads, rather than the cents `u` answers in.
+        const exact = multiplyDecimal(unitsToDecimal(moneyUnits(l[amount]) ?? 0n), rate);
+        expect(withinOneUnitAtScale(unitsToDecimal(moneyUnits(l[fn]) ?? 0n), exact, 2), `${entry} ${amount}@${String(l["fx_rate"])}`).toBe(true);
       }
     }
     for (const [cur, net] of perCurrency) expect(net, `${entry} in ${cur}`).toBe(0n);
@@ -446,30 +453,52 @@ describe("reversals reverse what stands, once", () => {
   });
 });
 
-describe("H-11: a currency finer than the ledger is refused, not rounded", () => {
-  it("refuses a three-decimal currency by name, and admits two and zero", async () => {
+describe("ADR-0540: a currency's decimal places are its ISO 4217 minor unit", () => {
+  it("admits KWD at three and JPY at zero, and refuses either declared at anything else by name", async () => {
     const h = harness();
-    const out = await h.call("currency.create", { body: { code: "KWD", name: "Kuwaiti dinar", decimal_places: 3 } });
-    expect(errorOf(out)).toEqual([422, "currency_precision_unsupported"]);
-    expect(await h.store.listPage(TENANT, "Currency", { filters: [], sort: [], limit: 10, cursor: null })).toMatchObject({ records: [] });
-    await h.ok("currency.create", { body: { code: "USD", name: "US dollar", decimal_places: 2 } });
+    await h.ok("currency.create", { body: { code: "KWD", name: "Kuwaiti dinar", decimal_places: 3 } });
     await h.ok("currency.create", { body: { code: "JPY", name: "Yen", decimal_places: 0 } });
-  });
-
-  it("refuses three decimal places spelled as a string, which the document store keeps as one", async () => {
-    const h = harness();
-    expect(errorOf(await h.call("currency.create", { body: { code: "KWD", name: "K", decimal_places: "3" } }))).toEqual([
+    await h.ok("currency.create", { body: { code: "USD", name: "US dollar", decimal_places: 2 } });
+    expect(errorOf(await h.call("currency.create", { body: { code: "BHD", name: "Bahraini dinar", decimal_places: 2 } }))).toEqual([
       422,
-      "currency_precision_unsupported",
+      "currency_precision_mismatch",
     ]);
-    await h.ok("currency.create", { body: { code: "EUR", name: "Euro", decimal_places: "2" } });
+    expect(errorOf(await h.call("currency.create", { body: { code: "EUR", name: "Euro", decimal_places: 0 } }))).toEqual([
+      422,
+      "currency_precision_mismatch",
+    ]);
   });
 
-  it("refuses raising an existing currency past the ledger's scale", async () => {
+  it("reads decimal places spelled as a string, which the document store keeps as one", async () => {
     const h = harness();
-    const c = await h.ok("currency.create", { body: { code: "BHD", name: "Bahraini dinar", decimal_places: 2 } });
-    const out = await h.call("currency.update", { params: { id: String(c.id) }, body: { decimal_places: 3 } });
-    expect(errorOf(out)).toEqual([422, "currency_precision_unsupported"]);
+    await h.ok("currency.create", { body: { code: "OMR", name: "Omani rial", decimal_places: "3" } });
+    expect(errorOf(await h.call("currency.create", { body: { code: "JOD", name: "J", decimal_places: "2" } }))).toEqual([
+      422,
+      "currency_precision_mismatch",
+    ]);
+  });
+
+  it("refuses a unit of account finer than the ledger, a code with no minor unit, and a private code at three", async () => {
+    const h = harness();
+    for (const [code, places] of [
+      ["CLF", 4],
+      ["XAU", 2],
+      ["XBT", 3],
+    ] as const) {
+      expect(errorOf(await h.call("currency.create", { body: { code, name: code, decimal_places: places } })), code).toEqual([
+        422,
+        "currency_precision_unsupported",
+      ]);
+    }
+    // A private code keeps the two places every amount had before.
+    await h.ok("currency.create", { body: { code: "XBT", name: "Private", decimal_places: 2 } });
+  });
+
+  it("refuses changing a currency's places away from ISO, and leaves its other fields editable", async () => {
+    const h = harness();
+    const c = await h.ok("currency.create", { body: { code: "BHD", name: "Bahraini dinar", decimal_places: 3 } });
+    const out = await h.call("currency.update", { params: { id: String(c.id) }, body: { decimal_places: 2 } });
+    expect(errorOf(out)).toEqual([422, "currency_precision_mismatch"]);
     await h.ok("currency.update", { params: { id: String(c.id) }, body: { name: "Dinar" } });
   });
 });

@@ -2,6 +2,7 @@
 // writes as the signed-in person on the server, so what they may import and match is the server's
 // answer; this module holds no copy of the rule.
 
+import { unitsText } from "@/lib/money";
 import { ApiError } from "@/lib/request-failure";
 import { handleUnauthorized } from "@/lib/unauthorized";
 
@@ -395,21 +396,24 @@ export function recordSplit(
 ): Promise<SplitResult> {
   return call("POST", `/api/v1/bank-statements/lines/${encodeURIComponent(lineId)}/match`, {
     allocations,
-    ...(fee !== "" && toCents(fee) !== 0 ? { fee } : {}),
+    ...(fee !== "" && toUnits(fee) !== 0 ? { fee } : {}),
   });
 }
 
-/** Hundredths from a "12.34"-style amount, or null when it is not one. */
-export function toCents(value: string): number | null {
-  const m = /^(\d{1,14})(?:\.(\d{1,2}))?$/.exec(value.trim());
+/**
+ * Ledger units (thousandths, ADR-0540) from an amount of up to three decimals — a fils of KWD, BHD or
+ * OMR — or null when it is not one. Whether the places fit the line's currency is the server's
+ * question; this only keeps a three-decimal line from reading as zero in the running sum.
+ */
+export function toUnits(value: string): number | null {
+  const m = /^(\d{1,14})(?:\.(\d{1,3}))?$/.exec(value.trim());
   if (m === null) return null;
-  return Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0"));
+  return Number(m[1]) * 1000 + Number((m[2] ?? "").padEnd(3, "0"));
 }
 
-export function fromCents(c: number): string {
-  const neg = c < 0;
-  const abs = Math.abs(c);
-  return `${neg ? "-" : ""}${Math.floor(abs / 100).toString()}.${(abs % 100).toString().padStart(2, "0")}`;
+/** Ledger units as amount text: two places for a whole cent, three otherwise (the server's rule). */
+export function fromUnits(units: number): string {
+  return unitsText(BigInt(Math.trunc(units)));
 }
 
 /**
@@ -423,9 +427,9 @@ export function splitArithmetic(
   amounts: readonly string[],
   fee: string,
 ): { readonly valid: boolean; readonly net: number; readonly left: number } {
-  const r = toCents(remaining) ?? 0;
-  const parsed = amounts.map(toCents);
-  const f = fee.trim() === "" ? 0 : toCents(fee);
+  const r = toUnits(remaining) ?? 0;
+  const parsed = amounts.map(toUnits);
+  const f = fee.trim() === "" ? 0 : toUnits(fee);
   if (f === null || parsed.some((a) => a === null || a <= 0))
     return { valid: false, net: 0, left: r };
   const gross = (parsed as number[]).reduce((s, a) => s + a, 0);

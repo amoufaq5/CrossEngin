@@ -9,7 +9,14 @@ import {
   withinOneUnitAtScale,
 } from "./decimal.js";
 import { drainList } from "./list-drain.js";
-import { LEDGER_MONEY_SCALE, unitsOf, unitsToNumber } from "./money.js";
+import {
+  currencyMinorUnits,
+  ISO_4217_NO_MINOR_UNIT,
+  isoMinorUnits,
+  MAX_SUPPORTED_MINOR_UNITS,
+  UNKNOWN_CURRENCY_MINOR_UNITS,
+} from "./currency-minor-units.js";
+import { LEDGER_MONEY_SCALE, renderMoney, unitsOf, unitsToNumber } from "./money.js";
 import {
   isAdjustmentPeriodCovering,
   periodLockedDetail,
@@ -66,23 +73,34 @@ export async function runWriteGuards(
 
 export interface CurrencyPrecisionGuardConfig {
   readonly currencyEntity?: string;
+  readonly codeField?: string;
   readonly decimalPlacesField?: string;
 }
 
 /**
- * Refuses a currency whose minor unit is finer than the ledger can hold.
+ * Holds a `Currency` row's `decimal_places` to its ISO 4217 minor unit (ADR-0540).
  *
- * Every money column a posting writes is `decimal(_, 2)` (`LEDGER_MONEY_SCALE`), so a currency
- * declaring three decimal places — KWD, BHD, OMR, JOD, TND — would have every amount silently rounded
- * to the hundredth on write, and the GL, the aging report and the WHT certificate would all agree on a
- * figure the currency does not have. Holding it would take a schema change to every money column
- * (and their CHECKs), which is a decision rather than a guard. Until then the honest answer is to
- * refuse to declare the currency at all, by name, rather than let `decimal_places` be a number
- * nothing reads. Only a value that is new or changed is refused, so a row stored before this guard
- * can still be read and deleted.
+ * Every money column stores three decimals and every posting rounds a figure to its own currency's
+ * minor unit, read from ISO 4217 (`currencyMinorUnits`) rather than from this row — a currency's
+ * minor unit is a fact about the currency, not a setting. So the row is refused when it would say
+ * otherwise, because a row reading `KWD, 2` beside a ledger posting fils would be a second, wrong
+ * answer a reader could trust:
+ *
+ * - an ISO code whose declared places differ from ISO's — **422 `currency_precision_mismatch`**,
+ *   naming the right value (`KWD` is 3, `JPY` is 0);
+ * - an ISO code with a minor unit finer than the ledger's three decimals (CLF, UYW, the two units of
+ *   account), or one ISO lists with none at all (XAU, XDR, …) — **422
+ *   `currency_precision_unsupported`**;
+ * - a code ISO does not list declaring anything but two places — also
+ *   `currency_precision_unsupported`, since such a code is posted at two decimals, which is what
+ *   every amount was before.
+ *
+ * Only a value that is new or changed is refused, so a row stored before this guard can still be
+ * read, edited in its other fields and deleted.
  */
 export function currencyPrecisionGuard(config: CurrencyPrecisionGuardConfig = {}): WriteGuard {
   const entity = config.currencyEntity ?? "Currency";
+  const codeField = config.codeField ?? "code";
   const field = config.decimalPlacesField ?? "decimal_places";
   return async (input) => {
     if (input.entity !== entity) return null;
@@ -94,15 +112,52 @@ export function currencyPrecisionGuard(config: CurrencyPrecisionGuardConfig = {}
       return Number.isFinite(n) ? n : null;
     };
     const declared = places(input.after[field]);
-    if (declared === null || declared <= LEDGER_MONEY_SCALE) return null;
-    if (input.operation === "update" && places(input.before?.[field]) === declared) return null;
+    const rawCode = input.after[codeField];
+    const code = typeof rawCode === "string" ? rawCode.trim().toUpperCase() : "";
+    if (
+      input.operation === "update" &&
+      places(input.before?.[field]) === declared &&
+      String(input.before?.[codeField] ?? "").trim().toUpperCase() === code
+    ) {
+      return null;
+    }
+    if (code.length === 0) return null;
+    if (ISO_4217_NO_MINOR_UNIT.has(code)) {
+      return {
+        status: 422,
+        error: "currency_precision_unsupported",
+        detail: `${code} has no minor unit in ISO 4217 (a metal, a unit of account or a testing code), so no amount can be posted in it`,
+      };
+    }
+    const iso = isoMinorUnits(code);
+    if (iso !== null && iso > MAX_SUPPORTED_MINOR_UNITS) {
+      return {
+        status: 422,
+        error: "currency_precision_unsupported",
+        detail:
+          `${code} has ${String(iso)} decimal places in ISO 4217, and this ledger holds money to ` +
+          `${String(LEDGER_MONEY_SCALE)}; every amount in it would be rounded on write`,
+      };
+    }
+    if (declared === null) return null;
+    if (iso !== null) {
+      if (declared === iso) return null;
+      return {
+        status: 422,
+        error: "currency_precision_mismatch",
+        detail:
+          `${field} is ${String(declared)}, and ${code} has ${String(iso)} decimal place${iso === 1 ? "" : "s"} in ` +
+          `ISO 4217; every ${code} amount is stored and posted to ${String(iso)}, so set ${field} to ${String(iso)}`,
+      };
+    }
+    if (declared === UNKNOWN_CURRENCY_MINOR_UNITS) return null;
     return {
       status: 422,
       error: "currency_precision_unsupported",
       detail:
-        `${field} is ${String(declared)}, and this deployment's ledger holds money to ` +
-        `${String(LEDGER_MONEY_SCALE)} decimal places; every amount in this currency would be rounded ` +
-        `on write. Currencies with a finer minor unit are not supported yet.`,
+        `${field} is ${String(declared)}, and ${code} is not an ISO 4217 code; a code ISO does not list is ` +
+        `posted to ${String(UNKNOWN_CURRENCY_MINOR_UNITS)} decimal places, so set ${field} to ` +
+        `${String(UNKNOWN_CURRENCY_MINOR_UNITS)} or use the currency's ISO code`,
     };
   };
 }
@@ -139,6 +194,12 @@ export interface JournalPostingGuardConfig {
    * guard wrong in *both* directions from one read.
    */
   readonly maxLines?: number;
+  /**
+   * The tenant's functional currency, whose minor unit a converted functional amount must be within
+   * one of its exact product (ADR-0540): a fils for KWD, a yen for JPY. Absent or unanswered, a
+   * cent — the tolerance every functional figure had before.
+   */
+  readonly resolveFunctionalCurrency?: (tenantId: string) => Promise<string | undefined>;
 }
 
 const DEFAULTS = {
@@ -402,17 +463,13 @@ export async function readAppliedToDocument(
 }
 
 /**
- * Rounding slack on the coverage comparison, in the document's currency.
+ * Whether completed payments cover a document's total — exactly, in ledger units.
  *
- * Shared by {@link settlementIsCovered}'s two readers, which is the point: the guard below and
- * `paymentApplicationEffect` ask the same question with opposite polarity, and two epsilons that
- * drifted apart would make a document simultaneously unmarkable by hand and auto-marked by the
- * effect — or neither.
- */
-export const APPLIED_PAYMENT_EPSILON = 0.005;
-
-/**
- * Whether completed payments cover a document's total, within {@link APPLIED_PAYMENT_EPSILON}.
+ * It used to allow a slack of 0.005 over doubles, which was half a cent: harmless when every amount
+ * was a whole cent, and wrong once a currency's minor unit is the fils (ADR-0540) — a KWD invoice
+ * short by 4 fils read as covered and was marked paid with the 4 fils still owed. The applied figure
+ * is summed in exact ledger units (`foldCompletedPayments`) and every amount is a whole number of
+ * them, so there is no rounding left for a slack to absorb.
  *
  * **One predicate with two readers at opposite polarity.** `paymentApplicationEffect` settles a
  * document when this is true; `settlementCoverageGuard` refuses to mark one settled when it is
@@ -428,7 +485,7 @@ export const APPLIED_PAYMENT_EPSILON = 0.005;
  * every write and read as a control.
  */
 export function settlementIsCovered(total: number, applied: number): boolean {
-  return applied + APPLIED_PAYMENT_EPSILON >= total;
+  return unitsOf(applied) >= unitsOf(total);
 }
 
 /**
@@ -532,7 +589,12 @@ export function journalPostingGuard(config: JournalPostingGuardConfig = {}): Wri
     const entryId = input.id ?? (typeof input.after["id"] === "string" ? (input.after["id"] as string) : null);
     if (entryId === null) return EMPTY_ENTRY;
     const filter: ListFilter = { field: c.lineEntryRefField, op: "eq", value: entryId };
-    const totals = new JournalTotals();
+    const declaredFunctional = config.resolveFunctionalCurrency
+      ? await config.resolveFunctionalCurrency(input.tenantId)
+      : undefined;
+    const totals = new JournalTotals(
+      declaredFunctional === undefined ? UNKNOWN_CURRENCY_MINOR_UNITS : currencyMinorUnits(declaredFunctional),
+    );
     // Folded page by page, so the guard holds running totals rather than the entry's rows: a
     // depreciation or payroll entry costs O(currencies) here whatever its size.
     const read = await drainList(
@@ -617,6 +679,8 @@ interface DebitCredit {
  * decimal is counted as unreadable and decides nothing.
  */
 class JournalTotals {
+  /** The functional currency's decimal places, which a converted line must agree to within one of. */
+  constructor(private readonly functionalPlaces: number) {}
   lines = 0;
   unreadable = 0;
   private readonly byCurrency = new Map<string, DebitCredit>();
@@ -680,7 +744,7 @@ class JournalTotals {
       const a = amount === undefined || amount === null ? DECIMAL_ZERO : parseDecimal(amount);
       const f = functional === undefined || functional === null ? DECIMAL_ZERO : parseDecimal(functional);
       if (a === null || f === null) continue; // `plus` counts these as unreadable and the entry is refused
-      if (withinOneUnitAtScale(f, multiplyDecimal(a, rate), 2)) continue;
+      if (withinOneUnitAtScale(f, multiplyDecimal(a, rate), this.functionalPlaces)) continue;
       if (this.misconversion === null) this.misconversion = { amount: a, rate, functional: f, count: 0 };
       this.misconversion.count += 1;
     }
@@ -696,7 +760,7 @@ class JournalTotals {
       error: "functional_amount_mismatch",
       detail:
         `a line's functional amount ${cents(m.functional)} is not its amount ${cents(m.amount)} at its ` +
-        `fx_rate ${renderDecimal(m.rate)} (${renderDecimal(product)}, to two places)${others}`,
+        `fx_rate ${renderDecimal(m.rate)} (${renderDecimal(product)}, to ${String(this.functionalPlaces)} places)${others}`,
     };
   }
 
@@ -1372,12 +1436,13 @@ export function settlementCoverageGuard(config: SettlementCoverageConfig): Write
     }
     if (settlementIsCovered(total, read.applied)) return null;
 
-    const open = Math.round((total - read.applied) * 100) / 100;
+    const places = currencyMinorUnits(input.after["currency"]);
+    const open = renderMoney(unitsOf(total) - unitsOf(read.applied), places);
     return {
       status: 422,
       error: "uncovered_settlement",
       detail:
-        `cannot leave ${c.noun} ${c.settledState} while ${open.toFixed(2)} of ${total.toFixed(2)} is` +
+        `cannot leave ${c.noun} ${c.settledState} while ${open} of ${renderMoney(unitsOf(total), places)} is` +
         ` still owed: ${c.remedy ?? "record the remaining payment"}`,
     };
   };

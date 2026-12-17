@@ -23,7 +23,7 @@ export const PROJECT_ENTITY: Entity = {
     { name: "name", type: { kind: "text", maxLength: 200 }, required: true, indexed: true },
     {
       name: "budget_amount",
-      type: { kind: "decimal", precision: 16, scale: 2, min: 0 },
+      type: { kind: "decimal", precision: 17, scale: 3, money: "functional", min: 0 },
       required: true,
       // Contract budget is competitively sensitive — redacted from a foreman by default.
       classification: "commercial_sensitive",
@@ -123,7 +123,7 @@ export const WORK_ORDER_ENTITY: Entity = {
     { name: "description", type: { kind: "long_text" }, required: true },
     {
       name: "cost_estimate",
-      type: { kind: "decimal", precision: 14, scale: 2, min: 0 },
+      type: { kind: "decimal", precision: 15, scale: 3, money: "functional", min: 0 },
       required: true,
       // Line-item bid cost is competitively sensitive.
       classification: "commercial_sensitive",

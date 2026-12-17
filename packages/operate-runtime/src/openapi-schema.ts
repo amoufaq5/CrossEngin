@@ -67,6 +67,23 @@ export const UNDESCRIBABLE_FIELD_KINDS: ReadonlyMap<PrimitiveFieldType["kind"], 
 ]);
 
 /**
+ * What a money field's figures mean (ADR-0540): stored to three decimals, and always a whole number
+ * of its currency's ISO 4217 minor unit — so a USD amount reads `10.500`, a KWD one `10.525` and a
+ * JPY one `1050.000`. The trailing zeros are the stored scale, not extra precision.
+ */
+function moneyFieldSentence(money: "transaction" | "functional"): string {
+  const which =
+    money === "transaction"
+      ? "the record's own `currency` (on a line, its document's)"
+      : "the tenant's functional currency";
+  return (
+    `A money amount in ${which}: always a whole number of that currency's ISO 4217 minor unit ` +
+    `(three decimals for KWD, BHD, OMR, JOD; two for USD; none for JPY), carried at the stored three ` +
+    `decimals.`
+  );
+}
+
+/**
  * What the server **emits** for each field kind.
  *
  * A total map over `PrimitiveFieldType["kind"]` — the fifth dispatcher over that union and the
@@ -108,7 +125,9 @@ export const FIELD_RESPONSE_SCHEMAS: {
     pattern: `^-?\\d+${t.scale > 0 ? `\\.\\d{${String(t.scale)}}` : ""}$`,
     description:
       `A canonical decimal string at scale ${String(t.scale)}, precision ${String(t.precision)} ` +
-      `(ADR-0332). Not a JSON number: parsing it as one is lossy.`,
+      `(ADR-0332). Not a JSON number: parsing it as one is lossy.` +
+      (t.money === undefined ? "" : ` ${moneyFieldSentence(t.money)}`),
+    ...(t.money === undefined ? {} : { "x-crossengin-money": t.money }),
   }),
   boolean: () => ({ type: "boolean" }),
   date: () => ({ type: "string", format: "date", pattern: "^\\d{4}-\\d{2}-\\d{2}$" }),
@@ -193,7 +212,12 @@ export const FIELD_REQUEST_SCHEMAS: {
     description:
       `A decimal at scale ${String(t.scale)}, precision ${String(t.precision)}. A JSON number, or ` +
       `a string — which is the form to send when the value has more precision than a double holds. ` +
-      `The response is always a canonical string at the declared scale.`,
+      `The response is always a canonical string at the declared scale.` +
+      (t.money === undefined
+        ? ""
+        : ` ${moneyFieldSentence(t.money)} A value finer than that minor unit is refused 422 ` +
+          `amount_finer_than_currency rather than rounded.`),
+    ...(t.money === undefined ? {} : { "x-crossengin-money": t.money }),
   }),
   datetime: () => ({
     type: "string",
