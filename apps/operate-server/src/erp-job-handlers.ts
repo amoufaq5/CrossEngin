@@ -3,6 +3,7 @@ import type { Manifest } from "@crossengin/kernel";
 import {
   approveClassTransitions,
   currencyMinorUnits,
+  exchangeRateSourceRank,
   functionalCurrencyOf,
   isApproveClassTransition,
   parseDecimal,
@@ -19,7 +20,14 @@ import {
 } from "@crossengin/operate-runtime";
 import type { JobHandlerContext, JobHandlerProvider, JobHandlerResult } from "@crossengin/workflow-runtime-pg";
 
-import { crossRate, FxRatesUnavailable, type FxRatesSource, type FxRatesSourceName } from "./fx-rates.js";
+import {
+  FxRatesUnavailable,
+  pegDrift,
+  resolveFxRate,
+  type FxRatesPlan,
+  type FxRatesSnapshot,
+  type FxRatesSourceName,
+} from "./fx-rates.js";
 
 /**
  * Real handlers for the `erp-core` job declarations whose work the shipped entities can express,
@@ -89,7 +97,7 @@ interface HandlerRequirements {
  */
 export const ERP_JOB_SOURCE_ABSENCES: Readonly<Record<string, string>> = Object.freeze({
   "erp-core-fx-rate-refresh":
-    "pulls daily rates from an outside source and none is configured; pass --fx-rates-source ecb to record the European Central Bank's reference rates",
+    "pulls daily rates from an outside source and none is configured; pass --fx-rates-source ecb to record the European Central Bank's reference rates, and --fx-rates-source openexchangerates (with OPENEXCHANGERATES_APP_ID) for the currencies the ECB does not quote",
 });
 
 /** What a handler in this module actually performs, where its declaration promises more. */
@@ -108,7 +116,7 @@ const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freez
   "erp-core-fx-rate-refresh": {
     fields: {
       Currency: ["code", "is_active"],
-      ExchangeRate: ["from_currency_id", "to_currency_id", "rate_type", "rate_date", "rate", "source"],
+      ExchangeRate: ["from_currency_id", "to_currency_id", "rate_type", "rate_date", "rate", "source", "basis"],
     },
     transitions: [],
     creates: ["ExchangeRate"],
@@ -185,10 +193,10 @@ export interface ErpJobCoverageOptions {
    */
   readonly segregationOfDuties: boolean;
   /**
-   * `--fx-rates-source`: which outside source the rate refresh reads, or null for none. Required, so
+   * `--fx-rates-source`: which outside sources the rate refresh reads, empty for none. Required, so
    * a caller cannot serve the refresh without saying where its rates come from.
    */
-  readonly fxRatesSource: FxRatesSourceName | null;
+  readonly fxRatesSources: readonly FxRatesSourceName[];
 }
 
 /**
@@ -219,7 +227,7 @@ export function erpJobCoverage(
       continue;
     }
     const sourceAbsence = ERP_JOB_SOURCE_ABSENCES[jobId];
-    if (sourceAbsence !== undefined && options.fxRatesSource === null) {
+    if (sourceAbsence !== undefined && options.fxRatesSources.length === 0) {
       declined.push({ jobId, reason: sourceAbsence });
       continue;
     }
@@ -310,8 +318,8 @@ export interface ErpJobProvidersInput {
    */
   readonly tenantStanding: TenantStandingReader;
   readonly settings: SettingsStore;
-  /** The rates source the refresh reads; null when `--fx-rates-source` names none. */
-  readonly fxRates: FxRatesSource | null;
+  /** The rates sources and pegs the refresh reads; null when `--fx-rates-source` names none. */
+  readonly fxRates: FxRatesPlan | null;
   readonly now?: () => Date;
 }
 
@@ -320,7 +328,7 @@ interface Run {
   readonly access: TenantEntityAccess;
   readonly at: Date;
   readonly settings: SettingsStore;
-  readonly fxRates: FxRatesSource | null;
+  readonly fxRates: FxRatesPlan | null;
   readonly tally: Tally;
 }
 
@@ -500,18 +508,29 @@ async function readAll(run: Run, entity: string, filters: readonly ListFilter[],
   return run.access.readAll(entity, { filters }, { ceiling: JOB_READ_CEILING, computing });
 }
 
-// ---- exchange rates (ADR-0503) -------------------------------------------------------------------
+// ---- exchange rates (ADR-0503, ADR-0541) --------------------------------------------------------
 
 /**
- * Records the source's latest rate from each of the tenant's active currencies into its functional
- * currency (`defaults.currency`), as a `spot` `ExchangeRate` dated the **source's** date — the row
- * shape `resolvePostingRate` and the FX revaluation read (document currency → functional, latest
- * `rate_date` on or before). Only a date with no rate for that pair is written: a rate a person
- * entered for the day wins, and a re-run writes nothing twice, which is the marker this handler is
- * idempotent by. A currency the source does not quote is listed in the output and never derived.
+ * Records the latest rate from each of the tenant's active currencies into its functional currency
+ * (`defaults.currency`), as a `spot` `ExchangeRate` dated the **source's** date — the row shape
+ * `resolvePostingRate` and the FX revaluation read (document currency → functional, latest
+ * `rate_date` on or before, highest-ranked source on that date).
+ *
+ * Which figure: `resolveFxRate` — a market quote from the first configured source that quotes the
+ * pair, else a derivation through a declared US-dollar peg, recorded `source: "peg"` with its inputs
+ * in `basis`. Whether to write it: only when the pair's date holds no rate of equal or higher rank
+ * (`EXCHANGE_RATE_SOURCE_PRECEDENCE`), so a rate a person entered for the day wins, a market rate is
+ * added beside a peg derivation for the same date (and the lookup then prefers it), and a re-run
+ * writes nothing twice. A currency nothing quotes is listed in the output and never derived.
+ *
+ * Every configured source is read before anything is written, and one that cannot be read fails the
+ * run: writing the others' figures would record pairs from a lower-precedence source that the missing
+ * one would have answered.
  */
 async function fxRateRefresh(run: Run): Promise<JobHandlerResult | null> {
-  if (run.fxRates === null) return failed("rates_source_unconfigured", "no --fx-rates-source is configured", false);
+  if (run.fxRates === null || run.fxRates.sources.length === 0) {
+    return failed("rates_source_unconfigured", "no --fx-rates-source is configured", false);
+  }
   const currencies = (await readAll(run, "Currency", [], "the currencies")).filter((c) => c["is_active"] !== false);
   const codes = new Map<string, string>();
   for (const c of currencies) {
@@ -540,26 +559,31 @@ async function fxRateRefresh(run: Run): Promise<JobHandlerResult | null> {
   const foreign = [...codes.entries()].filter(([code]) => code !== functional).sort(([a], [b]) => a.localeCompare(b));
   if (foreign.length === 0) return { status: "completed", output: { nothing_to_rate: 1 } };
 
-  let snapshot;
-  try {
-    snapshot = await run.fxRates.latest();
-  } catch (err) {
-    if (err instanceof FxRatesUnavailable) return failed("rates_unavailable", err.message, err.retryable);
-    throw err;
+  const snapshots: FxRatesSnapshot[] = [];
+  for (const source of run.fxRates.sources) {
+    try {
+      snapshots.push(await source.latest());
+    } catch (err) {
+      if (err instanceof FxRatesUnavailable) return failed("rates_unavailable", `${source.name}: ${err.message}`, err.retryable);
+      throw err;
+    }
   }
-  if (crossRate(snapshot, functional, functional) === null) {
+  const { pegs } = run.fxRates;
+  const sourceNames = snapshots.map((x) => x.source);
+  if (resolveFxRate(snapshots, pegs, functional, functional) === null) {
     return failed(
       "functional_currency_unquoted",
-      `the ${snapshot.source} rates do not quote ${functional}, this tenant's functional currency, so no rate into it can be recorded; record rates by hand`,
+      `no configured rates source (${sourceNames.join(", ")}) quotes ${functional}, this tenant's functional currency, and no declared peg derives it, so no rate into it can be recorded; record rates by hand`,
       false,
     );
   }
   const unquoted: string[] = [];
+  const bySource: Record<string, number> = {};
   for (const [code, fromId] of foreign) {
     const stop = aborted(run);
     if (stop !== null) return stop;
-    const rate = crossRate(snapshot, code, functional);
-    if (rate === null) {
+    const resolved = resolveFxRate(snapshots, pegs, code, functional);
+    if (resolved === null) {
       unquoted.push(code);
       continue;
     }
@@ -569,11 +593,12 @@ async function fxRateRefresh(run: Run): Promise<JobHandlerResult | null> {
       [
         { field: "from_currency_id", value: fromId },
         { field: "to_currency_id", value: functionalId },
-        { field: "rate_date", value: snapshot.date },
+        { field: "rate_date", value: resolved.date },
       ],
-      `the ${code} rates dated ${snapshot.date}`,
+      `the ${code} rates dated ${resolved.date}`,
     );
-    if (existing.length > 0) {
+    const rank = exchangeRateSourceRank(resolved.source);
+    if (existing.some((x) => exchangeRateSourceRank(x["source"]) >= rank)) {
       run.tally.count("already_recorded");
       continue;
     }
@@ -581,18 +606,31 @@ async function fxRateRefresh(run: Run): Promise<JobHandlerResult | null> {
       from_currency_id: fromId,
       to_currency_id: functionalId,
       rate_type: "spot",
-      rate_date: snapshot.date,
-      rate,
-      source: snapshot.source,
+      rate_date: resolved.date,
+      rate: resolved.rate,
+      source: resolved.source,
+      basis: resolved.basis,
     });
-    if (r.kind === "written") run.tally.count("recorded");
-    else run.tally.refuse(`ExchangeRate ${code}->${functional}`, r);
+    if (r.kind === "written") {
+      run.tally.count("recorded");
+      bySource[resolved.source] = (bySource[resolved.source] ?? 0) + 1;
+      if (existing.length > 0) run.tally.count("outranked_lower_source");
+    } else run.tally.refuse(`ExchangeRate ${code}->${functional}`, r);
   }
   const done = conclude(run.tally);
   if (done.status !== "completed") return done;
   return {
     status: "completed",
-    output: { ...run.tally.counts, source: snapshot.source, rateDate: snapshot.date, functional, unquoted },
+    output: {
+      ...run.tally.counts,
+      sources: sourceNames,
+      rateDates: Object.fromEntries(snapshots.map((x) => [x.source, x.date])),
+      bySource,
+      functional,
+      unquoted,
+      pegs: [...pegs.keys()].sort(),
+      pegDrift: pegDrift(snapshots, pegs),
+    },
   };
 }
 

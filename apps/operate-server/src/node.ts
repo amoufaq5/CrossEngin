@@ -881,7 +881,15 @@ import {
 } from "./stripe-usage-sync.js";
 import { PostgresJobInvoker, buildActionRoleMap, mergeActionRoleMaps } from "./job-invoke.js";
 import { buildErpJobProviders, erpJobCoverage, type JobAccessResolver } from "./erp-job-handlers.js";
-import { buildEcbRatesSource, type FxRatesSource } from "./fx-rates.js";
+import {
+  buildEcbRatesSource,
+  buildOpenExchangeRatesSource,
+  composeUsdPegs,
+  orderFxRatesSources,
+  readOpenExchangeRatesAppId,
+  type FxRatesPlan,
+  type FxRatesSource,
+} from "./fx-rates.js";
 import { tenantStandingFromDirectory } from "./job-tenant-standing.js";
 import {
   entitlementGateSourceOf,
@@ -2438,7 +2446,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // measured 148 such rows per tenant per day from `--schedule-ms` alone on `erp-core`).
   const erpJobs = erpJobCoverage(manifest, options.jobActorRoles, {
     segregationOfDuties: options.segregationOfDuties,
-    fxRatesSource: options.fxRatesSource,
+    fxRatesSources: options.fxRatesSources,
   });
   const jobsThisBinaryServes = Object.values(manifest.jobs ?? {}).filter((j) => erpJobs.handled.includes(j.id));
   if (options.emitEntityEvents && conn !== undefined) {
@@ -6676,18 +6684,35 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             }),
           )
         : NO_TENANT_REGISTRY_STANDING;
-  // The one outside rates source (ADR-0503), built only when a flag names it; it is read once per
-  // hour at most, whichever tenants' runs ask, and nothing reads it at boot.
-  const fxRates: FxRatesSource | null =
-    options.fxRatesSource === "ecb"
+  // ---- outside exchange rates (ADR-0503, ADR-0541) ----------------------------------------------
+  // The market sources a flag names, in their fixed precedence, plus any declared dollar pegs. Each
+  // source is read once per hour at most, whichever tenants' runs ask, and nothing reads it at boot.
+  // The Open Exchange Rates app id comes from the environment only; a missing one refuses the boot.
+  const fxRatesSources: FxRatesSource[] = orderFxRatesSources(options.fxRatesSources).map((name) =>
+    name === "ecb"
       ? buildEcbRatesSource(options.fxRatesUrl !== null ? { url: options.fxRatesUrl } : {})
+      : buildOpenExchangeRatesSource({
+          appId: readOpenExchangeRatesAppId(process.env),
+          ...(options.fxRatesOpenExchangeRatesUrl !== null ? { url: options.fxRatesOpenExchangeRatesUrl } : {}),
+        }),
+  );
+  const fxRates: FxRatesPlan | null =
+    fxRatesSources.length > 0
+      ? { sources: fxRatesSources, pegs: composeUsdPegs(options.fxUsdPegsBuiltin, options.fxUsdPegs) }
       : null;
   if (fxRates !== null) {
     console.info(
-      `[fx-rates] daily rates from ${fxRates.name} (${fxRates.url}) into each tenant's functional currency` +
+      `[fx-rates] daily rates from ${fxRates.sources.map((x) => `${x.name} (${x.url})`).join(", then ")} into each tenant's functional currency` +
         (erpJobs.handled.includes("erp-core-fx-rate-refresh")
           ? ", by erp-core-fx-rate-refresh"
           : "; erp-core-fx-rate-refresh is not served by this manifest, so nothing reads them"),
+    );
+    console.info(
+      fxRates.pegs.size === 0
+        ? "[fx-rates] no US-dollar pegs declared: a currency no source quotes is reported, never derived"
+        : `[fx-rates] US-dollar pegs, used only where no market source quotes the pair (source peg): ${[...fxRates.pegs.values()]
+            .map((p) => `${p.code} ${p.text} (${p.authority})`)
+            .join(", ")}`,
     );
   }
   const JOB_HANDLER_PROVIDERS: readonly JobHandlerProvider[] = buildErpJobProviders({

@@ -3563,18 +3563,48 @@ async function resolveCurrencyId(
 }
 
 /**
- * Period-end rate for (docCurrency → functional): the ExchangeRate from the doc currency's
- * Currency id to the functional currency id with the latest `rate_date` ≤ `endDate`. Returns
- * null when the doc currency has no Currency record or no eligible rate.
+ * Which `ExchangeRate` wins when several share the latest date for one pair (ADR-0541): **a rate a
+ * person entered beats a market source, and a market source beats a peg derivation**. `manual` is
+ * what a person types; `ecb`, `provider` (Open Exchange Rates) and `central_bank` are observed market
+ * rates; `peg` is derived from a market dollar quote and a central bank's declared peg, which is a
+ * policy statement rather than an observation. A source value this map does not know is ranked with
+ * `manual`, because it was not written by the rates job, so somebody chose it.
  *
- * It **asks** for that row rather than reading a page and picking in JS, which is why this is not
- * one of the drained reads: it never wanted a set. Under `sort: []` the ordering is `ORDER BY id`
+ * Read by the posting lookup below and by `erp-core-fx-rate-refresh`, which writes a row only where
+ * the date holds nothing of equal or higher rank — so the job and the lookup agree on one order.
+ */
+export const EXCHANGE_RATE_SOURCE_PRECEDENCE: Readonly<Record<string, number>> = Object.freeze({
+  manual: 3,
+  central_bank: 2,
+  ecb: 2,
+  provider: 2,
+  peg: 1,
+});
+
+export function exchangeRateSourceRank(source: unknown): number {
+  const v = typeof source === "string" && source !== "" ? source : "manual";
+  return EXCHANGE_RATE_SOURCE_PRECEDENCE[v] ?? EXCHANGE_RATE_SOURCE_PRECEDENCE["manual"] ?? 3;
+}
+
+/** The most rows one (pair, date) is read for before the choice among them is refused rather than guessed. */
+export const EXCHANGE_RATE_SAME_DATE_CEILING = 100;
+
+/**
+ * Period-end rate for (docCurrency → functional): of the ExchangeRates from the doc currency's
+ * Currency id to the functional currency id, the latest `rate_date` ≤ `endDate`, and among the rows
+ * on that date the one {@link EXCHANGE_RATE_SOURCE_PRECEDENCE} ranks highest (newest id on a tie).
+ * Returns null when the doc currency has no Currency record or no eligible rate.
+ *
+ * It **asks** for the latest date rather than reading a page and picking in JS, which is why this is
+ * not one of the drained reads: it never wanted a set. Under `sort: []` the ordering is `ORDER BY id`
  * and house ids are time-ordered, so a capped page kept the OLDEST rates and dropped exactly the
  * ones nearest the period end — past the cap it returned a stale rate and multiplied the whole
  * revaluation by it. Pushing the date bound and the ordering into the query makes `limit: 1`
- * sufficient, so there is no ceiling to exceed and nothing to report. `rate_date` is a `date`
- * field, whose canonical spelling is fixed-width and zero-padded, so text order IS chronological
- * on the JSONB store and the column store compares a real `DATE`.
+ * sufficient to find the date. `rate_date` is a `date` field, whose canonical spelling is fixed-width
+ * and zero-padded, so text order IS chronological on the JSONB store and the column store compares a
+ * real `DATE`. The second read is the rows on that one date, which before ADR-0541 were picked
+ * between arbitrarily; more than {@link EXCHANGE_RATE_SAME_DATE_CEILING} of them is refused
+ * (`exchange_rate_ambiguous`) rather than chosen from a prefix (ADR-0367).
  *
  * The JS re-check of from/to/date stays as the belt, for the stores' own
  * `UNSERVEABLE_SURFACE_REFUSES` reason: a surface that is dropped rather than refused answers
@@ -3590,6 +3620,7 @@ async function lookupPeriodEndRate(
     rateToField: string;
     rateField: string;
     rateDateField: string;
+    rateSourceField?: string;
   },
   docCurrency: string,
   functionalCurrencyId: string,
@@ -3597,7 +3628,16 @@ async function lookupPeriodEndRate(
 ): Promise<ExactDecimal | null> {
   const fromId = await resolveCurrencyId(input, c, docCurrency);
   if (fromId === null) return null;
-  const page = await input.store.listPage(input.tenantId, c.exchangeRateEntity, {
+  const sourceField = c.rateSourceField ?? "source";
+  const eligible = (r: EntityRecord): string | null => {
+    if (String(r[c.rateFromField] ?? "") !== fromId) return null;
+    if (String(r[c.rateToField] ?? "") !== functionalCurrencyId) return null;
+    const dateRaw = r[c.rateDateField];
+    const date = typeof dateRaw === "string" && dateRaw.length > 0 ? dateRaw.slice(0, 10) : null;
+    if (date === null || date > endDate) return null; // rate must be on/before the period end
+    return date;
+  };
+  const latest = await input.store.listPage(input.tenantId, c.exchangeRateEntity, {
     limit: 1,
     cursor: null,
     sort: [{ field: c.rateDateField, direction: "desc" }],
@@ -3607,16 +3647,44 @@ async function lookupPeriodEndRate(
       { field: c.rateDateField, op: "lte", value: endDate },
     ],
   });
-  for (const r of page.records) {
-    if (String(r[c.rateFromField] ?? "") !== fromId) continue;
-    if (String(r[c.rateToField] ?? "") !== functionalCurrencyId) continue;
-    const dateRaw = r[c.rateDateField];
-    const date = typeof dateRaw === "string" && dateRaw.length > 0 ? dateRaw.slice(0, 10) : null;
-    if (date === null || date > endDate) continue; // rate must be on/before the period end
+  let date: string | null = null;
+  for (const r of latest.records) {
+    date = eligible(r);
+    if (date !== null) break;
+  }
+  if (date === null) return null;
+  const sameDate = await input.store.listPage(input.tenantId, c.exchangeRateEntity, {
+    limit: EXCHANGE_RATE_SAME_DATE_CEILING,
+    cursor: null,
+    sort: [],
+    filters: [
+      { field: c.rateFromField, op: "eq", value: fromId },
+      { field: c.rateToField, op: "eq", value: functionalCurrencyId },
+      { field: c.rateDateField, op: "eq", value: date },
+    ],
+  });
+  if (sameDate.nextCursor !== null) {
+    throw new PostingRefused(
+      409,
+      "exchange_rate_ambiguous",
+      `more than ${String(EXCHANGE_RATE_SAME_DATE_CEILING)} exchange rates from ${docCurrency} share the date ${date}, ` +
+        `so which one applies cannot be decided; remove the duplicates and retry`,
+    );
+  }
+  let best: { readonly rank: number; readonly id: string; readonly rate: ExactDecimal } | null = null;
+  for (const r of sameDate.records) {
+    if (eligible(r) !== date) continue;
     // Exact, and only a positive one: a zero or negative stored rate is no rate, not a rate of zero
     // that would convert every amount it touches to nothing.
-    return positiveRate(r[c.rateField]);
+    const rate = positiveRate(r[c.rateField]);
+    if (rate === null) continue;
+    const rank = exchangeRateSourceRank(r[sourceField]);
+    const id = String(r["id"] ?? "");
+    if (best === null || rank > best.rank || (rank === best.rank && id > best.id)) best = { rank, id, rate };
   }
+  if (best !== null) return best.rate;
+  // The latest row's own date held no usable rate (every row there zero or negative): as before, that
+  // is no rate, rather than reaching back past a date a person may have corrected on purpose.
   return null;
 }
 

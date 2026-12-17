@@ -241,6 +241,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "This document is in a foreign currency and there is no exchange rate to your home currency dated on or before it.",
     "Add an exchange rate for that currency pair (the Exchange Rates list), dated on or before the document, then retry.",
   ),
+  "exchange_rate_ambiguous": e(
+    "Too many exchange rates for this currency pair share one date, so the system could not tell which one applies.",
+    "Remove the duplicate rates for that date from the Exchange Rates list, keeping the one you mean, then retry.",
+  ),
   "currency_invalid": badInput("A currency must be a three-letter code such as USD or EUR."),
   "currency_precision_unsupported": e(
     "That currency cannot be booked here: it has more than three decimal places, or no minor unit at all.",

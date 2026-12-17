@@ -117,7 +117,13 @@ import type { RekeyOptions } from "./rekey.js";
 import type { BillWithholdingBackfillOptions } from "./bill-withholding-backfill.js";
 import { REPLAY_SUBSYSTEMS, type ReplaySubsystem } from "./replay.js";
 import { DEFAULT_AI_OVERAGE_CEILING_USD } from "./module-billing.js";
-import { FX_RATES_SOURCES, type FxRatesSourceName, validateFxRatesUrl } from "./fx-rates.js";
+import {
+  FX_RATES_SOURCES,
+  parseUsdPegSpec,
+  type FxRatesSourceName,
+  type UsdPeg,
+  validateFxRatesUrl,
+} from "./fx-rates.js";
 import {
   parseFileContentType,
   parseFileMaxBytes,
@@ -636,12 +642,19 @@ export interface ServeOptions {
    */
   readonly jobActorRoles: readonly string[];
   /**
-   * The outside source `erp-core-fx-rate-refresh` reads its daily rates from (ADR-0503), or null for
-   * none — in which case that job is declined by name and never enqueued.
+   * The outside sources `erp-core-fx-rate-refresh` reads its daily rates from (ADR-0503, ADR-0541),
+   * empty for none — in which case that job is declined by name and never enqueued. Repeatable; their
+   * precedence is fixed (ecb, then openexchangerates), never the order they were passed in.
    */
-  readonly fxRatesSource: FxRatesSourceName | null;
-  /** Override of the rates document's URL (https, or http to a loopback host). Null ⇒ the source's own. */
+  readonly fxRatesSources: readonly FxRatesSourceName[];
+  /** Override of the ECB document's URL (https, or http to a loopback host). Null ⇒ the ECB's own. */
   readonly fxRatesUrl: string | null;
+  /** Override of the Open Exchange Rates URL (same rule). Null ⇒ openexchangerates.org's `latest.json`. */
+  readonly fxRatesOpenExchangeRatesUrl: string | null;
+  /** `--fx-usd-pegs builtin`: adopt the built-in US-dollar peg table (ADR-0541). */
+  readonly fxUsdPegsBuiltin: boolean;
+  /** `--fx-usd-peg CODE=rate`, each overriding or adding to the built-in table. */
+  readonly fxUsdPegs: readonly UsdPeg[];
   /** Expose the in-product AI Architect routes under /v1/ai — describe a business, get a validated manifest proposal, activate it (over meta.operate_tenant_manifests; needs --store pg|pg-columns; the designer needs ANTHROPIC_API_KEY or OPENAI_API_KEY [+ optional OPENAI_BASE_URL]). Implies per-tenant manifest serving. */
   readonly aiDesign: boolean;
   /** Roles allowed to call the AI-design routes (repeatable; default erp_admin + platform_admin). */
@@ -1117,8 +1130,11 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const platformAdminRoles: string[] = [];
   const adminRoles: string[] = [];
   const jobActorRoles: string[] = [];
-  let fxRatesSource: FxRatesSourceName | null = null;
+  const fxRatesSources: FxRatesSourceName[] = [];
   let fxRatesUrl: string | null = null;
+  let fxRatesOpenExchangeRatesUrl: string | null = null;
+  let fxUsdPegsBuiltin = false;
+  const fxUsdPegs: UsdPeg[] = [];
   let aiDesign = false;
   const aiDesignRoles: string[] = [];
   let perTenantManifests = false;
@@ -1887,7 +1903,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       if (!(FX_RATES_SOURCES as readonly string[]).includes(raw)) {
         throw new CliUsageError(`--fx-rates-source must be one of ${FX_RATES_SOURCES.join(", ")}, got '${raw}'`);
       }
-      fxRatesSource = raw as FxRatesSourceName;
+      if ((fxRatesSources as string[]).includes(raw)) {
+        throw new CliUsageError(`--fx-rates-source ${raw} is given twice`);
+      }
+      fxRatesSources.push(raw as FxRatesSourceName);
       i += consumed();
     } else if (arg === "--fx-rates-url" || arg.startsWith("--fx-rates-url=")) {
       const raw = takeValue(arg, next, "--fx-rates-url");
@@ -1897,6 +1916,33 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         throw new CliUsageError((err as Error).message);
       }
       fxRatesUrl = raw;
+      i += consumed();
+    } else if (arg === "--fx-rates-openexchangerates-url" || arg.startsWith("--fx-rates-openexchangerates-url=")) {
+      const raw = takeValue(arg, next, "--fx-rates-openexchangerates-url");
+      try {
+        validateFxRatesUrl(raw, "--fx-rates-openexchangerates-url");
+      } catch (err) {
+        throw new CliUsageError((err as Error).message);
+      }
+      fxRatesOpenExchangeRatesUrl = raw;
+      i += consumed();
+    } else if (arg === "--fx-usd-pegs" || arg.startsWith("--fx-usd-pegs=")) {
+      const raw = takeValue(arg, next, "--fx-usd-pegs");
+      if (raw !== "builtin") throw new CliUsageError(`--fx-usd-pegs must be 'builtin', got '${raw}'`);
+      fxUsdPegsBuiltin = true;
+      i += consumed();
+    } else if (arg === "--fx-usd-peg" || arg.startsWith("--fx-usd-peg=")) {
+      const raw = takeValue(arg, next, "--fx-usd-peg");
+      let peg: UsdPeg;
+      try {
+        peg = parseUsdPegSpec(raw);
+      } catch (err) {
+        throw new CliUsageError((err as Error).message);
+      }
+      if (fxUsdPegs.some((p) => p.code === peg.code)) {
+        throw new CliUsageError(`--fx-usd-peg ${peg.code} is given twice; which figure applies must not depend on argv order`);
+      }
+      fxUsdPegs.push(peg);
       i += consumed();
     } else if (arg === "--ai-design") {
       aiDesign = true;
@@ -3057,8 +3103,18 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
     }
   }
-  if (fxRatesUrl !== null && fxRatesSource === null) {
-    throw new CliUsageError("--fx-rates-url requires --fx-rates-source: with no source the URL is never read");
+  if (fxRatesUrl !== null && !fxRatesSources.includes("ecb")) {
+    throw new CliUsageError("--fx-rates-url requires --fx-rates-source ecb: with no such source the URL is never read");
+  }
+  if (fxRatesOpenExchangeRatesUrl !== null && !fxRatesSources.includes("openexchangerates")) {
+    throw new CliUsageError(
+      "--fx-rates-openexchangerates-url requires --fx-rates-source openexchangerates: with no such source the URL is never read",
+    );
+  }
+  if ((fxUsdPegsBuiltin || fxUsdPegs.length > 0) && fxRatesSources.length === 0) {
+    throw new CliUsageError(
+      "--fx-usd-pegs and --fx-usd-peg require --fx-rates-source: a peg derives a rate from a market source's US-dollar quote, and with no source nothing reads it",
+    );
   }
   if (agentRuns && agentAdminRoles.length === 0) {
     throw new CliUsageError(
@@ -3480,8 +3536,11 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     // rather than a default.
     adminRoles: adminRoles.length > 0 ? adminRoles : ["erp_admin"],
     jobActorRoles: jobActorRoles.length > 0 ? jobActorRoles : ["erp_admin"],
-    fxRatesSource,
+    fxRatesSources,
     fxRatesUrl,
+    fxRatesOpenExchangeRatesUrl,
+    fxUsdPegsBuiltin,
+    fxUsdPegs,
     aiDesign,
     aiDesignRoles: aiDesignRoles.length > 0 ? aiDesignRoles : ["erp_admin", "platform_admin"],
     perTenantManifests: perTenantManifests || aiDesign || industryPacks,
@@ -4443,14 +4502,29 @@ Options:
                        (an approved access request, or POST
                        /v1/platform/tenants/{id}/starter-chart), so it needs LedgerAccount create:
                        erp_admin or controller in the shipped packs
-  --fx-rates-source ecb  Record daily exchange rates for erp-core-fx-rate-refresh (ADR-0503): the
-                       European Central Bank's reference rates, from each active currency into the
-                       tenant's functional currency (defaults.currency), as spot rates dated the
-                       ECB's own date. A date that already has a rate for the pair is left alone,
-                       and a currency the ECB does not quote is reported, never derived. Absent ⇒
-                       that job has no handler and is never enqueued
-  --fx-rates-url <url>  Read the rates document from this URL instead (https, or http to a loopback
-                       host). Needs --fx-rates-source
+  --fx-rates-source <ecb|openexchangerates>
+                       Record daily exchange rates for erp-core-fx-rate-refresh (ADR-0503,
+                       ADR-0541), from each active currency into the tenant's functional currency
+                       (defaults.currency), as spot rates dated the source's own date. Repeatable.
+                       ecb: the European Central Bank's reference rates, no credential.
+                       openexchangerates: Open Exchange Rates, for the currencies the ECB does not
+                       quote (EGP, KWD, the Gulf currencies); needs OPENEXCHANGERATES_APP_ID in the
+                       environment. A pair both answer is taken from ecb. A date that already has a
+                       rate of equal or higher precedence (manual > market > peg) is left alone, and
+                       a currency nothing quotes is reported, never guessed. Absent ⇒ that job has no
+                       handler and is never enqueued
+  --fx-rates-url <url>  Read the ECB document from this URL instead (https, or http to a loopback
+                       host). Needs --fx-rates-source ecb
+  --fx-rates-openexchangerates-url <url>
+                       Read Open Exchange Rates from this URL instead (same rule). Needs
+                       --fx-rates-source openexchangerates
+  --fx-usd-pegs builtin  Derive the dollar-pegged currencies no market source quotes (AED 3.6725,
+                       SAR 3.75, QAR 3.64, BHD 0.376, OMR 0.3845, JOD 0.709 per USD) from a market
+                       source's USD quote, recorded with source peg and their inputs in basis. A
+                       market quote for the same pair always wins. Needs --fx-rates-source
+  --fx-usd-peg <CODE>=<rate>  Declare or override one peg, in units of CODE per US dollar
+                       (repeatable; KWD and EGP are refused, being a basket peg and a float).
+                       Needs --fx-rates-source
   --ai-design          Expose the in-product AI Architect under /v1/ai — POST a business description,
                        get a validated manifest proposal, activate it as the tenant's live system
                        (needs --store pg|pg-columns and a provider, tried in this order:

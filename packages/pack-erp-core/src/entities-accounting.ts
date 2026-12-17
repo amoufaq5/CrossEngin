@@ -34,10 +34,15 @@ export const EXCHANGE_RATE_ENTITY: Entity = {
     { name: "rate", type: { kind: "decimal", precision: 20, scale: 10, min: 0 }, required: true },
     {
       name: "source",
-      type: { kind: "enum", values: ["manual", "ecb", "central_bank", "provider"] },
+      // `peg`: derived from a market dollar quote and a central bank's declared peg (ADR-0541), which
+      // a posting lookup ranks below every observed rate on the same date.
+      type: { kind: "enum", values: ["manual", "ecb", "central_bank", "provider", "peg"] },
       required: true,
       default: { kind: "literal", value: "manual" },
     },
+    // The inputs a rate was computed from, as the rates job states them ("ecb 2026-12-11 per EUR:
+    // USD 1.0820; peg AED 3.6725 per USD (…)"), so a crossed or derived figure is traceable.
+    { name: "basis", type: { kind: "text", maxLength: 500 } },
   ],
   indexes: [{ fields: ["from_currency_id", "to_currency_id", "rate_type", "rate_date"] }],
 };

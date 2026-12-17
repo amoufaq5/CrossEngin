@@ -351,6 +351,8 @@ services:
       # "Turning on the subscription gate" has the order.
       # STRIPE_API_KEY alone gates nothing (it feeds the billing portal and usage sync).
       STRIPE_API_KEY: ${STRIPE_API_KEY:-}
+      # Open Exchange Rates app id, read only with --fx-rates-source openexchangerates (ADR-0541).
+      OPENEXCHANGERATES_APP_ID: ${OPENEXCHANGERATES_APP_ID:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       # The Ed25519 seed the audit chain signs entries with -- the thing that makes an edited or
       # deleted audit row detectable at all (ADR-0286). Here and never in `command:` for the reason

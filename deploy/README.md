@@ -990,13 +990,41 @@ What the run will not do:
 
 - Replace a rate someone already entered for that pair and date. Enter your own rate first and it
   wins.
-- Derive a rate the ECB does not publish. AED, SAR and EGP are among the currencies it does not quote;
-  the run lists them in its output, and their rates must be entered by hand. If the functional
-  currency itself is unquoted, the run fails `functional_currency_unquoted`.
+- Derive a rate the ECB does not publish, unless you add the sources below. AED, SAR, QAR, KWD,
+  BHD, OMR, JOD and EGP are among the currencies it does not quote; the run lists them in its output.
+  If the functional currency itself is unquoted, the run fails `functional_currency_unquoted`.
 - Fill in earlier dates. It records the latest published day only.
 
 To read the document through a proxy or a mirror, add `--fx-rates-url <https url>`. To turn the
 feed off, remove `--fx-rates-source ecb`; the job is then declined by name at boot and never enqueued.
+
+### Gulf and Middle East currencies (ADR-0541)
+
+Two additions, both off by default, cover the currencies the ECB does not quote:
+
+- **A second market source.** Add `--fx-rates-source openexchangerates` beside `ecb` (the flag is
+  repeatable) and set `OPENEXCHANGERATES_APP_ID` in `.env` to your Open Exchange Rates app id. It is
+  read from the environment only and sent in a request header, never in a URL; the server refuses to
+  start with the flag and without the variable. This is what quotes KWD and EGP, which cannot be
+  pegged. Your Open Exchange Rates plan's terms govern your use; check that it covers it.
+  `--fx-rates-openexchangerates-url <https url>` points it at a mirror.
+- **US-dollar pegs.** `--fx-usd-pegs builtin` adopts AED 3.6725, SAR 3.75, QAR 3.64, BHD 0.376,
+  OMR 0.3845 and JOD 0.709 per dollar. **These figures were not confirmed against the issuing
+  central banks when this was written (ADR-0541); confirm each before relying on it.** To change or
+  add one, pass `--fx-usd-peg CODE=rate` (repeatable, one per currency), which also replaces a
+  built-in figure if a peg is ever moved. `USD`, `KWD` and `EGP` are refused. Pegs need a market
+  source to turn into rates.
+
+Every rate the job writes says where it came from: `source` is `ecb`, `provider` or `peg`, and
+`basis` lists the quotes and the peg it was computed from. **A rate you enter yourself always wins**;
+then a market source's (the ECB's before Open Exchange Rates'); a peg's only where no market source
+quotes the pair. A posting on a date with several rates takes them in that order. If any configured
+source cannot be read, the whole run fails `rates_unavailable` and writes nothing. When a market
+source also quotes a pegged currency, the run's output lists any peg more than 1% away as `pegDrift`.
+
+On `--store pg-columns`, an upgraded deployment needs the new `basis` column added once, as the
+database owner, with the `column-schema` command shown under the ADR-0466 upgrade notes below;
+otherwise the boot refuses, naming the column. `--store pg` needs nothing.
 
 ## Importing bank statements (ADR-0504)
 

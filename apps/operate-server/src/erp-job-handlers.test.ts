@@ -31,7 +31,14 @@ import {
   units,
   type JobAccessResolver,
 } from "./erp-job-handlers.js";
-import { FxRatesUnavailable, parseEcbDaily, type FxRatesSource } from "./fx-rates.js";
+import {
+  composeUsdPegs,
+  FxRatesUnavailable,
+  parseEcbDaily,
+  parseOpenExchangeRates,
+  type FxRatesPlan,
+  type FxRatesSource,
+} from "./fx-rates.js";
 import { loadBuiltinPack } from "./manifest-source.js";
 
 const TENANT = "11111111-1111-4111-8111-111111111111";
@@ -43,7 +50,7 @@ function harness(
     manifest?: Manifest;
     segregationOfDuties?: boolean;
     tenantStanding?: TenantStandingReader;
-    fxRates?: FxRatesSource | null;
+    fxRates?: FxRatesSource | FxRatesPlan | null;
   } = {},
 ) {
   const manifest = opts.manifest ?? buildErpCorePack();
@@ -61,10 +68,12 @@ function harness(
     clock: { now: () => new Date(FIRE) },
     segregationOfDuties: opts.segregationOfDuties ?? false,
   });
-  const fxRates = opts.fxRates === undefined ? null : opts.fxRates;
+  const given = opts.fxRates ?? null;
+  const fxRates: FxRatesPlan | null =
+    given === null ? null : "latest" in given ? { sources: [given], pegs: new Map() } : given;
   const coverage = erpJobCoverage(manifest, opts.roles ?? ["erp_admin"], {
     segregationOfDuties: opts.segregationOfDuties ?? false,
-    fxRatesSource: fxRates === null ? null : fxRates.name,
+    fxRatesSources: fxRates === null ? [] : fxRates.sources.map((x) => x.name),
   });
   const resolveAccess: JobAccessResolver = async () => ({ kind: "access", access: compiled.systemEntityAccess });
   const providers = buildErpJobProviders({
@@ -134,7 +143,7 @@ describe("erpJobCoverage", () => {
 
   it("declines a handler by name when a pack replaces the entity it needs", async () => {
     const construction = await loadBuiltinPack("erp-construction");
-    const coverage = erpJobCoverage(construction, ["erp_admin"], { segregationOfDuties: false, fxRatesSource: null });
+    const coverage = erpJobCoverage(construction, ["erp_admin"], { segregationOfDuties: false, fxRatesSources: [] });
     const wo = coverage.declined.find((d) => d.jobId === "erp-core-work-order-completion");
     expect(wo?.reason).toMatch(/WorkOrder\.(completed_quantity|bom_id)/);
     expect(coverage.handled).not.toContain("erp-core-work-order-completion");
@@ -732,7 +741,16 @@ describe("erp-core-fx-rate-refresh", () => {
     const r = await h.run("erp-core-fx-rate-refresh");
     expect(r).toMatchObject({
       status: "completed",
-      output: { recorded: 2, source: "ecb", rateDate: "2026-02-27", functional: "USD", unquoted: [] },
+      output: {
+        recorded: 2,
+        sources: ["ecb"],
+        rateDates: { ecb: "2026-02-27" },
+        bySource: { ecb: 2 },
+        functional: "USD",
+        unquoted: [],
+        pegs: [],
+        pegDrift: [],
+      },
     });
     const rates = (await h.store.listPage(TENANT, "ExchangeRate", { limit: 50, cursor: null, sort: [], filters: [] })).records;
     const byFrom = new Map(rates.map((x) => [String(x["from_currency_id"]), x]));
@@ -810,6 +828,166 @@ describe("erp-core-fx-rate-refresh", () => {
       status: "failed",
       retryable: true,
       error: { code: "rates_unavailable" },
+    });
+  });
+});
+
+// ---- ADR-0541: Gulf and Middle East currencies ---------------------------------------------------
+
+const OXR_DOC = (timestamp: number, rates: string) =>
+  `{"disclaimer":"x","license":"y","timestamp":${String(timestamp)},"base":"USD","rates":{${rates}}}`;
+/** A provider quoting EGP and KWD but not the pegged Gulf currencies, read 2026-06-17. */
+const OXR_LIMITED = OXR_DOC(1781690400, `"EGP":48.6125,"EUR":0.924214,"KWD":0.307512,"USD":1`);
+
+function jsonSource(name: "openexchangerates", text: string): FxRatesSource & { reads: number } {
+  const src = {
+    name,
+    url: "https://oxr.test/latest.json",
+    reads: 0,
+    latest: async () => {
+      src.reads += 1;
+      return parseOpenExchangeRates(text);
+    },
+  };
+  return src;
+}
+
+async function ratesInto(h: ReturnType<typeof harness>, ids: Record<string, string>, functional: string) {
+  const all = (await h.store.listPage(TENANT, "ExchangeRate", { limit: 100, cursor: null, sort: [], filters: [] })).records;
+  const codeOf = new Map(Object.entries(ids).map(([code, id]) => [id, code]));
+  return all
+    .filter((x) => x["to_currency_id"] === ids[functional])
+    .map((x) => ({
+      from: codeOf.get(String(x["from_currency_id"])),
+      rate: String(x["rate"]),
+      source: x["source"],
+      date: x["rate_date"],
+      basis: String(x["basis"] ?? ""),
+    }))
+    .sort((a, b) => `${a.from ?? ""}${String(a.source)}`.localeCompare(`${b.from ?? ""}${String(b.source)}`));
+}
+
+describe("erp-core-fx-rate-refresh across sources and pegs (ADR-0541)", () => {
+  const pegs = composeUsdPegs(true, []);
+
+  it("gives an AED-functional tenant every currency, each marked with where it came from", async () => {
+    const oxr = jsonSource("openexchangerates", OXR_LIMITED);
+    const h = harness({ fxRates: { sources: [staticSource(), oxr], pegs } });
+    const ids = await fxTenant(h, ["AED", "USD", "EUR", "SAR", "EGP", "GBP", "KWD", "JPY"], "AED");
+    const r = await h.run("erp-core-fx-rate-refresh");
+    expect(r).toMatchObject({
+      status: "completed",
+      output: {
+        recorded: 7,
+        sources: ["ecb", "openexchangerates"],
+        rateDates: { ecb: "2026-02-27", openexchangerates: "2026-06-17" },
+        bySource: { peg: 7 },
+        functional: "AED",
+        unquoted: [],
+        pegs: ["AED", "BHD", "JOD", "OMR", "QAR", "SAR"],
+      },
+    });
+    const got = await ratesInto(h, ids, "AED");
+    expect(got.map(({ from, rate, source, date }) => [from, rate, source, date])).toEqual([
+      ["EGP", "0.0755464130", "peg", "2026-06-17"],
+      ["EUR", "3.9736450000", "peg", "2026-02-27"],
+      ["GBP", "4.7585713430", "peg", "2026-02-27"],
+      // 3.6725 × 1.0820 / 174.42
+      ["JPY", "0.0227820491", "peg", "2026-02-27"],
+      ["KWD", "11.9426233773", "peg", "2026-06-17"],
+      ["SAR", "0.9793333333", "peg", "2026-02-27"],
+      ["USD", "3.6725000000", "peg", "2026-02-27"],
+    ]);
+    for (const g of got) expect(g.basis).toContain("peg AED 3.6725 per USD (Central Bank of the UAE)");
+    expect(got.find((g) => g.from === "EGP")?.basis).toContain("openexchangerates 2026-06-17T10:00:00.000Z per USD: EGP 48.6125");
+    expect(await h.run("erp-core-fx-rate-refresh")).toMatchObject({ output: { already_recorded: 7 } });
+    expect(await ratesInto(h, ids, "AED")).toHaveLength(7);
+  });
+
+  it("gives an EGP-functional tenant market rates from the provider, and a peg only for what it lacks", async () => {
+    const h = harness({ fxRates: { sources: [staticSource(), jsonSource("openexchangerates", OXR_LIMITED)], pegs } });
+    const ids = await fxTenant(h, ["EGP", "EUR", "USD", "AED", "GBP"], "EGP");
+    expect(await h.run("erp-core-fx-rate-refresh")).toMatchObject({
+      status: "completed",
+      output: { recorded: 3, bySource: { provider: 2, peg: 1 }, unquoted: ["GBP"] },
+    });
+    expect((await ratesInto(h, ids, "EGP")).map(({ from, rate, source }) => [from, rate, source])).toEqual([
+      ["AED", "13.2368958475", "peg"],
+      ["EUR", "52.5987487746", "provider"],
+      ["USD", "48.6125000000", "provider"],
+    ]);
+  });
+
+  it("adds a market rate beside a peg derivation for the same date, never a peg beside a market rate, and never touches a person's", async () => {
+    const sameDayOxr = (aed: string) =>
+      jsonSource("openexchangerates", OXR_DOC(1772193600, `"AED":${aed},"EUR":0.924214,"USD":1`));
+    const pegOnly = harness({ fxRates: { sources: [staticSource()], pegs } });
+    const ids = await fxTenant(pegOnly, ["AED", "USD", "SAR"], "AED");
+    await pegOnly.seed("ExchangeRate", {
+      from_currency_id: ids["SAR"],
+      to_currency_id: ids["AED"],
+      rate_type: "spot",
+      rate_date: "2026-02-27",
+      rate: "0.98",
+      source: "manual",
+    });
+    expect(await pegOnly.run("erp-core-fx-rate-refresh")).toMatchObject({ output: { recorded: 1, already_recorded: 1 } });
+    // The same store, now read with a market source quoting AED on the ECB's own date.
+    const withMarket = { sources: [staticSource(), sameDayOxr("3.6729")], pegs };
+    const providers = buildErpJobProviders({
+      coverage: pegOnly.coverage,
+      resolveAccess: async () => ({ kind: "access", access: pegOnly.compiled.systemEntityAccess }),
+      tenantStanding: NO_TENANT_REGISTRY_STANDING,
+      settings: pegOnly.settings,
+      fxRates: withMarket,
+      now: () => new Date(FIRE),
+    });
+    const provider = providers.find((p): p is Extract<JobHandlerProvider, { serves: "job" }> => p.serves === "job" && p.jobId === "erp-core-fx-rate-refresh");
+    const runWith = () =>
+      provider!.handler({
+        runId: "run-2",
+        tenantId: TENANT,
+        jobDefinitionId: "erp-core-fx-rate-refresh",
+        jobKind: "scheduled",
+        attempts: 1,
+        trigger: { kind: "scheduled", cron: "0 4 * * *", fireAt: FIRE },
+        input: {},
+        signal: new AbortController().signal,
+      });
+    expect(await runWith()).toMatchObject({ output: { recorded: 1, outranked_lower_source: 1, already_recorded: 1, bySource: { provider: 1 } } });
+    expect(await runWith()).toMatchObject({ output: { already_recorded: 2 } });
+    expect((await ratesInto(pegOnly, ids, "AED")).map(({ from, rate, source }) => [from, rate, source])).toEqual([
+      ["SAR", "0.98", "manual"],
+      ["USD", "3.6725000000", "peg"],
+      ["USD", "3.6729000000", "provider"],
+    ]);
+    // Back to pegs alone: a peg is not written beside the market rate already there.
+    expect(await pegOnly.run("erp-core-fx-rate-refresh")).toMatchObject({ output: { already_recorded: 2 } });
+  });
+
+  it("fails the whole run, writing nothing, when any configured source cannot be read", async () => {
+    const down: FxRatesSource = {
+      name: "openexchangerates",
+      url: "https://oxr.test/latest.json",
+      latest: async () => {
+        throw new FxRatesUnavailable("the Open Exchange Rates document answered HTTP 503", true);
+      },
+    };
+    const h = harness({ fxRates: { sources: [staticSource(), down], pegs } });
+    const ids = await fxTenant(h, ["AED", "USD", "EUR"], "AED");
+    expect(await h.run("erp-core-fx-rate-refresh")).toMatchObject({
+      status: "failed",
+      retryable: true,
+      error: { code: "rates_unavailable", message: expect.stringMatching(/^openexchangerates: /) },
+    });
+    expect(await ratesInto(h, ids, "AED")).toEqual([]);
+  });
+
+  it("refuses an AED-functional tenant by name when no peg is declared and no source quotes AED", async () => {
+    const h = harness({ fxRates: { sources: [staticSource()], pegs: new Map() } });
+    await fxTenant(h, ["AED", "USD"], "AED");
+    expect(await h.run("erp-core-fx-rate-refresh")).toMatchObject({
+      error: { code: "functional_currency_unquoted", message: expect.stringMatching(/no declared peg/) },
     });
   });
 });
