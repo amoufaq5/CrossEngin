@@ -116,6 +116,7 @@ import { parseRequestBodyLimit, parseRouteBodyLimits } from "./request-body-limi
 import type { RekeyOptions } from "./rekey.js";
 import type { BillWithholdingBackfillOptions } from "./bill-withholding-backfill.js";
 import { REPLAY_SUBSYSTEMS, type ReplaySubsystem } from "./replay.js";
+import { DEFAULT_AI_OVERAGE_CEILING_USD } from "./module-billing.js";
 import { FX_RATES_SOURCES, type FxRatesSourceName, validateFxRatesUrl } from "./fx-rates.js";
 import {
   parseFileContentType,
@@ -312,6 +313,14 @@ export interface ServeOptions {
    * first subscription event had not arrived yet.
    */
   readonly stripeEntitlementGate: boolean;
+  /**
+   * Module billing (ADR-0530 – ADR-0532): count a company's active memberships against its module
+   * lines' user bands and move a line up through Stripe, start a trial on an approved sign-up, and
+   * bill AI past the band's allowance. Needs a pg store.
+   */
+  readonly moduleBilling: boolean;
+  /** The monthly AI a company may use past its allowance before it is stopped, in US dollars (ADR-0532). */
+  readonly aiOverageCeilingUsd: number;
   /** Path to a plan-catalog JSON ({plans:[...]}) — resolves record caps for webhook events. */
   readonly planCatalogFile: string | null;
   /** Stripe secret API key (sk_…) — enables POST /v1/meta/billing-portal (needs a pg store). */
@@ -1023,6 +1032,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let licenseKey: string | null = null;
   let stripeWebhookSecret: string | null = null;
   let stripeEntitlementGate = false;
+  // ADR-0530 – ADR-0532 (module billing).
+  let moduleBilling = false;
+  let aiOverageCeilingUsd: number | null = null;
   let planCatalogFile: string | null = null;
   let stripeApiKey: string | null = null;
   let billingPortalReturnUrl: string | null = null;
@@ -1361,6 +1373,18 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--stripe-entitlement-gate") {
       stripeEntitlementGate = true;
+    } else if (arg === "--module-billing") {
+      moduleBilling = true;
+    } else if (arg === "--ai-overage-ceiling-usd" || arg.startsWith("--ai-overage-ceiling-usd=")) {
+      const raw = takeValue(arg, next, "--ai-overage-ceiling-usd");
+      const n = Number(raw);
+      if (raw.trim() === "" || !Number.isFinite(n) || n < 0 || n > MAX_AI_OVERAGE_CEILING_USD) {
+        throw new CliUsageError(
+          `--ai-overage-ceiling-usd must be a number of US dollars from 0 to ${MAX_AI_OVERAGE_CEILING_USD.toString()}, got '${raw}'`,
+        );
+      }
+      aiOverageCeilingUsd = n;
+      i += consumed();
     } else if (arg === "--plan-catalog" || arg.startsWith("--plan-catalog=")) {
       planCatalogFile = takeValue(arg, next, "--plan-catalog");
       i += consumed();
@@ -2613,6 +2637,17 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         " meta.billing_subscriptions, which the memory store does not have",
     );
   }
+  if (moduleBilling && store === "memory") {
+    throw new CliUsageError(
+      "--module-billing requires a Postgres store (--store pg or pg-columns): it reads meta.billing_subscriptions" +
+        " and counts meta.user_tenant_membership, which the memory store does not have",
+    );
+  }
+  if (aiOverageCeilingUsd !== null && !moduleBilling) {
+    throw new CliUsageError(
+      "--ai-overage-ceiling-usd requires --module-billing: with no module billing there is no allowance to go past",
+    );
+  }
   if (stripeEntitlementGate && licenseFile !== null) {
     throw new CliUsageError(
       "--stripe-entitlement-gate and --license both arm the subscription gate and the license would" +
@@ -3346,6 +3381,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     licenseKey,
     stripeWebhookSecret,
     stripeEntitlementGate,
+    moduleBilling,
+    aiOverageCeilingUsd: aiOverageCeilingUsd ?? DEFAULT_AI_OVERAGE_CEILING_USD,
     planCatalogFile,
     stripeApiKey,
     billingPortalReturnUrl,
@@ -3684,6 +3721,9 @@ export function parseDocumentIndexesArgs(argv: readonly string[]): DocumentIndex
   return { pack, manifestPath, schema, help };
 }
 
+/** The largest per-company monthly AI overage ceiling the flag accepts (ADR-0532). */
+export const MAX_AI_OVERAGE_CEILING_USD = 100_000;
+
 export const documentIndexesHelpText = `operate-server document-indexes — build the JSONB store's unique indexes as the owner
 
 Usage:
@@ -3949,6 +3989,7 @@ Subcommands (each takes --help):
   backfill-bill-withholding  Stamp legacy bills' withholding from their posted -GL entries
   set-credential       Set a user's login password (the bootstrap path; no mail channel)
   ai-pseudonym-lookup  Name the tenant an AI provider's report means by its ctp_ pseudonym
+  stripe-catalog       Create the Stripe products and prices module billing reads (STRIPE_API_KEY)
 
 Manifest source (exactly one):
   --pack <name>        Built-in vertical pack: ${BUILTIN_PACK_NAMES.join(", ")}
@@ -4116,6 +4157,14 @@ Options:
                        meta.billing_subscriptions row (402 no_subscription when absent).
                        Needs the webhook secret and a pg store, and not --license. Turn it
                        on once the [entitlement] boot line counts 0 tenants without a row
+  --module-billing     Bill each company per module and user band through Stripe (ADR-0530):
+                       count active memberships against the ERP lines' bands and move a line
+                       up at once, prorated, notifying the administrators (a move down waits
+                       for renewal); start a 30-day ERP Core trial on an approved sign-up; and
+                       bill AI past the band's allowance at cost plus 20%. Needs a pg store;
+                       with no STRIPE_API_KEY it calls nothing and reports what it would do
+  --ai-overage-ceiling-usd <n>  The most AI a company may use past its allowance in a month,
+                       in US dollars, before it is stopped (default ${DEFAULT_AI_OVERAGE_CEILING_USD.toString()}; needs --module-billing)
   --plan-catalog <file>  Plan-catalog JSON {plans:[...]} resolving webhook record caps
                        by plan/price id (requires a webhook secret, flag or environment)
   --stripe-api-key <sk>  Stripe secret key — enables POST /v1/meta/billing-portal

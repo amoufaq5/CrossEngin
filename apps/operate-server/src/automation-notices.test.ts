@@ -5,6 +5,7 @@ import {
   AUTOMATION_NOTICE_TEMPLATES,
   AutomationNoticeScheduler,
   automationNoticeContent,
+  buildBillingBandDispatch,
   buildJobFailureDispatch,
   buildUnusualEntriesDispatch,
   displayableFailureCode,
@@ -410,5 +411,36 @@ describe("AutomationNoticeScheduler", () => {
     release();
     await first;
     expect(calls).toBe(1);
+  });
+});
+
+describe("the billing band notice (ADR-0531)", () => {
+  const notice = { event: "moved_up" as const, module: "erp_core", itemId: "si_core", fromBand: "u10", toBand: "u25", users: 11 };
+
+  it("goes to the company's administrators once per band reached", () => {
+    const d = buildBillingBandDispatch(TENANT, notice, NOW);
+    expect(d.audienceJson).toEqual({ kind: "tenant_admins", tenantId: TENANT });
+    expect(d.idempotencyKey).toBe("automation.billing_band:si_core:moved_up:u25");
+    expect(buildBillingBandDispatch(TENANT, notice, "2026-12-20T00:00:00.000Z").idempotencyKey).toBe(d.idempotencyKey);
+  });
+
+  it("reads each event back into a title, a sentence and the billing page", () => {
+    const up = buildBillingBandDispatch(TENANT, notice, NOW);
+    const c = automationNoticeContent(up.templateId, up.correlationId, () => null);
+    expect(c?.title).toBe("ERP Core moved up to the 25-user band");
+    expect(c?.detail).toContain("11 active users");
+    expect(c?.href).toBe("/admin/billing");
+
+    const quote = buildBillingBandDispatch(TENANT, { ...notice, event: "needs_quote", fromBand: "u200", toBand: "quoted", users: 240 }, NOW);
+    expect(automationNoticeContent(quote.templateId, quote.correlationId, () => null)?.detail).toContain("Nobody was refused");
+
+    const trial = buildBillingBandDispatch(TENANT, { ...notice, event: "over_trial_cap" }, NOW);
+    expect(automationNoticeContent(trial.templateId, trial.correlationId, () => null)?.title).toContain("trial");
+  });
+
+  it("refuses a correlation id it did not write", () => {
+    expect(automationNoticeContent("automation.billing_band", "moved_up:erp_core:u10:u25", () => null)).toBeNull();
+    expect(automationNoticeContent("automation.billing_band", "deleted:erp_core:u10:u25:11", () => null)).toBeNull();
+    expect(automationNoticeContent("automation.billing_band", "moved_up:erp_core:u10:huge:11", () => null)).toBeNull();
   });
 });

@@ -2,7 +2,7 @@ import type { PgConnection } from "@crossengin/kernel-pg";
 import { SessionCostTracker } from "@crossengin/ai-architect-runtime";
 import { describe, expect, it } from "vitest";
 
-import { PostgresTenantCostStore, seedTenantMonthlyCost } from "./cost-store.js";
+import { PostgresOverageLedger, PostgresTenantCostStore, seedTenantMonthlyCost } from "./cost-store.js";
 import { monthlyPeriodKey } from "./period.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
@@ -168,5 +168,39 @@ describe("seedTenantMonthlyCost", () => {
     const seeded = await seedTenantMonthlyCost(store, tracker, TENANT, new Date("2026-07-20T00:00:00.000Z"));
     expect(seeded).toBe(42);
     expect(tracker.tenant(TENANT).monthlyDollarsUsed).toBe(42);
+  });
+});
+
+const LEDGER_TENANT = "00000000-0000-4000-8000-000000000001";
+
+describe("PostgresOverageLedger (ADR-0532)", () => {
+  function ledgerConn(row: Record<string, unknown> | null) {
+    const calls: { sql: string; params: readonly unknown[] }[] = [];
+    const conn = {
+      query: async (sql: string, params?: readonly unknown[]) => {
+        calls.push({ sql, params: params ?? [] });
+        if (sql.includes("SELECT dollars_used, overage_billed_cents")) return { rows: row === null ? [] : [row], rowCount: 1 };
+        return { rows: [], rowCount: 1 };
+      },
+      transaction: async <T,>(fn: (tx: unknown) => Promise<T>) => fn(conn),
+      withAdvisoryLock: async <T,>(_k: bigint, fn: () => Promise<T>) => fn(),
+      close: async () => undefined,
+    };
+    return { conn: conn as unknown as ConstructorParameters<typeof PostgresOverageLedger>[0], calls };
+  }
+
+  it("reads the month's spend and billed overage, zero for a month with no row", async () => {
+    const { conn } = ledgerConn({ dollars_used: "12.500000", overage_billed_cents: "180" });
+    expect(await new PostgresOverageLedger(conn).state(LEDGER_TENANT, "2026-12")).toEqual({ dollarsUsed: 12.5, overageBilledCents: 180 });
+    const empty = ledgerConn(null);
+    expect(await new PostgresOverageLedger(empty.conn).state(LEDGER_TENANT, "2026-12")).toEqual({ dollarsUsed: 0, overageBilledCents: 0 });
+  });
+
+  it("only moves the billed figure forward, under the tenant context", async () => {
+    const { conn, calls } = ledgerConn(null);
+    await new PostgresOverageLedger(conn).recordBilled(LEDGER_TENANT, "2026-12", 300);
+    expect(calls.some((c) => c.sql.includes("set_config"))).toBe(true);
+    expect(calls.find((c) => c.sql.includes("UPDATE"))!.sql).toContain("GREATEST(overage_billed_cents");
+    await expect(new PostgresOverageLedger(conn).recordBilled(LEDGER_TENANT, "2026-12", 1.5)).rejects.toThrow(/whole number/);
   });
 });

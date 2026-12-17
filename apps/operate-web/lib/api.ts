@@ -3,6 +3,7 @@
 
 import type { AgingResponse } from "@/lib/aging";
 import type { TenantEntitlement, TenantUsage } from "@/lib/entitlement";
+import type { ModuleBillingSummary } from "@/lib/module-billing";
 import { ApiError } from "@/lib/request-failure";
 import { reportSubscriptionProblem } from "@/lib/subscription";
 import { handleUnauthorized } from "@/lib/unauthorized";
@@ -209,6 +210,18 @@ export async function fetchUsage(): Promise<TenantUsage> {
   await checkResponse(res);
   if (!res.ok) throw new ApiError(res.status, await safeText(res));
   return (await res.json()) as TenantUsage;
+}
+
+/**
+ * The company's module subscription (ADR-0531), or null when this deployment does not bill by module:
+ * the route is registered only under --module-billing, so a 404 is that state and not an outage.
+ */
+export async function fetchModuleBilling(): Promise<ModuleBillingSummary | null> {
+  const res = await fetch("/api/v1/meta/billing", { headers: { accept: "application/json" } });
+  if (res.status === 404) return null;
+  await checkResponse(res);
+  if (!res.ok) throw new ApiError(res.status, await safeText(res));
+  return (await res.json()) as ModuleBillingSummary;
 }
 
 export async function createBillingPortalSession(): Promise<{ url: string }> {

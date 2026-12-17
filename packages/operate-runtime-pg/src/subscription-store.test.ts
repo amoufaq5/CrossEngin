@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { PostgresSubscriptionStore } from "./subscription-store.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
+const NO_LINES = { lines: null, lapsedAt: null, stripeEventAt: null, aiByok: false } as const;
 
 interface Captured {
   sql: string;
@@ -48,6 +49,7 @@ describe("PostgresSubscriptionStore", () => {
       features: ["sso", "exports"],
       stripeSubscriptionId: "sub_123",
       stripeCustomerId: "cus_123",
+      ...NO_LINES,
     });
     expect(inserts).toHaveLength(1);
     const { params } = inserts[0]!;
@@ -75,6 +77,7 @@ describe("PostgresSubscriptionStore", () => {
       features: null,
       stripeSubscriptionId: "sub_123",
       stripeCustomerId: "cus_123",
+      ...NO_LINES,
     });
     const { sql } = inserts[0]!;
     expect(sql).toContain("ON CONFLICT (tenant_id, stripe_subscription_id) DO UPDATE");
@@ -94,11 +97,59 @@ describe("PostgresSubscriptionStore", () => {
       features: null,
       stripeSubscriptionId: null,
       stripeCustomerId: null,
+      ...NO_LINES,
     });
     const { params } = inserts[0]!;
     expect(params[6]).toBeNull();
     expect(params[5]).toBeNull();
     expect(params[7]).toBeNull();
+  });
+
+  it("writes lines, the lapse and the event time, and guards against a stale snapshot (ADR-0530)", async () => {
+    const { conn, inserts } = fakePg();
+    const written = await new PostgresSubscriptionStore(conn).insert({
+      tenantId: TENANT,
+      planId: "price_core",
+      status: "past_due",
+      currentPeriodEnd: null,
+      trialEnd: null,
+      maxRecordsPerEntity: null,
+      features: null,
+      stripeSubscriptionId: "sub_1",
+      stripeCustomerId: "cus_1",
+      lines: [],
+      lapsedAt: "2026-11-01T00:00:00.000Z",
+      stripeEventAt: "2026-11-01T00:00:00.000Z",
+      aiByok: true,
+    });
+    expect(written).toBe(true);
+    const { sql, params } = inserts[0]!;
+    expect(params.slice(9)).toEqual(["[]", "2026-11-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z", true]);
+    expect(sql).toContain("LEAST(billing_subscriptions.lapsed_at, EXCLUDED.lapsed_at)");
+    expect(sql).toContain("EXCLUDED.stripe_event_at >= billing_subscriptions.stripe_event_at");
+  });
+
+  it("answers false when the guard refused a stale snapshot", async () => {
+    const conn: PgConnection = {
+      query: (async (sql: string) =>
+        sql.includes("set_config") ? { rows: [], rowCount: 0 } : { rows: [], rowCount: 0 }) as PgConnection["query"],
+      transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
+      withAdvisoryLock: async <T,>(_k: bigint, fn: () => Promise<T>) => fn(),
+      close: async () => undefined,
+    };
+    const written = await new PostgresSubscriptionStore(conn).insert({
+      tenantId: TENANT,
+      planId: "p",
+      status: "active",
+      currentPeriodEnd: null,
+      trialEnd: null,
+      maxRecordsPerEntity: null,
+      features: null,
+      stripeSubscriptionId: "sub_1",
+      stripeCustomerId: null,
+      ...NO_LINES,
+    });
+    expect(written).toBe(false);
   });
 
   it("rejects an invalid schema identifier", () => {

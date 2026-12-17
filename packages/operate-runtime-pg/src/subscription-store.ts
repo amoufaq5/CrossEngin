@@ -1,4 +1,5 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
+import type { SubscriptionLine } from "@crossengin/operate-runtime";
 
 import { withTenantContext } from "./tenant-context.js";
 
@@ -18,6 +19,17 @@ export interface SubscriptionUpsertRow {
   readonly stripeSubscriptionId: string | null;
   /** The Stripe customer id — read back to open a Billing Portal session for the tenant. */
   readonly stripeCustomerId: string | null;
+  /**
+   * Every line of the subscription (ADR-0530). `null` is a row written by a path that has no lines
+   * to state (a licence or a manual row); `[]` is a subscription Stripe described with none.
+   */
+  readonly lines: readonly SubscriptionLine[] | null;
+  /** When access stopped being full, for a lapsed status; null for a healthy one (ADR-0530). */
+  readonly lapsedAt: string | null;
+  /** When Stripe described this snapshot; an older one never overwrites a newer one. Null for a non-Stripe row. */
+  readonly stripeEventAt: string | null;
+  /** The company brings its own AI key: no allowance and no AI charges (ADR-0532). */
+  readonly aiByok: boolean;
 }
 
 export interface PostgresSubscriptionStoreOptions {
@@ -48,12 +60,22 @@ export class PostgresSubscriptionStore {
     }
   }
 
-  async insert(row: SubscriptionUpsertRow): Promise<void> {
-    await withTenantContext(this.conn, row.tenantId, async (tx) => {
-      await tx.query(
+  /**
+   * Writes the snapshot and answers whether it landed. An upsert over an existing Stripe
+   * subscription is applied only when the incoming snapshot is at least as new as the stored one
+   * (`stripe_event_at`), because Stripe does not deliver events in order: a `past_due` event retried
+   * an hour late must not overwrite the `active` that followed it. A refused stale snapshot answers
+   * `false` and changes nothing.
+   *
+   * `lapsed_at` keeps the **earliest** lapse while the subscription stays lapsed and clears when it
+   * recovers, so the read-only grace is counted from when access first stopped (ADR-0530).
+   */
+  async insert(row: SubscriptionUpsertRow): Promise<boolean> {
+    return withTenantContext(this.conn, row.tenantId, async (tx) => {
+      const result = await tx.query(
         `INSERT INTO ${this.schema}.billing_subscriptions
-           (tenant_id, plan_id, status, current_period_end, trial_end, max_records_per_entity, features, stripe_subscription_id, stripe_customer_id, created_at, updated_at)
-         VALUES ($1::uuid, $2, $3, $4::timestamptz, $5::timestamptz, $6, $7::jsonb, $8, $9, now(), now())
+           (tenant_id, plan_id, status, current_period_end, trial_end, max_records_per_entity, features, stripe_subscription_id, stripe_customer_id, lines, lapsed_at, stripe_event_at, ai_byok, created_at, updated_at)
+         VALUES ($1::uuid, $2, $3, $4::timestamptz, $5::timestamptz, $6, $7::jsonb, $8, $9, $10::jsonb, $11::timestamptz, $12::timestamptz, $13, now(), now())
          ON CONFLICT (tenant_id, stripe_subscription_id) DO UPDATE SET
            plan_id = EXCLUDED.plan_id,
            status = EXCLUDED.status,
@@ -62,7 +84,18 @@ export class PostgresSubscriptionStore {
            max_records_per_entity = EXCLUDED.max_records_per_entity,
            features = EXCLUDED.features,
            stripe_customer_id = EXCLUDED.stripe_customer_id,
-           updated_at = now()`,
+           lines = EXCLUDED.lines,
+           lapsed_at = CASE
+             WHEN EXCLUDED.lapsed_at IS NULL THEN NULL
+             WHEN billing_subscriptions.lapsed_at IS NULL THEN EXCLUDED.lapsed_at
+             ELSE LEAST(billing_subscriptions.lapsed_at, EXCLUDED.lapsed_at)
+           END,
+           stripe_event_at = EXCLUDED.stripe_event_at,
+           ai_byok = EXCLUDED.ai_byok,
+           updated_at = now()
+         WHERE billing_subscriptions.stripe_event_at IS NULL
+            OR EXCLUDED.stripe_event_at IS NULL
+            OR EXCLUDED.stripe_event_at >= billing_subscriptions.stripe_event_at`,
         [
           row.tenantId,
           row.planId,
@@ -73,8 +106,13 @@ export class PostgresSubscriptionStore {
           row.features === null ? null : JSON.stringify(row.features),
           row.stripeSubscriptionId,
           row.stripeCustomerId,
+          row.lines === null ? null : JSON.stringify(row.lines),
+          row.lapsedAt,
+          row.stripeEventAt,
+          row.aiByok,
         ],
       );
+      return (result.rowCount ?? 0) > 0;
     });
   }
 

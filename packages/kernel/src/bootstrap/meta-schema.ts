@@ -11142,6 +11142,15 @@ export const META_ARCHITECT_TENANT_COST: TableDefinition = {
       check: "dollars_used >= 0",
     },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    // How much of this month's AI use past the company's allowance has been reported to Stripe as
+    // metered usage, in cents of charge (ADR-0532). The reporter sends only the difference.
+    {
+      name: "overage_billed_cents",
+      type: "BIGINT",
+      notNull: true,
+      default: "0",
+      check: "overage_billed_cents >= 0",
+    },
   ],
   primaryKey: ["tenant_id", "period_key"],
   rls: {
@@ -11605,6 +11614,16 @@ export const META_BILLING_SUBSCRIPTIONS: TableDefinition = {
     { name: "stripe_customer_id", type: "TEXT" },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    // Every line of the subscription, as the webhook read it (ADR-0530). Nullable with no default:
+    // NULL is a row written before lines were recorded, or by a path that has none to state, and
+    // `[]` would claim Stripe described a subscription with no lines.
+    { name: "lines", type: "JSONB", check: "jsonb_typeof(lines) = 'array'" },
+    // When access stopped being full, for a lapsed status; the read-only grace counts from it.
+    { name: "lapsed_at", type: "TIMESTAMPTZ", check: instantRangeCheck("lapsed_at") },
+    // When Stripe described the snapshot: an older event arriving late does not overwrite a newer one.
+    { name: "stripe_event_at", type: "TIMESTAMPTZ", check: instantRangeCheck("stripe_event_at") },
+    // The company brings its own AI key: no allowance and no AI charges (ADR-0532).
+    { name: "ai_byok", type: "BOOLEAN", notNull: true, default: "false" },
   ],
   primaryKey: ["id"],
   indexes: [
@@ -13781,6 +13800,66 @@ export const META_TENANT_INDUSTRY_PACKS: TableDefinition = {
   },
 };
 
+/**
+ * The trial a company's approval starts in Stripe, and where that step has got to (ADR-0531).
+ *
+ * Approving a sign-up must never fail because Stripe is down, so the trial is a step recorded here
+ * and carried out after the approval commits, then retried until Stripe answers. Platform-wide, like
+ * `meta.access_requests` and for its reason: the retry is the platform's own work across every
+ * company, and no tenant reads it. The company is named by `erp_tenant_id` — the metadata name the
+ * Stripe customer carries — with no reference, because the row is an operational record and a
+ * tenant's retirement must not depend on it. It holds no personal data: the contact's address and
+ * the company's name are read at retry time from `meta.users` and `meta.tenants`.
+ */
+export const META_BILLING_TRIAL_STARTS: TableDefinition = {
+  schema: "meta",
+  name: "billing_trial_starts",
+  columns: [
+    { name: "erp_tenant_id", type: "UUID", notNull: true },
+    // A record of who the company's first administrator was: no reference (ADR-0335).
+    { name: "contact_user_id", type: "UUID", notNull: true },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      default: "'pending'",
+      check: "status IN ('pending', 'customer_created', 'started')",
+    },
+    {
+      name: "stripe_customer_id",
+      type: "TEXT",
+      check: "char_length(stripe_customer_id) BETWEEN 1 AND 255",
+    },
+    {
+      name: "stripe_subscription_id",
+      type: "TEXT",
+      check: "char_length(stripe_subscription_id) BETWEEN 1 AND 255",
+    },
+    { name: "attempts", type: "INTEGER", notNull: true, default: "0", check: "attempts >= 0" },
+    { name: "last_error", type: "TEXT", check: "char_length(last_error) BETWEEN 1 AND 500" },
+    {
+      name: "next_attempt_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      default: "now()",
+      check: instantRangeCheck("next_attempt_at"),
+    },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()", check: instantRangeCheck("created_at") },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()", check: instantRangeCheck("updated_at") },
+  ],
+  primaryKey: ["erp_tenant_id"],
+  indexes: [{ name: "idx_billing_trial_starts_due", columns: ["status", "next_attempt_at"] }],
+  constraints: [
+    {
+      kind: "check",
+      name: "billing_trial_starts_progress_pairing_check",
+      expression:
+        "(status = 'pending') OR (status = 'customer_created' AND stripe_customer_id IS NOT NULL) OR " +
+        "(status = 'started' AND stripe_customer_id IS NOT NULL AND stripe_subscription_id IS NOT NULL)",
+    },
+  ],
+};
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -13935,6 +14014,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_AGENT_PROPOSALS,
   META_AGENT_RUNS,
   META_TENANT_INDUSTRY_PACKS,
+  META_BILLING_TRIAL_STARTS,
 ];
 
 /**

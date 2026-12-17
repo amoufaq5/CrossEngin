@@ -31,6 +31,13 @@ export interface SpendReservation {
 export interface AiDesignBudgetOptions {
   readonly store: MonthlySpendStore;
   readonly maxUsdPerMonth: number;
+  /**
+   * The tenant's own monthly ceiling, when module billing sets one (ADR-0532): the company's AI
+   * allowance by band plus the deployment's overage ceiling. `null` is "no figure of its own", which
+   * falls back to `maxUsdPerMonth`. A throw is treated as an unreadable ledger: the request is refused
+   * `unavailable` rather than served against a ceiling nobody read.
+   */
+  readonly limitFor?: (tenantId: string) => Promise<number | null>;
   readonly now?: () => Date;
   readonly periodKeyFor?: (date: Date) => string;
   readonly onDenied?: (tenantId: string, spentUsd: number, limitUsd: number) => void;
@@ -138,6 +145,11 @@ export function buildAiDesignBudget(opts: AiDesignBudgetOptions): AiDesignBudget
   }
   const now = opts.now ?? ((): Date => new Date());
   const periodKeyFor = opts.periodKeyFor ?? defaultPeriodKey;
+  const tenantLimit = async (tenantId: string): Promise<number> => {
+    if (opts.limitFor === undefined) return limitUsd;
+    const own = await opts.limitFor(tenantId);
+    return own !== null && Number.isFinite(own) && own >= 0 ? own : limitUsd;
+  };
   const { store, onDenied, onUnavailable, onReservationRefused, inflationStore, onInflationFallback } =
     opts;
 
@@ -172,14 +184,16 @@ export function buildAiDesignBudget(opts: AiDesignBudgetOptions): AiDesignBudget
     async check(tenantId: string): Promise<BudgetCheck> {
       const periodKey = periodKeyFor(now());
       let spentUsd: number;
+      let limitUsd: number;
       try {
+        limitUsd = await tenantLimit(tenantId);
         spentUsd = sanitizeSpend(await store.getMonthly(tenantId, periodKey));
       } catch (err) {
         // Fail closed: an unreadable ledger leaves spend unknown, and letting an unmetered LLM call
         // through is costlier than a false denial — but the denial is `unavailable`, not
         // `month_exceeded`, because no spend was read and a figure here would be invented.
         onUnavailable?.(tenantId, err);
-        return { allowed: false, reason: "unavailable", limitUsd };
+        return { allowed: false, reason: "unavailable", limitUsd: opts.maxUsdPerMonth };
       }
       const remainingUsd = Math.max(0, limitUsd - spentUsd);
       if (spentUsd >= limitUsd) {
@@ -192,9 +206,10 @@ export function buildAiDesignBudget(opts: AiDesignBudgetOptions): AiDesignBudget
     async reserve(tenantId: string, dollars: number): Promise<SpendReservation | null> {
       const periodKey = periodKeyFor(now());
       const amount = Number.isFinite(dollars) && dollars > 0 ? dollars : 0;
-      const outcome = await store.reserveMonthly(tenantId, periodKey, amount, limitUsd);
+      const ceiling = await tenantLimit(tenantId);
+      const outcome = await store.reserveMonthly(tenantId, periodKey, amount, ceiling);
       if (!outcome.reserved) {
-        onReservationRefused?.(tenantId, amount, limitUsd);
+        onReservationRefused?.(tenantId, amount, ceiling);
         return null;
       }
       return {

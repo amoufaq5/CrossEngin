@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { ModuleCatalog, ModuleCatalogDocumentSchema } from "./module-catalog.js";
+
 /**
  * The entitlement limits a plan grants. Structurally the value a `PlanLimitsLookup`
  * returns, so a `PlanCatalog` can feed the Stripe webhook connector directly.
@@ -26,9 +28,29 @@ export const PlanDefinitionSchema = z.object({
 });
 export type PlanDefinition = z.infer<typeof PlanDefinitionSchema>;
 
-export const PlanCatalogDocumentSchema = z.object({
-  plans: z.array(PlanDefinitionSchema).min(1),
-});
+/**
+ * A deployment's catalog document. `plans` is the single-plan ladder every catalog had before
+ * ADR-0530; `modules` is the module × band × interval model, overriding the built-in
+ * `ACCEPTED_MODULE_CATALOG`. A document carries at least one of the two, so a single-plan document
+ * written before modules existed parses exactly as it did.
+ */
+export const PlanCatalogDocumentSchema = z
+  .object({
+    plans: z.array(PlanDefinitionSchema).default([]),
+    modules: ModuleCatalogDocumentSchema.optional(),
+  })
+  .superRefine((doc, ctx) => {
+    if (doc.plans.length === 0 && doc.modules === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.too_small,
+        minimum: 1,
+        inclusive: true,
+        type: "array",
+        message: "a plan catalog declares at least one plan, or a modules section",
+        path: ["plans"],
+      });
+    }
+  });
 export type PlanCatalogDocument = z.infer<typeof PlanCatalogDocumentSchema>;
 
 /**
@@ -40,8 +62,11 @@ export type PlanCatalogDocument = z.infer<typeof PlanCatalogDocumentSchema>;
 export class PlanCatalog {
   private readonly byId: Map<string, PlanDefinition>;
   private readonly byPriceId: Map<string, PlanDefinition>;
+  /** The document's own module section, or null when it declares none (ADR-0530). */
+  readonly modules: ModuleCatalog | null;
 
-  constructor(plans: readonly PlanDefinition[]) {
+  constructor(plans: readonly PlanDefinition[], modules: ModuleCatalog | null = null) {
+    this.modules = modules;
     this.byId = new Map();
     this.byPriceId = new Map();
     for (const plan of plans) {
@@ -76,7 +101,8 @@ export class PlanCatalog {
 
 /** Parses + validates a `{plans:[...]}` document into a `PlanCatalog`. */
 export function buildPlanCatalog(doc: unknown): PlanCatalog {
-  return new PlanCatalog(PlanCatalogDocumentSchema.parse(doc).plans);
+  const parsed = PlanCatalogDocumentSchema.parse(doc);
+  return new PlanCatalog(parsed.plans, parsed.modules === undefined ? null : new ModuleCatalog(parsed.modules));
 }
 
 /**

@@ -26,6 +26,7 @@ import type { TenantSource } from "./scheduler.js";
 export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
   jobFailed: "automation.job_failed",
   unusualEntries: "automation.unusual_entries",
+  billingBand: "automation.billing_band",
 } as const);
 
 export type AutomationNoticeTemplate =
@@ -181,6 +182,53 @@ export function buildUnusualEntriesDispatch(
   });
 }
 
+/**
+ * What the band reconciler tells a company's administrators (ADR-0531). `moved_up` is a band move
+ * Stripe accepted; `needs_quote` is a user count past the largest listed band, which nothing can
+ * move automatically; `over_trial_cap` is a trial past its user cap, which moves at conversion.
+ */
+export const BILLING_BAND_NOTICE_EVENTS = ["moved_up", "needs_quote", "over_trial_cap"] as const;
+export type BillingBandNoticeEvent = (typeof BILLING_BAND_NOTICE_EVENTS)[number];
+
+const BAND = /^(u[0-9]{1,4}|quoted)$/;
+const BILLING_MODULE = /^[a-z][a-z_]{0,40}$/;
+const USERS = /^[0-9]{1,7}$/;
+
+export interface BillingBandNotice {
+  readonly event: BillingBandNoticeEvent;
+  readonly module: string;
+  readonly itemId: string;
+  readonly fromBand: string;
+  readonly toBand: string;
+  readonly users: number;
+}
+
+/**
+ * One notice per line per band reached, to the company's administrators: a second reconciliation
+ * of the same move is a no-op on the ledger's idempotency key.
+ */
+export function buildBillingBandDispatch(tenantId: string, notice: BillingBandNotice, now: string): DispatchInput {
+  return baseDispatch({
+    tenantId,
+    templateId: AUTOMATION_NOTICE_TEMPLATES.billingBand,
+    idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.billingBand}:${notice.itemId}:${notice.event}:${notice.toBand}`,
+    correlationId: `${notice.event}:${notice.module}:${notice.fromBand}:${notice.toBand}:${notice.users.toString()}`,
+    audience: { kind: "tenant_admins", tenantId },
+    priority: notice.event === "moved_up" ? "normal" : "high",
+    queuedAt: now,
+  });
+}
+
+const MODULE_NAMES: Readonly<Record<string, string>> = Object.freeze({
+  erp_core: "ERP Core",
+  erp_industry_pack: "Industry pack",
+  crm_pharma: "Pharma CRM",
+});
+
+function bandWords(band: string): string {
+  return band === "quoted" ? "a quoted plan" : `the ${band.slice(1)}-user band`;
+}
+
 // ── What a reader is shown ────────────────────────────────────────────────────────────────────────
 
 export interface AutomationNoticeContent {
@@ -292,6 +340,47 @@ export function automationNoticeContent(
       // sees their own share on the page, which is why the sentence promises the page and not the number.
       detail: `The scheduled check flagged ${findings}; a finding can cover several records. Open Unusual entries to see the ones your access lets you review.`,
       href: "/review",
+    };
+  }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.billingBand) {
+    if (parts.length !== 5) return null;
+    const [event, module, fromBand, toBand, users] = parts as [string, string, string, string, string];
+    if (
+      !(BILLING_BAND_NOTICE_EVENTS as readonly string[]).includes(event) ||
+      !BILLING_MODULE.test(module) ||
+      !BAND.test(fromBand) ||
+      !BAND.test(toBand) ||
+      !USERS.test(users)
+    ) {
+      return null;
+    }
+    const name = MODULE_NAMES[module] ?? module;
+    const n = Number(users);
+    const people = `${n.toString()} active ${n === 1 ? "user" : "users"}`;
+    if (event === "moved_up") {
+      return {
+        title: `${name} moved up to ${bandWords(toBand)}`,
+        detail:
+          `This workspace has ${people}, more than ${bandWords(fromBand)} covers, so its ${name} line moved up at once.` +
+          " The difference for the rest of the billing period is invoiced now; moving back down waits for renewal.",
+        href: "/admin/billing",
+      };
+    }
+    if (event === "needs_quote") {
+      return {
+        title: `${name}: more users than the largest listed band`,
+        detail:
+          `This workspace has ${people}, more than ${bandWords(fromBand)} covers, and no listed band is larger.` +
+          " Nobody was refused; ask for a quoted plan so the subscription covers everyone.",
+        href: "/admin/billing",
+      };
+    }
+    return {
+      title: `${name} trial: more users than the trial covers`,
+      detail:
+        `This workspace has ${people} and the trial covers ${bandWords(fromBand)}. Nobody was refused;` +
+        ` when the trial becomes a paid subscription, ${name} moves to ${bandWords(toBand)}.`,
+      href: "/admin/billing",
     };
   }
   return null;

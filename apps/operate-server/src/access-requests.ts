@@ -800,6 +800,13 @@ export interface AccessRequestRoutesContext {
    * written and not only who approved.
    */
   readonly starterChartActingRoles: readonly string[];
+  /**
+   * Starts the company's Stripe trial once the approval has committed (ADR-0531), or is absent when
+   * module billing is not configured. It never throws and the approval never waits on Stripe: the
+   * answer only says how far the trial got, and a step Stripe did not take is retried by the
+   * deployment's own scheduler.
+   */
+  readonly startTrial?: (input: { readonly tenantId: string; readonly userId: string }) => Promise<unknown>;
   readonly clock?: () => Date;
 }
 
@@ -1414,6 +1421,16 @@ function buildApproveHandler(ctx: AccessRequestRoutesContext): Handler {
     const starterChart: StarterChartAnswer = wantsChart
       ? await provisionChart(ctx, tenant.id, request.id, principal.principalId)
       : { outcome: "not_requested" };
+    // 9. The trial, after the chart and only when module billing is configured. Never awaited past
+    // its own answer and never able to undo the approval (ADR-0531).
+    // `user` is assigned inside the transaction's callback, which the compiler's narrowing cannot
+    // follow (it reads the variable as still null), so its id is read through a function's parameter
+    // rather than asserted.
+    const approvedUserId = idOf(user);
+    const trial =
+      ctx.startTrial === undefined || approvedUserId === null
+        ? undefined
+        : await ctx.startTrial({ tenantId: tenant.id, userId: approvedUserId });
     return json(
       201,
       {
@@ -1423,10 +1440,15 @@ function buildApproveHandler(ctx: AccessRequestRoutesContext): Handler {
         attachedExistingUser: attached,
         passwordSet: hash !== null,
         starterChart,
+        ...(trial !== undefined ? { trial } : {}),
       },
       { "cache-control": "no-store" },
     );
   };
+}
+
+function idOf(record: { readonly id: string } | null): string | null {
+  return record === null ? null : record.id;
 }
 
 /** `platform-users.ts`' segment pattern: what keeps `stats` and `reject-pending` off the `{id}` route. */

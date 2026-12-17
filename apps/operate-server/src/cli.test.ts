@@ -688,6 +688,25 @@ describe("parseServeArgs", () => {
     expect(opts.stripeWebhookSecret).toBe("whsec_x");
   });
 
+  it("parses --module-billing off by default, and its overage ceiling at $200 (ADR-0530, ADR-0532)", () => {
+    const off = parseServeArgs(["--pack", "erp-core", "--store", "pg"]);
+    expect(off.moduleBilling).toBe(false);
+    expect(off.aiOverageCeilingUsd).toBe(200);
+    const on = parseServeArgs(["--pack", "erp-core", "--store", "pg", "--module-billing", "--ai-overage-ceiling-usd", "50"]);
+    expect(on.moduleBilling).toBe(true);
+    expect(on.aiOverageCeilingUsd).toBe(50);
+  });
+
+  it("refuses --module-billing on the memory store and a ceiling with no module billing", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--module-billing"])).toThrow(/--module-billing requires a Postgres store/);
+    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--ai-overage-ceiling-usd", "5"])).toThrow(
+      /requires --module-billing/,
+    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--module-billing", "--ai-overage-ceiling-usd", "-1"]),
+    ).toThrow(/from 0 to 100000/);
+  });
+
   it("parses --stripe-entitlement-gate as off by default and on when passed (ADR-0485)", () => {
     expect(parseServeArgs(["--pack", "erp-core", "--store", "pg"]).stripeEntitlementGate).toBe(false);
     expect(

@@ -730,6 +730,7 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
   { table: "aa_topology", column: "kind", link: "mirrors", ref: "@crossengin/active-active:TOPOLOGY_KINDS" },
   { table: "aa_topology", column: "partition_strategy", link: "mirrors", ref: "@crossengin/active-active:PARTITION_STRATEGIES" },
   { table: "access_requests", column: "status", link: "mirrors", ref: "@crossengin/operate-server:ACCESS_REQUEST_STATUSES" },
+  { table: "billing_trial_starts", column: "status", link: "mirrors", ref: "@crossengin/operate-runtime-pg:TRIAL_START_STATUSES" },
   { table: "agents", column: "status", link: "mirrors", ref: "@crossengin/operate-server:AGENT_STATUSES" },
   {
     table: "tenant_industry_packs",

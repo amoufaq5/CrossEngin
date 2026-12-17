@@ -1854,8 +1854,9 @@ is configured, and the `[entitlement]` boot line says which one gates, read from
   invalid license refuses that tenant too.
 - **Stripe snapshots** (`--stripe-entitlement-gate`, on `--store pg`/`pg-columns`): a tenant with
   **no row** in `meta.billing_subscriptions` is refused **every** entity request — **reads
-  included**, not only writes — with **402** `no_subscription`; `past_due` keeps reads and refuses
-  writes. The flag needs the webhook secret (the binary refuses to boot without it, since nothing
+  included**, not only writes — with **402** `no_subscription`; `past_due`, `canceled` and `unpaid`
+  keep reads and refuse writes for 14 days from the lapse, then refuse both (ADR-0530; see "Billing
+  by module" below). The flag needs the webhook secret (the binary refuses to boot without it, since nothing
   else writes those rows) and is refused beside `--license`, which would decide instead.
 
 Setting `STRIPE_WEBHOOK_SECRET` (or `--stripe-webhook-secret`) **gates nothing**. It mounts
@@ -1880,6 +1881,106 @@ row and is still refused once the gate is on. `STRIPE_API_KEY` alone gates nothi
 the billing portal (`--billing-portal-return-url`) and usage sync (`--stripe-usage-sync-config`).
 The schema and settings routes are not gated, so an administrator can still sign in and see what
 happened.
+
+### Billing by module (ADR-0530 – ADR-0532)
+
+CrossEngin bills each company by module and user band. Everything below is off unless you pass
+`--module-billing`; a deployment without it behaves as before, and the `[billing]` boot line says
+which state it is in either way.
+
+**The price list.** Monthly USD per company, by the users each module counts:
+
+| Module | 1–10 | 11–25 | 26–50 | 51–100 | 101–200 | over 200 |
+|---|---|---|---|---|---|---|
+| ERP Core | 149 | 299 | 499 | 899 | 1,490 | quoted |
+| Industry pack (add-on) | +99 | +179 | +249 | +399 | +590 | quoted |
+| Pharma CRM | 199 | 399 | 699 | 1,199 | 1,990 | quoted |
+
+Annual is ten months' price. A trial is 30 days, needs no card, and covers up to 10 users per
+module. Non-profits get 30% off through a coupon. AI is included up to an allowance set by the ERP
+Core band ($10 / $25 / $50 / $100 / $200 a month); use past it is billed at cost plus 20% on a
+metered line and is not stopped, up to a ceiling you set.
+
+**1. Create the Stripe objects — once, with the code, not by hand.**
+
+```sh
+# STRIPE_API_KEY set in .env. The first says what it would create; the second creates it.
+docker compose exec api node apps/operate-server/dist/bin/operate-server.js stripe-catalog
+docker compose exec api node apps/operate-server/dist/bin/operate-server.js stripe-catalog --apply
+```
+
+The key comes from `STRIPE_API_KEY` (or `STRIPE_SECRET_KEY`) in the environment, never from argv.
+It creates four products (`crossengin_erp_core`, `crossengin_erp_industry_pack`,
+`crossengin_crm_pharma`, `crossengin_ai_overage`), thirty prices with lookup keys
+`crossengin_<module>_<band>_<month|year>`, the Billing Meter `crossengin_ai_overage` and its two
+metered prices (`crossengin_ai_overage_month`/`_year`, one cent per unit), and the coupon
+`crossengin_nonprofit_30` (30% off, forever). A second run creates nothing. A price that already
+exists with another amount is reported and left alone, because a Stripe price's amount cannot be
+changed: archive it and run again if the change is meant. The exit code is 1 when anything
+mismatches. Run it in test mode first.
+
+**2. Quoted bands** (over 200 users) are a price you write per company in Stripe. Give it the
+metadata `crossengin_module` (`erp_core`, `erp_industry_pack` or `crm_pharma`),
+`crossengin_band=quoted` and `crossengin_max_users=<the cap you sold>`, so the webhook can tell which
+module it prices and what it covers. A price with none of these is recorded as `unknown` and gates
+nothing.
+
+**3. The webhook.** Point a Stripe endpoint at `https://api.<DOMAIN>/v1/webhooks/stripe` with the
+`customer.subscription.created`, `.updated`, `.deleted` and `.trial_will_end` events, set
+`STRIPE_WEBHOOK_SECRET`, and give every subscription `metadata.tenant_id` (and `erp_tenant_id`; the
+trial does both). Each event records every module line — module, band, interval, quantity, period
+end — so the ERP reads its modules from Stripe rather than from a single plan.
+
+**4. The flags.** Add `--module-billing` to the `api` command, with `STRIPE_API_KEY` and
+`STRIPE_WEBHOOK_SECRET` in the environment. `--ai-overage-ceiling-usd <n>` (default **200**, 0 to
+100,000) is the hard monthly ceiling on AI spend past a company's allowance; it exists so one
+runaway workspace cannot run up an unbounded bill, and 200 is one month of the largest listed ERP
+Core allowance. `STRIPE_API_BASE_URL` (https, or http on loopback only) points every Stripe call at a
+Stripe-compatible stand-in for testing; leave it unset in production. Add `--stripe-entitlement-gate` only after reading "Turning on the subscription gate"
+above. `--plan-catalog <file>` may carry a `modules` section in place of the built-in price list; a
+catalog with only `plans` keeps the built-in one.
+
+What the deployment then does:
+
+- **Bands move up at once.** When a membership turns active (and hourly, and at boot) each company's
+  active ERP memberships are counted — invited, suspended and revoked memberships are not, nor are
+  agents. Over the band, the ERP Core (and industry pack) line is moved to the right band's price
+  with proration, the difference is invoiced at once, and the company's administrators get an
+  in-app notice. Nobody is ever refused a membership. Moving down waits for renewal (it is applied
+  in the last day of the period, with no proration). A trialing company is not moved — no card — and
+  is told it is over the trial's cap; it moves at conversion. Over 200 users the administrators are
+  told to ask for a quoted plan. Without `STRIPE_API_KEY` nothing is called and each move is logged
+  as `move_up_not_configured`.
+- **Approval starts a trial.** An approved access request creates a Stripe customer (metadata
+  `erp_tenant_id`) and a 30-day trial subscription with the ERP Core 10-user line and the AI metered
+  line, cancelled at the end if no payment method was added. The approval never waits on Stripe: if
+  Stripe cannot be reached the step is kept in `meta.billing_trial_starts`, retried every minute
+  with backoff up to an hour, and the `[billing]` line counts the companies still waiting.
+- **AI past the allowance is billed.** Hourly, each company's AI cost past its allowance (plus 20%)
+  is sent to the Billing Meter in cents; the meter event's identifier is the month's running total,
+  so a retry is never billed twice. During a trial AI stops at the allowance. A company whose
+  subscription metadata says `crossengin_ai=byok` gets no allowance and pays no AI charge; per-company
+  provider keys are not built yet, so the deployment's provider and its monthly ceiling still apply.
+- **A lapsed subscription is read-only for 14 days.** `past_due`, `canceled` and `unpaid` keep reads
+  and refuse writes (`subscription_past_due` / `subscription_lapsed_read_only`) for 14 days from the
+  moment access would otherwise stop, then refuse everything (`subscription_grace_expired`).
+  **Upgrade note:** this applies to every Stripe-gated deployment once the webhook has recorded the
+  lapse, with or without `--module-billing`: before it, `canceled` refused reads at once and
+  `past_due` kept reads for ever. Rows written before the upgrade carry no lapse instant and keep
+  the old rule until their next event.
+- **The billing page** (`/admin/billing`) shows each module, its band, the user count against it,
+  the trial's end, the status, the read-only grace and the month's AI use, beside the billing-portal
+  link.
+
+**Annual plans by bank transfer.** Set the subscription's `collection_method` to
+`send_invoice` with `days_until_due` in Stripe for a company that pays annual invoices by transfer;
+the module lines are the same prices and nothing here changes. **Stripe Tax** is your decision: the
+catalog creates prices with `tax_behavior` unset, so turn on Stripe Tax and set each price's tax
+behaviour in Stripe if you collect tax there.
+
+**Schema.** The upgrade adds four columns to `meta.billing_subscriptions` (`lines`, `lapsed_at`,
+`stripe_event_at`, `ai_byok`), one to `meta.architect_tenant_cost` (`overage_billed_cents`) and one
+table, `meta.billing_trial_starts`. `migrate` applies all of it; nothing is manual.
 
 ### Clearing the foreign-key drift after an upgrade
 
