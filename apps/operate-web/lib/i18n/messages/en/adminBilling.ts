@@ -18,4 +18,11 @@ export const adminBilling = {
   "adminBilling.yourWorkspaceSubscription": "Your workspace subscription",
   "adminBilling.usedRecords": "{used} records",
   "adminBilling.usedOfCap": "{used} of {cap}",
+  "adminBilling.modules": "Modules",
+  "adminBilling.noModuleOnSubscription": "No module is on this workspace's subscription yet.",
+  "adminBilling.renewsOn": " · renews {date}",
+  "adminBilling.trialEnds": "Trial ends",
+  "adminBilling.activeErpUsers": "Active ERP users",
+  "adminBilling.ai": "AI",
+  "adminBilling.couldNotLoadModuleSubscription": "Could not load the module subscription: {error}",
 } as const;

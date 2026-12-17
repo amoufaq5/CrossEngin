@@ -1,5 +1,5 @@
 /**
- * Daily exchange rates from outside sources (ADR-0503, ADR-0541), for `erp-core-fx-rate-refresh`.
+ * Daily exchange rates from outside sources (ADR-0503, ADR-0529), for `erp-core-fx-rate-refresh`.
  *
  * Two market sources, in a fixed precedence that argv order never changes:
  *
@@ -266,7 +266,7 @@ export function buildEcbRatesSource(options: HttpRatesSourceOptions = {}): FxRat
   );
 }
 
-// ---- Open Exchange Rates (ADR-0541) --------------------------------------------------------------
+// ---- Open Exchange Rates (ADR-0529) --------------------------------------------------------------
 
 export const OPENEXCHANGERATES_LATEST_URL = "https://openexchangerates.org/api/latest.json";
 
@@ -417,7 +417,7 @@ export function buildOpenExchangeRatesSource(options: OpenExchangeRatesSourceOpt
   );
 }
 
-// ---- US-dollar pegs (ADR-0541) -------------------------------------------------------------------
+// ---- US-dollar pegs (ADR-0529) -------------------------------------------------------------------
 
 /** A currency its central bank holds at a fixed number of units per US dollar. */
 export interface UsdPeg {
@@ -438,7 +438,7 @@ function builtinPeg(code: string, text: string, authority: string): UsdPeg {
 
 /**
  * The built-in table, adopted only by `--fx-usd-pegs builtin`. Each figure is the rate the issuing
- * central bank states it holds; ADR-0541 cites the page for each and records which could not be
+ * central bank states it holds; ADR-0529 cites the page for each and records which could not be
  * fetched from the build container and so still need confirming against that page. A peg can change
  * by decision of its central bank: `--fx-usd-peg <CODE>=<rate>` overrides one without a release.
  */
@@ -485,7 +485,7 @@ export function composeUsdPegs(builtin: boolean, declared: readonly UsdPeg[]): R
   return pegs;
 }
 
-// ---- resolving one pair across sources and pegs (ADR-0541) ---------------------------------------
+// ---- resolving one pair across sources and pegs (ADR-0529) ---------------------------------------
 
 /** What the rate refresh reads: the market sources it may ask, and the pegs it may derive through. */
 export interface FxRatesPlan {

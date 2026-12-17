@@ -143,7 +143,7 @@ describe("buildErpRetailPack — determinism + options", () => {
   });
 });
 
-describe("buildErpRetailPack — labels inherited from erp-core (ADR-0544)", () => {
+describe("buildErpRetailPack — labels inherited from erp-core (ADR-0532)", () => {
   it("carries core's Arabic labels once resolved, so a retail company reads core entities in Arabic", async () => {
     const resolved = await resolveManifest(buildErpRetailPack(), { registry: coreRegistry() });
     const ar = resolved.i18n?.translations["ar"] ?? {};

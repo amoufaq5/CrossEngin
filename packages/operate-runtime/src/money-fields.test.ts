@@ -12,7 +12,7 @@ function input(over: Partial<WriteGuardInput> & Pick<WriteGuardInput, "entity" |
   return { operation: "create", tenantId: TENANT, id: null, before: null, store: new InMemoryEntityStore(), ...over };
 }
 
-describe("the money field index (ADR-0540)", () => {
+describe("the money field index (ADR-0528)", () => {
   it("reads the manifest's money marker, splitting transaction from functional fields", () => {
     const invoice = index.get("Invoice")!;
     expect(invoice.ownCurrency).toBe(true);
@@ -28,7 +28,7 @@ describe("the money field index (ADR-0540)", () => {
   });
 });
 
-describe("moneyMinorUnitGuard (ADR-0540)", () => {
+describe("moneyMinorUnitGuard (ADR-0528)", () => {
   const guard = moneyMinorUnitGuard({ index, resolveFunctionalCurrency: async () => "KWD" });
 
   it("admits a fils in KWD, a cent in USD and a whole yen in JPY", async () => {

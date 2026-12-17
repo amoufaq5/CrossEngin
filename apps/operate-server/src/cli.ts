@@ -642,7 +642,7 @@ export interface ServeOptions {
    */
   readonly jobActorRoles: readonly string[];
   /**
-   * The outside sources `erp-core-fx-rate-refresh` reads its daily rates from (ADR-0503, ADR-0541),
+   * The outside sources `erp-core-fx-rate-refresh` reads its daily rates from (ADR-0503, ADR-0529),
    * empty for none — in which case that job is declined by name and never enqueued. Repeatable; their
    * precedence is fixed (ecb, then openexchangerates), never the order they were passed in.
    */
@@ -651,7 +651,7 @@ export interface ServeOptions {
   readonly fxRatesUrl: string | null;
   /** Override of the Open Exchange Rates URL (same rule). Null ⇒ openexchangerates.org's `latest.json`. */
   readonly fxRatesOpenExchangeRatesUrl: string | null;
-  /** `--fx-usd-pegs builtin`: adopt the built-in US-dollar peg table (ADR-0541). */
+  /** `--fx-usd-pegs builtin`: adopt the built-in US-dollar peg table (ADR-0529). */
   readonly fxUsdPegsBuiltin: boolean;
   /** `--fx-usd-peg CODE=rate`, each overriding or adding to the built-in table. */
   readonly fxUsdPegs: readonly UsdPeg[];
@@ -669,7 +669,7 @@ export interface ServeOptions {
    */
   readonly industryPacks: boolean;
   /**
-   * E-invoicing (ADR-0542 Saudi ZATCA, ADR-0543 UAE PINT AE) ── begin. Mounts the e-invoicing routes,
+   * E-invoicing (ADR-0530 Saudi ZATCA, ADR-0531 UAE PINT AE) ── begin. Mounts the e-invoicing routes,
    * the send guard and the submission job's handler; a tenant is e-invoiced once it holds an active
    * unit (`operate-server einvoice onboard-zatca | register-asp`). Needs a Postgres store and
    * `EINVOICE_SECRET` in the environment. ── end
@@ -1146,7 +1146,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const aiDesignRoles: string[] = [];
   let perTenantManifests = false;
   let industryPacks = false;
-  let einvoicing = false; // E-invoicing (ADR-0542, ADR-0543)
+  let einvoicing = false; // E-invoicing (ADR-0530, ADR-0531)
   let aiModel: string | null = null;
   let manifestRefreshMs: number | null = null;
   let aiMaxUsdPerMonth: number | null = null;
@@ -1962,7 +1962,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--industry-packs") {
       industryPacks = true;
     } else if (arg === "--einvoicing") {
-      einvoicing = true; // E-invoicing (ADR-0542, ADR-0543)
+      einvoicing = true; // E-invoicing (ADR-0530, ADR-0531)
     } else if (arg === "--ai-model" || arg.startsWith("--ai-model=")) {
       aiModel = takeValue(arg, next, "--ai-model");
       i += consumed();
@@ -2546,7 +2546,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       "--industry-packs requires --platform-admin: assigning a company's pack is a platform operator's act, under that grant",
     );
   }
-  // E-invoicing (ADR-0542, ADR-0543): its units, documents and chain heads are tables.
+  // E-invoicing (ADR-0530, ADR-0531): its units, documents and chain heads are tables.
   if (einvoicing && store === "memory") {
     throw new CliUsageError("--einvoicing requires a Postgres store (--store pg or pg-columns)");
   }
@@ -4520,7 +4520,7 @@ Options:
                        erp_admin or controller in the shipped packs
   --fx-rates-source <ecb|openexchangerates>
                        Record daily exchange rates for erp-core-fx-rate-refresh (ADR-0503,
-                       ADR-0541), from each active currency into the tenant's functional currency
+                       ADR-0529), from each active currency into the tenant's functional currency
                        (defaults.currency), as spot rates dated the source's own date. Repeatable.
                        ecb: the European Central Bank's reference rates, no credential.
                        openexchangerates: Open Exchange Rates, for the currencies the ECB does not
@@ -4822,7 +4822,7 @@ Options:
                        UAE (PINT AE through an accredited service provider): routes under
                        /v1/einvoicing, an invoice sent only once its e-invoice allows it, and the
                        erp-core-einvoice-submission job. Needs a Postgres store and EINVOICE_SECRET;
-                       a tenant is onboarded with 'operate-server einvoice' (ADR-0542, ADR-0543)
+                       a tenant is onboarded with 'operate-server einvoice' (ADR-0530, ADR-0531)
   --region <id>        This instance's serving region (e.g. eu-central) — with --residency-file,
                        enables data-residency edge routing (redirect/deny by tenant home region)
   --residency-file <file>  Residency directory JSON ({tenants:[{tenantId, profile}]}) mapping each

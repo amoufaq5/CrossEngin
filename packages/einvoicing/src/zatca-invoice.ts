@@ -158,7 +158,7 @@ export interface ZatcaInvoiceInput {
   readonly issueTime: string;
   /** KSA-5, the supply date; mandatory on a standard tax invoice (BR-KSA-15). */
   readonly supplyDate?: string;
-  /** BT-5. This platform states SAR invoices only; see the open questions of ADR-0542. */
+  /** BT-5. This platform states SAR invoices only; see the open questions of ADR-0530. */
   readonly currency: string;
   /** KSA-16: the invoice counter value, the EGS unit's sequence. */
   readonly icv: number;
@@ -382,7 +382,7 @@ export function buildZatcaInvoice(input: ZatcaInvoiceInput): { readonly document
         buyer.name !== undefined ? el("cac:PartyLegalEntity", null, cbc("RegistrationName", buyer.name)) : null,
         // A simplified invoice to an anonymous consumer names no buyer, while UBL 2.1 requires the
         // party element and BR-KSA-F-03 forbids it empty: the tax scheme alone is the least the party
-        // can say. Unverified against ZATCA's samples (ADR-0542, open questions).
+        // can say. Unverified against ZATCA's samples (ADR-0530, open questions).
         buyer.identification === undefined && buyer.address === undefined && buyer.vatNumber === undefined && buyer.name === undefined
           ? el("cac:PartyTaxScheme", null, taxScheme())
           : null,

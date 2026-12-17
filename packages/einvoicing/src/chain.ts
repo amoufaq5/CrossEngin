@@ -8,7 +8,7 @@ import { ZATCA_FIRST_PREVIOUS_INVOICE_HASH } from "./zatca-invoice.js";
  * when it is accepted, and a retry of a submission reuses the stamped document rather than restamping.
  *
  * This is the pure half: a head, and the next link from it. Serialising concurrent advances is the
- * store's job — one row per unit, locked `FOR UPDATE` for the stamp-and-advance (ADR-0542).
+ * store's job — one row per unit, locked `FOR UPDATE` for the stamp-and-advance (ADR-0530).
  */
 
 export interface ChainHead {

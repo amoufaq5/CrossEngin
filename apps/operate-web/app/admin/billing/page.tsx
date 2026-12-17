@@ -19,7 +19,7 @@ import {
 } from "@/lib/module-billing";
 import { classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
 import { formatCount } from "@/lib/format";
-import { tr, trn, uiIntlTag } from "@/lib/i18n";
+import { localizeDigits, tr, trn, uiIntlTag } from "@/lib/i18n";
 
 type Badge = { label: string; className: string };
 
@@ -83,7 +83,7 @@ function ModuleSubscription({ summary }: { summary: ModuleBillingSummary }) {
   const trialStart = trialStartSentence(summary.trialStart);
   return (
     <div className="rounded-xl border border-line bg-white p-5">
-      <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">Modules</div>
+      <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("adminBilling.modules")}</div>
       {access !== null && (
         <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{access}</div>
       )}
@@ -91,9 +91,7 @@ function ModuleSubscription({ summary }: { summary: ModuleBillingSummary }) {
         <div className="mt-2 rounded-lg border border-line bg-surface-soft px-3 py-2 text-sm text-ink-muted">{trialStart}</div>
       )}
       {summary.modules.length === 0 ? (
-        <div className="mt-2 text-sm text-ink-muted">
-          No module is on this workspace&apos;s subscription yet.
-        </div>
+        <div className="mt-2 text-sm text-ink-muted">{tr("adminBilling.noModuleOnSubscription")}</div>
       ) : (
         <div className="mt-3 divide-y divide-line">
           {summary.modules.map((m) => {
@@ -107,7 +105,7 @@ function ModuleSubscription({ summary }: { summary: ModuleBillingSummary }) {
                 <div className="mt-0.5 text-xs text-ink-muted">
                   {bandLabel(m.band, m.maxUsers)}
                   {intervalLabel(m.interval) !== "" ? ` · ${intervalLabel(m.interval)}` : ""}
-                  {m.currentPeriodEnd !== null ? ` · renews ${formatDate(m.currentPeriodEnd)}` : ""}
+                  {m.currentPeriodEnd !== null ? tr("adminBilling.renewsOn", { date: formatDate(m.currentPeriodEnd) }) : ""}
                 </div>
                 {industryPackLineSentence(m) !== null && (
                   <div className="mt-1 text-xs text-ink-muted">{industryPackLineSentence(m)}</div>
@@ -120,16 +118,16 @@ function ModuleSubscription({ summary }: { summary: ModuleBillingSummary }) {
       )}
       <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
         <div>
-          <div className="text-xs text-ink-faint">Trial ends</div>
+          <div className="text-xs text-ink-faint">{tr("adminBilling.trialEnds")}</div>
           <div className="text-ink">{summary.status === "trialing" ? formatDate(summary.trialEnd) : "—"}</div>
         </div>
         <div>
-          <div className="text-xs text-ink-faint">Active ERP users</div>
-          <div className="text-ink">{summary.activeUsers.toLocaleString("en-US")}</div>
+          <div className="text-xs text-ink-faint">{tr("adminBilling.activeErpUsers")}</div>
+          <div className="text-ink">{localizeDigits(summary.activeUsers.toLocaleString("en-US"))}</div>
         </div>
       </div>
       <div className="mt-3 border-t border-line pt-3 text-sm text-ink-muted">
-        <span className="text-xs font-medium uppercase tracking-wide text-ink-faint">AI</span>
+        <span className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("adminBilling.ai")}</span>
         <div className="mt-1">{aiSentence(summary.ai, summary.status)}</div>
       </div>
     </div>
@@ -233,7 +231,7 @@ export default function BillingPage() {
         )}
         {moduleError !== null && (
           <div className="mb-6 max-w-2xl rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
-            Could not load the module subscription: {moduleError}
+            {tr("adminBilling.couldNotLoadModuleSubscription", { error: moduleError })}
           </div>
         )}
 

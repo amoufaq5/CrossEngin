@@ -38,7 +38,7 @@ export const ACCOUNT_ENTITY: Entity = {
     { name: "website", type: { kind: "url" } },
     { name: "billing_email", type: { kind: "email" }, required: true, classification: "pii" },
     { name: "country", type: { kind: "country_code" } },
-    // What an e-invoice states about the buyer (ADR-0542, ADR-0543): a Saudi buyer with a VAT number
+    // What an e-invoice states about the buyer (ADR-0530, ADR-0531): a Saudi buyer with a VAT number
     // is given a standard (cleared) tax invoice and one without a simplified one; a UAE buyer's TRN is
     // their Peppol endpoint. The address is the national address a standard invoice must carry.
     { name: "vat_number", type: { kind: "text", maxLength: 15 } },
@@ -205,7 +205,7 @@ export const INVOICE_LINE_ENTITY: Entity = {
     // Optional per-line TaxCode: when set, drives a per-code tax line in the
     // recognition GL posting (VAT/GST breakdown), overriding the flat tax_rate_pct.
     { name: "tax_code_id", type: { kind: "reference", target: "TaxCode" }, indexed: true },
-    // A UAE e-invoice classifies every line (ADR-0543): goods by HS code, services by service
+    // A UAE e-invoice classifies every line (ADR-0531): goods by HS code, services by service
     // accounting code (PINT AE ibr-184-ae / ibr-185-ae).
     { name: "item_type", type: { kind: "enum", values: ["goods", "services"] } },
     { name: "classification_code", type: { kind: "text", maxLength: 20 } },

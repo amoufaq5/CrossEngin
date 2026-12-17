@@ -311,7 +311,7 @@ describe("the erasable set is derived, the retention set is named", () => {
     // tenant's own data, and the erasure takes them with no new code for the same reason. 120 since
     // ADR-0501/ADR-0502's three agent tables. 121 since ADR-0523's `meta.tenant_industry_packs`:
     // which industry pack a company holds is that company's own row, and the record of who
-    // changed it lives in `meta.audit_log`, which is retained. 123 since ADR-0542's two e-invoicing
+    // changed it lives in `meta.audit_log`, which is retained. 123 since ADR-0530's two e-invoicing
     // tables, both the tenant's own (the cleared XML is the taxpayer's record, not the platform's).
     expect(tenantScoped).toHaveLength(123);
     expect(partition.erasable).toHaveLength(123 - RETAINED_SHARED_TABLES.length);

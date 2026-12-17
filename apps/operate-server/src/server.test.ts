@@ -85,7 +85,7 @@ describe("OperateHttpServer — serving a pack over raw HTTP", () => {
     expect(list.status).toBe(200);
     const rows = parse(list.body)["data"] as Array<Record<string, unknown>>;
     expect(rows).toHaveLength(1);
-    // `unit_cost` is a money field, `decimal(13, 3)` since ADR-0540: it leaves the gateway as its canonical wire string.
+    // `unit_cost` is a money field, `decimal(13, 3)` since ADR-0528: it leaves the gateway as its canonical wire string.
     expect(rows[0]).toMatchObject({ sku: "SKU-1", unit_cost: "1.100" });
   });
 

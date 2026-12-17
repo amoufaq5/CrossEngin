@@ -916,7 +916,7 @@ for a company until it is given a pack.
   does; without it an assignment answers `503 industry_pack_storage_unavailable` and changes nothing.
 - **A company's own design** (the AI Architect) now extends **its pack** when it has one, and a
   design naming any other parent is refused at activation.
-- **Pharma distribution** (`erp-pharma`, ADR-0545) adds batches, product registrations, customer
+- **Pharma distribution** (`erp-pharma`, ADR-0533) adds batches, product registrations, customer
   licences, recalls, returns and cold-chain excursions beside core's items and shipments. Its roles
   are `qualified_person` (releases and rejects batches, approves controlled-drug sales) and
   `regulatory_affairs` (registrations, licences, price exceptions). Once a company holds it, a goods
@@ -1008,7 +1008,7 @@ What the run will not do:
 To read the document through a proxy or a mirror, add `--fx-rates-url <https url>`. To turn the
 feed off, remove `--fx-rates-source ecb`; the job is then declined by name at boot and never enqueued.
 
-### Gulf and Middle East currencies (ADR-0541)
+### Gulf and Middle East currencies (ADR-0529)
 
 Two additions, both off by default, cover the currencies the ECB does not quote:
 
@@ -1020,7 +1020,7 @@ Two additions, both off by default, cover the currencies the ECB does not quote:
   `--fx-rates-openexchangerates-url <https url>` points it at a mirror.
 - **US-dollar pegs.** `--fx-usd-pegs builtin` adopts AED 3.6725, SAR 3.75, QAR 3.64, BHD 0.376,
   OMR 0.3845 and JOD 0.709 per dollar. **These figures were not confirmed against the issuing
-  central banks when this was written (ADR-0541); confirm each before relying on it.** To change or
+  central banks when this was written (ADR-0529); confirm each before relying on it.** To change or
   add one, pass `--fx-usd-peg CODE=rate` (repeatable, one per currency), which also replaces a
   built-in figure if a peg is ever moved. `USD`, `KWD` and `EGP` are refused. Pegs need a market
   source to turn into rates.
@@ -1124,7 +1124,7 @@ the `document-indexes` step names it as stale and prints the statement; it is, a
 `DROP INDEX "meta"."operate_entity_records_rt_uq_fdfea9c8c451971b";` (the schema is `--schema`'s,
 `meta` by default). On `--store pg-columns`, `DROP INDEX IF EXISTS "public"."payment_bank_statement_line_id_uniq";`.
 
-## E-invoicing (Saudi Arabia and the UAE, ADR-0542, ADR-0543)
+## E-invoicing (Saudi Arabia and the UAE, ADR-0530, ADR-0531)
 
 Off by default. With `--einvoicing` on the api command and `EINVOICE_SECRET` set, an invoice of a
 workspace that has an **active e-invoicing unit** is sent only once its e-invoice allows it:
@@ -1851,7 +1851,7 @@ mounted. `--allow-uncovered-settlement` does not waive it.
 - **Before a rollback**, remove `sampleDisbursementAccountCode` and `inventoryWriteOffAccountCode` from
   the tenant settings: the older binary's finance settings are strict and refuse the whole document.
 
-### Upgrading to three-decimal currencies (ADR-0540)
+### Upgrading to three-decimal currencies (ADR-0528)
 
 Every money amount is now stored to three decimals and rounded to its **own** currency's ISO 4217
 minor unit: a fils for KWD, BHD, OMR, JOD, IQD, LYD and TND, a cent for USD, EUR, AED or SAR, a whole

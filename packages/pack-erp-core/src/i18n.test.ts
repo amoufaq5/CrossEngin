@@ -6,7 +6,7 @@ import { buildErpCorePack } from "./pack.js";
 
 const ARABIC_LETTER = /[\u0600-\u06FF]/;
 
-// ADR-0544: the core pack's labels in Gulf business Arabic, carried by its `i18n` bundle.
+// ADR-0532: the core pack's labels in Gulf business Arabic, carried by its `i18n` bundle.
 describe("the core pack's Arabic labels", () => {
   const pack = buildErpCorePack();
   const keys = manifestLabelKeys(pack);

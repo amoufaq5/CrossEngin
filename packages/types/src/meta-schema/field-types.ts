@@ -27,7 +27,7 @@ const DecimalFieldSchema = z
     min: z.number().optional(),
     max: z.number().optional(),
     /**
-     * That the field holds a money amount, and which currency it is in (ADR-0540): `transaction` is
+     * That the field holds a money amount, and which currency it is in (ADR-0528): `transaction` is
      * the record's own `currency` field (or, on a line, its document's), `functional` the tenant's
      * functional currency. A money amount must be a whole number of its currency's ISO 4217 minor
      * unit — a fils for KWD, a cent for USD, a yen for JPY — and the field is stored to three decimals

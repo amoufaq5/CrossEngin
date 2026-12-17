@@ -358,7 +358,7 @@ export function classifyCoverage(input: {
   const appliedUnits = moneyUnits(input.applied) ?? 0n;
   const owed = renderMoney(owedUnits);
   const applied = renderMoney(appliedUnits);
-  // Exact, as `settlementIsCovered` is since ADR-0540: any amount applied beyond what is owed is over.
+  // Exact, as `settlementIsCovered` is since ADR-0528: any amount applied beyond what is owed is over.
   if (appliedUnits - owedUnits > 0n) {
     return { kind: "overpaid", owed, applied, overpaidBy: renderMoney(appliedUnits - owedUnits) };
   }

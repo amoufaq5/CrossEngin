@@ -11,7 +11,7 @@ import {
 } from "./currency-minor-units.js";
 import { LEDGER_MONEY_SCALE } from "./money.js";
 
-describe("ISO 4217 minor units (ADR-0540)", () => {
+describe("ISO 4217 minor units (ADR-0528)", () => {
   it("answers three for every circulating thousandths currency", () => {
     for (const code of ["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"]) expect(isoMinorUnits(code), code).toBe(3);
   });

@@ -51,7 +51,7 @@ import {
 import type { EinvoiceOutcome, EinvoiceStorePort } from "./einvoice-store.js";
 
 /**
- * E-invoicing's work, between the ERP's records and the authority (ADR-0542, ADR-0543): issue a
+ * E-invoicing's work, between the ERP's records and the authority (ADR-0530, ADR-0531): issue a
  * document on a unit, submit what is pending, and onboard a unit. Holds no route and no transaction of
  * its own beyond the store's; the routes decide who may ask, and the job decides when to retry.
  */
@@ -413,7 +413,7 @@ export class EinvoiceService {
     }
   }
 
-  /** Registers a UAE unit: the tenant's ASP endpoint and its credential, sealed (ADR-0543). */
+  /** Registers a UAE unit: the tenant's ASP endpoint and its credential, sealed (ADR-0531). */
   async registerAspUnit(input: {
     readonly tenantId: string;
     readonly unitId: string;

@@ -1,4 +1,4 @@
-# ADR-0544: The console speaks Arabic, right to left
+# ADR-0532: The console speaks Arabic, right to left
 
 | Field | Value |
 |---|---|

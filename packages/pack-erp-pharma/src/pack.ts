@@ -23,7 +23,7 @@ export interface BuildErpPharmaPackOptions {
 }
 
 /**
- * The pharmaceutical and medical-supply distributor pack (ADR-0545): batches with a QA status,
+ * The pharmaceutical and medical-supply distributor pack (ADR-0533): batches with a QA status,
  * product registrations and regulated prices per market, licensed customers, recalls, returns into
  * quarantine and temperature excursions — every entity a companion of a core entity, none a
  * redefinition, so the pack can be sold to a company that already holds core records (ADR-0523).

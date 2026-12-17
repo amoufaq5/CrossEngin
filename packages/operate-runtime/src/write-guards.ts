@@ -78,7 +78,7 @@ export interface CurrencyPrecisionGuardConfig {
 }
 
 /**
- * Holds a `Currency` row's `decimal_places` to its ISO 4217 minor unit (ADR-0540).
+ * Holds a `Currency` row's `decimal_places` to its ISO 4217 minor unit (ADR-0528).
  *
  * Every money column stores three decimals and every posting rounds a figure to its own currency's
  * minor unit, read from ISO 4217 (`currencyMinorUnits`) rather than from this row — a currency's
@@ -196,7 +196,7 @@ export interface JournalPostingGuardConfig {
   readonly maxLines?: number;
   /**
    * The tenant's functional currency, whose minor unit a converted functional amount must be within
-   * one of its exact product (ADR-0540): a fils for KWD, a yen for JPY. Absent or unanswered, a
+   * one of its exact product (ADR-0528): a fils for KWD, a yen for JPY. Absent or unanswered, a
    * cent — the tolerance every functional figure had before.
    */
   readonly resolveFunctionalCurrency?: (tenantId: string) => Promise<string | undefined>;
@@ -466,7 +466,7 @@ export async function readAppliedToDocument(
  * Whether completed payments cover a document's total — exactly, in ledger units.
  *
  * It used to allow a slack of 0.005 over doubles, which was half a cent: harmless when every amount
- * was a whole cent, and wrong once a currency's minor unit is the fils (ADR-0540) — a KWD invoice
+ * was a whole cent, and wrong once a currency's minor unit is the fils (ADR-0528) — a KWD invoice
  * short by 4 fils read as covered and was marked paid with the 4 fils still owed. The applied figure
  * is summed in exact ledger units (`foldCompletedPayments`) and every amount is a whole number of
  * them, so there is no rounding left for a slack to absorb.

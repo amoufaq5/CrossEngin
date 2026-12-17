@@ -2091,7 +2091,7 @@ describe("ColumnMappedEntityStore — why a unique index was refused", () => {
   });
 });
 
-describe("ColumnMappedEntityStore — a money column at a coarser scale than planned (ADR-0540)", () => {
+describe("ColumnMappedEntityStore — a money column at a coarser scale than planned (ADR-0528)", () => {
   /** A fake whose `price` column is `numeric(11,1)` against a plan of `NUMERIC(12, 2)`, answered as an owner or not. */
   function narrowPrice(owner: boolean): Captured {
     const cap = capturePg();

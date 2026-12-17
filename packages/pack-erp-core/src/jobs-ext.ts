@@ -81,7 +81,7 @@ export const TAX_CALCULATION_JOB = job(
 export const EINVOICE_SUBMISSION_JOB = job(
   "erp-core-einvoice-submission",
   "E-invoice submission",
-  "Submits the e-invoices still waiting for their authority: Saudi simplified invoices reported to ZATCA within 24 hours of issue, standard invoices whose clearance could not be reached, and UAE invoices sent to the tenant's accredited service provider. Served only when the deployment passes --einvoicing (ADR-0542, ADR-0543).",
+  "Submits the e-invoices still waiting for their authority: Saudi simplified invoices reported to ZATCA within 24 hours of issue, standard invoices whose clearance could not be reached, and UAE invoices sent to the tenant's accredited service provider. Served only when the deployment passes --einvoicing (ADR-0530, ADR-0531).",
   scheduled("*/15 * * * *"),
   { concurrencyLimit: 1, inputDataClass: "commercial_sensitive", alertChannel: "finance-ops" },
 );

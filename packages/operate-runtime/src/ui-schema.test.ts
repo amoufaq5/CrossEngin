@@ -205,7 +205,7 @@ describe("buildUiSchema — decimal declarations", () => {
   it("advertises precision and scale on a decimal field, keeping a numeric input", () => {
     const total = entity("Invoice").fields.find((f) => f.name === "total")!;
     expect(total.input).toBe("number");
-    // ADR-0540: a money column is stored at three decimals and says which currency it is in, so a
+    // ADR-0528: a money column is stored at three decimals and says which currency it is in, so a
     // client formats it at that currency's minor unit rather than at the stored scale.
     expect(total.decimal).toEqual({ precision: 15, scale: 3, money: "transaction" });
   });
@@ -375,7 +375,7 @@ describe("buildUiSchemaHandler — the viewer's identity", () => {
   });
 });
 
-// ADR-0544: the manifest's `i18n` bundle localizes the schema per request.
+// ADR-0532: the manifest's `i18n` bundle localizes the schema per request.
 describe("localizeUiSchema", () => {
   const manifest = buildErpCorePack();
   const ar = localizeUiSchema(schema, manifest, "ar");

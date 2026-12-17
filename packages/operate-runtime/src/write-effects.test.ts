@@ -543,7 +543,7 @@ describe("computeLineTaxBreakdown — the half-cent boundary", () => {
   });
 });
 
-describe("computeLineTaxBreakdown — the currency's own minor unit (ADR-0540)", () => {
+describe("computeLineTaxBreakdown — the currency's own minor unit (ADR-0528)", () => {
   it("keeps a KWD line's fils and rounds a JPY line to the yen, where USD rounds to the cent", () => {
     // 13.405 × 7.5% = 1.005375. KWD owes 1.005; USD (net 13.41) owes 1.01; JPY 1340 owes 101.
     expect(computeLineTaxBreakdown([{ net: 13.405, taxCodeId: null, flatRatePct: 7.5 }], new Map(), 3).taxTotal).toBe(1.005);

@@ -181,7 +181,7 @@ function route(
 }
 
 /**
- * A money value in ledger units (thousandths, ADR-0540), or null when it is no decimal or is finer
+ * A money value in ledger units (thousandths, ADR-0528), or null when it is no decimal or is finer
  * than the ledger holds — refused rather than truncated, which is what this did at two decimals.
  */
 function cents(value: unknown): bigint | null {

@@ -702,7 +702,7 @@ describe("deleteTenantAtomically", () => {
     // 99 since ADR-0490's two single sign-on tables, both erased with the tenant; 102 since
     // ADR-0501/ADR-0502's agents, agent_proposals and agent_runs, which are the tenant's own; 103
     // since ADR-0523's `meta.tenant_industry_packs` (the assignment is the company's own row). 105
-    // since ADR-0542's `meta.einvoice_units` (sealed keys and credentials, shredded with the tenant)
+    // since ADR-0530's `meta.einvoice_units` (sealed keys and credentials, shredded with the tenant)
     // and `meta.einvoice_documents` (the issued e-invoices, erased like the tenant's own invoices).
     expect(out.erasedSharedTables.examinedTables).toHaveLength(105);
     expect(out.erasedSharedTables.retainedTables).toHaveLength(RETAINED_SHARED_TABLES.length);

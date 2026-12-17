@@ -305,7 +305,7 @@ export async function applyTenantManifestSchema(
       };
     }
     const executed: string[] = [];
-    // First: a money column at a coarser scale would round a three-decimal amount on write (ADR-0540),
+    // First: a money column at a coarser scale would round a three-decimal amount on write (ADR-0528),
     // and widening it cannot fail on any row, so it is applied with the rest rather than reported.
     for (const change of changes) {
       if (change.kind !== "numeric_widening" || change.sql === null) continue;

@@ -221,7 +221,7 @@ describe("the producer map against the workspace", () => {
     }
     // node.ts: the design-review notifier's store, the digest assembler's sink, ADR-0500's
     // automation notices (constructed only when the shared store was not, and shared with the
-    // e-invoice rejection notice of ADR-0542 through one memoized helper), and ADR-0525's billing
+    // e-invoice rejection notice of ADR-0530 through one memoized helper), and ADR-0525's billing
     // band notices, which ride `automation-notices.ts`' builder (in_app, tenant_admins) and so add no
     // producer to the map. A fifth construction is a fifth way into the table — re-adjudicate the
     // producer map before moving this number.

@@ -1,4 +1,4 @@
-# ADR-0545: A pharmaceutical distributor sells only a released batch to a licensed customer
+# ADR-0533: A pharmaceutical distributor sells only a released batch to a licensed customer
 
 | Field | Value |
 |---|---|

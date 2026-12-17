@@ -79,7 +79,7 @@ function date(raw: string, where: string): string {
 }
 
 /**
- * An unsigned decimal with at most three places — a fils of KWD, BHD or OMR (ADR-0540) — as ledger
+ * An unsigned decimal with at most three places — a fils of KWD, BHD or OMR (ADR-0528) — as ledger
  * units (thousandths). Whether the places fit the line's own currency is `finish`'s question, asked
  * once the currency is known.
  */
@@ -163,7 +163,7 @@ function finish(
   const lines: ParsedBankLine[] = [];
   let duplicatesInFile = 0;
   for (const [i, l] of raw.entries()) {
-    // A line's amount must be a whole minor unit of its own currency (ADR-0540): a USD line of
+    // A line's amount must be a whole minor unit of its own currency (ADR-0528): a USD line of
     // 10.005 or a JPY line of 1.50 is a file the bank did not produce, and storing it would hand the
     // matching a figure no document in that currency can equal. Refused whole, as any unreadable line is.
     const lineCurrency = l.currency ?? currency;

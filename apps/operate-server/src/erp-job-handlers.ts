@@ -73,8 +73,8 @@ export const ERP_JOB_ABSENCES: Readonly<Record<string, string>> = Object.freeze(
     "calls a firmographics provider (Clearbit/ZoomInfo); no enrichment client exists in this repository",
   "erp-core-payroll-disbursement":
     "pushes disbursements to a payroll/banking provider; no such client exists, the pack declares no Payroll entity, and its event name has no producer",
-  // ── pack-erp-pharma (ADR-0545) ── each scheme takes serialised supply-chain events over a
-  // government interface this repository has no client for; ADR-0545 records what each would send.
+  // ── pack-erp-pharma (ADR-0533) ── each scheme takes serialised supply-chain events over a
+  // government interface this repository has no client for; ADR-0533 records what each would send.
   "erp-pharma-rsd-reporting":
     "reports serialised pack events (GTIN + serial, batch, expiry, GLN) to the SFDA Drug Track and Trace System (RSD); no RSD client exists in this repository, and a ShipmentLot carries a batch but not the pack serials RSD needs",
   "erp-pharma-tatmeen-reporting":
@@ -106,7 +106,7 @@ export const ERP_JOB_SOURCE_ABSENCES: Readonly<Record<string, string>> = Object.
   "erp-core-fx-rate-refresh":
     "pulls daily rates from an outside source and none is configured; pass --fx-rates-source ecb to record the European Central Bank's reference rates, and --fx-rates-source openexchangerates (with OPENEXCHANGERATES_APP_ID) for the currencies the ECB does not quote",
   "erp-core-einvoice-submission":
-    "submits e-invoices to ZATCA or a UAE accredited service provider, and e-invoicing is not configured; pass --einvoicing with EINVOICE_SECRET set (ADR-0542, ADR-0543)",
+    "submits e-invoices to ZATCA or a UAE accredited service provider, and e-invoicing is not configured; pass --einvoicing with EINVOICE_SECRET set (ADR-0530, ADR-0531)",
 });
 
 /** Whether the outside source a {@link ERP_JOB_SOURCE_ABSENCES} declaration needs is configured. */
@@ -136,7 +136,7 @@ const PARTIAL_COVERAGE: Readonly<Record<string, string>> = Object.freeze({
 });
 
 const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freeze({
-  // ── pack-erp-pharma (ADR-0545) ── read and report; they write nothing.
+  // ── pack-erp-pharma (ADR-0533) ── read and report; they write nothing.
   "erp-pharma-lot-expiry-alert": { fields: { PharmaLot: ["qa_status", "expires_on"] }, transitions: [], creates: [] },
   "erp-pharma-licence-expiry-alert": {
     fields: { CustomerLicence: ["account_id", "licence_type", "status", "valid_from", "expires_on"], PharmaCustomer: ["account_id"] },
@@ -237,7 +237,7 @@ export interface ErpJobCoverageOptions {
    */
   readonly fxRatesSources: readonly FxRatesSourceName[];
   /**
-   * `--einvoicing` (ADR-0542, ADR-0543). Absent or false declines the submission job by name — the
+   * `--einvoicing` (ADR-0530, ADR-0531). Absent or false declines the submission job by name — the
    * safe direction, since a run with nowhere to submit would only fail.
    */
   readonly einvoicing?: boolean;
@@ -369,7 +369,7 @@ export interface ErpJobProvidersInput {
   readonly now?: () => Date;
 }
 
-/** The slice of the e-invoicing service the submission job drives (ADR-0542). */
+/** The slice of the e-invoicing service the submission job drives (ADR-0530). */
 export interface EinvoiceSubmitter {
   submitPending(tenantId: string): Promise<{ readonly examined: number; readonly byStatus: Readonly<Record<string, number>>; readonly overdue: number }>;
 }
@@ -566,7 +566,7 @@ async function readAll(run: Run, entity: string, filters: readonly ListFilter[],
   return run.access.readAll(entity, { filters }, { ceiling: JOB_READ_CEILING, computing });
 }
 
-// ---- exchange rates (ADR-0503, ADR-0541) --------------------------------------------------------
+// ---- exchange rates (ADR-0503, ADR-0529) --------------------------------------------------------
 
 /**
  * Records the latest rate from each of the tenant's active currencies into its functional currency
@@ -586,7 +586,7 @@ async function readAll(run: Run, entity: string, filters: readonly ListFilter[],
  * one would have answered.
  */
 /**
- * Submits the tenant's pending e-invoices (ADR-0542, ADR-0543): simplified Saudi invoices to ZATCA's
+ * Submits the tenant's pending e-invoices (ADR-0530, ADR-0531): simplified Saudi invoices to ZATCA's
  * reporting, standard ones whose clearance was not reached, UAE ones to the ASP. What the authority
  * answers is recorded on each document by the service, and a rejection notifies the administrators
  * there; the run itself fails only when a simplified invoice is still unreported past its 24-hour
@@ -742,7 +742,7 @@ async function overdueInvoices(run: Run): Promise<JobHandlerResult | null> {
   return null;
 }
 
-// ---- pack-erp-pharma alerts (ADR-0545) ----------------------------------------------------------
+// ---- pack-erp-pharma alerts (ADR-0533) ----------------------------------------------------------
 
 /** `YYYY-MM-DD` plus `days`. */
 function plusDays(day: string, days: number): string {
@@ -930,7 +930,7 @@ export function depreciationPeriodFromKey(key: string): DepreciationPeriod {
 async function depreciationRun(run: Run): Promise<JobHandlerResult | null> {
   const period = depreciationPeriod(run.at);
   // A charge is in the tenant's functional currency (the lines carry it) and is computed and rounded
-  // in that currency's minor unit (ADR-0540): a KWD ledger depreciates to the fils, a JPY one to the yen.
+  // in that currency's minor unit (ADR-0528): a KWD ledger depreciates to the fils, a JPY one to the yen.
   const settings = await run.settings.get(run.access.tenantId);
   const currency = settings.defaults?.currency;
   const moneyPlaces = currencyMinorUnits(currency ?? "USD");
@@ -1179,7 +1179,7 @@ async function inventoryReorder(run: Run): Promise<JobHandlerResult | null> {
       description: str(item, "name") ?? itemId,
       quantity: renderUnits(qty, QTY_SCALE),
       unit_price: renderUnits(supplier.unitPrice, PRICE_SCALE),
-      // Rounded to the order currency's minor unit (ADR-0540): a fils for a KWD order.
+      // Rounded to the order currency's minor unit (ADR-0528): a fils for a KWD order.
       line_total: renderUnits(
         mul(qty, QTY_SCALE, supplier.unitPrice, PRICE_SCALE, currencyMinorUnits(supplier.currency)),
         currencyMinorUnits(supplier.currency),
@@ -1323,7 +1323,7 @@ async function salesOrderToInvoice(run: Run): Promise<JobHandlerResult | null> {
     );
   }
   const partial = fulfilled.length < lines.length || fulfilled.some((l) => (units(l["fulfilled_quantity"], QTY_SCALE) ?? 0n) < (units(l["quantity"], QTY_SCALE) ?? 0n));
-  // Every figure in the order's own currency's minor unit (ADR-0540).
+  // Every figure in the order's own currency's minor unit (ADR-0528).
   const soPlaces = currencyMinorUnits(str(so, "currency") ?? "USD");
   const soTax = units(so["tax_total"], soPlaces) ?? 0n;
   if (partial && soTax !== 0n) {

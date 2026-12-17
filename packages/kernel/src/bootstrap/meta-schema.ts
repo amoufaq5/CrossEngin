@@ -13860,12 +13860,12 @@ export const META_BILLING_TRIAL_STARTS: TableDefinition = {
   ],
 };
 
-// ── E-invoicing (ADR-0542, ADR-0543) ── begin ──────────────────────────────────────────────────────
+// ── E-invoicing (ADR-0530, ADR-0531) ── begin ──────────────────────────────────────────────────────
 
 /**
- * One e-invoicing unit per tenant registration (ADR-0542): for Saudi Arabia a ZATCA "EGS unit" — the
+ * One e-invoicing unit per tenant registration (ADR-0530): for Saudi Arabia a ZATCA "EGS unit" — the
  * device or solution that signs, with its own ECDSA key, its CSIDs and its own hash chain — and for the
- * UAE the connection to the tenant's accredited service provider (ADR-0543).
+ * UAE the connection to the tenant's accredited service provider (ADR-0531).
  *
  * **Every secret is sealed**, never stored in the clear: the private key, both CSID tokens with their
  * API secrets, and an ASP's credentials, each AES-256-GCM under a key derived per tenant from
@@ -13937,7 +13937,7 @@ export const META_EINVOICE_UNITS: TableDefinition = {
 };
 
 /**
- * One e-invoice per issue of an ERP invoice or credit note (ADR-0542, ADR-0543): the document this
+ * One e-invoice per issue of an ERP invoice or credit note (ADR-0530, ADR-0531): the document this
  * platform built (and, in Saudi Arabia, signed), what the authority answered, and where it stands.
  *
  * `document_xml` is what was submitted, never rewritten; `authority_xml` is ZATCA's cleared document,

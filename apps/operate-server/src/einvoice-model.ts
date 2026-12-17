@@ -1,7 +1,7 @@
 import { aeadOpen, aeadSeal, ColumnSecretRefused, deriveEinvoiceSealingKey, parseEinvoiceSecret } from "@crossengin/crypto";
 
 /**
- * The vocabulary of e-invoicing (ADR-0542 for Saudi Arabia, ADR-0543 for the UAE), shared by the
+ * The vocabulary of e-invoicing (ADR-0530 for Saudi Arabia, ADR-0531 for the UAE), shared by the
  * store, the service, the routes and the guard, and named by the catalog's CHECKs through
  * `pg-value-set-domains.ts` — so the table and the code cannot come to admit different values.
  */
@@ -112,7 +112,7 @@ export interface ZatcaCsidCredentials {
   readonly requestId: string | null;
 }
 
-/** An ASP's API credential (ADR-0543): a bearer token, as the reference adapter presents it. */
+/** An ASP's API credential (ADR-0531): a bearer token, as the reference adapter presents it. */
 export interface AspCredentials {
   readonly token: string;
 }

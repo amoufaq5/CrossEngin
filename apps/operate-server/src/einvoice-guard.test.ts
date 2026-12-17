@@ -34,7 +34,7 @@ function input(over: Partial<WriteGuardInput>): WriteGuardInput {
   };
 }
 
-describe("einvoiceGuard (ADR-0542)", () => {
+describe("einvoiceGuard (ADR-0530)", () => {
   it("leaves a tenant with no active unit alone", async () => {
     const f = facts(false, null);
     expect(await einvoiceGuard(f.store, () => undefined)(input({}))).toBeNull();

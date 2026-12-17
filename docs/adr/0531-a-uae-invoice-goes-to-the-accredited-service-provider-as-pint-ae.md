@@ -1,4 +1,4 @@
-# ADR-0543: A UAE invoice goes to the accredited service provider as PINT AE
+# ADR-0531: A UAE invoice goes to the accredited service provider as PINT AE
 
 | Field | Value |
 |---|---|
@@ -8,7 +8,7 @@
 | **Reviewers** | _N/A_ |
 | **Supersedes** | _N/A_ |
 | **Superseded by** | _N/A_ |
-| **Related** | ADR-0542 (ZATCA, and the shared serving layer and key storage), ADR-0301, ADR-0346, ADR-0500 |
+| **Related** | ADR-0530 (ZATCA, and the shared serving layer and key storage), ADR-0301, ADR-0346, ADR-0500 |
 
 ## Context
 
@@ -32,7 +32,7 @@ considerations for selecting a service provider, both of 28 October 2026):
 
 ## Decision
 
-A UAE workspace's e-invoicing unit is an **ASP connection**, using ADR-0542's tables, route, guard,
+A UAE workspace's e-invoicing unit is an **ASP connection**, using ADR-0530's tables, route, guard,
 job and panel with jurisdiction `AE`:
 
 - `@crossengin/einvoicing` builds the PINT AE invoice and credit note (`buildPintAeDocument`) with
@@ -48,7 +48,7 @@ job and panel with jurisdiction `AE`:
   correction of substance is a credit note. Only AED is e-invoiced, and a buyer must have a TRN (the
   UAE's first phase is B2B and B2G).
 - `operate-server einvoice register-asp` creates the unit with the ASP's endpoint and the token from
-  `EINVOICE_ASP_TOKEN`, sealed as ADR-0542 seals ZATCA's keys.
+  `EINVOICE_ASP_TOKEN`, sealed as ADR-0530 seals ZATCA's keys.
 
 ## Alternatives considered
 

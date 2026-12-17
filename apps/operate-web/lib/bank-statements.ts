@@ -402,7 +402,7 @@ export function recordSplit(
 }
 
 /**
- * Ledger units (thousandths, ADR-0540) from an amount of up to three decimals — a fils of KWD, BHD or
+ * Ledger units (thousandths, ADR-0528) from an amount of up to three decimals — a fils of KWD, BHD or
  * OMR — or null when it is not one. Whether the places fit the line's currency is the server's
  * question; this only keeps a three-decimal line from reading as zero in the running sum.
  */

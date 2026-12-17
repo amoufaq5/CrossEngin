@@ -100,7 +100,7 @@ export type ManifestSectionReach = (typeof MANIFEST_SECTION_REACHES)[number];
  * one `validateManifest` call and by nothing on the request path. `unread`: `validateManifest`
  * names `customWidgets` and `theme` nowhere — it is a hand-written sequence of twelve calls and
  * those are not among them, which is why they are a reach of their own rather than
- * `validated_only`. `i18n` was the third member until ADR-0544, which made its `translations` the
+ * `validated_only`. `i18n` was the third member until ADR-0532, which made its `translations` the
  * carrier of entity, field, value and role labels: `localizeUiSchema` reads it on every
  * `GET /v1/meta/schema?locale=`, so it is `served` (and its shape is held by
  * `TenantI18nConfigSchema` at parse rather than by a `validateManifest` call).

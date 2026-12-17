@@ -1064,7 +1064,7 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The lines in the spread add up to more than the payment's cash not yet on a line.",
     "Record smaller amounts, or leave a line out and match it separately.",
   ),
-  // ── E-invoicing (ADR-0542, ADR-0543) ── begin
+  // ── E-invoicing (ADR-0530, ADR-0531) ── begin
   "einvoicing_unavailable": unavailable("E-invoicing"),
   "einvoice_unit_absent": e(
     "This workspace has no active e-invoicing unit, so no e-invoice can be issued.",
@@ -1252,7 +1252,7 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   ),
   "industry_pack_storage_unavailable": unavailable("Preparing the workspace's records for this pack"),
   "concurrent_change": conflict("Someone else changed this workspace's pack while you were making your change."),
-  // ── pack-erp-pharma (ADR-0545) ──
+  // ── pack-erp-pharma (ADR-0533) ──
   "pharma_item_tracking_mismatch": e(
     "A pharmaceutical product's item must be tracked by lot (or serial) with expiry tracked, and stay that way.",
     "Set the item's tracking and expiry tracking first, then record the product.",

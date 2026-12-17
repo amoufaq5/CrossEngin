@@ -41,7 +41,7 @@ import type { WriteGuard, WriteGuardInput } from "./write-guards.js";
  * which is what a standard-cost ledger means.
  *
  * Quantities are exact at the entities' own scale (three decimals) and money at the ledger's three,
- * each amount rounded to its own currency's minor unit (ADR-0540) — the fils for KWD, the cent for
+ * each amount rounded to its own currency's minor unit (ADR-0528) — the fils for KWD, the cent for
  * USD; nothing here passes through a double, which is ADR-0378's rule for the tax arithmetic applied
  * to stock.
  */

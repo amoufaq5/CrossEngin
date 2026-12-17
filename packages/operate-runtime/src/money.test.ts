@@ -21,7 +21,7 @@ import {
 } from "./money.js";
 
 describe("moneyUnits", () => {
-  it("reads strings, numbers and bigints as exact thousandths (ADR-0540)", () => {
+  it("reads strings, numbers and bigints as exact thousandths (ADR-0528)", () => {
     expect(moneyUnits("12.30")).toBe(12300n);
     expect(moneyUnits(12.3)).toBe(12300n);
     expect(moneyUnits("-0.01")).toBe(-10n);
@@ -202,7 +202,7 @@ describe("convertBalanced", () => {
   });
 });
 
-describe("minor-unit quanta (ADR-0540)", () => {
+describe("minor-unit quanta (ADR-0528)", () => {
   it("is one ledger unit for a three-decimal currency, ten for two, a thousand for none", () => {
     expect(quantumOfCurrency("KWD")).toBe(1n);
     expect(quantumOfCurrency("bhd")).toBe(1n);

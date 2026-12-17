@@ -694,7 +694,7 @@ describe("the real workspace", () => {
     // added the two single sign-on tables, both of which are the tenant's own data. 102 since
     // ADR-0501 added `meta.agents`, a tenant's own workers, and ADR-0502 their proposals and runs.
     // 105 since ADR-0523 added `meta.tenant_industry_packs`, which pack a company is served.
-    // 107 since ADR-0542 added `meta.einvoice_units` and `meta.einvoice_documents`.
+    // 107 since ADR-0530 added `meta.einvoice_units` and `meta.einvoice_documents`.
     expect(byTarget.get("meta.tenants.id")).toBe(107);
     // 96 and not 97 since ADR-0370 dropped `notification_templates.approved_by`'s, which is this
     // assertion doing its job rather than a figure to carry: the edit that removed the reference

@@ -126,7 +126,7 @@ describe("operate-server — manifest served end-to-end through the gateway", ()
     expect(asCashier.execution.routeOperationId).toBe("product.list");
     const cashierRows = bodyOf(asCashier.response.bodyBytes)["data"] as Array<Record<string, unknown>>;
     expect(cashierRows[0]).not.toHaveProperty("unit_cost");
-    // `unit_price` is a money `decimal(13, 3)` (ADR-0540), so it leaves the gateway as its canonical
+    // `unit_price` is a money `decimal(13, 3)` (ADR-0528), so it leaves the gateway as its canonical
     // wire string — padded to the declared scale — whatever the seeding write put in the store.
     expect(cashierRows[0]).toMatchObject({ sku: "SKU-1", unit_price: "2.000" });
 

@@ -5,7 +5,7 @@
  * sums this app shows are sums of those. Adding them as doubles is wrong in the last unit at the
  * top of a `NUMERIC(17, 3)` column and, more commonly, makes a balance check need a tolerance — so
  * they are added here as integer thousandths, which is what the server's `money.ts` does too: every
- * money column is stored to three decimals so a KWD fils fits (ADR-0540).
+ * money column is stored to three decimals so a KWD fils fits (ADR-0528).
  */
 
 /** Fraction digits every ledger amount column declares. */

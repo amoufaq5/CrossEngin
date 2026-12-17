@@ -219,7 +219,7 @@ const ALL_PACKS: readonly string[] = [
   "operate-erp/government",
   "operate-erp/grocery",
   "operate-erp/healthcare",
-  "operate-erp/pharma", // ADR-0545: inherits core's three, adds no event job of its own
+  "operate-erp/pharma", // ADR-0533: inherits core's three, adds no event job of its own
   "operate-erp/retail",
 ];
 
@@ -232,7 +232,7 @@ const ALL_PACKS: readonly string[] = [
  * `workorder.completed` — so they needed a correction and not an adjudication. **27 of the 55
  * instances** were cleared that way. These eight (over 21 instances) are the residue, and the two
  * that name every pack are core's, inherited by all seven. A ninth, `erp-core-einvoice-submission`
- * (`erp.invoice_issued`, seven instances), left the population in ADR-0542: the e-invoice job is
+ * (`erp.invoice_issued`, seven instances), left the population in ADR-0530: the e-invoice job is
  * scheduled now, because submission is a queue it drains rather than a reaction to one event.
  */
 export const MANIFEST_EVENT_NAME_DECLARATIONS: readonly EventNameDeclaration[] =
@@ -1019,7 +1019,7 @@ function parseLifecycles(
     }
     // `lifecycle(entity, stateField, initialState, states, terminals, transitions)`: the entity is
     // the first string argument and the transitions are the array of objects carrying `to:`. Not
-    // "the first array of objects": a helper taking its states as objects too (pharma's, ADR-0545)
+    // "the first array of objects": a helper taking its states as objects too (pharma's, ADR-0533)
     // read its states as the transition list, found no `to:`, and reported zero targets silently.
     for (const m of text.matchAll(/\b(?:const|let)\s+([A-Z][A-Z0-9_]*)\s*=\s*lifecycle\s*\(/g)) {
       const args = span(text, m.index + m[0].length - 1);

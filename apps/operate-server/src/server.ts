@@ -620,7 +620,7 @@ export interface BuildOperateHttpServerOptions {
   readonly regionGuard?: RegionGuardConfig;
   /** Extra after-write effects appended to the defaults (e.g. entity-event → job emission). */
   readonly additionalWriteEffects?: readonly WriteEffect[];
-  /** Extra write guards appended to the defaults (e.g. e-invoicing's send rule, ADR-0542). */
+  /** Extra write guards appended to the defaults (e.g. e-invoicing's send rule, ADR-0530). */
   readonly additionalWriteGuards?: readonly WriteGuard[];
   /** Optional on-demand job invocation route (POST /v1/meta/jobs/invoke). */
   readonly jobInvoker?: JobInvoker;
@@ -666,7 +666,7 @@ export interface BuildOperateHttpServerOptions {
    */
   readonly agentProposals?: AgentProposalWiring;
   /**
-   * E-invoicing's routes (ADR-0542, ADR-0543), built per gateway for the bank routes' reason: they
+   * E-invoicing's routes (ADR-0530, ADR-0531), built per gateway for the bank routes' reason: they
    * read and send as the caller through *this* gateway's handlers. Absent when `--einvoicing` is off.
    */
   readonly einvoicing?: EinvoiceRoutesWiring;
@@ -982,7 +982,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
         () => bankDispatcherCell.value,
       )
     : [];
-  // E-invoicing (ADR-0542, ADR-0543) ── begin
+  // E-invoicing (ADR-0530, ADR-0531) ── begin
   const einvoiceRoutes =
     options.einvoicing !== undefined ? buildEinvoiceRoutes(options.einvoicing, () => bankDispatcherCell.value) : [];
   // E-invoicing ── end

@@ -13,7 +13,7 @@ import { ZATCA_BUYER_ID_SCHEMES, ZATCA_EXEMPTION_REASONS, ZATCA_SELLER_ID_SCHEME
  * counters, the hash chain and dates, and the EN 16931 totals and VAT-breakdown rules (§13.2.2,
  * BR-CO-10..17) — implemented from the rule text. A document passing it can still fail ZATCA's
  * validation on a rule not listed in `ZATCA_RULES_CHECKED`; the compliance API at onboarding is the
- * authority (ADR-0542).
+ * authority (ADR-0530).
  */
 
 export interface ZatcaFinding {

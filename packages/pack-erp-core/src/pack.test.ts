@@ -151,7 +151,7 @@ describe("Invoice entity — shape spot-checks", () => {
     if (totalField?.type.kind !== "decimal") {
       throw new Error("total is not a decimal");
     }
-    // ADR-0540: three places so a fils of KWD fits, one more digit so no integer digit is lost.
+    // ADR-0528: three places so a fils of KWD fits, one more digit so no integer digit is lost.
     expect(totalField.type.precision).toBe(15);
     expect(totalField.type.scale).toBe(3);
     expect(totalField.type.money).toBe("transaction");

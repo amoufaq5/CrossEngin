@@ -18,4 +18,5 @@ export const industryPacks: TranslationOf<typeof en> = {
   "industryPacks.removedCompanyServedErpCore": "أُزيلت. تُخدم الشركة بنظام ERP الأساسي.",
   "industryPacks.billingWord": "الفوترة",
   "industryPacks.packLapsed": "انتهت {pack}: تبقى سجلاتها قابلة للقراءة وتُرفض الكتابة إلى {entities}.",
+  "industryPacks.adoptedGovernedBySubscriptionLine": "أصبح {v0} يتبع بند اشتراك الشركة.",
 };

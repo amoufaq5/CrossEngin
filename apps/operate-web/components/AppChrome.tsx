@@ -19,7 +19,7 @@ import { LOGIN_PATH, REQUEST_ACCESS_PATH } from "@/lib/session";
  * A client component in the root layout rather than a route group: a route group does not
  * escape the root layout either, so it would move every page in the app for the same one-line
  * decision. (This used to add that moving them would cost their static prerendering; since the
- * root layout reads the language cookie, every page renders per request anyway — ADR-0544.)
+ * root layout reads the language cookie, every page renders per request anyway — ADR-0532.)
  */
 export function AppChrome({ children }: { children: ReactNode }): ReactElement {
   const pathname = usePathname();

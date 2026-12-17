@@ -10,7 +10,7 @@ const doc = (id: string, outstanding: string, party: string | null = "acme", due
   documentType: "invoice",
   documentId: id,
   number: `INV-${id}`,
-  // A two-decimal amount as ledger units (thousandths, ADR-0540).
+  // A two-decimal amount as ledger units (thousandths, ADR-0528).
   outstandingCents: BigInt(outstanding.replace(".", "")) * 10n,
   dueDate: due,
   partyId: party,

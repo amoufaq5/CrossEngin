@@ -141,7 +141,7 @@ describe("parseBankCsv", () => {
     expect(() => parseBankCsv("when,amount\n2026-04-03,5\n")).toThrow(/no date column/);
   });
 
-  it("reads a fils of a three-decimal currency, and refuses a line finer than its own currency (ADR-0540)", () => {
+  it("reads a fils of a three-decimal currency, and refuses a line finer than its own currency (ADR-0528)", () => {
     const kwd = parseBankCsv("date,amount,currency\n2026-12-10,150.145,KWD\n2026-12-11,-0.005,KWD\n");
     expect(kwd.lines.map((l) => l.amount)).toEqual(["150.145", "-0.005"]);
     expect(parseBankCsv("date,amount,currency\n2026-12-10,12.50,USD\n").lines.map((l) => l.amount)).toEqual(["12.50"]);

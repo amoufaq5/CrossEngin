@@ -242,7 +242,7 @@ export const InventorySettingsSchema = z
 export type InventorySettings = z.infer<typeof InventorySettingsSchema>;
 
 /**
- * The seller's e-invoicing identity (ADR-0542, ADR-0543): what a Saudi tax invoice states about the
+ * The seller's e-invoicing identity (ADR-0530, ADR-0531): what a Saudi tax invoice states about the
  * seller (BR-KSA-08 / 09 / 37 / 39 / 40) and what a UAE PINT AE invoice states (IBT-031, BTAE-15,
  * IBT-035..040). Read only when the tenant holds an active e-invoicing unit, which is what turns
  * e-invoicing on; the jurisdiction comes from that unit, never from here, so a setting cannot claim
@@ -288,7 +288,7 @@ export const TenantSettingsSchema = z
     notifications: NotificationSettingsSchema.optional(),
     /** Stock policy read by the inventory postings and the three-way match. */
     inventory: InventorySettingsSchema.optional(),
-    /** The seller's e-invoicing identity (ADR-0542, ADR-0543). */
+    /** The seller's e-invoicing identity (ADR-0530, ADR-0531). */
     einvoicing: EinvoicingSettingsSchema.optional(),
   })
   .strict();

@@ -1,5 +1,5 @@
 // The Arabic catalog. Each area file is typed against its English twin, so the two cannot
-// disagree about which keys exist (ADR-0544).
+// disagree about which keys exist (ADR-0532).
 
 import type { Message } from "../../index";
 import type { EN } from "../en";
@@ -67,8 +67,16 @@ import { shellBar } from "./shellBar";
 import { sidebar } from "./sidebar";
 import { subscriptionBanner } from "./subscriptionBanner";
 import { unusualEntries } from "./unusualEntries";
+import { moduleBilling } from "./moduleBilling";
+import { einvoicing } from "./einvoicing";
+import { einvoicePanel } from "./einvoicePanel";
+import { pharma } from "./pharma";
 
 export const AR: Readonly<Record<keyof typeof EN, Message>> = {
+  ...pharma,
+  ...einvoicePanel,
+  ...einvoicing,
+  ...moduleBilling,
   ...code,
   ...account,
   ...accountCodePicker,

@@ -39,7 +39,7 @@ describe("every catalog entry", () => {
   });
 });
 
-// The Arabic catalog (ADR-0544). The workspace rule forces an English entry for every code the
+// The Arabic catalog (ADR-0532). The workspace rule forces an English entry for every code the
 // server can answer; this forces an Arabic one for every English entry, so a new refusal reaches an
 // Arabic reader in Arabic or fails here.
 describe("the Arabic catalog", () => {

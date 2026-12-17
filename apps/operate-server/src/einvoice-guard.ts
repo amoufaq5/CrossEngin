@@ -5,7 +5,7 @@ import { statusAdmitsSending } from "./einvoice-model.js";
 import type { PostgresEinvoiceStore } from "./einvoice-store.js";
 
 /**
- * What e-invoicing changes about the ERP's own invoice lifecycle (ADR-0542, ADR-0543), as one write
+ * What e-invoicing changes about the ERP's own invoice lifecycle (ADR-0530, ADR-0531), as one write
  * guard over `Invoice` and `InvoiceLine`. A tenant with no active e-invoicing unit is untouched — the
  * guard reads one row and allows — so turning `--einvoicing` on changes nothing until a tenant onboards.
  *

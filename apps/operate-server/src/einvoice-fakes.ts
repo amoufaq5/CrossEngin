@@ -18,7 +18,7 @@ import {
 import { scalarText } from "./einvoice-model.js";
 
 /**
- * **Test doubles only** (ADR-0542, ADR-0543): a local stand-in for ZATCA's e-invoicing API and one for a
+ * **Test doubles only** (ADR-0530, ADR-0531): a local stand-in for ZATCA's e-invoicing API and one for a
  * UAE accredited service provider speaking the reference protocol, so the onboarding, the issue flow and
  * the submission job can be exercised end to end without the owner's credentials. Nothing here is
  * ZATCA's behaviour beyond what this platform understood from its published manuals: the fake checks the

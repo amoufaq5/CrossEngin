@@ -20,7 +20,7 @@ export const TAX_CODE_ENTITY: Entity = {
     // account_code). When set, recognition posts this code's tax line to that account
     // instead of the document's default tax-payable / tax-input account.
     { name: "gl_account_code", type: { kind: "text", maxLength: 32 } },
-    // The VAT category an e-invoice states for this code (ADR-0542, ADR-0543): S standard, Z zero
+    // The VAT category an e-invoice states for this code (ADR-0530, ADR-0531): S standard, Z zero
     // rated, E exempt, O out of scope, AE reverse charge (UAE only); and, for Z, E and O, the
     // authority's exemption reason code (e.g. VATEX-SA-32).
     { name: "vat_category", type: { kind: "enum", values: ["S", "Z", "E", "O", "AE"] } },

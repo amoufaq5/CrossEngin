@@ -241,7 +241,7 @@ describe("the real workspace", () => {
     // 58 tracked files to 81, and a figure read off build output is this register's standing trap.
     const web = members.find((m) => m.dir === "apps/operate-web");
     expect(web?.typeScriptFileCount).toBeGreaterThan(40);
-    // 266 tracked after ADR-0544 added the English and Arabic message catalogs (64 area files each;
+    // 266 tracked after ADR-0532 added the English and Arabic message catalogs (64 area files each;
     // 112 after ADR-0493 – ADR-0499, 76 at ADR-0478), and `.next/types/**` holds 33 more after a
     // build — so a count at or past 290 means build output is being read. A ceiling against that
     // trap, not a cap on the app: raise it with the tracked count.

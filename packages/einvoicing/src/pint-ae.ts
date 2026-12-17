@@ -5,14 +5,14 @@ import { UBL_CAC_NS, UBL_CBC_NS } from "./zatca-invoice.js";
 /**
  * The UAE's e-invoice: Peppol PINT AE (billing v1.0.4 for the TRN-bearing invoice and credit note), the
  * UBL 2.1 document the Ministry of Finance's five-corner model carries between Accredited Service
- * Providers (ADR-0543). This platform is corner 1: it builds the document and hands it to the tenant's
+ * Providers (ADR-0531). This platform is corner 1: it builds the document and hands it to the tenant's
  * ASP by API. Transport, Peppol envelope (SBDH), signing at the access point and reporting to the FTA
  * (corner 5) are the ASP's.
  *
  * The element order and the required elements follow the official PINT AE examples and Schematron
  * (`PINT-UBL-validation-preprocessed.xslt`, `PINT-jurisdiction-aligned-rules.xslt`, release
  * `peppol-pint-ae` 1.0.4). This package's test suite checks a builder output against those rules
- * through a Saxon run recorded in ADR-0543; `validatePintAeInvoice` here implements the subset a
+ * through a Saxon run recorded in ADR-0531; `validatePintAeInvoice` here implements the subset a
  * tenant's data can violate, so the ERP can refuse before it sends rather than learning it from an ASP.
  */
 
@@ -85,7 +85,7 @@ export interface PintAeInput {
   /** `hh:mm:ss+04:00` (UAE time). */
   readonly issueTime?: string;
   readonly dueDate?: string;
-  /** This platform states AED documents only; see ADR-0543's open questions. */
+  /** This platform states AED documents only; see ADR-0531's open questions. */
   readonly currency: string;
   readonly billingReference?: { readonly id: string; readonly issueDate: string };
   readonly reason?: string;
@@ -93,7 +93,7 @@ export interface PintAeInput {
    * BTAE-03, the credit note reason (ibr-158-ae), from the PINT AE list `DL8.61.1.A`–`E` (Federal
    * Decree-Law No. 8 of 2017, Art. 61(1)) or `VD` (volume discount). Defaults to `DL8.61.1.C`, which the
    * guidelines name "consideration altered for any reason"; the other codes' meanings are not stated in
-   * the documents this platform was built from (ADR-0543).
+   * the documents this platform was built from (ADR-0531).
    */
   readonly creditReasonCode?: string;
   /**

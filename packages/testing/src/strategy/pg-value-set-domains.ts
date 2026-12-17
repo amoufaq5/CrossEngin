@@ -732,7 +732,7 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
   { table: "access_requests", column: "status", link: "mirrors", ref: "@crossengin/operate-server:ACCESS_REQUEST_STATUSES" },
   { table: "billing_trial_starts", column: "status", link: "mirrors", ref: "@crossengin/operate-runtime-pg:TRIAL_START_STATUSES" },
   { table: "agents", column: "status", link: "mirrors", ref: "@crossengin/operate-server:AGENT_STATUSES" },
-  // E-invoicing (ADR-0542, ADR-0543)
+  // E-invoicing (ADR-0530, ADR-0531)
   { table: "einvoice_units", column: "jurisdiction", link: "mirrors", ref: "@crossengin/operate-server:EINVOICE_JURISDICTIONS" },
   { table: "einvoice_units", column: "environment", link: "mirrors", ref: "@crossengin/operate-server:EINVOICE_ENVIRONMENTS" },
   { table: "einvoice_units", column: "status", link: "mirrors", ref: "@crossengin/operate-server:EINVOICE_UNIT_STATUSES" },

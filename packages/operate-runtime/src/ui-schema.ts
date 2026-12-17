@@ -69,7 +69,7 @@ export interface UiFieldSchema {
     readonly precision: number;
     readonly scale: number;
     /**
-     * Present on a money field (ADR-0540): which currency its value is in — the record's own
+     * Present on a money field (ADR-0528): which currency its value is in — the record's own
      * `currency` (or, on a line, its document's) or the tenant's functional one. A client formats
      * it to that currency's minor unit from `UiSchema.currencyMinorUnits`, not to `scale`, which is
      * the three decimals every money column is stored at.
@@ -213,7 +213,7 @@ export interface UiSchema {
   readonly formatting?: UiFormatting;
   readonly features?: Readonly<Record<string, boolean>>;
   /**
-   * Every ISO 4217 currency's minor unit (ADR-0540), the server's own table — so a client shows a
+   * Every ISO 4217 currency's minor unit (ADR-0528), the server's own table — so a client shows a
    * KWD amount to three places and a JPY one to none from the same answer the ledger rounds to,
    * rather than from a second copy of the table. A code it does not list is shown to two.
    */

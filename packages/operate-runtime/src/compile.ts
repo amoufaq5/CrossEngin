@@ -344,7 +344,7 @@ export interface OperateRuntimeOptions {
   /**
    * Guards appended after the resolved ones — additive, `additionalWriteEffects`' shape. A deployment
    * subsystem that owns a rule about entity records it does not compile (e-invoicing's "an invoice is
-   * sent only once its e-invoice allows it", ADR-0542) adds its guard here rather than replacing the
+   * sent only once its e-invoice allows it", ADR-0530) adds its guard here rather than replacing the
    * manifest's inferred guards.
    */
   readonly additionalWriteGuards?: readonly WriteGuard[];
@@ -586,7 +586,7 @@ function defaultWriteGuards(
     );
   }
   if (names.has("Currency")) guards.push(currencyPrecisionGuard());
-  // Every money amount a client writes is a whole minor unit of its own currency (ADR-0540), now
+  // Every money amount a client writes is a whole minor unit of its own currency (ADR-0528), now
   // that the column holds three decimals and no longer refuses a USD 10.005 by itself.
   const moneyIndex = moneyFieldIndexFromManifest(manifest);
   if (moneyIndex.size > 0) {
@@ -606,7 +606,7 @@ function defaultWriteGuards(
     guards.push(
       journalPostingGuard({
         ...(postingPeriodsOf(manifest) !== undefined ? { postingPeriods: {} } : {}),
-        // The functional currency's minor unit is the tolerance a converted line is held to (ADR-0540).
+        // The functional currency's minor unit is the tolerance a converted line is held to (ADR-0528).
         ...(settingsStore !== undefined
           ? { resolveFunctionalCurrency: async (tenantId: string) => (await settingsStore.get(tenantId)).defaults?.currency }
           : {}),
@@ -733,7 +733,7 @@ function defaultWriteGuards(
   if (inventory.billMatch) {
     guards.push(threeWayMatchGuard({ ...inventoryConfigFor(settingsStore), receiptsCreditGrni: inventory.goodsReceipt }));
   }
-  // ── pack-erp-pharma (ADR-0545) ── Good Distribution Practice over the pack's companions: last, so
+  // ── pack-erp-pharma (ADR-0533) ── Good Distribution Practice over the pack's companions: last, so
   // a write the core rules refuse (a locked document, a movement with no lot) answers that first.
   if (pharmaDistributionWired(manifest)) guards.push(...pharmaDistributionGuards(clock !== undefined ? { clock } : {}));
   // ── end pack-erp-pharma ──
@@ -1067,7 +1067,7 @@ function defaultWriteEffectsWithStamps(
           // this effect resolves none of its own (ADR-0475 deleted the two-line pair that did).
           recognitionEntrySuffix: "-AR",
           // Only which currency the functional amounts are in, so a partial credit rounds them to its
-          // minor unit (ADR-0540); the rate is recognition's own, read off the mirrored lines.
+          // minor unit (ADR-0528); the rate is recognition's own, read off the mirrored lines.
           ...(hasFx ? { fx: { ...functionalResolver } } : {}),
           ...clockOpt,
           ...periodsOpt,
@@ -1377,7 +1377,7 @@ function defaultWriteEffectsWithStamps(
       }),
     );
   }
-  // ── pack-erp-pharma (ADR-0545) ── a recall marks its batches and lists who received them; an
+  // ── pack-erp-pharma (ADR-0533) ── a recall marks its batches and lists who received them; an
   // assessed excursion moves its batches' QA status.
   if (pharmaDistributionWired(manifest)) effects.push(...pharmaDistributionEffects(clockOpt));
   // ── end pack-erp-pharma ──
@@ -1972,7 +1972,7 @@ export function compileOperateServer(
     );
   }
 
-  // ── pack-erp-pharma (ADR-0545) ── a scanned GS1 DataMatrix read into a receipt's fields.
+  // ── pack-erp-pharma (ADR-0533) ── a scanned GS1 DataMatrix read into a receipt's fields.
   if (pharmaDistributionWired(manifest)) {
     routes.register(literalRoute(PHARMA_SCAN_OPERATION_ID, "POST", [...PHARMA_SCAN_PATH_SEGMENTS]));
     handlers.register(

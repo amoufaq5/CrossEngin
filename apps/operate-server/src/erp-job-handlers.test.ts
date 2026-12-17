@@ -107,7 +107,7 @@ function harness(
 describe("erpJobCoverage", () => {
   it("serves the five erp-core jobs whose work the shipped entities express, and names why for the other nine", () => {
     const { coverage } = harness();
-    // The pharma pack's ids (ADR-0545) are declared by `erp-pharma`, not by core.
+    // The pharma pack's ids (ADR-0533) are declared by `erp-pharma`, not by core.
     const core = (id: string): boolean => !id.startsWith("erp-pharma-");
     expect([...coverage.handled].sort()).toEqual(
       ERP_JOB_HANDLER_IDS.filter((id) => core(id) && ERP_JOB_SOURCE_ABSENCES[id] === undefined),
@@ -152,11 +152,11 @@ describe("erpJobCoverage", () => {
   });
 });
 
-// ── pack-erp-pharma (ADR-0545) ──
+// ── pack-erp-pharma (ADR-0533) ──
 describe("erpJobCoverage over the pharma pack", () => {
   it("serves the four alerts and declines the three track-and-trace reports by name", async () => {
     const pharma = await loadBuiltinPack("erp-pharma");
-    const coverage = erpJobCoverage(pharma, ["erp_admin"], { segregationOfDuties: false, fxRatesSource: null });
+    const coverage = erpJobCoverage(pharma, ["erp_admin"], { segregationOfDuties: false, fxRatesSources: [] });
     for (const id of [
       "erp-pharma-lot-expiry-alert",
       "erp-pharma-licence-expiry-alert",
@@ -871,7 +871,7 @@ describe("erp-core-fx-rate-refresh", () => {
   });
 });
 
-// ---- ADR-0541: Gulf and Middle East currencies ---------------------------------------------------
+// ---- ADR-0529: Gulf and Middle East currencies ---------------------------------------------------
 
 const OXR_DOC = (timestamp: number, rates: string) =>
   `{"disclaimer":"x","license":"y","timestamp":${String(timestamp)},"base":"USD","rates":{${rates}}}`;
@@ -906,7 +906,7 @@ async function ratesInto(h: ReturnType<typeof harness>, ids: Record<string, stri
     .sort((a, b) => `${a.from ?? ""}${String(a.source)}`.localeCompare(`${b.from ?? ""}${String(b.source)}`));
 }
 
-describe("erp-core-fx-rate-refresh across sources and pegs (ADR-0541)", () => {
+describe("erp-core-fx-rate-refresh across sources and pegs (ADR-0529)", () => {
   const pegs = composeUsdPegs(true, []);
 
   it("gives an AED-functional tenant every currency, each marked with where it came from", async () => {

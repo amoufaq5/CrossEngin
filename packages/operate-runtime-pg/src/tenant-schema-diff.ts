@@ -210,7 +210,7 @@ function entityChangesFor(plan: EntityTablePlan, live: ReadonlyMap<string, LiveC
       continue;
     }
 
-    // A money column widened to a finer scale (ADR-0540) holds every existing value exactly, so it is
+    // A money column widened to a finer scale (ADR-0528) holds every existing value exactly, so it is
     // applied rather than reported: not blocking, and `applyTenantManifestSchema` runs its SQL.
     if (want !== null && want !== existing.formattedType && isLosslessNumericWidening(existing.formattedType, wantRaw)) {
       out.push({

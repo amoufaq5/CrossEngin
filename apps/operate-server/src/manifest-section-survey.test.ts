@@ -8,7 +8,7 @@ describe("surveyManifestSections", () => {
   it("names all seven unserved sections from the kernel's map, not three hand-picked ones", async () => {
     const survey = surveyManifestSections(await loadBuiltinPack("erp-core"));
     // A literal on purpose: comparing the survey against the same map it reads would pass whatever
-    // the map said. This is the measured reach as committed. `i18n` left this list in ADR-0544,
+    // the map said. This is the measured reach as committed. `i18n` left this list in ADR-0532,
     // when the console's UI schema began serving its labels.
     expect(survey.unservedSections).toEqual([
       "integrations",

@@ -41,7 +41,7 @@ export interface UiFieldSchema {
     readonly precision: number;
     readonly scale: number;
     /**
-     * Present on a money field (ADR-0540): `transaction` is in the record's own `currency` (or its
+     * Present on a money field (ADR-0528): `transaction` is in the record's own `currency` (or its
      * document's), `functional` in the tenant's functional currency. The server's marker, so the
      * console no longer guesses money from a field's name.
      */
@@ -171,7 +171,7 @@ export interface UiSchema {
   readonly viewer?: UiViewer;
   readonly formatting?: UiFormatting;
   readonly features?: Readonly<Record<string, boolean>>;
-  /** Every ISO 4217 currency's minor unit, from the server (ADR-0540); absent from an older server. */
+  /** Every ISO 4217 currency's minor unit, from the server (ADR-0528); absent from an older server. */
   readonly currencyMinorUnits?: Readonly<Record<string, number>>;
 }
 

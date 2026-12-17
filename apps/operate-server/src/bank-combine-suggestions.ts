@@ -116,7 +116,7 @@ export interface SuggestPaymentCombinationsResult {
 }
 
 function render(c: bigint): string {
-  // Ledger units (thousandths, ADR-0540): two places for a whole cent, three for a fils.
+  // Ledger units (thousandths, ADR-0528): two places for a whole cent, three for a fils.
   return renderMoney(c);
 }
 

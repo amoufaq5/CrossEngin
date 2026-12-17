@@ -1,5 +1,5 @@
 /**
- * GS1 element strings as a pharmaceutical pack carries them in its DataMatrix (ADR-0545).
+ * GS1 element strings as a pharmaceutical pack carries them in its DataMatrix (ADR-0533).
  *
  * Four Application Identifiers matter to a distributor and every Gulf and Egyptian track-and-trace
  * scheme names the same four: (01) GTIN, (21) serial, (10) batch and (17) expiry. A scanner

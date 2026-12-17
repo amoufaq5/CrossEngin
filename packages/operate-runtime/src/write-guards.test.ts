@@ -937,7 +937,7 @@ describe("settlementIsCovered", () => {
     expect(settlementIsCovered(100, 100)).toBe(true);
     expect(settlementIsCovered(100, 99.99)).toBe(false);
     expect(settlementIsCovered(100, 101)).toBe(true);
-    // ADR-0540: exact, to the fils. A half-cent epsilon read a KWD invoice four fils short as covered.
+    // ADR-0528: exact, to the fils. A half-cent epsilon read a KWD invoice four fils short as covered.
     expect(settlementIsCovered(100.5, 100.496)).toBe(false);
     expect(settlementIsCovered(100.5, 100.5)).toBe(true);
     expect(settlementIsCovered(155.149, 155.148)).toBe(false);
@@ -1307,7 +1307,7 @@ describe("currencyPrecisionGuard", () => {
   });
   const guard = currencyPrecisionGuard();
 
-  // ADR-0540: decimal_places must be the code's ISO 4217 minor unit, because that is what every
+  // ADR-0528: decimal_places must be the code's ISO 4217 minor unit, because that is what every
   // amount in it is stored and posted to; the row cannot choose otherwise.
   it("admits each currency at its ISO minor unit: KWD 3, USD 2, JPY 0", async () => {
     expect(await guard(input("create", 3, undefined, "KWD"))).toBeNull();

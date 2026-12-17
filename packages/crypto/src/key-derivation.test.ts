@@ -919,7 +919,7 @@ describe("OIDC single sign-on derivations (ADR-0490)", () => {
   });
 });
 
-describe("e-invoicing sealing derivation (ADR-0542)", () => {
+describe("e-invoicing sealing derivation (ADR-0530)", () => {
   const SECRET_E = new TextEncoder().encode("crossengin-einvoice-secret-0123456789abcdefXYZ");
   const T1 = "00000000-0000-4000-8000-000000000001";
   const T2 = "00000000-0000-4000-8000-000000000002";

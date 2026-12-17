@@ -3,7 +3,7 @@ import type { EntityPermissions } from "@crossengin/auth";
 /*
  * Who may do what. Four-eyes is enforced by the runtime guards, not by these lists: a qualified
  * person may release a batch, but not one they received; may approve a controlled-drug order, but
- * not one they raised (ADR-0545).
+ * not one they raised (ADR-0533).
  */
 
 const ADMIN = "erp_admin";

@@ -209,7 +209,7 @@ describe("diffTenantSchema", () => {
     );
   });
 
-  it("applies a money column widened to a finer scale rather than blocking on it (ADR-0540)", () => {
+  it("applies a money column widened to a finer scale rather than blocking on it (ADR-0528)", () => {
     const narrow = WIDGET_LIVE.map((c) => (c.column === "price" ? { ...c, formattedType: "numeric(11,1)" } : c));
     const changes = diffTenantSchema(planOf(), NO_JOINS, live("widget", narrow));
     const change = changes.find((c) => c.kind === "numeric_widening");

@@ -58,7 +58,7 @@ function refusalOf(overrides: Readonly<Record<string, unknown>>): TaxRemittanceR
   return isTaxRemittanceRefusal(result) ? result.refusal : null;
 }
 
-/** In cents, for readability; a leg carries ledger units, thousandths (ADR-0540). */
+/** In cents, for readability; a leg carries ledger units, thousandths (ADR-0528). */
 const leg = (role: TaxRemittanceLeg["role"], side: TaxRemittanceLeg["side"], cents: bigint): TaxRemittanceLeg => ({
   role,
   side,

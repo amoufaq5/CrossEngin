@@ -12,7 +12,7 @@ import { InMemorySettingsStore } from "./settings.js";
 import { InMemoryEntityStore, type EntityRecord } from "./store.js";
 
 /**
- * ADR-0540 end to end: a Kuwaiti dinar tenant posts, settles, refunds and ages in fils, and a
+ * ADR-0528 end to end: a Kuwaiti dinar tenant posts, settles, refunds and ages in fils, and a
  * tenant whose functional currency is the dollar or the yen carries a dinar document at its own
  * minor unit. Every figure here is in ledger units (thousandths), which for KWD is the fils.
  */
@@ -94,7 +94,7 @@ function units(v: unknown, currency: string): bigint {
 /**
  * Every posted entry balances per transaction currency and in the functional currency, to the
  * last unit, and every line's functional amount is its amount at its rate to one functional minor
- * unit — and is a whole functional minor unit, which is the property ADR-0540 adds.
+ * unit — and is a whole functional minor unit, which is the property ADR-0528 adds.
  */
 async function assertLedgerSound(h: Harness, functional: string): Promise<void> {
   const byEntry = new Map<string, EntityRecord[]>();
@@ -200,7 +200,7 @@ async function kwdInvoice(h: Harness): Promise<string> {
   return id;
 }
 
-describe("a KWD-functional tenant posts, settles, refunds and ages to the fils (ADR-0540)", () => {
+describe("a KWD-functional tenant posts, settles, refunds and ages to the fils (ADR-0528)", () => {
   it("recognition splits tax and withholding in fils, and the stored figures keep three places", async () => {
     const h = harness("KWD");
     await currencies(h, ["KWD"]);
@@ -275,7 +275,7 @@ describe("a KWD-functional tenant posts, settles, refunds and ages to the fils (
   });
 });
 
-describe("a USD- or JPY-functional tenant carries a KWD document at its own minor unit (ADR-0540)", () => {
+describe("a USD- or JPY-functional tenant carries a KWD document at its own minor unit (ADR-0528)", () => {
   async function kwdRates(h: Harness, functional: string, entries: { date: string; rate: string }[]): Promise<void> {
     const ids = await currencies(h, ["KWD", functional]);
     for (const e of entries) {

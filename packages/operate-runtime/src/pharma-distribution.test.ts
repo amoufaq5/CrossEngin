@@ -158,7 +158,7 @@ async function customer(h: H, opts: { licenceExpires?: string; minShelfDays?: nu
 async function register(h: H, product: string, price = "50.00") {
   return h.ok("productRegistration.create", {
     as: "ra",
-    body: { pharma_product_id: product, authority: "sfda", market: "SA", registration_number: `SFDA-${product}`, expires_on: "2028-01-01", public_price: price, price_currency: "SAR" },
+    body: { pharma_product_id: product, authority: "sfda", market: "SA", registration_number: `SFDA-${product}`, expires_on: "2028-01-01", public_price: price, currency: "SAR" },
   });
 }
 

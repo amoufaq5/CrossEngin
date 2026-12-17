@@ -301,7 +301,7 @@ function scaleCents(units: bigint, numerator: bigint, denominator: bigint, quant
 }
 
 /**
- * Refuses a posting whose amount is finer than its currency's minor unit (ADR-0540): a USD amount of
+ * Refuses a posting whose amount is finer than its currency's minor unit (ADR-0528): a USD amount of
  * 10.005, or a JPY amount of 1.50. Rounding it here would post a figure the document does not carry,
  * and the posting could then never be reconciled to the document — so it is a refusal and not a
  * rounding, and it lands before anything is written. A KWD amount carries three decimals and passes.
@@ -376,7 +376,7 @@ function mirrorLines(
     let fc = amounts.fd;
     if (part !== null) {
       // Each pair is rounded to its own currency's minor unit: the line's for the transaction pair,
-      // the functional currency's for the functional one (ADR-0540).
+      // the functional currency's for the functional one (ADR-0528).
       const txQuantum = quantumOfCurrency(line["currency"]);
       d = scaleCents(d, part.cents, part.whole, txQuantum);
       c = scaleCents(c, part.cents, part.whole, txQuantum);
@@ -1371,7 +1371,7 @@ export async function resolvePostingRate(
 
 /**
  * The rate a posting converts at, and the minor unit — in ledger units — of the currency its
- * functional amounts are in, which is what every converted figure is rounded to (ADR-0540): a KWD
+ * functional amounts are in, which is what every converted figure is rounded to (ADR-0528): a KWD
  * functional ledger rounds to the fils, a JPY one to the yen. At rate 1 the functional amounts are the
  * transaction amounts copied, so the quantum is the document currency's and nothing is rounded.
  */
@@ -1615,7 +1615,7 @@ const RATE_SCALE = 1000;
  * the declared maximum rate of 100%; past that it degrades to measured-good rather than proved.
  */
 function lineTaxCents(netMinor: number, rate: number): number {
-  // Unit-free: `netMinor` is in the document currency's minor unit (cents, fils, yen — ADR-0540) and
+  // Unit-free: `netMinor` is in the document currency's minor unit (cents, fils, yen — ADR-0528) and
   // the result is in the same unit, so a KWD line's tax is rounded to the fils and a JPY line's to the yen.
   const scaled = rate * RATE_SCALE;
   const rateScaled = Math.round(scaled);
@@ -1647,7 +1647,7 @@ export function computeLineTaxBreakdown(
   >,
   /**
    * The document currency's minor unit — `currencyMinorUnits(doc.currency)` — which every line's tax
-   * is rounded to. Required: a default of two would round a KWD line's tax to the cent (ADR-0540).
+   * is rounded to. Required: a default of two would round a KWD line's tax to the cent (ADR-0528).
    */
   minorUnits: number,
 ): TaxBreakdown {
@@ -1768,7 +1768,7 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
     // no amount on its way to the ledger passes through a double sum.
     const totalUnits = moneyUnits(doc[c.totalField]) ?? 0n;
     if (totalUnits <= 0n) return;
-    // The document's own currency, whose minor unit every figure below is rounded to (ADR-0540) — and
+    // The document's own currency, whose minor unit every figure below is rounded to (ADR-0528) — and
     // which its amounts must already be whole numbers of: a USD total of 10.005 is refused, not rounded.
     const currency = typeof doc[c.currencyField] === "string" ? (doc[c.currencyField] as string) : "USD";
     requireWholeMinorUnits(`this ${c.entity}`, currency, {
@@ -2239,7 +2239,7 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
     // owes. The cash is valued at what actually moved: `cash_amount`, the base-currency cash, when
     // the payment states it, else today's rate. The two differ by exactly the realized gain or loss.
     // The amount and the fee are in the payment's currency and the stated cash in the functional one,
-    // and each must be a whole number of its own currency's minor unit (ADR-0540) — refused, before
+    // and each must be a whole number of its own currency's minor unit (ADR-0528) — refused, before
     // anything is written, rather than rounded into a posting the bank line will not match.
     const functionalCurrency = await postingFunctionalCurrency(input, config.fx, currency);
     // A posting at rate 1 copies its amounts, so they are in the payment's currency whatever the
@@ -3154,7 +3154,7 @@ export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationCon
     const endDate = typeof endDateRaw === "string" && endDateRaw.length > 0 ? endDateRaw.slice(0, 10) : null;
     if (endDate === null) return;
 
-    // Every revalued figure is in the functional currency and is rounded to its minor unit (ADR-0540).
+    // Every revalued figure is in the functional currency and is rounded to its minor unit (ADR-0528).
     const functionalQuantum = quantumOfCurrency(functional);
     // Resolve the functional currency's Currency id once (period-end rates target it).
     const functionalCurrencyId = await resolveCurrencyId(input, c, functional);
@@ -3563,7 +3563,7 @@ async function resolveCurrencyId(
 }
 
 /**
- * Which `ExchangeRate` wins when several share the latest date for one pair (ADR-0541): **a rate a
+ * Which `ExchangeRate` wins when several share the latest date for one pair (ADR-0529): **a rate a
  * person entered beats a market source, and a market source beats a peg derivation**. `manual` is
  * what a person types; `ecb`, `provider` (Open Exchange Rates) and `central_bank` are observed market
  * rates; `peg` is derived from a market dollar quote and a central bank's declared peg, which is a
@@ -3602,7 +3602,7 @@ export const EXCHANGE_RATE_SAME_DATE_CEILING = 100;
  * revaluation by it. Pushing the date bound and the ordering into the query makes `limit: 1`
  * sufficient to find the date. `rate_date` is a `date` field, whose canonical spelling is fixed-width
  * and zero-padded, so text order IS chronological on the JSONB store and the column store compares a
- * real `DATE`. The second read is the rows on that one date, which before ADR-0541 were picked
+ * real `DATE`. The second read is the rows on that one date, which before ADR-0529 were picked
  * between arbitrarily; more than {@link EXCHANGE_RATE_SAME_DATE_CEILING} of them is refused
  * (`exchange_rate_ambiguous`) rather than chosen from a prefix (ADR-0367).
  *

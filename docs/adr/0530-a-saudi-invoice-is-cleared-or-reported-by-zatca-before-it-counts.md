@@ -1,4 +1,4 @@
-# ADR-0542: A Saudi invoice is cleared or reported by ZATCA before it counts
+# ADR-0530: A Saudi invoice is cleared or reported by ZATCA before it counts
 
 | Field | Value |
 |---|---|
@@ -8,7 +8,7 @@
 | **Reviewers** | _N/A_ |
 | **Supersedes** | _N/A_ |
 | **Superseded by** | _N/A_ |
-| **Related** | ADR-0543 (UAE PINT AE), ADR-0301 (secrets never on argv), ADR-0338 (per-tenant derived keys), ADR-0346 (AES-256-GCM sealing), ADR-0347 (envelope keys), ADR-0373 (unreadable rows), ADR-0419 (document locks), ADR-0430 (job handlers), ADR-0500 (automation notices) |
+| **Related** | ADR-0531 (UAE PINT AE), ADR-0301 (secrets never on argv), ADR-0338 (per-tenant derived keys), ADR-0346 (AES-256-GCM sealing), ADR-0347 (envelope keys), ADR-0373 (unreadable rows), ADR-0419 (document locks), ADR-0430 (job handlers), ADR-0500 (automation notices) |
 
 ## Context
 

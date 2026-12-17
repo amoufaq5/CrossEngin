@@ -201,7 +201,7 @@ describe("entityEventEffect ↔ producibleEntityEventNames", () => {
     expect(addressable).toEqual(["lead.created", "quote.sent", "salesorder.fulfilled", "workorder.completed"]);
     // Core's two: one has a witnessing write under a different name (`payment.completed`), which is
     // a domain judgement and not a rename, and `erp.payroll_approved` names an entity no pack has.
-    // (`erp.invoice_issued` was a third until ADR-0542 made the e-invoice job scheduled.) `retail.order_placed` is the third witness case and is absent
+    // (`erp.invoice_issued` was a third until ADR-0530 made the e-invoice job scheduled.) `retail.order_placed` is the third witness case and is absent
     // here because it is *retail's* declaration — which is itself worth pinning, since
     // producibility is a property of the resolved manifest and so is the declaration set.
     expect(unaddressable).toEqual([

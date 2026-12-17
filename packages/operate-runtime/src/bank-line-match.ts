@@ -101,7 +101,7 @@ export function bankLineMatchWired(manifest: Manifest): boolean {
 }
 
 /**
- * A money value in ledger units (thousandths, ADR-0540), or null when it is no decimal or names an
+ * A money value in ledger units (thousandths, ADR-0528), or null when it is no decimal or names an
  * amount finer than the ledger holds — refused rather than rounded, as it was at two decimals.
  * The name is the module's history: these were cents until money was stored to three decimals.
  */

@@ -2,7 +2,7 @@
  * Ledger money as exact integers.
  *
  * Every amount column a posting writes is `decimal(_, 3)` — three decimals, the widest minor unit a
- * circulating currency has (ADR-0540) — so the ledger's unit is the **thousandth** of its currency
+ * circulating currency has (ADR-0528) — so the ledger's unit is the **thousandth** of its currency
  * and every sum, difference and conversion here is done in that unit as a `bigint`. What a figure is
  * rounded *to* is not the ledger unit but its own currency's minor unit (`currency-minor-units.ts`):
  * a KWD figure to the fils (one unit), a USD figure to the cent (ten units), a JPY figure to the yen
@@ -171,7 +171,7 @@ export interface UnitPair {
  * does not give: three lines of 33.33 at 1.5 round to 50.00 each against a 100.00 they balance, so
  * the functional legs come out 150.00 against 149.99 or 150.01.
  *
- * Rounded to `quantum`, the functional currency's minor unit in ledger units (ADR-0540).
+ * Rounded to `quantum`, the functional currency's minor unit in ledger units (ADR-0528).
  *
  * Each line starts at its nearest rounding; while the legs disagree, the line whose move to its
  * *other* rounding costs the least extra error is moved, at most once each. That always closes:

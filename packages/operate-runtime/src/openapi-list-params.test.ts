@@ -107,7 +107,7 @@ describe("listQueryParameters — every emitted parameter is one the parser serv
     // 1,783 until `FiscalPeriod` gained a lifecycle, whose state field is filterable, adding nine more,
     // and 1,792 until ADR-0504's BankAccount and BankStatementLine and Payment's line reference, and
     // 1,895 until ADR-0522 gave StockMovement a list view and the movement and Warehouse new references,
-    // and 2,005 until ADR-0541's `ExchangeRate.basis` made that entity searchable, adding its `q`.
+    // and 2,005 until ADR-0529's `ExchangeRate.basis` made that entity searchable, adding its `q`.
     expect(examined).toBe(2006);
     expect(CONFIGS.length).toBe(54);
   });
@@ -255,12 +255,12 @@ describe("sort/order and q are omitted where the config has no field for them", 
     // with no view and no text field, adds one to each figure per pack — 250 of 382 and 30, by
     // construction rather than re-measured). Only core and retail are dependencies of this
     // package, so what is asserted here is core's share — 35 of 54 and 3 of 54 today (36 of 54 and 4 of 54
-    // before ADR-0522's StockMovement view and ADR-0541's ExchangeRate.basis; 35 of 53 and 3 of 53 before
+    // before ADR-0522's StockMovement view and ADR-0529's ExchangeRate.basis; 35 of 53 and 3 of 53 before
     // ADR-0508's share entity, which has no view and no text field; 34 of 51 before
     // ADR-0504's two entities, one with a view) — plus the floor that both states have a real member,
     // which is the property the omission below rests on.
     expect(CONFIGS.length).toBe(54);
-    // 36 until ADR-0522 gave StockMovement a list view. No searchable field: 4 until ADR-0541's
+    // 36 until ADR-0522 gave StockMovement a list view. No searchable field: 4 until ADR-0529's
     // `ExchangeRate.basis`, its first text field.
     expect(noSortable.length).toBe(35);
     expect(noSearchable.length).toBe(3);

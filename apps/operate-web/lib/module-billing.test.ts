@@ -68,7 +68,7 @@ describe("module billing sentences", () => {
     expect(trialStartSentence({ status: "started", attempts: 1, lastError: null, nextAttemptAt: null })).toBeNull();
     expect(
       trialStartSentence({ status: "pending", attempts: 2, lastError: "unreachable", nextAttemptAt: "2026-12-16T10:00:00.000Z" }),
-    ).toContain("2 attempt(s)");
+    ).toContain("(2 attempts)");
   });
 
   it("formats an unreadable date as a dash", () => {

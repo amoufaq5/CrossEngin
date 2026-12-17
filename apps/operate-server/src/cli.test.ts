@@ -2645,7 +2645,7 @@ describe("--job-actor-role", () => {
   });
 });
 
-describe("--fx-rates-source (ADR-0503, ADR-0541)", () => {
+describe("--fx-rates-source (ADR-0503, ADR-0529)", () => {
   const base = ["--pack", "erp-core"];
   it("is off unless named, takes only sources this binary has a client for, and refuses one named twice", () => {
     expect(parseServeArgs(base).fxRatesSources).toEqual([]);

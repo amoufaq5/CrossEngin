@@ -86,7 +86,7 @@ const csr = {
   industry: "Supply activities",
 };
 
-describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0542, ADR-0543)", () => {
+describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0531)", () => {
   let zatca: RunningFake<FakeZatcaState>;
   let asp: RunningFake<FakeAspState>;
   let store: InMemoryEinvoiceStore;

@@ -3,7 +3,7 @@ import type { JobDeclaration } from "@crossengin/jobs";
 /*
  * Four alerts that read and report, and three track-and-trace reports this repository has no client
  * for. The reports are declared so a deployment can see what a pharmaceutical distributor owes its
- * regulators; the server declines each by name until a client exists (ADR-0545).
+ * regulators; the server declines each by name until a client exists (ADR-0533).
  */
 
 const RETRY: JobDeclaration["retry"] = {

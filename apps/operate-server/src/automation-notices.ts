@@ -223,7 +223,7 @@ export function buildBillingBandDispatch(tenantId: string, notice: BillingBandNo
 }
 
 /**
- * One notice per e-invoice the tax authority rejected (ADR-0542, ADR-0543), to the tenant's
+ * One notice per e-invoice the tax authority rejected (ADR-0530, ADR-0531), to the tenant's
  * administrators. The correlation id carries the document and the invoice it was issued for — ids, and
  * nothing from either record — and the inbox links to the invoice, where the authority's messages are.
  */

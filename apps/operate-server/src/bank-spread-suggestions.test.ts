@@ -16,7 +16,7 @@ const line = (id: string, cents: bigint, date = "2026-03-10", extra: Partial<Spr
   reference: null,
   bookingDate: date,
   bankAccountId: "acct-1",
-  // Cents in these fixtures; the suggestion reads ledger units (thousandths, ADR-0540).
+  // Cents in these fixtures; the suggestion reads ledger units (thousandths, ADR-0528).
   remainingCents: cents * 10n,
   narrative: "",
   ...extra,

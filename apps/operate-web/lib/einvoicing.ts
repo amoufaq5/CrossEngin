@@ -1,9 +1,10 @@
-// The invoice page's contract with `/v1/einvoicing` (ADR-0542, ADR-0543). The server reads the
+// The invoice page's contract with `/v1/einvoicing` (ADR-0530, ADR-0531). The server reads the
 // invoice and sends it as the signed-in person; this module holds no copy of the rules, only the
 // sentences that say what each status means to the person reading it.
 
 import { ApiError } from "@/lib/request-failure";
 import { handleUnauthorized } from "@/lib/unauthorized";
+import { tr } from "@/lib/i18n";
 
 export const EINVOICE_STATUSES = ["pending", "cleared", "reported", "accepted", "rejected"] as const;
 export type EinvoiceStatus = (typeof EINVOICE_STATUSES)[number];
@@ -42,28 +43,48 @@ export interface EinvoiceInvoiceView {
   readonly documents: readonly EinvoiceDocumentSummary[];
 }
 
-export const EINVOICE_KIND_LABEL: Readonly<Record<EinvoiceDocumentSummary["kind"], string>> = {
-  zatca_standard: "ZATCA standard tax invoice (cleared)",
-  zatca_simplified: "ZATCA simplified tax invoice (reported)",
-  pint_ae: "UAE PINT AE e-invoice (via ASP)",
-};
+/** What each kind is called, in the page's language. A function, so the language is read at render. */
+export function einvoiceKindLabel(kind: EinvoiceDocumentSummary["kind"]): string {
+  switch (kind) {
+    case "zatca_standard":
+      return tr("einvoicing.kindZatcaStandard");
+    case "zatca_simplified":
+      return tr("einvoicing.kindZatcaSimplified");
+    case "pint_ae":
+      return tr("einvoicing.kindPintAe");
+  }
+}
+
+/** A document status in the page's language. */
+export function einvoiceStatusLabel(status: EinvoiceStatus): string {
+  return tr(`einvoicing.status_${status}`);
+}
 
 /** What each status means for the person, by kind: the one place the page explains the lifecycle. */
 export function statusSentence(doc: Pick<EinvoiceDocumentSummary, "kind" | "status" | "lastFailure">): string {
   switch (doc.status) {
     case "cleared":
-      return "ZATCA cleared this invoice. Give the buyer the cleared document (download below).";
+      return tr("einvoicing.clearedSentence");
     case "reported":
-      return "Reported to ZATCA.";
+      return tr("einvoicing.reportedSentence");
     case "accepted":
-      return "Accepted by the accredited service provider for delivery to the buyer.";
+      return tr("einvoicing.acceptedSentence");
     case "rejected":
-      return "Rejected by the tax authority. Read the messages, correct the invoice and issue it again; if it was already sent, issue a credit note and a new invoice.";
+      return tr("einvoicing.rejectedSentence");
     case "pending":
       if (doc.kind === "zatca_standard") {
-        return `Not cleared yet${doc.lastFailure !== null ? ` (${doc.lastFailure})` : ""}: the invoice cannot be sent until ZATCA clears it. Issue again to retry.`;
+        return doc.lastFailure !== null
+          ? tr("einvoicing.notClearedYetWithFailure", { failure: doc.lastFailure })
+          : tr("einvoicing.notClearedYet");
       }
-      return `Waiting to be ${doc.kind === "pint_ae" ? "sent to the service provider" : "reported to ZATCA"}${doc.lastFailure !== null ? ` (last attempt: ${doc.lastFailure})` : ""}; the scheduled job retries it.`;
+      if (doc.kind === "pint_ae") {
+        return doc.lastFailure !== null
+          ? tr("einvoicing.waitingAspWithFailure", { failure: doc.lastFailure })
+          : tr("einvoicing.waitingAsp");
+      }
+      return doc.lastFailure !== null
+        ? tr("einvoicing.waitingZatcaWithFailure", { failure: doc.lastFailure })
+        : tr("einvoicing.waitingZatca");
   }
 }
 

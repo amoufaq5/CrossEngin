@@ -76,7 +76,7 @@ describe("computeWhtReconciliation", () => {
     });
   });
 
-  it("sums per-currency subtotals exactly, keeping a KWD figure's fils (ADR-0540)", () => {
+  it("sums per-currency subtotals exactly, keeping a KWD figure's fils (ADR-0528)", () => {
     const r = computeWhtReconciliation({ voidedStates: [],
       invoices: [
         { id: "i1", invoice_number: "INV-1", currency: "KWD", withholding_total: "10.005" },

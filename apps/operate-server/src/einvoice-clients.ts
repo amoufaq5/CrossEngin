@@ -1,8 +1,8 @@
 import { scalarText, type EinvoiceMessage, type ZatcaCsidCredentials } from "./einvoice-model.js";
 
 /**
- * The two outside parties an e-invoice is sent to: ZATCA's FATOORA API (ADR-0542) and a UAE accredited
- * service provider (ADR-0543). Both take an injectable `fetch`, so the tests and the live verification
+ * The two outside parties an e-invoice is sent to: ZATCA's FATOORA API (ADR-0530) and a UAE accredited
+ * service provider (ADR-0531). Both take an injectable `fetch`, so the tests and the live verification
  * run against local fakes; **nothing here was exercised against ZATCA or a real ASP**.
  *
  * Every answer is one of three kinds, and the split is the whole contract: `accepted` and `rejected`
@@ -210,7 +210,7 @@ export class ZatcaClient {
 
 /**
  * How a UAE document reaches the buyer's corner of the Peppol network: through the seller's accredited
- * service provider (ADR-0543). The FTA does not define one ASP API — each provider publishes its own —
+ * service provider (ADR-0531). The FTA does not define one ASP API — each provider publishes its own —
  * so this is an adapter seam, and `ReferenceAspTransport` is the one adapter this repository ships: a
  * small documented protocol the local fake implements, which a real ASP's adapter replaces.
  */

@@ -679,7 +679,7 @@ export function deriveOidcStateKey(secret: Uint8Array, tenantId: string): Uint8A
 }
 
 /**
- * The info string for the key a tenant's e-invoicing secrets are sealed under at rest (ADR-0542):
+ * The info string for the key a tenant's e-invoicing secrets are sealed under at rest (ADR-0530):
  * the EGS unit's ECDSA private key, its CSID tokens and their API secrets, and an accredited service
  * provider's credentials. Its own label for the module header's reason, and its own deployment secret
  * (`EINVOICE_SECRET`) rather than a reuse of `COLUMN_ENCRYPTION_SECRET`: a deployment that serves no

@@ -15,7 +15,7 @@ const NUMBER_LOCALE: Record<string, string> = {
 
 /**
  * What a number with no text of its own (a report total) is padded to when its currency is unknown:
- * the two places every amount had before money was stored to three (ADR-0540).
+ * the two places every amount had before money was stored to three (ADR-0528).
  */
 const LEDGER_MONEY_SCALE = 2;
 
@@ -28,7 +28,7 @@ export function currencyMinorUnits(currency: string | null | undefined): number 
 }
 
 /**
- * Decimal text at a currency's minor unit (ADR-0540): `10.500` USD shows `10.50`, `10.525` KWD stays
+ * Decimal text at a currency's minor unit (ADR-0528): `10.500` USD shows `10.50`, `10.525` KWD stays
  * `10.525`, `1050.000` JPY shows `1050`. Only zeros are ever dropped, so a value carrying a digit
  * finer than its currency allows (which the server refuses to store) is shown as it is rather than
  * rounded into something it is not. With no currency known, trailing zeros past two places are
@@ -114,7 +114,7 @@ export function moneyFieldCurrency(
   recordCurrency: unknown,
   field?: UiFieldSchema,
 ): string | null {
-  // The server's marker when it sends one (ADR-0540); the old name rule for an older server.
+  // The server's marker when it sends one (ADR-0528); the old name rule for an older server.
   const functional =
     field?.decimal?.money !== undefined
       ? field.decimal.money === "functional"
@@ -153,7 +153,7 @@ const NOT_MONEY_NAME = /(_pct|percent|hours|days|quantity|qty|rate|weight|probab
  */
 export function isMoneyField(field: UiFieldSchema): boolean {
   if (field.decimal === undefined) return false;
-  // The manifest's own marker (ADR-0540), which a server sending `currencyMinorUnits` also sends on
+  // The manifest's own marker (ADR-0528), which a server sending `currencyMinorUnits` also sends on
   // every money field — so the name guess below is the fallback for an older server only.
   if (field.decimal.money !== undefined) return true;
   if (getActiveMinorUnits() !== null) return false;

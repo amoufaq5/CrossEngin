@@ -21,4 +21,11 @@ export const adminBilling: TranslationOf<typeof en> = {
   "adminBilling.yourWorkspaceSubscription": "اشتراك مساحة عملك",
   "adminBilling.usedRecords": "{used} سجل",
   "adminBilling.usedOfCap": "{used} من {cap}",
+  "adminBilling.modules": "الوحدات",
+  "adminBilling.noModuleOnSubscription": "لا توجد وحدة في اشتراك مساحة العمل هذه بعد.",
+  "adminBilling.renewsOn": " · يتجدد في {date}",
+  "adminBilling.trialEnds": "تنتهي الفترة التجريبية",
+  "adminBilling.activeErpUsers": "مستخدمو ERP النشطون",
+  "adminBilling.ai": "الذكاء الاصطناعي",
+  "adminBilling.couldNotLoadModuleSubscription": "تعذّر تحميل اشتراك الوحدات: {error}",
 };

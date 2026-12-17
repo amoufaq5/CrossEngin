@@ -62,8 +62,16 @@ import { shellBar } from "./shellBar";
 import { sidebar } from "./sidebar";
 import { subscriptionBanner } from "./subscriptionBanner";
 import { unusualEntries } from "./unusualEntries";
+import { moduleBilling } from "./moduleBilling";
+import { einvoicing } from "./einvoicing";
+import { einvoicePanel } from "./einvoicePanel";
+import { pharma } from "./pharma";
 
 export const EN = {
+  ...pharma,
+  ...einvoicePanel,
+  ...einvoicing,
+  ...moduleBilling,
   ...account,
   ...accountCodePicker,
   ...adminAgents,
@@ -130,4 +138,4 @@ export const EN = {
   ...unusualEntries,
 } as const;
 
-export const EN_AREAS = { code, account, accountCodePicker, adminAgents, adminBilling, adminSettings, agentRequests, aging, bank, bankStatements, billExtraction, boundedRead, changeSummary, columnChooser, common, design, designSummary, diffView, displayPreferences, entityList, entityRecord, financeSettings, format, home, importPage, inbox, incidents, industryPackPanel, industryPacks, layout, login, notifications, oidcNotice, ownIndustryPack, platform, platformAccessRequests, platformDetail, platformIncidents, platformIncidentsDetail, platformNew, platformReviews, platformUsers, platformUsersDetail, readBillPanel, recordQuery, recordQuestionBox, referencePicker, refusalNotice, reportsAging, reportsPeriodClose, reportsWht, requestAccess, requestFailure, review, reviews, revisionNotice, roleWarnings, schemaView, session, setup, shellBar, sidebar, subscriptionBanner, unusualEntries } as const;
+export const EN_AREAS = { code, account, accountCodePicker, adminAgents, adminBilling, adminSettings, agentRequests, aging, bank, bankStatements, billExtraction, boundedRead, changeSummary, columnChooser, common, design, designSummary, diffView, displayPreferences, entityList, entityRecord, financeSettings, format, home, importPage, inbox, incidents, industryPackPanel, industryPacks, layout, login, notifications, oidcNotice, ownIndustryPack, platform, platformAccessRequests, platformDetail, platformIncidents, platformIncidentsDetail, platformNew, platformReviews, platformUsers, platformUsersDetail, readBillPanel, recordQuery, recordQuestionBox, referencePicker, refusalNotice, reportsAging, reportsPeriodClose, reportsWht, requestAccess, requestFailure, review, reviews, revisionNotice, roleWarnings, schemaView, session, setup, shellBar, sidebar, subscriptionBanner, unusualEntries, moduleBilling, einvoicing, einvoicePanel, pharma } as const;

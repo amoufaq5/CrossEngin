@@ -10,7 +10,7 @@ import { EinvoiceService } from "./einvoice-service.js";
 import { PostgresEinvoiceStore } from "./einvoice-store.js";
 
 /**
- * What `--einvoicing` builds (ADR-0542, ADR-0543), kept out of `node.ts` so the serving binary's
+ * What `--einvoicing` builds (ADR-0530, ADR-0531), kept out of `node.ts` so the serving binary's
  * wiring is one call: the store, the service, the send guard and the routes' wiring, sharing one
  * store so the guard, the routes and the job read the same rows.
  *

@@ -1,6 +1,6 @@
 "use client";
 
-// Pharma distribution (ADR-0545): the expiry dashboard, the QA queue and the recall page. All three
+// Pharma distribution (ADR-0533): the expiry dashboard, the QA queue and the recall page. All three
 // read the ordinary entity routes as the signed-in person; the release and reject buttons are the
 // batch's own lifecycle transitions, so the four-eyes rule (a release by the person who received the
 // batch is refused) is the server's answer, shown through the refusal catalog.
@@ -13,7 +13,7 @@ import { Topbar } from "@/components/Topbar";
 import { runTransition } from "@/lib/api";
 import { formatCell } from "@/lib/format";
 import {
-  EXPIRY_BUCKET_LABEL,
+  expiryBucketLabel,
   expiryDashboard,
   listAll,
   PHARMA_LOT_SLUG,
@@ -22,15 +22,18 @@ import {
   summariseRecallImpacts,
   type BoundedList,
 } from "@/lib/pharma";
+import { localizeDigits, tr, type MessageKey } from "@/lib/i18n";
 import { classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
 
 type Tab = "expiry" | "qa" | "recalls";
 
-const TABS: ReadonlyArray<{ key: Tab; label: string }> = [
-  { key: "expiry", label: "Expiry" },
-  { key: "qa", label: "QA queue" },
-  { key: "recalls", label: "Recalls" },
+const TABS: ReadonlyArray<{ key: Tab; labelKey: MessageKey }> = [
+  { key: "expiry", labelKey: "pharma.tabExpiry" },
+  { key: "qa", labelKey: "pharma.tabQa" },
+  { key: "recalls", labelKey: "pharma.tabRecalls" },
 ];
+
+const n = (value: number): string => localizeDigits(String(value));
 
 function today(): string {
   return new Date().toISOString().slice(0, 10);
@@ -66,7 +69,7 @@ export default function PharmaPage() {
     } catch (e: unknown) {
       const failure = classifyRequestFailure(e);
       if (failure.kind === "role_refused") setForbidden(true);
-      else if (failure.kind === "not_served") setError("This workspace does not hold the pharma distribution pack.");
+      else if (failure.kind === "not_served") setError(tr("pharma.packNotHeld"));
       else setError(requestFailureSentence(e));
     }
   }, []);
@@ -93,7 +96,7 @@ export default function PharmaPage() {
 
   return (
     <>
-      <Topbar title="Pharma distribution" subtitle="Batch expiry, quality release and recalls" />
+      <Topbar title={tr("pharma.title")} subtitle={tr("pharma.subtitle")} />
       <div className="px-8 py-6">
         <div className="mb-6 flex gap-2">
           {TABS.map((t) => (
@@ -105,14 +108,14 @@ export default function PharmaPage() {
                 tab === t.key ? "bg-brand-50 text-brand-700" : "text-ink-muted hover:bg-surface-soft"
               }`}
             >
-              {t.label}
+              {tr(t.labelKey)}
             </button>
           ))}
         </div>
 
         {forbidden && (
           <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">
-            You don&apos;t have access to batch records. Ask an administrator for a pharma role.
+            {tr("pharma.noAccess")}
           </div>
         )}
         {error && (
@@ -120,8 +123,8 @@ export default function PharmaPage() {
         )}
         {incomplete && (
           <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            <span className="font-semibold">Partial figures. </span>
-            This page stopped reading after its first 2,000 records of a kind; the figures below cover those.
+            <span className="font-semibold">{tr("pharma.partialFigures")}</span>
+            {tr("pharma.stoppedReading", { count: 2000 })}
           </div>
         )}
         {refusal && (
@@ -149,34 +152,34 @@ function ExpiryTab({ lots, day }: { lots: ReadonlyArray<Record<string, unknown>>
   return (
     <div>
       <p className="mb-4 text-sm text-ink-muted">
-        Batches still on the shelf (in quarantine or released), by months to expiry as of {formatCell(day, "date")}.
+        {tr("pharma.expiryIntro", { day: formatCell(day, "date") })}
       </p>
       <table className="w-full max-w-2xl text-sm">
         <thead>
           <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-faint">
-            <th className="py-2">Months to expiry</th>
-            <th className="py-2 text-right">Batches</th>
-            <th className="py-2 text-right">Released</th>
-            <th className="py-2 text-right">In quarantine</th>
+            <th className="py-2">{tr("pharma.monthsToExpiry")}</th>
+            <th className="py-2 text-right">{tr("pharma.batches")}</th>
+            <th className="py-2 text-right">{tr("pharma.released")}</th>
+            <th className="py-2 text-right">{tr("pharma.inQuarantine")}</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.bucket} className={`border-b border-line ${r.bucket === "expired" && r.lots > 0 ? "text-brand-700" : ""}`}>
-              <td className="py-2">{EXPIRY_BUCKET_LABEL[r.bucket]}</td>
-              <td className="py-2 text-right">{r.lots}</td>
-              <td className="py-2 text-right">{r.released}</td>
-              <td className="py-2 text-right">{r.quarantine}</td>
+              <td className="py-2">{expiryBucketLabel(r.bucket)}</td>
+              <td className="py-2 text-right">{n(r.lots)}</td>
+              <td className="py-2 text-right">{n(r.released)}</td>
+              <td className="py-2 text-right">{n(r.quarantine)}</td>
             </tr>
           ))}
         </tbody>
       </table>
       {unreadable > 0 && (
-        <p className="mt-3 text-xs text-ink-faint">{unreadable} batch(es) carry no readable expiry date and are not counted.</p>
+        <p className="mt-3 text-xs text-ink-faint">{tr("pharma.unreadableExpiry", { count: unreadable })}</p>
       )}
       <p className="mt-4 text-sm">
         <Link className="text-brand-700 underline" href={`/e/${PHARMA_LOT_SLUG}`}>
-          All batches
+          {tr("pharma.allBatches")}
         </Link>
       </p>
     </div>
@@ -194,19 +197,19 @@ function QaTab({
 }) {
   const queue = lots.filter((l) => l["qa_status"] === "quarantine");
   if (queue.length === 0) {
-    return <p className="text-sm text-ink-muted">No batch is waiting for a quality decision.</p>;
+    return <p className="text-sm text-ink-muted">{tr("pharma.qaEmpty")}</p>;
   }
   return (
     <div>
       <p className="mb-4 text-sm text-ink-muted">
-        Batches in quarantine. A batch may not be released by the person who received it.
+        {tr("pharma.qaIntro")}
       </p>
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-faint">
-            <th className="py-2">Batch</th>
-            <th className="py-2">Expires</th>
-            <th className="py-2">Note</th>
+            <th className="py-2">{tr("pharma.batch")}</th>
+            <th className="py-2">{tr("pharma.expires")}</th>
+            <th className="py-2">{tr("pharma.note")}</th>
             <th className="py-2" />
           </tr>
         </thead>
@@ -229,7 +232,7 @@ function QaTab({
                     onClick={() => onAct(id, "release")}
                     className="mr-2 rounded-lg border border-line px-3 py-1 text-sm hover:bg-surface-soft disabled:opacity-50"
                   >
-                    Release
+                    {tr("pharma.release")}
                   </button>
                   <button
                     type="button"
@@ -237,7 +240,7 @@ function QaTab({
                     onClick={() => onAct(id, "reject")}
                     className="rounded-lg border border-line px-3 py-1 text-sm text-brand-700 hover:bg-surface-soft disabled:opacity-50"
                   >
-                    Reject
+                    {tr("pharma.reject")}
                   </button>
                 </td>
               </tr>
@@ -256,7 +259,7 @@ function RecallsTab({
   recalls: ReadonlyArray<Record<string, unknown>>;
   impacts: ReadonlyArray<Record<string, unknown>>;
 }) {
-  if (recalls.length === 0) return <p className="text-sm text-ink-muted">No recall has been raised.</p>;
+  if (recalls.length === 0) return <p className="text-sm text-ink-muted">{tr("pharma.noRecall")}</p>;
   return (
     <div className="space-y-6">
       {recalls.map((r) => {
@@ -275,21 +278,21 @@ function RecallsTab({
             <p className="mb-3 text-sm text-ink-muted">{str(r, "reason")}</p>
             {rows.length === 0 ? (
               <p className="text-sm text-ink-muted">
-                {str(r, "state") === "draft" ? "Affected customers are listed when the recall is initiated." : "No customer received a recalled batch."}
+                {str(r, "state") === "draft" ? tr("pharma.recallDraftNoImpacts") : tr("pharma.recallNoCustomer")}
               </p>
             ) : (
               <>
                 <p className="mb-2 text-sm">
-                  {s.customers} customer(s), {s.open} still to return, {s.quantity} unit(s) shipped in total.
+                  {tr("pharma.recallSummary", { customers: s.customers, open: s.open, quantity: localizeDigits(s.quantity) })}
                 </p>
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-faint">
-                      <th className="py-2">Customer</th>
-                      <th className="py-2">Batch</th>
-                      <th className="py-2">Shipment</th>
-                      <th className="py-2 text-right">Quantity</th>
-                      <th className="py-2">Status</th>
+                      <th className="py-2">{tr("pharma.customer")}</th>
+                      <th className="py-2">{tr("pharma.batch")}</th>
+                      <th className="py-2">{tr("pharma.shipment")}</th>
+                      <th className="py-2 text-right">{tr("pharma.quantity")}</th>
+                      <th className="py-2">{tr("pharma.status")}</th>
                     </tr>
                   </thead>
                   <tbody>

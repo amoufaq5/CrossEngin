@@ -6,7 +6,7 @@ import { loadBuiltinPack } from "./manifest-source.js";
 import { parseApiKeySpec } from "./principals.js";
 import { buildOperateHttpServer, type OperateHttpServer } from "./server.js";
 
-/** Two amounts equal as numbers: a stored money field reads at its scale, `"1250.000"` (ADR-0540). */
+/** Two amounts equal as numbers: a stored money field reads at its scale, `"1250.000"` (ADR-0528). */
 function sameAmount(stored: unknown, amount: string): boolean {
   return stored !== undefined && stored !== null && Number(stored) === Number(amount);
 }

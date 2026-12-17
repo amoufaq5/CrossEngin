@@ -8,7 +8,7 @@
  * a currency's minor unit is a fact about the currency rather than a choice a tenant makes. The
  * `Currency` row is held to agree with it (`currencyPrecisionGuard`).
  *
- * A code this table does not know keeps the two decimals every amount had before (ADR-0540), so a
+ * A code this table does not know keeps the two decimals every amount had before (ADR-0528), so a
  * deployment that books in a private code goes on working exactly as it did.
  */
 

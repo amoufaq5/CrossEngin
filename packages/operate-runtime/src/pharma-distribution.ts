@@ -9,7 +9,7 @@ import type { WriteGuard, WriteGuardBlock, WriteGuardInput } from "./write-guard
 
 /**
  * Good Distribution Practice for a pharmaceutical distributor, as guards and effects over the
- * `pack-erp-pharma` companions of the core entities (ADR-0545).
+ * `pack-erp-pharma` companions of the core entities (ADR-0533).
  *
  * Every rule is about one of five facts a distributor must be able to prove to a regulator: that a
  * batch was released by someone other than the person who received it; that what left was the
@@ -102,7 +102,7 @@ function refuse(code: PharmaRefusal, detail: string, facts?: Readonly<Record<str
 /** The fields each rule reads, so a tenant's own manifest lacking one is not wired over it. */
 export const PHARMA_DISTRIBUTION_REQUIREMENTS = Object.freeze({
   PharmaProduct: ["item_id", "gtin", "storage_class", "controlled_schedule", "tracking_level"],
-  ProductRegistration: ["pharma_product_id", "market", "expires_on", "public_price", "price_currency", "status"],
+  ProductRegistration: ["pharma_product_id", "market", "expires_on", "public_price", "currency", "status"],
   PharmaLot: ["pharma_product_id", "item_id", "lot_number", "manufactured_on", "expires_on", "qa_status"],
   PharmaCustomer: ["account_id", "market", "minimum_shelf_life_days"],
   CustomerLicence: [
@@ -509,7 +509,7 @@ async function registrationAndPriceRefusal(
   const publicPrice = toUnits(reg["public_price"], 4);
   const price = toUnits(unitPrice, 4);
   if (publicPrice === null || price === null) return null;
-  const regCurrency = text(reg, "price_currency")?.toUpperCase() ?? null;
+  const regCurrency = text(reg, "currency")?.toUpperCase() ?? null;
   if (regCurrency !== null && currency !== null && regCurrency !== currency.toUpperCase()) {
     return refuse(
       "pharma_price_currency_mismatch",

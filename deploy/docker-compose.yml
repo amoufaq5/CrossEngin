@@ -342,7 +342,7 @@ services:
       # sign-in state, both under a key derived per tenant. Here and never on argv. README "Single
       # sign-on (OIDC)" has the three flags and the per-tenant configuration call.
       OIDC_SSO_SECRET: ${OIDC_SSO_SECRET:-}
-      # E-invoicing (ADR-0542, ADR-0543), read only when `--einvoicing` is on the command (it is not,
+      # E-invoicing (ADR-0530, ADR-0531), read only when `--einvoicing` is on the command (it is not,
       # by default): it seals each tenant's ZATCA signing key and CSIDs, or UAE ASP credentials, at
       # rest under a key derived per tenant. Here and never on argv. README "E-invoicing (Saudi
       # Arabia and the UAE)" has the onboarding steps.
@@ -356,7 +356,7 @@ services:
       # "Turning on the subscription gate" has the order.
       # STRIPE_API_KEY alone gates nothing (it feeds the billing portal and usage sync).
       STRIPE_API_KEY: ${STRIPE_API_KEY:-}
-      # Open Exchange Rates app id, read only with --fx-rates-source openexchangerates (ADR-0541).
+      # Open Exchange Rates app id, read only with --fx-rates-source openexchangerates (ADR-0529).
       OPENEXCHANGERATES_APP_ID: ${OPENEXCHANGERATES_APP_ID:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       # The Ed25519 seed the audit chain signs entries with -- the thing that makes an edited or
@@ -419,7 +419,7 @@ services:
       - https
       - --platform-admin
       # Industry packs per company (ADR-0523): retail, grocery, healthcare, construction, education,
-      # government and pharma distribution (ADR-0545) are sold as add-ons to ERP Core on this one server. A platform operator assigns one
+      # government and pharma distribution (ADR-0533) are sold as add-ons to ERP Core on this one server. A platform operator assigns one
       # to a company on its tenant page (or billing does), and that company is then served the pack's
       # entities and roles while every other company keeps ERP Core. Removing a pack never deletes a
       # record: with records in the pack's entities it lapses and they stay readable. The boot

@@ -1,4 +1,4 @@
-# ADR-0540: An amount is stored and posted in its own currency's minor unit
+# ADR-0528: An amount is stored and posted in its own currency's minor unit
 
 | Field | Value |
 |---|---|

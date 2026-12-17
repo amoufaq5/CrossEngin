@@ -267,7 +267,7 @@ export const ENCRYPTED_COLUMN_TYPE_SQL =
   "WHERE n.nspname = $1 AND c.relname = ANY($2::text[]) AND a.attnum > 0 AND NOT a.attisdropped";
 
 /**
- * The live type of every `numeric` column of the named tables (ADR-0540) — the widening's own read,
+ * The live type of every `numeric` column of the named tables (ADR-0528) — the widening's own read,
  * kept apart from {@link ENCRYPTED_COLUMN_TYPE_SQL} so each probe is asked only when its question is.
  */
 export const NUMERIC_COLUMN_TYPE_SQL =
@@ -588,7 +588,7 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
       // that rules out skipping the already-satisfied statements.
       const probe = await probeColumnSchemaAuthority(this.conn, schema);
       await this.refuseUnencryptedColumns(schema);
-      // A money column the manifest now declares at a finer scale (ADR-0540) is widened here by the
+      // A money column the manifest now declares at a finer scale (ADR-0528) is widened here by the
       // owner, losslessly, before anything else — or, for a session that only verifies, refused by
       // name: serving it unwidened would round a fils to a cent on every write, silently.
       const widenings = await this.numericWidenings(schema);
@@ -683,7 +683,7 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
 
   /**
    * The planned decimal columns whose live type holds fewer decimals than the plan declares, with the
-   * statement that widens each (ADR-0540). Only a lossless widening is offered; a live column that
+   * statement that widens each (ADR-0528). Only a lossless widening is offered; a live column that
    * is narrower in its integer digits as well is left to the additive migration's report, since
    * widening it is not this function's decision. No query when nothing is planned as `NUMERIC`.
    */

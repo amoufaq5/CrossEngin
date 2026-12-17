@@ -76,7 +76,7 @@ describe("buildIndustryPackCatalog — what a deployment can sell", () => {
       "erp-government": [],
       "erp-education": [],
       "erp-construction": ["WorkOrder", "Project"],
-      // Pharma redefines nothing (ADR-0545), so it can be sold to a company holding core records.
+      // Pharma redefines nothing (ADR-0533), so it can be sold to a company holding core records.
       "erp-pharma": [],
     });
     expect(catalog.packs.get("erp-pharma")?.addedRoles).toEqual(["qualified_person", "regulatory_affairs"]);

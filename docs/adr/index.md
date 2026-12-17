@@ -533,9 +533,9 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0525](0525-a-band-moves-up-at-once-and-approval-starts-a-trial.md) | A company's band moves up at once, and an approved sign-up starts a trial | — | Accepted | 2026-12-16 |
 | [0526](0526-ai-past-the-allowance-is-billed-and-the-stripe-catalog-is-code.md) | AI past the allowance is billed rather than stopped, and the Stripe catalog is code | — | Accepted | 2026-12-16 |
 | [0527](0527-the-industry-pack-line-switches-the-pack.md) | The industry-pack line on a company's subscription switches its pack on and off, and the ERP shares the CRM's subscription | — | Accepted | 2026-12-17 |
-| [0540](0540-an-amount-is-stored-and-posted-in-its-own-currencys-minor-unit.md) | An amount is stored and posted in its own currency's minor unit | — | Accepted | 2026-12-17 |
-| [0541](0541-gulf-and-middle-east-exchange-rates-from-pegs-and-a-second-market-source.md) | Gulf and Middle East exchange rates, from pegs and a second market source | — | Accepted | 2026-12-17 |
-| [0542](0542-a-saudi-invoice-is-cleared-or-reported-by-zatca-before-it-counts.md) | A Saudi invoice is cleared or reported by ZATCA before it counts | — | Accepted | 2026-12-17 |
-| [0543](0543-a-uae-invoice-goes-to-the-accredited-service-provider-as-pint-ae.md) | A UAE invoice goes to the accredited service provider as PINT AE | — | Accepted | 2026-12-17 |
-| [0544](0544-the-console-speaks-arabic-right-to-left.md) | The console speaks Arabic, right to left | — | Accepted | 2026-12-17 |
-| [0545](0545-a-pharmaceutical-distributor-sells-only-a-released-batch-to-a-licensed-customer.md) | A pharmaceutical distributor sells only a released batch to a licensed customer | — | Accepted | 2026-12-17 |
+| [0528](0528-an-amount-is-stored-and-posted-in-its-own-currencys-minor-unit.md) | An amount is stored and posted in its own currency's minor unit | — | Accepted | 2026-12-17 |
+| [0529](0529-gulf-and-middle-east-exchange-rates-from-pegs-and-a-second-market-source.md) | Gulf and Middle East exchange rates, from pegs and a second market source | — | Accepted | 2026-12-17 |
+| [0530](0530-a-saudi-invoice-is-cleared-or-reported-by-zatca-before-it-counts.md) | A Saudi invoice is cleared or reported by ZATCA before it counts | — | Accepted | 2026-12-17 |
+| [0531](0531-a-uae-invoice-goes-to-the-accredited-service-provider-as-pint-ae.md) | A UAE invoice goes to the accredited service provider as PINT AE | — | Accepted | 2026-12-17 |
+| [0532](0532-the-console-speaks-arabic-right-to-left.md) | The console speaks Arabic, right to left | — | Accepted | 2026-12-17 |
+| [0533](0533-a-pharmaceutical-distributor-sells-only-a-released-batch-to-a-licensed-customer.md) | A pharmaceutical distributor sells only a released batch to a licensed customer | — | Accepted | 2026-12-17 |

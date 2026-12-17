@@ -9,7 +9,7 @@ import type { EinvoiceStorePort } from "./einvoice-store.js";
 import { refusalOf, type OperationDispatcher } from "./operation-dispatch.js";
 
 /**
- * E-invoicing's routes (ADR-0542, ADR-0543). Every read of an ERP record and the `send` transition run
+ * E-invoicing's routes (ADR-0530, ADR-0531). Every read of an ERP record and the `send` transition run
  * **as the caller**, through the gateway's own handlers, so the grants, the document locks, the GL
  * posting and the audit row are the ones a person meets sending the invoice by hand — and nothing here
  * can issue an e-invoice for an invoice the caller could not read or send.
@@ -230,7 +230,7 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
         });
       }
       // A standard invoice is cleared before anything else happens to it: clearance is what makes it
-      // an invoice (ADR-0542). A pending one is retried here, so asking again is how a person retries.
+      // an invoice (ADR-0530). A pending one is retried here, so asking again is how a person retries.
       if (doc.status === "pending" && doc.documentKind === "zatca_standard") doc = await wiring.service.submit(doc);
       if (doc.status === "rejected") {
         return refuse(422, "einvoice_rejected", "the tax authority rejected the e-invoice; correct the invoice and issue it again", {

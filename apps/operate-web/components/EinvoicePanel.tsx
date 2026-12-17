@@ -4,18 +4,20 @@ import { useCallback, useEffect, useState } from "react";
 
 import { RefusalNotice } from "@/components/RefusalNotice";
 import {
-  EINVOICE_KIND_LABEL,
   einvoiceForInvoice,
+  einvoiceKindLabel,
+  einvoiceStatusLabel,
   einvoiceXmlHref,
   issueEinvoice,
   statusSentence,
   type EinvoiceDocumentSummary,
   type EinvoiceInvoiceView,
 } from "@/lib/einvoicing";
+import { localizeDigits, tr } from "@/lib/i18n";
 import { ApiError } from "@/lib/request-failure";
 
 /**
- * An invoice's e-invoice (ADR-0542, ADR-0543): where it stands with the tax authority, the authority's
+ * An invoice's e-invoice (ADR-0530, ADR-0531): where it stands with the tax authority, the authority's
  * messages, the QR code a Saudi invoice must print, and the one action — issue — which signs and
  * clears or reports the document and then sends the invoice. Shown only on a deployment serving
  * e-invoicing (the route answers 404 otherwise) and only once the workspace holds an active unit.
@@ -61,9 +63,13 @@ export function EinvoicePanel({ invoiceId, invoiceState, onChanged }: { invoiceI
   return (
     <section className="mt-5 rounded-xl border border-line bg-white p-6">
       <div className="mb-3 flex items-center gap-3">
-        <h2 className="text-sm font-semibold text-ink">E-invoice</h2>
+        <h2 className="text-sm font-semibold text-ink">{tr("einvoicePanel.title")}</h2>
         <span className="text-xs text-ink-muted">
-          {view.unit.jurisdiction === "SA" ? "ZATCA (Saudi Arabia)" : "UAE (PINT AE)"} · unit {view.unit.unitId} · {view.unit.environment}
+          {tr("einvoicePanel.unitLine", {
+            authority: view.unit.jurisdiction === "SA" ? tr("einvoicePanel.authoritySa") : tr("einvoicePanel.authorityAe"),
+            unit: view.unit.unitId,
+            environment: view.unit.environment,
+          })}
         </span>
         {canIssue && (
           <button
@@ -71,7 +77,11 @@ export function EinvoicePanel({ invoiceId, invoiceState, onChanged }: { invoiceI
             disabled={busy}
             className="ml-auto rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-60"
           >
-            {live === null ? (invoiceState === "draft" ? "Issue e-invoice and send" : "Issue e-invoice") : "Retry"}
+            {live === null
+              ? invoiceState === "draft"
+                ? tr("einvoicePanel.issueAndSend")
+                : tr("einvoicePanel.issue")
+              : tr("einvoicePanel.retry")}
           </button>
         )}
       </div>
@@ -82,17 +92,14 @@ export function EinvoicePanel({ invoiceId, invoiceState, onChanged }: { invoiceI
       )}
       {live === null ? (
         <p className="text-sm text-ink-muted">
-          Not e-invoiced yet.{" "}
-          {view.unit.jurisdiction === "SA"
-            ? "A buyer with a VAT number gets a standard invoice, cleared by ZATCA before it is sent; one without gets a simplified invoice, reported within 24 hours."
-            : "The invoice is sent to your accredited service provider for delivery over Peppol."}
+          {view.unit.jurisdiction === "SA" ? tr("einvoicePanel.notYetSa") : tr("einvoicePanel.notYetAe")}
         </p>
       ) : (
         <DocumentDetail doc={live} />
       )}
       {rejected.length > 0 && (
         <details className="mt-4">
-          <summary className="cursor-pointer text-xs font-medium text-ink-muted">Earlier rejected issues ({rejected.length})</summary>
+          <summary className="cursor-pointer text-xs font-medium text-ink-muted">{tr("einvoicePanel.earlierRejected", { count: rejected.length })}</summary>
           {rejected.map((d) => (
             <div key={d.documentId} className="mt-3 border-t border-line pt-3">
               <DocumentDetail doc={d} />
@@ -111,32 +118,32 @@ function DocumentDetail({ doc }: { doc: EinvoiceDocumentSummary }) {
     <div className="flex flex-col gap-4 md:flex-row">
       <div className="flex-1 text-sm">
         <p className={`font-medium ${tone}`}>
-          {EINVOICE_KIND_LABEL[doc.kind]} — {doc.status}
+          {einvoiceKindLabel(doc.kind)} — {einvoiceStatusLabel(doc.status)}
         </p>
         <p className="mt-1 text-ink-muted">{statusSentence(doc)}</p>
         <dl className="mt-3 grid grid-cols-[auto,1fr] gap-x-4 gap-y-1 text-xs">
-          <dt className="text-ink-faint">UUID</dt>
+          <dt className="text-ink-faint">{tr("einvoicePanel.uuid")}</dt>
           <dd className="font-mono">{doc.uuid}</dd>
           {doc.icv !== null && (
             <>
-              <dt className="text-ink-faint">Counter (ICV)</dt>
+              <dt className="text-ink-faint">{tr("einvoicePanel.counter")}</dt>
               <dd className="font-mono">{doc.icv}</dd>
             </>
           )}
           {doc.invoiceHash !== null && (
             <>
-              <dt className="text-ink-faint">Invoice hash</dt>
+              <dt className="text-ink-faint">{tr("einvoicePanel.invoiceHash")}</dt>
               <dd className="break-all font-mono">{doc.invoiceHash}</dd>
             </>
           )}
           {doc.reportDeadlineAt !== null && doc.status === "pending" && (
             <>
-              <dt className="text-ink-faint">Report by</dt>
-              <dd>{new Date(doc.reportDeadlineAt).toLocaleString()}</dd>
+              <dt className="text-ink-faint">{tr("einvoicePanel.reportBy")}</dt>
+              <dd>{localizeDigits(new Date(doc.reportDeadlineAt).toLocaleString())}</dd>
             </>
           )}
-          <dt className="text-ink-faint">Attempts</dt>
-          <dd>{doc.attempts}</dd>
+          <dt className="text-ink-faint">{tr("einvoicePanel.attempts")}</dt>
+          <dd>{localizeDigits(String(doc.attempts))}</dd>
         </dl>
         {doc.messages.length > 0 && (
           <ul className="mt-3 space-y-1 text-xs">
@@ -149,11 +156,11 @@ function DocumentDetail({ doc }: { doc: EinvoiceDocumentSummary }) {
         )}
         <div className="mt-3 flex gap-3 text-xs">
           <a className="text-brand-700 underline" href={einvoiceXmlHref(doc.documentId, "submitted")}>
-            Download submitted XML
+            {tr("einvoicePanel.downloadSubmitted")}
           </a>
           {doc.hasAuthorityXml && (
             <a className="text-brand-700 underline" href={einvoiceXmlHref(doc.documentId, "authority")}>
-              Download cleared XML
+              {tr("einvoicePanel.downloadCleared")}
             </a>
           )}
         </div>
@@ -171,7 +178,7 @@ export function QrCode({ rows }: { rows: readonly string[] }) {
   return (
     <svg
       role="img"
-      aria-label="ZATCA QR code"
+      aria-label={tr("einvoicePanel.qrLabel")}
       viewBox={`0 0 ${total} ${total}`}
       width={176}
       height={176}

@@ -364,7 +364,7 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.billing_trial_starts.stripe_customer_id",
       "meta.billing_trial_starts.stripe_subscription_id",
     ]);
-    // ADR-0542/ADR-0543's e-invoicing tables: text-length bounds and the messages array shape,
+    // ADR-0530/ADR-0531's e-invoicing tables: text-length bounds and the messages array shape,
     // named for the same reason.
     const einvoiceChecks = unclassified.filter((d) => d.table.startsWith("meta.einvoice_"));
     expect(einvoiceChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([

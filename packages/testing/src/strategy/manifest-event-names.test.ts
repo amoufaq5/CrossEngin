@@ -252,7 +252,7 @@ describe("scanPackEventFacts — the walk", () => {
       "operate-erp/government": 256,
       "operate-erp/grocery": 260,
       "operate-erp/healthcare": 256,
-      // ADR-0545: core's 243 + 16 entities x 3 verbs + 16 transition targets.
+      // ADR-0533: core's 243 + 16 entities x 3 verbs + 16 transition targets.
       "operate-erp/pharma": 307,
       "operate-erp/retail": 251,
     });
@@ -426,7 +426,7 @@ export function buildDemoPack() { return { entities: [...DEMO_ENTITIES] }; }
   });
 
   it("reads the transitions and not the states when the factory takes its states as objects too", () => {
-    // ADR-0545: pharma's helper passes `{name, label}` states before its transitions, and the first
+    // ADR-0533: pharma's helper passes `{name, label}` states before its transitions, and the first
     // array of objects was read as the transition list — zero targets, and no defect.
     const { source, defects } = demoPack(`${ONE_ENTITY}
 const INVOICE_LIFECYCLE = lifecycle("Invoice", "state", "draft", [

@@ -41,7 +41,7 @@ export const ERP_PHARMA_VIEWS: Readonly<Record<string, ViewDeclaration>> = {
     { field: "registration_number", label: "Registration no." },
     { field: "expires_on", label: "Expires" },
     { field: "public_price", label: "Public price" },
-    { field: "price_currency", label: "Currency" },
+    { field: "currency", label: "Currency" },
     { field: "status", label: "Status" },
   ]),
   "pharma_lot.list": listView("PharmaLot", "Batches", { field: "expires_on", direction: "asc" }, [

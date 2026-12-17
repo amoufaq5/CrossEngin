@@ -85,7 +85,7 @@ function errorOf(out: HandlerOutput): [number, string] | null {
 
 /**
  * A field in exact **cents**. Every currency these tests post in has two decimals, so every amount is
- * a whole cent; the ledger's own unit is the thousandth since ADR-0540, and a fils here would be a
+ * a whole cent; the ledger's own unit is the thousandth since ADR-0528, and a fils here would be a
  * defect, so it throws rather than truncating.
  */
 function u(v: unknown): bigint {
@@ -217,7 +217,7 @@ describe("a foreign-currency document posts its functional amounts at its bookin
     await assertLedgerSound(h);
   });
 
-  it("of several rates on the latest date, posts at a person's over a market source's over a peg's (ADR-0541)", async () => {
+  it("of several rates on the latest date, posts at a person's over a market source's over a peg's (ADR-0529)", async () => {
     const h = harness({ functional: "USD" });
     const usd = await h.ok("currency.create", { body: { code: "USD", name: "US Dollar", decimal_places: 2 } });
     const eur = await h.ok("currency.create", { body: { code: "EUR", name: "Euro", decimal_places: 2 } });
@@ -479,7 +479,7 @@ describe("reversals reverse what stands, once", () => {
   });
 });
 
-describe("ADR-0540: a currency's decimal places are its ISO 4217 minor unit", () => {
+describe("ADR-0528: a currency's decimal places are its ISO 4217 minor unit", () => {
   it("admits KWD at three and JPY at zero, and refuses either declared at anything else by name", async () => {
     const h = harness();
     await h.ok("currency.create", { body: { code: "KWD", name: "Kuwaiti dinar", decimal_places: 3 } });

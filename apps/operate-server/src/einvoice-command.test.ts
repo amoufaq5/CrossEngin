@@ -47,7 +47,7 @@ function run(argv: readonly string[], env: Record<string, string | undefined>) {
   }));
 }
 
-describe("operate-server einvoice — argument parsing (ADR-0542, ADR-0543)", () => {
+describe("operate-server einvoice — argument parsing (ADR-0530, ADR-0531)", () => {
   it("parses a complete onboarding invocation and lowercases the tenant", () => {
     const o = parseEinvoiceArgs([...onboard.slice(0, 2), TENANT.toUpperCase(), ...onboard.slice(3)]);
     expect(o).toMatchObject({ action: "onboard-zatca", tenantId: TENANT, unitId: "egs-1", environment: "sandbox", invoiceTypes: "1100", format: "human" });

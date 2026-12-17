@@ -8,7 +8,7 @@ import { PHARMA_ENTITY } from "./pharma-distribution.js";
 import type { EntityRecord, EntityStore } from "./store.js";
 
 /**
- * `POST /v1/pharma/scan` (ADR-0545): a scanned GS1 DataMatrix, read into what a receipt needs.
+ * `POST /v1/pharma/scan` (ADR-0533): a scanned GS1 DataMatrix, read into what a receipt needs.
  *
  * The body is `{code}` — the scanner's output, raw (FNC1 as the group separator, `\x1d`) or the
  * human-readable `(01)…(17)…(10)…(21)…` form. The answer names the product the GTIN belongs to, the

@@ -2,7 +2,7 @@
  * A QR code encoder (ISO/IEC 18004), byte mode only, versions 1–40, error-correction level L or M —
  * enough to draw the ZATCA QR (≤700 base64 characters, SFIS §4) on a printed invoice. The repo carries
  * no QR dependency and this one has no runtime dependencies; its matrices are checked module for module
- * against an independent encoder in the test suite (ADR-0542). The algorithm follows the standard:
+ * against an independent encoder in the test suite (ADR-0530). The algorithm follows the standard:
  * data codewords, Reed–Solomon over GF(256) with the 0x11D polynomial, block interleaving, function
  * patterns, the eight masks scored by the four penalty rules, format and version information.
  */

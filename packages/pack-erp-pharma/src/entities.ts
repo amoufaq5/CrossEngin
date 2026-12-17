@@ -1,7 +1,7 @@
 import type { Entity } from "@crossengin/types/meta-schema";
 
 /*
- * The pharmaceutical distributor's back office (ADR-0545), as **companions** of the core entities
+ * The pharmaceutical distributor's back office (ADR-0533), as **companions** of the core entities
  * rather than redefinitions of them. A pack that redefines a core entity cannot be assigned to a
  * company already holding records in it (ADR-0523), and every distributor that buys this add-on
  * already holds items, customers and stock movements. So nothing here changes `Item`, `Account`,
@@ -114,11 +114,14 @@ export const PRODUCT_REGISTRATION_ENTITY: Entity = {
     { name: "registration_number", type: { kind: "text", maxLength: 64 }, required: true, unique: { scope: ["authority"] } },
     { name: "registered_on", type: { kind: "date" } },
     { name: "expires_on", type: { kind: "date" }, required: true, indexed: true },
-    // The regulated public (consumer) price for one pack in this market, in `price_currency`. A
-    // distributor may not invoice above it without an approved PriceException.
-    { name: "public_price", type: { kind: "decimal", precision: 14, scale: 2, min: 0 } },
-    { name: "wholesale_price", type: { kind: "decimal", precision: 14, scale: 2, min: 0 } },
-    { name: "price_currency", type: { kind: "text", maxLength: 3 } },
+    // The regulated public (consumer) price for one pack in this market, in `currency`. A
+    // distributor may not invoice above it without an approved PriceException. Money in the
+    // record's own currency (ADR-0528), so a Kuwaiti or Bahraini price is held in fils; the field
+    // is named `currency` because that is the one name the money guard reads an amount's currency
+    // from on every pack entity.
+    { name: "public_price", type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 } },
+    { name: "wholesale_price", type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 } },
+    { name: "currency", type: { kind: "text", maxLength: 3 } },
     {
       name: "status",
       type: { kind: "enum", values: ["active", "suspended", "cancelled"] },

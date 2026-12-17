@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fromUnits, guessFormat, splitArithmetic, toUnits, widerSearchCouldHelp, type LineMatchOptions } from "./bank-statements";
 
 describe("split arithmetic", () => {
-  it("reads amounts to the fils (ADR-0540) and refuses anything else", () => {
+  it("reads amounts to the fils (ADR-0528) and refuses anything else", () => {
     expect(toUnits("12.3")).toBe(12300);
     expect(toUnits(" 100 ")).toBe(100000);
     expect(toUnits("1.234")).toBe(1234);

@@ -8,7 +8,7 @@ import {
   numericWideningSql,
 } from "./numeric-widening.js";
 
-describe("numeric widening (ADR-0540)", () => {
+describe("numeric widening (ADR-0528)", () => {
   it("reads both format_type's spelling and a plan's", () => {
     expect(numericTypmod("numeric(16,2)")).toEqual({ precision: 16, scale: 2 });
     expect(numericTypmod("NUMERIC(17, 3)")).toEqual({ precision: 17, scale: 3 });

@@ -17,7 +17,7 @@ import { parseDecimal, type TenantSettings } from "@crossengin/operate-runtime";
 import type { EinvoiceDocumentKind, EinvoiceDocumentType, EinvoiceJurisdiction } from "./einvoice-model.js";
 
 /**
- * From the ERP's own records to what an e-invoice states (ADR-0542, ADR-0543). Pure: every fact comes
+ * From the ERP's own records to what an e-invoice states (ADR-0530, ADR-0531). Pure: every fact comes
  * from the invoice, its lines, its account, the lines' tax codes and the tenant's settings, so the same
  * records map to the same document on every replica, and a refusal names the field to fix rather than
  * a value.

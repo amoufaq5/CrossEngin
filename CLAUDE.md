@@ -4283,7 +4283,7 @@ packages exist at only one layer, noted below where that is true.
   "manifestVersion">` over **17** sections, so adding one to `ManifestSchema` is a compile error at
   all three total maps. The exclusion is a **proof** and not a convention — `manifestVersion` is
   `z.literal("1.0")`, so two manifests that both parse cannot disagree about it. `MANIFEST_SECTION_REACH`
-  (served 10 / validated_only 5 / unread 2 since ADR-0544 served `i18n`) is a *measured* claim about the committed tree and takes
+  (served 10 / validated_only 5 / unread 2 since ADR-0532 served `i18n`) is a *measured* claim about the committed tree and takes
   `served` wherever **any** key of the section is served, because under-reporting a reach is the
   dangerous direction; `MANIFEST_SECTION_REACH_MEANINGS` is keyed by **reach** and not by section, so
   there are three sentences to keep true rather than seventeen — and since ADR-0388's addendum
@@ -6093,7 +6093,7 @@ shape — `entities` / `relations` / `roles` / `permissions` / `workflows` / `jo
 - **`pack-erp-construction`** — extends core. Project / WorkOrder / Subcontractor.
 - **`pack-erp-education`** — extends core. Student / Course / Enrollment.
 - **`pack-erp-government`** — extends core. Citizen / Case / Permit.
-- **`pack-erp-pharma`** — extends core and **redefines nothing** (ADR-0545), so it can be sold to a
+- **`pack-erp-pharma`** — extends core and **redefines nothing** (ADR-0533), so it can be sold to a
   company already on ERP Core: sixteen companions (PharmaProduct, ProductRegistration, PharmaLot,
   CustomerLicence, ReceiptLot / ShipmentLot, Recall / RecallLot / RecallImpact, PharmaReturn,
   TemperatureExcursion, …), roles `qualified_person` and `regulatory_affairs`. Its rules are guards in
@@ -8593,7 +8593,7 @@ shape — `entities` / `relations` / `roles` / `permissions` / `workflows` / `jo
   from the server's `UiSchema`, an inbox, reports (aging, WHT, period close), tenant admin
   (settings, billing), a setup wizard, and a platform console for tenant provisioning and
   design reviews. No package `bin`; deployed as a web server, not a CLI.
-  **It speaks English and Arabic since ADR-0544**: every visible string is a `lib/i18n` catalog key,
+  **It speaks English and Arabic since ADR-0532**: every visible string is a `lib/i18n` catalog key,
   the layout reads the `ce_locale`/`ce_digits` cookies into `<html lang dir data-digits>`, and
   `LocaleGate` renders the console in the browser only — so the "11 statically prerendered" pages
   below are now rendered per request, and a CSP nonce would be available. Adding a string means
@@ -16468,9 +16468,9 @@ by name, and ADR-0500's notice tells the administrators. Without the flag the jo
 1.0820000000 and GBP→USD 1.2957307946 recorded, AED reported, a second run wrote nothing, and a EUR
 invoice of 100.00 posted at 108.20 USD where it was refused `exchange_rate_unresolved` before. Open: a
 second source for unquoted currencies and the posting lookup preferring manual rows (both closed by
-ADR-0541; `spot` is still not preferred), and no backfill of earlier dates.
+ADR-0529; `spot` is still not preferred), and no backfill of earlier dates.
 
-**Gulf and Middle East currencies get rates from pegs and a second market source (ADR-0541).** Both
+**Gulf and Middle East currencies get rates from pegs and a second market source (ADR-0529).** Both
 opt-in. `--fx-rates-source openexchangerates` (repeatable beside `ecb`; asked ecb-first whatever the
 argv order) reads Open Exchange Rates' `latest.json`, app id from `OPENEXCHANGERATES_APP_ID` only and
 sent as a header, parsed strictly and refused whole (duplicate keys counted in the text, rates read as
@@ -16818,7 +16818,7 @@ subscription per company); the webhook names the company by `tenant_id`, `erp_te
 `crm_tenant_id`, and does not apply keys that disagree. `/admin/billing` says which pack the line
 switches on.
 
-**An amount is stored and posted in its own currency's minor unit (ADR-0540).** For the Gulf. The
+**An amount is stored and posted in its own currency's minor unit (ADR-0528).** For the Gulf. The
 ledger's unit is the thousandth (`LEDGER_MONEY_SCALE = 3`) and every figure a posting computes is
 rounded to its **own** currency's ISO 4217 minor unit (`currency-minor-units.ts`; a quantum of
 `10^(3 − places)` ledger units: KWD 1, USD 10, JPY 1000), the transaction side to the document's and
@@ -16846,7 +16846,7 @@ it counts thousandths now. Open: the Architect is not taught the `money` marker,
 step at a currency's places, the ECB quotes no Gulf dinar, stored fractional-yen documents are not
 found, and bank-module identifiers named `*Cents` now hold thousandths.
 
-**A pharmaceutical distributor sells only a released batch to a licensed customer (ADR-0545).**
+**A pharmaceutical distributor sells only a released batch to a licensed customer (ADR-0533).**
 `pack-erp-pharma` (89th package) extends ERP Core with sixteen companion entities and redefines none,
 so ADR-0523 can sell it to a company holding core records. Core's goods-receipt and shipment postings
 move stock with no lot, so the batch is recorded beside the document (`ReceiptLot`, `ShipmentLot`) and
@@ -16875,8 +16875,8 @@ per-company pack's `unique` declarations are not enforced (a duplicate GTIN is 2
 pack ADR-0523 sells. Open: track-and-trace clients, pharmacovigilance, pharma notices, jobs per
 company, per-lot `StockLevel`.
 
-<!-- E-invoicing (ADR-0542, ADR-0543) — begin -->
-**Saudi and UAE invoices are e-invoiced (ADR-0542, ADR-0543).** Off by default: `--einvoicing` plus
+<!-- E-invoicing (ADR-0530, ADR-0531) — begin -->
+**Saudi and UAE invoices are e-invoiced (ADR-0530, ADR-0531).** Off by default: `--einvoicing` plus
 `EINVOICE_SECRET` (environment only). `@crossengin/einvoicing` (89th package, pure) builds ZATCA
 Phase 2 UBL (388/381/383, ICV + previous-invoice hash, C14N 1.1 hash, secp256k1 XAdES stamp, QR TLV)
 and PINT AE (`urn:peppol:pint:billing-1@ae-1`). Two tables: `meta.einvoice_units` (one active per
@@ -16907,7 +16907,7 @@ CSID renewal, a debit-note document, B2C in the UAE, receiving supplier e-invoic
 cleared XML after a tenant's erasure, and Egypt's ETA (not built).
 <!-- E-invoicing — end -->
 
-**The console speaks Arabic, right to left (ADR-0544).** Every string `apps/operate-web` shows comes
+**The console speaks Arabic, right to left (ADR-0532).** Every string `apps/operate-web` shows comes
 from `lib/i18n` — an English catalog in 64 area files (about 1,500 keys) and an Arabic one typed
 `TranslationOf<typeof en>`, so a missing key is a compile error — through `tr(key, params)` (a string)
 or `trn(key, params)` (a node), with Arabic plural forms chosen by `Intl.PluralRules` and every

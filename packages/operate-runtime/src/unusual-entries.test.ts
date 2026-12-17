@@ -209,7 +209,7 @@ describe("detectRoundAmountManualJournals", () => {
       { id: "l3", journal_entry_id: "s1", debit: "50000.00", credit: "0" },
     ]);
     expect(out.findings).toEqual([]);
-    // Ledger units are thousandths (ADR-0540): 10,000.000 is large and round, 9,999.000 is not.
+    // Ledger units are thousandths (ADR-0528): 10,000.000 is large and round, 9,999.000 is not.
     expect(isLargeRoundAmount(10_000_000n)).toBe(true);
     expect(isLargeRoundAmount(9_999_000n)).toBe(false);
     expect(isLargeRoundAmount(10_000_500n)).toBe(false);

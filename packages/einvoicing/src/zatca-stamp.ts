@@ -24,7 +24,7 @@ import { at, attr, canonicalize, childElements, el, leaf, namespaceScopes, textO
  *    the binary digest, while every third-party client inspected for this work (and the samples they
  *    were tested against) uses the base64 of the hexadecimal text, like the certificate digest. The
  *    hex form is used, over the Exclusive-C14N form of `xades:SignedProperties`. Only ZATCA's
- *    compliance API can settle it, which is the owner's first onboarding step (ADR-0542).
+ *    compliance API can settle it, which is the owner's first onboarding step (ADR-0530).
  */
 
 export const XADES_NS = "http://uri.etsi.org/01903/v1.3.2#";
@@ -194,7 +194,7 @@ export const ZATCA_QR_MAX_LENGTH = 700;
  * **unverified convention** and the one place this module departs from the letter of SFIS §4.1,
  * which says tag 6's length "is 32 bytes" (the binary digest): every third-party client inspected
  * writes the text form, as the samples they were tested against do. ZATCA's compliance API decides
- * it at onboarding (ADR-0542, open question 1); the choice is this one function.
+ * it at onboarding (ADR-0530, open question 1); the choice is this one function.
  */
 /** SFIS §4.1's TLV: one byte of tag, one byte of length, the value; base64 of the concatenation. */
 export function encodeTlv(entries: readonly (readonly [number, Uint8Array])[]): string {

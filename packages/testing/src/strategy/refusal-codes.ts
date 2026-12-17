@@ -201,7 +201,7 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
       },
     ],
   },
-  // E-invoicing (ADR-0542, ADR-0543): the routes' own codes and the issue's refusals, one vocabulary.
+  // E-invoicing (ADR-0530, ADR-0531): the routes' own codes and the issue's refusals, one vocabulary.
   [`${SERVER}/einvoice-routes.ts::error`]: {
     occurrences: 1,
     sources: [
@@ -344,7 +344,7 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [{ kind: "helper_argument", callee: "refusal", argument: 0, files: [`${RUNTIME}/inventory.ts`] }],
   },
-  // ── pack-erp-pharma (ADR-0545) ──
+  // ── pack-erp-pharma (ADR-0533) ──
   [`${RUNTIME}/pharma-distribution.ts::code`]: {
     occurrences: 2,
     sources: [{ kind: "vocabulary", file: `${RUNTIME}/pharma-distribution.ts`, constant: "PHARMA_REFUSAL_STATUS", take: "keys" }],

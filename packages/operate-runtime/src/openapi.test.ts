@@ -399,7 +399,7 @@ describe("buildOpenApiDocument — the refusals have no member on a real pack", 
     // uses. Resolution matters to the measurement rather than being ceremony: it is what brings the
     // other 51 entities' routes into the registry, 352 routes against core's 338.
     const retail = await resolveManifest(buildErpRetailPack(), { registry: packRegistry });
-    // ADR-0545: pharma is reachable from this package for its guards' tests, so it is measured too.
+    // ADR-0533: pharma is reachable from this package for its guards' tests, so it is measured too.
     const pharma = await resolveManifest(buildErpPharmaPack(), { registry: packRegistry });
     const cases: readonly { name: string; manifest: Manifest; role: string }[] = [
       { name: "erp-core", manifest: CORE, role: "erp_admin" },

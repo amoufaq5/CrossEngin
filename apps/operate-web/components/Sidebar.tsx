@@ -250,7 +250,7 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
               }`}
             >{tr("common.bankStatements")}</Link>
           )}
-        {/* Pharma distribution (ADR-0545): offered when this workspace holds the pharma pack's
+        {/* Pharma distribution (ADR-0533): offered when this workspace holds the pharma pack's
             batches and the viewer may list them. */}
         {schema !== null &&
           schema.entities.some((e) => e.name === "PharmaLot" && canAccess(schema, e, "list")) && (
@@ -262,7 +262,7 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                   : "text-ink-muted hover:bg-surface-soft hover:text-ink"
               }`}
             >
-              Pharma distribution
+              {tr("sidebar.pharmaDistribution")}
             </Link>
           )}
         {/* Spreadsheet import (ADR-0497): offered when the viewer may create some entity, since the

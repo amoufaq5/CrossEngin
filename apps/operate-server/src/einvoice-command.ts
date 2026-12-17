@@ -8,7 +8,7 @@ import { EinvoiceService } from "./einvoice-service.js";
 import { PostgresEinvoiceStore } from "./einvoice-store.js";
 
 /**
- * `operate-server einvoice <action>` (ADR-0542, ADR-0543): the operator's side of e-invoicing.
+ * `operate-server einvoice <action>` (ADR-0530, ADR-0531): the operator's side of e-invoicing.
  *
  *   onboard-zatca   key, CSR, compliance CSID (OTP from ZATCA_OTP), compliance checks, production CSID
  *   register-asp    a UAE unit: the ASP's endpoint, with its token from EINVOICE_ASP_TOKEN

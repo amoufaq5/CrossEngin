@@ -1,10 +1,11 @@
-// The pharma distribution pages' reading of `pack-erp-pharma`'s records (ADR-0545): the expiry
+// The pharma distribution pages' reading of `pack-erp-pharma`'s records (ADR-0533): the expiry
 // dashboard, the QA queue and the recall page. Every read and every transition goes through the
 // ordinary entity routes as the signed-in person, so what they may see and do is the server's
 // answer — a release by the person who received the batch is refused by the server
 // (`pharma_four_eyes_required`), not hidden here.
 
 import { listRecords } from "@/lib/api";
+import { tr, type MessageKey } from "@/lib/i18n";
 
 export const PHARMA_LOT_SLUG = "pharma-lots";
 export const RECALL_SLUG = "recalls";
@@ -50,14 +51,19 @@ export function monthsToExpiry(expiresOn: string, on: string): number {
 export const EXPIRY_BUCKETS = ["expired", "0-3", "3-6", "6-12", "12-24", "24+"] as const;
 export type ExpiryBucket = (typeof EXPIRY_BUCKETS)[number];
 
-export const EXPIRY_BUCKET_LABEL: Readonly<Record<ExpiryBucket, string>> = {
-  expired: "Expired",
-  "0-3": "Under 3 months",
-  "3-6": "3–6 months",
-  "6-12": "6–12 months",
-  "12-24": "12–24 months",
-  "24+": "24 months or more",
-};
+const EXPIRY_BUCKET_KEY = {
+  expired: "pharma.bucketExpired",
+  "0-3": "pharma.bucketUnder3",
+  "3-6": "pharma.bucket3to6",
+  "6-12": "pharma.bucket6to12",
+  "12-24": "pharma.bucket12to24",
+  "24+": "pharma.bucket24Plus",
+} as const satisfies Readonly<Record<ExpiryBucket, MessageKey>>;
+
+/** An expiry bucket's label, in the page's language (read at render, not at module load). */
+export function expiryBucketLabel(bucket: ExpiryBucket): string {
+  return tr(EXPIRY_BUCKET_KEY[bucket]);
+}
 
 export function expiryBucket(expiresOn: string, today: string): ExpiryBucket {
   if (expiresOn < today) return "expired";

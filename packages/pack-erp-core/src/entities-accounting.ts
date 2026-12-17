@@ -34,7 +34,7 @@ export const EXCHANGE_RATE_ENTITY: Entity = {
     { name: "rate", type: { kind: "decimal", precision: 20, scale: 10, min: 0 }, required: true },
     {
       name: "source",
-      // `peg`: derived from a market dollar quote and a central bank's declared peg (ADR-0541), which
+      // `peg`: derived from a market dollar quote and a central bank's declared peg (ADR-0529), which
       // a posting lookup ranks below every observed rate on the same date.
       type: { kind: "enum", values: ["manual", "ecb", "central_bank", "provider", "peg"] },
       required: true,

@@ -67,7 +67,7 @@ export const UNDESCRIBABLE_FIELD_KINDS: ReadonlyMap<PrimitiveFieldType["kind"], 
 ]);
 
 /**
- * What a money field's figures mean (ADR-0540): stored to three decimals, and always a whole number
+ * What a money field's figures mean (ADR-0528): stored to three decimals, and always a whole number
  * of its currency's ISO 4217 minor unit — so a USD amount reads `10.500`, a KWD one `10.525` and a
  * JPY one `1050.000`. The trailing zeros are the stored scale, not extra precision.
  */

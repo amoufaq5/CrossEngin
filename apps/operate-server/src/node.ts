@@ -2445,7 +2445,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // a run for a declaration nothing in this binary serves would sit `pending` in `meta.job_runs` for
   // ever, which is what every producer did for every declaration until handlers existed (P1.6
   // measured 148 such rows per tenant per day from `--schedule-ms` alone on `erp-core`).
-  // ── E-invoicing (ADR-0542, ADR-0543) ── begin
+  // ── E-invoicing (ADR-0530, ADR-0531) ── begin
   // The store ADR-0500's automation notices write through when the shared notification store is not
   // built: one construction for both automation producers (an e-invoice rejection and a failed job).
   let automationNoticeStoreMemo: PostgresNotificationStore | null = null;
@@ -6708,7 +6708,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             }),
           )
         : NO_TENANT_REGISTRY_STANDING;
-  // ---- outside exchange rates (ADR-0503, ADR-0541) ----------------------------------------------
+  // ---- outside exchange rates (ADR-0503, ADR-0529) ----------------------------------------------
   // The market sources a flag names, in their fixed precedence, plus any declared dollar pegs. Each
   // source is read once per hour at most, whichever tenants' runs ask, and nothing reads it at boot.
   // The Open Exchange Rates app id comes from the environment only; a missing one refuses the boot.
@@ -6745,7 +6745,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     settings: settingsStore,
     tenantStanding: systemWriteStanding,
     fxRates,
-    einvoicing: einvoicing?.service ?? null, // E-invoicing (ADR-0542, ADR-0543)
+    einvoicing: einvoicing?.service ?? null, // E-invoicing (ADR-0530, ADR-0531)
   });
   // The names this deployment's emitter can actually produce, for `event_unproducible` (ADR-0362).
   // Computed from the same `--event-prefix` `entityEventEffect` is given above, because a prefix on
@@ -7014,7 +7014,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       );
     }
     if ((wantsFailures || wantsScan) && conn !== undefined) {
-      const notices = automationNoticeStore()!; // conn is defined here, so this is never null (ADR-0542)
+      const notices = automationNoticeStore()!; // conn is defined here, so this is never null (ADR-0530)
       const resolver =
         recipientResolver ??
         new PostgresRecipientResolver(conn, { ...schemaOpt, adminRoles: options.notificationAdminRoles });

@@ -155,7 +155,7 @@ describe("buildEcbRatesSource", () => {
   });
 });
 
-// ---- ADR-0541: Open Exchange Rates, US-dollar pegs, and resolving a pair across them -------------
+// ---- ADR-0529: Open Exchange Rates, US-dollar pegs, and resolving a pair across them -------------
 
 const OXR = (rates: string, extra = "") => `{
   "disclaimer": "Usage subject to terms: https://openexchangerates.org/terms",

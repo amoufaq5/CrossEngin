@@ -1,7 +1,7 @@
 import { quoteIdent } from "@crossengin/kernel/ddl";
 
 /**
- * A money column widened to hold a finer minor unit (ADR-0540): `NUMERIC(16, 2)` to `NUMERIC(17, 3)`.
+ * A money column widened to hold a finer minor unit (ADR-0528): `NUMERIC(16, 2)` to `NUMERIC(17, 3)`.
  *
  * Every value the old column holds is exactly representable in the new one — the scale grew and the
  * digits before the point did not shrink — so the `ALTER … TYPE` cannot fail on any row and cannot

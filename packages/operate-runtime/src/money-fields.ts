@@ -7,7 +7,7 @@ import { isWholeQuantum, LEDGER_MONEY_SCALE, moneyFinerThanLedger, moneyUnits, q
 import type { WriteGuard } from "./write-guards.js";
 
 /**
- * Which fields of which entities hold money, and in which currency (ADR-0540) — read off the
+ * Which fields of which entities hold money, and in which currency (ADR-0528) — read off the
  * manifest's `money` marker on a `decimal` field, never guessed from a field's name.
  */
 export interface MoneyEntityFields {
@@ -72,7 +72,7 @@ function shown(value: unknown): string {
 }
 
 /**
- * Refuses a money amount finer than its currency's minor unit (ADR-0540): **422
+ * Refuses a money amount finer than its currency's minor unit (ADR-0528): **422
  * `amount_finer_than_currency`**. Every money column is stored to three decimals so a KWD fils fits,
  * which also means the column itself no longer stops a USD amount of 10.005 or a JPY amount of 1.50
  * — so this does, by the currency the amount is in, and refuses rather than rounds, because a figure

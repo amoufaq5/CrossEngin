@@ -252,7 +252,7 @@ export type EinvoiceStorePort = Pick<
 >;
 
 /**
- * `meta.einvoice_units` and `meta.einvoice_documents` (ADR-0542, ADR-0543).
+ * `meta.einvoice_units` and `meta.einvoice_documents` (ADR-0530, ADR-0531).
  *
  * Every statement runs under the row's own tenant context: both tables' isolation policy is their only
  * arm, so the confined serving role could otherwise neither read nor write a row (ADR-0335's class).
@@ -477,7 +477,7 @@ export class PostgresEinvoiceStore {
   }
 
   /**
-   * What the send guard needs (ADR-0542), read on `tx` when the guard runs inside the write's own
+   * What the send guard needs (ADR-0530), read on `tx` when the guard runs inside the write's own
    * transaction — which already carries the tenant's context, and must be the connection used, or a
    * second pooled connection is taken while the first is held (ADR-0422's deadlock) — and on a fresh
    * tenant-scoped transaction otherwise.

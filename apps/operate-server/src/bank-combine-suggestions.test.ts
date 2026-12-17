@@ -11,7 +11,7 @@ import {
 const line = (remaining: bigint, narrative = "", bookingDate = "2026-12-10"): CombineLine => ({
   lineId: "L",
   bookingDate,
-  // Cents in these fixtures; the suggestion reads ledger units (thousandths, ADR-0540).
+  // Cents in these fixtures; the suggestion reads ledger units (thousandths, ADR-0528).
   remainingCents: remaining * 10n,
   narrative,
 });
