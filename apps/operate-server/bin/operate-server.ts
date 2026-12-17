@@ -97,7 +97,8 @@ async function runDocIndexes(argv: readonly string[]): Promise<number> {
   const report = await runDocumentIndexes(options);
   let fatal = 0;
   for (const r of report.results) {
-    const name = `${r.index.entity}.${r.index.field}`;
+    const pack = report.packOf.get(r.index.name);
+    const name = `${pack !== undefined ? `${pack}:` : ""}${r.index.entity}.${r.index.field}`;
     if (r.outcome === "enforced") {
       process.stdout.write(`[document-indexes] ${name}: enforced (${r.index.name})\n`);
     } else if (r.outcome === "existing_duplicates") {
@@ -115,8 +116,17 @@ async function runDocIndexes(argv: readonly string[]): Promise<number> {
       `[document-indexes] ${stale.name} is no longer declared by this manifest and is left in place: ${stale.dropSql}\n`,
     );
   }
+  // ADR-0534: the sellable packs' indexes are built beside the deployment's; one withheld because
+  // another manifest carries its field without that uniqueness is named, and is not a failure.
+  for (const w of report.packPlan.withheld) {
+    process.stderr.write(
+      `[document-indexes] ${w.pack}:${w.entity}.${w.field}: withheld — '${w.conflictsWith}' carries that field` +
+        " without the same uniqueness, and an index over the shared table would refuse its companies a duplicate\n",
+    );
+  }
   process.stdout.write(
-    `[document-indexes] ${report.results.length.toString()} declared unique field(s);` +
+    `[document-indexes] ${report.results.length.toString()} declared unique field(s)` +
+      ` (${report.packOf.size.toString()} from sellable industry packs);` +
       ` ${report.results.filter((r) => r.outcome === "enforced").length.toString()} enforced\n`,
   );
   return fatal === 0 ? 0 : 1;

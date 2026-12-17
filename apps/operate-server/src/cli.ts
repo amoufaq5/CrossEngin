@@ -3810,6 +3810,12 @@ table's OWNER (the role that ran migrate), before the API boots: the API's own
 role owns nothing, and Postgres refuses CREATE INDEX to a non-owner even when the
 index already exists. Idempotent. Uses standard PG* env vars for the connection.
 
+It also builds the unique indexes of every industry pack this deployment can sell
+(the packs whose ancestry contains the manifest's slug, ADR-0534), because a company
+given a pack under --industry-packs is served that pack's manifest from the same
+table. A pack index is withheld, and named, where another manifest on the
+deployment carries the field without the same uniqueness.
+
 A field whose existing rows already hold duplicates is reported and skipped,
 never fixed: deduplicate, then re-run. Exits 1 when an index could not be built
 for a reason other than duplicates (most often: this is not the owner), 2 on a

@@ -916,6 +916,14 @@ for a company until it is given a pack.
   does; without it an assignment answers `503 industry_pack_storage_unavailable` and changes nothing.
 - **A company's own design** (the AI Architect) now extends **its pack** when it has one, and a
   design naming any other parent is refused at activation.
+- **A pack's `unique` fields are enforced on `--store pg` too** (ADR-0534): the `document-indexes`
+  step builds the unique indexes of every pack this deployment can sell beside the deployment's own,
+  so a second pharma product with the same GTIN is **409** `unique_violation` on both stores. The
+  step prints each as `<pack>:<Entity>.<field>`, and the API's boot adds a `[unique] sellable
+  industry packs declare N unique field(s) …; N enforced` line. A pack index is **withheld**, and
+  named, where another manifest on the deployment carries the field without the same uniqueness,
+  because the index covers every company's rows of that entity; none is withheld on an `erp-core`
+  deployment. An existing deployment gets them on its next `up`, when the step runs again.
 - **Pharma distribution** (`erp-pharma`, ADR-0533) adds batches, product registrations, customer
   licences, recalls, returns and cold-chain excursions beside core's items and shipments. Its roles
   are `qualified_person` (releases and rejects batches, approves controlled-drug sales) and

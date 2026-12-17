@@ -66,6 +66,7 @@ import {
   PostgresEntitlementResolver,
   PostgresEntityStore,
   type DocumentIndexEnsureReport,
+  type DocumentIntegrityPlan,
   type DocumentUniqueIndexOutcome,
   PostgresSequenceAllocator,
   PostgresSettingsStore,
@@ -84,9 +85,17 @@ import {
   type BootSchemaErasurePlan,
   type ColumnEncryptionKeySource,
   DOCUMENT_LOOKUP_INDEX_PREFIX,
+  ensureDocumentUniqueIndexes,
 } from "@crossengin/operate-runtime-pg";
 
 import { agentOperationIndex, formatAgentSurface } from "./agent-autonomy.js";
+import {
+  formatPackUniqueIndexes,
+  packUniqueIndexNames,
+  planSellablePackUniqueIndexes,
+  type PackDocumentIndexPlan,
+  type SellablePackManifest,
+} from "./pack-document-indexes.js";
 import { AgentDirectory, PostgresAgentStore } from "./agent-identity.js";
 import { buildAgentRoutes } from "./agent-routes.js";
 import {
@@ -1417,7 +1426,37 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
     manifest,
     enforceReferences: !options.allowDanglingReferences,
   });
-  const indexes = await store.ensureUniqueIndexes();
+  // ADR-0534: with --industry-packs a company may be served a pack's manifest on this same table, so
+  // the packs' own unique indexes are looked for beside the deployment's (built by the owner's
+  // `document-indexes`; this process owns nothing), are not reported as stale, and get a line.
+  const packIndexPlan: PackDocumentIndexPlan = options.industryPacks
+    ? planSellablePackUniqueIndexes(
+        manifest,
+        await loadSellablePackManifests(manifest),
+        `${options.schema ?? "meta"}.operate_entity_records`,
+      )
+    : { indexes: [], withheld: [] };
+  const deploymentPlan = store.integrityPlan() ?? emptyIntegrityPlan();
+  const allIndexes = await ensureDocumentUniqueIndexes(
+    conn,
+    { ...deploymentPlan, uniqueIndexes: [...deploymentPlan.uniqueIndexes, ...packIndexPlan.indexes] },
+    options.schema ?? "meta",
+    new Set((store.lookupIndexPlan()?.indexes ?? []).map((i) => i.name)),
+  );
+  const packNames = packUniqueIndexNames(packIndexPlan);
+  const indexes = { ...allIndexes, results: allIndexes.results.filter((r) => !packNames.has(r.index.name)) };
+  if (options.industryPacks) {
+    const enforced = new Set(
+      allIndexes.results.filter((r) => packNames.has(r.index.name) && r.outcome === "enforced").map((r) => r.index.name),
+    );
+    for (const line of formatPackUniqueIndexes(
+      packIndexPlan,
+      enforced,
+      "run `operate-server document-indexes` as the table's owner to build them",
+    )) {
+      console.info(`[unique] ${line}`);
+    }
+  }
   for (const r of indexes.results) {
     if (r.outcome === "enforced") continue;
     console.error(
@@ -3233,6 +3272,18 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // `industryPackService.assign(tenantId, "erp-retail", {source: "billing", personId: null, reason})`
   // when a company buys the add-on, and `industryPackService.remove(tenantId, {source: "billing", …})`
   // when the add-on line goes. It exists only when this deployment sells packs (`--industry-packs`).
+  // ADR-0534: the sellable packs' unique indexes `document-indexes` builds, which a tenant's own
+  // declaration may match — read by the per-tenant survey so it does not call those unenforced.
+  const surveyPackUniqueIndexes: ReadonlySet<string> =
+    industryPackCatalog !== null
+      ? packUniqueIndexNames(
+          planSellablePackUniqueIndexes(
+            manifest,
+            [...industryPackCatalog.packs.values()].map((p) => ({ alias: p.alias, manifest: p.manifest })),
+            `${options.schema ?? "meta"}.operate_entity_records`,
+          ),
+        )
+      : new Set();
   if (industryPackCatalog !== null && industryPackStore !== null && conn !== undefined) {
     const packConn = conn;
     const designs = manifestStore;
@@ -8047,6 +8098,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 },
                 phi: { keyConfigured: columnKey !== undefined, allowPlaintextPhi: options.allowPlaintextPhi },
                 allowDanglingReferences: options.allowDanglingReferences,
+                packUniqueIndexes: surveyPackUniqueIndexes,
               }),
             );
             for (const line of reading.lines) {
@@ -8690,18 +8742,32 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
  * whoever this connection is, which the shipped compose arranges to be the table's owner. Returns
  * the store's own report, so the one-shot and the API's boot line describe an index identically.
  */
-export async function runDocumentIndexes(options: DocumentIndexesOptions): Promise<DocumentIndexEnsureReport> {
+export async function runDocumentIndexes(options: DocumentIndexesOptions): Promise<DocumentIndexesRunReport> {
   const manifest =
     options.manifestPath !== null
       ? loadManifestFromJson(await readFile(options.manifestPath, "utf8"))
       : await loadBuiltinPack(options.pack ?? "");
+  const schema = options.schema ?? "meta";
+  // ADR-0534: every pack this deployment can sell, so a company served a pack's manifest on this
+  // table has that pack's unique fields enforced too — built here, where the owner connects.
+  const packPlan = planSellablePackUniqueIndexes(
+    manifest,
+    await loadSellablePackManifests(manifest),
+    `${schema}.operate_entity_records`,
+  );
   const conn = createNodePgConnection(parsePgEnvConfig());
   try {
     const store = new PostgresEntityStore(conn, {
       ...(options.schema !== null ? { schema: options.schema } : {}),
       manifest,
     });
-    const report = await store.ensureUniqueIndexes();
+    const deploymentPlan = store.integrityPlan() ?? emptyIntegrityPlan();
+    const report = await ensureDocumentUniqueIndexes(
+      conn,
+      { ...deploymentPlan, uniqueIndexes: [...deploymentPlan.uniqueIndexes, ...packPlan.indexes] },
+      schema,
+      new Set((store.lookupIndexPlan()?.indexes ?? []).map((i) => i.name)),
+    );
     // The lookup indexes after the unique ones, `CONCURRENTLY`, reported here because the report
     // type is the unique pass's; a failure is printed and does not fail the one-shot.
     const lookupPlan = store.lookupIndexPlan();
@@ -8715,10 +8781,40 @@ export async function runDocumentIndexes(options: DocumentIndexesOptions): Promi
       }
       console.info(`[indexes] ${formatDeclaredIndexResults(lookups, "see the lines above")}`);
     }
-    return report;
+    const packOf = new Map(packPlan.indexes.map((i) => [i.name, i.pack] as const));
+    return { ...report, packOf, packPlan };
   } finally {
     await conn.close();
   }
+}
+
+/** The one-shot's report: the store's, plus which pack each pack index came from (ADR-0534). */
+export interface DocumentIndexesRunReport extends DocumentIndexEnsureReport {
+  /** Index name → the sellable pack it was planned for; absent for the deployment's own indexes. */
+  readonly packOf: ReadonlyMap<string, string>;
+  readonly packPlan: PackDocumentIndexPlan;
+}
+
+/** A plan with no indexes and no references, for a store constructed with no manifest. */
+function emptyIntegrityPlan(): DocumentIntegrityPlan {
+  return { uniqueIndexes: [], uniqueByIndex: new Map(), referencesFrom: new Map(), referencesTo: new Map(), enforceReferences: true };
+}
+
+/**
+ * The industry packs this deployment can sell — the catalog ADR-0523 derives, packs whose ancestry
+ * contains the deployment's slug — as resolved manifests. No serving decision applies here (a pack
+ * the API would refuse for PHI still has its indexes built, which is harmless: nothing writes its
+ * entities), and a deployment manifest that is not a built-in pack's simply sells none.
+ */
+async function loadSellablePackManifests(manifest: Manifest): Promise<readonly SellablePackManifest[]> {
+  const catalog = await buildIndustryPackCatalog({
+    deploymentManifest: manifest,
+    aliases: BUILTIN_PACK_NAMES,
+    slugOf: builtinPackSlug,
+    ancestryOf: builtinPackAncestry,
+    load: loadBuiltinPack,
+  });
+  return [...catalog.packs.values()].map((p) => ({ alias: p.alias, manifest: p.manifest }));
 }
 
 /** What the `column-schema` one-shot did, for the bin to print. */

@@ -173,6 +173,12 @@ export interface TenantSurveyContext {
    * assert it checks the deployment's references when the operator turned that off.
    */
   readonly allowDanglingReferences: boolean;
+  /**
+   * The sellable industry packs' unique indexes the owner's `document-indexes` builds beside the
+   * deployment's (ADR-0534), by name. A tenant's declaration matching one of them is enforced on the
+   * shared table too. Absent means none (no `--industry-packs`).
+   */
+  readonly packUniqueIndexes?: ReadonlySet<string>;
 }
 
 /**
@@ -294,6 +300,7 @@ function documentStoreGap(
   tenant: Manifest,
   deployment: Manifest,
   referencesCheckedBy: DocumentStoreGap["referencesCheckedBy"],
+  packUniqueIndexes: ReadonlySet<string>,
 ): DocumentStoreGap {
   // The table name is irrelevant to the comparison — the index name derives from (entity, field,
   // scope) alone — so any qualified name will do. The unique half is the same for every
@@ -301,7 +308,7 @@ function documentStoreGap(
   // step from the deployment's manifest, whichever store object later writes through them.
   const mine = planDocumentIntegrity(tenant, "meta.operate_entity_records");
   const theirs = planDocumentIntegrity(deployment, "meta.operate_entity_records");
-  const built = new Set(theirs.uniqueIndexes.map((i) => i.name));
+  const built = new Set([...theirs.uniqueIndexes.map((i) => i.name), ...packUniqueIndexes]);
   const checked = new Set(
     referencesCheckedBy === "deployment_plan"
       ? [...theirs.referencesFrom.values()].flat().map((e) => `${e.entity}.${e.field}->${e.target}`)
@@ -371,6 +378,7 @@ export function surveyTenantManifest(
           manifest,
           ctx.deploymentManifest,
           ctx.servedFrom === "fallback" ? "nothing" : ctx.allowDanglingReferences ? "off_by_flag" : "deployment_plan",
+          ctx.packUniqueIndexes ?? new Set(),
         )
       : null,
     inherited: {
@@ -544,8 +552,8 @@ export function formatTenantManifestSurvey(
           blocks.push(
             `[unique] ${gap.unindexedUnique.length.toString()} declared unique field(s) have NO index on the shared` +
               ` document store: ${names(gap.unindexedUnique)} — its indexes are built by the owner's` +
-              " document-indexes step from the deployment's manifest, which does not declare them, so a duplicate" +
-              " is accepted",
+              " document-indexes step from the deployment's manifest and the packs it sells, none of which declares" +
+              " them, so a duplicate is accepted",
           );
         }
         if (gap.uncheckedReferences.length > 0) {

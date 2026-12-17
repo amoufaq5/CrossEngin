@@ -22,10 +22,10 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**90 packages + 3 apps, 156 meta-schema tables, 25,820 tests**, all green, no
+**90 packages + 3 apps, 156 meta-schema tables, 29,831 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
-sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (all 90 members
+sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (all 93 members
 report, `apps/operate-web` included since ADR-0478).
 
 - **Phase 1** (contracts) and **Phase 2** (M1–M8, runtime pillars) are complete.
@@ -4051,7 +4051,7 @@ increment. See **What's actually left** at the bottom for the current open ends.
 
 ## Package map
 
-89 packages under `packages/`, 3 apps under `apps/`. Almost every package is
+90 packages under `packages/`, 3 apps under `apps/`. Almost every package is
 `packages/<name>` with `src/index.ts` re-exporting 3-30 sibling `src/*.ts` modules and a
 matching `*.test.ts` per module.
 
@@ -9683,7 +9683,7 @@ and additive (149 s + 131 s + 200 s measured on 4 vCPU). The build is a hard pre
 enforces: `dist/` is gitignored, 385 of 767 test files import an `@crossengin/*` package, and
 decisively *every* package's `vitest.config.ts` is
 `import { vitestPreset } from "@crossengin/testing/vitest"`, which resolves to `dist/` — so on a
-fresh checkout `pnpm -r test` cannot load its own configs for any of the 89 packages until
+fresh checkout `pnpm -r test` cannot load its own configs for any of the 90 packages until
 `@crossengin/testing` is built.
 
 **Run `pnpm -r build` before trusting a consumer's tests after a contract change.**
@@ -16470,23 +16470,6 @@ invoice of 100.00 posted at 108.20 USD where it was refused `exchange_rate_unres
 second source for unquoted currencies and the posting lookup preferring manual rows (both closed by
 ADR-0529; `spot` is still not preferred), and no backfill of earlier dates.
 
-**Gulf and Middle East currencies get rates from pegs and a second market source (ADR-0529).** Both
-opt-in. `--fx-rates-source openexchangerates` (repeatable beside `ecb`; asked ecb-first whatever the
-argv order) reads Open Exchange Rates' `latest.json`, app id from `OPENEXCHANGERATES_APP_ID` only and
-sent as a header, parsed strictly and refused whole (duplicate keys counted in the text, rates read as
-exact decimal text). `--fx-usd-pegs builtin` adopts AED 3.6725, SAR 3.75, QAR 3.64, BHD 0.376,
-OMR 0.3845 and JOD 0.709 per dollar, **none confirmed against the issuing bank from this environment**
-(the ADR lists each failed fetch), and `--fx-usd-peg CODE=rate` declares or replaces one; USD, KWD
-(basket) and EGP (floats) are refused. A peg becomes a column of one market snapshot, never crossed
-across sources. Rows carry `source: peg`/`provider`/`ecb` and a new `ExchangeRate.basis` listing their
-inputs. Precedence is one map, `EXCHANGE_RATE_SOURCE_PRECEDENCE` (manual > market > peg, unknown as
-manual), read by the job (writes only where no row of equal or higher rank exists for the date) and by
-`lookupPeriodEndRate`, which ranks same-date rows (`409 exchange_rate_ambiguous` past 100). One
-unreadable source fails the run. Verified live as `crossengin_app`: an AED workspace got USD, EUR, SAR
-and EGP marked with their sources, a manual row was kept, a second run wrote nothing, and a SAR invoice
-posted at 0.9793333333. Open: the peg figures need confirming, and 3-decimal currencies still cannot
-be declared.
-
 **Bank statements are imported from the bank's own export and matched exactly (ADR-0504).** Step 4's
 second source. There is no live feed: `erp-core` gains `BankAccount` and `BankStatementLine` (signed
 `amount`, `external_id` unique per account) and `Payment.bank_statement_line_id` (unique), and
@@ -16846,38 +16829,26 @@ it counts thousandths now. Open: the Architect is not taught the `money` marker,
 step at a currency's places, the ECB quotes no Gulf dinar, stored fractional-yen documents are not
 found, and bank-module identifiers named `*Cents` now hold thousandths.
 
-**A pharmaceutical distributor sells only a released batch to a licensed customer (ADR-0533).**
-`pack-erp-pharma` (89th package) extends ERP Core with sixteen companion entities and redefines none,
-so ADR-0523 can sell it to a company holding core records. Core's goods-receipt and shipment postings
-move stock with no lot, so the batch is recorded beside the document (`ReceiptLot`, `ShipmentLot`) and
-the posting is refused until those cover it (`pharma_receipt_not_allocated`,
-`pharma_shipment_not_allocated`); a batch's balance is derived from them and from lot-naming movements,
-never `StockLevel`. Guards (`pharma-distribution.ts`, wired only when the manifest has the pack and
-reaching only an item with a `PharmaProduct`): a batch is born `quarantine` and released by someone
-other than its receiver (`pharma_four_eyes`); only a released, unexpired batch not under excursion is
-sold or issued; **FEFO is refused, not warned** (`409 pharma_fefo_violation`, no override, the eligible
-set already excluding short-dated, excursion and allocated batches); per-customer minimum shelf life;
-no line, confirmation, shipment or invoice without a valid licence, controlled lines needing an
-authorising licence and a qualified person's approval; no sale without an active registration in the
-customer's market, and **a price above the registered public price is refused** unless an approved
-`PriceException` covers it; storage class and quarantine areas; a recall's initiation marks its
-batches `recalled` and writes one `RecallImpact` per customer shipment; returns only into quarantine;
-an expired batch is destroyed by ADR-0522's witnessed `destruction`. `POST /v1/pharma/scan` reads a GS1
-DataMatrix (day `00` read as month end with `expiry_day_unspecified`) and writes nothing. Four alert
-jobs are served; Saudi RSD, UAE Tatmeen and Egypt EDA reporting are declared and **declined by name**
-(no client, and a `ShipmentLot` carries no pack serials). The console's *Pharma distribution* page
-holds the expiry dashboard, QA queue and recalls. No `phi`/`regulated` field, so it sells on
-`--store pg`. The event-name rule now finds a lifecycle helper's transitions as the object array
-carrying `to:` (it had read pharma's object-shaped states and reported no targets, silently). Verified
-live on PG 16 as `crossengin_app` on both stores, 77 checks each. **Found live**: on `--store pg` a
-per-company pack's `unique` declarations are not enforced (a duplicate GTIN is 201 there and 409 on
-`pg-columns`), because `document-indexes` builds only the `--pack` manifest's indexes — true of every
-pack ADR-0523 sells. Open: track-and-trace clients, pharmacovigilance, pharma notices, jobs per
-company, per-lot `StockLevel`.
+**Gulf and Middle East currencies get rates from pegs and a second market source (ADR-0529).** Both
+opt-in. `--fx-rates-source openexchangerates` (repeatable beside `ecb`; asked ecb-first whatever the
+argv order) reads Open Exchange Rates' `latest.json`, app id from `OPENEXCHANGERATES_APP_ID` only and
+sent as a header, parsed strictly and refused whole (duplicate keys counted in the text, rates read as
+exact decimal text). `--fx-usd-pegs builtin` adopts AED 3.6725, SAR 3.75, QAR 3.64, BHD 0.376,
+OMR 0.3845 and JOD 0.709 per dollar, **none confirmed against the issuing bank from this environment**
+(the ADR lists each failed fetch), and `--fx-usd-peg CODE=rate` declares or replaces one; USD, KWD
+(basket) and EGP (floats) are refused. A peg becomes a column of one market snapshot, never crossed
+across sources. Rows carry `source: peg`/`provider`/`ecb` and a new `ExchangeRate.basis` listing their
+inputs. Precedence is one map, `EXCHANGE_RATE_SOURCE_PRECEDENCE` (manual > market > peg, unknown as
+manual), read by the job (writes only where no row of equal or higher rank exists for the date) and by
+`lookupPeriodEndRate`, which ranks same-date rows (`409 exchange_rate_ambiguous` past 100). One
+unreadable source fails the run. Verified live as `crossengin_app`: an AED workspace got USD, EUR, SAR
+and EGP marked with their sources, a manual row was kept, a second run wrote nothing, and a SAR invoice
+posted at 0.9793333333. Open: the peg figures need confirming (three-decimal currencies, the other
+open item, are declarable since ADR-0528).
 
 <!-- E-invoicing (ADR-0530, ADR-0531) — begin -->
 **Saudi and UAE invoices are e-invoiced (ADR-0530, ADR-0531).** Off by default: `--einvoicing` plus
-`EINVOICE_SECRET` (environment only). `@crossengin/einvoicing` (89th package, pure) builds ZATCA
+`EINVOICE_SECRET` (environment only). `@crossengin/einvoicing` (90th package, pure) builds ZATCA
 Phase 2 UBL (388/381/383, ICV + previous-invoice hash, C14N 1.1 hash, secp256k1 XAdES stamp, QR TLV)
 and PINT AE (`urn:peppol:pint:billing-1@ae-1`). Two tables: `meta.einvoice_units` (one active per
 tenant; jurisdiction `SA`/`AE`, environment, endpoint, certificate, the chain head, and the private
@@ -16930,6 +16901,48 @@ first, falling back to derived English), and `localizeUiSchema` serves `/v1/meta
 own entities stay English; the AI designer writes no Arabic labels; the starter chart's account names
 are English records; server `detail` sentences stay English.
 
+**A pharmaceutical distributor sells only a released batch to a licensed customer (ADR-0533).**
+`pack-erp-pharma` (89th package) extends ERP Core with sixteen companion entities and redefines none,
+so ADR-0523 can sell it to a company holding core records. Core's goods-receipt and shipment postings
+move stock with no lot, so the batch is recorded beside the document (`ReceiptLot`, `ShipmentLot`) and
+the posting is refused until those cover it (`pharma_receipt_not_allocated`,
+`pharma_shipment_not_allocated`); a batch's balance is derived from them and from lot-naming movements,
+never `StockLevel`. Guards (`pharma-distribution.ts`, wired only when the manifest has the pack and
+reaching only an item with a `PharmaProduct`): a batch is born `quarantine` and released by someone
+other than its receiver (`pharma_four_eyes`); only a released, unexpired batch not under excursion is
+sold or issued; **FEFO is refused, not warned** (`409 pharma_fefo_violation`, no override, the eligible
+set already excluding short-dated, excursion and allocated batches); per-customer minimum shelf life;
+no line, confirmation, shipment or invoice without a valid licence, controlled lines needing an
+authorising licence and a qualified person's approval; no sale without an active registration in the
+customer's market, and **a price above the registered public price is refused** unless an approved
+`PriceException` covers it; storage class and quarantine areas; a recall's initiation marks its
+batches `recalled` and writes one `RecallImpact` per customer shipment; returns only into quarantine;
+an expired batch is destroyed by ADR-0522's witnessed `destruction`. `POST /v1/pharma/scan` reads a GS1
+DataMatrix (day `00` read as month end with `expiry_day_unspecified`) and writes nothing. Four alert
+jobs are served; Saudi RSD, UAE Tatmeen and Egypt EDA reporting are declared and **declined by name**
+(no client, and a `ShipmentLot` carries no pack serials). The console's *Pharma distribution* page
+holds the expiry dashboard, QA queue and recalls. No `phi`/`regulated` field, so it sells on
+`--store pg`. The event-name rule now finds a lifecycle helper's transitions as the object array
+carrying `to:` (it had read pharma's object-shaped states and reported no targets, silently). Verified
+live on PG 16 as `crossengin_app` on both stores, 77 checks each. **Found live**: on `--store pg` a
+per-company pack's `unique` declarations are not enforced (a duplicate GTIN is 201 there and 409 on
+`pg-columns`), because `document-indexes` builds only the `--pack` manifest's indexes — true of every
+pack ADR-0523 sells (closed by ADR-0534). Open: track-and-trace clients, pharmacovigilance, pharma
+notices, jobs per company, per-lot `StockLevel`.
+
+**The document store enforces a sellable pack's unique fields (ADR-0534).** `document-indexes` and
+the `[unique]` boot line plan the unique indexes of every industry pack sellable on the deployment
+(the catalog's own predicate: a built-in pack whose ancestry contains the deployment's slug), not
+only the `--pack` manifest's, so a duplicate GTIN on a pharma company is 409 on `--store pg` as on
+`pg-columns` (`apps/operate-server/src/pack-document-indexes.ts`). An index already in the
+deployment's plan is not planned twice, and a pack index is **withheld and named** when another
+manifest on the deployment carries the field without that uniqueness, because the index covers every
+company's rows of that entity on the shared table; on `erp-core` it is 25 planned, 0 withheld. The
+boot line names each pack index that is not built, and the per-tenant survey counts the pack indexes
+as built. Verified live as `crossengin_app`: with the GTIN index dropped the boot line named it and a
+duplicate was 201, 201; after rerunning the one-shot, 201 then 409. Open: a tenant's own activated
+design's unique fields are still unenforced on `--store pg`.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16953,7 +16966,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 521 records; 442 Accepted, 79 Proposed (the
+title or status change cannot drift. 528 records; 449 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

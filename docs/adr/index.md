@@ -1,10 +1,10 @@
 # ADR index
 
-527 records. Generated from the ADR files themselves — regenerate rather than
+528 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 448  **Proposed:** 79
+- **Accepted:** 449  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -539,3 +539,4 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0531](0531-a-uae-invoice-goes-to-the-accredited-service-provider-as-pint-ae.md) | A UAE invoice goes to the accredited service provider as PINT AE | — | Accepted | 2026-12-17 |
 | [0532](0532-the-console-speaks-arabic-right-to-left.md) | The console speaks Arabic, right to left | — | Accepted | 2026-12-17 |
 | [0533](0533-a-pharmaceutical-distributor-sells-only-a-released-batch-to-a-licensed-customer.md) | A pharmaceutical distributor sells only a released batch to a licensed customer | — | Accepted | 2026-12-17 |
+| [0534](0534-the-document-store-enforces-a-sellable-packs-unique-fields.md) | The document store enforces a sellable pack's unique fields | — | Accepted | 2026-12-17 |
