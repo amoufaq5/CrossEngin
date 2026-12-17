@@ -60,6 +60,7 @@ describe("loadBuiltinPack", () => {
     expect(BUILTIN_PACK_NAMES).toContain("erp-government");
     expect(BUILTIN_PACK_NAMES).toContain("erp-education");
     expect(BUILTIN_PACK_NAMES).toContain("erp-construction");
+    expect(BUILTIN_PACK_NAMES).toContain("erp-pharma");
   });
 
   it("throws on an unknown pack", async () => {

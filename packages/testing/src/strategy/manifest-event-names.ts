@@ -219,6 +219,7 @@ const ALL_PACKS: readonly string[] = [
   "operate-erp/government",
   "operate-erp/grocery",
   "operate-erp/healthcare",
+  "operate-erp/pharma", // ADR-0545: inherits core's three, adds no event job of its own
   "operate-erp/retail",
 ];
 
@@ -1023,7 +1024,9 @@ function parseLifecycles(
       byConst.set(m[1] ?? "", { entity, targets: transitionTargets(transitions) });
     }
     // `lifecycle(entity, stateField, initialState, states, terminals, transitions)`: the entity is
-    // the first string argument and the transitions are the only array of *objects*.
+    // the first string argument and the transitions are the array of objects carrying `to:`. Not
+    // "the first array of objects": a helper taking its states as objects too (pharma's, ADR-0545)
+    // read its states as the transition list, found no `to:`, and reported zero targets silently.
     for (const m of text.matchAll(/\b(?:const|let)\s+([A-Z][A-Z0-9_]*)\s*=\s*lifecycle\s*\(/g)) {
       const args = span(text, m.index + m[0].length - 1);
       if (args === null) continue;
@@ -1088,7 +1091,7 @@ function objectArrayArgument(args: string): string | null {
     if (args[i] !== "[") continue;
     const body = span(args, i);
     if (body === null) continue;
-    if (/^\[\s*\{/.test(body)) return body;
+    if (/^\[\s*\{/.test(body) && /\bto:\s*"/.test(body)) return body;
     i += body.length - 1;
   }
   return null;

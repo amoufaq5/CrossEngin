@@ -98,12 +98,14 @@ function harness(
 describe("erpJobCoverage", () => {
   it("serves the five erp-core jobs whose work the shipped entities express, and names why for the other nine", () => {
     const { coverage } = harness();
+    // The pharma pack's ids (ADR-0545) are declared by `erp-pharma`, not by core.
+    const core = (id: string): boolean => !id.startsWith("erp-pharma-");
     expect([...coverage.handled].sort()).toEqual(
-      ERP_JOB_HANDLER_IDS.filter((id) => ERP_JOB_SOURCE_ABSENCES[id] === undefined),
+      ERP_JOB_HANDLER_IDS.filter((id) => core(id) && ERP_JOB_SOURCE_ABSENCES[id] === undefined),
     );
     expect(coverage.handled).toHaveLength(5);
     expect(coverage.declined.map((d) => d.jobId).sort()).toEqual(
-      [...Object.keys(ERP_JOB_ABSENCES), ...Object.keys(ERP_JOB_SOURCE_ABSENCES)].sort(),
+      [...Object.keys(ERP_JOB_ABSENCES), ...Object.keys(ERP_JOB_SOURCE_ABSENCES)].filter(core).sort(),
     );
     expect(coverage.declined).toHaveLength(9);
     expect(coverage.declined.find((d) => d.jobId === "erp-core-fx-rate-refresh")?.reason).toMatch(/--fx-rates-source ecb/);
@@ -140,6 +142,43 @@ describe("erpJobCoverage", () => {
     expect(coverage.handled).not.toContain("erp-core-work-order-completion");
   });
 });
+
+// ── pack-erp-pharma (ADR-0545) ──
+describe("erpJobCoverage over the pharma pack", () => {
+  it("serves the four alerts and declines the three track-and-trace reports by name", async () => {
+    const pharma = await loadBuiltinPack("erp-pharma");
+    const coverage = erpJobCoverage(pharma, ["erp_admin"], { segregationOfDuties: false, fxRatesSource: null });
+    for (const id of [
+      "erp-pharma-lot-expiry-alert",
+      "erp-pharma-licence-expiry-alert",
+      "erp-pharma-registration-expiry-alert",
+      "erp-pharma-recall-follow-up",
+    ]) {
+      expect(coverage.handled).toContain(id);
+    }
+    for (const [id, scheme] of [
+      ["erp-pharma-rsd-reporting", /RSD/],
+      ["erp-pharma-tatmeen-reporting", /Tatmeen/],
+      ["erp-pharma-eda-reporting", /EDA|Egypt/],
+    ] as const) {
+      expect(coverage.handled).not.toContain(id);
+      expect(coverage.declined.find((d) => d.jobId === id)?.reason).toMatch(scheme);
+    }
+  });
+
+  it("counts released batches near expiry and quarantined batches past it, writing nothing", async () => {
+    const h = harness({ manifest: await loadBuiltinPack("erp-pharma") });
+    await h.seed("PharmaLot", { id: "lot-soon", item_id: "i1", lot_number: "A", expires_on: "2026-04-15", qa_status: "released" });
+    await h.seed("PharmaLot", { id: "lot-late", item_id: "i1", lot_number: "B", expires_on: "2027-12-31", qa_status: "released" });
+    await h.seed("PharmaLot", { id: "lot-held", item_id: "i1", lot_number: "C", expires_on: "2026-01-31", qa_status: "quarantine" });
+    expect(await h.run("erp-pharma-lot-expiry-alert")).toMatchObject({
+      status: "completed",
+      output: { released_expiring_within_90_days: 1, past_expiry_in_quarantine: 1 },
+    });
+    expect(h.audited).toHaveLength(0);
+  });
+});
+// ── end pack-erp-pharma ──
 
 describe("erpJobCoverage under --segregation-of-duties", () => {
   it("declines the job that would fire an approve-class transition itself, drafting nothing", () => {

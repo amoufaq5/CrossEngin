@@ -55,7 +55,7 @@ describe("builtinPackAncestry — read off the unresolved builders", () => {
 });
 
 describe("buildIndustryPackCatalog — what a deployment can sell", () => {
-  it("sells all six vertical packs on an erp-core deployment, with the measured redefinitions", async () => {
+  it("sells all seven vertical packs on an erp-core deployment, with the measured redefinitions", async () => {
     const catalog = await catalogOver("erp-core");
     expect(catalog.deploymentSlug).toBe("operate-erp/core");
     expect([...catalog.packs.keys()].sort()).toEqual([
@@ -64,6 +64,7 @@ describe("buildIndustryPackCatalog — what a deployment can sell", () => {
       "erp-government",
       "erp-grocery",
       "erp-healthcare",
+      "erp-pharma",
       "erp-retail",
     ]);
     expect(catalog.unassignable).toEqual([]);
@@ -75,7 +76,10 @@ describe("buildIndustryPackCatalog — what a deployment can sell", () => {
       "erp-government": [],
       "erp-education": [],
       "erp-construction": ["WorkOrder", "Project"],
+      // Pharma redefines nothing (ADR-0545), so it can be sold to a company holding core records.
+      "erp-pharma": [],
     });
+    expect(catalog.packs.get("erp-pharma")?.addedRoles).toEqual(["qualified_person", "regulatory_affairs"]);
     expect(catalog.packs.get("erp-retail")?.addedEntities).toEqual(["Product", "Store", "OrderLine"]);
     expect(catalog.packs.get("erp-retail")?.addedRoles).toEqual([
       "retail_admin",
@@ -94,6 +98,7 @@ describe("buildIndustryPackCatalog — what a deployment can sell", () => {
       "erp-education",
       "erp-government",
       "erp-healthcare",
+      "erp-pharma",
     ]);
     expect(catalog.unassignable[0]?.reason).toContain("does not extend 'operate-erp/retail'");
   });
@@ -290,7 +295,7 @@ describe("the vocabulary", () => {
 
   it("says where records go, on each store, and what cannot be sold", async () => {
     const core = await catalogOver("erp-core");
-    expect(formatIndustryPackCatalog(core, "document")[0]).toContain("6 pack(s) can be sold");
+    expect(formatIndustryPackCatalog(core, "document")[0]).toContain("7 pack(s) can be sold");
     expect(formatIndustryPackCatalog(core, "column").at(-1)).toContain("own schema");
     const retail = await catalogOver("erp-retail");
     expect(formatIndustryPackCatalog(retail, "document").some((l) => l.startsWith("erp-healthcare cannot be sold"))).toBe(true);

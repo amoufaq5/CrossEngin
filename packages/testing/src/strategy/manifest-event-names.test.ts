@@ -197,7 +197,7 @@ describe("EventNameDeclarationSchema", () => {
 describe("scanPackEventFacts — the walk", () => {
   it("reads something, so a scan that found nothing cannot pass", () => {
     expect(scan.files).toBeGreaterThan(50);
-    expect(scan.packs.length).toBe(7);
+    expect(scan.packs.length).toBe(8);
   });
 
   it("reports no defect it could not read", () => {
@@ -242,7 +242,7 @@ describe("scanPackEventFacts — the walk", () => {
     expect(pack("operate-erp/grocery").producibleEventNames).toContain("perishablelot.on_shelf");
   });
 
-  it("agrees with resolveManifest on all seven producible-name counts", () => {
+  it("agrees with resolveManifest on all eight producible-name counts", () => {
     expect(
       Object.fromEntries(scan.packs.map((p) => [p.pack, p.producibleEventNames.length])),
     ).toEqual({
@@ -252,13 +252,16 @@ describe("scanPackEventFacts — the walk", () => {
       "operate-erp/government": 256,
       "operate-erp/grocery": 260,
       "operate-erp/healthcare": 256,
+      // ADR-0545: core's 243 + 16 entities x 3 verbs + 16 transition targets.
+      "operate-erp/pharma": 307,
       "operate-erp/retail": 251,
     });
   });
 
-  it("unions to 307 names across the seven packs", () => {
+  it("unions to 371 names across the eight packs", () => {
     const union = new Set(scan.packs.flatMap((p) => p.producibleEventNames));
-    expect(union.size).toBe(307);
+    // 307 across the seven; pharma's 64 names (16 entities x 3 + 16 targets) are its own.
+    expect(union.size).toBe(371);
   });
 
   it("merges workflows by key, so an overlay that re-keys a lifecycle takes its targets away", () => {
@@ -283,9 +286,10 @@ describe("scanPackEventFacts — the walk", () => {
     expect(grocery.producibleEventNames).toContain("perishablelot.expired");
   });
 
-  it("finds 12 distinct declared event names over 55 (pack, job) instances", () => {
+  it("finds 12 distinct declared event names over 62 (pack, job) instances", () => {
     const instances = scan.packs.flatMap((p) => p.declaredEvents);
-    expect(instances.length).toBe(55);
+    // 55 over the seven; pharma inherits core's seven event jobs and declares none of its own.
+    expect(instances.length).toBe(62);
     expect(new Set(instances.map((e) => e.eventName)).size).toBe(12);
   });
 
@@ -418,6 +422,23 @@ export const DEMO_WORKFLOWS: Readonly<Record<string, Workflow>> = { invoice_life
 export function buildDemoPack() { return { entities: [...DEMO_ENTITIES] }; }
 `);
     expect(source?.lifecycles[0]?.targets).toEqual(["sent", "void"]);
+  });
+
+  it("reads the transitions and not the states when the factory takes its states as objects too", () => {
+    // ADR-0545: pharma's helper passes `{name, label}` states before its transitions, and the first
+    // array of objects was read as the transition list — zero targets, and no defect.
+    const { source, defects } = demoPack(`${ONE_ENTITY}
+const INVOICE_LIFECYCLE = lifecycle("Invoice", "state", "draft", [
+  { name: "draft", label: "Draft" },
+  { name: "sent", label: "Sent" },
+], [
+  { name: "send", from: "draft", to: "sent" },
+]);
+export const DEMO_WORKFLOWS: Readonly<Record<string, Workflow>> = { invoice_lifecycle: INVOICE_LIFECYCLE };
+export function buildDemoPack() { return { entities: [...DEMO_ENTITIES] }; }
+`);
+    expect(source?.lifecycles[0]?.targets).toEqual(["sent"]);
+    expect(defects).toEqual([]);
   });
 
   it("reports a workflow key whose lifecycle it could not read, rather than dropping it", () => {
@@ -580,7 +601,7 @@ describe("auditManifestEventNames — the live fence", () => {
     expect(MANIFEST_EVENT_NAME_DECLARATIONS.length).toBe(9);
   });
 
-  it("covers 28 of the 55 instances by declaration and the other 27 by a producible name", () => {
+  it("covers 31 of the 62 instances by declaration and the other 31 by a producible name", () => {
     // The four renames cleared 27 instances; the nine declarations cover the residual 28. Derived
     // from the scan rather than restated, so a rename or a declaration moves both halves.
     const declaredFor = new Map(MANIFEST_EVENT_NAME_DECLARATIONS.map((d) => [d.jobId, d]));
@@ -593,7 +614,8 @@ describe("auditManifestEventNames — the live fence", () => {
         else if (declaredFor.get(event.jobId)?.packs.includes(p.pack) === true) covered += 1;
       }
     }
-    expect({ covered, producible }).toEqual({ covered: 28, producible: 27 });
+    // 28 and 27 over the seven; pharma adds core's three declared and four producible.
+    expect({ covered, producible }).toEqual({ covered: 31, producible: 31 });
   });
 
   it("serves the four renamed names on every pack that resolves them", () => {
@@ -606,7 +628,7 @@ describe("auditManifestEventNames — the live fence", () => {
       const serving = scan.packs.filter((p) => p.producibleEventNames.includes(renamed));
       expect(serving.length).toBeGreaterThan(0);
       // `workorder.completed` is the one that is not universal, and construction is why.
-      expect(serving.length).toBe(renamed === "workorder.completed" ? 6 : 7);
+      expect(serving.length).toBe(renamed === "workorder.completed" ? 7 : 8);
     }
   });
 

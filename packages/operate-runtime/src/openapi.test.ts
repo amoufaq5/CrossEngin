@@ -17,6 +17,7 @@ import {
   type Manifest,
   type ManifestRegistry,
 } from "@crossengin/kernel/manifest";
+import { buildErpPharmaPack } from "@crossengin/pack-erp-pharma";
 import { buildErpRetailPack } from "@crossengin/pack-erp-retail";
 import { resolvedFields } from "@crossengin/kernel/ddl";
 import { buildIncomingRequest, type HandlerOutput } from "@crossengin/api-gateway-runtime";
@@ -389,20 +390,23 @@ describe("buildOpenApiDocument — the refusals have no member on a real pack", 
     const reachable = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })
       .filter((d) => d.startsWith("@crossengin/pack-erp-"))
       .sort();
-    expect(reachable).toEqual(["@crossengin/pack-erp-core", "@crossengin/pack-erp-retail"]);
+    expect(reachable).toEqual(["@crossengin/pack-erp-core", "@crossengin/pack-erp-pharma", "@crossengin/pack-erp-retail"]);
   });
 
-  it("refuses neither erp-core standalone nor erp-retail resolved against it", async () => {
+  it("refuses none of erp-core standalone and erp-retail and erp-pharma resolved against it", async () => {
     // Retail declares `meta.extends: [operate-erp/core]` and does not cross-validate alone, so it
     // is resolved through the kernel's own lineage resolver first — the shape every pack test here
     // uses. Resolution matters to the measurement rather than being ceremony: it is what brings the
     // other 51 entities' routes into the registry, 352 routes against core's 338.
     const retail = await resolveManifest(buildErpRetailPack(), { registry: packRegistry });
+    // ADR-0545: pharma is reachable from this package for its guards' tests, so it is measured too.
+    const pharma = await resolveManifest(buildErpPharmaPack(), { registry: packRegistry });
     const cases: readonly { name: string; manifest: Manifest; role: string }[] = [
       { name: "erp-core", manifest: CORE, role: "erp_admin" },
       { name: "erp-retail+core", manifest: retail, role: "cashier" },
+      { name: "erp-pharma+core", manifest: pharma, role: "qualified_person" },
     ];
-    expect(cases.length).toBe(2);
+    expect(cases.length).toBe(3);
     for (const c of cases) {
       const { routes, emit } = emitFor(c.manifest, c.role);
       expect(routes.length).toBeGreaterThan(300);

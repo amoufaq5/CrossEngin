@@ -324,7 +324,7 @@ describe("the shipped packs", () => {
    * empty walk is not a measurement. Every resolved pack is surveyed and every one must have views
    * — so `all_inherit` is reached over a real, large view set rather than over an absence.
    */
-  it("declares zero view permission overrides across all seven resolved packs today", async () => {
+  it("declares zero view permission overrides across all eight resolved packs today", async () => {
     let totalViews = 0;
     for (const name of BUILTIN_PACK_NAMES) {
       const survey = surveyViewPermissionOverrides(await loadBuiltinPack(name));
@@ -335,10 +335,10 @@ describe("the shipped packs", () => {
       expect(survey.inheritCount).toBe(survey.viewCount);
       totalViews += survey.viewCount;
     }
-    expect(BUILTIN_PACK_NAMES).toHaveLength(7);
-    // 132 as measured on the resolved lineages, 139 since ADR-0504's bank statement line list, 146 since ADR-0522's stock movement list. Pinned so a pack that starts declaring an override
+    expect(BUILTIN_PACK_NAMES).toHaveLength(8);
+    // 132 as measured on the resolved lineages, 139 since ADR-0504's bank statement line list, 146 since ADR-0522's stock movement list, 175 since ADR-0545's pharma pack (core's 19 resolved plus its 10). Pinned so a pack that starts declaring an override
     // moves this figure rather than slipping past the assertions above.
-    expect(totalViews).toBe(146);
+    expect(totalViews).toBe(175);
   });
 
   it("prints the affirmative line for the shipped compose default", async () => {
