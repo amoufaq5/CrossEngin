@@ -75,6 +75,15 @@ export const ERP_JOB_ABSENCES: Readonly<Record<string, string>> = Object.freeze(
     "calls a firmographics provider (Clearbit/ZoomInfo); no enrichment client exists in this repository",
   "erp-core-payroll-disbursement":
     "pushes disbursements to a payroll/banking provider; no such client exists, the pack declares no Payroll entity, and its event name has no producer",
+  // ── pack-erp-pharma (ADR-0545) ── each scheme takes serialised supply-chain events over a
+  // government interface this repository has no client for; ADR-0545 records what each would send.
+  "erp-pharma-rsd-reporting":
+    "reports serialised pack events (GTIN + serial, batch, expiry, GLN) to the SFDA Drug Track and Trace System (RSD); no RSD client exists in this repository, and a ShipmentLot carries a batch but not the pack serials RSD needs",
+  "erp-pharma-tatmeen-reporting":
+    "reports serialised supply-chain events to the UAE Tatmeen platform; no Tatmeen client exists in this repository",
+  "erp-pharma-eda-reporting":
+    "reports serialised supply-chain events to the Egyptian Drug Authority's track-and-trace system (EPTTS); no EPTTS client exists in this repository",
+  // ── end pack-erp-pharma ──
   "erp-core-payment-received-handler":
     "its work — applying a payment to the invoice it names and marking the invoice paid once covered — is already done in the same transaction as the Payment write by paymentApplicationEffect, so a handler would apply every payment twice; its event name also has no producer",
 });
@@ -101,7 +110,14 @@ export const ERP_JOB_SOURCE_ABSENCES: Readonly<Record<string, string>> = Object.
 });
 
 /** What a handler in this module actually performs, where its declaration promises more. */
+const PHARMA_ALERT_NOTE =
+  "counts what it finds into the run's output in meta.job_runs; it raises no in-app notice (ADR-0500's notices cover failed runs and the unusual-entries scan, and no pharma notice template exists), and on a deployment selling the pack per company the scheduler does not enqueue it for that company (ADR-0523 open question 1)";
+
 const PARTIAL_COVERAGE: Readonly<Record<string, string>> = Object.freeze({
+  "erp-pharma-lot-expiry-alert": PHARMA_ALERT_NOTE,
+  "erp-pharma-licence-expiry-alert": PHARMA_ALERT_NOTE,
+  "erp-pharma-registration-expiry-alert": PHARMA_ALERT_NOTE,
+  "erp-pharma-recall-follow-up": PHARMA_ALERT_NOTE,
   "erp-core-overdue-invoice-reminder":
     "moves past-due invoices to 'overdue'; the reminder email its description promises is NOT sent — an account's billing_email is not a notification recipient and no channel addresses it",
   "erp-core-depreciation-run":
@@ -113,6 +129,16 @@ const PARTIAL_COVERAGE: Readonly<Record<string, string>> = Object.freeze({
 });
 
 const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freeze({
+  // ── pack-erp-pharma (ADR-0545) ── read and report; they write nothing.
+  "erp-pharma-lot-expiry-alert": { fields: { PharmaLot: ["qa_status", "expires_on"] }, transitions: [], creates: [] },
+  "erp-pharma-licence-expiry-alert": {
+    fields: { CustomerLicence: ["account_id", "licence_type", "status", "valid_from", "expires_on"], PharmaCustomer: ["account_id"] },
+    transitions: [],
+    creates: [],
+  },
+  "erp-pharma-registration-expiry-alert": { fields: { ProductRegistration: ["status", "expires_on"] }, transitions: [], creates: [] },
+  "erp-pharma-recall-follow-up": { fields: { Recall: ["state"], RecallImpact: ["recall_id", "status"] }, transitions: [], creates: [] },
+  // ── end pack-erp-pharma ──
   "erp-core-fx-rate-refresh": {
     fields: {
       Currency: ["code", "is_active"],
@@ -355,6 +381,10 @@ const IMPLEMENTATIONS: Readonly<Record<string, Impl>> = Object.freeze({
   "erp-core-sales-order-to-invoice": salesOrderToInvoice,
   "erp-core-work-order-completion": workOrderCompletion,
   "erp-core-fx-rate-refresh": fxRateRefresh,
+  "erp-pharma-lot-expiry-alert": pharmaLotExpiryAlert,
+  "erp-pharma-licence-expiry-alert": pharmaLicenceExpiryAlert,
+  "erp-pharma-registration-expiry-alert": pharmaRegistrationExpiryAlert,
+  "erp-pharma-recall-follow-up": pharmaRecallFollowUp,
 });
 
 /** The job ids this module has an implementation for — the domain `erpJobCoverage` decides over. */
@@ -658,6 +688,68 @@ async function overdueInvoices(run: Run): Promise<JobHandlerResult | null> {
     else run.tally.refuse(`Invoice ${id} mark_overdue`, r);
   }
   run.tally.count("examined", due.length);
+  return null;
+}
+
+// ---- pack-erp-pharma alerts (ADR-0545) ----------------------------------------------------------
+
+/** `YYYY-MM-DD` plus `days`. */
+function plusDays(day: string, days: number): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return isoDate(d);
+}
+
+/** Released batches expiring within 90 days, and batches past expiry still released or in quarantine. */
+async function pharmaLotExpiryAlert(run: Run): Promise<JobHandlerResult | null> {
+  const today = isoDate(run.at);
+  const horizon = plusDays(today, 90);
+  const soon = await readAll(run, "PharmaLot", [{ field: "qa_status", value: "released" }, { field: "expires_on", op: "lte", value: horizon }], "batches expiring within 90 days");
+  for (const lot of soon) run.tally.count((str(lot, "expires_on") ?? "") < today ? "past_expiry_still_released" : "released_expiring_within_90_days");
+  const held = await readAll(run, "PharmaLot", [{ field: "qa_status", value: "quarantine" }, { field: "expires_on", op: "lt", value: today }], "quarantined batches past expiry");
+  run.tally.count("past_expiry_in_quarantine", held.length);
+  return null;
+}
+
+/** Licences expiring within 30 days, and licensed customers with no licence valid today. */
+async function pharmaLicenceExpiryAlert(run: Run): Promise<JobHandlerResult | null> {
+  const today = isoDate(run.at);
+  const horizon = plusDays(today, 30);
+  const licences = await readAll(run, "CustomerLicence", [{ field: "status", value: "active" }], "active customer licences");
+  const validToday = new Set<string>();
+  for (const l of licences) {
+    const until = str(l, "expires_on") ?? "";
+    const from = str(l, "valid_from");
+    if (until >= today && (from === null || from <= today) && str(l, "licence_type") !== "controlled_substances") {
+      validToday.add(str(l, "account_id") ?? "");
+      if (until <= horizon) run.tally.count("licences_expiring_within_30_days");
+    }
+  }
+  const customers = await readAll(run, "PharmaCustomer", [], "licensed customers");
+  for (const c of customers) if (!validToday.has(str(c, "account_id") ?? "")) run.tally.count("customers_without_a_valid_licence");
+  run.tally.count("customers_examined", customers.length);
+  return null;
+}
+
+/** Marketing authorisations expiring within 90 days. */
+async function pharmaRegistrationExpiryAlert(run: Run): Promise<JobHandlerResult | null> {
+  const today = isoDate(run.at);
+  const due = await readAll(run, "ProductRegistration", [{ field: "status", value: "active" }, { field: "expires_on", op: "lte", value: plusDays(today, 90) }], "registrations expiring within 90 days");
+  for (const r of due) run.tally.count((str(r, "expires_on") ?? "") < today ? "registrations_lapsed" : "registrations_expiring_within_90_days");
+  return null;
+}
+
+/** For every initiated recall, the customer quantities not yet returned. */
+async function pharmaRecallFollowUp(run: Run): Promise<JobHandlerResult | null> {
+  const recalls = await readAll(run, "Recall", [{ field: "state", value: "initiated" }], "initiated recalls");
+  for (const recall of recalls) {
+    const id = str(recall, "id");
+    if (id === null) continue;
+    const open = await readAll(run, "RecallImpact", [{ field: "recall_id", value: id }, { field: "status", value: "open" }], "a recall's open customer quantities");
+    if (open.length > 0) run.tally.count("recalls_with_open_customers");
+    run.tally.count("open_customer_quantities", open.length);
+  }
+  run.tally.count("initiated_recalls", recalls.length);
   return null;
 }
 

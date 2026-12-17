@@ -37,6 +37,7 @@
   "devDependencies": {
     "@crossengin/config": "workspace:*",
     "@crossengin/pack-erp-core": "workspace:*",
+    "@crossengin/pack-erp-pharma": "workspace:*",
     "@crossengin/pack-erp-retail": "workspace:*",
     "@crossengin/testing": "workspace:*",
     "@types/node": "^22.0.0",

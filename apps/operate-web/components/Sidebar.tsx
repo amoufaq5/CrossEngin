@@ -263,6 +263,21 @@ export function Sidebar() {
               Bank statements
             </Link>
           )}
+        {/* Pharma distribution (ADR-0545): offered when this workspace holds the pharma pack's
+            batches and the viewer may list them. */}
+        {schema !== null &&
+          schema.entities.some((e) => e.name === "PharmaLot" && canAccess(schema, e, "list")) && (
+            <Link
+              href="/pharma"
+              className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
+                pathname === "/pharma"
+                  ? "border-l-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                  : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+              }`}
+            >
+              Pharma distribution
+            </Link>
+          )}
         {/* Spreadsheet import (ADR-0497): offered when the viewer may create some entity, since the
             rows are written by the viewer's own creates. A deployment without --record-import answers
             the page's first request with the route matcher's 404, which the page says in its words. */}

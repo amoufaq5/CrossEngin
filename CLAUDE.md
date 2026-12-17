@@ -14,7 +14,7 @@ for the *decision*; do not append to a running log.
 CrossEngin: an AI-native multi-tenant ERP platform. Three layers — a **kernel**
 (multi-tenancy + meta-schema + DDL emit), declarative **manifests**, and an **AI
 Architect** that authors them. Vertical packs (core / retail / healthcare /
-grocery / government / education / construction) ride on top.
+grocery / government / education / construction / pharma) ride on top.
 
 A tenant describes their business in prose; the Architect designs a manifest; a
 platform reviewer approves it; activating it makes it that tenant's live schema,
@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**88 packages + 3 apps, 154 meta-schema tables, 25,820 tests**, all green, no
+**89 packages + 3 apps, 154 meta-schema tables, 25,820 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (all 90 members
@@ -4051,7 +4051,7 @@ increment. See **What's actually left** at the bottom for the current open ends.
 
 ## Package map
 
-88 packages under `packages/`, 3 apps under `apps/`. Almost every package is
+89 packages under `packages/`, 3 apps under `apps/`. Almost every package is
 `packages/<name>` with `src/index.ts` re-exporting 3-30 sibling `src/*.ts` modules and a
 matching `*.test.ts` per module.
 
@@ -6093,6 +6093,11 @@ shape — `entities` / `relations` / `roles` / `permissions` / `workflows` / `jo
 - **`pack-erp-construction`** — extends core. Project / WorkOrder / Subcontractor.
 - **`pack-erp-education`** — extends core. Student / Course / Enrollment.
 - **`pack-erp-government`** — extends core. Citizen / Case / Permit.
+- **`pack-erp-pharma`** — extends core and **redefines nothing** (ADR-0545), so it can be sold to a
+  company already on ERP Core: sixteen companions (PharmaProduct, ProductRegistration, PharmaLot,
+  CustomerLicence, ReceiptLot / ShipmentLot, Recall / RecallLot / RecallImpact, PharmaReturn,
+  TemperatureExcursion, …), roles `qualified_person` and `regulatory_affairs`. Its rules are guards in
+  `operate-runtime/src/pharma-distribution.ts`; `gs1.ts` parses GS1 DataMatrix.
 
 ### Business operations
 
@@ -9672,7 +9677,7 @@ and additive (149 s + 131 s + 200 s measured on 4 vCPU). The build is a hard pre
 enforces: `dist/` is gitignored, 385 of 767 test files import an `@crossengin/*` package, and
 decisively *every* package's `vitest.config.ts` is
 `import { vitestPreset } from "@crossengin/testing/vitest"`, which resolves to `dist/` — so on a
-fresh checkout `pnpm -r test` cannot load its own configs for any of the 88 packages until
+fresh checkout `pnpm -r test` cannot load its own configs for any of the 89 packages until
 `@crossengin/testing` is built.
 
 **Run `pnpm -r build` before trusting a consumer's tests after a contract change.**
@@ -16834,6 +16839,35 @@ balancing in both currencies; a populated narrowed database is refused, widened 
 it counts thousandths now. Open: the Architect is not taught the `money` marker, the form does not
 step at a currency's places, the ECB quotes no Gulf dinar, stored fractional-yen documents are not
 found, and bank-module identifiers named `*Cents` now hold thousandths.
+
+**A pharmaceutical distributor sells only a released batch to a licensed customer (ADR-0545).**
+`pack-erp-pharma` (89th package) extends ERP Core with sixteen companion entities and redefines none,
+so ADR-0523 can sell it to a company holding core records. Core's goods-receipt and shipment postings
+move stock with no lot, so the batch is recorded beside the document (`ReceiptLot`, `ShipmentLot`) and
+the posting is refused until those cover it (`pharma_receipt_not_allocated`,
+`pharma_shipment_not_allocated`); a batch's balance is derived from them and from lot-naming movements,
+never `StockLevel`. Guards (`pharma-distribution.ts`, wired only when the manifest has the pack and
+reaching only an item with a `PharmaProduct`): a batch is born `quarantine` and released by someone
+other than its receiver (`pharma_four_eyes`); only a released, unexpired batch not under excursion is
+sold or issued; **FEFO is refused, not warned** (`409 pharma_fefo_violation`, no override, the eligible
+set already excluding short-dated, excursion and allocated batches); per-customer minimum shelf life;
+no line, confirmation, shipment or invoice without a valid licence, controlled lines needing an
+authorising licence and a qualified person's approval; no sale without an active registration in the
+customer's market, and **a price above the registered public price is refused** unless an approved
+`PriceException` covers it; storage class and quarantine areas; a recall's initiation marks its
+batches `recalled` and writes one `RecallImpact` per customer shipment; returns only into quarantine;
+an expired batch is destroyed by ADR-0522's witnessed `destruction`. `POST /v1/pharma/scan` reads a GS1
+DataMatrix (day `00` read as month end with `expiry_day_unspecified`) and writes nothing. Four alert
+jobs are served; Saudi RSD, UAE Tatmeen and Egypt EDA reporting are declared and **declined by name**
+(no client, and a `ShipmentLot` carries no pack serials). The console's *Pharma distribution* page
+holds the expiry dashboard, QA queue and recalls. No `phi`/`regulated` field, so it sells on
+`--store pg`. The event-name rule now finds a lifecycle helper's transitions as the object array
+carrying `to:` (it had read pharma's object-shaped states and reported no targets, silently). Verified
+live on PG 16 as `crossengin_app` on both stores, 77 checks each. **Found live**: on `--store pg` a
+per-company pack's `unique` declarations are not enforced (a duplicate GTIN is 201 there and 409 on
+`pg-columns`), because `document-indexes` builds only the `--pack` manifest's indexes — true of every
+pack ADR-0523 sells. Open: track-and-trace clients, pharmacovigilance, pharma notices, jobs per
+company, per-lot `StockLevel`.
 
 ### Demoted, with the measurement that demoted them
 

@@ -326,6 +326,16 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [{ kind: "helper_argument", callee: "refusal", argument: 0, files: [`${RUNTIME}/inventory.ts`] }],
   },
+  // ── pack-erp-pharma (ADR-0545) ──
+  [`${RUNTIME}/pharma-distribution.ts::code`]: {
+    occurrences: 2,
+    sources: [{ kind: "vocabulary", file: `${RUNTIME}/pharma-distribution.ts`, constant: "PHARMA_REFUSAL_STATUS", take: "keys" }],
+  },
+  [`${RUNTIME}/pharma-scan-handler.ts::parsed.refusal`]: {
+    occurrences: 1,
+    sources: [{ kind: "vocabulary", file: `${RUNTIME}/gs1.ts`, constant: "GS1_REFUSALS", take: "members" }],
+  },
+  // ── end pack-erp-pharma ──
   [`${RUNTIME}/stock-trace.ts::error`]: {
     occurrences: 2,
     sources: [{ kind: "helper_argument", callee: "block", argument: 1, files: [`${RUNTIME}/stock-trace.ts`] }],

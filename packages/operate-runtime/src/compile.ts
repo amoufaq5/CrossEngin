@@ -131,6 +131,8 @@ import {
   type InventoryConfig,
 } from "./inventory.js";
 import { custodyLocationGuard, stockMovementTraceGuard, stockTraceShape } from "./stock-trace.js";
+import { pharmaDistributionEffects, pharmaDistributionGuards, pharmaDistributionWired } from "./pharma-distribution.js";
+import { buildPharmaScanHandler, PHARMA_SCAN_OPERATION_ID, PHARMA_SCAN_PATH_SEGMENTS } from "./pharma-scan-handler.js";
 import {
   buildOpenApiHandler,
   OPENAPI_OPERATION_ID,
@@ -554,6 +556,7 @@ function defaultWriteGuards(
   allowUncoveredSettlement: boolean,
   stamps: readonly EffectStamp[],
   settingsStore?: SettingsStore,
+  clock?: { now(): Date },
 ): readonly WriteGuard[] {
   const names = new Set((manifest.entities ?? []).map((e) => e.name));
   const guards: WriteGuard[] = [];
@@ -723,6 +726,10 @@ function defaultWriteGuards(
   if (inventory.billMatch) {
     guards.push(threeWayMatchGuard({ ...inventoryConfigFor(settingsStore), receiptsCreditGrni: inventory.goodsReceipt }));
   }
+  // ── pack-erp-pharma (ADR-0545) ── Good Distribution Practice over the pack's companions: last, so
+  // a write the core rules refuse (a locked document, a movement with no lot) answers that first.
+  if (pharmaDistributionWired(manifest)) guards.push(...pharmaDistributionGuards(clock !== undefined ? { clock } : {}));
+  // ── end pack-erp-pharma ──
   return guards;
 }
 
@@ -1363,6 +1370,10 @@ function defaultWriteEffectsWithStamps(
       }),
     );
   }
+  // ── pack-erp-pharma (ADR-0545) ── a recall marks its batches and lists who received them; an
+  // assessed excursion moves its batches' QA status.
+  if (pharmaDistributionWired(manifest)) effects.push(...pharmaDistributionEffects(clockOpt));
+  // ── end pack-erp-pharma ──
   return { effects, stamps };
 }
 
@@ -1610,7 +1621,7 @@ export function compileOperateServer(
     writeMaskMode: options.writeMaskMode ?? "explicit_only",
     writeGuards:
       options.writeGuards ??
-      defaultWriteGuards(manifest, options.allowUncoveredSettlement ?? false, effectWiring.stamps, settingsScope?.store),
+      defaultWriteGuards(manifest, options.allowUncoveredSettlement ?? false, effectWiring.stamps, settingsScope?.store, options.clock),
     writeEffects: [...effectWiring.effects, ...(options.additionalWriteEffects ?? [])],
     writeSurfaces,
     lifecycleStateFields: lifecycleStateFieldIndex(manifest),
@@ -1950,6 +1961,16 @@ export function compileOperateServer(
       }),
     );
   }
+
+  // ── pack-erp-pharma (ADR-0545) ── a scanned GS1 DataMatrix read into a receipt's fields.
+  if (pharmaDistributionWired(manifest)) {
+    routes.register(literalRoute(PHARMA_SCAN_OPERATION_ID, "POST", [...PHARMA_SCAN_PATH_SEGMENTS]));
+    handlers.register(
+      PHARMA_SCAN_OPERATION_ID,
+      gate(buildPharmaScanHandler({ store, permissions: ctx.permissions, roles, principalRoles: options.principalRoles }), "read"),
+    );
+  }
+  // ── end pack-erp-pharma ──
 
   // AR/AP aging report, when the manifest models invoices/bills + payments.
   const agingNames = new Set((manifest.entities ?? []).map((e) => e.name));

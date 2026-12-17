@@ -81,6 +81,7 @@
     "@crossengin/pack-erp-government": "workspace:*",
     "@crossengin/pack-erp-grocery": "workspace:*",
     "@crossengin/pack-erp-healthcare": "workspace:*",
+    "@crossengin/pack-erp-pharma": "workspace:*",
     "@crossengin/pack-erp-retail": "workspace:*",
     "@crossengin/residency": "workspace:*",
     "@crossengin/residency-runtime": "workspace:*",

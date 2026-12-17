@@ -1,10 +1,10 @@
 # ADR index
 
-523 records. Generated from the ADR files themselves — regenerate rather than
+524 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 444  **Proposed:** 79
+- **Accepted:** 445  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -535,3 +535,4 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0527](0527-the-industry-pack-line-switches-the-pack.md) | The industry-pack line on a company's subscription switches its pack on and off, and the ERP shares the CRM's subscription | — | Accepted | 2026-12-17 |
 | [0540](0540-an-amount-is-stored-and-posted-in-its-own-currencys-minor-unit.md) | An amount is stored and posted in its own currency's minor unit | — | Accepted | 2026-12-17 |
 | [0541](0541-gulf-and-middle-east-exchange-rates-from-pegs-and-a-second-market-source.md) | Gulf and Middle East exchange rates, from pegs and a second market source | — | Accepted | 2026-12-17 |
+| [0545](0545-a-pharmaceutical-distributor-sells-only-a-released-batch-to-a-licensed-customer.md) | A pharmaceutical distributor sells only a released batch to a licensed customer | — | Accepted | 2026-12-17 |

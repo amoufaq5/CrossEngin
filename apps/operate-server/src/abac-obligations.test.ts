@@ -596,7 +596,7 @@ describe("the builtin pack census", () => {
    * Zero today is also what makes the boot refusal vacuous, so this change breaks no
    * deployment that worked.
    */
-  it("declares zero abac obligations across all seven resolved builtin packs today", async () => {
+  it("declares zero abac obligations across all eight resolved builtin packs today", async () => {
     const counts: Record<string, number> = {};
     for (const name of BUILTIN_PACK_NAMES) {
       const resolved = await loadBuiltinPack(name);
@@ -607,7 +607,7 @@ describe("the builtin pack census", () => {
         cursorSealing: "sealed",
       }).obligations.length;
     }
-    expect(Object.keys(counts)).toHaveLength(7);
+    expect(Object.keys(counts)).toHaveLength(8);
     expect(counts).toEqual({
       "erp-core": 0,
       "erp-retail": 0,
@@ -616,6 +616,7 @@ describe("the builtin pack census", () => {
       "erp-government": 0,
       "erp-education": 0,
       "erp-construction": 0,
+      "erp-pharma": 0,
     });
   });
 
@@ -1270,6 +1271,7 @@ describe("the list_sort_addresses_withheld_field refusal", () => {
       "erp-government Employee.family_name (pii)",
       "erp-education Employee.family_name (pii)",
       "erp-construction Employee.family_name (pii)",
+      "erp-pharma Employee.family_name (pii)",
     ]);
   });
 

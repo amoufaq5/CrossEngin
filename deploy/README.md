@@ -886,8 +886,8 @@ The console's import (`--record-import`, above) and a script are the same thing 
 
 ## Industry packs per company (ADR-0523)
 
-The compose passes `--industry-packs`, so one server sells retail, grocery, construction and education
-(and, see below, healthcare and government) as add-ons to ERP Core, **per company**. Nothing changes
+The compose passes `--industry-packs`, so one server sells retail, grocery, construction, education and
+pharma distribution (and, see below, healthcare and government) as add-ons to ERP Core, **per company**. Nothing changes
 for a company until it is given a pack.
 
 - **Assign one** on the company's page in Platform (the *Industry pack* panel, under the
@@ -899,8 +899,8 @@ for a company until it is given a pack.
   `--manifest-refresh-ms`). Every change is recorded in the audit log, before it is made.
 - **A pack that redefines a core entity is refused while the company holds records in it**
   (`409 industry_pack_replaces_held_records`, naming the entity and the count): retail and grocery
-  redefine `SalesOrder`, construction redefines `WorkOrder` and `Project`. Healthcare, government
-  and education redefine nothing. A company keeps every record it already has in a core entity.
+  redefine `SalesOrder`, construction redefines `WorkOrder` and `Project`. Healthcare, government,
+  education and pharma redefine nothing. A company keeps every record it already has in a core entity.
 - **Removing a pack never deletes a record.** With no records in the pack's own entities and no
   active design extending it, it is removed and the company is served ERP Core. Otherwise it
   **lapses**: those records stay readable, writes to them are refused `409 industry_pack_lapsed`, and
@@ -916,6 +916,16 @@ for a company until it is given a pack.
   does; without it an assignment answers `503 industry_pack_storage_unavailable` and changes nothing.
 - **A company's own design** (the AI Architect) now extends **its pack** when it has one, and a
   design naming any other parent is refused at activation.
+- **Pharma distribution** (`erp-pharma`, ADR-0545) adds batches, product registrations, customer
+  licences, recalls, returns and cold-chain excursions beside core's items and shipments. Its roles
+  are `qualified_person` (releases and rejects batches, approves controlled-drug sales) and
+  `regulatory_affairs` (registrations, licences, price exceptions). Once a company holds it, a goods
+  receipt cannot be posted until its batches are recorded (`ReceiptLot`), a shipment cannot ship
+  until each line names a released batch (`ShipmentLot`, first-expiry-first-out refused otherwise),
+  and a sale to a customer with no valid licence is refused. The console's *Pharma distribution* page
+  holds the expiry dashboard, the QA queue and the recalls. Saudi RSD, UAE Tatmeen and Egypt EDA
+  reporting are declared and **declined by name**: no client exists here. It declares no
+  `phi`/`regulated` field, so it can be sold on `--store pg`.
 - **Billing can switch it too** (ADR-0527), under `--module-billing`: a company's
   `erp_industry_pack` subscription line names its pack, and the pack follows the line — see *The
   industry pack line* under *Billing by module*. A pack an operator assigned here is the

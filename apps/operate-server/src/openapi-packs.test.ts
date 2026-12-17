@@ -100,10 +100,10 @@ const EMITS: PackEmit[] = [];
 for (const pack of PACKS) EMITS.push(await emitFor(pack));
 
 describe("the OpenAPI document over every built-in pack", () => {
-  it("covers all seven packs, driven from BUILTIN_PACK_NAMES rather than a list written here", () => {
+  it("covers all eight packs, driven from BUILTIN_PACK_NAMES rather than a list written here", () => {
     // Derived, so an eighth pack is covered by this file the moment it is registered — which is the
     // whole difference between a fence and a list somebody has to remember (ADR-0288).
-    expect(PACKS.length).toBe(7);
+    expect(PACKS.length).toBe(8);
     expect(EMITS).toHaveLength(PACKS.length);
     expect(EMITS.map((e) => e.pack).sort()).toEqual([...PACKS].sort());
   });

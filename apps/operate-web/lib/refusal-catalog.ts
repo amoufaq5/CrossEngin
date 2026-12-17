@@ -1175,4 +1175,148 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   ),
   "industry_pack_storage_unavailable": unavailable("Preparing the workspace's records for this pack"),
   "concurrent_change": conflict("Someone else changed this workspace's pack while you were making your change."),
+  // ── pack-erp-pharma (ADR-0545) ──
+  "pharma_item_tracking_mismatch": e(
+    "A pharmaceutical product's item must be tracked by lot (or serial) with expiry tracked, and stay that way.",
+    "Set the item's tracking and expiry tracking first, then record the product.",
+  ),
+  "pharma_gtin_invalid": badInput("The GTIN must be 14 digits with a valid GS1 check digit (pad a 13-digit GTIN with a leading zero)."),
+  "pharma_lot_product_mismatch": badInput("A batch belongs to its product's item; the item named is a different one."),
+  "pharma_lot_identity_fixed": e(
+    "A batch's number, product and dates are what its stock, shipments and recalls were recorded against, so they never change.",
+    "Register the correct batch as a new one.",
+  ),
+  "pharma_lot_dates_invalid": badInput("A batch must expire after it was manufactured."),
+  "pharma_lot_required": badInput("Every stock movement of a pharmaceutical product names its batch number."),
+  "pharma_lot_unknown": e("That batch of this product is not registered.", "Register the batch with its expiry date first, then record the movement."),
+  "pharma_lot_expiry_mismatch": badInput("The expiry date does not match the one registered for that batch."),
+  "pharma_lot_not_released": e(
+    (f) => {
+      const status = str(f, "qaStatus");
+      return status !== null
+        ? `That batch is ${status}. Only a batch a qualified person has released can be sold, issued or shipped.`
+        : "That batch is not released. Only released stock can be sold, issued or shipped.";
+    },
+    "Ask the qualified person to release the batch, or choose a released batch.",
+  ),
+  "pharma_lot_expired": e("That batch has expired.", "Choose another batch. An expired batch can only be destroyed or returned."),
+  "pharma_lot_under_excursion": e(
+    "That batch is named by a temperature excursion that has not been assessed yet.",
+    "Ask the qualified person to assess the excursion, or choose another batch.",
+  ),
+  "pharma_lot_insufficient": e(
+    (f) => {
+      const available = str(f, "available");
+      return available !== null
+        ? `That batch has only ${available} free in this warehouse.`
+        : "That batch does not have enough free stock in this warehouse.";
+    },
+    "Use a smaller quantity, or take the rest from another batch.",
+  ),
+  "pharma_fefo_violation": e(
+    (f) => {
+      const lot = str(f, "earlierLotNumber");
+      const expires = str(f, "earlierExpiresOn");
+      return lot !== null
+        ? `Batch ${lot} expires earlier${expires !== null ? ` (${expires})` : ""} and still has free stock here. Stock goes first expiry, first out.`
+        : "An earlier-expiring batch still has free stock here. Stock goes first expiry, first out.";
+    },
+    "Pick the earlier batch first.",
+  ),
+  "pharma_shelf_life_insufficient": e(
+    (f) => {
+      const min = str(f, "minimumExpiry");
+      return min !== null
+        ? `This customer only takes stock expiring on or after ${min}, and that batch expires sooner.`
+        : "That batch has less shelf life left than this customer accepts.";
+    },
+    "Choose a later-expiring batch.",
+  ),
+  "pharma_storage_class_unsupported": e(
+    "This warehouse is not equipped to store this product at its required temperature.",
+    "Receive it into a warehouse whose storage profile supports that storage class.",
+  ),
+  "pharma_controlled_storage_required": e(
+    "This is a controlled drug, and this warehouse is not a controlled-drug store.",
+    "Receive it into a warehouse whose storage profile is a controlled-drug vault.",
+  ),
+  "pharma_return_not_quarantined": e(
+    "A customer return must go into a quarantine area, never straight back into saleable stock.",
+    "Record the return into a warehouse whose storage profile is a quarantine area.",
+  ),
+  "pharma_quarantine_location": e(
+    "Nothing is issued from a quarantine area.",
+    "Once the qualified person has decided, move the stock to a saleable location first.",
+  ),
+  "pharma_licence_missing": e(
+    "This customer has no pharmacy, hospital, clinic or wholesale licence valid today, so medicines cannot be sold to them.",
+    "Record the customer's current licence (Regulatory affairs), then try again.",
+  ),
+  "pharma_controlled_not_authorised": e(
+    "This is a controlled drug, and none of the customer's valid licences authorises its schedule.",
+    "Record a licence authorising that schedule, or remove the line.",
+  ),
+  "pharma_controlled_approval_required": e(
+    "This order carries a controlled drug, so a qualified person must approve it before it is confirmed.",
+    "Request a controlled-drug approval for this order and have a qualified person approve it.",
+  ),
+  "pharma_registration_missing": e(
+    "This product has no active marketing authorisation for the customer's market, so it cannot be sold there.",
+    "Ask Regulatory affairs to record the registration, or remove the line.",
+  ),
+  "pharma_customer_market_unknown": e(
+    "The customer's market is not known, so the product's registration and regulated price cannot be checked.",
+    "Set the market on the customer's pharma profile, or the account's country.",
+  ),
+  "pharma_price_above_registered": e(
+    (f) => {
+      const price = str(f, "registeredPrice");
+      const currency = str(f, "currency");
+      return price !== null
+        ? `The price is above the regulated public price${currency !== null ? ` of ${price} ${currency}` : ` of ${price}`}.`
+        : "The price is above the regulated public price for this market.";
+    },
+    "Lower the price, or have an approved price exception for this customer and product.",
+  ),
+  "pharma_price_currency_mismatch": e(
+    "The regulated price is in a different currency from the order, so the price cannot be checked.",
+    "Use the regulated price's currency for this order.",
+  ),
+  "pharma_shipment_warehouse_unset": badInput("Set the shipment's warehouse before picking batches onto it."),
+  "pharma_shipment_not_allocated": e(
+    "Some pharmaceutical lines on this shipment are not fully picked by batch.",
+    "Pick the batches for every line, then ship.",
+  ),
+  "pharma_receipt_not_allocated": e(
+    "Some pharmaceutical lines on this goods receipt do not say which batches were received.",
+    "Record the received batches for every line, then post the receipt.",
+  ),
+  "pharma_receipt_lot_not_quarantined": e(
+    "Goods are received into quarantine, and that batch is no longer in quarantine.",
+    "Register the delivery as a new batch in quarantine.",
+  ),
+  "pharma_allocation_mismatch": badInput("The batch is not of the order line's item, or the line is not on this document's order."),
+  "pharma_allocation_exceeds_line": e(
+    "That is more than the order line has left to ship.",
+    "Pick a smaller quantity.",
+  ),
+  "pharma_allocation_locked": locked("shipped or posted document", "Its batches are a record now. Record a return or a new document instead."),
+  "pharma_four_eyes": fourEyes("This decision must be made by a different person from the one who raised or received it."),
+  "pharma_actor_unattributed": e(
+    "This decision must be made by a named person, so it can be shown to be someone other than the requester.",
+    "Sign in as yourself and make the decision.",
+  ),
+  "pharma_recall_has_no_lots": badInput("Name the recalled batches before initiating the recall."),
+  "pharma_recall_locked": e(
+    "The batches of a recall are fixed once it is initiated.",
+    "Open a further recall for more batches.",
+  ),
+  "pharma_excursion_disposition_required": badInput("Set the excursion's disposition before assessing it."),
+  "gs1_empty": badInput("Nothing was scanned."),
+  "gs1_unknown_ai": badInput("The code carries a field this reader does not know, so it cannot be read."),
+  "gs1_ai_repeated": badInput("The code carries the same field twice, which a valid GS1 code never does."),
+  "gs1_value_malformed": badInput("A field in the code is not in the format GS1 requires."),
+  "gs1_gtin_check_digit": e("The product code's check digit is wrong: it was misread, or the pack is not genuine.", "Scan it again; if it fails again, quarantine the pack and tell the qualified person."),
+  "gs1_expiry_invalid": badInput("The expiry date in the code is not a real date."),
+  // ── end pack-erp-pharma ──
 };
