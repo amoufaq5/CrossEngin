@@ -706,7 +706,7 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
                     </td>
                     {visibleColumns.map((c) => (
                       <td key={c} className="px-4 py-2.5 text-ink">
-                        <Cell field={fieldByName.get(c)} value={row[c]} currency={moneyFieldCurrency(c, row["currency"])} schema={schema} />
+                        <Cell field={fieldByName.get(c)} value={row[c]} currency={moneyFieldCurrency(c, row["currency"], fieldByName.get(c))} schema={schema} />
                       </td>
                     ))}
                     <td className="px-4 py-2.5 text-right">

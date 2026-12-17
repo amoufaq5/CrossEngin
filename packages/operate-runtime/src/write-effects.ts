@@ -1,10 +1,15 @@
 import { type ExactDecimal, parseDecimal, renderDecimal } from "./decimal.js";
 import { drainList, ReadCeilingExceeded } from "./list-drain.js";
+import { currencyMinorUnits } from "./currency-minor-units.js";
 import {
   convertBalanced,
   convertUnits,
+  isRateOne,
+  isWholeQuantum,
+  moneyFinerThanLedger,
   moneyUnits,
   positiveRate,
+  quantumOfCurrency,
   RATE_ONE,
   rateWire,
   renderMoney,
@@ -285,10 +290,41 @@ function lineCents(line: EntityRecord): { d: bigint; c: bigint; fd: bigint; fc: 
   };
 }
 
-/** `cents × num / den`, rounded half away from zero, exact for any magnitude a ledger holds. */
-function scaleCents(cents: bigint, numerator: bigint, denominator: bigint): bigint {
+/**
+ * `units × num / den`, rounded half away from zero to a whole number of `quantum` (the minor unit of
+ * the currency the amount is in), exact for any magnitude a ledger holds. Non-negative inputs only.
+ */
+function scaleCents(units: bigint, numerator: bigint, denominator: bigint, quantum: bigint): bigint {
   if (denominator === 0n) return 0n;
-  return (cents * numerator * 2n + denominator) / (2n * denominator);
+  const d = denominator * quantum;
+  return ((units * numerator * 2n + d) / (2n * d)) * quantum;
+}
+
+/**
+ * Refuses a posting whose amount is finer than its currency's minor unit (ADR-0540): a USD amount of
+ * 10.005, or a JPY amount of 1.50. Rounding it here would post a figure the document does not carry,
+ * and the posting could then never be reconciled to the document — so it is a refusal and not a
+ * rounding, and it lands before anything is written. A KWD amount carries three decimals and passes.
+ */
+export function requireWholeMinorUnits(
+  noun: string,
+  currency: string,
+  amounts: Readonly<Record<string, unknown>>,
+): void {
+  const quantum = quantumOfCurrency(currency);
+  for (const [field, value] of Object.entries(amounts)) {
+    const units = moneyUnits(value);
+    if (units === null) continue;
+    if (!moneyFinerThanLedger(value) && isWholeQuantum(units, quantum)) continue;
+    const places = currencyMinorUnits(currency);
+    throw new PostingRefused(
+      422,
+      "amount_finer_than_currency",
+      `${noun}'s ${field} is ${String(value)}, which is finer than ${currency.toUpperCase()}'s ` +
+        `${String(places)} decimal place${places === 1 ? "" : "s"}; correct the amount to a whole ` +
+        `${places === 0 ? "unit" : "minor unit"} of ${currency.toUpperCase()} — posting it would round it to a figure the document does not carry`,
+    );
+  }
 }
 
 /**
@@ -329,6 +365,7 @@ function mirrorLines(
   part: { readonly cents: bigint; readonly whole: bigint } | null,
   describe: (description: string) => string,
   stamp: EntityRecord,
+  functionalQuantum: bigint,
 ): EntityRecord[] {
   const shaped = source.map((line) => {
     const amounts = lineCents(line);
@@ -338,10 +375,13 @@ function mirrorLines(
     let fd = amounts.fc;
     let fc = amounts.fd;
     if (part !== null) {
-      d = scaleCents(d, part.cents, part.whole);
-      c = scaleCents(c, part.cents, part.whole);
-      fd = scaleCents(fd, part.cents, part.whole);
-      fc = scaleCents(fc, part.cents, part.whole);
+      // Each pair is rounded to its own currency's minor unit: the line's for the transaction pair,
+      // the functional currency's for the functional one (ADR-0540).
+      const txQuantum = quantumOfCurrency(line["currency"]);
+      d = scaleCents(d, part.cents, part.whole, txQuantum);
+      c = scaleCents(c, part.cents, part.whole, txQuantum);
+      fd = scaleCents(fd, part.cents, part.whole, functionalQuantum);
+      fc = scaleCents(fc, part.cents, part.whole, functionalQuantum);
     }
     return { line, d, c, fd, fc, equalPairs: amounts.d === amounts.fd && amounts.c === amounts.fc };
   });
@@ -371,7 +411,7 @@ function mirrorLines(
     // are re-derived from the scaled transaction amounts at that rate, balanced, so each stays a
     // rounding of its own product — scaling the source's functional legs and dumping the residual
     // on one line would leave that line further than a cent from `amount × rate`.
-    const converted = convertBalanced(shaped.map((s) => ({ d: s.d, c: s.c })), commonRate);
+    const converted = convertBalanced(shaped.map((s) => ({ d: s.d, c: s.c })), commonRate, functionalQuantum);
     shaped.forEach((s, i) => {
       s.fd = converted[i]!.d;
       s.fc = converted[i]!.c;
@@ -414,8 +454,13 @@ interface ReverseEntryOptions extends EntryLineShape {
   readonly number: string;
   readonly sourceLabel: string;
   readonly memo: string;
-  /** Reverse only this part of the source, in cents of its debit total; null reverses it whole. */
+  /** Reverse only this part of the source, in ledger units of its debit total; null reverses it whole. */
   readonly partCents: bigint | null;
+  /**
+   * The minor unit of the functional currency, in ledger units, a part-reversal rounds its functional
+   * amounts to. Irrelevant (and unread) for a whole reversal, which copies every amount.
+   */
+  readonly functionalQuantum?: bigint;
   readonly periods: PostingPeriodConfig | undefined;
   readonly nowIso: string;
   readonly actor: EntityRecord;
@@ -435,11 +480,17 @@ async function reverseEntry(input: WriteEffectInput, o: ReverseEntryOptions): Pr
   const lines = await readEntryLines(input, sourceId, o);
   const debitCents = lines.reduce((a, l) => a + lineCents(l).d, 0n);
   const part = o.partCents === null || o.partCents >= debitCents ? null : { cents: o.partCents, whole: debitCents };
-  const mirrored = mirrorLines(lines, part, (d) => `Reversal: ${d}`.trim(), {
-    created_at: o.nowIso,
-    updated_at: o.nowIso,
-    ...o.actor,
-  });
+  const mirrored = mirrorLines(
+    lines,
+    part,
+    (d) => `Reversal: ${d}`.trim(),
+    {
+      created_at: o.nowIso,
+      updated_at: o.nowIso,
+      ...o.actor,
+    },
+    o.functionalQuantum ?? quantumOfCurrency(lines[0]?.["currency"]),
+  );
   const header: EntityRecord = {
     entry_number: o.number,
     entry_date: o.nowIso.slice(0, 10),
@@ -902,7 +953,9 @@ export function invoiceVoidCreditNoteEffect(config: InvoiceCreditNoteConfig = {}
     // `creditNoteGlPostingEffect`'s own arithmetic, so the document and its posting agree.
     let partialSubtotal = amountUnits;
     if (isPartial) {
-      const scaled = (units: bigint): bigint => scaleCents(units, amountUnits, totalUnits);
+      // In the invoice's own minor unit: a KWD credit note is split to the fils, a JPY one to the yen.
+      const docQuantum = quantumOfCurrency(original["currency"]);
+      const scaled = (units: bigint): bigint => scaleCents(units, amountUnits, totalUnits, docQuantum);
       const originalSubtotal = moneyUnits(original[c.subtotalField]);
       partialSubtotal = originalSubtotal === null ? amountUnits : scaled(originalSubtotal);
       creditNote[c.totalField] = unitsToNumber(amountUnits);
@@ -1022,6 +1075,8 @@ export interface CreditNoteGlConfig {
    * path had no production caller and was deleted rather than repaired (ADR-0337).
    */
   readonly recognitionEntrySuffix: string;
+  /** Which currency the functional amounts are in, so a partial credit rounds them to its minor unit. */
+  readonly fx?: PostingFxConfig;
   readonly periods?: PostingPeriodConfig;
   readonly maxLines?: number;
   readonly clock?: { now(): Date };
@@ -1099,6 +1154,7 @@ export function creditNoteGlPostingEffect(config: CreditNoteGlConfig): WriteEffe
       sourceLabel: "invoice",
       memo: `Credit note GL posting for ${origNumber}`,
       partCents: amountUnits < totalUnits ? amountUnits : null,
+      functionalQuantum: await postingFunctionalQuantum(input, config.fx, original["currency"]),
       periods: config.periods,
       nowIso,
       actor: attributedToTrigger(original),
@@ -1223,14 +1279,14 @@ interface PlannedLine {
 function convertedLines(
   base: Record<string, unknown>,
   planned: readonly PlannedLine[],
-  rate: ExactDecimal,
+  conversion: PostingConversion,
 ): Record<string, unknown>[] {
   const kept = planned.filter((p) => p.units !== 0n);
   const pairs = kept.map((p) => (p.side === "debit" ? { d: p.units, c: 0n } : { d: 0n, c: p.units }));
-  const functional = convertBalanced(pairs, rate);
+  const functional = convertBalanced(pairs, conversion.rate, conversion.quantum);
   return kept.map((p, i) => ({
     ...base,
-    fx_rate: rateWire(rate),
+    fx_rate: rateWire(conversion.rate),
     ledger_account_id: p.account,
     description: p.description,
     debit: unitsToNumber(pairs[i]!.d),
@@ -1310,22 +1366,77 @@ export async function resolvePostingRate(
   today: string,
   noun: string,
 ): Promise<ExactDecimal> {
-  if (fx === undefined) return RATE_ONE;
+  return (await resolvePostingConversion(input, fx, record, currency, today, noun)).rate;
+}
+
+/**
+ * The rate a posting converts at, and the minor unit — in ledger units — of the currency its
+ * functional amounts are in, which is what every converted figure is rounded to (ADR-0540): a KWD
+ * functional ledger rounds to the fils, a JPY one to the yen. At rate 1 the functional amounts are the
+ * transaction amounts copied, so the quantum is the document currency's and nothing is rounded.
+ */
+export interface PostingConversion {
+  readonly rate: ExactDecimal;
+  readonly quantum: bigint;
+}
+
+/** The identity conversion for a document in `currency`: rate 1, rounded (never) to its own minor unit. */
+export function identityConversion(currency: unknown): PostingConversion {
+  return { rate: RATE_ONE, quantum: quantumOfCurrency(currency) };
+}
+
+/**
+ * The currency a posting's functional amounts are in: the tenant's declared functional currency, else
+ * the configured default — or the document's own currency when there is no FX configuration, since
+ * then every posting is at rate 1 and its functional amounts *are* its transaction amounts.
+ */
+export async function postingFunctionalCurrency(
+  input: Pick<WriteEffectInput, "tenantId">,
+  fx: PostingFxConfig | undefined,
+  own: unknown,
+): Promise<string> {
+  const ownCode = typeof own === "string" && own.length > 0 ? own.toUpperCase() : null;
+  if (fx === undefined) return ownCode ?? FX_LOOKUP_DEFAULTS.functionalCurrency;
+  const declared = fx.resolveFunctionalCurrency ? await fx.resolveFunctionalCurrency(input.tenantId) : undefined;
+  return (declared ?? fx.functionalCurrency ?? FX_LOOKUP_DEFAULTS.functionalCurrency).toUpperCase();
+}
+
+/** {@link postingFunctionalCurrency}'s minor unit, in ledger units. */
+export async function postingFunctionalQuantum(
+  input: Pick<WriteEffectInput, "tenantId">,
+  fx: PostingFxConfig | undefined,
+  own: unknown,
+): Promise<bigint> {
+  return quantumOfCurrency(await postingFunctionalCurrency(input, fx, own));
+}
+
+/** {@link resolvePostingRate}, with the functional currency's minor unit beside the rate. */
+export async function resolvePostingConversion(
+  input: WriteEffectInput,
+  fx: PostingFxConfig | undefined,
+  record: EntityRecord,
+  currency: string | null,
+  today: string,
+  noun: string,
+): Promise<PostingConversion> {
+  if (fx === undefined) return identityConversion(currency);
   const c = { ...FX_LOOKUP_DEFAULTS, ...fx };
   const declared = fx.resolveFunctionalCurrency ? await fx.resolveFunctionalCurrency(input.tenantId) : undefined;
   const functional = (declared ?? c.functionalCurrency).toUpperCase();
   const own = (currency ?? functional).toUpperCase();
-  if (own === functional) return RATE_ONE;
+  if (own === functional) return identityConversion(own);
+  const converting = (rate: ExactDecimal): PostingConversion =>
+    isRateOne(rate) ? identityConversion(own) : { rate, quantum: quantumOfCurrency(functional) };
   if (fx.bookingRateField !== undefined) {
     const stamped = positiveRate(record[fx.bookingRateField]);
-    if (stamped !== null) return stamped;
+    if (stamped !== null) return converting(stamped);
   }
   const dateRaw = fx.dateField !== undefined ? record[fx.dateField] : undefined;
   const date = typeof dateRaw === "string" && dateRaw.length >= 10 ? dateRaw.slice(0, 10) : today;
   const functionalId = await resolveCurrencyId(input, c, functional);
   const rate = functionalId === null ? null : await lookupPeriodEndRate(input, c, own, functionalId, date);
-  if (rate !== null) return rate;
-  if (declared === undefined) return RATE_ONE;
+  if (rate !== null) return converting(rate);
+  if (declared === undefined) return identityConversion(own);
   throw new PostingRefused(
     409,
     "exchange_rate_unresolved",
@@ -1503,11 +1614,13 @@ const RATE_SCALE = 1000;
  * caller stated. Exact while `netCents * rateScaled` stays inside 2^53, i.e. to ~900.7e6 major units at
  * the declared maximum rate of 100%; past that it degrades to measured-good rather than proved.
  */
-function lineTaxCents(netCents: number, rate: number): number {
+function lineTaxCents(netMinor: number, rate: number): number {
+  // Unit-free: `netMinor` is in the document currency's minor unit (cents, fils, yen — ADR-0540) and
+  // the result is in the same unit, so a KWD line's tax is rounded to the fils and a JPY line's to the yen.
   const scaled = rate * RATE_SCALE;
   const rateScaled = Math.round(scaled);
-  if (Math.abs(scaled - rateScaled) >= 1e-6) return Math.round((netCents * rate) / 100);
-  return Math.round((netCents * rateScaled) / (100 * RATE_SCALE));
+  if (Math.abs(scaled - rateScaled) >= 1e-6) return Math.round((netMinor * rate) / 100);
+  return Math.round((netMinor * rateScaled) / (100 * RATE_SCALE));
 }
 
 /**
@@ -1532,7 +1645,13 @@ export function computeLineTaxBreakdown(
       readonly selfAssessed?: boolean;
     }
   >,
+  /**
+   * The document currency's minor unit — `currencyMinorUnits(doc.currency)` — which every line's tax
+   * is rounded to. Required: a default of two would round a KWD line's tax to the cent (ADR-0540).
+   */
+  minorUnits: number,
 ): TaxBreakdown {
+  const perMajor = 10 ** minorUnits;
   let netTotalCents = 0;
   const order: string[] = [];
   const taxCentsByLabel = new Map<string, number>();
@@ -1541,7 +1660,7 @@ export function computeLineTaxBreakdown(
   const withholdingByLabel = new Map<string, boolean>();
   const selfAssessedByLabel = new Map<string, boolean>();
   for (const line of lines) {
-    const netCents = Math.round(line.net * 100);
+    const netCents = Math.round(line.net * perMajor);
     netTotalCents += netCents;
     let rate = 0;
     let label: string | null = null;
@@ -1588,7 +1707,7 @@ export function computeLineTaxBreakdown(
     else taxTotalCents += taxCents;
     return {
       label,
-      tax: taxCents / 100,
+      tax: taxCents / perMajor,
       accountCode: accountByLabel.get(label) ?? null,
       jurisdiction: jurisdictionByLabel.get(label) ?? null,
       withholding,
@@ -1596,10 +1715,10 @@ export function computeLineTaxBreakdown(
     };
   });
   return {
-    netTotal: netTotalCents / 100,
-    taxTotal: taxTotalCents / 100,
-    withholdingTotal: withholdingTotalCents / 100,
-    selfAssessedTotal: selfAssessedTotalCents / 100,
+    netTotal: netTotalCents / perMajor,
+    taxTotal: taxTotalCents / perMajor,
+    withholdingTotal: withholdingTotalCents / perMajor,
+    selfAssessedTotal: selfAssessedTotalCents / perMajor,
     groups,
   };
 }
@@ -1649,6 +1768,14 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
     // no amount on its way to the ledger passes through a double sum.
     const totalUnits = moneyUnits(doc[c.totalField]) ?? 0n;
     if (totalUnits <= 0n) return;
+    // The document's own currency, whose minor unit every figure below is rounded to (ADR-0540) — and
+    // which its amounts must already be whole numbers of: a USD total of 10.005 is refused, not rounded.
+    const currency = typeof doc[c.currencyField] === "string" ? (doc[c.currencyField] as string) : "USD";
+    requireWholeMinorUnits(`this ${c.entity}`, currency, {
+      [c.totalField]: doc[c.totalField],
+      [c.subtotalField]: doc[c.subtotalField],
+      [c.taxField]: doc[c.taxField],
+    });
     let subtotalUnits = unitsOf(doc[c.subtotalField]);
     let taxUnits = unitsOf(doc[c.taxField]);
     // Reconcile: fall back to a single net line at total when the split doesn't add up.
@@ -1685,6 +1812,7 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
             const codeId = r[tc.taxCodeField];
             const taxCodeId = typeof codeId === "string" && codeId.length > 0 ? codeId : null;
             if (taxCodeId !== null) codeIds.add(taxCodeId);
+            requireWholeMinorUnits(`a line of this ${c.entity}`, currency, { [tc.netField]: r[tc.netField] });
             breakdownLines.push({
               net: num(r[tc.netField]),
               taxCodeId,
@@ -1742,7 +1870,7 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
             });
           }
         }
-        const breakdown = computeLineTaxBreakdown(breakdownLines, rateByCode);
+        const breakdown = computeLineTaxBreakdown(breakdownLines, rateByCode, currencyMinorUnits(currency));
         // Accept the line-derived split only when its regular (non-withholding) tax
         // reconciles to the document total — withholding is a contra, not part of total.
         const netUnits = moneyUnits(breakdown.netTotal) ?? 0n;
@@ -1780,8 +1908,9 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
           throw new PostingRefused(
             422,
             "tax_total_disagrees",
-            `the document total ${renderMoney(totalUnits)} is not its lines' net ${renderMoney(netUnits)} plus the ` +
-              `tax ${renderMoney(breakdownTaxUnits)} determined for jurisdiction '${determination.jurisdictionCode}' ` +
+            `the document total ${renderMoney(totalUnits, currencyMinorUnits(currency))} is not its lines' net ` +
+              `${renderMoney(netUnits, currencyMinorUnits(currency))} plus the ` +
+              `tax ${renderMoney(breakdownTaxUnits, currencyMinorUnits(currency))} determined for jurisdiction '${determination.jurisdictionCode}' ` +
               `on ${determination.date}; correct the total or the lines' tax codes`,
           );
         }
@@ -1791,9 +1920,8 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
     const now = c.clock?.now() ?? new Date();
     const nowIso = now.toISOString();
     const today = nowIso.slice(0, 10);
-    const currency = typeof doc[c.currencyField] === "string" ? (doc[c.currencyField] as string) : "USD";
     // Before anything is written: a refusal for a missing rate must leave nothing behind.
-    const rate = await resolvePostingRate(input, config.fx, doc, currency, today, `this ${c.entity}`);
+    const rate = await resolvePostingConversion(input, config.fx, doc, currency, today, `this ${c.entity}`);
 
     const codes = config.resolveAccountCodes ? await config.resolveAccountCodes(input.tenantId) : {};
     const controlAccount = (await resolveAccountId(input, c, codes.control)) ?? c.controlAccountRef;
@@ -2110,29 +2238,50 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
     // EUR 100 booked at 1.1 at today's 1.2 would leave 10 of receivable behind that no document
     // owes. The cash is valued at what actually moved: `cash_amount`, the base-currency cash, when
     // the payment states it, else today's rate. The two differ by exactly the realized gain or loss.
+    // The amount and the fee are in the payment's currency and the stated cash in the functional one,
+    // and each must be a whole number of its own currency's minor unit (ADR-0540) — refused, before
+    // anything is written, rather than rounded into a posting the bank line will not match.
+    const functionalCurrency = await postingFunctionalCurrency(input, config.fx, currency);
+    // A posting at rate 1 copies its amounts, so they are in the payment's currency whatever the
+    // tenant declared; only a converted figure is in the functional one.
+    requireWholeMinorUnits("this payment", currency, { [c.amountField]: pay[c.amountField], [c.feeAmountField]: feeRaw });
     const cashUnitsStated = moneyUnits(pay[c.cashAmountField]);
+    if (cashUnitsStated !== null) {
+      requireWholeMinorUnits("this payment", functionalCurrency, { [c.cashAmountField]: pay[c.cashAmountField] });
+    }
     const cashRate = cashUnitsStated === null
-      ? await resolvePostingRate(input, config.fx, pay, currency, today, "this payment")
+      ? await resolvePostingConversion(input, config.fx, pay, currency, today, "this payment")
       : null;
-    let controlRate = cashRate ?? RATE_ONE;
+    let controlRate = cashRate ?? identityConversion(currency);
     let settled: Awaited<ReturnType<typeof settledDocumentRate>> = null;
     if (config.fx !== undefined) {
       settled = await settledDocumentRate(input, config, pay, currency, direction);
-      if (settled !== null) controlRate = settled.rate;
-      else if (cashRate === null) {
-        controlRate = await resolvePostingRate(input, config.fx, pay, currency, today, "this payment");
+      if (settled !== null) {
+        controlRate = isRateOne(settled.rate)
+          ? identityConversion(currency)
+          : { rate: settled.rate, quantum: quantumOfCurrency(functionalCurrency) };
+      } else if (cashRate === null) {
+        controlRate = await resolvePostingConversion(input, config.fx, pay, currency, today, "this payment");
       }
     }
-    const cashFunctional = cashUnitsStated ?? convertUnits(cashUnits, cashRate ?? RATE_ONE);
+    // What every functional figure of this entry is rounded to: the functional currency's minor unit
+    // when anything converts, else the payment's own (the amounts are copied and nothing rounds).
+    const fq = cashUnitsStated !== null || !isRateOne(controlRate.rate)
+      ? quantumOfCurrency(functionalCurrency)
+      : quantumOfCurrency(currency);
+    const cashConversion = cashRate ?? identityConversion(currency);
+    const cashFunctional = cashUnitsStated ?? convertUnits(cashUnits, cashConversion.rate, cashConversion.quantum);
     // The fee moved at the cash's rate: today's, or the one `cash_amount` implies for the net cash.
     const feeFunctional =
       feeUnits === 0n
         ? 0n
         : cashUnitsStated !== null
-          ? (cashUnitsStated * feeUnits * 2n + cashUnits) / (2n * cashUnits)
-          : convertUnits(feeUnits, cashRate ?? RATE_ONE);
+          ? scaleCents(cashUnitsStated, feeUnits, cashUnits, fq)
+          : convertUnits(feeUnits, cashConversion.rate, cashConversion.quantum);
     const controlFunctional =
-      settled !== null ? await clearedAtBookingRate(input, settled, amountUnits) : convertUnits(amountUnits, controlRate);
+      settled !== null
+        ? await clearedAtBookingRate(input, settled, amountUnits, controlRate.quantum)
+        : convertUnits(amountUnits, controlRate.rate, controlRate.quantum);
 
     const codes = config.resolveAccountCodes ? await config.resolveAccountCodes(input.tenantId) : {};
     const defaultCash = (await resolveAccountId(input, c, codes.cash)) ?? c.cashAccountRef;
@@ -2181,7 +2330,7 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
     if (inbound) {
       // Positive when more base currency arrived (with the bank's share) than AR carried.
       const fxDiff = cashFunctional + feeFunctional - controlFunctional;
-      for (const p of splitPlacement(placement, cashFunctional)) {
+      for (const p of splitPlacement(placement, cashFunctional, fq)) {
         lines.push(line(p.account, SETTLEMENT_CASH_DESCRIPTION, "debit", p.units, p.functional));
       }
       if (feeAccount !== null) lines.push(line(feeAccount, "Settlement — bank charges", "debit", feeUnits, feeFunctional));
@@ -2193,7 +2342,7 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
       const fxDiff = cashFunctional - controlFunctional - feeFunctional;
       lines.push(line(apAccount, "Settlement — accounts payable", "debit", amountUnits, controlFunctional));
       if (feeAccount !== null) lines.push(line(feeAccount, "Settlement — bank charges", "debit", feeUnits, feeFunctional));
-      for (const p of splitPlacement(placement, cashFunctional)) {
+      for (const p of splitPlacement(placement, cashFunctional, fq)) {
         lines.push(line(p.account, SETTLEMENT_CASH_DESCRIPTION, "credit", p.units, p.functional));
       }
       // more paid than AP carried → FX loss (debit); less → FX gain (credit)
@@ -2291,10 +2440,13 @@ async function desiredCashPlacement(
 function splitPlacement(
   placement: readonly CashPlacement[],
   functional: bigint,
+  quantum: bigint,
 ): { account: string; units: bigint; functional: bigint }[] {
   const total = placement.reduce((a, p) => a + p.units, 0n);
   if (total === 0n) return [];
-  const out = placement.map((p) => ({ ...p, functional: (functional * p.units) / total }));
+  // Each part truncated to a whole minor unit of the functional currency, so the residual handed to
+  // the largest part is whole minor units too and every part is an amount that currency can carry.
+  const out = placement.map((p) => ({ ...p, functional: ((functional * p.units) / (total * quantum)) * quantum }));
   const residual = functional - out.reduce((a, p) => a + p.functional, 0n);
   let largest = 0;
   out.forEach((p, i) => {
@@ -2391,7 +2543,13 @@ export function bankCashPlacementEffect(config: BankCashPlacementConfig = {}): W
     const defaultCash = (await resolveAccountId(input, c, codes.cash)) ?? c.cashAccountRef;
     const placement = await desiredCashPlacement(input, c, pay, payId, cashUnits, defaultCash);
     const desired = new Map<string, { units: bigint; functional: bigint }>();
-    for (const p of splitPlacement(placement, inbound ? functional : -functional)) {
+    // The cash was posted at rate 1 (its functional figures are its own) or converted into the
+    // functional currency; either way the split is rounded to the minor unit those figures are in.
+    const payCurrency = pay[c.currencyField];
+    const fq = units === functional
+      ? quantumOfCurrency(payCurrency)
+      : await postingFunctionalQuantum(input, config.fx, payCurrency);
+    for (const p of splitPlacement(placement, inbound ? functional : -functional, fq)) {
       desired.set(p.account, inbound ? { units: p.units, functional: p.functional } : { units: -p.units, functional: -p.functional });
     }
     const accounts = [...new Set([...current.keys(), ...desired.keys()])];
@@ -2579,6 +2737,7 @@ async function clearedAtBookingRate(
   input: WriteEffectInput,
   settled: { readonly rate: ExactDecimal; readonly spec: PaymentSettlementSpec; readonly documentId: string },
   amountUnits: bigint,
+  quantum: bigint,
 ): Promise<bigint> {
   const read = await readAppliedToDocument(input.store, input.tenantId, settled.spec, settled.documentId, {
     ceiling: 10_000,
@@ -2589,8 +2748,8 @@ async function clearedAtBookingRate(
   // This payment is already `completed` in the store, so the read includes it.
   const through = moneyUnits(read.applied) ?? 0n;
   const before = through - amountUnits;
-  if (before < 0n) return convertUnits(amountUnits, settled.rate);
-  return convertUnits(through, settled.rate) - convertUnits(before, settled.rate);
+  if (before < 0n) return convertUnits(amountUnits, settled.rate, quantum);
+  return convertUnits(through, settled.rate, quantum) - convertUnits(before, settled.rate, quantum);
 }
 
 export interface PaymentApplicationConfig {
@@ -2995,6 +3154,8 @@ export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationCon
     const endDate = typeof endDateRaw === "string" && endDateRaw.length > 0 ? endDateRaw.slice(0, 10) : null;
     if (endDate === null) return;
 
+    // Every revalued figure is in the functional currency and is rounded to its minor unit (ADR-0540).
+    const functionalQuantum = quantumOfCurrency(functional);
     // Resolve the functional currency's Currency id once (period-end rates target it).
     const functionalCurrencyId = await resolveCurrencyId(input, c, functional);
     if (functionalCurrencyId === null) return; // can't revalue without a functional currency record
@@ -3057,7 +3218,7 @@ export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationCon
         const bookingRate = positiveRate(record[c.bookingRateField]) ?? RATE_ONE;
         const key = `${currency}|${doc.side}`;
         openByCurrencySide.set(key, (openByCurrencySide.get(key) ?? 0n) + sign * open);
-        bookedByCurrencySide.set(key, (bookedByCurrencySide.get(key) ?? 0n) + sign * convertUnits(open, bookingRate));
+        bookedByCurrencySide.set(key, (bookedByCurrencySide.get(key) ?? 0n) + sign * convertUnits(open, bookingRate, functionalQuantum));
       };
       const cn = doc.creditNote;
       const isCreditNote = (record: EntityRecord): boolean => cn !== undefined && record[cn.typeField] === cn.typeValue;
@@ -3120,7 +3281,7 @@ export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationCon
       if (rate === null) continue; // no rate for this currency → skip
 
       const booked = bookedByCurrencySide.get(key) ?? open;
-      const delta = convertUnits(open, rate) - booked;
+      const delta = convertUnits(open, rate, functionalQuantum) - booked;
       if (delta === 0n) continue;
 
       const controlAccount = side === "ar" ? arAccount : apAccount;
@@ -3225,7 +3386,8 @@ export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationCon
       reversalPeriodId,
     );
     const reversalId = String(reversal["id"]);
-    const mirrored = mirrorLines(posting, null, (d) => `Reversal: ${d}`.trim(), { created_at: nowIso, updated_at: nowIso });
+    // Whole: nothing is scaled, so no amount is rounded and the quantum is never read.
+    const mirrored = mirrorLines(posting, null, (d) => `Reversal: ${d}`.trim(), { created_at: nowIso, updated_at: nowIso }, 1n);
     for (const line of mirrored) {
       await input.store.create(input.tenantId, c.lineEntity, { ...line, journal_entry_id: reversalId });
     }
@@ -3528,16 +3690,22 @@ export function whtCertificateClearingEffect(config: WhtCertificateClearingConfi
     const currency = typeof cert[c.currencyField] === "string" ? (cert[c.currencyField] as string) : "USD";
     // The withholding was booked at the invoice's rate, so that is the rate it is reclassed at —
     // reclassing it at today's would leave a residue in the receivable the recognition debited.
-    let rate: ExactDecimal | null = null;
+    requireWholeMinorUnits("this WHT certificate", currency, { [c.amountField]: cert[c.amountField] });
+    let rate: PostingConversion | null = null;
     const invoiceRef = cert[c.invoiceRefField ?? "invoice_id"];
     if (config.fx?.bookingRateField !== undefined && typeof invoiceRef === "string" && invoiceRef.length > 0) {
       const invoice = await input.store.get(input.tenantId, c.invoiceEntity ?? "Invoice", invoiceRef);
       const invoiceCurrency = typeof invoice?.["currency"] === "string" ? (invoice["currency"] as string) : null;
       if (invoice !== null && invoiceCurrency !== null && invoiceCurrency.toUpperCase() === currency.toUpperCase()) {
-        rate = positiveRate(invoice[config.fx.bookingRateField]);
+        const booked = positiveRate(invoice[config.fx.bookingRateField]);
+        if (booked !== null) {
+          rate = isRateOne(booked)
+            ? identityConversion(currency)
+            : { rate: booked, quantum: await postingFunctionalQuantum(input, config.fx, currency) };
+        }
       }
     }
-    rate ??= await resolvePostingRate(input, config.fx, cert, currency, today, "this WHT certificate");
+    rate ??= await resolvePostingConversion(input, config.fx, cert, currency, today, "this WHT certificate");
 
     const codes = config.resolveAccountCodes ? await config.resolveAccountCodes(input.tenantId) : {};
     const recoverableAccount = (await resolveAccountId(input, c, codes.taxRecoverable)) ?? c.taxRecoverableAccountRef;
@@ -3692,6 +3860,11 @@ async function checkRemittableReturn(
   if (functional === null) refuseRemittance("functional_currency_undeclared");
   const currency = typeof record["currency"] === "string" ? (record["currency"] as string).trim().toUpperCase() : "";
   if (currency !== functional) refuseRemittance("tax_return_currency_not_functional");
+  requireWholeMinorUnits("the tax return", functional, {
+    output_tax: record["output_tax"],
+    input_tax: record["input_tax"],
+    net_payable: record["net_payable"],
+  });
   // The planner has already refused a period that is not two real dates in order.
   const start = String(record["period_start"]).slice(0, 10);
   const end = String(record["period_end"]).slice(0, 10);
@@ -3948,7 +4121,7 @@ export function taxRemittanceGlPostingEffect(config: TaxRemittanceEffectConfig):
       side: leg.side,
       units: leg.units,
     }));
-    for (const line of convertedLines(base, planned, RATE_ONE)) {
+    for (const line of convertedLines(base, planned, identityConversion(functional))) {
       await input.store.create(input.tenantId, DEFAULTS.lineEntity, line);
     }
     await input.store.update(input.tenantId, TAX_RETURN, returnId, {

@@ -76,17 +76,23 @@ describe("computeWhtReconciliation", () => {
     });
   });
 
-  it("rounds per-currency subtotals to 2 decimals", () => {
+  it("sums per-currency subtotals exactly, keeping a KWD figure's fils (ADR-0540)", () => {
     const r = computeWhtReconciliation({ voidedStates: [],
       invoices: [
-        { id: "i1", invoice_number: "INV-1", currency: "USD", withholding_total: 10.005 },
-        { id: "i2", invoice_number: "INV-2", currency: "USD", withholding_total: 20.004 },
+        { id: "i1", invoice_number: "INV-1", currency: "KWD", withholding_total: "10.005" },
+        { id: "i2", invoice_number: "INV-2", currency: "KWD", withholding_total: "20.004" },
+        { id: "i3", invoice_number: "INV-3", currency: "USD", withholding_total: "7.10" },
       ],
       certifiedByInvoice: new Map([["i1", 5.006]]),
     });
-    const usd = r.byCurrency.find((c) => c.currency === "USD");
-    // Row-level round2: withheld 10.01 + 20.00 = 30.01; certified 5.01 → uncertified 25.00.
-    expect(usd).toEqual({ currency: "USD", withheld: 30.01, certified: 5.01, uncertified: 25 });
+    // A two-place round would have answered 30.01 / 5.01 / 25.00 for the KWD pair — a fils off each.
+    expect(r.byCurrency.find((c) => c.currency === "KWD")).toEqual({
+      currency: "KWD",
+      withheld: 30.009,
+      certified: 5.006,
+      uncertified: 25.003,
+    });
+    expect(r.byCurrency.find((c) => c.currency === "USD")).toEqual({ currency: "USD", withheld: 7.1, certified: 0, uncertified: 7.1 });
   });
 
   it("treats over-certification as fully certified (no negative gap surfaced as open)", () => {

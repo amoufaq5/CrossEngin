@@ -6,6 +6,11 @@ import { loadBuiltinPack } from "./manifest-source.js";
 import { parseApiKeySpec } from "./principals.js";
 import { buildOperateHttpServer, type OperateHttpServer } from "./server.js";
 
+/** Two amounts equal as numbers: a stored money field reads at its scale, `"1250.000"` (ADR-0540). */
+function sameAmount(stored: unknown, amount: string): boolean {
+  return stored !== undefined && stored !== null && Number(stored) === Number(amount);
+}
+
 const TENANT = "00000000-0000-4000-8000-0000000000a1";
 const ADMIN = "00000000-0000-4000-8000-0000000000c1";
 const VIEWER = "00000000-0000-4000-8000-0000000000c2";
@@ -170,7 +175,7 @@ describe("matching a line", () => {
     const rec = await send(h.server, "GET", `/v1/bank-statements/reconciliation?bankAccountId=${h.accountId}&status=unmatched`, "key-admin");
     expect(rec.status).toBe(200);
     const lines = rec.json["data"] as Record<string, unknown>[];
-    const inLine = lines.find((l) => l["amount"] === "1250.00");
+    const inLine = lines.find((l) => sameAmount(l["amount"], "1250.00"));
     expect(inLine).toBeDefined();
 
     const cand = await send(h.server, "GET", `/v1/bank-statements/lines/${String(inLine?.["id"])}/candidates`, "key-admin");
@@ -188,7 +193,7 @@ describe("matching a line", () => {
     const payment = await h.store.get(TENANT, "Payment", String(matched.json["paymentId"]));
     expect(payment).toMatchObject({
       direction: "inbound",
-      amount: "1250.00",
+      amount: "1250.000",
       currency: "EUR",
       invoice_id: inv["id"],
       bank_statement_line_id: inLine?.["id"],
@@ -210,7 +215,7 @@ describe("matching a line", () => {
     const h = await withAccount();
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: h.accountId, format: "csv", content: CSV });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
-    const inLine = lines.find((l) => l["amount"] === "1250.00");
+    const inLine = lines.find((l) => sameAmount(l["amount"], "1250.00"));
     const account = await h.seed("Account", { name: "Acme Ltd" });
     const small = await h.seed("Invoice", { invoice_number: "INV-9", account_id: account["id"], currency: "EUR", total: "10.00", state: "sent" });
     expect(
@@ -228,7 +233,7 @@ describe("matching a line", () => {
     const h = await withAccount();
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: h.accountId, format: "csv", content: CSV });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
-    const inLine = lines.find((l) => l["amount"] === "1250.00");
+    const inLine = lines.find((l) => sameAmount(l["amount"], "1250.00"));
     const over = await send(h.server, "POST", "/v1/payments", "key-admin", {
       direction: "inbound",
       amount: "1250.01",
@@ -261,7 +266,7 @@ describe("splitting a line (ADR-0505)", () => {
     const h = { ...h0, accountId: String(acct.json["id"]) };
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: h.accountId, format: "csv", content: SPLIT_CSV });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
-    const lineOf = (amount: string) => String(lines.find((l) => l["amount"] === amount)?.["id"]);
+    const lineOf = (amount: string) => String(lines.find((l) => sameAmount(l["amount"], amount))?.["id"]);
     const account = await h.seed("Account", { name: "Acme Ltd" });
     const inv = (n: string, total: string, due = "2026-12-20") =>
       h.seed("Invoice", { invoice_number: n, account_id: account["id"], currency: "EUR", due_date: due, total, state: "sent" });
@@ -306,7 +311,7 @@ describe("splitting a line (ADR-0505)", () => {
     });
     expect(rec).toMatchObject({ status: 201, json: { remaining: "0.00", matchStatus: "matched", fee: "2.00" } });
     const payments = (rec.json["payments"] as { paymentId: string }[]).map((p) => p.paymentId);
-    expect(await h.store.get(TENANT, "Payment", payments[0]!)).toMatchObject({ amount: "100.00", fee_amount: "2.00" });
+    expect(await h.store.get(TENANT, "Payment", payments[0]!)).toMatchObject({ amount: "100.000", fee_amount: "2.000" });
     expect((await h.store.get(TENANT, "Invoice", String(f["id"])))?.["state"]).toBe("paid");
   });
 
@@ -430,7 +435,7 @@ describe("each bank account's own ledger account (ADR-0506)", () => {
     expect(bank.status).toBe(201);
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: CSV });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
-    const inLine = lines.find((l) => l["amount"] === "1250.00");
+    const inLine = lines.find((l) => sameAmount(l["amount"], "1250.00"));
     const account = await h.seed("Account", { name: "Acme Ltd" });
     const inv = await h.seed("Invoice", { invoice_number: "INV-2026-00042", account_id: account["id"], currency: "EUR", total: "1250.00", state: "sent" });
     const matched = await send(h.server, "POST", `/v1/bank-statements/lines/${String(inLine?.["id"])}/match`, "key-admin", {
@@ -457,7 +462,7 @@ describe("linking a payment already recorded by hand (ADR-0507)", () => {
     const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR", ledger_account_id: ledger.json["id"] });
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: CSV });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
-    const lineId = String(lines.find((l) => l["amount"] === "1250.00")?.["id"]);
+    const lineId = String(lines.find((l) => sameAmount(l["amount"], "1250.00"))?.["id"]);
     const account = await h.seed("Account", { name: "Acme Ltd" });
     const inv = await h.seed("Invoice", { invoice_number: "INV-2026-00042", account_id: account["id"], currency: "EUR", total: "1250.00", state: "sent" });
     // Entered by hand before the statement arrived, and completed: its cash went to the default account.
@@ -484,8 +489,8 @@ describe("linking a payment already recorded by hand (ADR-0507)", () => {
       (l) => l["journal_entry_id"] === moved?.["id"],
     );
     expect(jl.map((l) => [l["ledger_account_id"], l["debit"], l["credit"]])).toEqual([
-      [ledger.json["id"], "1250.00", "0.00"],
-      ["cash", "0.00", "1250.00"],
+      [ledger.json["id"], "1250.000", "0.000"],
+      ["cash", "0.000", "1250.000"],
     ]);
 
     // Linked once: not again, not elsewhere, and not cleared.
@@ -505,7 +510,7 @@ describe("linking a payment already recorded by hand (ADR-0507)", () => {
     const h = await withAccount();
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: h.accountId, format: "csv", content: CSV });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
-    const lineId = String(lines.find((l) => l["amount"] === "1250.00")?.["id"]);
+    const lineId = String(lines.find((l) => sameAmount(l["amount"], "1250.00"))?.["id"]);
     const over = await send(h.server, "POST", "/v1/payments", "key-admin", { direction: "inbound", amount: "1300.00", currency: "EUR" });
     // Asking the line to record more than it is: refused by the guard that decides the fit.
     expect(await send(h.server, "POST", `/v1/bank-statements/lines/${lineId}/link`, "key-admin", { paymentId: over.json["id"], amount: "1300.00" })).toMatchObject({
@@ -543,7 +548,7 @@ describe("one payment over several lines (ADR-0508)", () => {
     const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR", ledger_account_id: l1010.json["id"] });
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: TWO });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
-    const lineOf = (a: string) => String(lines.find((l) => l["amount"] === a)?.["id"]);
+    const lineOf = (a: string) => String(lines.find((l) => sameAmount(l["amount"], a))?.["id"]);
     const account = await h.seed("Account", { name: "Acme Ltd" });
     const inv = await h.seed("Invoice", { invoice_number: "INV-9", account_id: account["id"], currency: "EUR", total: "1000.00", state: "sent" });
     const pay = await send(h.server, "POST", "/v1/payments", "key-admin", {
@@ -600,7 +605,7 @@ describe("one payment over several lines (ADR-0508)", () => {
     }
     const lines = (await h.store.listPage(TENANT, "JournalLine", { limit: 100, cursor: null, sort: [], filters: [] })).records;
     const cash = lines.filter((l) => l["description"] === "Settlement — cash");
-    expect(cash.map((l) => [l["ledger_account_id"], l["debit"]])).toEqual([[h.ledgerId, "1000.00"]]);
+    expect(cash.map((l) => [l["ledger_account_id"], l["debit"]])).toEqual([[h.ledgerId, "1000.000"]]);
     // A viewer reads the lines but may not record a share.
     expect((await send(h.server, "POST", "/v1/payment-bank-lines", "key-viewer", { payment_id: h.payId, bank_statement_line_id: h.b, amount: "1.00" })).status).toBe(403);
   });
@@ -623,7 +628,7 @@ describe("a wider search for one line (ADR-0515)", () => {
     const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR" });
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: CSV });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 100, cursor: null, sort: [], filters: [] })).records;
-    const lineOf = (a: string) => String(lines.find((l) => l["amount"] === a)?.["id"]);
+    const lineOf = (a: string) => String(lines.find((l) => sameAmount(l["amount"], a))?.["id"]);
     const account = await h.seed("Account", { name: "Acme Ltd" });
     const inv = await h.seed("Invoice", { invoice_number: "INV-88", account_id: account["id"], currency: "EUR", total: "1000.00", state: "sent" });
     const pay = await send(h.server, "POST", "/v1/payments", "key-admin", {
@@ -666,7 +671,7 @@ describe("a wider search for one line (ADR-0515)", () => {
       "2026-12-10,Acme Ltd,600.00,,V1\n2026-12-08,Acme Ltd,250.00,,V2\n2026-12-08,Acme Ltd,150.00,,V3\n";
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: own });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 2_000, cursor: null, sort: [], filters: [] })).records;
-    const lineOf = (a: string) => String(lines.find((l) => l["amount"] === a)?.["id"]);
+    const lineOf = (a: string) => String(lines.find((l) => sameAmount(l["amount"], a))?.["id"]);
     const account = await h.seed("Account", { name: "Acme Ltd" });
     const inv = await h.seed("Invoice", { invoice_number: "INV-99", account_id: account["id"], currency: "EUR", total: "1000.00", state: "sent" });
     const pay = await send(h.server, "POST", "/v1/payments", "key-admin", {
@@ -701,7 +706,7 @@ describe("a wider search for one line (ADR-0515)", () => {
       "2026-12-10,Acme Ltd,600.00,,U1\n2026-12-08,Acme Ltd,250.00,,U2\n2026-12-08,Acme Ltd,150.00,,U3\n";
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: own });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 2_000, cursor: null, sort: [], filters: [] })).records;
-    const lineOf = (a: string) => String(lines.find((l) => l["amount"] === a)?.["id"]);
+    const lineOf = (a: string) => String(lines.find((l) => sameAmount(l["amount"], a))?.["id"]);
     const account = await h.seed("Account", { name: "Acme Ltd" });
     const inv = await h.seed("Invoice", { invoice_number: "INV-98", account_id: account["id"], currency: "EUR", total: "1000.00", state: "sent" });
     const pay = await send(h.server, "POST", "/v1/payments", "key-admin", {
@@ -732,7 +737,7 @@ describe("a wider search for one line (ADR-0515)", () => {
       "2026-12-10,Acme Ltd,600.00,,W1\n2026-12-06,Acme Ltd,250.00,,W2\n2026-12-06,Acme Ltd,150.00,,W3\n";
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: own });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 2_000, cursor: null, sort: [], filters: [] })).records;
-    const lineOf = (a: string) => String(lines.find((l) => l["amount"] === a)?.["id"]);
+    const lineOf = (a: string) => String(lines.find((l) => sameAmount(l["amount"], a))?.["id"]);
     const account = await h.seed("Account", { name: "Acme Ltd" });
     const inv = await h.seed("Invoice", { invoice_number: "INV-97", account_id: account["id"], currency: "EUR", total: "1000.00", state: "sent" });
     const pay = await send(h.server, "POST", "/v1/payments", "key-admin", {
@@ -764,7 +769,7 @@ describe("a workspace's spread window (ADR-0519)", () => {
     const csv = `date,description,amount,reference,id\n2026-12-30,Acme Ltd,600.00,,W1\n${early},Acme Ltd,400.00,,W2\n`;
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: csv });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
-    const lineOf = (a: string) => String(lines.find((l) => l["amount"] === a)?.["id"]);
+    const lineOf = (a: string) => String(lines.find((l) => sameAmount(l["amount"], a))?.["id"]);
     const account = await h.seed("Account", { name: "Acme Ltd" });
     const inv = await h.seed("Invoice", { invoice_number: "INV-98", account_id: account["id"], currency: "EUR", total: "1000.00", state: "sent" });
     await send(h.server, "POST", "/v1/payments", "key-admin", {
@@ -833,7 +838,7 @@ describe("suggesting and recording a spread (ADR-0509)", () => {
     const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR" });
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: THREE });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
-    const lineOf = (a: string) => String(lines.find((l) => l["amount"] === a)?.["id"]);
+    const lineOf = (a: string) => String(lines.find((l) => sameAmount(l["amount"], a))?.["id"]);
     const account = await h.seed("Account", { name: "Acme Ltd" });
     const inv = await h.seed("Invoice", { invoice_number: "INV-77", account_id: account["id"], currency: "EUR", total: "1000.00", state: "sent" });
     const pay = await send(h.server, "POST", "/v1/payments", "key-admin", {
@@ -955,7 +960,7 @@ describe("several recorded payments making up one line (ADR-0510)", () => {
     const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR" });
     await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", { bankAccountId: bank.json["id"], format: "csv", content: ONE });
     const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
-    const lineOf = (a: string) => String(lines.find((l) => l["amount"] === a)?.["id"]);
+    const lineOf = (a: string) => String(lines.find((l) => sameAmount(l["amount"], a))?.["id"]);
     const account = await h.seed("Account", { name: "Acme Ltd" });
     const invA = await h.seed("Invoice", { invoice_number: "INV-A", account_id: account["id"], currency: "EUR", total: "300.00", state: "sent" });
     const invB = await h.seed("Invoice", { invoice_number: "INV-B", account_id: account["id"], currency: "EUR", total: "200.00", state: "sent" });

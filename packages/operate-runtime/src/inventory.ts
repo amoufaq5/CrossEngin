@@ -3,7 +3,7 @@ import type { Manifest } from "@crossengin/kernel/manifest";
 
 import { parseDecimal } from "./decimal.js";
 import { drainList, ReadCeilingExceeded } from "./list-drain.js";
-import { convertBalanced, rateWire } from "./money.js";
+import { convertBalanced, LEDGER_MONEY_SCALE, quantumOfCurrency, rateWire } from "./money.js";
 import { PostingRefused, type PostingPeriodConfig } from "./posting-period.js";
 import type { EntityRecord, EntityStore, ListFilter } from "./store.js";
 import {
@@ -11,7 +11,7 @@ import {
   createPostedEntry,
   entersState,
   resolveAccountId,
-  resolvePostingRate,
+  resolvePostingConversion,
   type PostingFxConfig,
   type WriteEffect,
   type WriteEffectInput,
@@ -40,13 +40,15 @@ import type { WriteGuard, WriteGuardInput } from "./write-guards.js";
  * The cost is that a purchase price different from standard lands in a variance account at receipt,
  * which is what a standard-cost ledger means.
  *
- * Quantities are exact at the entities' own scale (three decimals) and money at two; nothing here
- * passes through a double, which is ADR-0378's rule for the tax arithmetic applied to stock.
+ * Quantities are exact at the entities' own scale (three decimals) and money at the ledger's three,
+ * each amount rounded to its own currency's minor unit (ADR-0540) — the fils for KWD, the cent for
+ * USD; nothing here passes through a double, which is ADR-0378's rule for the tax arithmetic applied
+ * to stock.
  */
 
 export const QTY_SCALE = 3;
 const STD_SCALE = 4;
-const MONEY_SCALE = 2;
+const MONEY_SCALE = LEDGER_MONEY_SCALE;
 
 /** Item types that carry no stock: shipping or receiving one moves nothing and posts nothing. */
 export const NON_STOCK_ITEM_TYPES: readonly string[] = ["service"];
@@ -291,9 +293,14 @@ export function renderUnits(u: bigint, scale: number): string {
   return negative ? `-${body}` : body;
 }
 
-/** `price × quantity` in cents, where price is at `priceScale` units and quantity at three decimals. */
-export function extendedCents(priceUnits: bigint, qtyUnits: bigint, priceScale: number): bigint {
-  return divRound(priceUnits * qtyUnits, 10n ** BigInt(priceScale + QTY_SCALE - MONEY_SCALE));
+/**
+ * `price × quantity` in ledger units, rounded half away from zero to a whole `quantum` — the minor
+ * unit of the currency the price is in (`quantumOfCurrency`) — where price is at `priceScale` units
+ * and quantity at three decimals. One rounding, straight to the minor unit, so no figure is rounded
+ * twice.
+ */
+export function extendedCents(priceUnits: bigint, qtyUnits: bigint, priceScale: number, quantum: bigint): bigint {
+  return divRound(priceUnits * qtyUnits, 10n ** BigInt(priceScale + QTY_SCALE - MONEY_SCALE) * quantum) * quantum;
 }
 
 // ---- small readers ------------------------------------------------------------------------------
@@ -556,10 +563,10 @@ async function postEntry(
   const today = nowIso.slice(0, 10);
   const functional = new Map<PostingLine, { d: bigint; c: bigint; rate: number | string }>();
   for (const currency of byCurrency.keys()) {
-    const rate = await resolvePostingRate(input, c.fx, {}, currency, today, `the inventory posting ${number}`);
+    const conversion = await resolvePostingConversion(input, c.fx, {}, currency, today, `the inventory posting ${number}`);
     const group = kept.filter((l) => l.currency === currency);
-    const converted = convertBalanced(group.map((l) => ({ d: l.debit, c: l.credit })), rate);
-    group.forEach((l, i) => functional.set(l, { ...converted[i]!, rate: rateWire(rate) }));
+    const converted = convertBalanced(group.map((l) => ({ d: l.debit, c: l.credit })), conversion.rate, conversion.quantum);
+    group.forEach((l, i) => functional.set(l, { ...converted[i]!, rate: rateWire(conversion.rate) }));
   }
   const entry = await createPostedEntry(
     input,
@@ -699,7 +706,7 @@ async function postAdjustment(
   movementType: StockMovementType = "adjustment",
 ): Promise<void> {
   if (!item.stocked || item.std === null || item.std === 0n) return;
-  const value = extendedCents(item.std, delta, STD_SCALE);
+  const value = extendedCents(item.std, delta, STD_SCALE, quantumOfCurrency(item.currency));
   const accounts = await resolveAccounts(input, c);
   const posting = MOVEMENT_TYPE_POSTING[movementType].posting;
   if (posting !== "variance") {
@@ -932,8 +939,8 @@ export function goodsReceiptPostingEffect(config: InventoryConfig = {}): WriteEf
         ...stamp,
       });
       await applyStockDelta(input, r.item.id, warehouseId, r.qty, policy.allowNegativeStock, stamp);
-      atStandard += extendedCents(r.item.std ?? 0n, r.qty, STD_SCALE);
-      atOrder += extendedCents(r.price, r.qty, STD_SCALE);
+      atStandard += extendedCents(r.item.std ?? 0n, r.qty, STD_SCALE, quantumOfCurrency(currency));
+      atOrder += extendedCents(r.price, r.qty, STD_SCALE, quantumOfCurrency(currency));
     }
     const a = await resolveAccounts(input, config);
     await postEntry(
@@ -1039,8 +1046,8 @@ export function goodsReceiptCancellationEffect(config: InventoryConfig = {}): Wr
         ...stamp,
       });
       await applyStockDelta(input, p.item.id, warehouseId, -p.received, policy.allowNegativeStock, stamp);
-      atStandard += extendedCents(p.item.std ?? 0n, p.received, STD_SCALE);
-      atOrder += extendedCents(p.price, p.received, STD_SCALE);
+      atStandard += extendedCents(p.item.std ?? 0n, p.received, STD_SCALE, quantumOfCurrency(currency));
+      atOrder += extendedCents(p.price, p.received, STD_SCALE, quantumOfCurrency(currency));
     }
     const a = await resolveAccounts(input, config);
     await postEntry(
@@ -1137,7 +1144,7 @@ export function shipmentIssueEffect(config: InventoryConfig = {}): WriteEffect {
         updated_at: nowIso,
         ...actor,
       });
-      cogsByCurrency.set(i.item.currency, (cogsByCurrency.get(i.item.currency) ?? 0n) + extendedCents(i.item.std ?? 0n, i.qty, STD_SCALE));
+      cogsByCurrency.set(i.item.currency, (cogsByCurrency.get(i.item.currency) ?? 0n) + extendedCents(i.item.std ?? 0n, i.qty, STD_SCALE, quantumOfCurrency(i.item.currency)));
     }
     const a = await resolveAccounts(input, config);
     const lines2: PostingLine[] = [];
@@ -1169,7 +1176,8 @@ export function standardCostRevaluationEffect(config: InventoryConfig = {}): Wri
       "an item's stock levels",
     );
     let cents = 0n;
-    for (const l of levels) cents += extendedCents(after - before, toUnits(l["quantity_on_hand"], QTY_SCALE) ?? 0n, STD_SCALE);
+    const itemQuantum = quantumOfCurrency(str(input.after, "currency") ?? "USD");
+    for (const l of levels) cents += extendedCents(after - before, toUnits(l["quantity_on_hand"], QTY_SCALE) ?? 0n, STD_SCALE, itemQuantum);
     if (cents === 0n) return;
     const nowIso = nowOf(config);
     const actor = attributedToTrigger(input.after);
@@ -1379,13 +1387,14 @@ export function grniClearingEffect(config: InventoryConfig = {}): WriteEffect {
       "a bill's lines",
     );
     let cents = 0n;
+    const billQuantum = quantumOfCurrency(str(bill, "currency") ?? "USD");
     for (const bl of billLines) {
       const poLineId = str(bl, "purchase_order_line_id");
       if (poLineId === null) continue;
       const poLine = await input.store.get(input.tenantId, "PurchaseOrderLine", poLineId);
       const itemId = str(poLine, "item_id");
       if (poLine === null || itemId === null || !(await readItem(input, itemId)).stocked) continue;
-      cents += extendedCents(toUnits(poLine["unit_price"], STD_SCALE) ?? 0n, toUnits(bl["quantity"], QTY_SCALE) ?? 0n, STD_SCALE);
+      cents += extendedCents(toUnits(poLine["unit_price"], STD_SCALE) ?? 0n, toUnits(bl["quantity"], QTY_SCALE) ?? 0n, STD_SCALE, billQuantum);
     }
     if (cents === 0n) return;
     const nowIso = nowOf(config);

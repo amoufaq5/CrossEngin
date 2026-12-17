@@ -2,6 +2,7 @@ import { resolvedFieldNames } from "@crossengin/kernel/ddl";
 import type { Manifest } from "@crossengin/kernel";
 import {
   approveClassTransitions,
+  currencyMinorUnits,
   functionalCurrencyOf,
   isApproveClassTransition,
   parseDecimal,
@@ -635,7 +636,8 @@ export function depreciationPeriod(at: Date): { readonly key: string; readonly y
 }
 
 /**
- * One period's straight-line charge, in units at scale 2, or null when the asset is not
+ * One period's straight-line charge, in units at the functional currency's minor unit (the cost's
+ * own scale as given), or null when the asset is not
  * depreciating in that period.
  *
  * The convention is the first full month: an asset acquired in March is first charged for April,
@@ -746,6 +748,11 @@ export function depreciationPeriodFromKey(key: string): DepreciationPeriod {
 
 async function depreciationRun(run: Run): Promise<JobHandlerResult | null> {
   const period = depreciationPeriod(run.at);
+  // A charge is in the tenant's functional currency (the lines carry it) and is computed and rounded
+  // in that currency's minor unit (ADR-0540): a KWD ledger depreciates to the fils, a JPY one to the yen.
+  const settings = await run.settings.get(run.access.tenantId);
+  const currency = settings.defaults?.currency;
+  const moneyPlaces = currencyMinorUnits(currency ?? "USD");
   const assets = await readAll(run, "FixedAsset", [], "the fixed assets to depreciate");
   const eligible: EntityRecord[] = [];
   for (const asset of assets) {
@@ -756,7 +763,7 @@ async function depreciationRun(run: Run): Promise<JobHandlerResult | null> {
       run.tally.count(`method_unsupported_${method}`);
       continue;
     }
-    const cost = units(asset["acquisition_cost"], 2);
+    const cost = units(asset["acquisition_cost"], moneyPlaces);
     const life = asset["useful_life_months"];
     if (cost === null || typeof life !== "number" || str(asset, "acquisition_date") === null) {
       run.tally.count("missing_depreciation_basis");
@@ -822,8 +829,8 @@ async function depreciationRun(run: Run): Promise<JobHandlerResult | null> {
     for (const p of depreciationPeriodsDue(period, posted, drafts, windowPeriods)) {
       const amount = straightLineCharge({
         acquisitionDate: str(asset, "acquisition_date") as string,
-        cost: units(asset["acquisition_cost"], 2) as bigint,
-        salvage: units(asset["salvage_value"], 2) ?? 0n,
+        cost: units(asset["acquisition_cost"], moneyPlaces) as bigint,
+        salvage: units(asset["salvage_value"], moneyPlaces) ?? 0n,
         lifeMonths: asset["useful_life_months"] as number,
         year: p.year,
         month: p.month,
@@ -834,7 +841,6 @@ async function depreciationRun(run: Run): Promise<JobHandlerResult | null> {
   run.tally.count("charges_due", charges.length);
   if (charges.length === 0) return null;
 
-  const settings = await run.settings.get(run.access.tenantId);
   const expenseCode = settings.finance?.depreciationExpenseAccountCode;
   const accumulatedCode = settings.finance?.accumulatedDepreciationAccountCode;
   const expense = expenseCode === undefined ? null : await accountId(run, expenseCode);
@@ -848,8 +854,6 @@ async function depreciationRun(run: Run): Promise<JobHandlerResult | null> {
       false,
     );
   }
-  const currency = settings.defaults?.currency;
-
   for (const { asset, period: p, amount } of charges) {
     const stop = aborted(run);
     if (stop !== null) return stop;
@@ -880,7 +884,7 @@ async function depreciationRun(run: Run): Promise<JobHandlerResult | null> {
       "a depreciation entry's lines",
     );
     const has = new Set(lines.map((l) => str(l, "ledger_account_id")));
-    const value = renderUnits(amount, 2);
+    const value = renderUnits(amount, moneyPlaces);
     const wanted: readonly [string, Record<string, unknown>][] = [
       [expense, { debit: value, credit: "0" }],
       [accumulated, { debit: "0", credit: value }],
@@ -994,7 +998,11 @@ async function inventoryReorder(run: Run): Promise<JobHandlerResult | null> {
       description: str(item, "name") ?? itemId,
       quantity: renderUnits(qty, QTY_SCALE),
       unit_price: renderUnits(supplier.unitPrice, PRICE_SCALE),
-      line_total: renderUnits(mul(qty, QTY_SCALE, supplier.unitPrice, PRICE_SCALE, 2), 2),
+      // Rounded to the order currency's minor unit (ADR-0540): a fils for a KWD order.
+      line_total: renderUnits(
+        mul(qty, QTY_SCALE, supplier.unitPrice, PRICE_SCALE, currencyMinorUnits(supplier.currency)),
+        currencyMinorUnits(supplier.currency),
+      ),
     });
     groups.set(key, group);
   }
@@ -1004,7 +1012,8 @@ async function inventoryReorder(run: Run): Promise<JobHandlerResult | null> {
   for (const group of groups.values()) {
     const stop = aborted(run);
     if (stop !== null) return stop;
-    const subtotal = group.lines.reduce((s, l) => s + (units(l["line_total"], 2) ?? 0n), 0n);
+    const groupPlaces = currencyMinorUnits(group.currency);
+    const subtotal = group.lines.reduce((s, l) => s + (units(l["line_total"], groupPlaces) ?? 0n), 0n);
     // A previous attempt of this run may have created the header and not every line; finishing that
     // draft rather than opening a second is what makes the retry a retry.
     const reuse = openPos.find(
@@ -1020,8 +1029,8 @@ async function inventoryReorder(run: Run): Promise<JobHandlerResult | null> {
         vendor_id: group.vendor,
         order_date: today,
         currency: group.currency,
-        subtotal: renderUnits(subtotal, 2),
-        total: renderUnits(subtotal, 2),
+        subtotal: renderUnits(subtotal, groupPlaces),
+        total: renderUnits(subtotal, groupPlaces),
         notes: `Drafted by the reorder-point sweep ${marker}`,
       });
       if (po.kind === "refused" || po.record === null) {
@@ -1133,7 +1142,9 @@ async function salesOrderToInvoice(run: Run): Promise<JobHandlerResult | null> {
     );
   }
   const partial = fulfilled.length < lines.length || fulfilled.some((l) => (units(l["fulfilled_quantity"], QTY_SCALE) ?? 0n) < (units(l["quantity"], QTY_SCALE) ?? 0n));
-  const soTax = units(so["tax_total"], 2) ?? 0n;
+  // Every figure in the order's own currency's minor unit (ADR-0540).
+  const soPlaces = currencyMinorUnits(str(so, "currency") ?? "USD");
+  const soTax = units(so["tax_total"], soPlaces) ?? 0n;
   if (partial && soTax !== 0n) {
     // The order carries tax at the header only, with no rate on any line, so the share of it a
     // partial delivery owes is not recorded anywhere; apportioning it by value would invent a tax
@@ -1153,10 +1164,10 @@ async function salesOrderToInvoice(run: Run): Promise<JobHandlerResult | null> {
       description: str(l, "description") ?? `Line ${(i + 1).toString()}`,
       quantity: renderUnits(qty, QTY_SCALE),
       unit_price: renderUnits(price, PRICE_SCALE),
-      line_total: renderUnits(mul(qty, QTY_SCALE, price, PRICE_SCALE, 2), 2),
+      line_total: renderUnits(mul(qty, QTY_SCALE, price, PRICE_SCALE, soPlaces), soPlaces),
     };
   });
-  const subtotal = invoiceLines.reduce((s, l) => s + (units(l.line_total, 2) ?? 0n), 0n);
+  const subtotal = invoiceLines.reduce((s, l) => s + (units(l.line_total, soPlaces) ?? 0n), 0n);
   const tax = partial ? 0n : soTax;
 
   const marker = `[sales_order:${soId}]`;
@@ -1187,9 +1198,9 @@ async function salesOrderToInvoice(run: Run): Promise<JobHandlerResult | null> {
       account_id: accountIdOf,
       currency: str(so, "currency"),
       issue_date: isoDate(run.at),
-      subtotal: renderUnits(subtotal, 2),
-      tax_total: renderUnits(tax, 2),
-      total: renderUnits(subtotal + tax, 2),
+      subtotal: renderUnits(subtotal, soPlaces),
+      tax_total: renderUnits(tax, soPlaces),
+      total: renderUnits(subtotal + tax, soPlaces),
       notes: `Generated from sales order ${str(so, "so_number") ?? soId} ${marker}`,
     });
     if (created.kind === "refused" || created.record === null) {

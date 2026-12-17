@@ -141,6 +141,15 @@ describe("parseBankCsv", () => {
     expect(() => parseBankCsv("when,amount\n2026-04-03,5\n")).toThrow(/no date column/);
   });
 
+  it("reads a fils of a three-decimal currency, and refuses a line finer than its own currency (ADR-0540)", () => {
+    const kwd = parseBankCsv("date,amount,currency\n2026-12-10,150.145,KWD\n2026-12-11,-0.005,KWD\n");
+    expect(kwd.lines.map((l) => l.amount)).toEqual(["150.145", "-0.005"]);
+    expect(parseBankCsv("date,amount,currency\n2026-12-10,12.50,USD\n").lines.map((l) => l.amount)).toEqual(["12.50"]);
+    expect(() => parseBankStatement("csv", "date,amount,currency\n2026-12-10,10.005,USD\n")).toThrow(/finer than USD's 2 decimal places/);
+    expect(() => parseBankStatement("csv", "date,amount,currency\n2026-12-10,1.5,JPY\n")).toThrow(/finer than JPY's 0 decimal places/);
+    expect(() => parseBankCsv("date,amount\n2026-12-10,1.2345\n")).toThrow(/row 2.*decimal/);
+  });
+
   it("drops a line whose id repeats one earlier in the file, and counts it", () => {
     const s = parseBankStatement("csv", "date,amount,id\n2026-12-10,1,A\n2026-12-10,1,A\n");
     expect(s).toMatchObject({ duplicatesInFile: 1 });

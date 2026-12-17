@@ -1713,6 +1713,38 @@ mounted. `--allow-uncovered-settlement` does not waive it.
 - **Before a rollback**, remove `sampleDisbursementAccountCode` and `inventoryWriteOffAccountCode` from
   the tenant settings: the older binary's finance settings are strict and refuse the whole document.
 
+### Upgrading to three-decimal currencies (ADR-0540)
+
+Every money amount is now stored to three decimals and rounded to its **own** currency's ISO 4217
+minor unit: a fils for KWD, BHD, OMR, JOD, IQD, LYD and TND, a cent for USD, EUR, AED or SAR, a whole
+yen for JPY. The 53 money fields of the packs widen from `decimal(p, 2)` to `decimal(p + 1, 3)`.
+
+- **On `--store pg-columns`, run `column-schema` once as the database owner before the upgraded API
+  boots.** It widens every money column with `ALTER COLUMN … TYPE NUMERIC(p + 1, 3)`, which keeps every
+  value and cannot fail on any row, but rewrites each money table under an `ACCESS EXCLUSIVE` lock for
+  as long as that takes, so run it in a quiet window. Until it has run, the boot refuses, naming each
+  column (`NumericColumnsNarrowerThanPlanned`): serving a `NUMERIC(p, 2)` column would round a fils to
+  a cent on every write, silently. A tenant serving its own activated manifest has its own schema
+  widened by the per-tenant applier on its next activation or boot. `--store pg` needs nothing.
+- **Every money field in an API response gains a third decimal**: `"100.50"` reads `"100.500"`. The
+  value is the same; a client comparing amounts as strings must compare them as decimals. The OpenAPI
+  document marks each such field `x-crossengin-money`, and the console formats it at its currency's
+  own places.
+- **An amount finer than its currency is refused, not rounded**: a USD amount of `10.005` or a JPY
+  amount of `100.5` is `422 amount_finer_than_currency`. A stored JPY document carrying a fractional
+  yen will refuse to post or be edited until the amount is corrected; on `--store pg-columns` find
+  them with `SELECT id FROM public.invoice WHERE currency = 'JPY' AND total <> trunc(total)` (and
+  likewise for bills and payments).
+- **A `Currency` row must state ISO's decimal places.** Creating `KWD` with `decimal_places: 2`, or
+  changing an existing row's places away from ISO, is `422 currency_precision_mismatch`; an existing
+  row that disagrees is left alone and ignored — the platform rounds by ISO, not by the row.
+- **A three-decimal functional currency needs no other setting**: set `defaults.currency` in Settings
+  to `KWD` (or BHD, OMR, JOD). The starter chart is currency-agnostic. The ECB does not quote the Gulf
+  dinars, so `--fx-rates-source ecb` reports them as unquoted and their rates are entered by hand.
+- **Before a rollback on `--store pg-columns`**: the older binary plans `NUMERIC(p, 2)` and will not
+  narrow a column, and narrowing it by hand is lossy once a fils is stored, so take a dump before
+  upgrading.
+
 ### Before an upgrade that changes the schema
 
 - **Take a dump, because there is no down-migration.** That is a property of how `migrate` works

@@ -2,6 +2,7 @@ import { resolvedFields } from "@crossengin/kernel/ddl";
 import type { Manifest } from "@crossengin/kernel/manifest";
 
 import { parseDecimal } from "./decimal.js";
+import { moneyFinerThanLedger, moneyUnits, renderMoney } from "./money.js";
 import { drainList } from "./list-drain.js";
 import {
   PAYMENT_DIRECTION,
@@ -99,17 +100,14 @@ export function bankLineMatchWired(manifest: Manifest): boolean {
   );
 }
 
+/**
+ * A money value in ledger units (thousandths, ADR-0540), or null when it is no decimal or names an
+ * amount finer than the ledger holds — refused rather than rounded, as it was at two decimals.
+ * The name is the module's history: these were cents until money was stored to three decimals.
+ */
 function cents(value: unknown): bigint | null {
-  const d = parseDecimal(value);
-  if (d === null) return null;
-  let u = d.units;
-  if (d.scale < 2) u *= 10n ** BigInt(2 - d.scale);
-  else if (d.scale > 2) {
-    const div = 10n ** BigInt(d.scale - 2);
-    if (u % div !== 0n) return null;
-    u /= div;
-  }
-  return d.negative ? -u : u;
+  if (parseDecimal(value) === null || moneyFinerThanLedger(value)) return null;
+  return moneyUnits(value);
 }
 
 function changed(input: WriteGuardInput, fields: readonly string[]): boolean {
@@ -122,9 +120,7 @@ function mismatch(detail: string) {
 }
 
 function renderCents(c: bigint): string {
-  const neg = c < 0n;
-  const abs = neg ? -c : c;
-  return `${neg ? "-" : ""}${(abs / 100n).toString()}.${(abs % 100n).toString().padStart(2, "0")}`;
+  return renderMoney(c);
 }
 
 function holds(payment: Readonly<Record<string, unknown>>): boolean {

@@ -399,6 +399,7 @@ describe("computeLineTaxBreakdown with a self-assessed code", () => {
         ["rc", { rate: 19, label: "RC19", selfAssessed: true }],
         ["vat", { rate: 10, label: "VAT10" }],
       ]),
+      2,
     );
     expect(b.taxTotal).toBe(5);
     expect(b.withholdingTotal).toBe(0);

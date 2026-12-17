@@ -67,12 +67,12 @@ export const JOURNAL_LINE_ENTITY: Entity = {
     { name: "ledger_account_id", type: { kind: "reference", target: "LedgerAccount" }, required: true, indexed: true },
     { name: "cost_center_id", type: { kind: "reference", target: "CostCenter" }, indexed: true },
     { name: "description", type: { kind: "text", maxLength: 300 } },
-    { name: "debit", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true, default: { kind: "literal", value: 0 } },
-    { name: "credit", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true, default: { kind: "literal", value: 0 } },
+    { name: "debit", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
+    { name: "credit", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
     { name: "fx_rate", type: { kind: "decimal", precision: 20, scale: 10, min: 0 }, required: true, default: { kind: "literal", value: 1 } },
-    { name: "functional_debit", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true, default: { kind: "literal", value: 0 } },
-    { name: "functional_credit", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true, default: { kind: "literal", value: 0 } },
+    { name: "functional_debit", type: { kind: "decimal", precision: 17, scale: 3, money: "functional", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
+    { name: "functional_credit", type: { kind: "decimal", precision: 17, scale: 3, money: "functional", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
   ],
   indexes: [{ fields: ["journal_entry_id"] }, { fields: ["cost_center_id"] }],
 };
@@ -117,7 +117,7 @@ export const BANK_STATEMENT_LINE_ENTITY: Entity = {
     },
     { name: "booking_date", type: { kind: "date" }, required: true, indexed: true },
     { name: "value_date", type: { kind: "date" } },
-    { name: "amount", type: { kind: "decimal", precision: 16, scale: 2 }, required: true },
+    { name: "amount", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction" }, required: true },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
     { name: "description", type: { kind: "text", maxLength: 500 } },
     // Who paid or was paid. Often a company, and sometimes a person, so it is read by the roles
@@ -158,14 +158,14 @@ export const PAYMENT_ENTITY: Entity = {
     // `paymentAllocationGuard` (ADR-0468), which also refuses a negative `amount`.
     { name: "invoice_id", type: { kind: "reference", target: "Invoice" }, indexed: true },
     { name: "bill_id", type: { kind: "reference", target: "Bill" }, indexed: true },
-    { name: "amount", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true },
+    { name: "amount", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true },
     // Cash actually moved (reporting currency). When it differs from `amount`, the
     // gap is booked as realized FX gain/loss on settlement.
-    { name: "cash_amount", type: { kind: "decimal", precision: 16, scale: 2, min: 0 } },
+    { name: "cash_amount", type: { kind: "decimal", precision: 17, scale: 3, money: "functional", min: 0 } },
     // What the bank took (ADR-0505): kept from a receipt, or charged on top of a transfer out. The
     // `amount` still settles the document; the settlement posts the fee to bank charges and the net
     // to cash, so a fee-netted transfer clears its whole invoice and cash moves by what the bank says.
-    { name: "fee_amount", type: { kind: "decimal", precision: 16, scale: 2, min: 0 } },
+    { name: "fee_amount", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 } },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
     {
       name: "state",
@@ -208,7 +208,7 @@ export const PAYMENT_BANK_LINE_ENTITY: Entity = {
       indexed: true,
       unique: { scope: ["payment_id"] },
     },
-    { name: "amount", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true },
+    { name: "amount", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true },
   ],
 };
 
@@ -230,7 +230,7 @@ export const EXPENSE_ENTITY: Entity = {
       required: true,
       default: { kind: "literal", value: "other" },
     },
-    { name: "amount", type: { kind: "decimal", precision: 14, scale: 2, min: 0 }, required: true },
+    { name: "amount", type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 }, required: true },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
     {
       name: "state",
@@ -268,15 +268,15 @@ export const BILL_ENTITY: Entity = {
       default: { kind: "literal", value: "draft" },
       indexed: true,
     },
-    { name: "subtotal", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true, default: { kind: "literal", value: 0 } },
-    { name: "tax_total", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true, default: { kind: "literal", value: 0 } },
-    { name: "total", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true, default: { kind: "literal", value: 0 } },
+    { name: "subtotal", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
+    { name: "tax_total", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
+    { name: "total", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
     // Tax this business withholds from the vendor at recognition (credited to the
     // withholding-payable account; not part of `total`). Stamped by the recognition effect
     // from the lines' withholding TaxCodes; settlement and AP aging subtract it from `total`.
     // The same precision as `total`, because the stamp is written without validation.
-    { name: "withholding_total", type: { kind: "decimal", precision: 16, scale: 2, min: 0 } },
+    { name: "withholding_total", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 } },
     // Stamped by payment application when payments first cover the bill.
     { name: "paid_at", type: { kind: "datetime" } },
     // Foreign→functional rate captured at approval; period-close revaluation compares the
@@ -295,7 +295,7 @@ export const BILL_LINE_ENTITY: Entity = {
     { name: "description", type: { kind: "text", maxLength: 300 }, required: true },
     { name: "quantity", type: { kind: "decimal", precision: 16, scale: 3, min: 0 }, required: true, default: { kind: "literal", value: 1 } },
     { name: "unit_price", type: { kind: "decimal", precision: 14, scale: 4, min: 0 }, required: true },
-    { name: "amount", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true, default: { kind: "literal", value: 0 } },
+    { name: "amount", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
     // Optional per-line TaxCode: drives a per-code input-tax line in the bill's
     // recognition GL posting (VAT/GST breakdown).
     { name: "tax_code_id", type: { kind: "reference", target: "TaxCode" }, indexed: true },
@@ -323,7 +323,7 @@ export const WHT_CERTIFICATE_ENTITY: Entity = {
     { name: "account_id", type: { kind: "reference", target: "Account" }, indexed: true },
     // The authority/customer's certificate reference proving remittance.
     { name: "certificate_ref", type: { kind: "text", maxLength: 120 } },
-    { name: "amount", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true },
+    { name: "amount", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
     { name: "issue_date", type: { kind: "date" }, required: true, indexed: true },
     {

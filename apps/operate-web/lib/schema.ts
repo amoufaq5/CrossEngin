@@ -34,7 +34,16 @@ export interface UiFieldSchema {
    * would discard precision the server kept (more than half the shipped catalog's decimal fields
    * declare more digits than a double holds).
    */
-  readonly decimal?: { readonly precision: number; readonly scale: number };
+  readonly decimal?: {
+    readonly precision: number;
+    readonly scale: number;
+    /**
+     * Present on a money field (ADR-0540): `transaction` is in the record's own `currency` (or its
+     * document's), `functional` in the tenant's functional currency. The server's marker, so the
+     * console no longer guesses money from a field's name.
+     */
+    readonly money?: "transaction" | "functional";
+  };
 }
 
 /** Whether a form may hand this field's draft text to `Number()` before posting it. */
@@ -153,6 +162,8 @@ export interface UiSchema {
   readonly viewer?: UiViewer;
   readonly formatting?: UiFormatting;
   readonly features?: Readonly<Record<string, boolean>>;
+  /** Every ISO 4217 currency's minor unit, from the server (ADR-0540); absent from an older server. */
+  readonly currencyMinorUnits?: Readonly<Record<string, number>>;
 }
 
 let cache: UiSchema | null = null;
@@ -160,9 +171,16 @@ let inflight: Promise<UiSchema> | null = null;
 
 /** Module-level mirror of the tenant's formatting, so pure formatters can read it. */
 let activeFormatting: UiFormatting = {};
+/** Module-level mirror of the server's ISO 4217 minor units, so pure formatters can read it. */
+let activeMinorUnits: Readonly<Record<string, number>> | null = null;
 
 export function getActiveFormatting(): UiFormatting {
   return activeFormatting;
+}
+
+/** The server's ISO 4217 minor units, or null before the schema has loaded or from an older server. */
+export function getActiveMinorUnits(): Readonly<Record<string, number>> | null {
+  return activeMinorUnits;
 }
 
 export async function fetchSchema(): Promise<UiSchema> {
@@ -180,6 +198,7 @@ export async function fetchSchema(): Promise<UiSchema> {
     const schema = (await res.json()) as UiSchema;
     cache = schema;
     activeFormatting = schema.formatting ?? {};
+    activeMinorUnits = schema.currencyMinorUnits ?? null;
     return schema;
   })();
   try {

@@ -123,33 +123,33 @@ export const INVOICE_ENTITY: Entity = {
     { name: "booking_rate", type: { kind: "decimal", precision: 20, scale: 10, min: 0 } },
     {
       name: "subtotal",
-      type: { kind: "decimal", precision: 14, scale: 2, min: 0 },
+      type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 },
       required: true,
       default: { kind: "literal", value: 0 },
     },
     {
       name: "tax_total",
-      type: { kind: "decimal", precision: 14, scale: 2, min: 0 },
+      type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 },
       required: true,
       default: { kind: "literal", value: 0 },
     },
     {
       name: "total",
-      type: { kind: "decimal", precision: 14, scale: 2, min: 0 },
+      type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 },
       required: true,
       default: { kind: "literal", value: 0 },
     },
     // Tax withheld by the customer at recognition (a contra to AR; not part of `total`).
     // Stamped by the recognition effect from the lines' withholding TaxCodes; used to
     // prefill a WHT certificate's amount.
-    { name: "withholding_total", type: { kind: "decimal", precision: 14, scale: 2, min: 0 } },
+    { name: "withholding_total", type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 } },
     { name: "issue_date", type: { kind: "date" }, required: true },
     { name: "due_date", type: { kind: "date" }, required: true, indexed: true },
     { name: "sent_at", type: { kind: "datetime" } },
     { name: "paid_at", type: { kind: "datetime" } },
     // Optional partial-credit amount: when set below `total` and the invoice is
     // voided, the auto credit note (and its GL posting) are for this amount.
-    { name: "credit_amount", type: { kind: "decimal", precision: 14, scale: 2, min: 0 } },
+    { name: "credit_amount", type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 } },
     { name: "notes", type: { kind: "long_text" } },
   ],
   indexes: [{ fields: ["state", "due_date"] }],
@@ -192,7 +192,7 @@ export const INVOICE_LINE_ENTITY: Entity = {
     { name: "tax_code_id", type: { kind: "reference", target: "TaxCode" }, indexed: true },
     {
       name: "line_total",
-      type: { kind: "decimal", precision: 14, scale: 2, min: 0 },
+      type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 },
       required: true,
     },
   ],

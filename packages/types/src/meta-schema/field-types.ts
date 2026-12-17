@@ -26,12 +26,24 @@ const DecimalFieldSchema = z
     scale: z.number().int().nonnegative(),
     min: z.number().optional(),
     max: z.number().optional(),
+    /**
+     * That the field holds a money amount, and which currency it is in (ADR-0540): `transaction` is
+     * the record's own `currency` field (or, on a line, its document's), `functional` the tenant's
+     * functional currency. A money amount must be a whole number of its currency's ISO 4217 minor
+     * unit — a fils for KWD, a cent for USD, a yen for JPY — and the field is stored to three decimals
+     * so the finest of them fits; a value finer than its currency's minor unit is refused rather
+     * than rounded. Absent, the field is a plain decimal (a quantity, a percentage, a unit price).
+     */
+    money: z.enum(["transaction", "functional"]).optional(),
   })
   .refine((v) => v.scale <= v.precision, {
     message: "decimal field: scale must be <= precision",
   })
   .refine((v) => v.min === undefined || v.max === undefined || v.min <= v.max, {
     message: "decimal field: min must be <= max",
+  })
+  .refine((v) => v.money === undefined || v.scale >= 3, {
+    message: "decimal field: a money field must have scale of at least 3, the widest ISO 4217 minor unit",
   });
 
 const BooleanFieldSchema = z.object({ kind: z.literal("boolean") });

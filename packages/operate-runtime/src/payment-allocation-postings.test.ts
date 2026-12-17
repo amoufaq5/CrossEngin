@@ -195,9 +195,9 @@ describe("a bad row stored before the guard existed", () => {
     expect(await stateOf(h, "Payment", pay)).toBe("refunded");
     const after = await balances(h);
     // The settlement is reversed: AR is back to the invoice's 100 and the cash is gone.
-    expect(after["accounts_receivable"]).toBe(10000n);
+    expect(after["accounts_receivable"]).toBe(100000n); // ledger units, thousandths (ADR-0540)
     expect(after["cash"] ?? 0n).toBe(0n);
-    expect(after["accounts_receivable"]! - before["accounts_receivable"]!).toBe(10000n);
+    expect(after["accounts_receivable"]! - before["accounts_receivable"]!).toBe(100000n);
     expect(await stateOf(h, "Invoice", inv)).toBe("sent");
     expect(await stateOf(h, "Bill", bill)).toBe("approved");
   });
@@ -260,7 +260,7 @@ describe("a stored negative row counts nothing", () => {
     await completed(h, { direction: "outbound", bill_id: bill, amount: "50.00" }, h.call);
     await storedCompleted(h, { direction: "outbound", bill_id: bill, amount: "-50.00" });
     expect(errorOf(await h.call("bill.void", { params: { id: bill } }))).toEqual([409, "document_partly_settled"]);
-    expect((await balances(h))["accounts_payable"]).toBe(-15000n);
+    expect((await balances(h))["accounts_payable"]).toBe(-150000n);
   });
 });
 

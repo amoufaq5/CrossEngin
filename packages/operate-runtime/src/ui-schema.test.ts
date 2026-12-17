@@ -205,7 +205,16 @@ describe("buildUiSchema — decimal declarations", () => {
   it("advertises precision and scale on a decimal field, keeping a numeric input", () => {
     const total = entity("Invoice").fields.find((f) => f.name === "total")!;
     expect(total.input).toBe("number");
-    expect(total.decimal).toEqual({ precision: 14, scale: 2 });
+    // ADR-0540: a money column is stored at three decimals and says which currency it is in, so a
+    // client formats it at that currency's minor unit rather than at the stored scale.
+    expect(total.decimal).toEqual({ precision: 15, scale: 3, money: "transaction" });
+  });
+
+  it("sends every ISO currency's minor unit, so a client never formats a KWD amount at two places", () => {
+    const schema = buildUiSchema(buildErpCorePack(), new Date("2026-01-01T00:00:00Z"));
+    expect(schema.currencyMinorUnits["KWD"]).toBe(3);
+    expect(schema.currencyMinorUnits["USD"]).toBe(2);
+    expect(schema.currencyMinorUnits["JPY"]).toBe(0);
   });
 
   it("leaves an integer field without the marker, so a client can still post it as a number", () => {

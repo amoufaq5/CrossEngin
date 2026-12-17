@@ -58,19 +58,19 @@ export const PURCHASE_ORDER_ENTITY: Entity = {
     { name: "expected_date", type: { kind: "date" } },
     {
       name: "subtotal",
-      type: { kind: "decimal", precision: 16, scale: 2, min: 0 },
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 },
       required: true,
       default: { kind: "literal", value: 0 },
     },
     {
       name: "tax_total",
-      type: { kind: "decimal", precision: 16, scale: 2, min: 0 },
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 },
       required: true,
       default: { kind: "literal", value: 0 },
     },
     {
       name: "total",
-      type: { kind: "decimal", precision: 16, scale: 2, min: 0 },
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 },
       required: true,
       default: { kind: "literal", value: 0 },
     },
@@ -95,7 +95,7 @@ export const PURCHASE_ORDER_LINE_ENTITY: Entity = {
       required: true,
       default: { kind: "literal", value: 0 },
     },
-    { name: "line_total", type: { kind: "decimal", precision: 16, scale: 2, min: 0 }, required: true, default: { kind: "literal", value: 0 } },
+    { name: "line_total", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
   ],
   indexes: [{ fields: ["purchase_order_id"] }],
 };

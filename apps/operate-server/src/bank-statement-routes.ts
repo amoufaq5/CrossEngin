@@ -2,6 +2,8 @@ import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengi
 import type { Handler, HandlerOutput } from "@crossengin/api-gateway-runtime";
 import {
   BANK_LINE_HOLDING_STATES,
+  moneyFinerThanLedger,
+  moneyUnits,
   PAYMENT_FEE_FIELD,
   parseDecimal,
   paymentNetCents,
@@ -178,13 +180,13 @@ function route(
   };
 }
 
+/**
+ * A money value in ledger units (thousandths, ADR-0540), or null when it is no decimal or is finer
+ * than the ledger holds — refused rather than truncated, which is what this did at two decimals.
+ */
 function cents(value: unknown): bigint | null {
-  const d = parseDecimal(value);
-  if (d === null) return null;
-  let u = d.units;
-  if (d.scale < 2) u *= 10n ** BigInt(2 - d.scale);
-  else if (d.scale > 2) u /= 10n ** BigInt(d.scale - 2);
-  return d.negative ? -u : u;
+  if (parseDecimal(value) === null || moneyFinerThanLedger(value)) return null;
+  return moneyUnits(value);
 }
 
 function str(r: Rec | null | undefined, field: string): string | null {

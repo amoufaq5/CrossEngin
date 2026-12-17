@@ -16740,6 +16740,34 @@ while the handler tests passed. Verified live on both stores as `crossengin_app`
 Open: jobs and the starter-chart route still read the deployment's manifest, the lapsed 409 is
 undeclared in the API description, and one pack per company.
 
+**An amount is stored and posted in its own currency's minor unit (ADR-0540).** For the Gulf. The
+ledger's unit is the thousandth (`LEDGER_MONEY_SCALE = 3`) and every figure a posting computes is
+rounded to its **own** currency's ISO 4217 minor unit (`currency-minor-units.ts`; a quantum of
+`10^(3 − places)` ledger units: KWD 1, USD 10, JPY 1000), the transaction side to the document's and
+the functional side to the tenant's: recognition, the tax and withholding split, credit notes,
+settlement and realized FX, the bank fee leg and placement, revaluation, WHT clearing, remittance,
+inventory. ISO decides, not the `Currency` row: `decimal_places` other than ISO's is
+`422 currency_precision_mismatch`, CLF/UYW and codes with no minor unit stay
+`currency_precision_unsupported`, an unknown code keeps 2. `decimal` gains
+`money: "transaction" | "functional"`; the packs' 53 money fields go from `(p, 2)` to `(p + 1, 3)` and
+are marked, and `moneyMinorUnitGuard` plus `requireWholeMinorUnits` at every posting boundary refuse
+an amount finer than its currency (`422 amount_finer_than_currency`, never rounded).
+`APPLIED_PAYMENT_EPSILON` is deleted: coverage is exact, so a KWD invoice one fils short stays open.
+The wire renders a money field at its scale (`"100.500"`), OpenAPI marks it `x-crossengin-money`, and
+the `UiSchema`'s `currencyMinorUnits` lets the console format at each currency's places. On
+`pg-columns` the owner's `column-schema` and the per-tenant applier widen money columns losslessly
+(`numeric-widening.ts`), and a verifying boot refuses `NumericColumnsNarrowerThanPlanned` rather than
+round a fils on write — measured live, a `NUMERIC(16,2)` column stores `10.125` as `10.13` with no
+error. Verified live on PG 16 as `crossengin_app` on both stores: a KWD-functional tenant's invoice of
+155.149 with 5% VAT and 10% withholding posts AR 150.145 / WHT 5.004 / revenue 150.144 / tax 5.005,
+a part payment, a one-fils-short payment, a settling payment and its refund age to 100.100 / 0.001 /
+0 / 100.100, and a USD-functional tenant's KWD invoice books 487.97 and revalues by 5.00, every entry
+balancing in both currencies; a populated narrowed database is refused, widened and keeps `100.50` as
+`100.500`. The console's bank split editor counted hundredths and read a three-decimal line as zero;
+it counts thousandths now. Open: the Architect is not taught the `money` marker, the form does not
+step at a currency's places, the ECB quotes no Gulf dinar, stored fractional-yen documents are not
+found, and bank-module identifiers named `*Cents` now hold thousandths.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16763,7 +16791,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 517 records; 438 Accepted, 79 Proposed (the
+title or status change cannot drift. 518 records; 439 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

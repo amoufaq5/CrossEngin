@@ -16,7 +16,8 @@ const line = (id: string, cents: bigint, date = "2026-03-10", extra: Partial<Spr
   reference: null,
   bookingDate: date,
   bankAccountId: "acct-1",
-  remainingCents: cents,
+  // Cents in these fixtures; the suggestion reads ledger units (thousandths, ADR-0540).
+  remainingCents: cents * 10n,
   narrative: "",
   ...extra,
 });
@@ -25,7 +26,7 @@ const payment = (id: string, cents: bigint, extra: Partial<SpreadPayment> = {}):
   paymentId: id,
   paymentNumber: `PAY-${id}`,
   reference: null,
-  unrecordedCents: cents,
+  unrecordedCents: cents * 10n,
   recordsLines: new Set<string>(),
   ...extra,
 });

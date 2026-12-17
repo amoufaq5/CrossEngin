@@ -10,7 +10,8 @@ const doc = (id: string, outstanding: string, party: string | null = "acme", due
   documentType: "invoice",
   documentId: id,
   number: `INV-${id}`,
-  outstandingCents: BigInt(outstanding.replace(".", "")),
+  // A two-decimal amount as ledger units (thousandths, ADR-0540).
+  outstandingCents: BigInt(outstanding.replace(".", "")) * 10n,
   dueDate: due,
   partyId: party,
 });
@@ -19,7 +20,7 @@ describe("suggestBankMatches", () => {
   it("finds one party's documents that add up to the line, and not a coincidental sum across parties", () => {
     const { suggestions } = suggestBankMatches({
       inbound: true,
-      remainingCents: 30000n,
+      remainingCents: 300000n,
       narrative: "transfer",
       documents: [doc("A", "100.00"), doc("B", "200.00"), doc("C", "100.00", "other"), doc("D", "50.00", "other")],
     });
@@ -35,7 +36,7 @@ describe("suggestBankMatches", () => {
   it("puts documents the line names first, whoever they belong to", () => {
     const { suggestions } = suggestBankMatches({
       inbound: true,
-      remainingCents: 30000n,
+      remainingCents: 300000n,
       narrative: "INV-X INV-Y",
       documents: [doc("A", "100.00"), doc("B", "200.00"), doc("X", "120.00", "p1"), doc("Y", "180.00", "p2")],
     });
@@ -44,23 +45,23 @@ describe("suggestBankMatches", () => {
   });
 
   it("reads a short receipt as a fee the bank kept, and a long payment out as one it charged", () => {
-    const inbound = suggestBankMatches({ inbound: true, remainingCents: 9800n, narrative: "", documents: [doc("A", "100.00")] });
+    const inbound = suggestBankMatches({ inbound: true, remainingCents: 98000n, narrative: "", documents: [doc("A", "100.00")] });
     expect(inbound.suggestions[0]).toMatchObject({ kind: "fee_netted", fee: "2.00", allocations: [{ amount: "100.00" }] });
     const outbound = suggestBankMatches({
       inbound: false,
-      remainingCents: 10200n,
+      remainingCents: 102000n,
       narrative: "",
       documents: [{ ...doc("B", "100.00"), documentType: "bill" }],
     });
     expect(outbound.suggestions[0]).toMatchObject({ kind: "fee_netted", fee: "2.00", allocations: [{ amount: "100.00" }] });
     // More than 3% short is not a plausible fee and is not offered as one.
-    expect(suggestBankMatches({ inbound: true, remainingCents: 9600n, narrative: "", documents: [doc("A", "100.00")] }).suggestions).toEqual([]);
+    expect(suggestBankMatches({ inbound: true, remainingCents: 96000n, narrative: "", documents: [doc("A", "100.00")] }).suggestions).toEqual([]);
   });
 
   it("applies a line short of the named documents to them in due order, the last in part", () => {
     const { suggestions } = suggestBankMatches({
       inbound: true,
-      remainingCents: 25000n,
+      remainingCents: 250000n,
       narrative: "Payment INV-A INV-B",
       documents: [doc("B", "200.00", "acme", "2026-12-30"), doc("A", "100.00", "acme", "2026-12-01")],
     });
@@ -72,7 +73,7 @@ describe("suggestBankMatches", () => {
   });
 
   it("says what is left when the named documents do not explain the whole line", () => {
-    const { suggestions } = suggestBankMatches({ inbound: true, remainingCents: 50000n, narrative: "INV-A", documents: [doc("A", "100.00")] });
+    const { suggestions } = suggestBankMatches({ inbound: true, remainingCents: 500000n, narrative: "INV-A", documents: [doc("A", "100.00")] });
     expect(suggestions[0]).toMatchObject({ kind: "split", leftOver: "400.00", namedByLine: true });
   });
 

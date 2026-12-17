@@ -209,6 +209,20 @@ describe("diffTenantSchema", () => {
     );
   });
 
+  it("applies a money column widened to a finer scale rather than blocking on it (ADR-0540)", () => {
+    const narrow = WIDGET_LIVE.map((c) => (c.column === "price" ? { ...c, formattedType: "numeric(11,1)" } : c));
+    const changes = diffTenantSchema(planOf(), NO_JOINS, live("widget", narrow));
+    const change = changes.find((c) => c.kind === "numeric_widening");
+    expect(change?.blocking).toBe(false);
+    expect(change?.sql).toBe(`ALTER TABLE "${SCHEMA}"."widget" ALTER COLUMN "price" TYPE NUMERIC(12, 2);`);
+    expect(blockingChanges(changes)).toEqual([]);
+    // Narrower in its integer digits as well is not lossless, and stays a blocking type change.
+    const lossy = WIDGET_LIVE.map((c) => (c.column === "price" ? { ...c, formattedType: "numeric(14,1)" } : c));
+    const kinds = diffTenantSchema(planOf(), NO_JOINS, live("widget", lossy)).map((c) => c.kind);
+    expect(kinds).toContain("column_type_change");
+    expect(kinds).not.toContain("numeric_widening");
+  });
+
   it("blocks a field newly classified for encryption, since the rows are still plaintext", () => {
     const plaintext = WIDGET_LIVE.map((c) => (c.column === "mrn" ? { ...c, formattedType: "text" } : c));
     const changes = diffTenantSchema(planOf(), NO_JOINS, live("widget", plaintext));

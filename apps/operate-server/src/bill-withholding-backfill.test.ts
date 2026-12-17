@@ -135,8 +135,8 @@ describe("deriveBillWithholding", () => {
     const d = deriveBillWithholding({ total: "100.00", currency: "USD", lines: recognitionLines() });
     expect(d).toEqual({
       kind: "derived",
-      withholdingUnits: 1000n,
-      controlUnits: 9000n,
+      withholdingUnits: 10000n,
+      controlUnits: 90000n,
       controlLineId: "jl_ap",
       withholdingLineIds: ["jl_wht"],
     });
@@ -148,7 +148,7 @@ describe("deriveBillWithholding", () => {
       currency: "USD",
       lines: [line({ id: "jl_wht", description: WHT, credit: 100 })],
     });
-    expect(d).toMatchObject({ kind: "derived", withholdingUnits: 10000n, controlLineId: null });
+    expect(d).toMatchObject({ kind: "derived", withholdingUnits: 100000n, controlLineId: null });
   });
 
   it("matches a legacy withholding line by description, whatever account it was posted to", () => {
@@ -158,7 +158,7 @@ describe("deriveBillWithholding", () => {
     );
     expect(deriveBillWithholding({ total: 100, currency: "USD", lines })).toMatchObject({
       kind: "derived",
-      withholdingUnits: 1000n,
+      withholdingUnits: 10000n,
     });
   });
 
@@ -169,8 +169,8 @@ describe("deriveBillWithholding", () => {
     ];
     expect(deriveBillWithholding({ total: "100.00", currency: "EUR", lines })).toMatchObject({
       kind: "derived",
-      withholdingUnits: 1000n,
-      controlUnits: 9000n,
+      withholdingUnits: 10000n,
+      controlUnits: 90000n,
     });
   });
 
@@ -201,8 +201,8 @@ describe("deriveBillWithholding", () => {
     ];
     expect(deriveBillWithholding({ total: "100.00", currency: "USD", lines })).toEqual({
       kind: "derived",
-      withholdingUnits: 1000n,
-      controlUnits: 9000n,
+      withholdingUnits: 10000n,
+      controlUnits: 90000n,
       controlLineId: "jl_ap",
       withholdingLineIds: ["jl_wht"],
     });
@@ -217,8 +217,8 @@ describe("deriveBillWithholding", () => {
     ];
     expect(deriveBillWithholding({ total: "100.00", currency: "USD", lines })).toEqual({
       kind: "derived",
-      withholdingUnits: 1000n,
-      controlUnits: 9000n,
+      withholdingUnits: 10000n,
+      controlUnits: 90000n,
       controlLineId: "jl_ap",
       withholdingLineIds: ["jl_wht_a", "jl_wht_b"],
     });
@@ -227,16 +227,16 @@ describe("deriveBillWithholding", () => {
 
 describe("compareStoredWithholding and classifyCoverage", () => {
   it("treats an unreadable stored value as a disagreement and never as absent", () => {
-    expect(compareStoredWithholding(undefined, 1000n)).toBe("absent");
-    expect(compareStoredWithholding(null, 1000n)).toBe("absent");
-    expect(compareStoredWithholding("10.00", 1000n)).toBe("equal");
-    expect(compareStoredWithholding(10, 1000n)).toBe("equal");
-    expect(compareStoredWithholding("9.99", 1000n)).toBe("disagrees");
-    expect(compareStoredWithholding("n/a", 1000n)).toBe("disagrees");
+    expect(compareStoredWithholding(undefined, 10000n)).toBe("absent");
+    expect(compareStoredWithholding(null, 10000n)).toBe("absent");
+    expect(compareStoredWithholding("10.00", 10000n)).toBe("equal");
+    expect(compareStoredWithholding(10, 10000n)).toBe("equal");
+    expect(compareStoredWithholding("9.99", 10000n)).toBe("disagrees");
+    expect(compareStoredWithholding("n/a", 10000n)).toBe("disagrees");
   });
 
   it("classifies the four coverage outcomes against total less withholding", () => {
-    const base = { totalUnits: 10000n, withholdingUnits: 1000n };
+    const base = { totalUnits: 100000n, withholdingUnits: 10000n };
     expect(classifyCoverage({ ...base, applied: 50, state: "approved" })).toEqual({
       kind: "still_open",
       owed: "90.00",

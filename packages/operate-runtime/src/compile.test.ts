@@ -1411,7 +1411,7 @@ describe("compileOperateServer — lifecycle state moves only through transition
     const id = String(r.body["id"]);
     const same = await callOperation(compiled, "bill.update", { id }, { state: "draft", total: "110.00", subtotal: "110.00" });
     expect(same.status).toBe(200);
-    expect(same.body["total"]).toBe("110.00");
+    expect(same.body["total"]).toBe("110.000"); // money is stored to three decimals (ADR-0540)
   });
 
   it("answers ahead of the coverage guard for a PATCH into paid, with the route that exists", async () => {

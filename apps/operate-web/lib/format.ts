@@ -1,4 +1,4 @@
-import { getActiveFormatting, type UiFieldSchema, type UiFormatting } from "@/lib/schema";
+import { getActiveFormatting, getActiveMinorUnits, type UiFieldSchema, type UiFormatting } from "@/lib/schema";
 
 export function titleCase(value: string): string {
   return value
@@ -12,8 +12,37 @@ const NUMBER_LOCALE: Record<string, string> = {
   "1 234,56": "fr-FR",
 };
 
-/** The fraction digits every ledger amount column declares — what a number with no text of its own is shown at. */
+/**
+ * What a number with no text of its own (a report total) is padded to when its currency is unknown:
+ * the two places every amount had before money was stored to three (ADR-0540).
+ */
 const LEDGER_MONEY_SCALE = 2;
+
+/** The decimals a currency's amounts carry — its ISO 4217 minor unit, from the server — or null when unknown. */
+export function currencyMinorUnits(currency: string | null | undefined): number | null {
+  if (typeof currency !== "string" || currency === "") return null;
+  const table = getActiveMinorUnits();
+  if (table === null) return null;
+  return table[currency.toUpperCase()] ?? 2;
+}
+
+/**
+ * Decimal text at a currency's minor unit (ADR-0540): `10.500` USD shows `10.50`, `10.525` KWD stays
+ * `10.525`, `1050.000` JPY shows `1050`. Only zeros are ever dropped, so a value carrying a digit
+ * finer than its currency allows (which the server refuses to store) is shown as it is rather than
+ * rounded into something it is not. With no currency known, trailing zeros past two places are
+ * dropped, which spells every two-decimal amount exactly as before.
+ */
+function atMinorUnit(text: string, minorUnits: number | null): string {
+  const point = text.indexOf(".");
+  if (point < 0) return minorUnits === null || minorUnits === 0 ? text : `${text}.${"0".repeat(minorUnits)}`;
+  const whole = text.slice(0, point);
+  let frac = text.slice(point + 1);
+  const keep = minorUnits ?? LEDGER_MONEY_SCALE;
+  while (frac.length > keep && frac.endsWith("0")) frac = frac.slice(0, -1);
+  if (minorUnits !== null && frac.length < minorUnits) frac = frac.padEnd(minorUnits, "0");
+  return frac === "" ? whole : `${whole}.${frac}`;
+}
 
 function separators(fmt: UiFormatting): { group: string; decimal: string } {
   if (fmt.numberFormat === "1234.56") return { group: "", decimal: "." };
@@ -79,8 +108,17 @@ export function functionalCurrency(): string | null {
  * `cash_amount` (the base-currency cash the settlement posts as such). Labelling those with the
  * record's currency put `EUR` beside a USD figure.
  */
-export function moneyFieldCurrency(fieldName: string, recordCurrency: unknown): string | null {
-  if (fieldName.startsWith("functional_") || fieldName === "cash_amount") return functionalCurrency();
+export function moneyFieldCurrency(
+  fieldName: string,
+  recordCurrency: unknown,
+  field?: UiFieldSchema,
+): string | null {
+  // The server's marker when it sends one (ADR-0540); the old name rule for an older server.
+  const functional =
+    field?.decimal?.money !== undefined
+      ? field.decimal.money === "functional"
+      : fieldName.startsWith("functional_") || fieldName === "cash_amount";
+  if (functional) return functionalCurrency();
   return typeof recordCurrency === "string" && recordCurrency !== "" ? recordCurrency : null;
 }
 
@@ -113,7 +151,12 @@ const NOT_MONEY_NAME = /(_pct|percent|hours|days|quantity|qty|rate|weight|probab
  * fix, and it is a schema decision.
  */
 export function isMoneyField(field: UiFieldSchema): boolean {
-  return field.decimal !== undefined && MONEY_NAME.test(field.name) && !NOT_MONEY_NAME.test(field.name);
+  if (field.decimal === undefined) return false;
+  // The manifest's own marker (ADR-0540), which a server sending `currencyMinorUnits` also sends on
+  // every money field — so the name guess below is the fallback for an older server only.
+  if (field.decimal.money !== undefined) return true;
+  if (getActiveMinorUnits() !== null) return false;
+  return MONEY_NAME.test(field.name) && !NOT_MONEY_NAME.test(field.name);
 }
 
 /**
@@ -128,7 +171,7 @@ export function formatCell(value: unknown, kind?: string, currency?: string | nu
   if (kind === "money") {
     const text = moneyText(value);
     if (text === null) return String(value);
-    const grouped = groupDecimalText(text, fmt);
+    const grouped = groupDecimalText(atMinorUnit(text, currencyMinorUnits(currency)), fmt);
     return typeof currency === "string" && currency !== "" ? `${grouped} ${currency}` : grouped;
   }
   if (kind === "date") {
