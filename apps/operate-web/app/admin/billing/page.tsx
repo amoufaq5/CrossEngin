@@ -18,11 +18,13 @@ import {
   type ModuleBillingSummary,
 } from "@/lib/module-billing";
 import { classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
+import { formatCount } from "@/lib/format";
+import { tr, trn, uiIntlTag } from "@/lib/i18n";
 
 type Badge = { label: string; className: string };
 
 function statusBadge(status: string | null): Badge {
-  if (status === null) return { label: "No subscription", className: "bg-surface-soft text-ink-muted" };
+  if (status === null) return { label: tr("adminBilling.noSubscription"), className: "bg-surface-soft text-ink-muted" };
   switch (status) {
     case "active":
     case "trialing":
@@ -35,8 +37,8 @@ function statusBadge(status: string | null): Badge {
 }
 
 function usageLabel(u: EntityUsage, cap: number | null): string {
-  const used = `${u.overflow ? `${u.used.toLocaleString()}+` : u.used.toLocaleString()}`;
-  return cap === null ? `${used} records` : `${used} of ${cap.toLocaleString()}`;
+  const used = u.overflow ? `${formatCount(u.used)}+` : formatCount(u.used);
+  return cap === null ? tr("adminBilling.usedRecords", { used }) : tr("adminBilling.usedOfCap", { used, cap: formatCount(cap) });
 }
 
 function UsageMeter({ usage }: { usage: TenantUsage }) {
@@ -44,9 +46,9 @@ function UsageMeter({ usage }: { usage: TenantUsage }) {
   const rows = [...usage.entities].sort((a, b) => b.used - a.used);
   return (
     <div className="rounded-xl border border-line bg-white p-5">
-      <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">Usage</div>
+      <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("adminBilling.usage")}</div>
       {rows.length === 0 ? (
-        <div className="mt-2 text-sm text-ink-muted">No entities to report.</div>
+        <div className="mt-2 text-sm text-ink-muted">{tr("adminBilling.noEntitiesReport")}</div>
       ) : (
         <div className="mt-3 space-y-3">
           {rows.map((u) => {
@@ -158,8 +160,8 @@ export default function BillingPage() {
         // 409 = the tenant has no Stripe customer (offline/manual); explain rather than fail loudly.
         setPortalError(
           msg.startsWith("409")
-            ? "No billing account is linked to this workspace."
-            : "Could not open the billing portal. Try again shortly.",
+            ? tr("adminBilling.noBillingAccountLinkedWorkspace")
+            : tr("adminBilling.couldNotOpenBillingPortal"),
         );
         setPortalBusy(false);
       });
@@ -209,24 +211,19 @@ export default function BillingPage() {
 
   return (
     <>
-      <Topbar title="Billing & plan" subtitle="Your workspace subscription" />
+      <Topbar title={tr("adminBilling.billingPlan")} subtitle={tr("adminBilling.yourWorkspaceSubscription")} />
       <div className="px-8 py-6">
-        {loading && <p className="text-sm text-ink-muted">Loading subscription…</p>}
+        {loading && <p className="text-sm text-ink-muted">{tr("adminBilling.loadingSubscription")}</p>}
 
         {inactive && (
-          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">
-            This workspace&apos;s subscription is inactive. Contact an administrator to restore access.
-          </div>
+          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">{tr("adminBilling.workspaceSSubscriptionInactiveContact")}</div>
         )}
 
         {/* Names no flag on purpose: this page is shown to every signed-in user, none of whom can
             act on one, and the Stripe source gates every request of a tenant with no subscription
             row — a remedy this sentence must not invite. */}
         {unserved && (
-          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">
-            This deployment has no subscription source configured, so no plan applies to this workspace
-            and nothing is limited by one. There is no plan or usage to show.
-          </div>
+          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">{tr("adminBilling.deploymentHasNoSubscriptionSource")}</div>
         )}
 
         {moduleSummary !== null && (
@@ -241,9 +238,7 @@ export default function BillingPage() {
         )}
 
         {error && (
-          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
-            Could not load your subscription: {error}
-          </div>
+          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{trn("adminBilling.couldNotLoadYourSubscription", { error })}</div>
         )}
 
         {data && !inactive && !error && badge && (
@@ -251,7 +246,7 @@ export default function BillingPage() {
             <div className="rounded-xl border border-line bg-white p-5">
               <div className="flex items-center justify-between gap-4">
                 <div>
-                  <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">Status</div>
+                  <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("common.status")}</div>
                   <span
                     className={`mt-1 inline-block rounded-full px-2.5 py-0.5 text-sm font-medium capitalize ${badge.className}`}
                   >
@@ -265,7 +260,7 @@ export default function BillingPage() {
                     disabled={portalBusy}
                     className="rounded-lg border border-line bg-surface-soft px-3 py-1.5 text-sm font-medium text-ink-muted hover:text-ink disabled:opacity-60"
                   >
-                    {portalBusy ? "Opening…" : "Manage billing"}
+                    {portalBusy ? tr("adminBilling.opening") : tr("common.manageBilling")}
                   </button>
                   {portalError && <span className="text-xs text-red-600">{portalError}</span>}
                 </div>
@@ -274,13 +269,13 @@ export default function BillingPage() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="rounded-xl border border-line bg-white p-5">
-                <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">Plan</div>
+                <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("adminBilling.plan")}</div>
                 <div className="mt-1 text-base font-bold text-ink">{data.planId ?? "—"}</div>
               </div>
               <div className="rounded-xl border border-line bg-white p-5">
-                <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">Records per entity</div>
+                <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("adminBilling.recordsPerEntity")}</div>
                 <div className="mt-1 text-base font-bold text-ink">
-                  {data.maxRecordsPerEntity === null ? "Unlimited" : data.maxRecordsPerEntity.toLocaleString()}
+                  {data.maxRecordsPerEntity === null ? tr("adminBilling.unlimited") : data.maxRecordsPerEntity.toLocaleString(uiIntlTag())}
                 </div>
               </div>
             </div>
@@ -288,9 +283,9 @@ export default function BillingPage() {
             {usage && <UsageMeter usage={usage} />}
 
             <div className="rounded-xl border border-line bg-white p-5">
-              <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">Features</div>
+              <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("adminBilling.features")}</div>
               {data.features.length === 0 ? (
-                <div className="mt-2 text-sm text-ink-muted">No plan features listed.</div>
+                <div className="mt-2 text-sm text-ink-muted">{tr("adminBilling.noPlanFeaturesListed")}</div>
               ) : (
                 <div className="mt-2 flex flex-wrap gap-2">
                   {data.features.map((f) => (

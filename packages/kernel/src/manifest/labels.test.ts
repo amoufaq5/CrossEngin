@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  derivedEnglishLabel,
+  entityPluralWords,
+  fieldLabelKeys,
+  manifestLabel,
+  manifestLabelKeys,
+  moduleLabelKey,
+  pickManifestLocale,
+  valueLabelKeys,
+} from "./labels.js";
+import type { Manifest } from "./types.js";
+
+const i18n = {
+  defaultLocale: "en",
+  supportedLocales: ["en", "ar"],
+  rtlLocales: ["ar"],
+  defaultCurrency: "USD",
+  defaultTimezone: "UTC",
+  translations: {
+    en: { "field.status": "Status", "entity.Invoice.field.status": "Invoice status" },
+    ar: { "field.status": "الحالة", "entity.Invoice.field.status": "حالة الفاتورة", "value.draft": "مسودة" },
+  },
+} as unknown as Manifest["i18n"];
+
+describe("label keys", () => {
+  it("look up the entity-specific key before the generic one", () => {
+    expect(fieldLabelKeys("Invoice", "status")).toEqual(["entity.Invoice.field.status", "field.status"]);
+    expect(valueLabelKeys("Invoice", "status", "draft")).toEqual(["entity.Invoice.field.status.value.draft", "value.draft"]);
+    expect(manifestLabel({ i18n }, "ar", fieldLabelKeys("Invoice", "status"), "Status")).toBe("حالة الفاتورة");
+    expect(manifestLabel({ i18n }, "ar", fieldLabelKeys("Bill", "status"), "Status")).toBe("الحالة");
+  });
+
+  it("fall back to the derived English, never another language or the key", () => {
+    expect(manifestLabel({ i18n }, "ar", fieldLabelKeys("Bill", "due_date"), "Due Date")).toBe("Due Date");
+    expect(manifestLabel({ i18n }, "fr", ["field.status"], "Status")).toBe("Status");
+    expect(manifestLabel({ i18n: undefined }, "ar", ["field.status"], "Status")).toBe("Status");
+  });
+
+  it("derive the English the console always showed", () => {
+    expect(derivedEnglishLabel("entity.PurchaseOrder")).toBe(entityPluralWords("PurchaseOrder"));
+    expect(derivedEnglishLabel("entity.PurchaseOrder.singular")).toBe("Purchase Order");
+    expect(derivedEnglishLabel("field.due_date")).toBe("Due Date");
+    expect(derivedEnglishLabel("entity.Invoice.transition.mark_paid")).toBe("Mark Paid");
+    expect(derivedEnglishLabel("module.sales-crm")).toBeNull();
+    expect(moduleLabelKey("Sales & CRM")).toBe("module.sales-crm");
+  });
+});
+
+describe("pickManifestLocale", () => {
+  it("answers exactly, then by base language, then the default", () => {
+    expect(pickManifestLocale({ i18n }, "ar")).toBe("ar");
+    expect(pickManifestLocale({ i18n }, "ar-AE")).toBe("ar");
+    expect(pickManifestLocale({ i18n }, "fr")).toBe("en");
+    expect(pickManifestLocale({ i18n }, undefined)).toBe("en");
+    expect(pickManifestLocale({ i18n: undefined }, "ar")).toBe("en");
+  });
+});
+
+describe("manifestLabelKeys", () => {
+  it("names every entity, field, enum value, transition, department and role", () => {
+    const manifest = {
+      entities: [
+        {
+          name: "Invoice",
+          module: "Finance",
+          fields: [
+            { name: "status", type: { kind: "enum", values: ["draft", "sent"] } },
+            { name: "total", type: { kind: "decimal", precision: 18, scale: 2 } },
+          ],
+        },
+      ],
+      workflows: { w: { kind: "entityLifecycle", transitions: [{ name: "send" }] } },
+      roles: { clerk: {} },
+    } as unknown as Manifest;
+    expect(manifestLabelKeys(manifest)).toEqual([
+      "entity.Invoice",
+      "entity.Invoice.singular",
+      "field.status",
+      "field.total",
+      "module.finance",
+      "role.clerk.description",
+      "transition.send",
+      "value.draft",
+      "value.sent",
+    ]);
+  });
+});

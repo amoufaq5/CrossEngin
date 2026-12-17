@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { REFUSAL_CATALOG, type RefusalFields } from "./refusal-catalog";
-import { explainRefusal, explainRequestBody, refusalFacts } from "./refusal-explain";
+import { REFUSAL_CATALOG_AR } from "./refusal-catalog-ar";
+import { explainRefusal, explainRequestBody, refusalFacts, REFUSAL_CATALOGS } from "./refusal-explain";
 import { ApiError } from "./request-failure";
 
 const render = (t: string | ((f: RefusalFields) => string), f: RefusalFields): string => (typeof t === "string" ? t : t(f));
@@ -35,6 +36,63 @@ describe("every catalog entry", () => {
         expect(text).not.toMatch(/\b(undefined|null|NaN)\b/);
       }
     }
+  });
+});
+
+// The Arabic catalog (ADR-0544). The workspace rule forces an English entry for every code the
+// server can answer; this forces an Arabic one for every English entry, so a new refusal reaches an
+// Arabic reader in Arabic or fails here.
+describe("the Arabic catalog", () => {
+  const ARABIC_LETTER = /[\u0600-\u06FF]/;
+  const shapes: readonly RefusalFields[] = [
+    {},
+    {
+      field: "tax_id",
+      referencedBy: "Invoice",
+      allowedFrom: ["draft"],
+      reference: { target: "LedgerAccount" },
+      shortfall: { sku: "SKU-1", warehouseCode: "WH1", available: "2", requested: "5", lotNumber: "L7" },
+      lotNumber: "L7",
+      recordedExpiry: "2027-01-31",
+      mismatch: "quantity",
+      entity: "Product",
+      pack: "erp-retail",
+    },
+    { field: 7, allowedFrom: "draft", reference: null, shortfall: "x" },
+  ];
+
+  it("has exactly the English catalog's codes", () => {
+    const en = Object.keys(REFUSAL_CATALOG).sort();
+    const ar = Object.keys(REFUSAL_CATALOG_AR).sort();
+    expect(ar.filter((k) => !en.includes(k))).toEqual([]);
+    expect(en.filter((k) => !ar.includes(k))).toEqual([]);
+  });
+
+  it.each(Object.entries(REFUSAL_CATALOG_AR))("%s renders an Arabic sentence and remedy for any body shape", (_code, entry) => {
+    for (const fields of shapes) {
+      for (const text of [render(entry.what, fields), render(entry.fix, fields)]) {
+        expect(text.trim().length).toBeGreaterThan(5);
+        expect(text).toMatch(ARABIC_LETTER);
+        expect(text).toMatch(/[.؟]$/);
+        expect(text.replace(/«[^»]*»/g, "")).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
+        expect(text).not.toMatch(/\b(undefined|null|NaN)\b/);
+      }
+    }
+  });
+
+  it("reads the same structured field its English twin reads", () => {
+    const fields = { field: "tax_id" };
+    for (const code of ["unique_violation", "field_not_declared", "filter_not_served"]) {
+      expect(render(REFUSAL_CATALOG[code]!.what, fields)).toContain("tax_id");
+      expect(render(REFUSAL_CATALOG_AR[code]!.what, fields)).toContain("«tax_id»");
+    }
+  });
+
+  it("is what explainRefusal answers for Arabic", () => {
+    const err = Object.assign(new Error("x"), { status: 422, code: "period_locked" });
+    expect(explainRefusal(err, "ar")?.what).toBe(REFUSAL_CATALOG_AR["period_locked"]!.what);
+    expect(explainRefusal(err, "en")?.what).toBe(REFUSAL_CATALOG["period_locked"]!.what);
+    expect(REFUSAL_CATALOGS.ar).toBe(REFUSAL_CATALOG_AR);
   });
 });
 

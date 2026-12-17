@@ -1,10 +1,10 @@
 # ADR index
 
-526 records. Generated from the ADR files themselves — regenerate rather than
+527 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 447  **Proposed:** 79
+- **Accepted:** 448  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -537,4 +537,5 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0541](0541-gulf-and-middle-east-exchange-rates-from-pegs-and-a-second-market-source.md) | Gulf and Middle East exchange rates, from pegs and a second market source | — | Accepted | 2026-12-17 |
 | [0542](0542-a-saudi-invoice-is-cleared-or-reported-by-zatca-before-it-counts.md) | A Saudi invoice is cleared or reported by ZATCA before it counts | — | Accepted | 2026-12-17 |
 | [0543](0543-a-uae-invoice-goes-to-the-accredited-service-provider-as-pint-ae.md) | A UAE invoice goes to the accredited service provider as PINT AE | — | Accepted | 2026-12-17 |
+| [0544](0544-the-console-speaks-arabic-right-to-left.md) | The console speaks Arabic, right to left | — | Accepted | 2026-12-17 |
 | [0545](0545-a-pharmaceutical-distributor-sells-only-a-released-batch-to-a-licensed-customer.md) | A pharmaceutical distributor sells only a released batch to a licensed customer | — | Accepted | 2026-12-17 |

@@ -9,6 +9,7 @@
 // each against the server's source as text.
 
 import { handleUnauthorized } from "@/lib/unauthorized";
+import { tr } from "@/lib/i18n";
 
 export const INCIDENT_STATUSES = [
   "declared",
@@ -167,7 +168,7 @@ export function incidentErrorFrom(status: number, text: string): IncidentError {
   try {
     body = JSON.parse(text);
   } catch {
-    return new IncidentError(status, null, text.trim() || `Request failed (${status})`, []);
+    return new IncidentError(status, null, text.trim() || tr("common.requestFailed", { status }), []);
   }
   const obj = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
   const code = typeof obj["error"] === "string" ? obj["error"] : null;
@@ -185,7 +186,7 @@ export function incidentErrorFrom(status: number, text: string): IncidentError {
   const detail =
     typeof obj["detail"] === "string" && obj["detail"].trim() !== ""
       ? obj["detail"]
-      : (code ?? `Request failed (${status})`);
+      : (code ?? tr("common.requestFailed", { status }));
   return new IncidentError(status, code, detail, blockers);
 }
 
@@ -300,17 +301,17 @@ export function incidentFailureSentence(err: unknown): string {
   if (!(err instanceof IncidentError)) return err instanceof Error ? err.message : String(err);
   switch (err.code) {
     case "revision_conflict":
-      return "Somebody changed this incident since you loaded it. Reload, check what changed, and try again.";
+      return tr("incidents.somebodyChangedIncidentSinceYou");
     case "principal_names_no_person":
-      return "This credential names no person, and every incident change is attributed to one. Sign in as a user.";
+      return tr("incidents.credentialNamesNoPersonEvery");
     case "audit_unavailable":
-      return "The change could not be recorded, so it was refused rather than made unaudited. This is retryable.";
+      return tr("incidents.changeCouldNotRecordedSo");
     case "already_attested":
-      return "External communication is already attested for this incident; record a later update as a 'comms sent' note.";
+      return tr("incidents.externalCommunicationAlreadyAttestedInci");
     case "postmortem_unpublished":
-      return `${err.detail}. Publish the postmortem (two reviewers, neither its author) before closing.`;
+      return tr("incidents.publishPostmortemTwoReviewersNeither", { detail: err.detail });
     case "author_cannot_review":
-      return "You wrote this postmortem, so you cannot review it; two other people must.";
+      return tr("incidents.youWrotePostmortemSoYou");
     default:
       return err.detail;
   }

@@ -5,10 +5,11 @@ import { formatManifestSectionSurvey, surveyManifestSections } from "./manifest-
 import { BUILTIN_PACK_NAMES, loadBuiltinPack } from "./manifest-source.js";
 
 describe("surveyManifestSections", () => {
-  it("names all eight unserved sections from the kernel's map, not three hand-picked ones", async () => {
+  it("names all seven unserved sections from the kernel's map, not three hand-picked ones", async () => {
     const survey = surveyManifestSections(await loadBuiltinPack("erp-core"));
     // A literal on purpose: comparing the survey against the same map it reads would pass whatever
-    // the map said. This is the measured reach as committed.
+    // the map said. This is the measured reach as committed. `i18n` left this list in ADR-0544,
+    // when the console's UI schema began serving its labels.
     expect(survey.unservedSections).toEqual([
       "integrations",
       "files",
@@ -16,7 +17,6 @@ describe("surveyManifestSections", () => {
       "dashboards",
       "customWidgets",
       "theme",
-      "i18n",
       "search",
     ]);
   });
@@ -57,9 +57,9 @@ describe("formatManifestSectionSurvey", () => {
   it("says the census when nothing unserved is declared", async () => {
     const line = formatManifestSectionSurvey(surveyManifestSections(await loadBuiltinPack("erp-core")));
     expect(line).toBe(
-      "[manifest] 8 of 17 manifest sections are read by no request path in this binary" +
+      "[manifest] 7 of 17 manifest sections are read by no request path in this binary" +
         " (validated_only: integrations, files, reports, dashboards, search; unread: customWidgets," +
-        " theme, i18n) — this manifest declares a member in none of them",
+        " theme) — this manifest declares a member in none of them",
     );
   });
 

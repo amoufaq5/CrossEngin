@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 
 import { Topbar } from "@/components/Topbar";
-import { titleCase } from "@/lib/format";
 import {
   decidedAtOf,
   decisionOf,
@@ -29,6 +28,7 @@ import {
   type TenantNotification,
   type UnreadPartition,
 } from "@/lib/notifications";
+import { codeLabel, tr, trn, uiIntlTag } from "@/lib/i18n";
 
 /**
  * The page the unread badge points at, and the reason it exists.
@@ -71,9 +71,9 @@ const STUDIO_PATH = "/setup";
 const READ_STATE_STYLE: Readonly<
   Record<NoticeReadState, { readonly dot: string; readonly label: string }>
 > = Object.freeze({
-  unread: { dot: "bg-brand", label: "Unread" },
-  read: { dot: "bg-transparent ring-1 ring-line", label: "Read" },
-  unexamined: { dot: "bg-ink-faint/40", label: "Unknown" },
+  unread: { dot: "bg-brand", label: tr("notifications.unread") },
+  read: { dot: "bg-transparent ring-1 ring-line", label: tr("notifications.read") },
+  unexamined: { dot: "bg-ink-faint/40", label: tr("notifications.unknown") },
 });
 
 /** A one-line description of a notice, from whichever of its three sources is populated. */
@@ -86,11 +86,11 @@ function summarise(n: TenantNotification): string {
   if (name !== "") return name;
   // The template id is the only thing every dispatch carries. Rendered rather than hidden: a notice
   // this build has no copy for is still a notice the viewer received.
-  return n.templateId === "" ? "Notice" : titleCase(n.templateId.replace(/[._]/g, " "));
+  return n.templateId === "" ? tr("notifications.notice") : codeLabel(n.templateId.replace(/[._]/g, " "));
 }
 
 function timeLabel(at: string): string {
-  return Number.isNaN(Date.parse(at)) ? at : new Date(at).toLocaleString();
+  return Number.isNaN(Date.parse(at)) ? at : new Date(at).toLocaleString(uiIntlTag());
 }
 
 export default function NotificationsPage(): ReactElement {
@@ -278,8 +278,8 @@ export default function NotificationsPage(): ReactElement {
       );
       setNotice(
         result.outcome === "already_read"
-          ? `Already read${result.readAt === null ? "" : ` — ${timeLabel(result.readAt)}`}.`
-          : "Marked read.",
+          ? tr("notifications.alreadyRead", { v0: result.readAt === null ? "" : ` — ${timeLabel(result.readAt)}` })
+          : tr("notifications.markedRead"),
       );
     } catch (e) {
       setActionError(readStateWriteFailure(e));
@@ -301,8 +301,8 @@ export default function NotificationsPage(): ReactElement {
       loadPartition(Math.max(PAGE_LIMIT, notices.length));
       setNotice(
         result.clamped
-          ? "Marked everything up to the server's clock read — the position sent was in the future and was clamped."
-          : "Marked everything read.",
+          ? tr("notifications.markedEverythingUpServerS")
+          : tr("notifications.markedEverythingRead"),
       );
     } catch (e) {
       setActionError(readStateWriteFailure(e));
@@ -316,25 +316,25 @@ export default function NotificationsPage(): ReactElement {
   return (
     <>
       <Topbar
-        title="Notifications"
-        subtitle="Everything this deployment has delivered to you in the app"
+        title={tr("notifications.notifications")}
+        subtitle={tr("notifications.everythingDeploymentHasDeliveredYou")}
       />
       <div className="px-8 py-6">
         <div className="mb-5 flex flex-wrap items-center gap-3">
           <span className="text-sm text-ink-muted">
             {busy && notices.length === 0
-              ? "Loading…"
-              : `${notices.length.toString()} notice${notices.length === 1 ? "" : "s"}`}
+              ? tr("common.loading")
+              : tr("notifications.nNotices", { count: notices.length })}
           </span>
           {unreadLabel !== null && <span className="chip">{unreadLabel}</span>}
-          <div className="ml-auto flex gap-2">
+          <div className="ms-auto flex gap-2">
             {mayMark && (
               <button
                 onClick={() => void markAll()}
                 disabled={markingAll}
                 className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft disabled:opacity-60"
               >
-                {markingAll ? "Marking…" : "Mark all read"}
+                {markingAll ? tr("notifications.marking") : tr("notifications.markAllRead")}
               </button>
             )}
             <button
@@ -343,9 +343,7 @@ export default function NotificationsPage(): ReactElement {
                 loadPartition(PAGE_LIMIT);
               }}
               className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft"
-            >
-              Refresh
-            </button>
+            >{tr("common.refresh")}</button>
           </div>
         </div>
 
@@ -360,27 +358,18 @@ export default function NotificationsPage(): ReactElement {
           </div>
         )}
         {error && (
-          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
-            Could not load your notifications: {error}
-          </div>
+          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{trn("notifications.couldNotLoadYourNotifications", { error })}</div>
         )}
 
         {/* The degraded arm. The list above renders either way — `listNotifications` needs no
             read-state route — so this says what is missing and names the flag, rather than leaving
             an operator with an inert page or twenty disabled buttons each repeating one sentence. */}
         {readStateFailure !== null && (
-          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            <span className="font-semibold">{readStateFailureHeading(readStateFailure)}</span>{" "}
-            {readStateFailure.detail} Your notices are listed below and nothing is hidden; what is
-            missing is the record that you have seen one, so the sidebar badge falls back to counting
-            notices from the last seven days instead of counting unread ones.
-          </div>
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{trn("notifications.yourNoticesListedBelowNothing", { span: <span className="font-semibold">{readStateFailureHeading(readStateFailure)}</span>, detail: readStateFailure.detail })}</div>
         )}
 
         {!busy && notices.length === 0 && error === null && (
-          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">
-            Nothing has been delivered to you in the app yet.
-          </div>
+          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">{tr("notifications.nothingHasBeenDeliveredYou")}</div>
         )}
 
         {notices.length > 0 && (
@@ -419,13 +408,13 @@ export default function NotificationsPage(): ReactElement {
                     {summarise(n)}
                   </span>
                   {automation !== null && automation.detail !== "" && (
-                    <p className="order-last w-full pl-5 text-sm text-ink-muted">{automation.detail}</p>
+                    <p className="order-last w-full ps-5 text-sm text-ink-muted">{automation.detail}</p>
                   )}
                   {digest != null && (
-                    <span className="chip">{digest.itemCount.toString()} grouped</span>
+                    <span className="chip">{trn("notifications.grouped", { v0: digest.itemCount.toString() })}</span>
                   )}
                   {decision !== null && <span className="chip">{decision}</span>}
-                  {n.category !== "" && <span className="chip">{titleCase(n.category)}</span>}
+                  {n.category !== "" && <span className="chip">{codeLabel(n.category)}</span>}
                   <span
                     title={`${style.label} · ${n.templateId}`}
                     className="text-xs tabular-nums text-ink-faint"
@@ -436,9 +425,7 @@ export default function NotificationsPage(): ReactElement {
                     <Link
                       href={detailHref}
                       className="text-sm font-medium text-brand-600 hover:text-brand-700"
-                    >
-                      Open
-                    </Link>
+                    >{tr("common.open2")}</Link>
                   )}
                   {/* Offered for `unexamined` as well as `unread`: the POST is per dispatch id and
                       independent of the examined window, it is idempotent, and its `already_read`
@@ -449,7 +436,7 @@ export default function NotificationsPage(): ReactElement {
                       disabled={busyId === n.dispatchId}
                       className="rounded-lg bg-brand-50 px-3 py-1 text-sm font-medium text-brand-700 hover:bg-brand-100 disabled:opacity-60"
                     >
-                      {busyId === n.dispatchId ? "…" : "Mark read"}
+                      {busyId === n.dispatchId ? "…" : tr("notifications.markRead")}
                     </button>
                   )}
                 </div>
@@ -461,16 +448,12 @@ export default function NotificationsPage(): ReactElement {
         {nextCursor !== null && (
           <div className="mt-4">
             <button onClick={loadMore} disabled={loadingMore} className="btn-ghost">
-              {loadingMore ? "Loading…" : "Load more"}
+              {loadingMore ? tr("common.loading") : tr("common.loadMore")}
             </button>
           </div>
         )}
 
-        <p className="mt-6 text-xs text-ink-faint">
-          This list is per recipient: it is what was delivered to you, not every notice in the
-          tenant. A credential that names no person resolves to nobody and sees an empty list —
-          an api-key spec needs its fourth field for the inbox to have anything in it.
-        </p>
+        <p className="mt-6 text-xs text-ink-faint">{tr("notifications.listPerRecipientWhatWas")}</p>
       </div>
     </>
   );

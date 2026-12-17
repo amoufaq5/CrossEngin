@@ -19,20 +19,21 @@ import {
   type UserAction,
   type UserStatus,
 } from "@/lib/users";
+import { tr, trn } from "@/lib/i18n";
 
 const FIELDS: ReadonlyArray<{
   readonly key: keyof PlatformUser;
   readonly label: string;
   readonly render?: "date" | "mono" | "badge";
 }> = [
-  { key: "email", label: "Email" },
-  { key: "displayName", label: "Display name" },
-  { key: "phoneE164", label: "Phone" },
-  { key: "status", label: "Status", render: "badge" },
-  { key: "id", label: "User ID", render: "mono" },
-  { key: "createdAt", label: "Created", render: "date" },
-  { key: "updatedAt", label: "Updated", render: "date" },
-  { key: "lastLoginAt", label: "Last login", render: "date" },
+  { key: "email", label: tr("common.email") },
+  { key: "displayName", label: tr("common.displayName") },
+  { key: "phoneE164", label: tr("common.phone") },
+  { key: "status", label: tr("common.status"), render: "badge" },
+  { key: "id", label: tr("common.userId"), render: "mono" },
+  { key: "createdAt", label: tr("common.created"), render: "date" },
+  { key: "updatedAt", label: tr("common.updated"), render: "date" },
+  { key: "lastLoginAt", label: tr("common.lastLogin"), render: "date" },
 ];
 
 // The labels are a total map, so a fourth `UserAction` is a compile error here; the order is
@@ -41,9 +42,9 @@ const FIELDS: ReadonlyArray<{
 const ACTION_LABELS: Readonly<
   Record<UserAction, { readonly idle: string; readonly busy: string; readonly done: string }>
 > = Object.freeze({
-  suspend: { idle: "Suspend", busy: "Suspending…", done: "suspended" },
-  reactivate: { idle: "Reactivate", busy: "Reactivating…", done: "reactivated" },
-  retire: { idle: "Retire", busy: "Retiring…", done: "retired" },
+  suspend: { idle: tr("common.suspend"), busy: tr("common.suspending"), done: "suspended" },
+  reactivate: { idle: tr("common.reactivate"), busy: tr("common.reactivating"), done: "reactivated" },
+  retire: { idle: tr("platformUsersDetail.retire"), busy: tr("platformUsersDetail.retiring"), done: "retired" },
 });
 
 const ACTION_ORDER: ReadonlyArray<UserAction> = ["suspend", "reactivate", "retire"];
@@ -102,16 +103,12 @@ const CREDENTIAL_WRITE_BY_STATUS: Readonly<Record<UserStatus, CredentialWriteRul
     suspended: {
       operatorMay: true,
       note:
-        "This user is suspended. The password will be set and logging in stays refused until they " +
-        "are reactivated — so this prepares a credential rather than restoring access. Reactivate " +
-        "from the actions above when that is what you want.",
+        tr("platformUsersDetail.userSuspendedPasswordWillSet"),
     },
     deleted: {
       operatorMay: false,
       note:
-        "This user is retired, and retired is terminal — nothing moves out of it, so a password set " +
-        "now could never be used by anybody. The server refuses it for that reason, which is why " +
-        "there is no form here. Provision a new identity instead.",
+        tr("platformUsersDetail.userRetiredRetiredTerminalNothing"),
     },
   },
 );
@@ -132,8 +129,7 @@ function credentialWriteFor(status: string): CredentialWriteRule {
     rule ?? {
       operatorMay: false,
       note:
-        `This user's status is "${status}", which this console has no rule for — a newer server ` +
-        "wrote it. Nothing is offered here rather than a form whose outcome cannot be stated.",
+        tr("platformUsersDetail.userSStatusWhichConsole", { status }),
     }
   );
 }
@@ -198,10 +194,7 @@ export default function PlatformUserDetailPage({
   async function runAction(action: UserAction): Promise<void> {
     if (action === "retire") {
       const ok = confirm(
-        "Retire this identity?\n\nRetired is terminal — nothing moves out of it.\n\nThis does not " +
-          "delete the row: 97 catalogued columns reference meta.users, so a user who has acted " +
-          "cannot be removed without destroying the record of what they did. Retiring is how a " +
-          "spent identity is said.",
+        tr("platformUsersDetail.retireIdentityRetiredTerminalNothing"),
       );
       if (!ok) return;
     }
@@ -211,20 +204,18 @@ export default function PlatformUserDetailPage({
     try {
       const updated = await setUserStatus(id, action);
       setUser(updated);
-      setNotice(`User ${ACTION_LABELS[action].done}.`);
+      setNotice(tr("platformUsersDetail.user", { done: ACTION_LABELS[action].done }));
     } catch (e) {
       if (e instanceof PlatformError && e.status === 404) {
-        setError("This user no longer exists.");
+        setError(tr("platformUsersDetail.userNoLongerExists"));
       } else if (e instanceof PlatformError && e.status === 409) {
         setError(
           e.message ||
-            `Cannot ${action} a user whose status is ${user?.status ?? "unknown"}; reload to see ` +
-              "where it stands now.",
+            tr("platformUsersDetail.cannotUserWhoseStatusReload", { action, v0: user?.status ?? tr("common.unknownLower") }),
         );
       } else if (e instanceof PlatformError && e.status === 403) {
         setError(
-          "Refused: this session holds no role in --platform-user-role, which is the grant these " +
-            "status actions need.",
+          tr("platformUsersDetail.refusedSessionHoldsNoRole"),
         );
       } else {
         setError(e instanceof Error ? e.message : String(e));
@@ -251,13 +242,8 @@ export default function PlatformUserDetailPage({
       if (e instanceof PlatformError && e.status === 404) {
         setCredError({
           message: routeNotMounted(e.message)
-            ? "This deployment serves no credential route: --credential-admin-role was not " +
-              "granted, so the route is not mounted at all rather than mounted and refusing. " +
-              "Grant it to use this panel; until then `operate-server set-credential` from a " +
-              "shell on the API container is the path."
-            : "There is no meta.users row with this id — which is not the same as retired, since " +
-              "a retired identity keeps its row. The page loaded one, so it went away in " +
-              "between. Reload to see where it stands.",
+            ? tr("platformUsersDetail.deploymentServesNoCredentialRoute")
+            : tr("platformUsersDetail.thereNoMetaUsersRow"),
           help: null,
         });
       } else if (e instanceof PlatformError && e.status === 429) {
@@ -269,9 +255,7 @@ export default function PlatformUserDetailPage({
         setCredError({
           message: e.message,
           help:
-            "Nothing was written. The line above says what to wait for: a rate limit in front of " +
-            "this route, or a lock on the account from failed sign-in attempts, which lapses on " +
-            "its own. Neither needs a change here — retry in a moment.",
+            tr("platformUsersDetail.nothingWasWrittenLineAbove"),
         });
       } else if (e instanceof PlatformError && e.status === 403) {
         // Three refusals share this status — no role in --credential-admin-role, an id naming the
@@ -282,18 +266,13 @@ export default function PlatformUserDetailPage({
         setCredError({
           message: e.message,
           help:
-            "Nothing was written. Three refusals share this status: the session holds no role in " +
-            "--credential-admin-role; the id names the account you are signed in as, which " +
-            "changes its own password at /account because that route proves possession; or this " +
-            "user's status no longer admits one — reload to see where it stands. The line above " +
-            "says which.",
+            tr("platformUsersDetail.nothingWasWrittenThreeRefusals"),
         });
       } else if (e instanceof PlatformError && e.status === 503) {
         setCredError({
           message: e.message,
           help:
-            "Nothing was written — a credential may not change while the change cannot be " +
-            "recorded, so this is worth retrying.",
+            tr("platformUsersDetail.nothingWasWrittenCredentialMay"),
         });
       } else {
         setCredError({ message: e instanceof Error ? e.message : String(e), help: null });
@@ -321,12 +300,10 @@ export default function PlatformUserDetailPage({
 
   return (
     <>
-      <Topbar title="User" subtitle={user?.email ?? id} />
+      <Topbar title={tr("platformUsersDetail.user2")} subtitle={user?.email ?? id} />
       <div className="px-8 py-6">
         <div className="mb-4 flex items-center gap-3">
-          <Link href="/platform/users" className="text-sm text-ink-muted hover:text-ink">
-            ← Users
-          </Link>
+          <Link href="/platform/users" className="text-sm text-ink-muted hover:text-ink">{tr("platformUsersDetail.users")}</Link>
           {user && <Badge value={user.status} />}
         </div>
 
@@ -342,23 +319,19 @@ export default function PlatformUserDetailPage({
         )}
 
         {busy && user === null ? (
-          <p className="text-sm text-ink-muted">Loading…</p>
+          <p className="text-sm text-ink-muted">{tr("common.loading")}</p>
         ) : absent !== null ? (
           <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">
             {absent === "route"
-              ? "This deployment serves no platform user routes: --platform-user-routes was not " +
-                "passed, so the read this page needs is not mounted at all rather than mounted " +
-                "and refusing. Nothing here is about this id until it is."
-              : "No user found for this id."}
+              ? tr("platformUsersDetail.deploymentServesNoPlatformUser")
+              : tr("platformUsersDetail.noUserFoundId")}
           </div>
         ) : user === null ? (
-          <p className="text-sm text-ink-muted">Not found.</p>
+          <p className="text-sm text-ink-muted">{tr("common.notFound")}</p>
         ) : (
           <>
             <div className="mb-5 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white p-4">
-              <span className="text-xs font-semibold uppercase tracking-wide text-ink-faint">
-                Actions
-              </span>
+              <span className="text-xs font-semibold uppercase tracking-wide text-ink-faint">{tr("common.actions")}</span>
               {available.map((action) => (
                 <button
                   key={action}
@@ -366,7 +339,7 @@ export default function PlatformUserDetailPage({
                   disabled={writing}
                   className={
                     action === "retire"
-                      ? "ml-auto rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
+                      ? "ms-auto rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
                       : action === "reactivate"
                         ? "rounded-lg bg-emerald-50 px-3 py-1.5 text-sm font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-60"
                         : "rounded-lg bg-brand-50 px-3 py-1.5 text-sm font-medium text-brand-700 hover:bg-brand-100 disabled:opacity-60"
@@ -376,11 +349,7 @@ export default function PlatformUserDetailPage({
                 </button>
               ))}
               {noActions && (
-                <span className="text-sm text-ink-muted">
-                  No status change is available from here. Nothing deletes the row either way — 97
-                  catalogued columns reference meta.users, so retiring is how a spent identity is
-                  said.
-                </span>
+                <span className="text-sm text-ink-muted">{tr("platformUsersDetail.noStatusChangeAvailableFrom")}</span>
               )}
             </div>
 
@@ -408,16 +377,8 @@ export default function PlatformUserDetailPage({
             </div>
 
             <div className="mt-5 rounded-xl border border-line bg-white p-6">
-              <h2 className="text-sm font-bold tracking-tight text-ink">Set password</h2>
-              <p className="mt-1 text-sm text-ink-muted">
-                This sets <span className="font-medium text-ink">this</span> user&rsquo;s password,
-                not yours. It does not ask for their current one, so it cannot be aimed at the
-                account you are signed in as — change your own at{" "}
-                <Link href="/account" className="font-medium text-ink hover:underline">
-                  /account
-                </Link>
-                , which proves possession instead.
-              </p>
+              <h2 className="text-sm font-bold tracking-tight text-ink">{tr("platformUsersDetail.setPassword")}</h2>
+              <p className="mt-1 text-sm text-ink-muted">{trn("platformUsersDetail.setsUserSPasswordNot", { span: <span className="font-medium text-ink">{tr("platformUsersDetail.this")}</span>, link: <Link href="/account" className="font-medium text-ink hover:underline">{tr("platformUsersDetail.account")}</Link> })}</p>
 
               {/* Standing context, so it is read before anything is typed, and above the two
                   transient banners for that reason. */}
@@ -435,28 +396,17 @@ export default function PlatformUserDetailPage({
                    a suspension that landed in another tab is a fact only this answer carries. */
                 (credResult.loginBlocked ? (
                   <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-                    <p className="font-semibold">
-                      Password set for {user.email}, and logging in is still refused.
-                      {credResult.lockCleared
-                        ? " Any failed-attempt lock on this account was cleared."
-                        : ""}
-                    </p>
+                    <p className="font-semibold">{trn("platformUsersDetail.passwordSetLoggingStillRefused", { email: user.email, v0: credResult.lockCleared
+                        ? tr("platformUsersDetail.anyFailedAttemptLockAccount")
+                        : "" })}</p>
                     <p className="mt-1 text-xs">{credResult.detail}</p>
-                    <p className="mt-1 text-xs">
-                      The write saw this user as{" "}
-                      <span className="font-medium">{credResult.subjectStatus}</span> — the row as
-                      it stood at that moment, and not as this page loaded it. Reactivate from the
-                      actions above before the password is any use.
-                    </p>
+                    <p className="mt-1 text-xs">{trn("platformUsersDetail.writeSawUserRowStood", { span: <span className="font-medium">{credResult.subjectStatus}</span> })}</p>
                   </div>
                 ) : (
                   <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-                    <p className="font-medium">
-                      Password set for {user.email}.
-                      {credResult.lockCleared
-                        ? " Any failed-attempt lock on this account was cleared."
-                        : ""}
-                    </p>
+                    <p className="font-medium">{trn("platformUsersDetail.passwordSet", { email: user.email, v0: credResult.lockCleared
+                        ? tr("platformUsersDetail.anyFailedAttemptLockAccount")
+                        : "" })}</p>
                     <p className="mt-1 text-xs">{credResult.detail}</p>
                   </div>
                 ))}
@@ -476,43 +426,33 @@ export default function PlatformUserDetailPage({
                 <>
                   <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
                     <div>
-                      <label className="label" htmlFor="new-password">
-                        New password
-                      </label>
+                      <label className="label" htmlFor="new-password">{tr("common.newPassword")}</label>
                       <input
                         id="new-password"
                         type="password"
                         autoComplete="new-password"
                         className="field"
                         maxLength={MAX_PASSWORD_LENGTH}
-                        placeholder={`Any passphrase, up to ${MAX_PASSWORD_LENGTH} characters`}
+                        placeholder={tr("platformUsersDetail.anyPassphraseUpCharacters", { MAX_PASSWORD_LENGTH })}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         disabled={writing}
                       />
-                      <p className="mt-1 text-xs text-ink-faint">
-                        Bounded in length and with no strength floor. Hand it over out of band; it
-                        is never shown again here.
-                      </p>
+                      <p className="mt-1 text-xs text-ink-faint">{tr("platformUsersDetail.boundedLengthNoStrengthFloor")}</p>
                     </div>
                     <div>
-                      <label className="label" htmlFor="confirm-user-id">
-                        Confirm User ID
-                      </label>
+                      <label className="label" htmlFor="confirm-user-id">{tr("platformUsersDetail.confirmUserId")}</label>
                       <input
                         id="confirm-user-id"
                         type="text"
                         autoComplete="off"
                         className="field font-mono"
-                        placeholder="Type the User ID shown above"
+                        placeholder={tr("platformUsersDetail.typeUserIdShownAbove")}
                         value={confirmId}
                         onChange={(e) => setConfirmId(e.target.value)}
                         disabled={writing}
                       />
-                      <p className="mt-1 text-xs text-ink-faint">
-                        Typed, not copied in for you: naming the wrong user locks a real person out
-                        and hands their account to whoever chose the password.
-                      </p>
+                      <p className="mt-1 text-xs text-ink-faint">{tr("platformUsersDetail.typedNotCopiedYouNaming")}</p>
                     </div>
                   </div>
 
@@ -522,25 +462,15 @@ export default function PlatformUserDetailPage({
                       disabled={!canSubmitPassword}
                       className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
                     >
-                      {settingPassword ? "Setting…" : "Set password"}
+                      {settingPassword ? tr("platformUsersDetail.setting") : tr("platformUsersDetail.setPassword")}
                     </button>
-                    <span className="text-xs text-ink-faint">
-                      Recorded before it lands, with who and whom and never the value.
-                    </span>
+                    <span className="text-xs text-ink-faint">{tr("platformUsersDetail.recordedBeforeLandsWhoWhom")}</span>
                   </div>
                 </>
               )}
             </div>
 
-            <div className="mt-5 rounded-xl border border-line bg-surface-soft p-4 text-sm text-ink-muted">
-              Memberships are granted and moved from the tenant they belong to, because a membership
-              is scoped to a tenant and there is no read that could list one user&rsquo;s across all
-              of them —{" "}
-              <Link href="/platform" className="font-medium text-ink hover:underline">
-                open the tenant
-              </Link>{" "}
-              and manage its members there.
-            </div>
+            <div className="mt-5 rounded-xl border border-line bg-surface-soft p-4 text-sm text-ink-muted">{trn("platformUsersDetail.membershipsGrantedMovedFromTenant", { link: <Link href="/platform" className="font-medium text-ink hover:underline">{tr("platformUsersDetail.openTenant")}</Link> })}</div>
           </>
         )}
       </div>

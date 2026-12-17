@@ -1,5 +1,7 @@
 "use client";
 
+import { forwardArrow, tr, uiIntlTag } from "@/lib/i18n";
+
 export type DiffImpact = "none" | "additive" | "breaking";
 
 export type WarningImpact = "additive" | "breaking";
@@ -170,20 +172,20 @@ function humanize(token: string): string {
  */
 const INCOMPARABLE_SENTENCE: Readonly<Record<DiffBaselineView, { title: string; body: string }>> = {
   none: {
-    title: "This is the first system for this tenant",
-    body: "There is nothing to compare against. Everything in the schema below is new.",
+    title: tr("diffView.firstSystemTenant"),
+    body: tr("diffView.thereNothingCompareAgainstEverything"),
   },
   unreadable: {
-    title: "The live system could not be read",
-    body: "This tenant may already be serving a system. Nothing below is compared against it — do not read this as a first activation.",
+    title: tr("diffView.liveSystemCouldNotRead"),
+    body: tr("diffView.tenantMayAlreadyServingSystem"),
   },
   active_manifest: {
-    title: "The live system could not be compared",
-    body: "This tenant serves a system whose manifest, or this proposal's, could not be parsed for comparison.",
+    title: tr("diffView.liveSystemCouldNotCompared"),
+    body: tr("diffView.tenantServesSystemWhoseManifest"),
   },
   deployment_manifest: {
-    title: "No comparison against the deployment's system",
-    body: "The deployment's own manifest could not be compared with this proposal.",
+    title: tr("diffView.noComparisonAgainstDeploymentS"),
+    body: tr("diffView.deploymentSOwnManifestCould"),
   },
 };
 
@@ -191,7 +193,7 @@ export function DiffView({ diff }: { diff: ManifestDiffView }) {
   if (!diff.comparable) {
     const sentence =
       diff.baseline === undefined
-        ? { title: "No comparison available", body: "The server sent no comparison for this proposal." }
+        ? { title: tr("diffView.noComparisonAvailable"), body: tr("diffView.serverSentNoComparisonProposal") }
         : INCOMPARABLE_SENTENCE[diff.baseline];
     return (
       <div className="rounded-xl border border-line bg-surface-soft px-4 py-3">
@@ -213,10 +215,8 @@ export function DiffView({ diff }: { diff: ManifestDiffView }) {
   if (diff.impact === "none" && sectionChanges.length === 0) {
     return (
       <div className="rounded-xl border border-line bg-surface-soft px-4 py-3">
-        <p className="text-sm font-semibold text-ink">No changes</p>
-        <p className="mt-1 text-sm text-ink-muted">
-          This proposal matches the currently-active system.
-        </p>
+        <p className="text-sm font-semibold text-ink">{tr("diffView.noChanges")}</p>
+        <p className="mt-1 text-sm text-ink-muted">{tr("diffView.proposalMatchesCurrentlyActiveSystem")}</p>
       </div>
     );
   }
@@ -240,11 +240,8 @@ export function DiffView({ diff }: { diff: ManifestDiffView }) {
     <div className="space-y-5">
       {diff.baseline === "deployment_manifest" && (
         <div className="rounded-xl border border-line bg-surface-soft px-4 py-3">
-          <p className="text-sm font-semibold text-ink">First activation for this tenant</p>
-          <p className="mt-1 text-sm text-ink-muted">
-            Compared against the deployment&apos;s own system, which this tenant is served today. A
-            removal below is something the tenant has now and will lose.
-          </p>
+          <p className="text-sm font-semibold text-ink">{tr("diffView.firstActivationTenant")}</p>
+          <p className="mt-1 text-sm text-ink-muted">{tr("diffView.comparedAgainstDeploymentSOwn")}</p>
         </div>
       )}
       <div
@@ -266,22 +263,22 @@ export function DiffView({ diff }: { diff: ManifestDiffView }) {
             className={`text-sm font-semibold ${breaking ? "text-brand-700" : "text-emerald-800"}`}
           >
             {breaking
-              ? "Breaking changes — activating this will alter or remove parts of the live system."
-              : "Additive changes only — nothing in the live system is removed or reinterpreted."}
+              ? tr("diffView.breakingChangesActivatingWillAlter")
+              : tr("diffView.additiveChangesOnlyNothingLive")}
           </span>
         </div>
       </div>
 
       <div className="flex flex-wrap gap-2">
-        <CountPill label="Added" value={diff.counts.added} />
-        <CountPill label="Removed" value={diff.counts.removed} accent={diff.counts.removed > 0} />
-        <CountPill label="Modified" value={diff.counts.modified} />
-        <CountPill label="Warnings" value={diff.counts.warnings} accent={diff.counts.warnings > 0} />
+        <CountPill label={tr("diffView.added")} value={diff.counts.added} />
+        <CountPill label={tr("diffView.removed")} value={diff.counts.removed} accent={diff.counts.removed > 0} />
+        <CountPill label={tr("diffView.modified")} value={diff.counts.modified} />
+        <CountPill label={tr("diffView.warnings")} value={diff.counts.warnings} accent={diff.counts.warnings > 0} />
       </div>
 
       {diff.warnings.length > 0 && (
         <div>
-          <div className="label">Warnings</div>
+          <div className="label">{tr("diffView.warnings")}</div>
           <ul className="divide-y divide-line rounded-xl border border-line">
             {diff.warnings.map((w, i) => (
               <WarningRow key={`${w.code}-${i}`} warning={w} />
@@ -292,11 +289,11 @@ export function DiffView({ diff }: { diff: ManifestDiffView }) {
 
       {entitiesChanged && (
         <div>
-          <div className="label">Entities</div>
+          <div className="label">{tr("common.entities")}</div>
           <div className="space-y-2 rounded-xl border border-line bg-white px-4 py-3">
-            <ChipRow label="Added" names={diff.entitiesAdded} tone="positive" />
-            <ChipRow label="Removed" names={diff.entitiesRemoved} tone="danger" />
-            <ChipRow label="Modified" names={diff.entitiesModified} tone="neutral" />
+            <ChipRow label={tr("diffView.added")} names={diff.entitiesAdded} tone="positive" />
+            <ChipRow label={tr("diffView.removed")} names={diff.entitiesRemoved} tone="danger" />
+            <ChipRow label={tr("diffView.modified")} names={diff.entitiesModified} tone="neutral" />
           </div>
         </div>
       )}
@@ -311,10 +308,10 @@ export function DiffView({ diff }: { diff: ManifestDiffView }) {
 
       {(diff.rolesAdded.length > 0 || diff.rolesRemoved.length > 0) && (
         <div>
-          <div className="label">Roles</div>
+          <div className="label">{tr("common.roles")}</div>
           <div className="space-y-2 rounded-xl border border-line bg-white px-4 py-3">
-            <ChipRow label="Added" names={diff.rolesAdded} tone="positive" />
-            <ChipRow label="Removed" names={diff.rolesRemoved} tone="danger" />
+            <ChipRow label={tr("diffView.added")} names={diff.rolesAdded} tone="positive" />
+            <ChipRow label={tr("diffView.removed")} names={diff.rolesRemoved} tone="danger" />
           </div>
         </div>
       )}
@@ -333,7 +330,7 @@ export function DiffView({ diff }: { diff: ManifestDiffView }) {
 function SectionChanges({ changes }: { changes: ReadonlyArray<SectionChangeView> }) {
   return (
     <div>
-      <div className="label">Manifest sections</div>
+      <div className="label">{tr("diffView.manifestSections")}</div>
       <ul className="divide-y divide-line rounded-xl border border-line">
         {changes.map((change) => (
           <li key={change.section} className="flex flex-wrap items-start gap-3 px-4 py-3">
@@ -356,9 +353,9 @@ function SectionChanges({ changes }: { changes: ReadonlyArray<SectionChangeView>
               </p>
               {change.membersKeyed ? (
                 <div className="space-y-1">
-                  <ChipRow label="Added" names={change.added} tone="positive" />
-                  <ChipRow label="Removed" names={change.removed} tone="danger" />
-                  <ChipRow label="Changed" names={change.changed} tone="danger" />
+                  <ChipRow label={tr("diffView.added")} names={change.added} tone="positive" />
+                  <ChipRow label={tr("diffView.removed")} names={change.removed} tone="danger" />
+                  <ChipRow label={tr("diffView.changed")} names={change.changed} tone="danger" />
                 </div>
               ) : null}
               <p className="text-[11px] text-ink-faint">{change.reachNote ?? change.reach}</p>
@@ -377,13 +374,13 @@ function SectionChanges({ changes }: { changes: ReadonlyArray<SectionChangeView>
  */
 function sectionSentence(change: SectionChangeView): string {
   if (change.presence === "added") {
-    return `${change.section} is declared where the active system declares none (${change.countAfter.toString()} entries).`;
+    return tr("diffView.declaredWhereActiveSystemDeclares", { section: change.section, v0: change.countAfter.toString() });
   }
   if (change.presence === "removed") {
-    return `${change.section} is no longer declared (${change.countBefore.toString()} entries go away).`;
+    return tr("diffView.noLongerDeclaredEntriesGo", { section: change.section, v0: change.countBefore.toString() });
   }
   if (!change.membersKeyed) {
-    return `${change.section} changed — ${change.countBefore.toString()} entries become ${change.countAfter.toString()}; its members carry no name to list.`;
+    return tr("diffView.changedEntriesBecomeItsMembers", { section: change.section, v0: change.countBefore.toString(), v1: change.countAfter.toString() });
   }
   const parts: string[] = [];
   if (change.added.length > 0) parts.push(`${change.added.length.toString()} added`);
@@ -456,16 +453,16 @@ function ChipRow({
 function FieldChangesTable({ changes }: { changes: ReadonlyArray<FieldChangeView> }) {
   return (
     <div>
-      <div className="label">Fields</div>
+      <div className="label">{tr("common.fields")}</div>
       <div className="overflow-x-auto rounded-lg border border-line">
         <table className="data-table">
           <thead>
             <tr>
-              <th>Entity</th>
-              <th>Field</th>
-              <th>Change</th>
-              <th>From</th>
-              <th>To</th>
+              <th>{tr("diffView.entity")}</th>
+              <th>{tr("common.field")}</th>
+              <th>{tr("common.change")}</th>
+              <th>{tr("diffView.from")}</th>
+              <th>{tr("diffView.to")}</th>
             </tr>
           </thead>
           <tbody>
@@ -477,7 +474,7 @@ function FieldChangesTable({ changes }: { changes: ReadonlyArray<FieldChangeView
                   <td className="whitespace-nowrap">
                     <span
                       aria-hidden
-                      className={`mr-1.5 font-mono text-xs font-black ${
+                      className={`me-1.5 font-mono text-xs font-black ${
                         tone === "danger"
                           ? "text-brand-600"
                           : tone === "positive"
@@ -521,7 +518,7 @@ function FieldChangesTable({ changes }: { changes: ReadonlyArray<FieldChangeView
 function PermissionChanges({ changes }: { changes: ReadonlyArray<PermissionChangeView> }) {
   return (
     <div>
-      <div className="label">Permissions</div>
+      <div className="label">{tr("common.permissions")}</div>
       <ul className="divide-y divide-line rounded-xl border border-line">
         {changes.map((c, i) => (
           <li key={`${c.entity}-${c.operation}-${i}`} className="px-4 py-3">
@@ -534,9 +531,7 @@ function PermissionChanges({ changes }: { changes: ReadonlyArray<PermissionChang
             <div className="mt-1.5 space-y-1.5">
               {c.granted.length > 0 && (
                 <div className="flex flex-wrap items-baseline gap-1.5">
-                  <span className="w-20 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
-                    Granted
-                  </span>
+                  <span className="w-20 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">{tr("diffView.granted")}</span>
                   {c.granted.map((r) => (
                     <span
                       key={r}
@@ -549,9 +544,7 @@ function PermissionChanges({ changes }: { changes: ReadonlyArray<PermissionChang
               )}
               {c.revoked.length > 0 && (
                 <div className="flex flex-wrap items-baseline gap-1.5">
-                  <span className="w-20 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-brand-700">
-                    Revoked
-                  </span>
+                  <span className="w-20 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-brand-700">{tr("diffView.revoked")}</span>
                   {c.revoked.map((r) => (
                     <span
                       key={r}
@@ -564,7 +557,7 @@ function PermissionChanges({ changes }: { changes: ReadonlyArray<PermissionChang
                 </div>
               )}
               {c.granted.length === 0 && c.revoked.length === 0 && (
-                <span className="text-xs text-ink-faint">No role changes.</span>
+                <span className="text-xs text-ink-faint">{tr("diffView.noRoleChanges")}</span>
               )}
             </div>
           </li>
@@ -577,7 +570,7 @@ function PermissionChanges({ changes }: { changes: ReadonlyArray<PermissionChang
 function RelationChanges({ changes }: { changes: ReadonlyArray<RelationChangeView> }) {
   return (
     <div>
-      <div className="label">Relations</div>
+      <div className="label">{tr("common.relations")}</div>
       <ul className="divide-y divide-line rounded-xl border border-line">
         {changes.map((c, i) => {
           const tone = changeTone(c.change);
@@ -610,13 +603,13 @@ function RelationChanges({ changes }: { changes: ReadonlyArray<RelationChangeVie
 function RoleInheritanceChanges({ changes }: { changes: ReadonlyArray<RoleChangeView> }) {
   return (
     <div>
-      <div className="label">Role inheritance</div>
+      <div className="label">{tr("diffView.roleInheritance")}</div>
       <div className="space-y-2 rounded-xl border border-line bg-white px-4 py-3">
         {changes.map((c) => (
           <div key={c.role} className="space-y-1">
             <span className="font-mono text-xs font-semibold text-ink">{c.role}</span>
-            <ChipRow label="Inherits" names={c.inheritsGained} tone="danger" />
-            <ChipRow label="No longer" names={c.inheritsLost} tone="danger" />
+            <ChipRow label={tr("diffView.inherits")} names={c.inheritsGained} tone="danger" />
+            <ChipRow label={tr("diffView.noLonger")} names={c.inheritsLost} tone="danger" />
           </div>
         ))}
       </div>
@@ -627,14 +620,14 @@ function RoleInheritanceChanges({ changes }: { changes: ReadonlyArray<RoleChange
 function ObligationChanges({ changes }: { changes: ReadonlyArray<ObligationChangeView> }) {
   return (
     <div>
-      <div className="label">ABAC obligations</div>
+      <div className="label">{tr("diffView.abacObligations")}</div>
       <ul className="divide-y divide-line rounded-xl border border-line">
         {changes.map((c, i) => (
           <li key={`${c.entity}-${c.operation}-${i}`} className="flex flex-wrap items-baseline gap-2 px-4 py-2">
             <span className="font-mono text-xs font-semibold text-ink">{c.entity}</span>
             <span className="text-[11px] font-bold uppercase tracking-wide text-ink-muted">{c.operation}</span>
             <span className="text-xs text-brand-700">
-              {c.from ?? "none"} → {c.to ?? "none — the grant becomes unconditional"}
+              {c.from ?? tr("common.noneLower")} {forwardArrow()} {c.to ?? tr("diffView.noneGrantBecomesUnconditional")}
             </span>
           </li>
         ))}
@@ -646,7 +639,7 @@ function ObligationChanges({ changes }: { changes: ReadonlyArray<ObligationChang
 function LifecycleChanges({ changes }: { changes: ReadonlyArray<LifecycleChangeView> }) {
   return (
     <div>
-      <div className="label">Lifecycle</div>
+      <div className="label">{tr("diffView.lifecycle")}</div>
       <ul className="divide-y divide-line rounded-xl border border-line">
         {changes.map((c, i) => (
           <li
@@ -670,7 +663,7 @@ function CountPill({ label, value, accent }: { label: string; value: number; acc
       }`}
     >
       <div className={`text-sm font-black ${accent ? "text-brand-700" : "text-ink"}`}>
-        {value.toLocaleString()}
+        {value.toLocaleString(uiIntlTag())}
       </div>
       <div className="text-[11px] font-medium uppercase tracking-wide text-ink-faint">{label}</div>
     </div>

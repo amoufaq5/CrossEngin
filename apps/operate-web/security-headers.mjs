@@ -11,8 +11,8 @@
  * `script-src 'unsafe-inline'` is the cost of being nonce-less, and it is stated rather than hidden:
  * every built page carries 7 inline `<script>` tags (the app router's RSC payload), whose contents
  * vary per page and per build, so neither a hash list nor `'self'` alone admits them. A nonce would,
- * and needs every page rendered per request — 15 of this app's pages are prerendered static HTML
- * today. So this policy does not stop an inline script injected into the DOM; what it does stop is
+ * and needs every page rendered per request — which every page now is, since the root layout reads
+ * the language cookie (ADR-0544), so a nonce is available and not yet taken. So this policy does not stop an inline script injected into the DOM; what it does stop is
  * every **other** step an injection needs — loading script or a frame from elsewhere (`'self'`),
  * exfiltrating over `fetch`/XHR/beacon/`<img>` (`connect-src`/`img-src 'self'`), posting a form
  * away (`form-action`), re-basing relative URLs (`base-uri`), plugins (`object-src`), and being

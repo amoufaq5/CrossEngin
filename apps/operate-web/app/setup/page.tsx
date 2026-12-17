@@ -30,6 +30,7 @@ import {
   digestNotices,
 } from "@/lib/notifications";
 import { requestFailureSentence } from "@/lib/request-failure";
+import { tr, trn, uiIntlTag } from "@/lib/i18n";
 
 const MAX_DESCRIPTION = 4000;
 const POLL_INTERVAL_MS = 1200;
@@ -155,7 +156,7 @@ export default function SetupPage() {
               new DesignError(
                 "design_failed",
                 200,
-                "The design finished but the server returned no proposal.",
+                tr("setup.designFinishedButServerReturned"),
                 poll.job.issues,
                 poll.job.attempt,
               ),
@@ -170,7 +171,7 @@ export default function SetupPage() {
             new DesignError(
               "design_failed",
               200,
-              poll.job.error ?? "The AI could not produce a valid system from that description.",
+              poll.job.error ?? tr("common.aiCouldNotProduceValid"),
               poll.job.issues,
               poll.job.attempt,
             ),
@@ -244,7 +245,7 @@ export default function SetupPage() {
       refreshDecisions();
     } catch (e) {
       if (e instanceof DesignError && e.status === 409) {
-        setActivateError("This proposal can no longer be activated — its status changed. Check the proposals list below.");
+        setActivateError(tr("setup.proposalCanNoLongerActivated"));
       } else {
         setActivateError(e instanceof Error ? e.message : String(e));
       }
@@ -272,7 +273,7 @@ export default function SetupPage() {
       else await archiveProposal(id);
     } catch (e) {
       if (e instanceof DesignError && e.status === 409) {
-        setRowError(`Could not ${action} that proposal — its status changed. The list has been refreshed.`);
+        setRowError(tr("setup.couldNotProposalItsStatus", { action }));
       } else {
         setRowError(e instanceof Error ? e.message : String(e));
       }
@@ -291,7 +292,7 @@ export default function SetupPage() {
 
   return (
     <>
-      <Topbar title="AI Studio" subtitle="Describe your business — AI designs your system" />
+      <Topbar title={tr("common.aiStudio")} subtitle={tr("setup.describeYourBusinessAiDesigns")} />
       <div className="mx-auto max-w-5xl px-8 py-6">
         <StepIndicator current={step === "describe" ? 1 : step === "review" ? 2 : 3} />
 
@@ -301,28 +302,22 @@ export default function SetupPage() {
 
         {step === "describe" && !inFlight && revising !== null && (
           <section className="tile mt-6 p-8">
-            <h2 className="text-2xl font-black tracking-tight text-ink">Revise {revising.name}</h2>
-            <p className="mt-1 max-w-2xl text-sm text-ink-muted">
-              Say what to change. The AI rewrites this design with your change and saves the result
-              as a new draft — {revising.status === "active" ? "your live system" : "this draft"} is
-              not changed. You review the new draft before activating it, as with any design.
-            </p>
+            <h2 className="text-2xl font-black tracking-tight text-ink">{trn("setup.revise", { name: revising.name })}</h2>
+            <p className="mt-1 max-w-2xl text-sm text-ink-muted">{trn("setup.sayWhatChangeAiRewrites", { v0: revising.status === "active" ? tr("setup.yourLiveSystem") : tr("setup.draft2") })}</p>
             <div className="mt-6">
-              <label htmlFor="revision-instruction" className="label">
-                What should change?
-              </label>
+              <label htmlFor="revision-instruction" className="label">{tr("setup.whatShouldChange")}</label>
               <textarea
                 id="revision-instruction"
                 className="field resize-y"
                 rows={4}
                 maxLength={MAX_DESCRIPTION}
-                placeholder="Add a due date to rentals, and let staff record the deposit paid."
+                placeholder={tr("setup.addDueDateRentalsLet")}
                 value={instruction}
                 onChange={(e) => setInstruction(e.target.value)}
                 disabled={submitting}
               />
-              <p className="mt-1 text-right text-xs text-ink-faint">
-                {instruction.length.toLocaleString()} / {MAX_DESCRIPTION.toLocaleString()}
+              <p className="mt-1 text-end text-xs text-ink-faint">
+                {instruction.length.toLocaleString(uiIntlTag())} / {MAX_DESCRIPTION.toLocaleString(uiIntlTag())}
               </p>
             </div>
             <label className="mt-2 flex max-w-2xl items-start gap-2 text-sm text-ink">
@@ -333,20 +328,14 @@ export default function SetupPage() {
                 onChange={(e) => setAllowRemovals(e.target.checked)}
                 disabled={submitting}
               />
-              <span>
-                This change removes or renames something.{" "}
-                <span className="text-ink-muted">
-                  Leave it unticked and a revision that drops an entity, field, role, workflow or
-                  view is refused rather than saved.
-                </span>
-              </span>
+              <span>{trn("setup.changeRemovesRenamesSomething", { span: <span className="text-ink-muted">{tr("setup.leaveUntickedRevisionDropsEntity")}</span> })}</span>
             </label>
 
             {designError !== null && (
               <div className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
                 <p className="font-semibold">{designError.message}</p>
                 {designError.issues.length > 0 && (
-                  <ul className="mt-2 list-disc space-y-1 pl-5">
+                  <ul className="mt-2 list-disc space-y-1 ps-5">
                     {designError.issues.map((issue, i) => (
                       <li key={i}>{issue}</li>
                     ))}
@@ -360,21 +349,15 @@ export default function SetupPage() {
                 onClick={() => void revise()}
                 disabled={inFlight || instruction.trim() === ""}
                 className="btn-primary"
-              >
-                Revise design
-              </button>
-              <button onClick={() => setRevising(null)} disabled={submitting} className="btn-ghost">
-                Cancel
-              </button>
+              >{tr("setup.reviseDesign")}</button>
+              <button onClick={() => setRevising(null)} disabled={submitting} className="btn-ghost">{tr("common.cancel")}</button>
             </div>
           </section>
         )}
 
         {step === "describe" && !inFlight && revising === null && (
           <section className="tile mt-6 p-8">
-            <h2 className="text-2xl font-black tracking-tight text-ink">
-              Describe your company — AI builds your system
-            </h2>
+            <h2 className="text-2xl font-black tracking-tight text-ink">{tr("setup.describeYourCompanyAiBuilds")}</h2>
             {/*
               This paragraph used to read "designs the entities, roles, and workflows, and you
               review everything before anything goes live", and two of those three claims were
@@ -398,22 +381,15 @@ export default function SetupPage() {
               proposal's own `reviewStatus`. Asserting it here would be a promise this bundle
               cannot keep on a deployment that did not pass the flag.
             */}
-            <p className="mt-1 max-w-2xl text-sm text-ink-muted">
-              Explain what your business does and what you need to manage. The AI Architect
-              designs the entities, roles, permissions and workflows, and builds on top of the
-              system you already have rather than replacing it. You review the design before
-              activating it, and your platform operator may also have to approve it first.
-            </p>
+            <p className="mt-1 max-w-2xl text-sm text-ink-muted">{tr("setup.explainWhatYourBusinessDoes")}</p>
 
             <div className="mt-6 space-y-5">
               <div className="max-w-md">
-                <label htmlFor="system-name" className="label">
-                  System name <span className="font-normal normal-case text-ink-faint">(optional)</span>
-                </label>
+                <label htmlFor="system-name" className="label">{trn("setup.systemName", { span: <span className="font-normal normal-case text-ink-faint">{tr("common.optional2")}</span> })}</label>
                 <input
                   id="system-name"
                   className="field"
-                  placeholder="Acme Operations"
+                  placeholder={tr("setup.acmeOperations")}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   disabled={submitting}
@@ -421,21 +397,19 @@ export default function SetupPage() {
               </div>
 
               <div>
-                <label htmlFor="system-description" className="label">
-                  What does your company do?
-                </label>
+                <label htmlFor="system-description" className="label">{tr("setup.whatDoesYourCompanyDo")}</label>
                 <textarea
                   id="system-description"
                   className="field resize-y"
                   rows={6}
                   maxLength={MAX_DESCRIPTION}
-                  placeholder="We are a wholesale coffee distributor: we manage suppliers, purchase orders, roasting batches and deliveries. Warehouse staff receive shipments, account managers own customer orders, and finance approves invoices…"
+                  placeholder={tr("setup.weWholesaleCoffeeDistributorWe")}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   disabled={submitting}
                 />
-                <p className="mt-1 text-right text-xs text-ink-faint">
-                  {description.length.toLocaleString()} / {MAX_DESCRIPTION.toLocaleString()}
+                <p className="mt-1 text-end text-xs text-ink-faint">
+                  {description.length.toLocaleString(uiIntlTag())} / {MAX_DESCRIPTION.toLocaleString(uiIntlTag())}
                 </p>
               </div>
             </div>
@@ -444,42 +418,31 @@ export default function SetupPage() {
               <div className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
                 <p className="font-semibold">{designError.message}</p>
                 {designError.attempts !== undefined && designError.attempts > 0 && (
-                  <p className="mt-1 text-xs font-medium">
-                    Stopped after {designError.attempts}{" "}
-                    {designError.attempts === 1 ? "attempt" : "attempts"}.
-                  </p>
+                  <p className="mt-1 text-xs font-medium">{trn("setup.stoppedAfter", { count: designError.attempts })}</p>
                 )}
                 {designError.issues.length > 0 && (
-                  <ul className="mt-2 list-disc space-y-1 pl-5">
+                  <ul className="mt-2 list-disc space-y-1 ps-5">
                     {designError.issues.map((issue, i) => (
                       <li key={i}>{issue}</li>
                     ))}
                   </ul>
                 )}
-                <p className="mt-2 font-medium">Refine your description and retry.</p>
+                <p className="mt-2 font-medium">{tr("setup.refineYourDescriptionRetry")}</p>
               </div>
             )}
 
             {designError?.kind === "ai_budget_exceeded" && (
               <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-                <p className="font-semibold">Monthly AI budget exhausted.</p>
+                <p className="font-semibold">{tr("setup.monthlyAiBudgetExhausted")}</p>
                 <p className="mt-1">
                   {designError.spentUsd !== undefined && designError.limitUsd !== undefined ? (
-                    <>
-                      <span className="font-semibold tabular-nums">
+                    <>{trn("setup.usedMonthAskYourAdministrator", { span: <span className="font-semibold tabular-nums">
                         ${designError.spentUsd.toFixed(2)}
-                      </span>{" "}
-                      of{" "}
-                      <span className="font-semibold tabular-nums">
+                      </span>, span2: <span className="font-semibold tabular-nums">
                         ${designError.limitUsd.toFixed(2)}
-                      </span>{" "}
-                      used this month. Ask your administrator to raise the AI budget, or try again
-                      after it resets.
-                    </>
+                      </span> })}</>
                   ) : (
-                    <>
-                      Ask your administrator to raise the AI budget, or try again after it resets.
-                    </>
+                    <>{tr("setup.askYourAdministratorRaiseAi")}</>
                   )}
                 </p>
               </div>
@@ -487,29 +450,20 @@ export default function SetupPage() {
 
             {designError?.kind === "ai_unavailable" && (
               <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-                <p className="font-semibold">No AI provider is configured on the server.</p>
-                <p className="mt-1">
-                  Ask your administrator to set the operate-server AI environment keys
-                  (e.g. <code className="font-mono">ANTHROPIC_API_KEY</code> or{" "}
-                  <code className="font-mono">OPENAI_API_KEY</code>) and restart, then try again.
-                </p>
+                <p className="font-semibold">{tr("common.noAiProviderConfiguredServer")}</p>
+                <p className="mt-1">{trn("setup.askYourAdministratorSetOperate", { code: <code className="font-mono">{tr("setup.anthropicApiKey")}</code>, code2: <code className="font-mono">{tr("setup.openaiApiKey")}</code> })}</p>
               </div>
             )}
 
             {designError?.kind === "async_unavailable" && (
               <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-                <p className="font-semibold">Background design is not enabled on this server.</p>
-                <p className="mt-1">
-                  This build of operate-server has an AI provider but no design job queue. Ask your
-                  administrator to enable async design, then try again.
-                </p>
+                <p className="font-semibold">{tr("common.backgroundDesignNotEnabledServer")}</p>
+                <p className="mt-1">{tr("setup.buildOperateServerHasAi")}</p>
               </div>
             )}
 
             {designError?.kind === "http" && (
-              <div className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
-                Something went wrong: {designError.message}
-              </div>
+              <div className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{trn("setup.somethingWentWrong", { message: designError.message })}</div>
             )}
 
             <div className="mt-6 flex items-center gap-4">
@@ -517,12 +471,8 @@ export default function SetupPage() {
                 onClick={() => void generate()}
                 disabled={inFlight || description.trim() === ""}
                 className="btn-primary"
-              >
-                Generate system
-              </button>
-              <span className="text-sm text-ink-faint">
-                This usually takes 30–60 seconds — you can watch it work.
-              </span>
+              >{tr("setup.generateSystem")}</button>
+              <span className="text-sm text-ink-faint">{tr("setup.usuallyTakes3060Seconds")}</span>
             </div>
           </section>
         )}
@@ -532,15 +482,13 @@ export default function SetupPage() {
             <div className="card p-6">
               <div className="flex flex-wrap items-center gap-3">
                 <h2 className="text-xl font-extrabold tracking-tight text-ink">{result.proposal.name}</h2>
-                <span className="chip">draft</span>
+                <span className="chip">{tr("setup.draft")}</span>
                 {result.proposal.providerLabel && (
-                  <span className="chip">via {result.proposal.providerLabel}</span>
+                  <span className="chip">{trn("setup.via", { providerLabel: result.proposal.providerLabel })}</span>
                 )}
                 <span className="chip font-mono">#{result.proposal.manifestHash.slice(0, 12)}</span>
               </div>
-              <p className="mt-1 text-sm text-ink-muted">
-                Review what the AI designed. Nothing is live until you activate it.
-              </p>
+              <p className="mt-1 text-sm text-ink-muted">{tr("setup.reviewWhatAiDesignedNothing")}</p>
               {result.revision !== undefined && (
                 <div className="mt-3">
                   <RevisionNotice revision={result.revision} />
@@ -548,10 +496,10 @@ export default function SetupPage() {
               )}
 
               <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
-                <Stat label="Entities" value={result.summary.entityCount} accent />
-                <Stat label="Roles" value={result.summary.roleCount} />
-                <Stat label="Relations" value={result.summary.relationCount} />
-                <Stat label="Workflows" value={result.summary.workflowCount} />
+                <Stat label={tr("common.entities")} value={result.summary.entityCount} accent />
+                <Stat label={tr("common.roles")} value={result.summary.roleCount} />
+                <Stat label={tr("common.relations")} value={result.summary.relationCount} />
+                <Stat label={tr("setup.workflows")} value={result.summary.workflowCount} />
               </div>
 
               <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -561,7 +509,7 @@ export default function SetupPage() {
                     <div className="font-mono text-xs text-ink-faint">{e.name}</div>
                     <div className="mt-2">
                       <span className="chip">
-                        {e.fieldCount} {e.fieldCount === 1 ? "field" : "fields"}
+                        {tr("common.nFields", { count: e.fieldCount })}
                       </span>
                     </div>
                   </div>
@@ -573,21 +521,16 @@ export default function SetupPage() {
 
               {result.diff !== undefined && (
                 <div className="mt-6 border-t border-line pt-5">
-                  <div className="label">Changes on activation</div>
-                  <p className="mb-3 text-sm text-ink-muted">
-                    What activating this system will do to your live system.
-                  </p>
+                  <div className="label">{tr("common.changesActivation")}</div>
+                  <p className="mb-3 text-sm text-ink-muted">{tr("setup.whatActivatingSystemWillDo")}</p>
                   <DiffView diff={result.diff} />
                 </div>
               )}
 
               {result.schema !== undefined && (
                 <div className="mt-6 border-t border-line pt-5">
-                  <div className="label">Designed schema</div>
-                  <p className="mb-3 text-sm text-ink-muted">
-                    Exactly what activating this system will create — every field, permission and
-                    workflow state.
-                  </p>
+                  <div className="label">{tr("common.designedSchema")}</div>
+                  <p className="mb-3 text-sm text-ink-muted">{tr("setup.exactlyWhatActivatingSystemWill")}</p>
                   {/* Keyed by proposal: collapse state must not leak between designs. */}
                   <SchemaView key={result.proposal.id} schema={result.schema} />
                 </div>
@@ -601,11 +544,9 @@ export default function SetupPage() {
 
               <div className="mt-6 flex gap-3">
                 <button onClick={() => void activate()} disabled={activating} className="btn-primary">
-                  {activating ? "Activating…" : "Activate this system"}
+                  {activating ? tr("common.activating") : tr("setup.activateSystem")}
                 </button>
-                <button onClick={startOver} disabled={activating} className="btn-ghost">
-                  Start over
-                </button>
+                <button onClick={startOver} disabled={activating} className="btn-ghost">{tr("setup.startOver")}</button>
               </div>
             </div>
           </section>
@@ -616,30 +557,21 @@ export default function SetupPage() {
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-brand-50 text-2xl">
               ✓
             </div>
-            <h2 className="mt-4 text-2xl font-black tracking-tight text-ink">Your system is live</h2>
-            <p className="mx-auto mt-2 max-w-lg text-sm text-ink-muted">
-              <span className="font-semibold text-ink">{result.proposal.name}</span> is now active
-              and its schema is served immediately — every screen, table, and workflow is ready to use.
-            </p>
+            <h2 className="mt-4 text-2xl font-black tracking-tight text-ink">{tr("setup.yourSystemLive")}</h2>
+            <p className="mx-auto mt-2 max-w-lg text-sm text-ink-muted">{trn("setup.nowActiveItsSchemaServed", { span: <span className="font-semibold text-ink">{result.proposal.name}</span> })}</p>
             <div className="mt-6 flex justify-center gap-3">
               {/* Full page navigation on purpose: the schema module cache has no
                   invalidate export, so a hard load refetches the new schema. */}
-              <a href="/" className="btn-primary">
-                Open Dashboard
-              </a>
-              <button onClick={startOver} className="btn-ghost">
-                Design another system
-              </button>
+              <a href="/" className="btn-primary">{tr("setup.openDashboard")}</a>
+              <button onClick={startOver} className="btn-ghost">{tr("setup.designAnotherSystem")}</button>
             </div>
           </section>
         )}
 
         {digests.length > 0 && (
           <section className="mt-10">
-            <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">Summaries</h3>
-            <p className="mt-1 text-sm text-ink-muted">
-              Notices grouped into one message because of your quiet-hours settings.
-            </p>
+            <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">{tr("setup.summaries")}</h3>
+            <p className="mt-1 text-sm text-ink-muted">{tr("setup.noticesGroupedIntoOneMessage")}</p>
             <div className="card mt-3 divide-y divide-line">
               {digests.map((n) => (
                 <DigestRow key={n.dispatchId} notification={n} />
@@ -650,18 +582,14 @@ export default function SetupPage() {
 
         {(decisionsBusy || decisionsError !== null || decisions.length > 0) && (
           <section className="mt-10">
-            <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">Review decisions</h3>
-            <p className="mt-1 text-sm text-ink-muted">
-              What the platform reviewers decided about the systems you submitted.
-            </p>
+            <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">{tr("setup.reviewDecisions")}</h3>
+            <p className="mt-1 text-sm text-ink-muted">{tr("setup.whatPlatformReviewersDecidedAbout")}</p>
 
             {decisionsBusy && decisions.length === 0 && decisionsError === null && (
-              <p className="mt-3 text-sm text-ink-faint">Loading decisions…</p>
+              <p className="mt-3 text-sm text-ink-faint">{tr("setup.loadingDecisions")}</p>
             )}
             {decisionsError !== null && decisions.length === 0 && (
-              <p className="mt-3 text-sm text-ink-faint">
-                Could not load review decisions: {decisionsError}
-              </p>
+              <p className="mt-3 text-sm text-ink-faint">{trn("setup.couldNotLoadReviewDecisions", { decisionsError })}</p>
             )}
 
             {decisions.length > 0 && (
@@ -681,7 +609,7 @@ export default function SetupPage() {
         )}
 
         <section className="mt-10" id={PROPOSALS_ANCHOR}>
-          <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">Previous proposals</h3>
+          <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">{tr("setup.previousProposals")}</h3>
 
           {rowError && (
             <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
@@ -689,42 +617,36 @@ export default function SetupPage() {
             </div>
           )}
           {listError && (
-            <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
-              Could not load proposals: {listError}
-            </div>
+            <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{trn("setup.couldNotLoadProposals", { listError })}</div>
           )}
 
           <div className="card mt-3 overflow-hidden">
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Name</th>
-                  <th>Status</th>
-                  <th>Provider</th>
-                  <th>Created</th>
-                  <th className="text-right">Actions</th>
+                  <th>{tr("common.name")}</th>
+                  <th>{tr("common.status")}</th>
+                  <th>{tr("common.provider")}</th>
+                  <th>{tr("common.created")}</th>
+                  <th className="text-end">{tr("common.actions")}</th>
                 </tr>
               </thead>
               <tbody>
                 {listBusy && proposals.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="py-8 text-center text-ink-faint">
-                      Loading…
-                    </td>
+                    <td colSpan={5} className="py-8 text-center text-ink-faint">{tr("common.loading")}</td>
                   </tr>
                 )}
                 {!listBusy && proposals.length === 0 && listError === null && (
                   <tr>
-                    <td colSpan={5} className="py-8 text-center text-ink-faint">
-                      No proposals yet — describe your company above.
-                    </td>
+                    <td colSpan={5} className="py-8 text-center text-ink-faint">{tr("setup.noProposalsYetDescribeYour")}</td>
                   </tr>
                 )}
                 {proposals.map((p) => (
                   <tr key={p.id}>
                     <td>
                       <span className="font-semibold text-ink">{p.name}</span>
-                      {typeof p.revisesId === "string" && <span className="chip ml-2">revision</span>}
+                      {typeof p.revisesId === "string" && <span className="chip ms-2">{tr("setup.revision")}</span>}
                       {p.description.trim() !== "" && (
                         <span className="mt-0.5 block max-w-md truncate text-xs text-ink-faint">
                           {p.description}
@@ -735,8 +657,8 @@ export default function SetupPage() {
                       <StatusChip status={p.status} />
                     </td>
                     <td className="text-ink-muted">{p.providerLabel ?? "—"}</td>
-                    <td className="text-ink-muted">{new Date(p.createdAt).toLocaleString()}</td>
-                    <td className="text-right">
+                    <td className="text-ink-muted">{new Date(p.createdAt).toLocaleString(uiIntlTag())}</td>
+                    <td className="text-end">
                       <div className="flex justify-end gap-2">
                         {(p.status === "draft" || p.status === "archived") && (
                           <button
@@ -744,7 +666,7 @@ export default function SetupPage() {
                             disabled={rowBusy !== null}
                             className="text-sm font-medium text-brand-600 hover:text-brand-700 disabled:opacity-50"
                           >
-                            {rowBusy === p.id ? "Working…" : "Activate"}
+                            {rowBusy === p.id ? tr("common.working") : tr("common.activate")}
                           </button>
                         )}
                         {(p.status === "draft" || p.status === "active") && (
@@ -752,9 +674,7 @@ export default function SetupPage() {
                             onClick={() => startRevise(p)}
                             disabled={rowBusy !== null || inFlight}
                             className="text-sm font-medium text-brand-600 hover:text-brand-700 disabled:opacity-50"
-                          >
-                            Revise
-                          </button>
+                          >{tr("setup.revise2")}</button>
                         )}
                         {(p.status === "draft" || p.status === "active") && (
                           <button
@@ -762,7 +682,7 @@ export default function SetupPage() {
                             disabled={rowBusy !== null}
                             className="text-sm font-medium text-ink-muted hover:text-ink disabled:opacity-50"
                           >
-                            {rowBusy === p.id ? "Working…" : "Archive"}
+                            {rowBusy === p.id ? tr("common.working") : tr("common.archive")}
                           </button>
                         )}
                       </div>
@@ -779,27 +699,27 @@ export default function SetupPage() {
 }
 
 const PHASE_LINES: Readonly<Record<DesignJob["phase"], string>> = {
-  queued: "Queued…",
-  generating: "Designing your system…",
-  validating: "Checking the design…",
-  retrying: "Refining the design…",
-  done: "Finishing up…",
-  error: "Something went wrong…",
+  queued: tr("setup.queued"),
+  generating: tr("setup.designingYourSystem"),
+  validating: tr("setup.checkingDesign"),
+  retrying: tr("setup.refiningDesign"),
+  done: tr("setup.finishingUp"),
+  error: tr("setup.somethingWentWrong2"),
 };
 
 const PHASE_HINTS: Readonly<Record<DesignJob["phase"], string>> = {
-  queued: "Waiting for a design worker to pick this up.",
-  generating: "Writing your entities, fields, roles, relations and workflows.",
-  validating: "Cross-checking every reference, permission and workflow transition.",
-  retrying: "The first draft did not validate cleanly — the AI is correcting it.",
-  done: "Assembling the proposal for review.",
-  error: "The design could not be completed.",
+  queued: tr("setup.waitingDesignWorkerPickUp"),
+  generating: tr("setup.writingYourEntitiesFieldsRoles"),
+  validating: tr("setup.crossCheckingEveryReferencePermission"),
+  retrying: tr("setup.firstDraftDidNotValidate"),
+  done: tr("setup.assemblingProposalReview"),
+  error: tr("setup.designCouldNotCompleted"),
 };
 
 function phaseLine(job: DesignJob | null): string {
-  if (job === null) return "Starting…";
+  if (job === null) return tr("setup.starting");
   if (job.phase === "retrying") {
-    return `Refining (attempt ${job.attempt} of ${job.maxAttempts})…`;
+    return tr("setup.refiningAttempt", { attempt: job.attempt, maxAttempts: job.maxAttempts });
   }
   return PHASE_LINES[job.phase];
 }
@@ -834,7 +754,7 @@ function DesignProgress({ job, onCancel }: { job: DesignJob | null; onCancel: ()
   return (
     <section className="card mt-6 p-8">
       {/* The design system defines no keyframes; this one moves the stripe. */}
-      <style>{"@keyframes ce-stripe{from{background-position:0 0}to{background-position:1.4142rem 0}}"}</style>
+      <style>{tr("setup.keyframesCeStripeFromBackground")}</style>
 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -846,11 +766,9 @@ function DesignProgress({ job, onCancel }: { job: DesignJob | null; onCancel: ()
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {job !== null && job.attempt >= 1 && (
-            <span className="chip">
-              attempt {job.attempt} of {job.maxAttempts}
-            </span>
+            <span className="chip">{trn("setup.attempt", { attempt: job.attempt, maxAttempts: job.maxAttempts })}</span>
           )}
-          {job?.providerLabel && <span className="chip">via {job.providerLabel}</span>}
+          {job?.providerLabel && <span className="chip">{trn("setup.via", { providerLabel: job.providerLabel })}</span>}
         </div>
       </div>
 
@@ -877,20 +795,16 @@ function DesignProgress({ job, onCancel }: { job: DesignJob | null; onCancel: ()
         </div>
         <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2">
           <span className="text-sm font-bold tabular-nums text-ink">
-            {chars.toLocaleString()}{" "}
-            <span className="text-xs font-medium uppercase tracking-wide text-ink-faint">
-              characters generated
-            </span>
+            {chars.toLocaleString(uiIntlTag())}{" "}
+            <span className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("setup.charactersGenerated")}</span>
           </span>
-          <span className="text-xs text-ink-faint">This usually takes 30–60 seconds.</span>
+          <span className="text-xs text-ink-faint">{tr("setup.usuallyTakes3060Seconds2")}</span>
         </div>
       </div>
 
       {showIssues && (
         <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
-          <p className="text-sm font-semibold text-amber-900">
-            Fixing {issues.length} validation {issues.length === 1 ? "issue" : "issues"}
-          </p>
+          <p className="text-sm font-semibold text-amber-900">{trn("setup.fixingValidation", { count: issues.length })}</p>
           <ul className="mt-2 space-y-1">
             {issues.slice(0, 3).map((issue, i) => (
               <li key={i} className="flex gap-2 text-xs text-amber-800">
@@ -902,27 +816,20 @@ function DesignProgress({ job, onCancel }: { job: DesignJob | null; onCancel: ()
             ))}
           </ul>
           {issues.length > 3 && (
-            <p className="mt-1.5 text-xs font-medium text-amber-700">
-              +{issues.length - 3} more being corrected
-            </p>
+            <p className="mt-1.5 text-xs font-medium text-amber-700">{trn("setup.moreBeingCorrected", { v0: issues.length - 3 })}</p>
           )}
         </div>
       )}
 
       <div className="mt-6 flex items-center gap-4">
-        <button onClick={onCancel} className="btn-ghost">
-          Cancel
-        </button>
-        <span className="text-xs text-ink-faint">
-          Cancelling stops watching here — the design keeps running on the server and will appear
-          under “Previous proposals”.
-        </span>
+        <button onClick={onCancel} className="btn-ghost">{tr("common.cancel")}</button>
+        <span className="text-xs text-ink-faint">{tr("setup.cancellingStopsWatchingHereDesign")}</span>
       </div>
     </section>
   );
 }
 
-const STEPS: ReadonlyArray<string> = ["Describe", "Review", "Go live"];
+const STEPS: ReadonlyArray<string> = [tr("setup.describe"), tr("common.review"), tr("setup.goLive")];
 
 function StepIndicator({ current }: { current: 1 | 2 | 3 }) {
   return (
@@ -954,7 +861,7 @@ function Stat({ label, value, accent }: { label: string; value: number; accent?:
   return (
     <div className={`card p-4 ${accent ? "ring-1 ring-brand/20" : ""}`}>
       <div className={`text-2xl font-black ${accent ? "text-brand" : "text-ink"}`}>
-        {value.toLocaleString()}
+        {value.toLocaleString(uiIntlTag())}
       </div>
       <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{label}</div>
     </div>
@@ -964,17 +871,11 @@ function Stat({ label, value, accent }: { label: string; value: number; accent?:
 function DecisionChip({ decision }: { decision: ReviewDecision }) {
   if (decision === "approved") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700 ring-1 ring-brand-200">
-        <span aria-hidden>✓</span>
-        approved
-      </span>
+      <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700 ring-1 ring-brand-200">{trn("setup.approved", { span: <span aria-hidden>✓</span> })}</span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-md bg-surface-sunken px-2 py-0.5 text-[11px] font-semibold text-ink-muted ring-1 ring-line">
-      <span aria-hidden>✕</span>
-      rejected
-    </span>
+    <span className="inline-flex items-center gap-1 rounded-md bg-surface-sunken px-2 py-0.5 text-[11px] font-semibold text-ink-muted ring-1 ring-line">{trn("setup.rejected", { span: <span aria-hidden>✕</span> })}</span>
   );
 }
 
@@ -982,16 +883,14 @@ function DigestRow({ notification }: { notification: TenantNotification }) {
   const digest = notification.digest;
   if (digest == null) return null;
   const at = decidedAtOf(notification);
-  const label = Number.isNaN(Date.parse(at)) ? at : new Date(at).toLocaleString();
+  const label = Number.isNaN(Date.parse(at)) ? at : new Date(at).toLocaleString(uiIntlTag());
 
   return (
     <div className="px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="inline-flex items-center rounded-md bg-surface-soft px-2 py-0.5 text-[11px] font-semibold text-ink-muted">
-          {digest.itemCount} grouped
-        </span>
+        <span className="inline-flex items-center rounded-md bg-surface-soft px-2 py-0.5 text-[11px] font-semibold text-ink-muted">{trn("setup.grouped", { itemCount: digest.itemCount })}</span>
         <span className="font-semibold text-ink">{digest.title}</span>
-        <span className="ml-auto text-xs tabular-nums text-ink-faint">{label}</span>
+        <span className="ms-auto text-xs tabular-nums text-ink-faint">{label}</span>
       </div>
       {/* The body is rendered server-side from the digest's own pool, with every substituted
           value HTML-escaped by the template renderer, and a tenant's override re-checked against
@@ -1020,7 +919,7 @@ function DecisionRow({
   const decidedAt = decidedAtOf(notification);
   const decidedLabel = Number.isNaN(Date.parse(decidedAt))
     ? decidedAt
-    : new Date(decidedAt).toLocaleString();
+    : new Date(decidedAt).toLocaleString(uiIntlTag());
 
   return (
     <div className="px-4 py-3">
@@ -1030,14 +929,14 @@ function DecisionRow({
           <span className="font-semibold text-ink">{name}</span>
         ) : (
           <span className="font-mono text-xs text-ink-muted">
-            {notification.correlationId ?? "unknown proposal"}
+            {notification.correlationId ?? tr("setup.unknownProposal")}
           </span>
         )}
-        <span className="ml-auto text-xs tabular-nums text-ink-faint">{decidedLabel}</span>
+        <span className="ms-auto text-xs tabular-nums text-ink-faint">{decidedLabel}</span>
       </div>
 
       {notes !== "" && (
-        <blockquote className="mt-2 whitespace-pre-wrap break-words border-l-2 border-line pl-3 text-sm text-ink-muted">
+        <blockquote className="mt-2 whitespace-pre-wrap break-words border-s-2 border-line ps-3 text-sm text-ink-muted">
           {notes}
         </blockquote>
       )}
@@ -1046,9 +945,7 @@ function DecisionRow({
         <a
           href={`#${PROPOSALS_ANCHOR}`}
           className="mt-2 inline-block text-sm font-medium text-brand-600 hover:text-brand-700"
-        >
-          Ready to activate — find it under Previous proposals ↓
-        </a>
+        >{tr("setup.readyActivateFindUnderPrevious")}</a>
       )}
     </div>
   );
@@ -1057,17 +954,13 @@ function DecisionRow({
 function StatusChip({ status }: { status: ProposalStatus }) {
   if (status === "active") {
     return (
-      <span className="inline-flex items-center rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700">
-        active
-      </span>
+      <span className="inline-flex items-center rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700">{tr("common.active")}</span>
     );
   }
   if (status === "archived") {
     return (
-      <span className="inline-flex items-center rounded-md bg-surface-soft px-2 py-0.5 text-[11px] font-semibold text-ink-faint">
-        archived
-      </span>
+      <span className="inline-flex items-center rounded-md bg-surface-soft px-2 py-0.5 text-[11px] font-semibold text-ink-faint">{tr("setup.archived")}</span>
     );
   }
-  return <span className="chip">draft</span>;
+  return <span className="chip">{tr("setup.draft")}</span>;
 }

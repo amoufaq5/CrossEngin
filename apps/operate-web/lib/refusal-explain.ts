@@ -5,7 +5,15 @@
 // `ApiError` also carries the parsed body's `fields` and the problem `type`. A class with no
 // `fields` simply gets the entry's field-free wording.
 
-import { REFUSAL_CATALOG, type RefusalFields } from "@/lib/refusal-catalog";
+import { currentLocale, type Locale } from "@/lib/i18n";
+import { REFUSAL_CATALOG, type RefusalEntry, type RefusalFields } from "@/lib/refusal-catalog";
+import { REFUSAL_CATALOG_AR } from "@/lib/refusal-catalog-ar";
+
+/** The refusal catalog in a language. Both hold the same codes (`refusal-catalog.test.ts`). */
+export const REFUSAL_CATALOGS: Readonly<Record<Locale, Readonly<Record<string, RefusalEntry>>>> = {
+  en: REFUSAL_CATALOG,
+  ar: REFUSAL_CATALOG_AR,
+};
 
 export interface RefusalExplanation {
   /** The key the entry was found under: a code, or a problem type URI. */
@@ -50,12 +58,13 @@ export function refusalFacts(err: unknown): RefusalFacts | null {
  * The catalog's entry for this error, or `null` when the error names no code the catalog knows —
  * which is what decides whether a page offers to ask the model instead.
  */
-export function explainRefusal(err: unknown): RefusalExplanation | null {
+export function explainRefusal(err: unknown, locale: Locale = currentLocale()): RefusalExplanation | null {
   const facts = refusalFacts(err);
   if (facts === null) return null;
+  const catalog = REFUSAL_CATALOGS[locale];
   for (const key of [facts.code, facts.problemType]) {
-    if (key === null || !Object.prototype.hasOwnProperty.call(REFUSAL_CATALOG, key)) continue;
-    const entry = REFUSAL_CATALOG[key];
+    if (key === null || !Object.prototype.hasOwnProperty.call(catalog, key)) continue;
+    const entry = catalog[key];
     if (entry === undefined) continue;
     const render = (t: string | ((f: RefusalFields) => string)): string => (typeof t === "string" ? t : t(facts.fields));
     return { code: key, status: facts.status, what: render(entry.what), fix: render(entry.fix), detail: facts.detail };

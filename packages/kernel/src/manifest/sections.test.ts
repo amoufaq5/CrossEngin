@@ -395,7 +395,7 @@ describe("manifest section census", () => {
       views: "served",
       customWidgets: "unread",
       theme: "unread",
-      i18n: "unread",
+      i18n: "served",
       search: "validated_only",
     });
     // Kept beside it because the split is the figure this file's prose and the register both quote.
@@ -404,8 +404,8 @@ describe("manifest section census", () => {
       counts.set(reach, (counts.get(reach) ?? 0) + 1);
     }
     expect(Object.fromEntries([...counts].sort())).toEqual({
-      served: 9,
-      unread: 3,
+      served: 10,
+      unread: 2,
       validated_only: 5,
     });
   });

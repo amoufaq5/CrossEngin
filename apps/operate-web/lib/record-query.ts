@@ -6,6 +6,7 @@
 
 import { ApiError } from "@/lib/request-failure";
 import { handleUnauthorized } from "@/lib/unauthorized";
+import { tr } from "@/lib/i18n";
 
 export interface RecordQueryFilter {
   readonly key: string;
@@ -79,12 +80,12 @@ export function listFilterField(key: string, filterable: readonly string[]): str
 
 const OP_WORDS: Readonly<Record<(typeof LIST_FILTER_OPS)[number], string>> = {
   eq: "is",
-  ne: "is not",
+  ne: tr("recordQuery.not"),
   gt: "is greater than / after",
   gte: "is at least / on or after",
   lt: "is less than / before",
   lte: "is at most / on or before",
-  in: "is one of",
+  in: tr("recordQuery.one"),
   contains: "contains",
 };
 
@@ -136,10 +137,10 @@ export async function askRecordQuestion(question: string): Promise<RecordQueryAn
  * the server's own detail through `requestFailureSentence`, so an unlisted refusal is never silent.
  */
 export const RECORD_QUERY_REFUSAL_SENTENCES: Readonly<Record<string, string>> = {
-  question_not_expressible: "None of the records you can list answers that question.",
-  no_listable_entity: "Your role does not let you list any records, so there is nothing to ask about.",
-  principal_names_no_person: "Questions are asked as a signed-in person; this session is not one.",
-  ai_unavailable: "This workspace has no AI model configured.",
-  monthly_budget_exhausted: "This workspace has used its AI budget for the month.",
-  audit_unavailable: "The question could not be recorded, so its answer was withheld. Try again shortly.",
+  question_not_expressible: tr("recordQuery.noneRecordsYouCanList"),
+  no_listable_entity: tr("recordQuery.yourRoleDoesNotLet"),
+  principal_names_no_person: tr("recordQuery.questionsAskedSignedPersonSession"),
+  ai_unavailable: tr("recordQuery.workspaceHasNoAiModel"),
+  monthly_budget_exhausted: tr("recordQuery.workspaceHasUsedItsAi"),
+  audit_unavailable: tr("recordQuery.questionCouldNotRecordedSo"),
 };

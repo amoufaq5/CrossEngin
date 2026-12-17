@@ -7,6 +7,7 @@
 // already carries, and gives the outage hint only where there is no answer from the API at all.
 
 import { explainRefusal } from "@/lib/refusal-explain";
+import { tr } from "@/lib/i18n";
 
 /** The code `app/api/[...path]/route.ts` answers with its 502 when operate-server could not be reached. */
 export const UPSTREAM_UNREACHABLE = "upstream_unreachable";
@@ -40,7 +41,7 @@ export class ApiError extends Error {
     this.status = status;
     const problem = problemOf(body);
     this.code = problem.code;
-    this.detail = problem.detail ?? (body.trim() !== "" ? body : `Request failed (${status})`);
+    this.detail = problem.detail ?? (body.trim() !== "" ? body : tr("common.requestFailed", { status }));
     this.problemType = problem.problemType;
     this.fields = problem.fields;
   }
@@ -145,11 +146,11 @@ export function classifyRequestFailure(err: unknown): RequestFailure {
 }
 
 const SENTENCE: Readonly<Record<RequestFailureKind, (detail: string) => string>> = {
-  unreachable: (detail) => `${trimEnd(detail)}. Is operate-server running?`,
+  unreachable: (detail) => tr("requestFailure.operateServerRunning", { v0: trimEnd(detail) }),
   malformed_response: (detail) =>
-    `the API answered, but with a body this page could not read (${trimEnd(detail)}). Reload the page; if it persists, the console and the API may be different versions.`,
-  role_refused: (detail) => `your role does not grant this (${trimEnd(detail)}).`,
-  not_served: () => "this deployment does not serve it.",
+    tr("requestFailure.apiAnsweredButBodyPage", { v0: trimEnd(detail) }),
+  role_refused: (detail) => tr("requestFailure.yourRoleDoesNotGrant", { v0: trimEnd(detail) }),
+  not_served: () => tr("requestFailure.deploymentDoesNotServe"),
   refused: (detail) => `${trimEnd(detail)}.`,
 };
 

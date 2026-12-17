@@ -1,4 +1,5 @@
 import type { BoundedReadDeclaration } from "@/lib/bounded-read";
+import { tr } from "@/lib/i18n";
 
 export const AGING_BUCKETS = ["current", "1-30", "31-60", "61-90", "90+"] as const;
 
@@ -60,9 +61,8 @@ export type AgingAsOfRefusal = (typeof AGING_AS_OF_REFUSALS)[number];
 
 export const AGING_AS_OF_REFUSAL_MEANING: Readonly<Record<AgingAsOfRefusal, string>> = Object.freeze({
   as_of_not_served:
-    "This report ages today's open documents against every payment to date, so it cannot say what " +
-    "was open on a past date. Choose today or a later date (the server's date, in UTC).",
-  as_of_malformed: "That is not a date the server can read. Choose a date in the picker, or Today.",
+    tr("aging.reportAgesTodaySOpen"),
+  as_of_malformed: tr("aging.notDateServerCanRead"),
 });
 
 /** The meaning of an `asOf` refusal, or `null` when the error is anything else. */

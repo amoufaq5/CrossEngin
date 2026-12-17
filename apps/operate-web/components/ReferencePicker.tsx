@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { listRecords } from "@/lib/api";
 import { entityByName, recordLabel, slugForEntityName, type UiEntitySchema, type UiSchema } from "@/lib/schema";
+import { tr } from "@/lib/i18n";
 
 const INPUT_CLASS =
   "w-full rounded-lg border border-line px-3 py-2 text-sm outline-none transition focus:border-brand disabled:bg-surface-soft disabled:text-ink-faint";
@@ -108,7 +109,7 @@ export function ReferencePicker({
         className={INPUT_CLASS}
         value={value}
         disabled={disabled}
-        placeholder={`${target} id`}
+        placeholder={tr("common.targetId", { target })}
         onChange={(e) => onChange(e.target.value)}
       />
     );
@@ -134,13 +135,13 @@ export function ReferencePicker({
           className={INPUT_CLASS}
           value={query}
           disabled={disabled}
-          placeholder={searchField !== null ? `Search ${target.toLowerCase()}…` : `Filter ${target.toLowerCase()}…`}
+          placeholder={searchField !== null ? tr("common.search", { v0: targetEntity.singular.toLocaleLowerCase() }) : tr("referencePicker.filter", { v0: targetEntity.singular.toLocaleLowerCase() })}
           onChange={(e) => setQuery(e.target.value)}
         />
       )}
       <select className={INPUT_CLASS} value={value} disabled={disabled || options === null} onChange={(e) => onChange(e.target.value)}>
         {!required && <option value="">—</option>}
-        {options === null && <option value={value}>{value === "" ? "Loading…" : value}</option>}
+        {options === null && <option value={value}>{value === "" ? tr("common.loading") : value}</option>}
         {value !== "" && !selectedVisible && <option value={value}>{value}</option>}
         {visible.map((o) => (
           <option key={o.id} value={o.id}>

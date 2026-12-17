@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import type { ReactElement, ReactNode } from "react";
+import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 
 import { ShellBar } from "@/components/ShellBar";
 import { Sidebar } from "@/components/Sidebar";
@@ -18,9 +18,8 @@ import { LOGIN_PATH, REQUEST_ACCESS_PATH } from "@/lib/session";
  *
  * A client component in the root layout rather than a route group: a route group does not
  * escape the root layout either, so it would move every page in the app for the same one-line
- * decision, and moving those pages is what would cost them their static prerendering. (The
- * count that used to be here went stale the first time a page landed; the argument never
- * depended on it.)
+ * decision. (This used to add that moving them would cost their static prerendering; since the
+ * root layout reads the language cookie, every page renders per request anyway — ADR-0544.)
  */
 export function AppChrome({ children }: { children: ReactNode }): ReactElement {
   const pathname = usePathname();
@@ -28,13 +27,19 @@ export function AppChrome({ children }: { children: ReactNode }): ReactElement {
   // The access-request page is in the same position as the login for the same reason: its visitor
   // holds no session, so the shell's schema read would be a guaranteed 401 and a redirect away from
   // the form they came to fill in.
+  // Below the `md` breakpoint the sidebar is a drawer the shell bar's menu button opens, and a
+  // navigation closes it; at phone width a 16rem column beside the page left the page a sliver.
+  const [navOpen, setNavOpen] = useState(false);
+  useEffect(() => setNavOpen(false), [pathname]);
+
   if (pathname === LOGIN_PATH || pathname === REQUEST_ACCESS_PATH) return <>{children}</>;
 
   return (
     <div className="flex min-h-screen flex-col">
-      <ShellBar />
+      <ShellBar navOpen={navOpen} onToggleNav={() => setNavOpen((o) => !o)} />
       <div className="flex flex-1 overflow-hidden">
-        <Sidebar />
+        {navOpen && <div className="fixed inset-0 top-14 z-30 bg-ink/20 md:hidden" onClick={() => setNavOpen(false)} aria-hidden="true" />}
+        <Sidebar open={navOpen} />
         <main className="h-[calc(100vh-3.5rem)] flex-1 overflow-y-auto">
           <SubscriptionBanner />
           {children}

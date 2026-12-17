@@ -1,6 +1,7 @@
 import type { Manifest } from "@crossengin/kernel/manifest";
 
 import { ERP_CORE_ENTITIES } from "./entities.js";
+import { buildErpCoreI18n } from "./i18n.js";
 import { ERP_CORE_JOBS } from "./jobs.js";
 import { ERP_EXT_JOBS } from "./jobs-ext.js";
 import { ERP_CORE_PERMISSIONS } from "./permissions.js";
@@ -41,5 +42,6 @@ export function buildErpCorePack(opts: BuildErpCorePackOptions = {}): Manifest {
     workflows: { ...ERP_CORE_WORKFLOWS, ...ERP_EXT_WORKFLOWS },
     jobs: { ...ERP_CORE_JOBS, ...ERP_EXT_JOBS },
     views: { ...ERP_CORE_VIEWS },
+    i18n: buildErpCoreI18n(),
   };
 }

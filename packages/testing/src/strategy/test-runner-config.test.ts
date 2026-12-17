@@ -241,10 +241,11 @@ describe("the real workspace", () => {
     // 58 tracked files to 81, and a figure read off build output is this register's standing trap.
     const web = members.find((m) => m.dir === "apps/operate-web");
     expect(web?.typeScriptFileCount).toBeGreaterThan(40);
-    // 112 tracked after ADR-0493 – ADR-0499 added their pages and tests (76 at ADR-0478), and
-    // `.next/types/**` holds 33 more after a build — so a count at or past 140 means build output is
-    // being read. A ceiling against that trap, not a cap on the app: raise it with the tracked count.
-    expect(web?.typeScriptFileCount).toBeLessThan(140);
+    // 266 tracked after ADR-0544 added the English and Arabic message catalogs (64 area files each;
+    // 112 after ADR-0493 – ADR-0499, 76 at ADR-0478), and `.next/types/**` holds 33 more after a
+    // build — so a count at or past 290 means build output is being read. A ceiling against that
+    // trap, not a cap on the app: raise it with the tracked count.
+    expect(web?.typeScriptFileCount).toBeLessThan(290);
     // ADR-0478: the app runs its own tests now. A member whose test files all vanished would still
     // pass the biconditional (a config and a script with nothing to run), so this is the floor.
     expect(web?.testFileCount).toBeGreaterThanOrEqual(7);

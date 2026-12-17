@@ -16,6 +16,7 @@ import {
 import { explainRefusal } from "@/lib/refusal-explain";
 import { classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
 import { useSchema, type UiEntitySchema } from "@/lib/schema";
+import { tr, trn, uiIntlTag } from "@/lib/i18n";
 
 // Agent requests (ADR-0502): what agents asked a person to do. Approving runs the request as you,
 // with every check your own request would meet; the server decides which requests you see and which
@@ -60,7 +61,7 @@ function RequestCard({
       .then((r) => {
         if (r.outcome === "failed") {
           setMessage(
-            `Approved, but it did not go through: ${r.refusal?.detail ?? r.refusal?.code ?? "the request was refused"}.`,
+            tr("agentRequests.approvedButDidNotGo", { v0: r.refusal?.detail ?? r.refusal?.code ?? tr("agentRequests.requestWasRefused") }),
           );
         }
         onDecided();
@@ -77,11 +78,9 @@ function RequestCard({
     <div className="rounded-xl border border-line bg-white p-5">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <div className="text-sm font-semibold text-ink">
-            {request.agentName ?? "An agent"} wants to {describeRequest(request, label)}
-          </div>
+          <div className="text-sm font-semibold text-ink">{trn("agentRequests.wants", { v0: request.agentName ?? tr("agentRequests.agent"), v1: describeRequest(request, label) })}</div>
           <div className="mt-1 text-sm text-ink-muted">
-            <span className="font-medium text-ink">Why: </span>
+            <span className="font-medium text-ink">{tr("agentRequests.why")}</span>
             {request.rationale}
           </div>
         </div>
@@ -96,12 +95,10 @@ function RequestCard({
           <tbody>
             {Object.entries(request.body).map(([k, v]) => (
               <tr key={k} className="border-t border-line">
-                <td className="w-1/3 py-1.5 pr-3 text-ink-muted">{fieldLabel(k)}</td>
+                <td className="w-1/3 py-1.5 pe-3 text-ink-muted">{fieldLabel(k)}</td>
                 <td className="py-1.5">
                   {request.withheld.includes(k) ? (
-                    <span className="italic text-ink-faint">
-                      withheld — your role may not read it
-                    </span>
+                    <span className="italic text-ink-faint">{tr("agentRequests.withheldYourRoleMayNot")}</span>
                   ) : (
                     <span className="break-all">{displayValue(v)}</span>
                   )}
@@ -111,34 +108,25 @@ function RequestCard({
           </tbody>
         </table>
       )}
-      <div className="mt-3 text-xs text-ink-faint">
-        Asked {new Date(request.createdAt).toLocaleString()}
-        {request.status === "pending" && (
-          <> · expires {new Date(request.expiresAt).toLocaleString()}</>
-        )}
-        {request.decidedAt !== null && (
-          <> · decided {new Date(request.decidedAt).toLocaleString()}</>
-        )}
-        {request.decisionNote !== null && <> · “{request.decisionNote}”</>}
-      </div>
+      <div className="mt-3 text-xs text-ink-faint">{trn("agentRequests.asked", { v0: new Date(request.createdAt).toLocaleString(uiIntlTag()), v1: request.status === "pending" && (
+          <>{trn("agentRequests.expires", { v0: new Date(request.expiresAt).toLocaleString(uiIntlTag()) })}</>
+        ), v2: request.decidedAt !== null && (
+          <>{trn("agentRequests.decided2", { v0: new Date(request.decidedAt).toLocaleString(uiIntlTag()) })}</>
+        ), v3: request.decisionNote !== null && <> · “{request.decisionNote}”</> })}</div>
       {request.status === "failed" && request.resultError !== null && (
-        <div className="mt-2 text-sm text-red-600">
-          It was approved and then refused: {request.resultError}.
-        </div>
+        <div className="mt-2 text-sm text-red-600">{trn("agentRequests.wasApprovedThenRefused", { resultError: request.resultError })}</div>
       )}
       {request.status === "approved" && recordHref !== null && (
         <Link
           href={recordHref}
           className="mt-2 inline-block text-sm text-brand-700 hover:underline"
-        >
-          Open the {label}
-        </Link>
+        >{trn("agentRequests.open", { label })}</Link>
       )}
       {request.status === "pending" && (
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <input
             className="min-w-0 flex-1 rounded-lg border border-line px-3 py-1.5 text-sm"
-            placeholder="Note (optional)"
+            placeholder={tr("agentRequests.noteOptional")}
             maxLength={2000}
             value={note}
             onChange={(e) => setNote(e.target.value)}
@@ -149,9 +137,7 @@ function RequestCard({
               disabled={busy}
               onClick={() => decide(true)}
               className="rounded-lg bg-brand px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50"
-            >
-              Approve
-            </button>
+            >{tr("common.approve")}</button>
           )}
           {request.mayReject && (
             <button
@@ -159,16 +145,12 @@ function RequestCard({
               disabled={busy}
               onClick={() => decide(false)}
               className="rounded-lg border border-line px-4 py-1.5 text-sm font-medium text-ink disabled:opacity-50"
-            >
-              Reject
-            </button>
+            >{tr("common.reject")}</button>
           )}
         </div>
       )}
       {!request.mayApprove && request.status === "pending" && (
-        <div className="mt-2 text-xs text-ink-muted">
-          Your roles do not allow this action, so you can reject it but not approve it.
-        </div>
+        <div className="mt-2 text-xs text-ink-muted">{tr("agentRequests.yourRolesDoNotAllow")}</div>
       )}
       {message !== null && <div className="mt-2 text-sm text-amber-700">{message}</div>}
       {error !== null && <div className="mt-2 text-sm text-red-600">{error}</div>}
@@ -196,13 +178,9 @@ export default function AgentRequestsPage() {
     schema?.entities.find((e) => e.name === name);
   return (
     <div>
-      <Topbar title="Agent requests" subtitle="What agents asked a person to do" />
+      <Topbar title={tr("agentRequests.agentRequests")} subtitle={tr("agentRequests.whatAgentsAskedPersonDo")} />
       <div className="space-y-4 p-6">
-        <p className="max-w-3xl text-sm text-ink-muted">
-          An agent files a request when the server will not let it act alone. Approving runs the
-          request as you, with every check your own request would meet, and it is recorded under
-          your name. You see the requests your roles allow you to perform.
-        </p>
+        <p className="max-w-3xl text-sm text-ink-muted">{tr("agentRequests.agentFilesRequestWhenServer")}</p>
         <div className="flex gap-2 text-sm">
           {(["pending", "decided"] as const).map((v) => (
             <button
@@ -211,14 +189,14 @@ export default function AgentRequestsPage() {
               onClick={() => setView(v)}
               className={`rounded-lg px-3 py-1.5 ${view === v ? "bg-brand-50 font-semibold text-brand-700" : "text-ink-muted hover:bg-surface-soft"}`}
             >
-              {v === "pending" ? "Waiting" : "Decided"}
+              {v === "pending" ? tr("agentRequests.waiting") : tr("agentRequests.decided")}
             </button>
           ))}
         </div>
         {error !== null && <div className="text-sm text-red-600">{error}</div>}
         {requests !== null && requests.length === 0 && (
           <div className="rounded-xl border border-line bg-white p-6 text-center text-sm text-ink-muted">
-            {view === "pending" ? "Nothing is waiting for you." : "No decided requests yet."}
+            {view === "pending" ? tr("agentRequests.nothingWaitingYou") : tr("agentRequests.noDecidedRequestsYet")}
           </div>
         )}
         {requests?.map((r) => (

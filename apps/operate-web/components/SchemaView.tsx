@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { forwardArrow, tr, trn, uiIntlTag } from "@/lib/i18n";
 
 export interface FieldView {
   readonly name: string;
@@ -135,16 +136,16 @@ export function SchemaView({ schema }: { schema: ManifestView }) {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-2">
-        <CountPill label="Entities" value={schema.counts.entities} />
-        <CountPill label="Fields" value={schema.counts.fields} />
-        <CountPill label="Roles" value={schema.counts.roles} />
-        <CountPill label="Relations" value={schema.counts.relations} />
+        <CountPill label={tr("common.entities")} value={schema.counts.entities} />
+        <CountPill label={tr("common.fields")} value={schema.counts.fields} />
+        <CountPill label={tr("common.roles")} value={schema.counts.roles} />
+        <CountPill label={tr("common.relations")} value={schema.counts.relations} />
         <CountPill
-          label="Sensitive fields"
+          label={tr("common.sensitiveFields")}
           value={schema.counts.sensitiveFields}
           accent={schema.counts.sensitiveFields > 0}
         />
-        <CountPill label="Lifecycles" value={schema.counts.lifecycles} />
+        <CountPill label={tr("schemaView.lifecycles")} value={schema.counts.lifecycles} />
       </div>
 
       {(schema.meta.name !== null ||
@@ -157,7 +158,7 @@ export function SchemaView({ schema }: { schema: ManifestView }) {
               <span className="text-sm font-bold text-ink">{schema.meta.name}</span>
             )}
             {schema.meta.slug !== null && <span className="chip font-mono">{schema.meta.slug}</span>}
-            {schema.meta.version !== null && <span className="chip">v{schema.meta.version}</span>}
+            {schema.meta.version !== null && <span className="chip">{trn("schemaView.v", { version: schema.meta.version })}</span>}
           </div>
           {schema.meta.description !== null && (
             <p className="mt-1 text-sm text-ink-muted">{schema.meta.description}</p>
@@ -167,20 +168,20 @@ export function SchemaView({ schema }: { schema: ManifestView }) {
 
       <div>
         <div className="mb-2 flex flex-wrap items-center gap-3">
-          <div className="label mb-0">Entities</div>
+          <div className="label mb-0">{tr("common.entities")}</div>
           {schema.entities.length > 1 && (
             <button
               type="button"
               onClick={() => setAll(!allOpen)}
               className="text-xs font-semibold text-brand-600 hover:text-brand-700"
             >
-              {allOpen ? "Collapse all" : "Expand all"}
+              {allOpen ? tr("schemaView.collapseAll") : tr("schemaView.expandAll")}
             </button>
           )}
         </div>
 
         {schema.entities.length === 0 ? (
-          <p className="text-sm text-ink-muted">This design declares no entities.</p>
+          <p className="text-sm text-ink-muted">{tr("schemaView.designDeclaresNoEntities")}</p>
         ) : (
           <div className="space-y-3">
             {schema.entities.map((entity) => (
@@ -220,7 +221,7 @@ function EntityBlock({
         type="button"
         onClick={onToggle}
         aria-expanded={open}
-        className="flex w-full flex-wrap items-center gap-2 px-4 py-3 text-left hover:bg-surface-soft"
+        className="flex w-full flex-wrap items-center gap-2 px-4 py-3 text-start hover:bg-surface-soft"
       >
         <span aria-hidden className="text-xs font-bold text-ink-faint">
           {open ? "▾" : "▸"}
@@ -228,19 +229,15 @@ function EntityBlock({
         <span className="text-sm font-bold text-ink">{entity.label}</span>
         <span className="font-mono text-xs text-ink-faint">{entity.name}</span>
         {entity.auditable && (
-          <span className="inline-flex items-center rounded-md bg-surface-sunken px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-ink-muted">
-            auditable
-          </span>
+          <span className="inline-flex items-center rounded-md bg-surface-sunken px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-ink-muted">{tr("schemaView.auditable")}</span>
         )}
-        {entity.lifecycle !== null && <span className="chip">lifecycle</span>}
-        <span className="ml-auto flex flex-wrap items-center gap-2">
+        {entity.lifecycle !== null && <span className="chip">{tr("schemaView.lifecycle")}</span>}
+        <span className="ms-auto flex flex-wrap items-center gap-2">
           {sensitive > 0 && (
-            <span className="inline-flex items-center rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-bold text-brand-700">
-              {sensitive} sensitive
-            </span>
+            <span className="inline-flex items-center rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-bold text-brand-700">{trn("schemaView.sensitive", { sensitive })}</span>
           )}
           <span className="text-xs text-ink-faint">
-            {entity.fields.length} {entity.fields.length === 1 ? "field" : "fields"}
+            {tr("common.nFields", { count: entity.fields.length })}
           </span>
         </span>
       </button>
@@ -252,9 +249,7 @@ function EntityBlock({
           {entity.lifecycle !== null && <LifecyclePanel lifecycle={entity.lifecycle} />}
           {entity.traits.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
-                Traits
-              </span>
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">{tr("schemaView.traits")}</span>
               {entity.traits.map((t) => (
                 <span key={t} className="chip font-mono">
                   {t}
@@ -270,17 +265,17 @@ function EntityBlock({
 
 function FieldsTable({ fields }: { fields: ReadonlyArray<FieldView> }) {
   if (fields.length === 0) {
-    return <p className="text-sm text-ink-muted">No fields declared.</p>;
+    return <p className="text-sm text-ink-muted">{tr("schemaView.noFieldsDeclared")}</p>;
   }
   return (
     <div className="overflow-x-auto rounded-lg border border-line">
       <table className="data-table">
         <thead>
           <tr>
-            <th>Field</th>
-            <th>Type</th>
-            <th>Classification</th>
-            <th>Required</th>
+            <th>{tr("common.field")}</th>
+            <th>{tr("schemaView.type")}</th>
+            <th>{tr("schemaView.classification")}</th>
+            <th>{tr("schemaView.required")}</th>
           </tr>
         </thead>
         <tbody>
@@ -290,8 +285,8 @@ function FieldsTable({ fields }: { fields: ReadonlyArray<FieldView> }) {
               <td className="whitespace-nowrap">
                 <span className="text-ink-muted">{typeLabel(f)}</span>
                 {f.referenceTarget !== null && (
-                  <span className="ml-2 font-mono text-xs font-semibold text-brand-600">
-                    → {f.referenceTarget}
+                  <span className="ms-2 font-mono text-xs font-semibold text-brand-600">
+                    {forwardArrow()} {f.referenceTarget}
                   </span>
                 )}
               </td>
@@ -308,9 +303,7 @@ function FieldsTable({ fields }: { fields: ReadonlyArray<FieldView> }) {
               </td>
               <td className="whitespace-nowrap">
                 {f.required ? (
-                  <span className="text-[11px] font-bold uppercase tracking-wide text-ink">
-                    required
-                  </span>
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-ink">{tr("schemaView.required2")}</span>
                 ) : (
                   <span className="text-ink-faint">—</span>
                 )}
@@ -327,7 +320,7 @@ function PermissionMatrix({ permissions }: { permissions: ReadonlyArray<Permissi
   if (permissions.length === 0) return null;
   return (
     <div>
-      <div className="label">Permissions</div>
+      <div className="label">{tr("common.permissions")}</div>
       <div className="overflow-x-auto">
         <div className="flex min-w-max gap-2">
           {permissions.map((p) => (
@@ -342,7 +335,7 @@ function PermissionMatrix({ permissions }: { permissions: ReadonlyArray<Permissi
               </div>
               <div className="mt-1 flex flex-wrap gap-1">
                 {p.roles.length === 0 ? (
-                  <span className="text-xs font-medium text-ink-faint">— no roles</span>
+                  <span className="text-xs font-medium text-ink-faint">{tr("schemaView.noRoles")}</span>
                 ) : (
                   p.roles.map((r) => (
                     <span key={r} className="chip font-mono">
@@ -362,14 +355,11 @@ function PermissionMatrix({ permissions }: { permissions: ReadonlyArray<Permissi
 function LifecyclePanel({ lifecycle }: { lifecycle: LifecycleView }) {
   return (
     <div>
-      <div className="label">
-        Lifecycle
-        {lifecycle.stateField !== null && (
-          <span className="ml-2 font-mono text-[11px] font-medium normal-case tracking-normal text-ink-faint">
+      <div className="label">{trn("schemaView.lifecycle2", { v0: lifecycle.stateField !== null && (
+          <span className="ms-2 font-mono text-[11px] font-medium normal-case tracking-normal text-ink-faint">
             {lifecycle.stateField}
           </span>
-        )}
-      </div>
+        ) })}</div>
       <div className="rounded-lg border border-line bg-surface-soft px-3 py-2.5">
         <div className="overflow-x-auto">
           <div className="flex min-w-max flex-wrap items-center gap-1.5">
@@ -386,12 +376,12 @@ function LifecyclePanel({ lifecycle }: { lifecycle: LifecycleView }) {
                   }`}
                 >
                   {s.label}
-                  {initial && <span className="text-[10px] font-bold uppercase opacity-80">initial</span>}
+                  {initial && <span className="text-[10px] font-bold uppercase opacity-80">{tr("schemaView.initial")}</span>}
                 </span>
               );
             })}
             {lifecycle.states.length === 0 && (
-              <span className="text-xs text-ink-faint">No states declared.</span>
+              <span className="text-xs text-ink-faint">{tr("schemaView.noStatesDeclared")}</span>
             )}
           </div>
         </div>
@@ -402,8 +392,8 @@ function LifecyclePanel({ lifecycle }: { lifecycle: LifecycleView }) {
               <li key={t.name} className="flex flex-wrap items-baseline gap-2 text-xs">
                 <span className="font-mono font-semibold text-ink">{t.name}</span>
                 <span className="text-ink-muted">
-                  {t.from.length === 0 ? "any" : t.from.join(" | ")}{" "}
-                  <span className="text-brand-600">→</span> {t.to === "" ? "—" : t.to}
+                  {t.from.length === 0 ? tr("common.anyLower") : t.from.join(" | ")}{" "}
+                  <span className="text-brand-600">{forwardArrow()}</span> {t.to === "" ? "—" : t.to}
                 </span>
               </li>
             ))}
@@ -417,25 +407,25 @@ function LifecyclePanel({ lifecycle }: { lifecycle: LifecycleView }) {
 function RelationsSection({ relations }: { relations: ReadonlyArray<RelationView> }) {
   return (
     <div>
-      <div className="label">Relations</div>
+      <div className="label">{tr("common.relations")}</div>
       {relations.length === 0 ? (
-        <p className="text-sm text-ink-muted">No relations declared.</p>
+        <p className="text-sm text-ink-muted">{tr("schemaView.noRelationsDeclared")}</p>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-line">
           <table className="data-table">
             <thead>
               <tr>
-                <th>Relation</th>
-                <th>Kind</th>
-                <th>Field</th>
-                <th>On delete</th>
+                <th>{tr("schemaView.relation")}</th>
+                <th>{tr("schemaView.kind")}</th>
+                <th>{tr("common.field")}</th>
+                <th>{tr("schemaView.delete")}</th>
               </tr>
             </thead>
             <tbody>
               {relations.map((r, i) => (
                 <tr key={`${r.from}-${r.to}-${r.field ?? ""}-${i}`}>
                   <td className="whitespace-nowrap font-mono text-xs font-semibold text-ink">
-                    {r.from} <span className="text-brand-600">→</span> {r.to}
+                    {r.from} <span className="text-brand-600">{forwardArrow()}</span> {r.to}
                   </td>
                   <td className="whitespace-nowrap text-ink-muted">{r.kind || "—"}</td>
                   <td className="whitespace-nowrap font-mono text-xs text-ink-muted">
@@ -455,17 +445,17 @@ function RelationsSection({ relations }: { relations: ReadonlyArray<RelationView
 function RolesSection({ roles }: { roles: ReadonlyArray<RoleView> }) {
   return (
     <div>
-      <div className="label">Roles</div>
+      <div className="label">{tr("common.roles")}</div>
       {roles.length === 0 ? (
-        <p className="text-sm text-ink-muted">No roles declared.</p>
+        <p className="text-sm text-ink-muted">{tr("schemaView.noRolesDeclared")}</p>
       ) : (
         <ul className="divide-y divide-line rounded-lg border border-line">
           {roles.map((r) => (
             <li key={r.name} className="flex flex-wrap items-baseline gap-2 px-3 py-2">
               <span className="text-sm font-semibold text-ink">{r.label}</span>
               <span className="font-mono text-xs text-ink-faint">{r.name}</span>
-              <span className="ml-auto chip">
-                {r.grantCount} {r.grantCount === 1 ? "grant" : "grants"}
+              <span className="ms-auto chip">
+                {tr("schemaView.nGrants", { count: r.grantCount })}
               </span>
               {r.description !== null && (
                 <p className="w-full text-xs text-ink-muted">{r.description}</p>
@@ -486,7 +476,7 @@ function CountPill({ label, value, accent }: { label: string; value: number; acc
       }`}
     >
       <div className={`text-sm font-black ${accent ? "text-brand-700" : "text-ink"}`}>
-        {value.toLocaleString()}
+        {value.toLocaleString(uiIntlTag())}
       </div>
       <div className="text-[11px] font-medium uppercase tracking-wide text-ink-faint">{label}</div>
     </div>

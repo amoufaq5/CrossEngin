@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 
-import { titleCase } from "@/lib/format";
 import type { RoleWarning, RoleWarnings as RoleWarningsValue } from "@/lib/users";
+import { codeLabel, tr } from "@/lib/i18n";
 
 /**
  * What a write said about the roles it just accepted, on the one surface whose whole purpose is
@@ -42,11 +42,7 @@ export function RoleWarnings({ warnings }: { warnings: RoleWarningsValue }): Rea
 function UnreadableAnswer(): ReactElement {
   return (
     <div className="rounded-lg border border-line bg-surface-soft px-4 py-3 text-sm text-ink-muted">
-      <p>
-        This deployment did not say whether the roles are declared. Nothing is wrong with the write
-        — it is this answer that could not be read, so the roles are unchecked rather than checked
-        and clean.
-      </p>
+      <p>{tr("roleWarnings.deploymentDidNotSayWhether")}</p>
     </div>
   );
 }
@@ -69,8 +65,8 @@ function Verdicts({ warnings }: { warnings: ReadonlyArray<RoleWarning> }): React
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           <p className="font-semibold text-amber-900">
             {undeclared.length === 1
-              ? "One role is not declared by this tenant's manifest."
-              : `${undeclared.length} roles are not declared by this tenant's manifest.`}
+              ? tr("roleWarnings.oneRoleNotDeclaredTenant")
+              : tr("roleWarnings.rolesNotDeclaredTenantS", { length: undeclared.length })}
           </p>
           <ul className="mt-2 space-y-1">
             {undeclared.map((w) => (
@@ -80,7 +76,7 @@ function Verdicts({ warnings }: { warnings: ReadonlyArray<RoleWarning> }): React
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="font-mono font-semibold">{w.role}</span>{" "}
-                  <span className="text-amber-700">({titleCase(w.position)})</span> — {w.detail}
+                  <span className="text-amber-700">({codeLabel(w.position)})</span> — {w.detail}
                 </span>
               </li>
             ))}
@@ -106,20 +102,13 @@ function Verdicts({ warnings }: { warnings: ReadonlyArray<RoleWarning> }): React
             <div className="mt-2">
               <p className="text-xs font-medium">
                 {primaryUndeclared ? (
-                  <>
-                    A primary role the manifest does not declare resolves to no grant, so unless a
-                    declared secondary role carries one this person can sign in and every request is
-                    then refused.
-                  </>
+                  <>{tr("roleWarnings.primaryRoleManifestDoesNot")}</>
                 ) : (
-                  <>
-                    A secondary role the manifest does not declare adds nothing to a primary that
-                    still works, so this membership is narrower than it reads.
-                  </>
+                  <>{tr("roleWarnings.secondaryRoleManifestDoesNot")}</>
                 )}{" "}
                 {primaryUndeclared && secondaryUndeclared
-                  ? "Re-grant both with names below."
-                  : "Re-grant with one of the names below."}
+                  ? tr("roleWarnings.reGrantBothNamesBelow")
+                  : tr("roleWarnings.reGrantOneNamesBelow")}
               </p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {declared.map((role) => (
@@ -146,11 +135,7 @@ function Verdicts({ warnings }: { warnings: ReadonlyArray<RoleWarning> }): React
             // none, and the primary is always classified first — so an empty union implies an
             // empty catalog implies `primaryUndeclared`. A dead branch whose sentence is wrong is
             // the thing the message two files over has its own doc comment forbidding.
-            <p className="mt-2 text-xs font-medium">
-              A primary role the manifest does not declare grants nothing: this person can sign in
-              and every request is then refused. This tenant&rsquo;s manifest declares no roles at
-              all, so no name would have made this membership authorize anything.
-            </p>
+            <p className="mt-2 text-xs font-medium">{tr("roleWarnings.primaryRoleManifestDoesNot2")}</p>
           )}
         </div>
       )}
@@ -159,8 +144,8 @@ function Verdicts({ warnings }: { warnings: ReadonlyArray<RoleWarning> }): React
         <div className="rounded-lg border border-line bg-surface-soft px-4 py-3 text-sm text-ink-muted">
           <p className="font-medium text-ink">
             {unresolved.length === 1
-              ? "One role could not be checked."
-              : `${unresolved.length} roles could not be checked.`}
+              ? tr("roleWarnings.oneRoleCouldNotChecked")
+              : tr("roleWarnings.rolesCouldNotChecked", { length: unresolved.length })}
           </p>
           <ul className="mt-2 space-y-1">
             {unresolved.map((w) => (
@@ -170,16 +155,12 @@ function Verdicts({ warnings }: { warnings: ReadonlyArray<RoleWarning> }): React
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="font-mono font-semibold text-ink">{w.role}</span>{" "}
-                  <span className="text-ink-faint">({titleCase(w.position)})</span> — {w.detail}
+                  <span className="text-ink-faint">({codeLabel(w.position)})</span> — {w.detail}
                 </span>
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-xs">
-            This is a statement about the deployment and not about the role: the manifest this
-            tenant is served could not be read, so the name may well be correct. The grant itself
-            landed either way.
-          </p>
+          <p className="mt-2 text-xs">{tr("roleWarnings.statementAboutDeploymentNotAbout")}</p>
         </div>
       )}
     </>

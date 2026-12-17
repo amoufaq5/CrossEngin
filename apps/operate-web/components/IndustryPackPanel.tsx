@@ -16,6 +16,7 @@ import {
 } from "@/lib/industry-packs";
 import { PlatformError } from "@/lib/platform";
 import { detailNamesNoRoute, requestFailureSentence } from "@/lib/request-failure";
+import { tr, trn } from "@/lib/i18n";
 
 /**
  * A company's industry pack on the platform tenant page (ADR-0523): what it holds, and the two acts on
@@ -43,7 +44,7 @@ export function IndustryPackPanel({ tenantId }: { tenantId: string }): ReactElem
       setView(v);
     } catch (e) {
       if (e instanceof PlatformError && e.status === 404 && detailNamesNoRoute(e.message)) setUnmounted(true);
-      else setLoadError(`The industry pack could not be read: ${failureSentence(e)}`);
+      else setLoadError(tr("industryPackPanel.industryPackCouldNotRead", { v0: failureSentence(e) }));
     }
   }, [tenantId]);
 
@@ -75,8 +76,8 @@ export function IndustryPackPanel({ tenantId }: { tenantId: string }): ReactElem
   if (unmounted) {
     return (
       <div className="mt-5 rounded-xl border border-line bg-white p-6 text-sm text-ink-muted">
-        <h2 className="text-sm font-bold tracking-tight text-ink">Industry pack</h2>
-        <p className="mt-1">This API does not assign industry packs; it needs an operate-server run with --industry-packs.</p>
+        <h2 className="text-sm font-bold tracking-tight text-ink">{tr("industryPackPanel.industryPack")}</h2>
+        <p className="mt-1">{tr("industryPackPanel.apiDoesNotAssignIndustry")}</p>
       </div>
     );
   }
@@ -87,10 +88,10 @@ export function IndustryPackPanel({ tenantId }: { tenantId: string }): ReactElem
 
   return (
     <div className="mt-5 rounded-xl border border-line bg-white p-6">
-      <h2 className="text-sm font-bold tracking-tight text-ink">Industry pack</h2>
+      <h2 className="text-sm font-bold tracking-tight text-ink">{tr("industryPackPanel.industryPack")}</h2>
       {loadError !== null && <p className="mt-2 text-sm text-brand-700" role="alert">{loadError}</p>}
       {view !== null && <p className="mt-1 text-sm text-ink">{describeStatus(view)}</p>}
-      {current?.reason != null && holdsPack && <p className="mt-1 text-xs text-ink-muted">Reason: {current.reason}</p>}
+      {current?.reason != null && holdsPack && <p className="mt-1 text-xs text-ink-muted">{trn("industryPackPanel.reason", { reason: current.reason })}</p>}
 
       {catalog !== null && (
         <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -101,9 +102,9 @@ export function IndustryPackPanel({ tenantId }: { tenantId: string }): ReactElem
               setConfirming(null);
             }}
             className="rounded-lg border border-line px-2 py-1.5 text-sm"
-            aria-label="Industry pack"
+            aria-label={tr("industryPackPanel.industryPack")}
           >
-            <option value="">Choose a pack…</option>
+            <option value="">{tr("industryPackPanel.choosePack")}</option>
             {catalog.packs.map((p) => (
               <option key={p.pack} value={p.pack}>
                 {p.pack}
@@ -114,17 +115,13 @@ export function IndustryPackPanel({ tenantId }: { tenantId: string }): ReactElem
             onClick={() => setConfirming("assign")}
             disabled={choice === "" || busy}
             className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
-          >
-            Assign…
-          </button>
+          >{tr("industryPackPanel.assign")}</button>
           {holdsPack && (
             <button
               onClick={() => setConfirming("remove")}
               disabled={busy}
               className="rounded-lg border border-line px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface disabled:opacity-60"
-            >
-              Remove…
-            </button>
+            >{tr("industryPackPanel.remove")}</button>
           )}
         </div>
       )}
@@ -132,35 +129,30 @@ export function IndustryPackPanel({ tenantId }: { tenantId: string }): ReactElem
       {confirming !== null && (
         <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           <p className="font-medium">
-            {confirming === "assign" ? `Assign ${choice} to this company?` : `Remove ${current?.pack ?? "the pack"}?`}
+            {confirming === "assign" ? tr("industryPackPanel.assignCompany", { choice }) : tr("industryPackPanel.remove2", { v0: current?.pack ?? tr("common.pack") })}
           </p>
-          <ul className="mt-2 list-disc pl-5 text-xs">
+          <ul className="mt-2 list-disc ps-5 text-xs">
             {(confirming === "assign" && selected !== null ? assignmentConsequences(selected) : REMOVAL_CONSEQUENCES).map(
               (line) => (
                 <li key={line}>{line}</li>
               ),
             )}
           </ul>
-          <label className="mt-3 block text-xs font-medium">
-            Reason (recorded in the audit log)
-            <input
+          <label className="mt-3 block text-xs font-medium">{trn("industryPackPanel.reasonRecordedAuditLog", { input: <input
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               maxLength={500}
               className="mt-1 block w-full rounded-lg border border-line bg-white px-2 py-1.5 text-sm text-ink"
-            />
-          </label>
+            /> })}</label>
           <div className="mt-3 flex gap-2">
             <button
               onClick={() => void submit()}
               disabled={busy || reason.trim() === ""}
               className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
             >
-              {busy ? "Working…" : confirming === "assign" ? "Assign" : "Remove"}
+              {busy ? tr("common.working") : confirming === "assign" ? tr("common.assign") : tr("common.remove")}
             </button>
-            <button onClick={() => setConfirming(null)} disabled={busy} className="rounded-lg px-3 py-1.5 text-sm">
-              Cancel
-            </button>
+            <button onClick={() => setConfirming(null)} disabled={busy} className="rounded-lg px-3 py-1.5 text-sm">{tr("common.cancel")}</button>
           </div>
         </div>
       )}
@@ -179,6 +171,6 @@ export function IndustryPackPanel({ tenantId }: { tenantId: string }): ReactElem
 
 function failureSentence(e: unknown): string {
   if (!(e instanceof PlatformError)) return requestFailureSentence(e);
-  if (e.code === "forbidden") return "Changing a company's industry pack needs the platform-admin grant, which your role does not hold.";
+  if (e.code === "forbidden") return tr("industryPackPanel.changingCompanySIndustryPack");
   return e.message;
 }

@@ -4,6 +4,7 @@
 // are no CORS concerns. All paths hit /api/v1/platform/...
 
 import { handleUnauthorized } from "@/lib/unauthorized";
+import { tr } from "@/lib/i18n";
 
 /**
  * All five, which is what the server has had since ADR-0334 added `pending_deletion`.
@@ -27,6 +28,32 @@ export const TENANT_STATUSES = [
   "deleted",
 ] as const;
 export type TenantStatus = (typeof TENANT_STATUSES)[number];
+
+// The tier and region vocabularies of apps/operate-server/src/platform-tenants.ts (TENANT_TIERS,
+// TENANT_REGIONS): its body schema is `.strict()` over those enums, so these values are copied
+// from the server rather than invented. Each carries the label a person reads.
+export const TENANT_TIERS: ReadonlyArray<{ value: string; label: () => string }> = [
+  { value: "small", label: () => tr("platformNew.small") },
+  { value: "enterprise", label: () => tr("platformNew.enterprise") },
+  { value: "regulated", label: () => tr("platformNew.regulated") },
+  { value: "on-prem", label: () => tr("platformNew.prem") },
+];
+
+export const TENANT_REGIONS: ReadonlyArray<{ value: string; label: () => string }> = [
+  { value: "eu", label: () => tr("platformNew.europe") },
+  { value: "us", label: () => tr("platformNew.unitedStates") },
+  { value: "me", label: () => tr("platformNew.middleEast") },
+  { value: "ap", label: () => tr("platformNew.asiaPacific") },
+  { value: "sa", label: () => tr("platformNew.southAmerica") },
+];
+
+/** A tenant's tier or region as a person reads it; a value this console does not know is shown as sent. */
+export function tenantTierLabel(value: string): string {
+  return TENANT_TIERS.find((t) => t.value === value)?.label() ?? value;
+}
+export function tenantRegionLabel(value: string): string {
+  return TENANT_REGIONS.find((r) => r.value === value)?.label() ?? value;
+}
 
 export interface Tenant {
   readonly id: string;
@@ -100,7 +127,7 @@ function apiPath(suffix = ""): string {
 export async function throwProblem(res: Response): Promise<never> {
   // The single error path of every request in this module and in lib/users.ts.
   handleUnauthorized(res);
-  let message = res.statusText || `Request failed (${res.status})`;
+  let message = res.statusText || tr("common.requestFailed", { status: res.status });
   let code: string | null = null;
   try {
     const text = await res.text();
@@ -220,15 +247,15 @@ export type StarterRemittancePosting =
   | "skipped_unwired";
 
 const REMITTANCE_POSTING_SENTENCE: Record<StarterRemittancePosting, string> = {
-  filled: "Tax returns now post their remittance when marked paid.",
-  already_set: "Tax remittance posting was already chosen and was left as it is.",
+  filled: tr("platform.taxReturnsNowPostTheir"),
+  already_set: tr("platform.taxRemittancePostingWasAlready"),
   skipped_existing_tenant:
-    "Tax remittance posting was left unchanged: this is not a new workspace, so its admin chooses it in Settings.",
+    tr("platform.taxRemittancePostingWasLeft"),
   skipped_returns_outstanding:
-    "Tax remittance posting was left unchanged: a return is already filed or paid outside a posting, so its remittance may have been journalled by hand.",
+    tr("platform.taxRemittancePostingWasLeft2"),
   skipped_functional_currency_undeclared:
-    "Tax remittance posting was left unchanged: the workspace has no default currency.",
-  skipped_unwired: "Tax remittance posting is not available on this deployment.",
+    tr("platform.taxRemittancePostingWasLeft3"),
+  skipped_unwired: tr("platform.taxRemittancePostingNotAvailable"),
 };
 
 export type StarterChartOutcome =
@@ -250,34 +277,32 @@ export interface StarterChartDescription {
 }
 
 const SKIP_REASON_SENTENCE: Readonly<Record<StarterSettingSkipReason, (code: string) => string>> = {
-  type_mismatch: (code) => `the existing account ${code} is of a different type than the chart's`,
-  archived: (code) => `the existing account ${code} is archived`,
-  not_postable: (code) => `the existing account ${code} is not postable`,
-  duplicated: (code) => `more than one account carries code ${code}`,
-  absent: (code) => `the account ${code} was removed while the chart was being created`,
+  type_mismatch: (code) => tr("platform.existingAccountDifferentTypeThan", { code }),
+  archived: (code) => tr("platform.existingAccountArchived", { code }),
+  not_postable: (code) => tr("platform.existingAccountNotPostable", { code }),
+  duplicated: (code) => tr("platform.moreThanOneAccountCarries", { code }),
+  absent: (code) => tr("platform.accountWasRemovedWhileChart", { code }),
 };
 
 export function describeStarterChart(report: StarterChartReport): StarterChartDescription {
   const counts =
-    `${report.created.length} created · ${report.existing.length} already present · ` +
-    `${report.refused.length} refused · ${report.settingsFilled.length} finance settings filled`;
+    tr("platform.createdAlreadyPresentRefusedFinance", { length: report.created.length, length2: report.existing.length, length3: report.refused.length, length4: report.settingsFilled.length });
   const refusedLine =
     report.refused.length === 0
       ? []
-      : [`Refused: ${report.refused.map((r) => `${r.code} (${r.status} ${r.error})`).join(", ")}.`];
+      : [tr("platform.refused", { v0: report.refused.map((r) => `${r.code} (${r.status} ${r.error})`).join(", ") })];
   const allForbidden = report.refused.length > 0 && report.refused.every((r) => r.status === 403 && r.error === "forbidden");
   // A per-account 403 is the write path refusing the role the chart is written as, not the
   // operator: the route itself already admitted them.
   const forbiddenCause =
-    "The role this deployment writes the chart as (--job-actor-role) may not create LedgerAccount; " +
-    "an operator fixes that flag.";
+    tr("platform.roleDeploymentWritesChartJob");
   const skipped = report.settingsSkipped.map(
     (s) => `${s.key} left unset: ${SKIP_REASON_SENTENCE[s.reason](s.code)}, so the setting was left for you to choose.`,
   );
   const dangling =
     report.settingsDangling === null
-      ? ["Whether every finance setting names an existing account could not be checked."]
-      : report.settingsDangling.map((d) => `${d.key} names account ${d.code}, which does not exist.`);
+      ? [tr("platform.whetherEveryFinanceSettingNames")]
+      : report.settingsDangling.map((d) => tr("platform.namesAccountWhichDoesNot", { key: d.key, code: d.code }));
   const inPlace = report.created.length + report.existing.length;
   const remittance =
     report.remittancePosting === undefined || report.remittancePosting === null
@@ -288,7 +313,7 @@ export function describeStarterChart(report: StarterChartReport): StarterChartDe
     case "complete":
       return {
         complete: true,
-        headline: `${inPlace} ledger accounts in place, finance settings set.`,
+        headline: tr("platform.ledgerAccountsPlaceFinanceSettings", { inPlace }),
         counts,
         details: remittance,
       };
@@ -297,26 +322,26 @@ export function describeStarterChart(report: StarterChartReport): StarterChartDe
         complete: false,
         headline:
           report.refused.length > 0
-            ? `The chart is only partly in place (${inPlace} accounts).`
+            ? tr("platform.chartOnlyPartlyPlaceAccounts", { inPlace })
             : report.settingsSkipped.length === 0 && report.settingsDangling === null
-              ? `${inPlace} ledger accounts in place; whether every finance setting names an existing account could not be checked.`
-              : `${inPlace} ledger accounts in place; some finance settings need a choice.`,
+              ? tr("platform.ledgerAccountsPlaceWhetherEvery", { inPlace })
+              : tr("platform.ledgerAccountsPlaceSomeFinance", { inPlace }),
         counts,
         details: [...refusedLine, ...(allForbidden ? [forbiddenCause] : []), ...skipped, ...dangling, ...remittance],
       };
     case "refused":
       return {
         complete: false,
-        headline: "No account was created: every account in the chart was refused.",
+        headline: tr("platform.noAccountWasCreatedEvery"),
         counts,
         details: allForbidden
-          ? [`${forbiddenCause} Until then a second run gives the same answer.`]
+          ? [tr("platform.untilThenSecondRunGives", { forbiddenCause })]
           : refusedLine,
       };
     case "not_served":
       return {
         complete: false,
-        headline: "Nothing was created: this deployment does not serve ledger accounts.",
+        headline: tr("platform.nothingWasCreatedDeploymentDoes"),
         counts,
         details: [],
       };
@@ -324,10 +349,9 @@ export function describeStarterChart(report: StarterChartReport): StarterChartDe
       return {
         complete: false,
         headline:
-          (report.created.length > 0
-            ? `${report.created.length} accounts were created, then no finance setting was written`
-            : "Nothing was written") +
-          ": more than 1,000 accounts carry the chart's codes — duplicates; remove them first.",
+          tr("platform.moreThan1000Accounts", { v0: report.created.length > 0
+            ? tr("platform.accountsWereCreatedThenNo", { length: report.created.length })
+            : tr("platform.nothingWasWritten") }),
         counts,
         details: [],
       };
@@ -336,11 +360,8 @@ export function describeStarterChart(report: StarterChartReport): StarterChartDe
         complete: false,
         headline:
           report.settingsError === "SettingsRowUnreadable"
-            ? `${inPlace} accounts are in place; this workspace's stored settings are unreadable — its admin ` +
-              "replaces them in Settings, signed in to the workspace, then Create starter chart of accounts " +
-              "is run again."
-            : `${inPlace} accounts are in place; the finance settings could not be written ` +
-              `(${report.settingsError ?? "unknown"}).`,
+            ? tr("platform.accountsPlaceWorkspaceSStored", { inPlace })
+            : tr("platform.accountsPlaceFinanceSettingsCould", { inPlace, v0: report.settingsError ?? tr("common.unknownLower") }),
         counts,
         details: refusedLine,
       };

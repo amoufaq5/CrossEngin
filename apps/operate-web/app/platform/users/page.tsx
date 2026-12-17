@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from "rea
 import { Badge } from "@/components/Badge";
 import { RoleWarnings } from "@/components/RoleWarnings";
 import { Topbar } from "@/components/Topbar";
-import { formatCell, titleCase } from "@/lib/format";
+import { formatCell } from "@/lib/format";
 import {
   fetchUserCounts,
   listUsers,
@@ -19,6 +19,7 @@ import {
   type UserCounts,
   type UserStatus,
 } from "@/lib/users";
+import { codeLabel, tr, trn, uiIntlTag } from "@/lib/i18n";
 
 /**
  * Derived from `USER_STATUSES` rather than written out beside it. The tenants list keeps a
@@ -27,8 +28,8 @@ import {
  * row. A fourth user status cannot do that here.
  */
 const STATUS_FILTERS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: "all", label: "All" },
-  ...USER_STATUSES.map((s) => ({ value: s, label: titleCase(s) })),
+  { value: "all", label: tr("common.all") },
+  ...USER_STATUSES.map((s) => ({ value: s, label: codeLabel(s) })),
 ];
 
 /**
@@ -68,16 +69,14 @@ function describeListFailure(e: unknown): { readonly unmounted: boolean; readonl
     if (e.status === 404) {
       return {
         unmounted: true,
-        message: "This deployment does not serve the user registry.",
+        message: tr("common.deploymentDoesNotServeUser"),
       };
     }
     if (e.status === 403) {
       return {
         unmounted: false,
         message:
-          "Your role does not grant the user registry. It is gated separately from tenant " +
-          "administration, so a platform admin is not automatically a registry admin " +
-          "(--platform-user-role).",
+          tr("platformUsers.yourRoleDoesNotGrant"),
       };
     }
   }
@@ -93,23 +92,20 @@ function describeProvisionFailure(e: unknown): string {
   switch (e.status) {
     case 409:
       return (
-        "A user already holds that email address. Addresses are folded to lower case, so one " +
-        "differing only in case is the same identity."
+        tr("platformUsers.userAlreadyHoldsEmailAddress")
       );
     case 400:
       // The server's detail is a zod issue array, so it is described rather than shown.
       return (
-        "The registry rejected these details. Check the email address, and that a phone number " +
-        "is E.164 — a + then 7 to 15 digits."
+        tr("platformUsers.registryRejectedTheseDetailsCheck")
       );
     case 403:
-      return "Your role does not grant provisioning (--platform-user-role).";
+      return tr("platformUsers.yourRoleDoesNotGrant2");
     case 404:
-      return "This deployment does not serve the user registry (--platform-user-routes).";
+      return tr("common.deploymentDoesNotServeUser2");
     case 503:
       return (
-        "Provisioning could not be recorded, so it was refused rather than performed unaudited. " +
-        "This is retryable."
+        tr("platformUsers.provisioningCouldNotRecordedSo")
       );
     default:
       return e.message;
@@ -232,12 +228,12 @@ export default function PlatformUsersPage(): ReactElement {
     const name = displayName.trim();
     const tel = phone.trim();
     const errs: { email?: string; phone?: string } = {};
-    if (mail === "") errs.email = "An email address is required";
-    else if (!EMAIL_RE.test(mail)) errs.email = "That does not look like an email address";
-    if (tel !== "" && !PHONE_E164_RE.test(tel)) errs.phone = "E.164: a + then 7 to 15 digits";
+    if (mail === "") errs.email = tr("platformUsers.emailAddressRequired");
+    else if (!EMAIL_RE.test(mail)) errs.email = tr("platformUsers.doesNotLookLikeEmail");
+    if (tel !== "" && !PHONE_E164_RE.test(tel)) errs.phone = tr("platformUsers.e164Then715");
     if (errs.email !== undefined || errs.phone !== undefined) {
       setFieldErrors(errs);
-      setFormError("Please fix the highlighted fields.");
+      setFormError(tr("common.pleaseFixHighlightedFields"));
       return;
     }
 
@@ -269,12 +265,10 @@ export default function PlatformUsersPage(): ReactElement {
 
   return (
     <>
-      <Topbar title="Users" subtitle="Platform identity registry · super-admin" />
+      <Topbar title={tr("common.users")} subtitle={tr("platformUsers.platformIdentityRegistrySuperAdmin")} />
       <div className="px-8 py-6">
         <div className="mb-4 flex items-center gap-3">
-          <Link href="/platform" className="text-sm text-ink-muted hover:text-ink">
-            ← Platform
-          </Link>
+          <Link href="/platform" className="text-sm text-ink-muted hover:text-ink">{tr("common.platform")}</Link>
         </div>
 
         {/* The per-status tiles are derived from `USER_STATUSES` for `STATUS_FILTERS`' reason one
@@ -284,11 +278,11 @@ export default function PlatformUsersPage(): ReactElement {
             Total, Active, Suspended, Deleted — and the accent names `active` rather than a position,
             because what it marks is the figure that means the registry is being used. */}
         <section className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
-          <Stat label="Total users" value={counts ? counts.total : null} accent />
+          <Stat label={tr("platformUsers.totalUsers")} value={counts ? counts.total : null} accent />
           {USER_STATUSES.map((s) => (
             <Stat
               key={s}
-              label={titleCase(s)}
+              label={codeLabel(s)}
               value={counts ? counts[s] : null}
               accent={s === "active"}
             />
@@ -299,26 +293,14 @@ export default function PlatformUsersPage(): ReactElement {
           <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
             <div className="flex items-start gap-3">
               <div className="flex-1">
-                <p className="font-medium">Provisioned {provisioned.user.email}.</p>
-                <p className="mt-1.5">
-                  Principal id{" "}
-                  <span className="select-all font-mono text-sm">{provisioned.user.id}</span>
-                </p>
-                <p className="mt-1.5 text-xs">
-                  This is the id an <span className="font-mono">--api-key</span>{" "}
-                  <span className="font-mono">key:role:tenant:principal</span> spec names, the id a
-                  password is set against, and the id Grant membership asks for on a tenant&apos;s
-                  page. It is shown again whenever it is needed — on this user&apos;s own page
-                  under <span className="font-medium">User ID</span>, and in a tenant&apos;s members
-                  table — so it is here to save a hop, not to be copied down.
-                </p>
+                <p className="font-medium">{trn("platformUsers.provisioned", { email: provisioned.user.email })}</p>
+                <p className="mt-1.5">{trn("platformUsers.principalId", { span: <span className="select-all font-mono text-sm">{provisioned.user.id}</span> })}</p>
+                <p className="mt-1.5 text-xs">{trn("platformUsers.idSpecNamesIdPassword", { span: <span className="font-mono">{tr("platformUsers.apiKey")}</span>, span2: <span className="font-mono">{tr("platformUsers.keyRoleTenantPrincipal")}</span>, span3: <span className="font-medium">{tr("common.userId")}</span> })}</p>
               </div>
               <button
                 onClick={() => setProvisioned(null)}
                 className="rounded-lg px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
-              >
-                Dismiss
-              </button>
+              >{tr("common.dismiss")}</button>
             </div>
           </div>
         )}
@@ -335,7 +317,7 @@ export default function PlatformUsersPage(): ReactElement {
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <div
             role="group"
-            aria-label="Filter by status"
+            aria-label={tr("common.filterStatus")}
             className="flex items-center gap-1 rounded-lg border border-line bg-white p-1"
           >
             {STATUS_FILTERS.map((f) => (
@@ -362,24 +344,20 @@ export default function PlatformUsersPage(): ReactElement {
             }}
             className="flex items-center gap-2"
           >
-            <label htmlFor="user-email-filter" className="sr-only">
-              Filter by email address
-            </label>
+            <label htmlFor="user-email-filter" className="sr-only">{tr("platformUsers.filterEmailAddress")}</label>
             <input
               id="user-email-filter"
               type="email"
               className="field w-64"
               autoComplete="off"
-              placeholder="Exact email address"
+              placeholder={tr("platformUsers.exactEmailAddress")}
               value={emailInput}
               onChange={(e) => setEmailInput(e.target.value)}
             />
             <button
               type="submit"
               className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft"
-            >
-              Find
-            </button>
+            >{tr("platformUsers.find")}</button>
             {emailFilter !== "" && (
               <button
                 type="button"
@@ -388,9 +366,7 @@ export default function PlatformUsersPage(): ReactElement {
                   setEmailFilter("");
                 }}
                 className="rounded-lg px-2 py-1 text-xs font-medium text-ink-muted hover:bg-surface-soft"
-              >
-                Clear
-              </button>
+              >{tr("common.clear")}</button>
             )}
           </form>
           <button
@@ -399,9 +375,7 @@ export default function PlatformUsersPage(): ReactElement {
               loadCounts();
             }}
             className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft"
-          >
-            Refresh
-          </button>
+          >{tr("common.refresh")}</button>
           <button
             onClick={() => {
               setFormOpen((open) => !open);
@@ -410,24 +384,18 @@ export default function PlatformUsersPage(): ReactElement {
             }}
             aria-expanded={formOpen}
             disabled={unmounted}
-            className="ml-auto rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
+            className="ms-auto rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
           >
-            {formOpen ? "Cancel" : "Provision a user"}
+            {formOpen ? tr("common.cancel") : tr("platformUsers.provisionUser")}
           </button>
         </div>
 
         {formOpen && (
           <div className="mb-5 rounded-xl border border-line bg-white p-5">
-            <p className="mb-4 text-xs text-ink-faint">
-              Creates a <span className="font-mono">meta.users</span> row. Access inside a tenant is
-              a separate grant, made from that tenant&apos;s page. A password is set afterwards, from
-              this user&apos;s own page.
-            </p>
+            <p className="mb-4 text-xs text-ink-faint">{trn("platformUsers.createsRowAccessInsideTenant", { span: <span className="font-mono">{tr("platformUsers.metaUsers")}</span> })}</p>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
               <div>
-                <label htmlFor="user-email" className="label">
-                  Email <span className="text-brand-600">*</span>
-                </label>
+                <label htmlFor="user-email" className="label">{trn("common.email2", { span: <span className="text-brand-600">*</span> })}</label>
                 <input
                   id="user-email"
                   type="email"
@@ -444,29 +412,23 @@ export default function PlatformUsersPage(): ReactElement {
                 {fieldErrors.email ? (
                   <p className="mt-1 text-xs text-brand-600">{fieldErrors.email}</p>
                 ) : (
-                  <p className="mt-1 text-xs text-ink-faint">
-                    The identity. Folded to lower case before it is stored.
-                  </p>
+                  <p className="mt-1 text-xs text-ink-faint">{tr("platformUsers.identityFoldedLowerCaseBefore")}</p>
                 )}
               </div>
               <div>
-                <label htmlFor="user-display-name" className="label">
-                  Display name
-                </label>
+                <label htmlFor="user-display-name" className="label">{tr("common.displayName")}</label>
                 <input
                   id="user-display-name"
                   className="field"
-                  placeholder="Ada Lovelace"
+                  placeholder={tr("platformUsers.adaLovelace")}
                   value={displayName}
                   disabled={submitting}
                   onChange={(e) => setDisplayName(e.target.value)}
                 />
-                <p className="mt-1 text-xs text-ink-faint">Optional.</p>
+                <p className="mt-1 text-xs text-ink-faint">{tr("common.optional")}</p>
               </div>
               <div>
-                <label htmlFor="user-phone" className="label">
-                  Phone
-                </label>
+                <label htmlFor="user-phone" className="label">{tr("common.phone")}</label>
                 <input
                   id="user-phone"
                   className="field"
@@ -482,7 +444,7 @@ export default function PlatformUsersPage(): ReactElement {
                 {fieldErrors.phone ? (
                   <p className="mt-1 text-xs text-brand-600">{fieldErrors.phone}</p>
                 ) : (
-                  <p className="mt-1 text-xs text-ink-faint">Optional. E.164, so a leading +.</p>
+                  <p className="mt-1 text-xs text-ink-faint">{tr("platformUsers.optionalE164SoLeading")}</p>
                 )}
               </div>
             </div>
@@ -495,7 +457,7 @@ export default function PlatformUsersPage(): ReactElement {
                 disabled={submitting}
                 className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
               >
-                {submitting ? "Provisioning…" : "Provision"}
+                {submitting ? tr("platformUsers.provisioning") : tr("platformUsers.provision")}
               </button>
               <button
                 onClick={() => {
@@ -505,9 +467,7 @@ export default function PlatformUsersPage(): ReactElement {
                 }}
                 disabled={submitting}
                 className="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink-muted hover:bg-surface-soft disabled:opacity-60"
-              >
-                Cancel
-              </button>
+              >{tr("common.cancel")}</button>
             </div>
           </div>
         )}
@@ -516,34 +476,27 @@ export default function PlatformUsersPage(): ReactElement {
           <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
             {error}
             {unmounted && (
-              <span>
-                {" "}
-                Start <span className="font-mono">operate-server</span> with{" "}
-                <span className="font-mono">--platform-user-routes</span> and{" "}
-                <span className="font-mono">--platform-user-role</span>.
-              </span>
+              <span>{trn("common.start", { span: <span className="font-mono">{tr("common.operateServer")}</span>, span2: <span className="font-mono">{tr("common.platformUserRoutes")}</span>, span3: <span className="font-mono">{tr("common.platformUserRole")}</span> })}</span>
             )}
           </div>
         )}
 
         <div className="overflow-hidden rounded-xl border border-line bg-white">
           <table className="w-full text-sm">
-            <thead className="bg-surface-soft text-left text-xs uppercase tracking-wide text-ink-faint">
+            <thead className="bg-surface-soft text-start text-xs uppercase tracking-wide text-ink-faint">
               <tr>
-                <th className="px-4 py-2.5 font-semibold">Email</th>
-                <th className="px-4 py-2.5 font-semibold">Display name</th>
-                <th className="px-4 py-2.5 font-semibold">Status</th>
-                <th className="px-4 py-2.5 font-semibold">Last login</th>
-                <th className="px-4 py-2.5 font-semibold">Created</th>
+                <th className="px-4 py-2.5 font-semibold">{tr("common.email")}</th>
+                <th className="px-4 py-2.5 font-semibold">{tr("common.displayName")}</th>
+                <th className="px-4 py-2.5 font-semibold">{tr("common.status")}</th>
+                <th className="px-4 py-2.5 font-semibold">{tr("common.lastLogin")}</th>
+                <th className="px-4 py-2.5 font-semibold">{tr("common.created")}</th>
                 <th className="px-4 py-2.5" />
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
               {busy && users.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-ink-faint">
-                    Loading…
-                  </td>
+                  <td colSpan={6} className="px-4 py-8 text-center text-ink-faint">{tr("common.loading")}</td>
                 </tr>
               )}
               {!busy && users.length === 0 && error === null && (
@@ -555,31 +508,16 @@ export default function PlatformUsersPage(): ReactElement {
                         nothing to do with. */}
                     {emailFilter !== "" ? (
                       <>
-                        <p className="text-sm font-medium text-ink-muted">
-                          No user holds <span className="font-mono">{emailFilter}</span>
-                          {status === "all" ? "" : ` with status “${status}”`}.
-                        </p>
-                        <p className="mx-auto mt-1.5 max-w-lg text-xs text-ink-faint">
-                          The match is on the whole address, not a prefix — so a partial or mistyped
-                          one finds nothing rather than narrowing. Case does not matter: addresses
-                          are folded to lower case before they are compared.
-                        </p>
+                        <p className="text-sm font-medium text-ink-muted">{trn("platformUsers.noUserHolds", { span: <span className="font-mono">{emailFilter}</span>, v0: status === "all" ? "" : tr("platformUsers.status", { status }) })}</p>
+                        <p className="mx-auto mt-1.5 max-w-lg text-xs text-ink-faint">{tr("platformUsers.matchWholeAddressNotPrefix")}</p>
                       </>
                     ) : status === "all" ? (
                       <>
-                        <p className="text-sm font-medium text-ink-muted">No users yet.</p>
-                        <p className="mx-auto mt-1.5 max-w-lg text-xs text-ink-faint">
-                          Provisioning one is how the principal id in an{" "}
-                          <span className="font-mono">--api-key key:role:tenant:principal</span>{" "}
-                          spec gets a row. Until it has one, the writes that reference it — opening
-                          a notification, publishing a workflow definition, running an access
-                          review — are refused by a foreign key.
-                        </p>
+                        <p className="text-sm font-medium text-ink-muted">{tr("platformUsers.noUsersYet")}</p>
+                        <p className="mx-auto mt-1.5 max-w-lg text-xs text-ink-faint">{trn("platformUsers.provisioningOneHowPrincipalId", { span: <span className="font-mono">{tr("platformUsers.apiKeyKeyRoleTenant")}</span> })}</p>
                       </>
                     ) : (
-                      <p className="text-sm text-ink-faint">
-                        No users with status &ldquo;{status}&rdquo;.
-                      </p>
+                      <p className="text-sm text-ink-faint">{trn("platformUsers.noUsersStatus", { status })}</p>
                     )}
                   </td>
                 </tr>
@@ -599,7 +537,7 @@ export default function PlatformUsersPage(): ReactElement {
                     <div className="flex items-center gap-2">
                       <Badge value={u.status} />
                       {TERMINAL_STATUSES.has(u.status) && (
-                        <span className="text-xs text-ink-faint">terminal</span>
+                        <span className="text-xs text-ink-faint">{tr("platformUsers.terminal")}</span>
                       )}
                     </div>
                   </td>
@@ -607,13 +545,11 @@ export default function PlatformUsersPage(): ReactElement {
                     {formatCell(u.lastLoginAt, "date")}
                   </td>
                   <td className="px-4 py-2.5 text-ink-muted">{formatCell(u.createdAt, "date")}</td>
-                  <td className="px-4 py-2.5 text-right">
+                  <td className="px-4 py-2.5 text-end">
                     <Link
                       href={`/platform/users/${encodeURIComponent(u.id)}`}
                       className="text-sm font-medium text-brand-600 hover:text-brand-700"
-                    >
-                      Open →
-                    </Link>
+                    >{tr("common.open")}</Link>
                   </td>
                 </tr>
               ))}
@@ -622,17 +558,14 @@ export default function PlatformUsersPage(): ReactElement {
         </div>
 
         <div className="mt-3 flex items-center gap-3">
-          <p className="text-xs text-ink-faint">
-            {users.length} shown
-            {nextCursor !== null ? " · more available" : ""}
-          </p>
+          <p className="text-xs text-ink-faint">{trn("common.shown", { length: users.length, v0: nextCursor !== null ? tr("common.moreAvailable") : "" })}</p>
           {nextCursor !== null && (
             <button
               onClick={loadMore}
               disabled={loadingMore}
               className="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink-muted hover:bg-surface-soft disabled:opacity-60"
             >
-              {loadingMore ? "Loading…" : "Load more"}
+              {loadingMore ? tr("common.loading") : tr("common.loadMore")}
             </button>
           )}
         </div>
@@ -640,23 +573,10 @@ export default function PlatformUsersPage(): ReactElement {
         {/* A legend, so it is shown only when a marked row is on screen rather than explaining a
             marker nobody can see. */}
         {users.some((u) => TERMINAL_STATUSES.has(u.status)) && (
-          <p className="mt-4 max-w-2xl text-xs text-ink-faint">
-            A status marked <span className="text-ink-muted">terminal</span> has no transition out
-            of it: nothing reactivates that identity, and because a password set for it could never
-            be used to log in, setting one is refused. The row stays either way — 97 catalogued
-            columns reference <span className="font-mono">meta.users</span>, so retiring is how a
-            spent identity is said rather than a deletion.
-          </p>
+          <p className="mt-4 max-w-2xl text-xs text-ink-faint">{trn("platformUsers.statusMarkedHasNoTransition", { span: <span className="text-ink-muted">{tr("platformUsers.terminal")}</span>, span2: <span className="font-mono">{tr("platformUsers.metaUsers")}</span> })}</p>
         )}
 
-        <p className="mt-4 max-w-2xl text-xs text-ink-faint">
-          The email filter is applied by the registry and not to the rows on screen, so it reaches
-          every user rather than only the loaded ones. It matches a{" "}
-          <span className="font-medium">whole address</span>, because equality is what{" "}
-          <span className="font-mono">users_email_key</span> serves: a prefix or substring search
-          could not use that index and would be a scan of the table with a comparison per row. Page
-          through to browse, or paste an address to go straight to one.
-        </p>
+        <p className="mt-4 max-w-2xl text-xs text-ink-faint">{trn("platformUsers.emailFilterAppliedRegistryNot", { span: <span className="font-medium">{tr("platformUsers.wholeAddress")}</span>, span2: <span className="font-mono">{tr("platformUsers.usersEmailKey")}</span> })}</p>
       </div>
     </>
   );
@@ -681,7 +601,7 @@ function Stat({
   return (
     <div className={`card p-4 ${accent ? "ring-1 ring-brand/20" : ""}`}>
       <div className={`text-2xl font-black ${accent ? "text-brand" : "text-ink"}`}>
-        {value === null ? "—" : value.toLocaleString()}
+        {value === null ? "—" : value.toLocaleString(uiIntlTag())}
       </div>
       <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{label}</div>
     </div>

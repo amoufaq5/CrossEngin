@@ -1,8 +1,20 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { IBM_Plex_Sans_Arabic, Inter } from "next/font/google";
+import { cookies, headers } from "next/headers";
 
 import "./globals.css";
 import { AppChrome } from "@/components/AppChrome";
+import { LocaleGate } from "@/components/LocaleGate";
+import { translate } from "@/lib/i18n";
+import {
+  DIGITS_COOKIE,
+  LOCALE_COOKIE,
+  LOCALE_INFO,
+  resolveDigits,
+  resolveLocale,
+  type DigitSystem,
+  type Locale,
+} from "@/lib/i18n/locale";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -11,16 +23,44 @@ const inter = Inter({
   display: "swap",
 });
 
-export const metadata: Metadata = {
-  title: "CrossEngin Operate",
-  description: "Enterprise ERP console on CrossEngin",
-};
+/**
+ * The Arabic face, self-hosted at build time exactly as Inter is, so the CSP's `font-src 'self'`
+ * holds. It comes second in the font stack: Inter has no Arabic glyphs, so a browser draws Latin
+ * text in Inter and Arabic text in this, in either language.
+ */
+const arabic = IBM_Plex_Sans_Arabic({
+  subsets: ["arabic"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-arabic",
+  display: "swap",
+});
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+/** The language and digits this request is shown in: the stored choice, else the browser's languages. */
+async function requestPreferences(): Promise<{ locale: Locale; digits: DigitSystem }> {
+  const jar = await cookies();
+  const accept = (await headers()).get("accept-language");
+  return {
+    locale: resolveLocale(jar.get(LOCALE_COOKIE)?.value, accept),
+    digits: resolveDigits(jar.get(DIGITS_COOKIE)?.value),
+  };
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  const { locale } = await requestPreferences();
+  return {
+    title: translate(locale, "layout.crossenginOperate"),
+    description: translate(locale, "layout.enterpriseErpConsoleCrossengin"),
+  };
+}
+
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const { locale, digits } = await requestPreferences();
   return (
-    <html lang="en" className={inter.variable}>
+    <html lang={locale} dir={LOCALE_INFO[locale].dir} data-digits={digits} className={`${inter.variable} ${arabic.variable}`}>
       <body className="font-sans">
-        <AppChrome>{children}</AppChrome>
+        <LocaleGate>
+          <AppChrome>{children}</AppChrome>
+        </LocaleGate>
       </body>
     </html>
   );

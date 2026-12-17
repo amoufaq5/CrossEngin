@@ -1697,6 +1697,7 @@ export function compileOperateServer(
     "meta.schema.read",
     buildUiSchemaHandler({
       schema: buildUiSchema(manifest, new Date(), writeSurfaces),
+      manifest,
       principalRoles: options.principalRoles,
       ...(options.settingsStore !== undefined ? { settingsStore: options.settingsStore } : {}),
       ...(options.userIdentity !== undefined ? { userIdentity: options.userIdentity } : {}),

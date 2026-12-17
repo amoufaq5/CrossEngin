@@ -6,6 +6,7 @@
 
 import { ApiError } from "@/lib/request-failure";
 import { handleUnauthorized } from "@/lib/unauthorized";
+import { tr } from "@/lib/i18n";
 
 export type SummaryFactWeight = "leads" | "follows";
 
@@ -66,28 +67,28 @@ export function narrativePath(audience: "reviewer" | "tenant", proposalId: strin
  * detail, which every one of these refusals carries.
  */
 const REFUSAL_WORDS: Readonly<Record<string, string>> = {
-  ai_unavailable: "this deployment has no AI provider configured",
-  ai_audit_unavailable: "this deployment cannot record AI calls, so it makes none",
-  ai_action_unrecorded: "the call could not be recorded, so its answer was not shown; try again",
-  principal_names_no_person: "AI paragraphs are written only for a signed-in person",
-  provider_unpriced: "the AI provider publishes no price, so no cost limit could be enforced",
-  request_cost_ceiling: "it would cost more than the limit for one summary",
-  monthly_budget_exhausted: "this workspace's monthly AI budget is spent",
-  provider_error: "the AI provider did not answer",
-  response_too_long: "the AI's answer was too long and was discarded",
-  response_cost_ceiling: "the AI's answer ran past the cost limit and was discarded",
-  narrative_empty: "the AI answered with no text",
+  ai_unavailable: tr("changeSummary.deploymentHasNoAiProvider"),
+  ai_audit_unavailable: tr("changeSummary.deploymentCannotRecordAiCalls"),
+  ai_action_unrecorded: tr("changeSummary.callCouldNotRecordedSo"),
+  principal_names_no_person: tr("changeSummary.aiParagraphsWrittenOnlySigned"),
+  provider_unpriced: tr("changeSummary.aiProviderPublishesNoPrice"),
+  request_cost_ceiling: tr("changeSummary.wouldCostMoreThanLimit"),
+  monthly_budget_exhausted: tr("changeSummary.workspaceSMonthlyAiBudget"),
+  provider_error: tr("changeSummary.aiProviderDidNotAnswer"),
+  response_too_long: tr("changeSummary.aiSAnswerWasToo"),
+  response_cost_ceiling: tr("changeSummary.aiSAnswerRanPast"),
+  narrative_empty: tr("changeSummary.aiAnsweredNoText"),
 };
 
 /** The sentence shown in place of the paragraph when it was refused. Never a fact about the design. */
 export function narrativeRefusalSentence(err: unknown): string {
   if (err instanceof ApiError) {
     const words = err.code !== null ? REFUSAL_WORDS[err.code] : undefined;
-    if (words !== undefined) return `No AI paragraph: ${words}.`;
+    if (words !== undefined) return tr("changeSummary.noAiParagraph", { words });
     // A residency refusal is an RFC 9457 problem whose `detail` already names the rule.
-    return `No AI paragraph: ${err.detail.trim().replace(/[.!?\s]+$/, "")}.`;
+    return tr("changeSummary.noAiParagraph2", { v0: err.detail.trim().replace(/[.!?\s]+$/, "") });
   }
-  return `No AI paragraph: ${err instanceof Error ? err.message : String(err)}.`;
+  return tr("changeSummary.noAiParagraph2", { v0: err instanceof Error ? err.message : String(err) });
 }
 
 export async function requestNarrative(

@@ -13,6 +13,8 @@ import {
   useSchema,
   viewerActions,
 } from "@/lib/schema";
+import { formatCount } from "@/lib/format";
+import { tr, trn } from "@/lib/i18n";
 
 export default function DashboardPage() {
   const { schema, loading, error } = useSchema();
@@ -31,19 +33,17 @@ export default function DashboardPage() {
   return (
     <>
       <Topbar
-        title={roleName ? `Welcome, ${roleName}` : "Dashboard"}
+        title={roleName ? tr("home.welcome", { roleName }) : tr("common.dashboard")}
         subtitle={
           viewer
-            ? `Your workspace · ${groups.length} departments · ${entities.length} areas you can access`
-            : "Manifest-driven enterprise ERP console"
+            ? tr("home.yourWorkspaceDepartmentsAreasYou", { length: groups.length, length2: entities.length })
+            : tr("home.manifestDrivenEnterpriseErpConsole")
         }
       />
       <div className="px-8 py-6">
-        {loading && <p className="text-sm text-ink-muted">Loading schema…</p>}
+        {loading && <p className="text-sm text-ink-muted">{tr("home.loadingSchema")}</p>}
         {error && (
-          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
-            Could not load schema: {error}
-          </div>
+          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{trn("home.couldNotLoadSchema", { error })}</div>
         )}
 
         {schema && (
@@ -57,24 +57,22 @@ export default function DashboardPage() {
                   {inboxItems.length}
                 </span>
                 <div className="leading-tight">
-                  <div className="text-sm font-medium text-ink">
-                    {inboxItems.length} item{inboxItems.length === 1 ? "" : "s"} awaiting your action
-                  </div>
-                  <div className="text-xs text-ink-muted">Across all departments — open My Inbox →</div>
+                  <div className="text-sm font-medium text-ink">{tr("home.itemAwaitingYourAction", { count: inboxItems.length })}</div>
+                  <div className="text-xs text-ink-muted">{tr("home.acrossAllDepartmentsOpenMy")}</div>
                 </div>
               </Link>
             )}
 
             <section className="mb-8 grid grid-cols-2 gap-4 sm:grid-cols-4">
-              <Stat label="Departments" value={String(groups.length)} accent />
-              <Stat label="Your areas" value={String(entities.length)} />
-              <Stat label="You can create" value={String(creatable.length)} />
-              <Stat label="Your workflows" value={String(workflowEntities.length)} />
+              <Stat label={tr("home.departments")} value={formatCount(groups.length)} accent />
+              <Stat label={tr("home.yourAreas")} value={formatCount(entities.length)} />
+              <Stat label={tr("home.youCanCreate")} value={formatCount(creatable.length)} />
+              <Stat label={tr("home.yourWorkflows")} value={formatCount(workflowEntities.length)} />
             </section>
 
             {creatable.length > 0 && (
               <section className="mb-8">
-                <SectionHeader title="Quick create" count={creatable.length} />
+                <SectionHeader title={tr("home.quickCreate")} count={creatable.length} />
                 <div className="flex flex-wrap gap-2">
                   {creatable.slice(0, 12).map((e) => (
                     <Link
@@ -91,7 +89,7 @@ export default function DashboardPage() {
 
             {workflowEntities.length > 0 && (
               <section className="mb-8">
-                <SectionHeader title="Workflows you own" count={workflowEntities.length} />
+                <SectionHeader title={tr("home.workflowsYouOwn")} count={workflowEntities.length} />
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {workflowEntities.map((e) => {
                     const mine = actions.filter((a) => a.entity.name === e.name);
@@ -99,7 +97,7 @@ export default function DashboardPage() {
                       <Link key={e.slug} href={`/e/${e.slug}`} className="tile group">
                         <div className="flex items-center gap-2">
                           <h3 className="text-sm font-semibold text-ink group-hover:text-brand-700">{e.label}</h3>
-                          <span className="ml-auto text-ink-faint group-hover:translate-x-0.5">→</span>
+                          <span className="ms-auto text-ink-faint group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5">→</span>
                         </div>
                         <div className="mt-2 flex flex-wrap gap-1">
                           {mine.slice(0, 4).map((a) => (
@@ -121,14 +119,14 @@ export default function DashboardPage() {
               </section>
             )}
 
-            <SectionHeader title="Your departments" count={groups.length} />
+            <SectionHeader title={tr("home.yourDepartments")} count={groups.length} />
             <div className="space-y-7">
               {groups.map((group) => (
                 <section key={group.module}>
                   <div className="mb-3 flex items-center gap-2">
                     <span className="h-2.5 w-2.5 rounded-full bg-brand" />
-                    <h2 className="text-sm font-bold uppercase tracking-wide text-ink">{group.module}</h2>
-                    <span className="text-xs text-ink-faint">{group.entities.length}</span>
+                    <h2 className="text-sm font-bold uppercase tracking-wide text-ink">{group.label}</h2>
+                    <span className="text-xs text-ink-faint">{formatCount(group.entities.length)}</span>
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                     {group.entities.map((e) => (
@@ -139,13 +137,9 @@ export default function DashboardPage() {
                       >
                         <div className="flex items-center gap-2">
                           <h3 className="text-sm font-semibold text-ink group-hover:text-brand-700">{e.label}</h3>
-                          <span className="ml-auto text-ink-faint transition group-hover:translate-x-0.5">→</span>
+                          <span className="ms-auto text-ink-faint transition group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5">→</span>
                         </div>
-                        <p className="mt-1.5 text-xs text-ink-faint">
-                          {e.fields.length} fields
-                          {e.transitions.length > 0 ? ` · ${e.transitions.length} actions` : ""}
-                          {canAccess(schema, e, "create") ? " · can create" : " · read-only"}
-                        </p>
+                        <p className="mt-1.5 text-xs text-ink-faint">{trn("home.fields", { length: e.fields.length, v0: e.transitions.length > 0 ? tr("home.actions", { length: e.transitions.length }) : "", v1: canAccess(schema, e, "create") ? tr("home.canCreate") : tr("home.readOnly") })}</p>
                       </Link>
                     ))}
                   </div>
@@ -154,9 +148,7 @@ export default function DashboardPage() {
             </div>
 
             {entities.length === 0 && (
-              <div className="rounded-lg border border-line bg-surface-soft px-4 py-6 text-center text-sm text-ink-muted">
-                Your role has no assigned areas yet. Contact an administrator.
-              </div>
+              <div className="rounded-lg border border-line bg-surface-soft px-4 py-6 text-center text-sm text-ink-muted">{tr("home.yourRoleHasNoAssigned")}</div>
             )}
           </>
         )}
@@ -169,7 +161,7 @@ function SectionHeader({ title, count }: { title: string; count: number }) {
   return (
     <div className="mb-3 flex items-center gap-2">
       <h2 className="text-sm font-bold uppercase tracking-wide text-ink">{title}</h2>
-      <span className="text-xs text-ink-faint">{count}</span>
+      <span className="text-xs text-ink-faint">{formatCount(count)}</span>
     </div>
   );
 }

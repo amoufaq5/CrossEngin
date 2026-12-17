@@ -1,3 +1,5 @@
+import { tr } from "@/lib/i18n";
+
 /**
  * How far the reads behind a report got — the client mirror of the server's
  * `BoundedReadDeclaration` in `@crossengin/operate-runtime`.
@@ -26,9 +28,8 @@ export interface BoundedReadDeclaration {
  */
 export function boundedReadNotice(d: BoundedReadDeclaration, unit: string): string | null {
   if (d.complete) return null;
-  const names = d.bounded.length > 0 ? d.bounded.join(", ") : "one or more reads";
+  const names = d.bounded.length > 0 ? d.bounded.join(", ") : tr("boundedRead.oneMoreReads");
   return (
-    `These figures cover only part of your ${unit}: ${names} reached this deployment's read ceiling, ` +
-    `so every total below is computed over the rows that were read and not over all of them.`
+    tr("boundedRead.theseFiguresCoverOnlyPart", { unit, names })
   );
 }

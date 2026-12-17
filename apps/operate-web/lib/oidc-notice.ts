@@ -3,6 +3,7 @@
 // that module imports `node:crypto`.
 
 import { LOGIN_PATH } from "@/lib/session";
+import { tr } from "@/lib/i18n";
 
 /** Why a sign-in came back to the login page. One word each; the page owns the sentences. */
 export const SSO_OUTCOMES = ["refused", "unavailable", "cancelled", "expired"] as const;
@@ -12,11 +13,10 @@ export const SSO_PARAM = "sso";
 
 const SSO_NOTICE: Readonly<Record<SsoOutcome, string>> = {
   refused:
-    "Single sign-on did not admit you to this workspace. Your identity provider account must use an " +
-    "address the workspace allows, and an administrator must have given that address access.",
-  unavailable: "Single sign-on could not be completed right now. Try again shortly.",
-  cancelled: "Single sign-on was cancelled at the identity provider.",
-  expired: "That sign-in took too long or was started in another browser. Start it again.",
+    tr("oidcNotice.singleSignDidNotAdmit"),
+  unavailable: tr("oidcNotice.singleSignCouldNotCompleted"),
+  cancelled: tr("oidcNotice.singleSignWasCancelledIdentity"),
+  expired: tr("oidcNotice.signTookTooLongWas"),
 };
 
 export function ssoReturnPath(outcome: SsoOutcome): string {

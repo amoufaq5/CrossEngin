@@ -15,19 +15,8 @@ import { toCsv } from "@/lib/csv";
 import { formatCell, isMoneyField, moneyFieldCurrency } from "@/lib/format";
 import { invalidateReferenceCache } from "@/lib/reference-cache";
 import { describeListFilter, listFilterField } from "@/lib/record-query";
-import {
-  canAccess,
-  entityBySlug,
-  fieldErrorMap,
-  parseValidationErrors,
-  postsAsNumber,
-  slugForEntityName,
-  useSchema,
-  viewerRoles,
-  type UiEntitySchema,
-  type UiFieldSchema,
-  type UiTransitionSchema,
-} from "@/lib/schema";
+import { canAccess, entityBySlug, fieldErrorMap, parseValidationErrors, postsAsNumber, slugForEntityName, useSchema, viewerRoles, type UiEntitySchema, type UiFieldSchema, type UiTransitionSchema, enumLabel } from "@/lib/schema";
+import { tr, trn } from "@/lib/i18n";
 
 function cellKind(field: UiFieldSchema | undefined): string | undefined {
   if (field === undefined) return undefined;
@@ -43,8 +32,8 @@ export default function EntityListPage({ params }: { params: Promise<{ slug: str
   const { schema, loading } = useSchema();
   const entity = entityBySlug(schema, slug);
 
-  if (loading) return <Shell title="Loading…" />;
-  if (entity === undefined) return <Shell title="Unknown entity" note={`No entity for "/e/${slug}".`} />;
+  if (loading) return <Shell title={tr("common.loading")} />;
+  if (entity === undefined) return <Shell title={tr("common.unknownEntity")} note={tr("common.noEntityE", { slug })} />;
   return <EntityList key={entity.slug} entity={entity} />;
 }
 
@@ -52,7 +41,7 @@ function Shell({ title, note }: { title: string; note?: string }) {
   return (
     <>
       <Topbar title={title} />
-      <div className="px-8 py-6 text-sm text-ink-muted">{note ?? "Loading…"}</div>
+      <div className="px-8 py-6 text-sm text-ink-muted">{note ?? tr("common.loading")}</div>
     </>
   );
 }
@@ -439,7 +428,7 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
   async function bulkDelete() {
     const ids = [...selected];
     if (ids.length === 0) return;
-    if (!confirm(`Delete ${ids.length} ${ids.length === 1 ? entity.singular : entity.label}? This cannot be undone.`)) return;
+    if (!confirm(tr("entityList.deleteCannotUndone", { length: ids.length, v0: ids.length === 1 ? entity.singular : entity.label }))) return;
     setBulkBusy(true);
     setError(null);
     setNotice(null);
@@ -467,7 +456,7 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
       return entity.transitions.some((t) => t.name === name && t.from.includes(state));
     });
     if (eligible.length === 0) {
-      setError(`No selected records are in a state where "${name}" applies.`);
+      setError(tr("entityList.noSelectedRecordsStateWhere", { name }));
       return;
     }
     setTransitionBusy(name);
@@ -479,7 +468,7 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
       setSelected(new Set());
       load();
       const skipped = ids.length - eligible.length;
-      setNotice(`Applied “${name}” to ${eligible.length}${skipped > 0 ? ` (skipped ${skipped} not in a valid state)` : ""}.`);
+      setNotice(tr("entityList.applied", { name, length: eligible.length, v0: skipped > 0 ? tr("entityList.skippedNotValidState", { skipped }) : "" }));
     } catch (e) {
       fail(e, `POST /v1/${entity.slug}/{id}/${name}`);
     } finally {
@@ -489,13 +478,13 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
 
   return (
     <>
-      <Topbar title={entity.label} subtitle={`${entity.module} · ${entity.fields.length} fields`} />
+      <Topbar title={entity.label} subtitle={tr("entityList.fields", { module: entity.moduleLabel ?? entity.module, count: entity.fields.length })} />
       <div className="px-8 py-6">
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder={`Search ${entity.label.toLowerCase()}…`}
+            placeholder={tr("common.search", { v0: entity.label.toLowerCase() })}
             className="w-64 rounded-lg border border-line px-3 py-2 text-sm outline-none focus:border-brand"
           />
           <ColumnChooser
@@ -504,15 +493,13 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
             onChange={setVisibleColumns}
             onReset={() => setVisibleColumns([...entity.listColumns])}
           />
-          <button onClick={load} className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft">
-            Refresh
-          </button>
+          <button onClick={load} className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft">{tr("common.refresh")}</button>
           <button
             onClick={() => void exportCsv()}
             disabled={exporting}
             className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft disabled:opacity-60"
           >
-            {exporting ? "Exporting…" : selected.size > 0 ? `Export ${selected.size}` : "Export CSV"}
+            {exporting ? tr("entityList.exporting") : selected.size > 0 ? tr("entityList.export", { size: selected.size }) : tr("entityList.exportCsv")}
           </button>
           {selected.size > 0 &&
             bulkTransitions.map((t) => (
@@ -520,10 +507,10 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
                 key={t.name}
                 onClick={() => void bulkTransition(t.name)}
                 disabled={transitionBusy !== null}
-                title={`Apply “${t.label}” to eligible selected records`}
+                title={tr("entityList.applyEligibleSelectedRecords", { label: t.label })}
                 className="rounded-lg border border-line bg-brand-50 px-3 py-2 text-sm font-medium text-brand-700 hover:bg-brand-100 disabled:opacity-60"
               >
-                {transitionBusy === t.name ? "Applying…" : t.label}
+                {transitionBusy === t.name ? tr("entityList.applying") : t.label}
               </button>
             ))}
           {canDelete && selected.size > 0 && (
@@ -532,23 +519,23 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
               disabled={bulkBusy}
               className="rounded-lg border border-brand-200 px-3 py-2 text-sm font-medium text-brand-600 hover:bg-brand-50 disabled:opacity-60"
             >
-              {bulkBusy ? "Deleting…" : `Delete ${selected.size}`}
+              {bulkBusy ? tr("entityList.deleting") : tr("entityList.delete", { size: selected.size })}
             </button>
           )}
           {readsBills && (
             <button
               onClick={() => setShowReadBill((s) => !s)}
-              className="ml-auto rounded-lg border border-line px-4 py-2 text-sm font-medium text-ink hover:bg-surface-soft"
+              className="ms-auto rounded-lg border border-line px-4 py-2 text-sm font-medium text-ink hover:bg-surface-soft"
             >
-              {showReadBill ? "Close reader" : "Read a bill"}
+              {showReadBill ? tr("entityList.closeReader") : tr("common.readBill")}
             </button>
           )}
           {canCreate && (
             <button
               onClick={() => setShowNew((s) => !s)}
-              className={`${readsBills ? "" : "ml-auto "}rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-600`}
+              className={`${readsBills ? "" : "ms-auto "}rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-600`}
             >
-              {showNew ? "Close" : `New ${entity.singular}`}
+              {showNew ? tr("common.close") : tr("entityList.new", { singular: entity.singular })}
             </button>
           )}
         </div>
@@ -583,12 +570,7 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
             succeeded, so it is not a failure, and it is not the confirmation an emerald banner
             reads as either. */}
         {exportTruncated !== null && (
-          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            <span className="font-semibold">{exportTruncated.filename}</span> holds the first{" "}
-            {exportTruncated.rows} rows and more {entity.label.toLowerCase()} match this filter — the
-            export stops at {CSV_EXPORT_MAX}. Narrow the filter, or select the rows you need, to get
-            the rest.
-          </div>
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{trn("entityList.holdsFirstRowsMoreMatch", { span: <span className="font-semibold">{exportTruncated.filename}</span>, rows: exportTruncated.rows, v0: entity.label.toLowerCase(), CSV_EXPORT_MAX })}</div>
         )}
         {error && (
           <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
@@ -603,7 +585,7 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
             a narrowing the page applies and does not show would read as every record. */}
         {Object.keys(filters).some((k) => k.includes("[")) && (
           <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-semibold text-ink-muted">Filtered by:</span>
+            <span className="font-semibold text-ink-muted">{tr("entityList.filtered")}</span>
             {Object.entries(filters)
               .filter(([k]) => k.includes("["))
               .map(([k, v]) => (
@@ -617,7 +599,7 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
                         return next;
                       })
                     }
-                    aria-label={`Remove filter ${k}`}
+                    aria-label={tr("entityList.removeFilter", { k })}
                     className="font-bold text-ink-faint hover:text-ink"
                   >
                     ×
@@ -629,14 +611,14 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
 
         <div className="overflow-hidden rounded-xl border border-line bg-white">
           <table className="w-full text-sm">
-            <thead className="bg-surface-soft text-left text-xs uppercase tracking-wide text-ink-faint">
+            <thead className="bg-surface-soft text-start text-xs uppercase tracking-wide text-ink-faint">
               <tr>
                 <th className="w-8 px-4 py-2.5">
                   <input
                     type="checkbox"
                     checked={allSelected}
                     onChange={toggleAll}
-                    aria-label="Select all loaded rows"
+                    aria-label={tr("entityList.selectAllLoadedRows")}
                     className="cursor-pointer align-middle"
                   />
                 </th>
@@ -678,16 +660,12 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
             <tbody className="divide-y divide-line">
               {busy && rows.length === 0 && (
                 <tr>
-                  <td colSpan={visibleColumns.length + 2} className="px-4 py-8 text-center text-ink-faint">
-                    Loading…
-                  </td>
+                  <td colSpan={visibleColumns.length + 2} className="px-4 py-8 text-center text-ink-faint">{tr("common.loading")}</td>
                 </tr>
               )}
               {!busy && rows.length === 0 && (
                 <tr>
-                  <td colSpan={visibleColumns.length + 2} className="px-4 py-8 text-center text-ink-faint">
-                    No records.
-                  </td>
+                  <td colSpan={visibleColumns.length + 2} className="px-4 py-8 text-center text-ink-faint">{tr("entityList.noRecords")}</td>
                 </tr>
               )}
               {rows.map((row) => {
@@ -700,7 +678,7 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
                         type="checkbox"
                         checked={isSelected}
                         onChange={() => toggleOne(id)}
-                        aria-label={`Select ${id}`}
+                        aria-label={tr("entityList.select", { id })}
                         className="cursor-pointer align-middle"
                       />
                     </td>
@@ -709,10 +687,8 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
                         <Cell field={fieldByName.get(c)} value={row[c]} currency={moneyFieldCurrency(c, row["currency"], fieldByName.get(c))} schema={schema} />
                       </td>
                     ))}
-                    <td className="px-4 py-2.5 text-right">
-                      <Link href={`/e/${entity.slug}/${encodeURIComponent(id)}`} className="text-sm font-medium text-brand-600 hover:text-brand-700">
-                        Open →
-                      </Link>
+                    <td className="px-4 py-2.5 text-end">
+                      <Link href={`/e/${entity.slug}/${encodeURIComponent(id)}`} className="text-sm font-medium text-brand-600 hover:text-brand-700">{tr("common.open")}</Link>
                     </td>
                   </tr>
                 );
@@ -721,18 +697,14 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
           </table>
         </div>
         <div className="mt-3 flex items-center gap-3">
-          <p className="text-xs text-ink-faint">
-            {rows.length} shown
-            {q.trim() !== "" && data.length !== rows.length ? ` (of ${data.length} loaded)` : ""}
-            {nextCursor !== null ? " · more available" : ""}
-          </p>
+          <p className="text-xs text-ink-faint">{trn("entityList.shown", { length: rows.length, v0: q.trim() !== "" && data.length !== rows.length ? tr("entityList.loaded", { length: data.length }) : "", v1: nextCursor !== null ? tr("common.moreAvailable") : "" })}</p>
           {nextCursor !== null && (
             <button
               onClick={loadMore}
               disabled={loadingMore}
               className="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink-muted hover:bg-surface-soft disabled:opacity-60"
             >
-              {loadingMore ? "Loading…" : "Load more"}
+              {loadingMore ? tr("common.loading") : tr("common.loadMore")}
             </button>
           )}
         </div>
@@ -755,7 +727,7 @@ function Cell({
 }) {
   if (value === null || value === undefined || value === "") return <span className="text-ink-faint">—</span>;
   const kind = cellKind(field);
-  if (kind === "badge") return <Badge value={String(value)} />;
+  if (kind === "badge") return <Badge value={String(value)} label={enumLabel(field, String(value))} />;
   if (field?.input === "reference" && field.referenceTarget) {
     const slug = slugForEntityName(schema, field.referenceTarget);
     if (slug) {
@@ -789,10 +761,10 @@ function FilterControl({
   if (field.input === "select") {
     return (
       <select value={value} onChange={(e) => onChange(e.target.value)} className={base}>
-        <option value="">{cell ? "All" : `${field.label}: all`}</option>
+        <option value="">{cell ? tr("common.all") : tr("entityList.fieldAll", { label: field.label })}</option>
         {(field.enumValues ?? []).map((o) => (
           <option key={o} value={o}>
-            {o.replace(/_/g, " ")}
+            {enumLabel(field, o)}
           </option>
         ))}
       </select>
@@ -802,7 +774,7 @@ function FilterControl({
     <input
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      placeholder={cell ? "Filter…" : `${field.label}…`}
+      placeholder={cell ? tr("entityList.filter") : `${field.label}…`}
       className={cell ? base : `w-40 ${base}`}
     />
   );
@@ -845,8 +817,8 @@ function CreateForm({
       (f) => f.required && f.defaulted !== true && f.input !== "boolean" && (values[f.name] === undefined || values[f.name] === ""),
     );
     if (missing.length > 0) {
-      setError("Please fix the highlighted fields.");
-      setFieldErrors(Object.fromEntries(missing.map((f) => [f.name, `${f.label} is required`])));
+      setError(tr("common.pleaseFixHighlightedFields"));
+      setFieldErrors(Object.fromEntries(missing.map((f) => [f.name, tr("entityList.required", { label: f.label })])));
       focusFirstInvalid(fieldsRef.current);
       return;
     }
@@ -867,7 +839,7 @@ function CreateForm({
       const msg = e instanceof Error ? e.message : String(e);
       const fields = parseValidationErrors(msg);
       if (fields !== null) {
-        setError("Please fix the highlighted fields.");
+        setError(tr("common.pleaseFixHighlightedFields"));
         setFieldErrors(fieldErrorMap(fields));
         focusFirstInvalid(fieldsRef.current);
       } else {
@@ -881,7 +853,7 @@ function CreateForm({
 
   return (
     <div className="mb-5 rounded-xl border border-line bg-white p-5">
-      <h3 className="mb-4 text-sm font-semibold text-ink">New {entity.singular}</h3>
+      <h3 className="mb-4 text-sm font-semibold text-ink">{trn("entityList.new", { singular: entity.singular })}</h3>
       <div ref={fieldsRef} className="grid grid-cols-2 gap-4 lg:grid-cols-3">
         {editable.map((f) => (
           <label key={f.name} className="block">
@@ -922,7 +894,7 @@ function CreateForm({
       )}
       <div className="mt-4 flex gap-3">
         <button onClick={() => void submit()} disabled={busy} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-60">
-          {busy ? "Creating…" : "Create"}
+          {busy ? tr("common.creating") : tr("common.create")}
         </button>
       </div>
     </div>

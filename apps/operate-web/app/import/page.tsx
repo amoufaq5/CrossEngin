@@ -20,6 +20,7 @@ import {
 } from "@/lib/import";
 import { classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
 import { canAccess, useSchema } from "@/lib/schema";
+import { tr, trn, uiIntlTag } from "@/lib/i18n";
 
 /**
  * Importing records from a spreadsheet (ADR-0497). The server reads the file, proposes a mapping and
@@ -29,8 +30,8 @@ import { canAccess, useSchema } from "@/lib/schema";
 
 const SOURCE_LABEL: Readonly<Record<MappingSource, string>> = {
   header: "header",
-  shape: "value shape",
-  model: "AI suggestion",
+  shape: tr("import.valueShape"),
+  model: tr("import.aiSuggestion"),
   person: "you",
 };
 
@@ -42,7 +43,7 @@ function sourceLabel(field: string | null, source: MappingSource | null): string
 /** The page's own sentence for a step that failed: the route not being mounted has a deployment remedy. */
 function failureSentence(err: unknown): string {
   if (classifyRequestFailure(err).kind === "not_served") {
-    return "this deployment does not serve the import (the API needs --record-import).";
+    return tr("import.deploymentDoesNotServeImport");
   }
   return requestFailureSentence(err);
 }
@@ -93,7 +94,7 @@ export default function ImportPage() {
     setFileName(file?.name ?? null);
     if (file === null) return;
     if (/\.(xlsx|xlsm|xls|ods|numbers)$/i.test(file.name)) {
-      setError("only CSV files are read: open the workbook and save or export the sheet as CSV (comma-separated).");
+      setError(tr("import.onlyCsvFilesReadOpen"));
       return;
     }
     setCsv(await file.text());
@@ -101,7 +102,7 @@ export default function ImportPage() {
 
   const analyze = async () => {
     if (csv === null || entity === "") return;
-    setBusy("Reading the file…");
+    setBusy(tr("import.readingFile"));
     setError(null);
     setSuggestion(null);
     resetAfterMapping();
@@ -112,7 +113,7 @@ export default function ImportPage() {
       setSources(Object.fromEntries(a.columns.map((c) => [c.column, c.source])));
     } catch (err) {
       setAnalysis(null);
-      setError(`Could not read the file: ${failureSentence(err)}`);
+      setError(tr("import.couldNotReadFile", { v0: failureSentence(err) }));
     } finally {
       setBusy(null);
     }
@@ -120,7 +121,7 @@ export default function ImportPage() {
 
   const suggest = async () => {
     if (csv === null || analysis === null) return;
-    setBusy("Asking the AI model about the unmapped columns…");
+    setBusy(tr("import.askingAiModelAboutUnmapped"));
     setError(null);
     try {
       const s = await suggestImport(analysis.entity, csv, mapping);
@@ -139,7 +140,7 @@ export default function ImportPage() {
         resetAfterMapping();
       }
     } catch (err) {
-      setError(`Could not get a suggestion: ${failureSentence(err)}`);
+      setError(tr("import.couldNotGetSuggestion", { v0: failureSentence(err) }));
     } finally {
       setBusy(null);
     }
@@ -147,7 +148,7 @@ export default function ImportPage() {
 
   const runPreview = async () => {
     if (csv === null || analysis === null) return;
-    setBusy("Checking every row…");
+    setBusy(tr("import.checkingEveryRow"));
     setError(null);
     setApproved(false);
     setOutcomes(null);
@@ -155,7 +156,7 @@ export default function ImportPage() {
       setPreview(await previewImport(analysis.entity, csv, mapping));
     } catch (err) {
       setPreview(null);
-      setError(`Could not preview: ${failureSentence(err)}`);
+      setError(tr("import.couldNotPreview", { v0: failureSentence(err) }));
     } finally {
       setBusy(null);
     }
@@ -167,7 +168,7 @@ export default function ImportPage() {
     setStopped(false);
     setError(null);
     setOutcomes([]);
-    setBusy("Importing…");
+    setBusy(tr("import.importing"));
     setProgress({ done: 0, total: preview.okCount });
     const done: CommitOutcome[] = [];
     try {
@@ -194,18 +195,13 @@ export default function ImportPage() {
 
   return (
     <>
-      <Topbar title="Import" subtitle="Load records from a spreadsheet saved as CSV" />
+      <Topbar title={tr("common.import")} subtitle={tr("import.loadRecordsFromSpreadsheetSaved")} />
       <div className="space-y-6 px-8 py-6">
         <section className="card space-y-4 p-5">
-          <p className="text-sm text-ink-muted">
-            Choose what you are importing and a CSV file (comma-separated, with a header row; an Excel
-            workbook must first be saved or exported as CSV). Nothing is created until you have seen
-            the preview and approved it, and each record is then created by you, exactly as if you
-            had typed it in.
-          </p>
+          <p className="text-sm text-ink-muted">{tr("import.chooseWhatYouImportingCsv")}</p>
           <div className="flex flex-wrap items-end gap-4">
             <label className="text-sm">
-              <span className="mb-1 block font-semibold text-ink">Records</span>
+              <span className="mb-1 block font-semibold text-ink">{tr("import.records")}</span>
               <select
                 value={entity}
                 onChange={(e) => {
@@ -216,7 +212,7 @@ export default function ImportPage() {
                 }}
                 className="rounded-lg border border-line px-3 py-1.5"
               >
-                <option value="">Choose…</option>
+                <option value="">{tr("common.choose")}</option>
                 {creatable.map((e) => (
                   <option key={e.name} value={e.name}>
                     {e.label}
@@ -225,7 +221,7 @@ export default function ImportPage() {
               </select>
             </label>
             <label className="text-sm">
-              <span className="mb-1 block font-semibold text-ink">File</span>
+              <span className="mb-1 block font-semibold text-ink">{tr("import.file")}</span>
               <input
                 type="file"
                 accept=".csv,text/csv"
@@ -237,14 +233,10 @@ export default function ImportPage() {
               className="btn btn-primary"
               disabled={csv === null || entity === "" || busy !== null}
               onClick={() => void analyze()}
-            >
-              Read file
-            </button>
+            >{tr("import.readFile")}</button>
           </div>
           {fileName !== null && csv !== null && (
-            <p className="text-xs text-ink-faint">
-              {fileName} — {csv.length.toLocaleString()} characters
-            </p>
+            <p className="text-xs text-ink-faint">{trn("import.characters", { fileName, v0: csv.length.toLocaleString(uiIntlTag()) })}</p>
           )}
         </section>
 
@@ -256,29 +248,25 @@ export default function ImportPage() {
         {analysis !== null && (
           <section className="card space-y-3 p-5">
             <div className="flex flex-wrap items-center gap-3">
-              <h2 className="text-base font-bold text-ink">Map columns to fields</h2>
-              <span className="chip">{analysis.rowCount.toString()} rows</span>
+              <h2 className="text-base font-bold text-ink">{tr("import.mapColumnsFields")}</h2>
+              <span className="chip">{trn("import.rows", { v0: analysis.rowCount.toString() })}</span>
               {analysis.blankRowsSkipped > 0 && (
-                <span className="chip">{analysis.blankRowsSkipped.toString()} blank rows skipped</span>
+                <span className="chip">{trn("import.blankRowsSkipped", { v0: analysis.blankRowsSkipped.toString() })}</span>
               )}
-              <div className="ml-auto flex gap-2">
+              <div className="ms-auto flex gap-2">
                 {analysis.assistAvailable && (
-                  <button className="btn btn-ghost" disabled={busy !== null} onClick={() => void suggest()}>
-                    Suggest the rest with AI
-                  </button>
+                  <button className="btn btn-ghost" disabled={busy !== null} onClick={() => void suggest()}>{tr("import.suggestRestAi")}</button>
                 )}
-                <button className="btn btn-primary" disabled={busy !== null} onClick={() => void runPreview()}>
-                  Preview
-                </button>
+                <button className="btn btn-primary" disabled={busy !== null} onClick={() => void runPreview()}>{tr("common.preview")}</button>
               </div>
             </div>
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-left text-xs uppercase tracking-wide text-ink-faint">
-                  <th className="py-1">Column</th>
-                  <th className="py-1">Values look like</th>
-                  <th className="py-1">Field</th>
-                  <th className="py-1">Matched by</th>
+                <tr className="text-start text-xs uppercase tracking-wide text-ink-faint">
+                  <th className="py-1">{tr("import.column")}</th>
+                  <th className="py-1">{tr("import.valuesLookLike")}</th>
+                  <th className="py-1">{tr("common.field")}</th>
+                  <th className="py-1">{tr("import.matched")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -297,12 +285,12 @@ export default function ImportPage() {
                         }}
                         className="rounded-lg border border-line px-2 py-1"
                       >
-                        <option value="">Do not import</option>
+                        <option value="">{tr("import.doNotImport")}</option>
                         {fieldOptions.map((f) => (
                           <option key={f.name} value={f.name}>
                             {f.name}
-                            {f.required ? " (required)" : ""}
-                            {f.sensitive ? " · sensitive" : ""}
+                            {f.required ? tr("import.required") : ""}
+                            {f.sensitive ? tr("import.sensitive") : ""}
                           </option>
                         ))}
                       </select>
@@ -316,22 +304,12 @@ export default function ImportPage() {
             </table>
             {suggestion !== null && (
               <div className="space-y-1 text-xs text-ink-muted">
-                <p>
-                  The AI model was asked about {suggestion.asked.length.toString()} column(s) and proposed{" "}
-                  {suggestion.accepted.length.toString()} mapping(s); review them above.
-                </p>
+                <p>{trn("import.aiModelWasAskedAbout", { v0: suggestion.asked.length.toString(), v1: suggestion.accepted.length.toString() })}</p>
                 {suggestion.withheld.length > 0 && (
-                  <p>
-                    Values of {suggestion.withheld.length.toString()} column(s) were not sent to the model,
-                    only their headers, because they may hold sensitive data and the model is not hosted
-                    on this deployment.
-                  </p>
+                  <p>{trn("import.valuesColumnSWereNot", { v0: suggestion.withheld.length.toString() })}</p>
                 )}
                 {suggestion.rejected.length > 0 && (
-                  <p>
-                    Ignored {suggestion.rejected.length.toString()} proposal(s) that named no field you can
-                    import or a column it was not asked about.
-                  </p>
+                  <p>{trn("import.ignoredProposalSNamedNo", { v0: suggestion.rejected.length.toString() })}</p>
                 )}
               </div>
             )}
@@ -341,26 +319,24 @@ export default function ImportPage() {
         {preview !== null && (
           <section className="card space-y-3 p-5">
             <div className="flex flex-wrap items-center gap-3">
-              <h2 className="text-base font-bold text-ink">Preview</h2>
-              <span className="chip">{preview.okCount.toString()} ready</span>
-              <span className="chip">{preview.errorCount.toString()} with problems</span>
+              <h2 className="text-base font-bold text-ink">{tr("common.preview")}</h2>
+              <span className="chip">{trn("import.ready", { v0: preview.okCount.toString() })}</span>
+              <span className="chip">{trn("import.problems", { v0: preview.errorCount.toString() })}</span>
               {errorRows.length > 0 && (
                 <button
-                  className="btn btn-ghost ml-auto"
+                  className="btn btn-ghost ms-auto"
                   onClick={() => download(`${preview.entity}-import-errors.csv`, errorReportCsv(preview, outcomes ?? []))}
-                >
-                  Download error report
-                </button>
+                >{tr("import.downloadErrorReport")}</button>
               )}
             </div>
             {errorRows.length > 0 && (
               <div className="max-h-72 overflow-y-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="text-left text-xs uppercase tracking-wide text-ink-faint">
-                      <th className="py-1">Row</th>
-                      <th className="py-1">Column</th>
-                      <th className="py-1">Problem</th>
+                    <tr className="text-start text-xs uppercase tracking-wide text-ink-faint">
+                      <th className="py-1">{tr("import.row")}</th>
+                      <th className="py-1">{tr("import.column")}</th>
+                      <th className="py-1">{tr("import.problem")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
@@ -378,21 +354,16 @@ export default function ImportPage() {
                   </tbody>
                 </table>
                 {errorRows.length > 200 && (
-                  <p className="pt-2 text-xs text-ink-faint">Showing the first 200 rows with problems; the report has all of them.</p>
+                  <p className="pt-2 text-xs text-ink-faint">{tr("import.showingFirst200RowsProblems")}</p>
                 )}
               </div>
             )}
             {preview.okCount > 0 && outcomes === null && (
               <div className="flex flex-wrap items-center gap-4 border-t border-line pt-3">
-                <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={approved} onChange={(e) => setApproved(e.target.checked)} />
-                  I have checked the mapping and the preview
-                </label>
-                <button className="btn btn-primary" disabled={!approved || busy !== null} onClick={() => void commit()}>
-                  Create {preview.okCount.toString()} record(s)
-                </button>
+                <label className="flex items-center gap-2 text-sm">{trn("import.iHaveCheckedMappingPreview", { input: <input type="checkbox" checked={approved} onChange={(e) => setApproved(e.target.checked)} /> })}</label>
+                <button className="btn btn-primary" disabled={!approved || busy !== null} onClick={() => void commit()}>{trn("import.createRecordS", { v0: preview.okCount.toString() })}</button>
                 {errorRows.length > 0 && (
-                  <span className="text-xs text-ink-faint">Rows with problems are skipped; fix them and import the file again.</span>
+                  <span className="text-xs text-ink-faint">{tr("import.rowsProblemsSkippedFixThem")}</span>
                 )}
               </div>
             )}
@@ -402,32 +373,22 @@ export default function ImportPage() {
         {outcomes !== null && (
           <section className="card space-y-3 p-5">
             <div className="flex flex-wrap items-center gap-3">
-              <h2 className="text-base font-bold text-ink">Import</h2>
+              <h2 className="text-base font-bold text-ink">{tr("common.import")}</h2>
               {progress !== null && (
-                <span className="chip">
-                  {progress.done.toString()} of {progress.total.toString()}
-                </span>
+                <span className="chip">{trn("import.of", { v0: progress.done.toString(), v1: progress.total.toString() })}</span>
               )}
               {busy !== null && (
-                <button className="btn btn-ghost ml-auto" onClick={() => (stopRef.current = true)}>
-                  Stop
-                </button>
+                <button className="btn btn-ghost ms-auto" onClick={() => (stopRef.current = true)}>{tr("import.stop")}</button>
               )}
             </div>
             {summary !== null && (
-              <p className="text-sm text-ink-muted">
-                {summary.created.toString()} created, {summary.replayed.toString()} already imported from this
-                file earlier, {summary.refused.toString()} refused
-                {stopped ? " — stopped; the rows already created stay" : ""}.
-              </p>
+              <p className="text-sm text-ink-muted">{trn("import.createdAlreadyImportedFromFile", { v0: summary.created.toString(), v1: summary.replayed.toString(), v2: summary.refused.toString(), v3: stopped ? tr("import.stoppedRowsAlreadyCreatedStay") : "" })}</p>
             )}
             {preview !== null && summary !== null && (summary.refused > 0 || errorRows.length > 0) && busy === null && (
               <button
                 className="btn btn-ghost"
                 onClick={() => download(`${preview.entity}-import-errors.csv`, errorReportCsv(preview, outcomes))}
-              >
-                Download error report
-              </button>
+              >{tr("import.downloadErrorReport")}</button>
             )}
           </section>
         )}
