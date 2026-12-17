@@ -1273,7 +1273,7 @@ describe("the membership role fence on both write paths", () => {
     expect(warningsOf(recorded.events[0]?.detail)[0]?.role).toBe("ghost_role");
   });
 
-  it("tells module billing that a membership became active, after the write (ADR-0531)", async () => {
+  it("tells module billing that a membership became active, after the write (ADR-0525)", async () => {
     const db = fakeDb([[membershipRow()]]);
     const { ctx } = ctxFor(new PostgresUserStore(db.conn));
     const activated: string[] = [];

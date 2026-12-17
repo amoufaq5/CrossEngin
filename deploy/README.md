@@ -1855,7 +1855,7 @@ is configured, and the `[entitlement]` boot line says which one gates, read from
 - **Stripe snapshots** (`--stripe-entitlement-gate`, on `--store pg`/`pg-columns`): a tenant with
   **no row** in `meta.billing_subscriptions` is refused **every** entity request — **reads
   included**, not only writes — with **402** `no_subscription`; `past_due`, `canceled` and `unpaid`
-  keep reads and refuse writes for 14 days from the lapse, then refuse both (ADR-0530; see "Billing
+  keep reads and refuse writes for 14 days from the lapse, then refuse both (ADR-0524; see "Billing
   by module" below). The flag needs the webhook secret (the binary refuses to boot without it, since nothing
   else writes those rows) and is refused beside `--license`, which would decide instead.
 
@@ -1882,7 +1882,7 @@ the billing portal (`--billing-portal-return-url`) and usage sync (`--stripe-usa
 The schema and settings routes are not gated, so an administrator can still sign in and see what
 happened.
 
-### Billing by module (ADR-0530 – ADR-0532)
+### Billing by module (ADR-0524 – ADR-0526)
 
 CrossEngin bills each company by module and user band. Everything below is off unless you pass
 `--module-billing`; a deployment without it behaves as before, and the `[billing]` boot line says

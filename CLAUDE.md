@@ -16740,7 +16740,7 @@ while the handler tests passed. Verified live on both stores as `crossengin_app`
 Open: jobs and the starter-chart route still read the deployment's manifest, the lapsed 409 is
 undeclared in the API description, and one pack per company.
 
-**The ERP reads every module line from Stripe, and a lapse is read-only for 14 days (ADR-0530).**
+**The ERP reads every module line from Stripe, and a lapse is read-only for 14 days (ADR-0524).**
 `ModuleCatalog` (`operate-runtime/src/module-catalog.ts`) is the accepted price list: module × band ×
 interval → price, user cap and AI allowance, plus the 30-day trial and the 30% non-profit coupon; a
 Stripe price resolves to a line by an explicit id, its lookup key `crossengin_<module>_<band>_<month|year>`,
@@ -16752,7 +16752,7 @@ when healthy). `evaluateEntitlement` keeps reads and refuses writes for 14 days 
 (`subscription_grace_expired`); a row with no lapse instant keeps the old rule. This changes behaviour for
 every Stripe-gated deployment once a lapse is recorded, with or without the flag (`deploy/README.md`).
 
-**A band moves up at once, and an approved sign-up starts a trial (ADR-0531).** Under `--module-billing`
+**A band moves up at once, and an approved sign-up starts a trial (ADR-0525).** Under `--module-billing`
 (wired in `module-billing-wiring.ts`), each company's **active** ERP memberships are counted when one turns
 active, hourly and at boot; over the band an `active` line is moved at once
 (`proration_behavior=always_invoice`) and the administrators get one ADR-0500 notice per band reached; a
@@ -16763,7 +16763,7 @@ never fails because of Stripe: the step waits in `meta.billing_trial_starts` (15
 and is retried every minute with backoff. `GET /v1/meta/billing` (503 `billing_unavailable` its one
 refusal) feeds `/admin/billing`.
 
-**AI past the allowance is billed, and the Stripe catalog is code (ADR-0532).** The ERP Core band sets
+**AI past the allowance is billed, and the Stripe catalog is code (ADR-0526).** The ERP Core band sets
 the AI allowance ($10–$200); past it, `floor((used − allowance) × 1.2)` cents are sent hourly to the
 Billing Meter `crossengin_ai_overage`, only the difference since the last report and with the month's
 total as the identifier (`architect_tenant_cost.overage_billed_cents`). The AI budget's per-company

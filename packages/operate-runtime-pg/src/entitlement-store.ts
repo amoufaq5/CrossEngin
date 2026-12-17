@@ -46,7 +46,7 @@ export interface BillingSnapshot {
 /**
  * Raised when a snapshot's recorded lines are not lines this binary can read. Thrown rather than read
  * as "no lines", because a module-priced subscription read as single-plan would admit a company that
- * bought only the CRM into the ERP (ADR-0530).
+ * bought only the CRM into the ERP (ADR-0524).
  */
 export class SubscriptionLinesUnreadable extends Error {
   constructor(detail: string) {

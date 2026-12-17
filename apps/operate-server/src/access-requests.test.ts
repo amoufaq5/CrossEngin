@@ -1117,7 +1117,7 @@ describe("approve", () => {
       expect((out.body as { starterChart: unknown }).starterChart).toEqual(CHART_REPORT);
     });
 
-    it("starts the trial after the chart, and answers how far it got without waiting on Stripe (ADR-0531)", async () => {
+    it("starts the trial after the chart, and answers how far it got without waiting on Stripe (ADR-0525)", async () => {
       const h = harness();
       const asked: unknown[] = [];
       const withTrial: Harness = {

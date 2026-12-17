@@ -1,5 +1,5 @@
 /**
- * The Postgres and Stripe wiring of module billing (ADR-0530 – ADR-0532), in one place so `node.ts`
+ * The Postgres and Stripe wiring of module billing (ADR-0524 – ADR-0526), in one place so `node.ts`
  * holds one call rather than a dozen constructors. Everything here is built only under
  * `--module-billing` over a Postgres store; a deployment without it builds none of it.
  */

@@ -1,4 +1,4 @@
-# ADR-0530: The ERP reads every module line from Stripe, and a lapsed subscription is read-only for 14 days
+# ADR-0524: The ERP reads every module line from Stripe, and a lapsed subscription is read-only for 14 days
 
 | Field | Value |
 |---|---|
@@ -8,7 +8,7 @@
 | **Reviewers** | _N/A_ |
 | **Supersedes** | _N/A_ |
 | **Superseded by** | _N/A_ |
-| **Related** | ADR-0485, ADR-0464, ADR-0500, ADR-0531, ADR-0532 |
+| **Related** | ADR-0485, ADR-0464, ADR-0500, ADR-0525, ADR-0526 |
 
 ## Context
 
@@ -52,7 +52,7 @@ metadata features.
 `WHERE stored.stripe_event_at IS NULL OR EXCLUDED.stripe_event_at IS NULL OR
 EXCLUDED.stripe_event_at >= stored.stripe_event_at`, with the event's own `created` as the
 instant, so a late older event leaves the newer snapshot standing and the store reports it was not
-written. A read-back from the Stripe API (ADR-0531) uses the moment it was answered.
+written. A read-back from the Stripe API (ADR-0525) uses the moment it was answered.
 
 **The read-only grace.** `lapsed_at` is when access stopped being full: a cancellation's own
 `ended_at` (else `canceled_at`), and for `past_due`/`unpaid` the event's instant. The store keeps
@@ -67,7 +67,7 @@ with no ERP Core line is refused `erp_module_not_subscribed`: the ERP is ERP Cor
 ## Consequences
 
 - A company's modules, bands and caps are read from Stripe, which is the one record of what was
-  sold. The CRM line is recorded beside the ERP lines and counted by the CRM (ADR-0531).
+  sold. The CRM line is recorded beside the ERP lines and counted by the CRM (ADR-0525).
 - **A behaviour change for Stripe-gated deployments**, with or without `--module-billing`: once the
   webhook records a lapse, `canceled` keeps reads for 14 days where it used to refuse them at once,
   and `past_due` is blocked after 14 days where it used to keep reads for ever. Said in
@@ -92,6 +92,7 @@ crossengin_app is confined on all 120 policied table(s)`), `--store pg --module-
 ## Open questions
 
 1. Choosing a company's industry pack per company changes ADR-0368's rule that a tenant may extend
-   only the manifest the deployment serves; out of scope here.
+   only the manifest the deployment serves; out of scope here. *Since closed*: ADR-0523 built the
+   per-company pack, and ADR-0527 has the industry-pack line switch it on and off.
 2. The billing of the CRM itself (its own webhook reading its own line) is the CRM's increment.
 3. Publishing the prices on the website is not done.

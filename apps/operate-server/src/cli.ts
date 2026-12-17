@@ -314,12 +314,12 @@ export interface ServeOptions {
    */
   readonly stripeEntitlementGate: boolean;
   /**
-   * Module billing (ADR-0530 – ADR-0532): count a company's active memberships against its module
+   * Module billing (ADR-0524 – ADR-0526): count a company's active memberships against its module
    * lines' user bands and move a line up through Stripe, start a trial on an approved sign-up, and
    * bill AI past the band's allowance. Needs a pg store.
    */
   readonly moduleBilling: boolean;
-  /** The monthly AI a company may use past its allowance before it is stopped, in US dollars (ADR-0532). */
+  /** The monthly AI a company may use past its allowance before it is stopped, in US dollars (ADR-0526). */
   readonly aiOverageCeilingUsd: number;
   /** Path to a plan-catalog JSON ({plans:[...]}) — resolves record caps for webhook events. */
   readonly planCatalogFile: string | null;
@@ -1032,7 +1032,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let licenseKey: string | null = null;
   let stripeWebhookSecret: string | null = null;
   let stripeEntitlementGate = false;
-  // ADR-0530 – ADR-0532 (module billing).
+  // ADR-0524 – ADR-0526 (module billing).
   let moduleBilling = false;
   let aiOverageCeilingUsd: number | null = null;
   let planCatalogFile: string | null = null;
@@ -3721,7 +3721,7 @@ export function parseDocumentIndexesArgs(argv: readonly string[]): DocumentIndex
   return { pack, manifestPath, schema, help };
 }
 
-/** The largest per-company monthly AI overage ceiling the flag accepts (ADR-0532). */
+/** The largest per-company monthly AI overage ceiling the flag accepts (ADR-0526). */
 export const MAX_AI_OVERAGE_CEILING_USD = 100_000;
 
 export const documentIndexesHelpText = `operate-server document-indexes — build the JSONB store's unique indexes as the owner
@@ -4157,7 +4157,7 @@ Options:
                        meta.billing_subscriptions row (402 no_subscription when absent).
                        Needs the webhook secret and a pg store, and not --license. Turn it
                        on once the [entitlement] boot line counts 0 tenants without a row
-  --module-billing     Bill each company per module and user band through Stripe (ADR-0530):
+  --module-billing     Bill each company per module and user band through Stripe (ADR-0524):
                        count active memberships against the ERP lines' bands and move a line
                        up at once, prorated, notifying the administrators (a move down waits
                        for renewal); start a 30-day ERP Core trial on an approved sign-up; and

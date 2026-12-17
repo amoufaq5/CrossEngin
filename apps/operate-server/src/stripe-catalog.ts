@@ -1,5 +1,5 @@
 /**
- * `operate-server stripe-catalog` — creates the Stripe objects the module catalog describes (ADR-0532):
+ * `operate-server stripe-catalog` — creates the Stripe objects the module catalog describes (ADR-0526):
  * one product per module and one for AI overage, the thirty listed module × band × interval prices,
  * the two metered AI overage prices and their Billing Meter, and the non-profit coupon.
  *

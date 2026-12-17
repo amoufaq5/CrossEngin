@@ -1,4 +1,4 @@
-# ADR-0532: AI past the allowance is billed rather than stopped, and the Stripe catalog is code
+# ADR-0526: AI past the allowance is billed rather than stopped, and the Stripe catalog is code
 
 | Field | Value |
 |---|---|
@@ -8,7 +8,7 @@
 | **Reviewers** | _N/A_ |
 | **Supersedes** | _N/A_ |
 | **Superseded by** | _N/A_ |
-| **Related** | ADR-0530, ADR-0531, ADR-0450, ADR-0492 |
+| **Related** | ADR-0524, ADR-0525, ADR-0450, ADR-0492 |
 
 ## Context
 
@@ -19,7 +19,7 @@ now the only bound was `--ai-max-usd-per-month`, one figure for every company, p
 was refused — the opposite of the accepted rule.
 
 The Stripe side — three products, the module × band × interval prices, the metered AI price, the
-non-profit coupon — had to exist before any of ADR-0530 or ADR-0531 could resolve a price, and
+non-profit coupon — had to exist before any of ADR-0524 or ADR-0525 could resolve a price, and
 creating sixty-odd objects by hand in a dashboard is how a price ends up with the wrong amount or a
 missing lookup key.
 

@@ -1,4 +1,4 @@
-# ADR-0531: A company's band moves up at once, and an approved sign-up starts a trial
+# ADR-0525: A company's band moves up at once, and an approved sign-up starts a trial
 
 | Field | Value |
 |---|---|
@@ -8,11 +8,11 @@
 | **Reviewers** | _N/A_ |
 | **Supersedes** | _N/A_ |
 | **Superseded by** | _N/A_ |
-| **Related** | ADR-0530, ADR-0464, ADR-0465, ADR-0500, ADR-0532 |
+| **Related** | ADR-0524, ADR-0464, ADR-0465, ADR-0500, ADR-0526 |
 
 ## Context
 
-With every module line recorded (ADR-0530) the ERP knows a company's band; nothing counted the
+With every module line recorded (ADR-0524) the ERP knows a company's band; nothing counted the
 company's users against it, nothing moved the line when the company grew, and a sign-up approved
 under ADR-0464 had no subscription at all, so under the Stripe gate a new workspace answered 402 on
 every entity request until someone created one by hand.

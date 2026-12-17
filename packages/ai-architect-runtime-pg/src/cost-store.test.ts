@@ -173,7 +173,7 @@ describe("seedTenantMonthlyCost", () => {
 
 const LEDGER_TENANT = "00000000-0000-4000-8000-000000000001";
 
-describe("PostgresOverageLedger (ADR-0532)", () => {
+describe("PostgresOverageLedger (ADR-0526)", () => {
   function ledgerConn(row: Record<string, unknown> | null) {
     const calls: { sql: string; params: readonly unknown[] }[] = [];
     const conn = {

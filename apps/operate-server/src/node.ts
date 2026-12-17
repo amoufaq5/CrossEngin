@@ -2280,7 +2280,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     conn !== undefined && (stripeWebhookSecret !== null || stripeApiKey !== null)
       ? new PostgresSubscriptionStore(conn, schemaOpt)
       : undefined;
-  // ── Module billing (ADR-0530 – ADR-0532) ──────────────────────────────────────────────────────
+  // ── Module billing (ADR-0524 – ADR-0526) ──────────────────────────────────────────────────────
   // The plan catalog is read once and shared by the webhook and module billing. A catalog file
   // naming no modules still gets the accepted module catalog, so --module-billing works without one.
   const planCatalog =
@@ -2354,7 +2354,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           store: subscriptionStore,
           ...(planLimits !== undefined ? { planLimits } : {}),
           // Module lines are resolved only under --module-billing, so a deployment without it keeps
-          // writing single-plan snapshots exactly as before (ADR-0530).
+          // writing single-plan snapshots exactly as before (ADR-0524).
           ...(moduleBilling !== null ? { moduleCatalog: moduleBilling.catalog } : {}),
         });
         // A change Stripe reports may move a band or the AI ceiling; recount after it lands.
@@ -2485,7 +2485,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // a marketplace surface with none), and the tenant's facts are resolved per install: a fact this
   // deployment has no source for is `null`, which refuses only a pack that constrains it.
   const extraRouteList: ExtraGatewayRoute[] = [];
-  // GET /v1/meta/billing — the company's modules, bands and AI use (ADR-0531).
+  // GET /v1/meta/billing — the company's modules, bands and AI use (ADR-0525).
   if (moduleBilling !== null) extraRouteList.push(moduleBilling.summaryRoute);
   const packPublishers = new PackPublisherRegistry(options.packPublisherKeys.map(parsePackPublisherSpec));
   if (options.packCatalogFile !== null && conn !== undefined) {
@@ -4514,7 +4514,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           onUserIdentityChanged: (userId: string): void => {
             userIdentity?.evict(userId);
           },
-          // ADR-0531: a membership turning active may cross the company's user band; recount it.
+          // ADR-0525: a membership turning active may cross the company's user band; recount it.
           ...(moduleBilling !== null ? { onMembershipActivated: moduleBilling.onCompanyChanged } : {}),
           // Which roles the tenant being granted into actually declares. The grant boundary is the
           // only place that question has both halves in hand, and a boot census over existing
@@ -4864,7 +4864,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ),
         onApproved: (requestId, slug) =>
           console.info(`[access-request] approved ${requestId} as tenant ${slug}`),
-        // ADR-0531: an approved company starts a 30-day ERP Core trial. Never throws — Stripe being
+        // ADR-0525: an approved company starts a 30-day ERP Core trial. Never throws — Stripe being
         // down records a pending step the module-billing scheduler retries.
         ...(moduleBilling !== null
           ? { startTrial: (input: { readonly tenantId: string; readonly userId: string }) => moduleBilling.trials.start(input) }
@@ -5252,7 +5252,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                   ` correction (${provenance}); requests may be delayed until it is re-learned`,
               ),
             maxUsdPerMonth: aiMaxUsdPerMonth,
-            // ADR-0532: under module billing a company's ceiling is its band's allowance plus the
+            // ADR-0526: under module billing a company's ceiling is its band's allowance plus the
             // deployment's overage ceiling (or the allowance alone on a trial); a company with no
             // module subscription keeps the deployment's monthly figure.
             ...(moduleBilling !== null

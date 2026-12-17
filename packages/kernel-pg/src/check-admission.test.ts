@@ -260,7 +260,7 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     // `meta.audit_integrity_verdicts` (`verified_at`, `created_at`), plus ADR-0477's nine on
     // `meta.gdpr_deletion_requests`, plus ADR-0486's `meta.incidents.external_comms_attested_at`, plus
     // ADR-0502's `agent_proposals.expires_at`/`decided_at` and `agent_runs.finished_at`, plus
-    // ADR-0530's `billing_subscriptions.lapsed_at`/`stripe_event_at` and ADR-0531's three on
+    // ADR-0524's `billing_subscriptions.lapsed_at`/`stripe_event_at` and ADR-0525's three on
     // `meta.billing_trial_starts` (`next_attempt_at`, `created_at`, `updated_at`).
     expect(instantRanges.length).toBe(61);
     // ADR-0464's six text-length bounds use the catalog's `char_length(x) BETWEEN …` idiom, which
@@ -351,7 +351,7 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       (d) => d.table === "meta.files" && d.expression === `char_length(${d.column}) >= 1`,
     );
     expect(fileOwnerLengths.map((d) => d.column).sort()).toEqual(["owner_entity", "owner_field"]);
-    // ADR-0530/ADR-0531's module-billing columns: the subscription lines' array shape and the
+    // ADR-0524/ADR-0525's module-billing columns: the subscription lines' array shape and the
     // trial step's text bounds, named for the same reason.
     const moduleBillingChecks = unclassified.filter(
       (d) =>

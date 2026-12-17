@@ -3352,7 +3352,7 @@ const INSTANT_RANGE_CHECKED_COLUMNS: readonly string[] = [
   // remainder of the temporal class.
   "audit_integrity_verdicts.verified_at",
   "audit_integrity_verdicts.created_at",
-  // ADR-0530 and ADR-0531: the subscription snapshot's lapse and event time are parsed as instants,
+  // ADR-0524 and ADR-0525: the subscription snapshot's lapse and event time are parsed as instants,
   // and the trial-start retry orders by its next attempt.
   "billing_subscriptions.lapsed_at",
   "billing_subscriptions.stripe_event_at",

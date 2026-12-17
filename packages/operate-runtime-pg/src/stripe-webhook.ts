@@ -11,7 +11,7 @@ import type { PostgresSubscriptionStore, SubscriptionUpsertRow } from "./subscri
 /** Deployment-supplied plan catalog: maps a plan/price id to its entitlement limits. */
 export type { PlanLimitsLookup } from "@crossengin/operate-runtime";
 
-/** The subscription metadata key that marks a company as bringing its own AI key (ADR-0532). */
+/** The subscription metadata key that marks a company as bringing its own AI key (ADR-0526). */
 export const AI_BILLING_METADATA_KEY = "crossengin_ai";
 export const AI_BYOK_METADATA_VALUE = "byok";
 
@@ -20,7 +20,7 @@ export interface StripeSubscriptionEventOptions {
   /** Metadata key on the Stripe subscription carrying the CrossEngin tenant id. */
   readonly tenantMetadataKey?: string;
   /**
-   * The module catalog a line's price is read against (ADR-0530). Absent, every line is recorded
+   * The module catalog a line's price is read against (ADR-0524). Absent, every line is recorded
    * with `kind: "unknown"`, which is what a single-plan deployment's lines are.
    */
   readonly moduleCatalog?: ModuleCatalog;
@@ -39,7 +39,7 @@ function isoFromUnix(seconds: number | null): string | null {
 }
 
 /**
- * When access stopped being full, for a status that admits the read-only grace (ADR-0530), or null
+ * When access stopped being full, for a status that admits the read-only grace (ADR-0524), or null
  * for one that does not. A cancellation carries its own instant (`ended_at`, else `canceled_at`);
  * `past_due` and `unpaid` carry none, so the instant the event was created stands for it. The store
  * keeps the **earliest** across events, so a company that went past due and was then canceled is
@@ -148,7 +148,7 @@ export function subscriptionRowFromSubscription(
  * isn't a `customer.subscription.*` event, isn't a valid subscription, or carries no tenant
  * id. Plan limits (record cap + features) come from the deployment's `planLimits` catalog,
  * falling back to the subscription metadata (`max_records_per_entity`, comma-separated
- * `features`). Every line of the subscription is recorded (ADR-0530).
+ * `features`). Every line of the subscription is recorded (ADR-0524).
  */
 export function subscriptionRowFromStripeEvent(
   event: unknown,

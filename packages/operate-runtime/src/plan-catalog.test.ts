@@ -90,7 +90,7 @@ describe("DEFAULT_PLAN_CATALOG", () => {
   });
 });
 
-describe("a catalog document with a modules section (ADR-0530)", () => {
+describe("a catalog document with a modules section (ADR-0524)", () => {
   it("parses a modules-only document and exposes its module catalog", () => {
     const c = buildPlanCatalog({ modules: ACCEPTED_MODULE_CATALOG_DOCUMENT });
     expect(c.plans).toEqual([]);

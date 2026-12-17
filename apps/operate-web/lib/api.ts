@@ -213,7 +213,7 @@ export async function fetchUsage(): Promise<TenantUsage> {
 }
 
 /**
- * The company's module subscription (ADR-0531), or null when this deployment does not bill by module:
+ * The company's module subscription (ADR-0525), or null when this deployment does not bill by module:
  * the route is registered only under --module-billing, so a 404 is that state and not an outage.
  */
 export async function fetchModuleBilling(): Promise<ModuleBillingSummary | null> {

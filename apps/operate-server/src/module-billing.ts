@@ -1,5 +1,5 @@
 /**
- * Module billing (ADR-0530, ADR-0531, ADR-0532): a company billed per module and user band through
+ * Module billing (ADR-0524, ADR-0525, ADR-0526): a company billed per module and user band through
  * Stripe, as the ERP half of the accepted subscription model.
  *
  * Four pieces live here, each behind an injectable Stripe client so a test needs no network:
@@ -98,7 +98,7 @@ export const TRIAL_RETRY_MAX_MS = 60 * 60 * 1000;
 
 /**
  * The default hard ceiling on a company's monthly AI use **past** its allowance, in US dollars
- * (ADR-0532). Equal to the largest band's allowance, so a runaway agent can at most double the
+ * (ADR-0526). Equal to the largest band's allowance, so a runaway agent can at most double the
  * largest company's included AI and cannot run past this figure for anyone: on the smallest band it
  * is $210 a month in all, about 1.4 times that company's ERP Core price. A deployment changes it with
  * `--ai-overage-ceiling-usd`.
@@ -624,7 +624,7 @@ export interface AiBillingTerms {
 /**
  * What a company's AI is: its allowance by ERP Core band, the ceiling, and whether overage is billed.
  * A trial has no card, so it gets its allowance and no overage; a bring-your-own-key company gets no
- * allowance and pays no AI charges, and the deployment's own ceiling bounds it (ADR-0532).
+ * allowance and pays no AI charges, and the deployment's own ceiling bounds it (ADR-0526).
  */
 export function aiBillingTerms(
   catalog: ModuleCatalog,

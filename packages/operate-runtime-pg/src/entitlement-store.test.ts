@@ -139,7 +139,7 @@ describe("PostgresEntitlementResolver", () => {
   });
 });
 
-describe("the module billing fields (ADR-0530)", () => {
+describe("the module billing fields (ADR-0524)", () => {
   const line = {
     itemId: "si_1",
     priceId: "price_1",

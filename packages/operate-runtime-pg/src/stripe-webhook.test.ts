@@ -119,7 +119,7 @@ describe("ingestStripeWebhook", () => {
   });
 });
 
-describe("every module line is recorded (ADR-0530)", () => {
+describe("every module line is recorded (ADR-0524)", () => {
   const twoLines = (status = "active", extra: Record<string, unknown> = {}) => ({
     type: "customer.subscription.updated",
     created: TS,

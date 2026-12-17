@@ -27,7 +27,7 @@ export interface Entitlement {
   /** Per-entity record cap (reserved for quota enforcement; not enforced here yet). */
   readonly maxRecordsPerEntity?: number;
   /**
-   * The subscription's lines, as the Stripe webhook recorded them (ADR-0530). Absent on an
+   * The subscription's lines, as the Stripe webhook recorded them (ADR-0524). Absent on an
    * entitlement that does not come from a module-priced snapshot (a licence, a row written before
    * lines were recorded), which keeps the single-plan policy below unchanged for it.
    */
@@ -44,7 +44,7 @@ export interface Entitlement {
 }
 
 /**
- * How long a lapsed subscription keeps read access, counted from `lapsedAt` (ADR-0530). Past it the
+ * How long a lapsed subscription keeps read access, counted from `lapsedAt` (ADR-0524). Past it the
  * workspace is blocked. A lapsed entitlement with no `lapsedAt` keeps the single-plan policy, which
  * has no clock: `past_due` reads indefinitely, the rest are blocked.
  */
@@ -90,7 +90,7 @@ export interface EntitlementDecision {
  * Pure entitlement policy. `active` / `trialing` allow everything. A null entitlement (no
  * subscription for the tenant) blocks everything.
  *
- * A lapsed status depends on whether the snapshot recorded when access stopped (ADR-0530). With a
+ * A lapsed status depends on whether the snapshot recorded when access stopped (ADR-0524). With a
  * `lapsedAt`, `past_due`, `canceled` and `unpaid` are read-only for `LAPSED_READ_ONLY_GRACE_DAYS`
  * from it and blocked after (`subscription_grace_expired`). Without one — a licence, or a row
  * written before the webhook recorded it — the single-plan policy holds: `past_due` is read-only
@@ -114,7 +114,7 @@ export function evaluateEntitlement(
     if (now.getTime() >= Date.parse(graceEnd)) return { allowed: false, status, reason: "subscription_grace_expired" };
     // `past_due` keeps the code it always had; a lapsed status that used to block everything now
     // reads for the grace period, and its write refusal says so rather than reusing a code that
-    // meant "blocked" before (ADR-0530).
+    // meant "blocked" before (ADR-0524).
     const writeReason = status === "past_due" ? "subscription_past_due" : "subscription_lapsed_read_only";
     return op === "read" ? { allowed: true, status } : { allowed: false, status, reason: writeReason };
   }

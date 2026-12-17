@@ -529,6 +529,6 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0521](0521-the-starter-chart-gains-sales-and-marketing-expense-accounts.md) | The starter chart gains one sales and marketing expense account per category | — | Accepted | 2026-12-16 |
 | [0522](0522-a-stock-movement-says-what-moved-and-whose-custody-it-left.md) | A stock movement says what moved, and whose custody it left | — | Accepted | 2026-12-16 |
 | [0523](0523-an-industry-pack-is-sold-to-one-company-on-a-shared-server.md) | An industry pack is sold to one company on a shared server | — | Accepted | 2026-12-16 |
-| [0530](0530-the-erp-reads-every-module-line-from-stripe.md) | The ERP reads every module line from Stripe, and a lapsed subscription is read-only for 14 days | — | Accepted | 2026-12-16 |
-| [0531](0531-a-band-moves-up-at-once-and-approval-starts-a-trial.md) | A company's band moves up at once, and an approved sign-up starts a trial | — | Accepted | 2026-12-16 |
-| [0532](0532-ai-past-the-allowance-is-billed-and-the-stripe-catalog-is-code.md) | AI past the allowance is billed rather than stopped, and the Stripe catalog is code | — | Accepted | 2026-12-16 |
+| [0524](0524-the-erp-reads-every-module-line-from-stripe.md) | The ERP reads every module line from Stripe, and a lapsed subscription is read-only for 14 days | — | Accepted | 2026-12-16 |
+| [0525](0525-a-band-moves-up-at-once-and-approval-starts-a-trial.md) | A company's band moves up at once, and an approved sign-up starts a trial | — | Accepted | 2026-12-16 |
+| [0526](0526-ai-past-the-allowance-is-billed-and-the-stripe-catalog-is-code.md) | AI past the allowance is billed rather than stopped, and the Stripe catalog is code | — | Accepted | 2026-12-16 |

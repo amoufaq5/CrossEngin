@@ -105,7 +105,7 @@ describe("PostgresSubscriptionStore", () => {
     expect(params[7]).toBeNull();
   });
 
-  it("writes lines, the lapse and the event time, and guards against a stale snapshot (ADR-0530)", async () => {
+  it("writes lines, the lapse and the event time, and guards against a stale snapshot (ADR-0524)", async () => {
     const { conn, inserts } = fakePg();
     const written = await new PostgresSubscriptionStore(conn).insert({
       tenantId: TENANT,

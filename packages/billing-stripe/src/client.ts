@@ -46,7 +46,7 @@ export interface CreateCustomerInput {
   readonly idempotencyKey?: string;
 }
 
-/** A module-priced subscription: several lines, optional trial, and the company's metadata (ADR-0531). */
+/** A module-priced subscription: several lines, optional trial, and the company's metadata (ADR-0525). */
 export interface CreateModuleSubscriptionInput {
   readonly customerId: string;
   /** One price per line, in order; a metered price carries no quantity. */

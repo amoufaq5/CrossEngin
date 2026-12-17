@@ -340,7 +340,7 @@ async function main(): Promise<number> {
   if (argv[0] === "ai-pseudonym-lookup") {
     return runAiPseudonymLookupCommand(argv.slice(1));
   }
-  // ADR-0532: create the Stripe products and prices module billing reads. The key comes from the
+  // ADR-0526: create the Stripe products and prices module billing reads. The key comes from the
   // environment only.
   if (argv[0] === "stripe-catalog") {
     return runStripeCatalogCommand(argv.slice(1), {

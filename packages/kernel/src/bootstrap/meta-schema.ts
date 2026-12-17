@@ -11143,7 +11143,7 @@ export const META_ARCHITECT_TENANT_COST: TableDefinition = {
     },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     // How much of this month's AI use past the company's allowance has been reported to Stripe as
-    // metered usage, in cents of charge (ADR-0532). The reporter sends only the difference.
+    // metered usage, in cents of charge (ADR-0526). The reporter sends only the difference.
     {
       name: "overage_billed_cents",
       type: "BIGINT",
@@ -11614,7 +11614,7 @@ export const META_BILLING_SUBSCRIPTIONS: TableDefinition = {
     { name: "stripe_customer_id", type: "TEXT" },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
-    // Every line of the subscription, as the webhook read it (ADR-0530). Nullable with no default:
+    // Every line of the subscription, as the webhook read it (ADR-0524). Nullable with no default:
     // NULL is a row written before lines were recorded, or by a path that has none to state, and
     // `[]` would claim Stripe described a subscription with no lines.
     { name: "lines", type: "JSONB", check: "jsonb_typeof(lines) = 'array'" },
@@ -11622,7 +11622,7 @@ export const META_BILLING_SUBSCRIPTIONS: TableDefinition = {
     { name: "lapsed_at", type: "TIMESTAMPTZ", check: instantRangeCheck("lapsed_at") },
     // When Stripe described the snapshot: an older event arriving late does not overwrite a newer one.
     { name: "stripe_event_at", type: "TIMESTAMPTZ", check: instantRangeCheck("stripe_event_at") },
-    // The company brings its own AI key: no allowance and no AI charges (ADR-0532).
+    // The company brings its own AI key: no allowance and no AI charges (ADR-0526).
     { name: "ai_byok", type: "BOOLEAN", notNull: true, default: "false" },
   ],
   primaryKey: ["id"],
@@ -13801,7 +13801,7 @@ export const META_TENANT_INDUSTRY_PACKS: TableDefinition = {
 };
 
 /**
- * The trial a company's approval starts in Stripe, and where that step has got to (ADR-0531).
+ * The trial a company's approval starts in Stripe, and where that step has got to (ADR-0525).
  *
  * Approving a sign-up must never fail because Stripe is down, so the trial is a step recorded here
  * and carried out after the approval commits, then retried until Stripe answers. Platform-wide, like

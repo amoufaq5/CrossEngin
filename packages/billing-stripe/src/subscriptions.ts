@@ -45,7 +45,7 @@ export interface StripeSubscription {
   readonly canceledAt: number | null;
   /** When the subscription ended (Unix seconds), for a canceled one; null otherwise. */
   readonly endedAt: number | null;
-  /** Every line, in Stripe's order (ADR-0530). `priceId` above is the first line's, kept for single-plan readers. */
+  /** Every line, in Stripe's order (ADR-0524). `priceId` above is the first line's, kept for single-plan readers. */
   readonly items: readonly StripeSubscriptionItem[];
   readonly metadata: Readonly<Record<string, string>>;
 }

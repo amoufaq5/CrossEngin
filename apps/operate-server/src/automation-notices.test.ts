@@ -414,7 +414,7 @@ describe("AutomationNoticeScheduler", () => {
   });
 });
 
-describe("the billing band notice (ADR-0531)", () => {
+describe("the billing band notice (ADR-0525)", () => {
   const notice = { event: "moved_up" as const, module: "erp_core", itemId: "si_core", fromBand: "u10", toBand: "u25", users: 11 };
 
   it("goes to the company's administrators once per band reached", () => {

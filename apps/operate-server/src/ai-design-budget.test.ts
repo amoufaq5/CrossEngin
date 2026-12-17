@@ -356,7 +356,7 @@ describe("buildAiDesignBudget reserve", () => {
   });
 });
 
-describe("a per-tenant ceiling from module billing (ADR-0532)", () => {
+describe("a per-tenant ceiling from module billing (ADR-0526)", () => {
   it("checks and reserves against the tenant's own ceiling", async () => {
     const store = new FakeStore();
     store.seed(TENANT, "2026-08", 30);

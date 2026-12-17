@@ -1,4 +1,4 @@
-// The company's module subscription, as returned by GET /v1/meta/billing (ADR-0531). The route is
+// The company's module subscription, as returned by GET /v1/meta/billing (ADR-0525). The route is
 // registered only under --module-billing, so a deployment without it answers 404 and the page shows
 // nothing of this; every sentence below is a pure function so it can be tested without a browser.
 

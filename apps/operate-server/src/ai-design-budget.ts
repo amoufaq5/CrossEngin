@@ -32,7 +32,7 @@ export interface AiDesignBudgetOptions {
   readonly store: MonthlySpendStore;
   readonly maxUsdPerMonth: number;
   /**
-   * The tenant's own monthly ceiling, when module billing sets one (ADR-0532): the company's AI
+   * The tenant's own monthly ceiling, when module billing sets one (ADR-0526): the company's AI
    * allowance by band plus the deployment's overage ceiling. `null` is "no figure of its own", which
    * falls back to `maxUsdPerMonth`. A throw is treated as an unreadable ledger: the request is refused
    * `unavailable` rather than served against a ceiling nobody read.

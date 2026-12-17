@@ -206,7 +206,7 @@ describe("createBillingPortalSession", () => {
   });
 });
 
-// ── Module billing (ADR-0530 – ADR-0532) ──────────────────────────────────────────────────────────
+// ── Module billing (ADR-0524 – ADR-0526) ──────────────────────────────────────────────────────────
 
 const MODULE_SUBSCRIPTION_JSON = JSON.stringify({
   id: "sub_mod",

@@ -129,7 +129,7 @@ export class PostgresTenantCostStore {
   }
 }
 
-/** A month's spend and how much of the overage past the allowance has already been billed (ADR-0532). */
+/** A month's spend and how much of the overage past the allowance has already been billed (ADR-0526). */
 export interface MonthlyOverageState {
   readonly dollarsUsed: number;
   readonly overageBilledCents: number;

@@ -1008,7 +1008,7 @@ describe("the catalog's own emission is unchanged", () => {
     // exactly when its external-communication attestation exists. The tenth and eleventh are
     // ADR-0502's: an agent proposal carries a decision exactly when it is decided, and an agent run a
     // finish time exactly when it has finished. The twelfth is ADR-0523's: an industry-pack change
-    // names a person exactly when an operator made it. The thirteenth is ADR-0531's: a trial start
+    // names a person exactly when an operator made it. The thirteenth is ADR-0525's: a trial start
     // carries the Stripe ids its progress claims.
     expect(declaring).toEqual([
       "access_requests",

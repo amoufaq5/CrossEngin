@@ -5,7 +5,7 @@ import { withTenantContext } from "./tenant-context.js";
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Where a company's trial start has got to (ADR-0531). */
+/** Where a company's trial start has got to (ADR-0525). */
 export const TRIAL_START_STATUSES = ["pending", "customer_created", "started"] as const;
 export type TrialStartStatus = (typeof TRIAL_START_STATUSES)[number];
 
@@ -73,7 +73,7 @@ export interface PostgresBillingTrialStoreOptions {
 }
 
 /**
- * The record of each company's trial start (ADR-0531): written when a sign-up is approved, advanced
+ * The record of each company's trial start (ADR-0525): written when a sign-up is approved, advanced
  * as each Stripe step succeeds, and read by the retry. `meta.billing_trial_starts` is platform-wide,
  * so every statement here runs without a tenant context, and the retry can see every company's step.
  */
@@ -158,7 +158,7 @@ export class PostgresBillingTrialStore {
 }
 
 /**
- * How many active memberships a company has: the ERP's user count for its bands (ADR-0531). Invited,
+ * How many active memberships a company has: the ERP's user count for its bands (ADR-0525). Invited,
  * suspended and revoked memberships do not count, and agents are not memberships at all, so neither
  * an ERP agent nor the CRM's connection to the ERP (itself an agent) is ever counted.
  */

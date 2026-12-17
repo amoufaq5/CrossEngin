@@ -30,7 +30,7 @@ export type PlanDefinition = z.infer<typeof PlanDefinitionSchema>;
 
 /**
  * A deployment's catalog document. `plans` is the single-plan ladder every catalog had before
- * ADR-0530; `modules` is the module × band × interval model, overriding the built-in
+ * ADR-0524; `modules` is the module × band × interval model, overriding the built-in
  * `ACCEPTED_MODULE_CATALOG`. A document carries at least one of the two, so a single-plan document
  * written before modules existed parses exactly as it did.
  */
@@ -62,7 +62,7 @@ export type PlanCatalogDocument = z.infer<typeof PlanCatalogDocumentSchema>;
 export class PlanCatalog {
   private readonly byId: Map<string, PlanDefinition>;
   private readonly byPriceId: Map<string, PlanDefinition>;
-  /** The document's own module section, or null when it declares none (ADR-0530). */
+  /** The document's own module section, or null when it declares none (ADR-0524). */
   readonly modules: ModuleCatalog | null;
 
   constructor(plans: readonly PlanDefinition[], modules: ModuleCatalog | null = null) {

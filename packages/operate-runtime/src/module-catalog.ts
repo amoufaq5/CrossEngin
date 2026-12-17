@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /*
- * The accepted subscription model as data (ADR-0530): billing per company, by module and user band.
+ * The accepted subscription model as data (ADR-0524): billing per company, by module and user band.
  *
  * A company holds one Stripe subscription with one line (subscription item) per module it buys, and
  * each line's price names the module, the user band and the interval. This module is the one place
@@ -307,7 +307,7 @@ export class ModuleCatalog {
 }
 
 /**
- * One line of a company's subscription as the webhook recorded it (ADR-0530). `kind` is what the
+ * One line of a company's subscription as the webhook recorded it (ADR-0524). `kind` is what the
  * catalog made of the line's price at the time; `module`, `band` and `interval` are set exactly when
  * it is a module line. Stored as given, so a later catalog change does not rewrite what was billed.
  */
@@ -357,7 +357,7 @@ export function buildModuleCatalog(doc: unknown): ModuleCatalog {
 }
 
 /**
- * The accepted model (ADR-0530): prices per company per month in US dollars, annual at ten months'
+ * The accepted model (ADR-0524): prices per company per month in US dollars, annual at ten months'
  * price, a 30-day trial of ERP Core at the 10-user band, 30% off for non-profits, and an AI allowance
  * by ERP Core band. ATS is not sold and is not declared.
  */

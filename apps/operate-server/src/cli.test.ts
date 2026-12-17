@@ -688,7 +688,7 @@ describe("parseServeArgs", () => {
     expect(opts.stripeWebhookSecret).toBe("whsec_x");
   });
 
-  it("parses --module-billing off by default, and its overage ceiling at $200 (ADR-0530, ADR-0532)", () => {
+  it("parses --module-billing off by default, and its overage ceiling at $200 (ADR-0524, ADR-0526)", () => {
     const off = parseServeArgs(["--pack", "erp-core", "--store", "pg"]);
     expect(off.moduleBilling).toBe(false);
     expect(off.aiOverageCeilingUsd).toBe(200);

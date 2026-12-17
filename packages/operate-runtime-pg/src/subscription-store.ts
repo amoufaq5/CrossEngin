@@ -20,15 +20,15 @@ export interface SubscriptionUpsertRow {
   /** The Stripe customer id — read back to open a Billing Portal session for the tenant. */
   readonly stripeCustomerId: string | null;
   /**
-   * Every line of the subscription (ADR-0530). `null` is a row written by a path that has no lines
+   * Every line of the subscription (ADR-0524). `null` is a row written by a path that has no lines
    * to state (a licence or a manual row); `[]` is a subscription Stripe described with none.
    */
   readonly lines: readonly SubscriptionLine[] | null;
-  /** When access stopped being full, for a lapsed status; null for a healthy one (ADR-0530). */
+  /** When access stopped being full, for a lapsed status; null for a healthy one (ADR-0524). */
   readonly lapsedAt: string | null;
   /** When Stripe described this snapshot; an older one never overwrites a newer one. Null for a non-Stripe row. */
   readonly stripeEventAt: string | null;
-  /** The company brings its own AI key: no allowance and no AI charges (ADR-0532). */
+  /** The company brings its own AI key: no allowance and no AI charges (ADR-0526). */
   readonly aiByok: boolean;
 }
 
@@ -68,7 +68,7 @@ export class PostgresSubscriptionStore {
    * `false` and changes nothing.
    *
    * `lapsed_at` keeps the **earliest** lapse while the subscription stays lapsed and clears when it
-   * recovers, so the read-only grace is counted from when access first stopped (ADR-0530).
+   * recovers, so the read-only grace is counted from when access first stopped (ADR-0524).
    */
   async insert(row: SubscriptionUpsertRow): Promise<boolean> {
     return withTenantContext(this.conn, row.tenantId, async (tx) => {

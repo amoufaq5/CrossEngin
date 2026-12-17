@@ -971,7 +971,7 @@ export interface PlatformUserRoutesContext {
   readonly onUserIdentityChanged: (userId: string) => void;
   /**
    * Called after a membership in a tenant becomes active — granted active, provisioned active, or
-   * moved to active (ADR-0531) — so module billing can count the company's users against its bands.
+   * moved to active (ADR-0525) — so module billing can count the company's users against its bands.
    * Optional: a deployment without module billing has nothing to tell. Called after the write and
    * never able to refuse it: going over a band moves the band, it does not stop the person.
    */

@@ -73,7 +73,7 @@ function UsageMeter({ usage }: { usage: TenantUsage }) {
   );
 }
 
-// ADR-0531: the company's module lines, each band against the ERP user count, the trial's end, the
+// ADR-0525: the company's module lines, each band against the ERP user count, the trial's end, the
 // read-only grace and the month's AI use. Shown only when the API bills by module.
 function ModuleSubscription({ summary }: { summary: ModuleBillingSummary }) {
   const access = accessSentence(summary);

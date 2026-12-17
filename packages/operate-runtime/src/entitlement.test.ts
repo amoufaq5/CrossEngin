@@ -151,7 +151,7 @@ describe("withRecordLimit (plan record caps)", () => {
   });
 });
 
-describe("the read-only grace after a lapse (ADR-0530)", () => {
+describe("the read-only grace after a lapse (ADR-0524)", () => {
   const lapsedAt = "2026-11-01T00:00:00.000Z";
   const day = 86_400_000;
   const at = (days: number): Date => new Date(Date.parse(lapsedAt) + days * day);
@@ -200,7 +200,7 @@ describe("the read-only grace after a lapse (ADR-0530)", () => {
   });
 });
 
-describe("a module-priced subscription admits the ERP only with an ERP Core line (ADR-0530)", () => {
+describe("a module-priced subscription admits the ERP only with an ERP Core line (ADR-0524)", () => {
   const line = (module: "erp_core" | "crm_pharma") => ({
     itemId: `si_${module}`,
     priceId: `price_${module}`,

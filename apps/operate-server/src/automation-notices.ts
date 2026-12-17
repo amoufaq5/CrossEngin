@@ -183,7 +183,7 @@ export function buildUnusualEntriesDispatch(
 }
 
 /**
- * What the band reconciler tells a company's administrators (ADR-0531). `moved_up` is a band move
+ * What the band reconciler tells a company's administrators (ADR-0525). `moved_up` is a band move
  * Stripe accepted; `needs_quote` is a user count past the largest listed band, which nothing can
  * move automatically; `over_trial_cap` is a trial past its user cap, which moves at conversion.
  */
