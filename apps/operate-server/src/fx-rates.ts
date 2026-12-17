@@ -1,18 +1,44 @@
 /**
- * Daily exchange rates from an outside source (ADR-0503), for `erp-core-fx-rate-refresh`.
+ * Daily exchange rates from outside sources (ADR-0503, ADR-0541), for `erp-core-fx-rate-refresh`.
  *
- * The one source is the European Central Bank's euro foreign-exchange reference rates: published
- * once per TARGET business day at about 16:00 CET, free, needing no credential, and the `ecb`
- * member `ExchangeRate.source` has declared since Phase 1. It quotes about thirty currencies
- * against the euro; a currency it does not quote (AED, SAR and EGP among them) is reported by the
- * run and never guessed — an invented rate is a wrong figure that balances (ADR-0378).
+ * Two market sources, in a fixed precedence that argv order never changes:
  *
- * A reference rate is what the ECB observed, not a rate anybody traded at. That is the right input
+ * 1. **`ecb`** — the European Central Bank's euro foreign-exchange reference rates: published once per
+ *    TARGET business day at about 16:00 CET, free, no credential. About thirty currencies against
+ *    the euro; it quotes none of the Gulf or Middle East currencies (AED, SAR, QAR, KWD, BHD, OMR,
+ *    JOD, EGP).
+ * 2. **`openexchangerates`** — Open Exchange Rates' `latest.json`: a documented JSON format, stable
+ *    since 2012, about 170 currencies against the US dollar including every one ECB omits. It needs an
+ *    app id, which is read from the environment (`OPENEXCHANGERATES_APP_ID`) and sent in a header,
+ *    never in the URL. Stored as `source: "provider"`.
+ *
+ * Beside them, an operator may declare **US-dollar pegs** (`--fx-usd-pegs builtin`, `--fx-usd-peg`):
+ * a currency its central bank holds at a fixed rate to the dollar is then derived from a market
+ * source's USD quote and the peg. A peg is a policy statement, not an observation, so such a rate is
+ * stored as `source: "peg"` with its inputs in `basis`, and a market quote for the same pair always
+ * wins over it. KWD (a basket peg) and EGP (floating) cannot be pegged here.
+ *
+ * A reference rate is what a source observed, not a rate anybody traded at. That is the right input
  * for revaluation and for booking a document at the day's rate; it is not a dealing rate.
  */
 
-export const FX_RATES_SOURCES = ["ecb"] as const;
+export const FX_RATES_SOURCES = ["ecb", "openexchangerates"] as const;
 export type FxRatesSourceName = (typeof FX_RATES_SOURCES)[number];
+
+/** The `ExchangeRate.source` value a rate read from each market source is stored under. */
+export const FX_RATES_SOURCE_RECORD: Readonly<Record<FxRatesSourceName, string>> = Object.freeze({
+  ecb: "ecb",
+  openexchangerates: "provider",
+});
+
+/** The `ExchangeRate.source` value of a rate derived through a declared peg. */
+export const PEG_SOURCE_RECORD = "peg";
+
+/** Market sources in precedence order: the first whose quotes answer a pair is the one used. */
+export function orderFxRatesSources(names: Iterable<FxRatesSourceName>): FxRatesSourceName[] {
+  const wanted = new Set(names);
+  return FX_RATES_SOURCES.filter((n) => wanted.has(n));
+}
 
 export const ECB_DAILY_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml";
 
@@ -28,6 +54,8 @@ export interface FxRatesSnapshot {
   readonly base: string;
   /** The date the rates are for, `YYYY-MM-DD` — the source's own date, never the day it was read. */
   readonly date: string;
+  /** The source's own instant, when it states one finer than a date (an ISO timestamp). */
+  readonly asOf?: string;
   readonly rates: ReadonlyMap<string, QuotedRate>;
 }
 
@@ -125,10 +153,10 @@ export function crossRate(
   return scale === 0 ? text : `${text.slice(0, text.length - scale)}.${text.slice(text.length - scale)}`;
 }
 
-/** Largest response read before refusing: the daily document is about 1.5 KB. */
+/** Largest response read before refusing: the ECB document is about 1.5 KB, Open Exchange Rates' about 4 KB. */
 export const FX_RATES_MAX_BYTES = 256 * 1024;
 
-export interface EcbRatesSourceOptions {
+export interface HttpRatesSourceOptions {
   readonly url?: string;
   readonly fetch?: typeof fetch;
   /** How long one successful read is reused, across tenants and runs. Default one hour. */
@@ -137,26 +165,43 @@ export interface EcbRatesSourceOptions {
   readonly now?: () => number;
 }
 
+/** @deprecated name kept for ADR-0503's callers; the options are those of every HTTP source. */
+export type EcbRatesSourceOptions = HttpRatesSourceOptions;
+
 /**
  * Plain `http` is accepted only for a loopback host, which is how a test or a local mirror is
  * pointed at; anything else must be `https`, because a rates document read over plain HTTP could
  * be rewritten in transit into a rate every foreign document then posts at.
  */
-export function validateFxRatesUrl(raw: string): URL {
+export function validateFxRatesUrl(raw: string, flag = "--fx-rates-url"): URL {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
-    throw new Error(`--fx-rates-url is not a URL: ${raw}`);
+    throw new Error(`${flag} is not a URL: ${raw}`);
   }
   const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
   if (url.protocol === "https:") return url;
   if (url.protocol === "http:" && loopback) return url;
-  throw new Error("--fx-rates-url must be https (plain http is accepted for a loopback host only)");
+  throw new Error(`${flag} must be https (plain http is accepted for a loopback host only)`);
 }
 
-export function buildEcbRatesSource(options: EcbRatesSourceOptions = {}): FxRatesSource {
-  const url = validateFxRatesUrl(options.url ?? ECB_DAILY_URL).toString();
+interface HttpRatesSourceSpec {
+  readonly name: FxRatesSourceName;
+  /** How the source is named in a refusal ("the ECB rates document"). */
+  readonly noun: string;
+  readonly url: string;
+  readonly accept: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly parse: (text: string) => FxRatesSnapshot;
+}
+
+/**
+ * One read for every tenant whose run lands in the cache window; concurrent reads collapse into one;
+ * a failure is not remembered, so the next run asks again rather than being refused by a fault that
+ * may have passed. No redirect is followed: a rates document that moved is a configuration change.
+ */
+function buildHttpRatesSource(spec: HttpRatesSourceSpec, options: HttpRatesSourceOptions): FxRatesSource {
   const doFetch = options.fetch ?? fetch;
   const cacheMs = options.cacheMs ?? 60 * 60 * 1000;
   const timeoutMs = options.timeoutMs ?? 15_000;
@@ -167,32 +212,30 @@ export function buildEcbRatesSource(options: EcbRatesSourceOptions = {}): FxRate
   const read = async (): Promise<FxRatesSnapshot> => {
     let res: Response;
     try {
-      res = await doFetch(url, {
-        headers: { accept: "application/xml, text/xml" },
+      res = await doFetch(spec.url, {
+        headers: { accept: spec.accept, ...(spec.headers ?? {}) },
         signal: AbortSignal.timeout(timeoutMs),
         redirect: "error",
       });
     } catch {
-      throw new FxRatesUnavailable("the ECB rates document could not be reached", true);
+      throw new FxRatesUnavailable(`${spec.noun} could not be reached`, true);
     }
     if (!res.ok) {
-      throw new FxRatesUnavailable(`the ECB rates document answered HTTP ${res.status.toString()}`, res.status >= 500 || res.status === 429);
+      throw new FxRatesUnavailable(`${spec.noun} answered HTTP ${res.status.toString()}`, res.status >= 500 || res.status === 429);
     }
     const declared = Number(res.headers.get("content-length") ?? "0");
-    if (declared > FX_RATES_MAX_BYTES) throw new FxRatesUnavailable("the ECB rates document is larger than expected", false);
+    if (declared > FX_RATES_MAX_BYTES) throw new FxRatesUnavailable(`${spec.noun} is larger than expected`, false);
     const text = await res.text();
-    if (text.length > FX_RATES_MAX_BYTES) throw new FxRatesUnavailable("the ECB rates document is larger than expected", false);
-    return parseEcbDaily(text);
+    if (text.length > FX_RATES_MAX_BYTES) throw new FxRatesUnavailable(`${spec.noun} is larger than expected`, false);
+    return spec.parse(text);
   };
 
   return {
-    name: "ecb",
-    url,
+    name: spec.name,
+    url: spec.url,
     latest(): Promise<FxRatesSnapshot> {
       if (cached !== null && now() - cached.at < cacheMs) return Promise.resolve(cached.snapshot);
       if (inFlight !== null) return inFlight;
-      // One read for every tenant whose run lands in the window, and a failure is not remembered:
-      // the next run asks again rather than being refused by a fault that may have passed.
       const p = read().then(
         (snapshot) => {
           cached = { at: now(), snapshot };
@@ -208,4 +251,366 @@ export function buildEcbRatesSource(options: EcbRatesSourceOptions = {}): FxRate
       return p;
     },
   };
+}
+
+export function buildEcbRatesSource(options: HttpRatesSourceOptions = {}): FxRatesSource {
+  return buildHttpRatesSource(
+    {
+      name: "ecb",
+      noun: "the ECB rates document",
+      url: validateFxRatesUrl(options.url ?? ECB_DAILY_URL).toString(),
+      accept: "application/xml, text/xml",
+      parse: parseEcbDaily,
+    },
+    options,
+  );
+}
+
+// ---- Open Exchange Rates (ADR-0541) --------------------------------------------------------------
+
+export const OPENEXCHANGERATES_LATEST_URL = "https://openexchangerates.org/api/latest.json";
+
+/** The environment variable the Open Exchange Rates app id is read from. There is no flag for it. */
+export const OPENEXCHANGERATES_APP_ID_VAR = "OPENEXCHANGERATES_APP_ID";
+
+const APP_ID_RE = /^[A-Za-z0-9]{16,64}$/;
+
+/**
+ * The app id, refused rather than guessed: absent or malformed, the source cannot authenticate and
+ * every run would fail, so the deployment is refused at boot naming the variable. The value is never
+ * printed.
+ */
+export function readOpenExchangeRatesAppId(env: Readonly<Record<string, string | undefined>>): string {
+  const raw = env[OPENEXCHANGERATES_APP_ID_VAR]?.trim() ?? "";
+  if (raw === "") {
+    throw new Error(
+      `--fx-rates-source openexchangerates needs ${OPENEXCHANGERATES_APP_ID_VAR} in the environment (the app id from openexchangerates.org); it is never taken from argv`,
+    );
+  }
+  if (!APP_ID_RE.test(raw)) {
+    throw new Error(`${OPENEXCHANGERATES_APP_ID_VAR} is not an app id (16 to 64 letters and digits)`);
+  }
+  return raw;
+}
+
+const NUMBER_TOKEN_RE = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
+const UPPER_KEY_RE = /"[A-Z]{3}"\s*:/g;
+
+/** A JSON number's own source text as an exact positive decimal, or null. Exponents are applied exactly. */
+export function parseJsonNumberToken(token: string): QuotedRate | null {
+  const m = NUMBER_TOKEN_RE.exec(token);
+  if (m === null || m[1] === "-") return null;
+  const intPart = m[2] ?? "";
+  const frac = m[3] ?? "";
+  const exp = m[4] === undefined ? 0 : Number(m[4]);
+  if (!Number.isSafeInteger(exp) || Math.abs(exp) > 30 || intPart.length + frac.length > 40) return null;
+  let units = BigInt(`${intPart}${frac}`);
+  let scale = frac.length - exp;
+  if (scale < 0) {
+    units *= 10n ** BigInt(-scale);
+    scale = 0;
+  }
+  if (units <= 0n) return null;
+  return { units, scale };
+}
+
+interface RawNumber {
+  readonly __raw: string;
+}
+
+function isRawNumber(v: unknown): v is RawNumber {
+  return typeof v === "object" && v !== null && typeof (v as { __raw?: unknown }).__raw === "string";
+}
+
+/**
+ * Open Exchange Rates' `latest.json`. Strict, like the ECB parser: a JSON object carrying a
+ * three-letter `base`, a positive integer `timestamp` and a `rates` object in which every key is a
+ * three-letter code appearing once, every value a positive number, and the base, when present, exactly
+ * 1. Each rate is read from its own **source text** rather than from the double `JSON.parse` makes of
+ * it, so `0.000017` is not read back as `1.7e-5` rounded. A document breaking any of these is
+ * refused whole. Its `{error: true}` body (a rejected app id, a plan that does not allow the call) is
+ * refused by its own message, which carries no key.
+ */
+export function parseOpenExchangeRates(text: string): FxRatesSnapshot {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text, function reviver(this: unknown, _key: string, value: unknown, ...rest: unknown[]) {
+      const context = rest[0] as { source?: unknown } | undefined;
+      if (typeof value !== "number") return value;
+      if (context === undefined || typeof context.source !== "string") {
+        throw new FxRatesUnavailable("this runtime cannot read a JSON number's source text, so rates cannot be read exactly", false);
+      }
+      return { __raw: context.source } satisfies RawNumber;
+    } as (this: unknown, key: string, value: unknown) => unknown);
+  } catch (err) {
+    if (err instanceof FxRatesUnavailable) throw err;
+    throw new FxRatesUnavailable("the Open Exchange Rates document is not JSON", false);
+  }
+  if (typeof doc !== "object" || doc === null || Array.isArray(doc)) {
+    throw new FxRatesUnavailable("the Open Exchange Rates document is not an object", false);
+  }
+  const o = doc as Record<string, unknown>;
+  if (o["error"] === true) {
+    const message = typeof o["message"] === "string" ? o["message"].slice(0, 80) : "unspecified";
+    throw new FxRatesUnavailable(`Open Exchange Rates refused the request (${message})`, false);
+  }
+  const base = o["base"];
+  if (typeof base !== "string" || !CODE_RE.test(base)) {
+    throw new FxRatesUnavailable("the Open Exchange Rates document has no three-letter base", false);
+  }
+  const tsRaw = o["timestamp"];
+  const ts = isRawNumber(tsRaw) && /^\d{1,12}$/.test(tsRaw.__raw) ? Number(tsRaw.__raw) : NaN;
+  if (!Number.isSafeInteger(ts) || ts <= 0) {
+    throw new FxRatesUnavailable("the Open Exchange Rates document's timestamp is not a whole number of seconds", false);
+  }
+  const asOf = new Date(ts * 1000).toISOString();
+  const rawRates = o["rates"];
+  if (typeof rawRates !== "object" || rawRates === null || Array.isArray(rawRates)) {
+    throw new FxRatesUnavailable("the Open Exchange Rates document has no rates object", false);
+  }
+  const entries = Object.entries(rawRates as Record<string, unknown>);
+  const rates = new Map<string, QuotedRate>();
+  for (const [code, raw] of entries) {
+    if (!CODE_RE.test(code)) {
+      throw new FxRatesUnavailable("the Open Exchange Rates document names a currency that is not a three-letter code", false);
+    }
+    const rate = isRawNumber(raw) ? parseJsonNumberToken(raw.__raw) : null;
+    if (rate === null) throw new FxRatesUnavailable(`the Open Exchange Rates rate for ${code} is not a positive number`, false);
+    if (code === base) {
+      if (rate.units !== 10n ** BigInt(rate.scale)) {
+        throw new FxRatesUnavailable(`the Open Exchange Rates document quotes its base ${base} at other than 1`, false);
+      }
+      continue;
+    }
+    rates.set(code, rate);
+  }
+  // JSON.parse keeps the last of two equal keys silently; counting the code keys in the text is what
+  // catches a currency quoted twice. No other key in the document is three capital letters.
+  const keysInText = (text.match(UPPER_KEY_RE) ?? []).length;
+  if (keysInText !== entries.length) {
+    throw new FxRatesUnavailable("the Open Exchange Rates document quotes a currency twice", false);
+  }
+  if (rates.size === 0) throw new FxRatesUnavailable("the Open Exchange Rates document quotes no currency", true);
+  return { source: "openexchangerates", base, date: asOf.slice(0, 10), asOf, rates };
+}
+
+export interface OpenExchangeRatesSourceOptions extends HttpRatesSourceOptions {
+  readonly appId: string;
+}
+
+/**
+ * The app id travels in `Authorization: Token …`, which Open Exchange Rates accepts in place of the
+ * `app_id` query parameter, so it is in no URL, no access log and no boot line.
+ */
+export function buildOpenExchangeRatesSource(options: OpenExchangeRatesSourceOptions): FxRatesSource {
+  if (!APP_ID_RE.test(options.appId)) throw new Error(`${OPENEXCHANGERATES_APP_ID_VAR} is not an app id`);
+  return buildHttpRatesSource(
+    {
+      name: "openexchangerates",
+      noun: "the Open Exchange Rates document",
+      url: validateFxRatesUrl(options.url ?? OPENEXCHANGERATES_LATEST_URL, "--fx-rates-openexchangerates-url").toString(),
+      accept: "application/json",
+      headers: { authorization: `Token ${options.appId}` },
+      parse: parseOpenExchangeRates,
+    },
+    options,
+  );
+}
+
+// ---- US-dollar pegs (ADR-0541) -------------------------------------------------------------------
+
+/** A currency its central bank holds at a fixed number of units per US dollar. */
+export interface UsdPeg {
+  readonly code: string;
+  /** Units of `code` per one US dollar. */
+  readonly perUsd: QuotedRate;
+  /** The decimal as declared, for `basis` and the boot line. */
+  readonly text: string;
+  /** Who fixes it, or `declared by the operator` for a `--fx-usd-peg` value. */
+  readonly authority: string;
+}
+
+function builtinPeg(code: string, text: string, authority: string): UsdPeg {
+  const perUsd = parseQuotedRate(text);
+  if (perUsd === null) throw new Error(`built-in peg ${code} is not a positive decimal`);
+  return { code, perUsd, text, authority };
+}
+
+/**
+ * The built-in table, adopted only by `--fx-usd-pegs builtin`. Each figure is the rate the issuing
+ * central bank states it holds; ADR-0541 cites the page for each and records which could not be
+ * fetched from the build container and so still need confirming against that page. A peg can change
+ * by decision of its central bank: `--fx-usd-peg <CODE>=<rate>` overrides one without a release.
+ */
+export const BUILTIN_USD_PEGS: ReadonlyMap<string, UsdPeg> = new Map(
+  [
+    builtinPeg("AED", "3.6725", "Central Bank of the UAE"),
+    builtinPeg("SAR", "3.75", "Saudi Central Bank (SAMA)"),
+    builtinPeg("QAR", "3.64", "Qatar Central Bank"),
+    builtinPeg("BHD", "0.376", "Central Bank of Bahrain"),
+    builtinPeg("OMR", "0.3845", "Central Bank of Oman"),
+    builtinPeg("JOD", "0.709", "Central Bank of Jordan"),
+  ].map((p) => [p.code, p]),
+);
+
+/**
+ * Currencies that cannot be declared pegged to the dollar, with why. Refused by name, because a
+ * single fixed figure for either would post a wrong amount that balances (ADR-0378).
+ */
+export const NOT_USD_PEGGED: Readonly<Record<string, string>> = Object.freeze({
+  USD: "is the dollar itself",
+  KWD: "is pegged to an undisclosed basket of currencies, not to the dollar alone, so no fixed figure derives it",
+  EGP: "floats, so no fixed figure derives it",
+});
+
+/** `CODE=rate` from `--fx-usd-peg`: units of CODE per US dollar, a positive decimal. */
+export function parseUsdPegSpec(raw: string): UsdPeg {
+  const eq = raw.indexOf("=");
+  const code = (eq < 0 ? raw : raw.slice(0, eq)).trim();
+  const text = eq < 0 ? "" : raw.slice(eq + 1).trim();
+  if (eq < 0 || !CODE_RE.test(code)) {
+    throw new Error(`--fx-usd-peg must be <CODE>=<units per US dollar> with a three-letter code, got '${raw}'`);
+  }
+  const notPegged = NOT_USD_PEGGED[code];
+  if (notPegged !== undefined) throw new Error(`--fx-usd-peg ${code}: ${code} ${notPegged}`);
+  const perUsd = parseQuotedRate(text);
+  if (perUsd === null) throw new Error(`--fx-usd-peg ${code}: '${text}' is not a positive decimal`);
+  return { code, perUsd, text, authority: "declared by the operator" };
+}
+
+/** The built-in table if adopted, then each `--fx-usd-peg`, which replaces a built-in figure. */
+export function composeUsdPegs(builtin: boolean, declared: readonly UsdPeg[]): ReadonlyMap<string, UsdPeg> {
+  const pegs = new Map<string, UsdPeg>(builtin ? BUILTIN_USD_PEGS : []);
+  for (const p of declared) pegs.set(p.code, p);
+  return pegs;
+}
+
+// ---- resolving one pair across sources and pegs (ADR-0541) ---------------------------------------
+
+/** What the rate refresh reads: the market sources it may ask, and the pegs it may derive through. */
+export interface FxRatesPlan {
+  /** In precedence order (`orderFxRatesSources`). */
+  readonly sources: readonly FxRatesSource[];
+  readonly pegs: ReadonlyMap<string, UsdPeg>;
+}
+
+export interface ResolvedFxRate {
+  /** Units of `to` per one unit of `from`, at {@link EXCHANGE_RATE_SCALE} places. */
+  readonly rate: string;
+  /** The `ExchangeRate.source` value: a market source's record name, or `peg`. */
+  readonly source: string;
+  /** The market source whose quotes (and date) the rate rests on. */
+  readonly market: FxRatesSourceName;
+  readonly date: string;
+  /** Every input, readable: the market quotes used and any peg. */
+  readonly basis: string;
+}
+
+function snapshotStamp(s: FxRatesSnapshot): string {
+  return `${s.source} ${s.asOf ?? s.date}`;
+}
+
+function quoteText(q: QuotedRate): string {
+  const text = q.units.toString().padStart(q.scale + 1, "0");
+  return q.scale === 0 ? text : `${text.slice(0, text.length - q.scale)}.${text.slice(text.length - q.scale)}`;
+}
+
+/**
+ * The rate from `from` into `to`, decided by one rule: **a market quote beats a peg**, and among
+ * market sources the earlier in `plan.sources` wins. So every source is asked for the pair natively
+ * before any is asked through a peg. A peg is applied by multiplying it into the source's own US-dollar
+ * quote — a pegged currency is just one more column of that source's table — so a rate between two
+ * pegged currencies comes out as the ratio of the two pegs, exactly. No pair is ever crossed between two
+ * sources: their dates and observations differ, and a figure resting on both would be traceable to
+ * neither. Null when nothing answers; the caller reports the currency as unquoted.
+ */
+export function resolveFxRate(
+  snapshots: readonly FxRatesSnapshot[],
+  pegs: ReadonlyMap<string, UsdPeg>,
+  from: string,
+  to: string,
+  scale: number = EXCHANGE_RATE_SCALE,
+): ResolvedFxRate | null {
+  const native = (s: FxRatesSnapshot, code: string): QuotedRate | null =>
+    code === s.base ? { units: 1n, scale: 0 } : (s.rates.get(code) ?? null);
+  for (const s of snapshots) {
+    const f = native(s, from);
+    const t = native(s, to);
+    if (f === null || t === null) continue;
+    const rate = crossRate(s, from, to, scale);
+    if (rate === null) continue;
+    const legs = [from, to].filter((c, i, a) => c !== s.base && a.indexOf(c) === i);
+    const quotes = legs.map((c) => `${c} ${quoteText(native(s, c) as QuotedRate)}`).join(", ");
+    return {
+      rate,
+      source: FX_RATES_SOURCE_RECORD[s.source],
+      market: s.source,
+      date: s.date,
+      basis: `${snapshotStamp(s)} per ${s.base}: ${quotes === "" ? "same currency" : quotes}`,
+    };
+  }
+  for (const s of snapshots) {
+    const usd = native(s, "USD");
+    const pegged = (code: string): QuotedRate | null => {
+      const n = native(s, code);
+      if (n !== null) return n;
+      const peg = pegs.get(code);
+      if (peg === undefined || usd === null) return null;
+      return { units: peg.perUsd.units * usd.units, scale: peg.perUsd.scale + usd.scale };
+    };
+    const f = pegged(from);
+    const t = pegged(to);
+    if (f === null || t === null) continue;
+    const rates = new Map(s.rates);
+    if (from !== s.base) rates.set(from, f);
+    if (to !== s.base) rates.set(to, t);
+    const augmented: FxRatesSnapshot = { ...s, rates };
+    const rate = crossRate(augmented, from, to, scale);
+    if (rate === null) continue;
+    const pegLegs = [from, to].filter((c, i, a) => native(s, c) === null && a.indexOf(c) === i);
+    const marketLegs = [from, to].filter((c, i, a) => native(s, c) !== null && c !== s.base && a.indexOf(c) === i);
+    // Two pegged currencies cancel the source's dollar quote exactly, so it is not one of the inputs.
+    const marketQuotes = [...marketLegs, ...(marketLegs.length === 0 && pegLegs.length === 2 ? [] : s.base === "USD" ? [] : ["USD"])]
+      .filter((c, i, a) => a.indexOf(c) === i)
+      .map((c) => `${c} ${quoteText(native(s, c) as QuotedRate)}`);
+    const pegText = pegLegs
+      .map((c) => {
+        const p = pegs.get(c) as UsdPeg;
+        return `peg ${c} ${p.text} per USD (${p.authority})`;
+      })
+      .join("; ");
+    return {
+      rate,
+      source: PEG_SOURCE_RECORD,
+      market: s.source,
+      date: s.date,
+      basis:
+        marketQuotes.length === 0
+          ? `${pegText}; dated by ${snapshotStamp(s)}`
+          : `${pegText}; ${snapshotStamp(s)} per ${s.base}: ${marketQuotes.join(", ")}`,
+    };
+  }
+  return null;
+}
+
+/**
+ * Pegged currencies a market source also quotes against the dollar, at more than `tolerance` away
+ * from the declared peg. The market rate is the one written either way; this names a peg table that
+ * may have gone stale, which is the one thing a derived rate cannot say about itself.
+ */
+export function pegDrift(
+  snapshots: readonly FxRatesSnapshot[],
+  pegs: ReadonlyMap<string, UsdPeg>,
+  tolerance = 0.01,
+): string[] {
+  const drifted = new Set<string>();
+  for (const s of snapshots) {
+    for (const peg of pegs.values()) {
+      const market = crossRate(s, "USD", peg.code);
+      if (market === null) continue;
+      const declared = Number(quoteText(peg.perUsd));
+      if (Math.abs(Number(market) - declared) / declared > tolerance) drifted.add(peg.code);
+    }
+  }
+  return [...drifted].sort();
 }

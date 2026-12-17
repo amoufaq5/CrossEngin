@@ -2626,22 +2626,63 @@ describe("--job-actor-role", () => {
   });
 });
 
-describe("--fx-rates-source (ADR-0503)", () => {
-  it("is off unless named, and takes only a source this binary has a client for", () => {
-    expect(parseServeArgs(["--pack", "erp-core"]).fxRatesSource).toBeNull();
-    expect(parseServeArgs(["--pack", "erp-core", "--fx-rates-source", "ecb"]).fxRatesSource).toBe("ecb");
-    expect(() => parseServeArgs(["--pack", "erp-core", "--fx-rates-source", "oanda"])).toThrow(/one of ecb/);
+describe("--fx-rates-source (ADR-0503, ADR-0541)", () => {
+  const base = ["--pack", "erp-core"];
+  it("is off unless named, takes only sources this binary has a client for, and refuses one named twice", () => {
+    expect(parseServeArgs(base).fxRatesSources).toEqual([]);
+    expect(parseServeArgs([...base, "--fx-rates-source", "ecb"]).fxRatesSources).toEqual(["ecb"]);
+    expect(
+      parseServeArgs([...base, "--fx-rates-source", "openexchangerates", "--fx-rates-source", "ecb"]).fxRatesSources,
+    ).toEqual(["openexchangerates", "ecb"]);
+    expect(() => parseServeArgs([...base, "--fx-rates-source", "oanda"])).toThrow(/one of ecb, openexchangerates/);
+    expect(() => parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-rates-source", "ecb"])).toThrow(/twice/);
   });
 
-  it("takes a URL override only beside a source, and only https or loopback http", () => {
-    const ok = parseServeArgs(["--pack", "erp-core", "--fx-rates-source", "ecb", "--fx-rates-url", "http://127.0.0.1:8099/x.xml"]);
+  it("takes a URL override only beside its own source, and only https or loopback http", () => {
+    const ok = parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-rates-url", "http://127.0.0.1:8099/x.xml"]);
     expect(ok.fxRatesUrl).toBe("http://127.0.0.1:8099/x.xml");
-    expect(() => parseServeArgs(["--pack", "erp-core", "--fx-rates-url", "https://rates.test/x.xml"])).toThrow(
-      /requires --fx-rates-source/,
+    expect(() => parseServeArgs([...base, "--fx-rates-url", "https://rates.test/x.xml"])).toThrow(
+      /requires --fx-rates-source ecb/,
     );
     expect(() =>
-      parseServeArgs(["--pack", "erp-core", "--fx-rates-source", "ecb", "--fx-rates-url", "http://rates.test/x.xml"]),
-    ).toThrow(/https/);
+      parseServeArgs([...base, "--fx-rates-source", "openexchangerates", "--fx-rates-url", "https://rates.test/x.xml"]),
+    ).toThrow(/requires --fx-rates-source ecb/);
+    expect(() => parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-rates-url", "http://rates.test/x.xml"])).toThrow(
+      /https/,
+    );
+    const oxr = parseServeArgs([
+      ...base,
+      "--fx-rates-source",
+      "openexchangerates",
+      "--fx-rates-openexchangerates-url",
+      "http://localhost:8098/latest.json",
+    ]);
+    expect(oxr.fxRatesOpenExchangeRatesUrl).toBe("http://localhost:8098/latest.json");
+    expect(() =>
+      parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-rates-openexchangerates-url", "https://oxr.test/x"]),
+    ).toThrow(/requires --fx-rates-source openexchangerates/);
+  });
+
+  it("takes pegs only beside a source, refusing a basket peg, a float and a code given twice", () => {
+    const p = parseServeArgs([
+      ...base,
+      "--fx-rates-source",
+      "ecb",
+      "--fx-usd-pegs",
+      "builtin",
+      "--fx-usd-peg",
+      "AED=3.6730",
+    ]);
+    expect(p.fxUsdPegsBuiltin).toBe(true);
+    expect(p.fxUsdPegs.map((x) => [x.code, x.text])).toEqual([["AED", "3.6730"]]);
+    expect(parseServeArgs(base).fxUsdPegsBuiltin).toBe(false);
+    expect(() => parseServeArgs([...base, "--fx-usd-pegs", "builtin"])).toThrow(/require --fx-rates-source/);
+    expect(() => parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-usd-pegs", "all"])).toThrow(/'builtin'/);
+    expect(() => parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-usd-peg", "KWD=0.3"])).toThrow(/basket/);
+    expect(() => parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-usd-peg", "EGP=48"])).toThrow(/floats/);
+    expect(() =>
+      parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-usd-peg", "AED=3.67", "--fx-usd-peg", "AED=3.68"]),
+    ).toThrow(/twice/);
   });
 });
 

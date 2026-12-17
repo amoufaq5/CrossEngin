@@ -210,6 +210,32 @@ describe("a foreign-currency document posts its functional amounts at its bookin
     await assertLedgerSound(h);
   });
 
+  it("of several rates on the latest date, posts at a person's over a market source's over a peg's (ADR-0541)", async () => {
+    const h = harness({ functional: "USD" });
+    const usd = await h.ok("currency.create", { body: { code: "USD", name: "US Dollar", decimal_places: 2 } });
+    const eur = await h.ok("currency.create", { body: { code: "EUR", name: "Euro", decimal_places: 2 } });
+    const rate = (date: string, value: string, source: string) =>
+      h.ok("exchangeRate.create", {
+        body: { from_currency_id: eur["id"], to_currency_id: usd["id"], rate_date: date, rate: value, source },
+      });
+    // An older date's manual rate does not beat the latest date's peg: the date decides first.
+    await rate("2026-06-01", "1.9000000000", "manual");
+    await rate("2026-06-04", "1.3000000000", "peg");
+    await rate("2026-06-04", "1.2000000000", "ecb");
+    await rate("2026-06-04", "1.1000000000", "manual");
+    await rate("2026-06-04", "1.4000000000", "peg");
+    const bookingRate = async (): Promise<string> => {
+      const inv = await invoice(h, "100.00", { currency: "EUR" });
+      await h.ok("invoice.send", { params: { id: inv } });
+      return String((await h.store.get(TENANT, "Invoice", inv))?.["booking_rate"]);
+    };
+    expect(await bookingRate()).toBe("1.1000000000");
+    const manual = (await h.store.list(TENANT, "ExchangeRate")).find((r) => r["rate"] === "1.1000000000");
+    await h.store.remove(TENANT, "ExchangeRate", String(manual?.["id"]));
+    expect(await bookingRate()).toBe("1.2000000000");
+    await assertLedgerSound(h);
+  });
+
   it("refuses by name when the tenant declared its functional currency and no rate exists", async () => {
     const h = harness({ functional: "USD" });
     await rates(h, []);

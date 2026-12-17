@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**88 packages + 3 apps, 153 meta-schema tables, 25,820 tests**, all green, no
+**88 packages + 3 apps, 153 meta-schema tables, 27,059 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (all 90 members
@@ -16456,8 +16456,25 @@ by name, and ADR-0500's notice tells the administrators. Without the flag the jo
 (`ERP_JOB_SOURCE_ABSENCES`). Verified live as `crossengin_app` against the real document: EUR→USD
 1.0820000000 and GBP→USD 1.2957307946 recorded, AED reported, a second run wrote nothing, and a EUR
 invoice of 100.00 posted at 108.20 USD where it was refused `exchange_rate_unresolved` before. Open: a
-second source for unquoted currencies, the posting lookup still not preferring `spot` or manual rows,
-and no backfill of earlier dates.
+second source for unquoted currencies and the posting lookup preferring manual rows (both closed by
+ADR-0541; `spot` is still not preferred), and no backfill of earlier dates.
+
+**Gulf and Middle East currencies get rates from pegs and a second market source (ADR-0541).** Both
+opt-in. `--fx-rates-source openexchangerates` (repeatable beside `ecb`; asked ecb-first whatever the
+argv order) reads Open Exchange Rates' `latest.json`, app id from `OPENEXCHANGERATES_APP_ID` only and
+sent as a header, parsed strictly and refused whole (duplicate keys counted in the text, rates read as
+exact decimal text). `--fx-usd-pegs builtin` adopts AED 3.6725, SAR 3.75, QAR 3.64, BHD 0.376,
+OMR 0.3845 and JOD 0.709 per dollar, **none confirmed against the issuing bank from this environment**
+(the ADR lists each failed fetch), and `--fx-usd-peg CODE=rate` declares or replaces one; USD, KWD
+(basket) and EGP (floats) are refused. A peg becomes a column of one market snapshot, never crossed
+across sources. Rows carry `source: peg`/`provider`/`ecb` and a new `ExchangeRate.basis` listing their
+inputs. Precedence is one map, `EXCHANGE_RATE_SOURCE_PRECEDENCE` (manual > market > peg, unknown as
+manual), read by the job (writes only where no row of equal or higher rank exists for the date) and by
+`lookupPeriodEndRate`, which ranks same-date rows (`409 exchange_rate_ambiguous` past 100). One
+unreadable source fails the run. Verified live as `crossengin_app`: an AED workspace got USD, EUR, SAR
+and EGP marked with their sources, a manual row was kept, a second run wrote nothing, and a SAR invoice
+posted at 0.9793333333. Open: the peg figures need confirming, and 3-decimal currencies still cannot
+be declared.
 
 **Bank statements are imported from the bank's own export and matched exactly (ADR-0504).** Step 4's
 second source. There is no live feed: `erp-core` gains `BankAccount` and `BankStatementLine` (signed
@@ -16763,7 +16780,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 517 records; 438 Accepted, 79 Proposed (the
+title or status change cannot drift. 518 records; 439 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 
