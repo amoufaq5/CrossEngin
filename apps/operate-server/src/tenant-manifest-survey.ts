@@ -1,6 +1,7 @@
+import { resolvedFields } from "@crossengin/kernel/ddl";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import { approveClassTransitions, formatSegregationOfDuties, type ReportSurface } from "@crossengin/operate-runtime";
-import { planDocumentIntegrity, type TenantServing } from "@crossengin/operate-runtime-pg";
+import { planDocumentIntegrity, type DocumentUniqueIndex, type TenantServing } from "@crossengin/operate-runtime-pg";
 
 import type { StoreKind } from "./cli.js";
 import { decidePhiStorage, surveyPhiFields, type PhiStorageDecision, type PhiStorageVerdict } from "./column-encryption.js";
@@ -44,7 +45,7 @@ import {
  *
  *   - **The sentences have one producer each.** Every boot formatter is called rather than restated,
  *     so the boot line and the per-tenant line cannot come to describe one finding differently. The
- *     three findings with no boot counterpart — the document-store index gap, the tenant's own jobs,
+ *     three findings with no boot counterpart — a shared index over-enforcing the tenant's design, the tenant's own jobs,
  *     and where the tenant is served from — are written here because no boot line exists to borrow.
  *   - **Every line is prefixed, not the block.** Several formatters return a `\n`-joined block of
  *     already-prefixed lines, so tagging the block would leave lines 2..N unattributable in a
@@ -167,48 +168,41 @@ export interface TenantSurveyContext {
   /** Whether a column key source is configured, and whether plaintext PHI was acknowledged. */
   readonly phi: { readonly keyConfigured: boolean; readonly allowPlaintextPhi: boolean };
   /**
-   * `--allow-dangling-references`: the deployment's JSONB store was built with
-   * `enforceReferences: false`, so it checks no reference of any manifest. Required, because the
-   * document-store gap's reference half is a claim about what that store checks, and a default would
-   * assert it checks the deployment's references when the operator turned that off.
+   * `--allow-dangling-references`. Kept on the context because the survey of a reference is a
+   * statement about what the tenant's document store checks; since ADR-0540 that store is built from
+   * the tenant's own manifest, so with the check on every reference the tenant declares is checked.
    */
   readonly allowDanglingReferences: boolean;
   /**
-   * The sellable industry packs' unique indexes the owner's `document-indexes` builds beside the
-   * deployment's (ADR-0534), by name. A tenant's declaration matching one of them is enforced on the
-   * shared table too. Absent means none (no `--industry-packs`).
+   * The unique indexes present and valid on the shared document table — the deployment's and the
+   * sellable packs', as the boot read them back (ADR-0540). Required, and `[]` is the claim (the
+   * column store, or a document table with none built): a default would assert either that every
+   * declaration is the database's or that none is, and the over-enforcement finding reads the
+   * members.
    */
-  readonly packUniqueIndexes?: ReadonlySet<string>;
+  readonly documentUniqueIndexes: readonly Pick<DocumentUniqueIndex, "name" | "entity" | "field" | "scope">[];
 }
 
 /**
- * What the shared JSONB store does **not** enforce of the tenant's manifest.
+ * How the shared JSONB store enforces the tenant's unique declarations (ADR-0540).
  *
- * Its unique indexes are built by the owner's `document-indexes` step from the deployment's
- * manifest, and its reference checks follow the plan of the manifest the store was constructed
- * with — the deployment's. So a unique field or a reference field the tenant authored and the
- * deployment's manifest does not declare is enforced by nothing on this store: no index, no lookup.
- * Compared by the index's derived name and by `(entity, field, target)`, which are the keys the
- * store itself uses.
+ * A tenant's design is served from a document store built from **its own** manifest, which leaves
+ * every declaration an index on the shared table covers to the database and enforces the rest by
+ * lock-and-check, and checks every reference the tenant declares. So nothing the tenant declares is
+ * unenforced — the gap this record used to carry (`unindexedUnique`, `uncheckedReferences`) has no
+ * member left and is gone, not relaxed.
+ *
+ * What remains is the other direction. The owner's indexes cover **every** company's rows of their
+ * entity, so a tenant whose design carries an indexed field **without** that uniqueness — dropped it,
+ * or declared another scope — is still refused a duplicate its own manifest permits. That is a
+ * finding: it is a wrong answer for that tenant, and the remedy is the operator's (drop the index,
+ * or not sell the design), not the tenant's.
  */
 export interface DocumentStoreGap {
-  readonly unindexedUnique: readonly string[];
-  readonly uncheckedReferences: readonly string[];
-  /**
-   * Which references the JSONB store this tenant is served from actually checks, which decides both
-   * the list above and the sentence explaining it:
-   *
-   *   - `deployment_plan` — `--store pg`'s boot store, constructed with the deployment's manifest, so
-   *     it checks exactly that manifest's references.
-   *   - `nothing` — the per-tenant **fallback** on a `--store pg-columns` deployment, which `node.ts`
-   *     constructs as `new PostgresEntityStore(conn, schemaOpt)` with **no manifest**, so it checks no
-   *     reference at all — inherited ones included. Comparing against the deployment's plan there
-   *     would call a reference "checked" that nothing checks.
-   *   - `off_by_flag` — `--allow-dangling-references` turned the check off deployment-wide; the boot
-   *     line already said so, so no per-tenant reference finding is raised (the operator's answer,
-   *     as `plaintext_accepted` is for PHI).
-   */
-  readonly referencesCheckedBy: "deployment_plan" | "nothing" | "off_by_flag";
+  /** Declared unique by the tenant and enforced by the store's lock-and-check (not a finding). */
+  readonly uniqueByLock: readonly string[];
+  /** A shared-table unique index refusing duplicates in a field the tenant does not declare so. */
+  readonly overEnforced: readonly string[];
 }
 
 /** The tenant's jobs no producer of this deployment reads. */
@@ -296,34 +290,34 @@ function canonical(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
+/**
+ * What `manifest` declares about `entity.field`: `"absent"` (no such field, so its rows hold no value
+ * an index could refuse), `"not_unique"`, or the unique scope as JSON — the planner's spelling, which
+ * is what an index name derives from. Over `resolvedFields`, as the plan is.
+ */
+function tenantUniqueness(manifest: Manifest, entity: string, field: string): string {
+  const e = (manifest.entities ?? []).find((x) => x.name === entity);
+  if (e === undefined || !resolvedFields(e, manifest.traits ?? []).some((f) => f.name === field)) return "absent";
+  const mine = planDocumentIntegrity(manifest, "meta.operate_entity_records").uniqueIndexes.find(
+    (i) => i.entity === entity && i.field === field,
+  );
+  return mine === undefined ? "not_unique" : JSON.stringify(mine.scope);
+}
+
 function documentStoreGap(
   tenant: Manifest,
-  deployment: Manifest,
-  referencesCheckedBy: DocumentStoreGap["referencesCheckedBy"],
-  packUniqueIndexes: ReadonlySet<string>,
+  live: TenantSurveyContext["documentUniqueIndexes"],
 ): DocumentStoreGap {
-  // The table name is irrelevant to the comparison — the index name derives from (entity, field,
-  // scope) alone — so any qualified name will do. The unique half is the same for every
-  // `referencesCheckedBy`: the indexes are built in the database by the owner's `document-indexes`
-  // step from the deployment's manifest, whichever store object later writes through them.
+  const liveNames = new Set(live.map((i) => i.name));
   const mine = planDocumentIntegrity(tenant, "meta.operate_entity_records");
-  const theirs = planDocumentIntegrity(deployment, "meta.operate_entity_records");
-  const built = new Set([...theirs.uniqueIndexes.map((i) => i.name), ...packUniqueIndexes]);
-  const checked = new Set(
-    referencesCheckedBy === "deployment_plan"
-      ? [...theirs.referencesFrom.values()].flat().map((e) => `${e.entity}.${e.field}->${e.target}`)
-      : [],
-  );
   return {
-    unindexedUnique: mine.uniqueIndexes.filter((i) => !built.has(i.name)).map((i) => `${i.entity}.${i.field}`),
-    uncheckedReferences:
-      referencesCheckedBy === "off_by_flag"
-        ? []
-        : [...mine.referencesFrom.values()]
-            .flat()
-            .filter((e) => !checked.has(`${e.entity}.${e.field}->${e.target}`))
-            .map((e) => `${e.entity}.${e.field}`),
-    referencesCheckedBy,
+    uniqueByLock: mine.uniqueIndexes.filter((i) => !liveNames.has(i.name)).map((i) => `${i.entity}.${i.field}`),
+    overEnforced: live
+      .filter((i) => {
+        const declared = tenantUniqueness(tenant, i.entity, i.field);
+        return declared !== "absent" && declared !== JSON.stringify(i.scope);
+      })
+      .map((i) => `${i.entity}.${i.field}`),
   };
 }
 
@@ -373,14 +367,7 @@ export function surveyTenantManifest(
     ...base,
     servedFrom: ctx.servedFrom,
     ...mine,
-    documentStoreGap: onDocumentStore
-      ? documentStoreGap(
-          manifest,
-          ctx.deploymentManifest,
-          ctx.servedFrom === "fallback" ? "nothing" : ctx.allowDanglingReferences ? "off_by_flag" : "deployment_plan",
-          ctx.packUniqueIndexes ?? new Set(),
-        )
-      : null,
+    documentStoreGap: onDocumentStore ? documentStoreGap(manifest, ctx.documentUniqueIndexes) : null,
     inherited: {
       list_surfaces: inheritedOf("list_surfaces"),
       unique_enforcement: inheritedOf("unique_enforcement"),
@@ -436,9 +423,7 @@ const FINDING_HOLDS: Readonly<Record<TenantSurveyFindingKind, (r: TenantManifest
   served_from: (r) => SERVED_FROM_IS_FINDING[r.servedFrom],
   list_surfaces: (r) => contributes(r, "list_surfaces"),
   unique_enforcement: (r) => contributes(r, "unique_enforcement"),
-  document_store_gap: (r) =>
-    r.documentStoreGap !== null &&
-    (r.documentStoreGap.unindexedUnique.length > 0 || r.documentStoreGap.uncheckedReferences.length > 0),
+  document_store_gap: (r) => r.documentStoreGap !== null && r.documentStoreGap.overEnforced.length > 0,
   unserved_sections: (r) => contributes(r, "unserved_sections"),
   view_permissions: (r) => contributes(r, "view_permissions"),
   report_surfaces: (r) => contributes(r, "report_surfaces"),
@@ -547,26 +532,14 @@ export function formatTenantManifestSurvey(
         break;
       case "document_store_gap": {
         const gap = report.documentStoreGap;
-        if (gap === null) break;
-        if (gap.unindexedUnique.length > 0) {
-          blocks.push(
-            `[unique] ${gap.unindexedUnique.length.toString()} declared unique field(s) have NO index on the shared` +
-              ` document store: ${names(gap.unindexedUnique)} — its indexes are built by the owner's` +
-              " document-indexes step from the deployment's manifest and the packs it sells, none of which declares" +
-              " them, so a duplicate is accepted",
-          );
-        }
-        if (gap.uncheckedReferences.length > 0) {
-          blocks.push(
-            gap.referencesCheckedBy === "nothing"
-              ? `[references] ${gap.uncheckedReferences.length.toString()} reference field(s) are checked by nothing:` +
-                  ` ${names(gap.uncheckedReferences)} — the JSONB fallback this tenant is served from is built with no` +
-                  " manifest and checks no reference, its inherited ones included, so a dangling id is accepted"
-              : `[references] ${gap.uncheckedReferences.length.toString()} reference field(s) are checked by nothing on the` +
-                  ` shared document store: ${names(gap.uncheckedReferences)} — the store checks the references of the` +
-                  " deployment's manifest, so a dangling id is accepted",
-          );
-        }
+        if (gap === null || gap.overEnforced.length === 0) break;
+        blocks.push(
+          `[unique] ${gap.overEnforced.length.toString()} field(s) this tenant does not declare unique (or declares in` +
+            ` another scope) are refused a duplicate by a unique index on the shared document store:` +
+            ` ${names(gap.overEnforced)} — the index covers every company's rows of the entity, so this tenant is` +
+            " answered 409 for a value its own manifest permits. The remedy is the operator's: the index comes from" +
+            " the deployment's manifest or a pack it sells",
+        );
         break;
       }
       case "unserved_sections":

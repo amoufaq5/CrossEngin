@@ -1289,3 +1289,31 @@ describe("node.ts's file-taking flags (ADR-0472)", () => {
     }
   });
 });
+
+describe("a tenant's own design on the document store is held to its own unique declarations (ADR-0540)", () => {
+  // No type can ask which store a per-tenant gateway is compiled against — any `EntityStore` fits —
+  // so the wiring is fenced as text, the way the forwarding literals are. Reverting to the boot
+  // store (`jsonbStore`) or to a store built without the lock option re-opens the 201, 201.
+  const src = stripComments(readFileSync(resolve(import.meta.dirname, "./node.ts"), "utf8"));
+
+  it("builds the per-tenant document store from the served manifest, locking what no live index covers", () => {
+    const at = src.indexOf("const documentStoreFor = (tenantManifest: Manifest): EntityStore =>");
+    expect(at).toBeGreaterThan(0);
+    const body = src.slice(at, src.indexOf("const tenantStoreFor", at));
+    expect(body).toContain("manifest: tenantManifest");
+    expect(body).toContain("uniqueByLock: { indexed: liveUniqueNames }");
+    expect(body).toContain("attributeIndexes: liveUniqueAttribution");
+  });
+
+  it("serves every per-tenant gateway through it, on --store pg and as the column store's fallback", () => {
+    expect(src).toContain("store: tenantStoreFor(served),");
+    const at = src.indexOf("const tenantStoreFor = (tenantManifest: Manifest): EntityStore =>");
+    const body = src.slice(at, src.indexOf("gatewayCache = new TenantGatewayCache(", at));
+    expect(body.match(/documentStoreFor\(tenantManifest\)/g)).toHaveLength(2);
+    expect(body).not.toContain("jsonbStore");
+  });
+
+  it("takes the live index set from the boot read-back, never from the plan", () => {
+    expect(src).toMatch(/allIndexes\.results\.filter\(\(r\) => r\.outcome === "enforced"\)\.map\(\(r\) => r\.index\)/);
+  });
+});

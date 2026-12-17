@@ -15,6 +15,8 @@ import {
   documentUniqueIndexName,
   ensureDocumentUniqueIndexes,
   planDocumentIntegrity,
+  rethrowDocumentUniqueViolation,
+  UNIQUE_KEY_LOCK_SQL,
   type DocumentIntegrityPlan,
 } from "./document-integrity.js";
 import { PostgresEntityStore } from "./entity-store.js";
@@ -116,6 +118,26 @@ function fakePg(plan: DocumentIntegrityPlan, seed: Row[] = []): { conn: PgConnec
       const hit = rows.find((r) => r.entity === p[1] && r.document[byField[1]!] === p[2] && !exclude.has(r.record_id));
       return { rows: hit === undefined ? [] : [{}], rowCount: hit === undefined ? 0 : 1 };
     }
+    if (s === UNIQUE_KEY_LOCK_SQL) return { rows: [{}], rowCount: 1 };
+    if (/^SELECT \(document ->> '/.test(s) && s.endsWith("AND record_id = $3")) {
+      const r = find(p[1], p[2]);
+      if (r === undefined) return { rows: [], rowCount: 0 };
+      const out: Record<string, string | null> = {};
+      for (const m of s.matchAll(/\(document ->> '([A-Za-z_][A-Za-z0-9_]*)'\) AS (k\d+)/g)) out[m[2]!] = jsonText(r.document[m[1]!]);
+      return { rows: [out], rowCount: 1 };
+    }
+    if (s.startsWith("SELECT 1 FROM") && s.includes("record_id <> $3") && s.endsWith("LIMIT 1")) {
+      const fields = [...s.matchAll(/\(document ->> '([A-Za-z_][A-Za-z0-9_]*)'\) = \$(\d+)/g)].map(
+        (m) => [m[1]!, Number(m[2])] as const,
+      );
+      const hit = rows.find(
+        (r) =>
+          r.entity === p[1] &&
+          r.record_id !== p[2] &&
+          fields.every(([f, n]) => jsonText(r.document[f]) === p[n - 1]),
+      );
+      return { rows: hit === undefined ? [] : [{}], rowCount: hit === undefined ? 0 : 1 };
+    }
     if (s.startsWith("INSERT INTO")) {
       const row: Row = { entity: String(p[1]), record_id: String(p[2]), document: JSON.parse(String(p[3])) as EntityRecord };
       const clash = violates(row, null);
@@ -150,6 +172,12 @@ function fakePg(plan: DocumentIntegrityPlan, seed: Row[] = []): { conn: PgConnec
     close: async () => undefined,
   } as PgConnection;
   return { conn, rows, sql };
+}
+
+/** What Postgres's `document ->> 'f'` answers for a JSON value: the string itself, or the JSON text. */
+function jsonText(v: unknown): string | null {
+  if (v === null || v === undefined) return null;
+  return typeof v === "string" ? v : JSON.stringify(v);
 }
 
 function harness(seed: Row[] = [], opts: { enforceReferences?: boolean } = {}) {
@@ -396,6 +424,108 @@ describe("PostgresEntityStore with a manifest — references on delete", () => {
     const s = new PostgresEntityStore(fake.conn, { manifest: required });
     expect(await failure(s.remove(TENANT, "Account", "a1"))).toBeInstanceOf(ReferencedRecordInUse);
     expect(fake.rows).toHaveLength(2);
+  });
+});
+
+/**
+ * The store a tenant's own design is served from (ADR-0540): the declarations no index on the shared
+ * table covers are enforced by lock-and-check. The fake enforces only the `indexed` ones as an index
+ * would, so every other refusal below is the lock path's.
+ */
+function lockedHarness(seed: Row[] = [], indexed: readonly string[] = []) {
+  const live = new Set(indexed);
+  const plan = planDocumentIntegrity(MANIFEST, TABLE, { uniqueByLock: { indexed: live } });
+  const asIndexed: DocumentIntegrityPlan = { ...plan, uniqueIndexes: plan.uniqueIndexes.filter((i) => live.has(i.name)) };
+  const fake = fakePg(asIndexed, seed);
+  const store = new PostgresEntityStore(fake.conn, { manifest: MANIFEST, uniqueByLock: { indexed: live } });
+  return { ...fake, store, plan };
+}
+
+const locks = (sql: readonly string[]): number => sql.filter((s) => s === UNIQUE_KEY_LOCK_SQL).length;
+
+describe("PostgresEntityStore with uniqueByLock — a tenant's own declarations (ADR-0540)", () => {
+  it("plans every declaration no live index covers, and nothing without the option", () => {
+    const byLock = planDocumentIntegrity(MANIFEST, TABLE, {
+      uniqueByLock: { indexed: new Set([documentUniqueIndexName("Account", "code", [])]) },
+    });
+    expect(byLock.lockedUnique.map((i) => `${i.entity}.${i.field}`)).toEqual(["Contact.email"]);
+    expect(planDocumentIntegrity(MANIFEST, TABLE).lockedUnique).toEqual([]);
+  });
+
+  it("refuses a duplicate with the index path's own error, after taking the key's lock and only then checking", async () => {
+    const h = lockedHarness([row("Account", "a1", { code: "A" })]);
+    const err = await failure(h.store.create(TENANT, "Account", { id: "a2", code: "A" }));
+    expect(err).toBeInstanceOf(UniqueViolation);
+    expect(err).toMatchObject({ entity: "Account", field: "code" });
+    // The order is the soundness argument: the row, the key read, the lock, and the check as a later
+    // statement — so its snapshot is taken after the lock is granted.
+    const tail = h.sql.filter((s) => !s.startsWith("SELECT set_config")).slice(-4);
+    expect(tail[0]).toMatch(/^INSERT INTO/);
+    expect(tail[1]).toMatch(/^SELECT \(document ->> 'code'\) AS k0/);
+    expect(tail[2]).toBe(UNIQUE_KEY_LOCK_SQL);
+    expect(tail[3]).toMatch(/record_id <> \$3 AND \(document ->> 'code'\) = \$4 LIMIT 1$/);
+  });
+
+  it("admits a value no other record holds, and the same value in another tenant is not asked about", async () => {
+    const h = lockedHarness([row("Account", "a1", { code: "A" })]);
+    await h.store.create(TENANT, "Account", { id: "a2", code: "B" });
+    expect(h.rows).toHaveLength(2);
+    expect(h.sql.filter((s) => s.includes("record_id <> $3")).every((s) => s.includes("tenant_id = $1"))).toBe(true);
+  });
+
+  it("holds a scoped declaration to its scope, as the index would", async () => {
+    const h = lockedHarness([
+      row("Account", "a1"),
+      row("Account", "a2"),
+      row("Contact", "c1", { account_id: null, email: "x@y" }),
+    ]);
+    // A NULL in the key is no key at all, as an index's NULLS DISTINCT answers: no lock, no check.
+    const before = locks(h.sql);
+    await h.store.create(TENANT, "Contact", { id: "c2", email: "x@y" });
+    expect(locks(h.sql)).toBe(before);
+    await h.store.create(TENANT, "Contact", { id: "c3", account_id: "a1", email: "x@y" });
+    await h.store.create(TENANT, "Contact", { id: "c4", account_id: "a2", email: "x@y" });
+    const err = await failure(h.store.create(TENANT, "Contact", { id: "c5", account_id: "a1", email: "x@y" }));
+    expect(err).toMatchObject({ entity: "Contact", field: "email" });
+  });
+
+  it("compares document text, so a JSON number and the string of it collide exactly as the index's would", async () => {
+    const h = lockedHarness([row("Account", "a1", { code: 5 })]);
+    expect(await failure(h.store.create(TENANT, "Account", { id: "a2", code: "5" }))).toBeInstanceOf(UniqueViolation);
+  });
+
+  it("re-checks an update only when it changes the key, so a legacy duplicate can still be edited", async () => {
+    const h = lockedHarness([row("Account", "a1", { code: "A" }), row("Account", "a2", { code: "A", memo: "x" })]);
+    const before = locks(h.sql);
+    await h.store.update(TENANT, "Account", "a2", { memo: "y" });
+    expect(locks(h.sql)).toBe(before);
+    await h.store.update(TENANT, "Account", "a2", { code: "B" });
+    expect(await failure(h.store.update(TENANT, "Account", "a2", { code: "A" }))).toBeInstanceOf(UniqueViolation);
+  });
+
+  it("leaves a declaration an index covers to the database: no lock, and its 23505 is still a 409", async () => {
+    const h = lockedHarness([row("Account", "a1", { code: "A" })], [documentUniqueIndexName("Account", "code", [])]);
+    const err = await failure(h.store.create(TENANT, "Account", { id: "a2", code: "A" }));
+    expect(err).toMatchObject({ entity: "Account", field: "code" });
+    expect(locks(h.sql)).toBe(0);
+  });
+
+  it("answers a shared index the tenant's manifest does not declare as a 409, through attributeIndexes", () => {
+    const foreign = documentUniqueIndexName("Vendor", "tax_id", []);
+    const plan = planDocumentIntegrity(MANIFEST, TABLE, {
+      attributeIndexes: new Map([[foreign, { entity: "Vendor", field: "tax_id" }]]),
+    });
+    let thrown: unknown;
+    try {
+      rethrowDocumentUniqueViolation(plan, Object.assign(new Error("dup"), { code: "23505", constraint: foreign }));
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toMatchObject({ entity: "Vendor", field: "tax_id" });
+  });
+
+  it("spells the lock in the two-int4 keyspace, apart from the forensic chain's bigint one", () => {
+    expect(UNIQUE_KEY_LOCK_SQL).toBe("SELECT pg_advisory_xact_lock(hashtext('operate_entity_unique'), hashtext($1))");
   });
 });
 

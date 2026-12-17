@@ -31,6 +31,7 @@ import {
   planDocumentIntegrity,
   type DocumentIndexEnsureReport,
   type DocumentIntegrityPlan,
+  type UniqueByLockOptions,
 } from "./document-integrity.js";
 import {
   ensureDeclaredIndexes,
@@ -69,6 +70,15 @@ export interface PostgresEntityStoreOptions {
    * `--allow-dangling-references`. Default `true`. Uniqueness is not affected by it.
    */
   readonly enforceReferences?: boolean;
+  /**
+   * Enforce every declared unique field that no index on the shared table covers by lock-and-check
+   * in the write's own transaction (ADR-0540) — what a store serving a tenant's own activated design,
+   * or an industry pack, needs, since the owner's indexes follow the deployment's manifest. Absent,
+   * the store relies on the indexes alone, which is the deployment's boot store.
+   */
+  readonly uniqueByLock?: UniqueByLockOptions;
+  /** Other indexes on the shared table whose `23505` this store should answer as a 409 (ADR-0540). */
+  readonly attributeIndexes?: ReadonlyMap<string, { readonly entity: string; readonly field: string }>;
 }
 
 /**
@@ -177,6 +187,8 @@ export class PostgresEntityStore
         ? null
         : planDocumentIntegrity(opts.manifest, this.table, {
             ...(opts.enforceReferences !== undefined ? { enforceReferences: opts.enforceReferences } : {}),
+            ...(opts.uniqueByLock !== undefined ? { uniqueByLock: opts.uniqueByLock } : {}),
+            ...(opts.attributeIndexes !== undefined ? { attributeIndexes: opts.attributeIndexes } : {}),
           });
     this.lookup = opts.manifest === undefined ? null : planDocumentStoreIndexes(opts.manifest, schema);
   }

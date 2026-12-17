@@ -67,6 +67,7 @@ import {
   PostgresEntityStore,
   type DocumentIndexEnsureReport,
   type DocumentIntegrityPlan,
+  type DocumentUniqueIndex,
   type DocumentUniqueIndexOutcome,
   PostgresSequenceAllocator,
   PostgresSettingsStore,
@@ -1136,6 +1137,12 @@ interface ResolvedStores {
   readonly columnConn?: PgConnection;
   /** Which transaction a caller is inside, over `conn` (present exactly when `conn` is). */
   readonly ambient?: AmbientTransactions;
+  /**
+   * The unique indexes present and valid on the shared document table, as the boot read them back
+   * (`--store pg` only; empty otherwise). A store serving a tenant's own design or an industry pack
+   * leaves these to the database and enforces every other declaration by lock-and-check (ADR-0540).
+   */
+  readonly documentUniqueIndexes?: readonly DocumentUniqueIndex[];
 }
 
 async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<ResolvedStores> {
@@ -1491,7 +1498,8 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
       `[indexes] ${formatDeclaredIndexResults(lookups, "run `operate-server document-indexes` as the table's owner to build them")}`,
     );
   }
-  return { store, allocator, settingsStore, conn, ambient };
+  const documentUniqueIndexes = allIndexes.results.filter((r) => r.outcome === "enforced").map((r) => r.index);
+  return { store, allocator, settingsStore, conn, ambient, documentUniqueIndexes };
 }
 
 /** Each way a document-store index build can fail, as the boot survey's reason for it. */
@@ -1703,10 +1711,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   console.info(
     `[auth] ${formatEdgeTrustSurvey(options.trustedEdgeClientCert, mtlsClients)}`,
   );
-  const { store, allocator, settingsStore, conn, columnKey, columnConn, ambient } = await resolveStore(
-    options,
-    manifest,
-  );
+  const { store, allocator, settingsStore, conn, columnKey, columnConn, ambient, documentUniqueIndexes = [] } =
+    await resolveStore(options, manifest);
   // The role per-tenant schemas are created as and owned by (ADR-0491). Read once, because the
   // deletion probe and the per-tenant registry must mean the same role by it.
   const tenantSchemaOwner = resolveTenantSchemaOwner(process.env);
@@ -3272,18 +3278,6 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // `industryPackService.assign(tenantId, "erp-retail", {source: "billing", personId: null, reason})`
   // when a company buys the add-on, and `industryPackService.remove(tenantId, {source: "billing", …})`
   // when the add-on line goes. It exists only when this deployment sells packs (`--industry-packs`).
-  // ADR-0534: the sellable packs' unique indexes `document-indexes` builds, which a tenant's own
-  // declaration may match — read by the per-tenant survey so it does not call those unenforced.
-  const surveyPackUniqueIndexes: ReadonlySet<string> =
-    industryPackCatalog !== null
-      ? packUniqueIndexNames(
-          planSellablePackUniqueIndexes(
-            manifest,
-            [...industryPackCatalog.packs.values()].map((p) => ({ alias: p.alias, manifest: p.manifest })),
-            `${options.schema ?? "meta"}.operate_entity_records`,
-          ),
-        )
-      : new Set();
   if (industryPackCatalog !== null && industryPackStore !== null && conn !== undefined) {
     const packConn = conn;
     const designs = manifestStore;
@@ -7796,6 +7790,29 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       if (said.level === "info") console.info(`[tenant-schema] ${said.line}`);
       else console.warn(`[tenant-schema] ${said.line}`);
     }
+    // A tenant's own design — and an industry pack, and a design over one — is served from a
+    // document store built from **that** manifest (ADR-0540), not from the deployment's boot store:
+    // the owner's `document-indexes` builds indexes from the deployment's manifest and the packs it
+    // sells, so a unique field the tenant authored had no index and a duplicate answered 201. This
+    // store leaves every declaration an index on the shared table covers to the database and
+    // enforces the rest by lock-and-check in the write's own transaction, which needs no DDL, so it
+    // works as the confined role and from the moment the design is activated. Its references are the
+    // tenant manifest's too, so a reference to an entity only the tenant declares is checked. One per
+    // compiled gateway, which the gateway cache memoises: a store is a plan and a connection.
+    const liveUniqueNames = new Set(documentUniqueIndexes.map((i) => i.name));
+    const liveUniqueAttribution = new Map(
+      documentUniqueIndexes.map((i) => [i.name, { entity: i.entity, field: i.field }] as const),
+    );
+    const documentStoreFor = (tenantManifest: Manifest): EntityStore =>
+      conn === undefined || !(jsonbStore instanceof PostgresEntityStore)
+        ? jsonbStore
+        : new PostgresEntityStore(conn, {
+            ...schemaOpt,
+            manifest: tenantManifest,
+            enforceReferences: !options.allowDanglingReferences,
+            uniqueByLock: { indexed: liveUniqueNames },
+            attributeIndexes: liveUniqueAttribution,
+          });
     // One router *per tenant*, not one for the deployment, and that is the whole reason this is a
     // function rather than a value. Without `encryptedEntities` the fallback is a silent downgrade
     // from ciphertext to plaintext: a tenant whose DDL application is *refused* is served from the
@@ -7812,32 +7829,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // store — while the router is a thin dispatcher, so one per gateway costs nothing.
     const tenantStoreFor = (tenantManifest: Manifest): EntityStore =>
       tenantStoreRegistry === null
-        ? jsonbStore
+        ? documentStoreFor(tenantManifest)
         : new TenantColumnStoreRouter({
             registry: tenantStoreRegistry,
-            fallback: jsonbStore,
+            fallback: documentStoreFor(tenantManifest),
             encryptedEntities: encryptedEntityNames(tenantManifest),
           });
-    // One document store per served pack, enforcing that pack's references and unique fields over
-    // the same `operate_entity_records` rows (ADR-0423's integrity, for the manifest actually served).
-    const packDocumentStores = new Map<string, EntityStore>();
-    // Keyed by the pack and built from the catalog's manifest, never from the one being compiled: a
-    // company's design over the pack must not become the next retail company's integrity plan.
-    const packDocumentStore = (pack: string): EntityStore => {
-      const existing = packDocumentStores.get(pack);
-      if (existing !== undefined) return existing;
-      const packManifest = industryPackCatalog?.packs.get(pack)?.manifest;
-      const created =
-        conn === undefined || packManifest === undefined
-          ? jsonbStore
-          : new PostgresEntityStore(conn, {
-              ...schemaOpt,
-              manifest: packManifest,
-              enforceReferences: !options.allowDanglingReferences,
-            });
-      packDocumentStores.set(pack, created);
-      return created;
-    };
     gatewayCache = new TenantGatewayCache({
       // The same resolver `roleDirectory` reads, so the set a membership warning names and the set
       // the tenant is actually served are one resolution rather than two — and, with industry packs
@@ -7916,13 +7913,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         }
         return buildOperateHttpServer({
           manifest: served,
-          store:
-            // On `--store pg` a company served a pack gets a document store that enforces the pack's
-            // references and unique fields (ADR-0523), over the same rows; every other company the
-            // shared one, as before.
-            tenantStoreRegistry === null && serving.pack !== null
-              ? packDocumentStore(serving.pack.alias)
-              : tenantStoreFor(served),
+          // On `--store pg` the document store of the manifest actually served — a design, a pack, or
+          // a design over a pack — so its references and unique fields are enforced (ADR-0523,
+          // ADR-0540); on `--store pg-columns` the tenant's own schema, with that store as fallback.
+          store: tenantStoreFor(served),
           // A lapsed pack's contributed entities are read-only (ADR-0523).
           ...(serving.readOnlyEntities.size > 0 && serving.pack !== null
             ? { lapsedIndustryPack: { entities: serving.readOnlyEntities, pack: serving.pack.alias } }
@@ -8098,7 +8092,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 },
                 phi: { keyConfigured: columnKey !== undefined, allowPlaintextPhi: options.allowPlaintextPhi },
                 allowDanglingReferences: options.allowDanglingReferences,
-                packUniqueIndexes: surveyPackUniqueIndexes,
+                documentUniqueIndexes,
               }),
             );
             for (const line of reading.lines) {
@@ -8797,7 +8791,14 @@ export interface DocumentIndexesRunReport extends DocumentIndexEnsureReport {
 
 /** A plan with no indexes and no references, for a store constructed with no manifest. */
 function emptyIntegrityPlan(): DocumentIntegrityPlan {
-  return { uniqueIndexes: [], uniqueByIndex: new Map(), referencesFrom: new Map(), referencesTo: new Map(), enforceReferences: true };
+  return {
+    uniqueIndexes: [],
+    uniqueByIndex: new Map(),
+    referencesFrom: new Map(),
+    referencesTo: new Map(),
+    enforceReferences: true,
+    lockedUnique: [],
+  };
 }
 
 /**
