@@ -10,6 +10,7 @@ import type { RawHttpRequest, RawHttpResponse } from "./http.js";
 import { PreAuthLimiter } from "./pre-auth-limit.js";
 import { buildJwksProvider, parseApiKeySpec, type JwtVerifyConfig } from "./principals.js";
 import { buildOperateHttpServer, type OperateHttpServer } from "./server.js";
+import type { TenantManifestLineage } from "./tenant-manifest-lineage.js";
 import {
   GATEWAY_BUILD_REFUSALS,
   GATEWAY_BUILD_REFUSAL_KINDS,
@@ -22,6 +23,7 @@ import {
   type BearerTenantVerdict,
   type BearerTenantVerifier,
   type GatewayBuildRefusalKind,
+  type TenantGatewayCacheCommonOptions,
   type TenantGatewayCacheOptions,
 } from "./tenant-gateway-cache.js";
 import { buildTenantManifestLineage } from "./tenant-manifest-lineage.js";
@@ -150,8 +152,8 @@ function fakeSource(byTenant: Record<string, Record<string, unknown> | null | Er
 }
 
 function makeCache(
-  source: TenantGatewayCacheOptions["source"],
-  extra: Partial<TenantGatewayCacheOptions> = {},
+  source: NonNullable<TenantGatewayCacheOptions["source"]>,
+  extra: Partial<TenantGatewayCacheCommonOptions> & { readonly lineage?: TenantManifestLineage } = {},
 ): {
   cache: TenantGatewayCache;
   builds: Manifest[];
@@ -681,7 +683,7 @@ describe("TenantGatewayCache", () => {
     // request re-asks the source — the property the old arm wanted and bought by falling back.
     let failing = true;
     const doc = tinyManifest("t-one", "Widget") as Record<string, unknown>;
-    const source: TenantGatewayCacheOptions["source"] & { calls: number } = {
+    const source: NonNullable<TenantGatewayCacheOptions["source"]> & { calls: number } = {
       calls: 0,
       async activeManifestFor(): Promise<Record<string, unknown> | null> {
         this.calls += 1;
@@ -911,7 +913,7 @@ describe("TenantGatewayCache — a tenant's meta.extends is followed, not merely
 describe("TenantGatewayCache — a lineage that cannot be resolved is refused, never fallen back from", () => {
   function lineageCase(
     stored: Manifest,
-    extra: Partial<TenantGatewayCacheOptions> = {},
+    extra: Partial<TenantGatewayCacheCommonOptions> & { readonly lineage?: TenantManifestLineage } = {},
   ): {
     cache: TenantGatewayCache;
     builds: Manifest[];
@@ -1240,11 +1242,12 @@ describe("GATEWAY_BUILD_REFUSALS — the permanence vocabulary", () => {
     }
   });
 
-  it("names exactly the deliberate refusals as permanent: three build, three lineage", () => {
+  it("names exactly the deliberate refusals as permanent: three build, three lineage, one assignment", () => {
     const permanent = GATEWAY_BUILD_REFUSAL_KINDS.filter((k) => GATEWAY_BUILD_REFUSALS[k].permanent);
     expect([...permanent].sort()).toEqual([
       "abac_obligation_unevaluable",
       "column_encryption_unavailable",
+      "industry_pack_unservable",
       "lineage_cycle",
       "lineage_override_undeclared",
       "lineage_parent_unknown",
@@ -1283,7 +1286,7 @@ describe("GATEWAY_BUILD_REFUSALS — the permanence vocabulary", () => {
 /** A cache whose build always throws `err`, plus a counter of build attempts. */
 function refusingCache(
   err: unknown,
-  extra: Partial<TenantGatewayCacheOptions> = {},
+  extra: Partial<TenantGatewayCacheCommonOptions> & { readonly lineage?: TenantManifestLineage } = {},
 ): {
   cache: TenantGatewayCache;
   attempts: () => number;
@@ -1440,7 +1443,7 @@ describe("TenantGatewayCache — a build that fails is refused, never swapped fo
 describe("buildPerTenantDispatch — a refused tenant gets 503 and never the default gateway", () => {
   function refusingEdge(
     err: unknown,
-    extra: Partial<TenantGatewayCacheOptions> = {},
+    extra: Partial<TenantGatewayCacheCommonOptions> & { readonly lineage?: TenantManifestLineage } = {},
   ): {
     dispatch: (raw: RawHttpRequest, body: Uint8Array | null) => Promise<RawHttpResponse>;
     defaultCalls: () => number;

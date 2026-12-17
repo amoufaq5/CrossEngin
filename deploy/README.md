@@ -884,6 +884,41 @@ The console's import (`--record-import`, above) and a script are the same thing 
   signed-in user holding an ERP role (a session lasts one hour), or add a spec naming one —
   `<token>:erp_admin:<tenant-uuid>:<user-uuid>` — to `OPERATE_API_KEY_SPECS`.
 
+## Industry packs per company (ADR-0523)
+
+The compose passes `--industry-packs`, so one server sells retail, grocery, construction and education
+(and, see below, healthcare and government) as add-ons to ERP Core, **per company**. Nothing changes
+for a company until it is given a pack.
+
+- **Assign one** on the company's page in Platform (the *Industry pack* panel, under the
+  platform-admin grant), or by API:
+  `curl -X PUT http://127.0.0.1:8787/v1/platform/tenants/<tenant-uuid>/industry-pack -H "x-api-key: $KEY" -H 'content-type: application/json' -d '{"pack":"erp-retail","reason":"bought the retail add-on"}'`.
+  The company is then served the pack's entities and roles; its members need one of the pack's roles
+  (for retail `retail_admin`, `store_manager`, `cashier` or `retail_analyst`) to use them, granted as
+  any membership is. Members already signed in see it within a minute (sooner with
+  `--manifest-refresh-ms`). Every change is recorded in the audit log, before it is made.
+- **A pack that redefines a core entity is refused while the company holds records in it**
+  (`409 industry_pack_replaces_held_records`, naming the entity and the count): retail and grocery
+  redefine `SalesOrder`, construction redefines `WorkOrder` and `Project`. Healthcare, government
+  and education redefine nothing. A company keeps every record it already has in a core entity.
+- **Removing a pack never deletes a record.** With no records in the pack's own entities and no
+  active design extending it, it is removed and the company is served ERP Core. Otherwise it
+  **lapses**: those records stay readable, writes to them are refused `409 industry_pack_lapsed`, and
+  assigning the pack again reactivates it.
+- **Healthcare and government declare `phi`/`regulated` fields**, so they are held to the same rule
+  as a deployment's own manifest (ADR-0338). On the shipped `--store pg` they are listed at boot as
+  *cannot be sold here* and an assignment is refused `422 industry_pack_not_assignable`, until you
+  either pass `--allow-plaintext-phi` (stored in the clear) or serve `--store pg-columns` with
+  `COLUMN_ENCRYPTION_SECRET` set (encrypted, with a key derived per company).
+- **On `--store pg-columns`** a company given a pack is served from its own schema, and its existing
+  records **move there in the same transaction as the assignment** (and move back when the pack is
+  detached). That needs `TENANT_SCHEMA_OWNER` (see *The database roles*), as any per-tenant schema
+  does; without it an assignment answers `503 industry_pack_storage_unavailable` and changes nothing.
+- **A company's own design** (the AI Architect) now extends **its pack** when it has one, and a
+  design naming any other parent is refused at activation.
+- Billing does the same through `buildIndustryPackService` with `source: "billing"`; an operator
+  change and a billing change land in one record, and the last one wins.
+
 ## Agents (ADR-0501)
 
 An agent is an automated worker with an identity of its own: its own token, its own roles, and every

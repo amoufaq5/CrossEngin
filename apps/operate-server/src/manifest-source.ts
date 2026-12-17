@@ -44,6 +44,38 @@ const registry: ManifestRegistry = {
   },
 };
 
+/** The canonical slug a `--pack` alias names, or `null` for an alias no built-in pack carries. */
+export function builtinPackSlug(alias: string): string | null {
+  return PACK_ALIASES[alias] ?? null;
+}
+
+/**
+ * The slugs a built-in pack inherits from, nearest parent first (ADR-0523).
+ *
+ * Read off the **unresolved** builders, because resolution strips `meta.extends` from the composed
+ * meta — a resolved pack cannot say what it extends, and that is exactly the fact an industry-pack
+ * assignment needs: a pack may be sold on a deployment only when the deployment's own manifest is an
+ * ancestor of it, so a company given the pack loses nothing the deployment serves.
+ *
+ * A cycle or an unknown parent ends the walk rather than throwing; `loadBuiltinPack` is where a
+ * broken lineage is refused, and every shipped pack resolves.
+ */
+export function builtinPackAncestry(alias: string): readonly string[] {
+  const out: string[] = [];
+  let slug = PACK_ALIASES[alias];
+  const seen = new Set<string>();
+  while (slug !== undefined && !seen.has(slug)) {
+    seen.add(slug);
+    const build = PACK_BUILDERS[slug];
+    if (build === undefined) break;
+    const parent = build().meta.extends?.[0];
+    if (parent === undefined) break;
+    out.push(parent);
+    slug = parent;
+  }
+  return out;
+}
+
 /**
  * Builds a built-in vertical pack and fully resolves its `meta.extends` lineage
  * against the registry of all packs (so retail → core, grocery → retail → core

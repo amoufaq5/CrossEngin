@@ -341,6 +341,9 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.agents.secondary_roles",
       "meta.agents.updated_by",
     ]);
+    // ADR-0523's length checks on an industry-pack change's actor and reason, named for the same reason.
+    const packChecks = unclassified.filter((d) => d.table === "meta.tenant_industry_packs");
+    expect(packChecks.map((d) => d.column).sort()).toEqual(["changed_by", "reason"]);
     // ADR-0487's two non-empty checks on `meta.files`' owner columns, named for the same reason.
     const fileOwnerLengths = unclassified.filter(
       (d) => d.table === "meta.files" && d.expression === `char_length(${d.column}) >= 1`,
@@ -354,7 +357,8 @@ describe("declaredAdmissionChecks over the real catalog", () => {
         deletionRequestLengths.length -
         incidentAttestationLengths.length -
         ssoChecks.length -
-        agentChecks.length,
+        agentChecks.length -
+        packChecks.length,
     ).toBeLessThan(25);
   });
 

@@ -1619,6 +1619,15 @@ export const PG_SCAN_GAPS: readonly PgScanGap[] = [
       "catalogued and the gap is the parameter rather than the table",
   },
   {
+    file: "packages/operate-runtime-pg/src/tenant-record-relocation.ts",
+    expression: "${qualified",
+    reason:
+      "an industry-pack move (ADR-0523) copies one tenant's rows between the boot schema's and its " +
+      "own schema's entity tables, both emitted per manifest rather than catalogued; the column list " +
+      "is read from `pg_attribute` at the moment of the move, so the copy names exactly the columns " +
+      "both tables have",
+  },
+  {
     file: "packages/operate-runtime-pg/src/document-integrity.ts",
     expression: "${table}",
     reason:

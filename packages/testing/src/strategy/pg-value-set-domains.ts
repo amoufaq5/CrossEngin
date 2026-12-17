@@ -732,6 +732,18 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
   { table: "access_requests", column: "status", link: "mirrors", ref: "@crossengin/operate-server:ACCESS_REQUEST_STATUSES" },
   { table: "agents", column: "status", link: "mirrors", ref: "@crossengin/operate-server:AGENT_STATUSES" },
   {
+    table: "tenant_industry_packs",
+    column: "status",
+    link: "mirrors",
+    ref: "@crossengin/operate-server:INDUSTRY_PACK_STATUSES",
+  },
+  {
+    table: "tenant_industry_packs",
+    column: "source",
+    link: "mirrors",
+    ref: "@crossengin/operate-server:INDUSTRY_PACK_SOURCES",
+  },
+  {
     table: "agent_proposals",
     column: "action",
     link: "mirrors",

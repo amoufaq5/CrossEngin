@@ -11,6 +11,7 @@ import type { RawHttpRequest, RawHttpResponse } from "./http.js";
 import { preAuthLimitedResponse, type PreAuthLimiter } from "./pre-auth-limit.js";
 import type { ApiKeySpec, JwtVerifyConfig } from "./principals.js";
 import type { OperateHttpServer } from "./server.js";
+import type { TenantServing } from "./industry-packs.js";
 import { permittedParentSentence, type TenantManifestLineage } from "./tenant-manifest-lineage.js";
 
 const DEFAULT_TTL_MS = 30_000;
@@ -172,6 +173,7 @@ export async function resolveRequestTenant(
 export const GATEWAY_BUILD_REFUSAL_KINDS = [
   "abac_obligation_unevaluable",
   "column_encryption_unavailable",
+  "industry_pack_unservable",
   "lineage_cycle",
   "lineage_override_undeclared",
   "lineage_parent_unknown",
@@ -206,6 +208,9 @@ export const GATEWAY_BUILD_REFUSALS: Record<
 > = {
   abac_obligation_unevaluable: { permanent: true },
   column_encryption_unavailable: { permanent: true },
+  // A stored assignment naming a pack this deployment does not sell (ADR-0523): it clears only when
+  // an operator reassigns or restores the pack, and the poller invalidates the entry on a reassignment.
+  industry_pack_unservable: { permanent: true },
   // The three lineage refusals are permanent for a reason the other two do not share: they are
   // properties of the *stored manifest* read against this deployment's permitted parent, and
   // neither half can change under a running process — an operator who changes `--pack` restarts
@@ -225,6 +230,7 @@ export const GATEWAY_BUILD_REFUSALS: Record<
 const REFUSAL_BY_ERROR_NAME: Readonly<Record<string, GatewayBuildRefusalKind>> = {
   AbacObligationsUnevaluable: "abac_obligation_unevaluable",
   ColumnEncryptionUnavailable: "column_encryption_unavailable",
+  IndustryPackUnservable: "industry_pack_unservable",
   ExtendsCycleError: "lineage_cycle",
   UndeclaredEntityOverrideError: "lineage_override_undeclared",
   UnknownParentManifestError: "lineage_parent_unknown",
@@ -243,6 +249,7 @@ const REFUSAL_BY_ERROR_NAME: Readonly<Record<string, GatewayBuildRefusalKind>> =
 const REFUSAL_NAMES_PERMITTED_PARENT: Record<GatewayBuildRefusalKind, boolean> = {
   abac_obligation_unevaluable: false,
   column_encryption_unavailable: false,
+  industry_pack_unservable: false,
   lineage_cycle: true,
   lineage_override_undeclared: true,
   lineage_parent_unknown: true,
@@ -282,8 +289,44 @@ export type GatewayResolution =
       readonly retryAfterSeconds: number;
     };
 
-export interface TenantGatewayCacheOptions {
-  source: { activeManifestFor(tenantId: string): Promise<Record<string, unknown> | null> };
+/**
+ * What a tenant is served, read once per build (ADR-0523): the manifest to compile, the lineage it
+ * resolves against, and the entities whose writes are refused. One read rather than a source and a
+ * lineage read separately, because an industry-pack assignment decides both — two reads could see an
+ * assignment change between them and resolve a design against a pack the tenant no longer has.
+ */
+export interface TenantServingSource {
+  servingFor(tenantId: string): Promise<TenantServing>;
+}
+
+/** A store of designs and one deployment-wide lineage, as a serving source with no industry packs. */
+export function staticServingSource(
+  source: { activeManifestFor(tenantId: string): Promise<Record<string, unknown> | null> },
+  lineage: TenantManifestLineage,
+): TenantServingSource {
+  return {
+    async servingFor(tenantId) {
+      return { stored: await source.activeManifestFor(tenantId), lineage, pack: null, readOnlyEntities: new Set() };
+    },
+  };
+}
+
+export type TenantGatewayCacheOptions = TenantGatewayCacheCommonOptions &
+  (
+    | {
+        source: { activeManifestFor(tenantId: string): Promise<Record<string, unknown> | null> };
+        lineage: TenantManifestLineage;
+        serving?: never;
+      }
+    | {
+        /** Per-tenant serving, which an industry-pack assignment makes differ by tenant. */
+        serving: TenantServingSource;
+        source?: never;
+        lineage?: never;
+      }
+  );
+
+export interface TenantGatewayCacheCommonOptions {
   /**
    * The parent manifest a tenant's `meta.extends` may name, and the slug a refusal may report.
    *
@@ -297,7 +340,6 @@ export interface TenantGatewayCacheOptions {
    * Resolution runs unconditionally: a manifest with no `extends` resolves to itself with zero
    * registry lookups, so there is nothing to gate on and no flag to get wrong.
    */
-  lineage: TenantManifestLineage;
   /**
    * Compiles the tenant's gateway. It receives the tenant id, and may be async, because a build
    * can have to *provision* before it can serve: the per-tenant column store applies this
@@ -305,7 +347,11 @@ export interface TenantGatewayCacheOptions {
    * resolution, which the caller answers rather than papering over — see `GATEWAY_BUILD_REFUSALS`
    * for which refusals are then memoised.
    */
-  build: (manifest: Manifest, tenantId: string) => OperateHttpServer | Promise<OperateHttpServer>;
+  build: (
+    manifest: Manifest,
+    tenantId: string,
+    serving: TenantServing,
+  ) => OperateHttpServer | Promise<OperateHttpServer>;
   ttlMs?: number;
   now?: () => number;
   /** A stored manifest that fails `ManifestSchema` or kernel cross-validation. */
@@ -357,9 +403,8 @@ interface CacheEntry {
  * tenant even has a manifest is unknown.
  */
 export class TenantGatewayCache {
-  private readonly source: TenantGatewayCacheOptions["source"];
+  private readonly serving: TenantServingSource;
   private readonly build: TenantGatewayCacheOptions["build"];
-  private readonly lineage: TenantManifestLineage;
   private readonly ttlMs: number;
   private readonly refusalRetryMs: number;
   private readonly now: () => number;
@@ -371,9 +416,9 @@ export class TenantGatewayCache {
   private readonly entries = new Map<string, CacheEntry>();
 
   constructor(opts: TenantGatewayCacheOptions) {
-    this.source = opts.source;
+    this.serving =
+      opts.serving !== undefined ? opts.serving : staticServingSource(opts.source, opts.lineage);
     this.build = opts.build;
-    this.lineage = opts.lineage;
     this.ttlMs = opts.ttlMs ?? DEFAULT_TTL_MS;
     this.refusalRetryMs = opts.refusalRetryMs ?? DEFAULT_REFUSAL_RETRY_MS;
     this.now = opts.now ?? Date.now;
@@ -386,9 +431,9 @@ export class TenantGatewayCache {
     const cached = this.entries.get(tenantId);
     if (cached !== undefined && cached.expiresAt > this.now()) return cached.resolution;
 
-    let stored: Record<string, unknown> | null;
+    let serving: TenantServing;
     try {
-      stored = await this.source.activeManifestFor(tenantId);
+      serving = await this.serving.servingFor(tenantId);
     } catch (err) {
       /*
        * A source failure is transient *and* leaves nothing to refuse from — it is not known
@@ -411,10 +456,15 @@ export class TenantGatewayCache {
        * so a deployment whose manifest store was down served every tenant the wrong manifest in
        * silence.
        */
-      const resolution = this.refusal("unknown");
-      this.reportBuildRefused(tenantId, "unknown", this.detailFor("unknown", err));
-      return this.remember(tenantId, resolution);
+      //
+      // A named throw keeps its name (ADR-0523): an assignment naming a pack this deployment does not
+      // sell is a fact about the tenant, not a read that failed, and `unknown` would retry it forever.
+      const kind = refusalKindOf(err);
+      this.reportBuildRefused(tenantId, kind, this.detailFor(kind, err, null));
+      return this.remember(tenantId, this.refusal(kind));
     }
+    const stored = serving.stored;
+    const lineage = serving.lineage;
     if (stored === null) return this.remember(tenantId, { kind: "none" });
 
     const parsed = ManifestSchema.safeParse(stored);
@@ -433,7 +483,7 @@ export class TenantGatewayCache {
     // unresolved behaviour stayed invisible: it looked like the tenant's manifest being wrong.
     let resolved: Manifest;
     try {
-      resolved = await resolveManifest(parsed.data, { registry: this.lineage.registry });
+      resolved = await resolveManifest(parsed.data, { registry: lineage.registry });
     } catch (err) {
       // A lineage failure is `refused`, never the `none` fallback, and that is a decision rather
       // than a convenience. `none` serves this tenant the *deployment's* gateway, so a tenant
@@ -443,7 +493,7 @@ export class TenantGatewayCache {
       // of the pack it meant to extend, or silent fallback to the pack it meant to replace. A
       // named 503 is the only honest one.
       const reason = refusalKindOf(err);
-      this.reportBuildRefused(tenantId, reason, this.detailFor(reason, err));
+      this.reportBuildRefused(tenantId, reason, this.detailFor(reason, err, lineage));
       return this.remember(tenantId, this.refusal(reason));
     }
 
@@ -460,7 +510,7 @@ export class TenantGatewayCache {
       // The resolved manifest and not `parsed.data`: handing the unresolved child to the builder
       // is the original defect restated, since the inherited entities, roles, workflows and
       // transitions would be absent from the gateway that is actually compiled.
-      built = await this.build(resolved, tenantId);
+      built = await this.build(resolved, tenantId, serving);
     } catch (err) {
       // ORDERING, which is the one thing here that must not be got wrong: the refusal above —
       // `refused` instead of a fallback — has to land *before* or *with* this memo, never after.
@@ -470,7 +520,7 @@ export class TenantGatewayCache {
       // sense the uncached version was the lesser of the two bugs, and the memo is only safe
       // because the caller now refuses.
       const reason = refusalKindOf(err);
-      this.reportBuildRefused(tenantId, reason, this.detailFor(reason, err));
+      this.reportBuildRefused(tenantId, reason, this.detailFor(reason, err, lineage));
       return this.remember(tenantId, this.refusal(reason));
     }
     return this.remember(tenantId, { kind: "server", server: built });
@@ -489,10 +539,10 @@ export class TenantGatewayCache {
    * that is the fact an operator is missing. One method and not a composition at each catch, so
    * the two call sites cannot report one cause two ways.
    */
-  private detailFor(kind: GatewayBuildRefusalKind, err: unknown): string {
+  private detailFor(kind: GatewayBuildRefusalKind, err: unknown, lineage: TenantManifestLineage | null): string {
     const message = err instanceof Error ? err.message : String(err);
-    if (!REFUSAL_NAMES_PERMITTED_PARENT[kind]) return message;
-    return `${message} — ${permittedParentSentence(this.lineage.permittedParentSlug)}`;
+    if (!REFUSAL_NAMES_PERMITTED_PARENT[kind] || lineage === null) return message;
+    return `${message} — ${permittedParentSentence(lineage.permittedParentSlug)}`;
   }
 
   /** A refusal carrying the window this cache will actually hold it for. */

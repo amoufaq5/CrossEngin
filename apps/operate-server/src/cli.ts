@@ -639,6 +639,13 @@ export interface ServeOptions {
   readonly aiDesignRoles: readonly string[];
   /** Serve each tenant's activated custom manifest from meta.operate_tenant_manifests, falling back to the boot pack (needs --store pg|pg-columns). */
   readonly perTenantManifests: boolean;
+  /**
+   * Sell built-in industry packs per company on this deployment (ADR-0523): a platform operator — or
+   * billing, through the same service — assigns a company a pack extending this deployment's
+   * manifest, and the company is served the pack. Implies per-tenant manifest serving; needs a
+   * Postgres store and `--platform-admin`, whose role grants the routes.
+   */
+  readonly industryPacks: boolean;
   /** Model override for the AI designer (defaults per provider). */
   readonly aiModel: string | null;
   /** Poll interval (ms) for cross-replica manifest-activation invalidation of the per-tenant gateway cache; null disables it (TTL-only). */
@@ -1103,6 +1110,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let aiDesign = false;
   const aiDesignRoles: string[] = [];
   let perTenantManifests = false;
+  let industryPacks = false;
   let aiModel: string | null = null;
   let manifestRefreshMs: number | null = null;
   let aiMaxUsdPerMonth: number | null = null;
@@ -1873,6 +1881,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--per-tenant-manifests") {
       perTenantManifests = true;
+    } else if (arg === "--industry-packs") {
+      industryPacks = true;
     } else if (arg === "--ai-model" || arg.startsWith("--ai-model=")) {
       aiModel = takeValue(arg, next, "--ai-model");
       i += consumed();
@@ -2444,6 +2454,17 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   }
   if (platformAdmin && store === "memory") {
     throw new CliUsageError("--platform-admin requires a Postgres store (--store pg or pg-columns)");
+  }
+  // An assignment nothing serves is the inert flag this file refuses elsewhere: without a Postgres
+  // store there is no table to record it in, and without `--platform-admin` no role reaches the
+  // routes, so a company could be sold a pack only through code (ADR-0523).
+  if (industryPacks && store === "memory") {
+    throw new CliUsageError("--industry-packs requires a Postgres store (--store pg or pg-columns)");
+  }
+  if (industryPacks && !platformAdmin) {
+    throw new CliUsageError(
+      "--industry-packs requires --platform-admin: assigning a company's pack is a platform operator's act, under that grant",
+    );
   }
   if ((aiDesign || perTenantManifests) && store === "memory") {
     throw new CliUsageError("--ai-design / --per-tenant-manifests require a Postgres store (--store pg or pg-columns)");
@@ -3426,7 +3447,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     fxRatesUrl,
     aiDesign,
     aiDesignRoles: aiDesignRoles.length > 0 ? aiDesignRoles : ["erp_admin", "platform_admin"],
-    perTenantManifests: perTenantManifests || aiDesign,
+    perTenantManifests: perTenantManifests || aiDesign || industryPacks,
+    industryPacks,
     aiModel,
     manifestRefreshMs,
     aiMaxUsdPerMonth,
@@ -4653,6 +4675,10 @@ Options:
                        deployment run by one person; said at boot either way
   --per-tenant-manifests  Serve each tenant's activated custom manifest (meta.operate_tenant_manifests),
                        falling back to the boot pack for tenants without one (needs --store pg|pg-columns)
+  --industry-packs     Sell built-in industry packs per company: an operator (or billing) assigns a
+                       company a pack extending this deployment's manifest under /v1/platform/
+                       tenants/{id}/industry-pack and the company is served it. Implies
+                       --per-tenant-manifests; needs --platform-admin and a Postgres store
   --region <id>        This instance's serving region (e.g. eu-central) — with --residency-file,
                        enables data-residency edge routing (redirect/deny by tenant home region)
   --residency-file <file>  Residency directory JSON ({tenants:[{tenantId, profile}]}) mapping each

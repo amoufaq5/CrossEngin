@@ -16,6 +16,7 @@ export * from "./tenant-schema-diff.js";
 export * from "./tenant-schema-apply.js";
 export * from "./tenant-schema-erase.js";
 export * from "./tenant-store-registry.js";
+export * from "./tenant-record-relocation.js";
 export * from "./link-integrity.js";
 export * from "./sequence-store.js";
 export * from "./settings-store.js";

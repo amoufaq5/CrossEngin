@@ -1128,4 +1128,35 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "automatic_write_not_permitted": badInput(
     "The agent's roles do not allow one of the writes you granted, so that grant would never apply.",
   ),
+
+  // ---- industry packs (ADR-0523) -----------------------------------------------------------------
+  "industry_pack_lapsed": e(
+    (f) =>
+      `${str(f, "entity") ?? "This record type"} belongs to the ${str(f, "pack") ?? "industry"} pack, which this workspace no longer has. Its records are kept and can be read, but not changed.`,
+    `Ask ${OPERATOR} to assign the pack again, which makes these records editable.`,
+  ),
+  "industry_pack_unknown": e(
+    "This deployment does not sell an industry pack by that name.",
+    "Choose one of the packs listed on this page.",
+  ),
+  "industry_pack_not_assignable": e(
+    "That industry pack does not build on what this deployment serves, so a workspace given it would lose features it has.",
+    "Choose a pack listed as available here.",
+  ),
+  "tenant_not_assignable": conflict("This workspace is being deleted or has been, so its pack cannot be changed."),
+  "industry_pack_already_assigned": conflict("This workspace already has a different industry pack."),
+  "active_design_extends_other_parent": e(
+    "This workspace's own activated design builds on a different base, and would stop working with this pack.",
+    "Activate a design built on this pack, or archive the current design, then assign the pack.",
+  ),
+  "industry_pack_replaces_held_records": e(
+    "This pack replaces record types this workspace already has records of, and those records would no longer fit.",
+    "Delete or export those records first, or keep the workspace without this pack.",
+  ),
+  "industry_pack_records_not_relocatable": e(
+    "This workspace's records could not move with the change, so nothing was changed.",
+    `Tell ${OPERATOR}: the server log names the tables involved.`,
+  ),
+  "industry_pack_storage_unavailable": unavailable("Preparing the workspace's records for this pack"),
+  "concurrent_change": conflict("Someone else changed this workspace's pack while you were making your change."),
 };

@@ -57,8 +57,12 @@ export type ActivationCheck = (
 ) => Promise<ActivationRefusal | null>;
 
 export interface ActivationCheckOptions {
-  /** The same lineage the deployment's `TenantGatewayCache` is built with. */
-  readonly lineage: TenantManifestLineage;
+  /**
+   * The lineage the tenant's gateway resolves against: one for every tenant, or — with industry
+   * packs (ADR-0523) — the tenant's own, since a company given a pack may extend the pack and only
+   * that. A function so a design is checked against the parent this tenant's gateway will permit.
+   */
+  readonly lineage: TenantManifestLineage | ((tenantId: string) => Promise<TenantManifestLineage>);
   /**
    * The deployment's ABAC policy layer, or `null` when none is declared — `null` rather than an
    * optional field, for `checkAbacObligations`' own reason: an absent declaration reads as *no
@@ -95,6 +99,8 @@ function sentenceFor(kind: ActivationRefusalKind, permittedParent: string | null
       "would refuse to start; remove the obligation or ask the operator to declare the policy",
     column_encryption_unavailable:
       "this manifest classifies a field this deployment cannot encrypt at rest",
+    industry_pack_unservable:
+      "this company is assigned an industry pack this deployment no longer serves; ask the operator to reassign it",
     tenant_schema_stranded: "this tenant's schema cannot be served by this manifest",
     unknown: "this manifest could not be checked against this deployment; try again",
     manifest_invalid: "this manifest does not validate; fix the issues listed, then activate again",
@@ -120,6 +126,7 @@ const REFUSAL_DETAIL_IS_TENANTS: Record<ActivationRefusalKind, boolean> = {
   lineage_override_undeclared: true,
   abac_obligation_unevaluable: false,
   column_encryption_unavailable: false,
+  industry_pack_unservable: false,
   tenant_schema_stranded: false,
   unknown: false,
   manifest_invalid: true,
@@ -134,14 +141,25 @@ interface ProbeObservation {
 export function buildActivationCheck(opts: ActivationCheckOptions): ActivationCheck {
   const answerableKeys = opts.abac?.answerableKeys ?? new Set<string>();
   const recordBearingKeys = opts.abac?.recordBearingKeys ?? new Set<string>();
-  const permitted = opts.lineage.permittedParentSlug;
   return async (tenantId, manifest) => {
+    let lineage: TenantManifestLineage;
+    try {
+      lineage = typeof opts.lineage === "function" ? await opts.lineage(tenantId) : opts.lineage;
+    } catch (err) {
+      // An assignment naming a pack this deployment no longer sells: nothing this tenant activates
+      // can be served until it is reassigned, so the activation is refused by that name.
+      if (err instanceof Error && err.name === "IndustryPackUnservable") {
+        return { kind: "industry_pack_unservable", sentence: sentenceFor("industry_pack_unservable", null), issues: [] };
+      }
+      throw err;
+    }
+    const permitted = lineage.permittedParentSlug;
     // A holder object rather than three `let`s, so what the callbacks record is read back without
     // a cast: TypeScript keeps a closure-assigned `let` narrowed to its initializer.
     const seen: ProbeObservation = { invalid: null, refused: null, reachedBuild: false };
     const probe = new TenantGatewayCache({
       source: { activeManifestFor: async () => manifest },
-      lineage: opts.lineage,
+      lineage,
       build: (resolved) => {
         // `buildOperateHttpServer`'s own first act, with the same inputs (ADR-0340's placement).
         const obligations = checkAbacObligations({

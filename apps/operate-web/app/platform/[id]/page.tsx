@@ -4,6 +4,7 @@ import Link from "next/link";
 import { use, useCallback, useEffect, useState, type ReactElement } from "react";
 
 import { Badge } from "@/components/Badge";
+import { IndustryPackPanel } from "@/components/IndustryPackPanel";
 import { RoleWarnings } from "@/components/RoleWarnings";
 import { Topbar } from "@/components/Topbar";
 import { formatCell, titleCase } from "@/lib/format";
@@ -541,6 +542,8 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
             </div>
 
             <StarterChartPanel tenantId={tenant.id} status={tenant.status} />
+
+            <IndustryPackPanel tenantId={tenant.id} />
 
             <div className="mt-5 rounded-xl border border-line bg-white p-6">
               <div className="flex flex-wrap items-center gap-3">

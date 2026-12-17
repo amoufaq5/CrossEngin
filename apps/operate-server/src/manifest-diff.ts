@@ -1172,6 +1172,8 @@ export interface DiffLineage {
   readonly deploymentManifest: Record<string, unknown>;
   /** Composes `meta.extends`; throws when the manifest does not parse or its lineage is refused. */
   resolve(manifest: Record<string, unknown>): Promise<Record<string, unknown>>;
+  /** One company's lineage where it differs: its industry pack's (ADR-0523). */
+  readonly forTenant?: (tenantId: string) => Promise<DiffLineage>;
 }
 
 export function buildDiffLineage(deployment: Manifest, registry: ManifestRegistry): DiffLineage {

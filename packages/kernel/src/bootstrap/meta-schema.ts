@@ -13733,6 +13733,54 @@ export const META_AGENT_RUNS: TableDefinition = {
   },
 };
 
+/**
+ * Which industry pack a company is served (ADR-0523): one row per company that has ever been given
+ * one. A deployment serves one boot manifest; a company assigned a pack that extends it is served the
+ * pack instead, on the same server. `status` keeps a removed pack's row (`removed`) and a removal that
+ * had to keep the pack readable (`lapsed`), so the activation poller sees every change and the trail
+ * of who changed it outlives the change. `changed_by` is an actor column with no reference
+ * (ADR-0335) and is null exactly when billing made the change, which names no person.
+ *
+ * Erased with the tenant's other shared-table rows by Article 17: a record of what a company was
+ * sold is the company's data, and the platform's own record of the sale is the audit trail.
+ */
+export const META_TENANT_INDUSTRY_PACKS: TableDefinition = {
+  schema: "meta",
+  name: "tenant_industry_packs",
+  columns: [
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "pack", type: "TEXT", notNull: true, check: "pack ~ '^[a-z][a-z0-9-]{0,62}$'" },
+    { name: "status", type: "TEXT", notNull: true, check: "status IN ('active', 'lapsed', 'removed')" },
+    { name: "source", type: "TEXT", notNull: true, check: "source IN ('operator', 'billing')" },
+    { name: "changed_by", type: "TEXT", check: "char_length(changed_by) BETWEEN 1 AND 200" },
+    { name: "reason", type: "TEXT", check: "char_length(reason) BETWEEN 1 AND 500" },
+    { name: "assigned_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "revision", type: "INTEGER", notNull: true, default: "1", check: "revision >= 1" },
+  ],
+  primaryKey: ["tenant_id"],
+  constraints: [
+    {
+      kind: "check",
+      name: "tenant_industry_packs_actor_matches_source",
+      expression: "(source = 'operator') = (changed_by IS NOT NULL)",
+    },
+  ],
+  rls: {
+    enabled: true,
+    policies: [
+      { name: "tenant_industry_packs_tenant_isolation", using: TENANT_ISOLATION_USING },
+      {
+        // The activation poller's cross-tenant watermark read (ADR-0409's grant), so a pack assigned
+        // or removed on one replica invalidates the others' cached gateways.
+        name: "tenant_industry_packs_platform_activation_read",
+        command: "SELECT",
+        using: "current_setting('app.platform_manifest_activation', true) = 'on'",
+      },
+    ],
+  },
+};
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -13886,6 +13934,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_AGENTS,
   META_AGENT_PROPOSALS,
   META_AGENT_RUNS,
+  META_TENANT_INDUSTRY_PACKS,
 ];
 
 /**

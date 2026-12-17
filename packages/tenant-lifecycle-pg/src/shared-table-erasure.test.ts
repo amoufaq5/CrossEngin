@@ -309,9 +309,11 @@ describe("the erasable set is derived, the retention set is named", () => {
     // code: a wrapped data key carries a `tenant_id`, so the Article 17 erasure already destroys it.
     // 117 since ADR-0490: a tenant's identity-provider configuration and its subject links are the
     // tenant's own data, and the erasure takes them with no new code for the same reason. 120 since
-    // ADR-0501/ADR-0502's three agent tables.
-    expect(tenantScoped).toHaveLength(120);
-    expect(partition.erasable).toHaveLength(120 - RETAINED_SHARED_TABLES.length);
+    // ADR-0501/ADR-0502's three agent tables. 121 since ADR-0523's `meta.tenant_industry_packs`:
+    // which industry pack a company holds is that company's own row, and the record of who
+    // changed it lives in `meta.audit_log`, which is retained.
+    expect(tenantScoped).toHaveLength(121);
+    expect(partition.erasable).toHaveLength(121 - RETAINED_SHARED_TABLES.length);
     expect(partition.retained).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 

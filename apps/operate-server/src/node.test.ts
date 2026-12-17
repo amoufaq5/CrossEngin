@@ -719,6 +719,9 @@ describe("serve()'s two buildOperateHttpServer literals", () => {
         "line has a declared order relative to checkAbacObligations. Passing it here would " +
         "survey the same manifest twice and report it once. The per-tenant literal does pass it, " +
         "and that asymmetry is the whole reason the option exists",
+      lapsedIndustryPack:
+        "a lapsed industry pack is a fact about one company (ADR-0523), and the boot gateway serves " +
+        "companies with no pack — a company whose pack lapsed is served by its own gateway, which passes it",
     }),
     Object.freeze({
       now: "see the boot site",
@@ -855,10 +858,12 @@ describe("serve()'s per-tenant routing reads what it verified and serves what it
   it("compiles a tenant's gateway against the manifest the registry is serving, and refuses a stranded one", () => {
     const at = src.indexOf("ensureServing(tenantId, tenantManifest)");
     expect(at).toBeGreaterThan(-1);
-    const after = src.slice(at, at + 1500);
-    expect(after).toMatch(/if \(serving\.kind === "stranded"\) \{\s*throw new TenantSchemaStranded\(/);
+    const after = src.slice(at, at + 4000);
+    expect(after).toMatch(/if \(schemaServing\.kind === "stranded"\) \{\s*throw new TenantSchemaStranded\(/);
     expect(after).toMatch(/manifest:\s*served,/);
-    expect(after).toMatch(/store:\s*tenantStoreFor\(served\)/);
+    // `served` and never `tenantManifest`, including for a company served an industry pack (ADR-0523).
+    expect(after).toMatch(/:\s*tenantStoreFor\(served\)/);
+    expect(after).not.toMatch(/tenantStoreFor\(tenantManifest\)/);
   });
 
   it("re-applies on an activation without dropping the store being served", () => {

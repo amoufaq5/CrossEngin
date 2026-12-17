@@ -88,6 +88,14 @@ export interface AgentRoutesContext {
   /** The manifest whose roles, permissions and entities an agent's policy is checked against. */
   readonly manifest: Manifest;
   readonly operations: ReadonlyMap<string, AgentOperation>;
+  /**
+   * The manifest a company is served, where it is not `manifest` (ADR-0523, closing ADR-0501's open
+   * question): a company assigned an industry pack is served the pack, so its agents are checked
+   * against the pack's roles, permissions and entities. Absent, or answering `null`, uses `manifest`.
+   */
+  readonly servedFor?: (
+    tenantId: string,
+  ) => Promise<{ readonly manifest: Manifest; readonly operations: ReadonlyMap<string, AgentOperation> } | null>;
   readonly audit: AgentAuditor;
   readonly now?: () => Date;
   readonly newId?: () => string;
@@ -102,6 +110,15 @@ function json(status: number, body: unknown, headers?: Readonly<Record<string, s
 
 function refuse(status: number, error: string, detail: string): HandlerOutput {
   return json(status, { error, detail });
+}
+
+/** What a company's agents are checked against: what it is served, else the deployment's manifest. */
+async function servedTo(
+  ctx: AgentRoutesContext,
+  tenantId: string,
+): Promise<Pick<AgentRoutesContext, "manifest" | "operations">> {
+  const served = ctx.servedFor === undefined ? null : await ctx.servedFor(tenantId);
+  return served ?? { manifest: ctx.manifest, operations: ctx.operations };
 }
 
 function rolesOf(ctx: AgentRoutesContext, principal: ResolvedPrincipal | null): readonly string[] {
@@ -314,7 +331,7 @@ export function buildAgentRoutes(ctx: AgentRoutesContext): readonly ExtraGateway
     if (!a.ok) return a.output;
     const body = CreateBody.safeParse(parsedBody ?? {});
     if (!body.success) return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
-    const checked = checkAgentPolicy(ctx, a.roles, body.data);
+    const checked = checkAgentPolicy(await servedTo(ctx, a.tenantId), a.roles, body.data);
     if (!checked.ok) return refuse(422, checked.error, checked.detail);
     const agentId = newId();
     const minted = mintAgentToken(a.tenantId, agentId);
@@ -349,7 +366,7 @@ export function buildAgentRoutes(ctx: AgentRoutesContext): readonly ExtraGateway
     if (agent === null) return refuse(404, "agent_not_found", "no such agent");
     return json(200, {
       agent: agentView(agent),
-      autonomy: agentAutonomyTable(ctx.operations, new Set(agent.automaticWrites)),
+      autonomy: agentAutonomyTable((await servedTo(ctx, a.tenantId)).operations, new Set(agent.automaticWrites)),
     });
   };
 
@@ -360,7 +377,7 @@ export function buildAgentRoutes(ctx: AgentRoutesContext): readonly ExtraGateway
     if (agentId === null) return refuse(404, "agent_not_found", "no such agent");
     const body = PolicyBody.safeParse(parsedBody ?? {});
     if (!body.success) return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
-    const checked = checkAgentPolicy(ctx, a.roles, body.data);
+    const checked = checkAgentPolicy(await servedTo(ctx, a.tenantId), a.roles, body.data);
     if (!checked.ok) return refuse(422, checked.error, checked.detail);
     const existing = await ctx.store.get(a.tenantId, agentId);
     if (existing === null) return refuse(404, "agent_not_found", "no such agent");
@@ -427,7 +444,7 @@ export function buildAgentRoutes(ctx: AgentRoutesContext): readonly ExtraGateway
       name: policyNow.name,
       roles: policyNow.roles,
       automaticWrites: [...policyNow.automaticWrites].sort(),
-      autonomy: agentAutonomyTable(ctx.operations, policyNow.automaticWrites),
+      autonomy: agentAutonomyTable((await servedTo(ctx, principal.tenantId)).operations, policyNow.automaticWrites),
     });
   };
 

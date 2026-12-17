@@ -1298,8 +1298,13 @@ export async function designManifest(opts: {
 
 export function buildDesignDesigner(opts: {
   provider: DesignCompletionProvider;
-  /** The pack every design from this designer extends, or `null`. See `designManifest`. */
-  parentPack: DesignParentPack | null;
+  /**
+   * The pack every design from this designer extends, or `null`. See `designManifest`. A function
+   * when the parent differs by company (ADR-0523): a company assigned an industry pack extends its
+   * pack, every other company the deployment's manifest, and the prompt has to name the one the
+   * company's gateway will permit.
+   */
+  parentPack: DesignParentPack | null | ((tenantId: string) => Promise<DesignParentPack | null>);
   /**
    * Maps a tenant to the opaque pseudonym its provider requests carry (ADR-0456), or `null` when
    * the deployment has no source for one — in which case no tenant identifier is sent at all.
@@ -1338,7 +1343,8 @@ export function buildDesignDesigner(opts: {
       provider: opts.provider,
       description: input.description,
       tenantId: input.tenantId,
-      parentPack: opts.parentPack,
+      parentPack:
+        typeof opts.parentPack === "function" ? await opts.parentPack(input.tenantId) : opts.parentPack,
       ...(opts.tenantPseudonymFor !== null
         ? { tenantPseudonym: opts.tenantPseudonymFor(input.tenantId) }
         : {}),

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { AccountCodePicker } from "@/components/AccountCodePicker";
 import { RefusalNotice } from "@/components/RefusalNotice";
 import { ACCOUNT_CODE_FIELDS, buildFinance, unmanagedFinance } from "@/lib/finance-settings";
+import { OwnIndustryPack } from "@/components/OwnIndustryPack";
 import { getSettings, putSettings } from "@/lib/api";
 
 interface NumberingRow {
@@ -187,6 +188,7 @@ export default function SettingsPage() {
         <p className="mt-1 text-sm text-ink-muted">
           Company profile, regional defaults, finance &amp; tax posture, feature toggles, and document numbering.
         </p>
+        <OwnIndustryPack />
       </header>
 
       {loading ? (

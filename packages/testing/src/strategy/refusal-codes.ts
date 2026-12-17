@@ -306,6 +306,22 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [{ kind: "forwarded", reason: "a write guard's block, whose codes are the guards' own literal and declared sites" }],
   },
+  [`${SERVER}/industry-pack-gate.ts::INDUSTRY_PACK_LAPSED_ERROR`]: {
+    occurrences: 1,
+    sources: [{ kind: "vocabulary", file: `${SERVER}/industry-pack-gate.ts`, constant: "INDUSTRY_PACK_LAPSED_ERROR", take: "members" }],
+  },
+  [`${SERVER}/industry-pack-routes.ts::result.error`]: {
+    occurrences: 1,
+    sources: [{ kind: "vocabulary", file: `${SERVER}/industry-packs.ts`, constant: "INDUSTRY_PACK_REFUSALS", take: "keys" }],
+  },
+  [`${SERVER}/industry-pack-service.ts::error`]: {
+    occurrences: 1,
+    sources: [{ kind: "helper_argument", callee: "refusal", argument: 0, files: [`${SERVER}/industry-pack-service.ts`] }],
+  },
+  [`${SERVER}/industry-packs.ts::error`]: {
+    occurrences: 2,
+    sources: [{ kind: "helper_argument", callee: "refused", argument: 0, files: [`${SERVER}/industry-packs.ts`] }],
+  },
   [`${RUNTIME}/inventory.ts::error`]: {
     occurrences: 1,
     sources: [{ kind: "helper_argument", callee: "refusal", argument: 0, files: [`${RUNTIME}/inventory.ts`] }],

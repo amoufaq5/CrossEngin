@@ -693,7 +693,8 @@ describe("the real workspace", () => {
     // reference (SET NULL would contradict that table's decision pairing check). 101 since ADR-0490
     // added the two single sign-on tables, both of which are the tenant's own data. 102 since
     // ADR-0501 added `meta.agents`, a tenant's own workers, and ADR-0502 their proposals and runs.
-    expect(byTarget.get("meta.tenants.id")).toBe(104);
+    // 105 since ADR-0523 added `meta.tenant_industry_packs`, which pack a company is served.
+    expect(byTarget.get("meta.tenants.id")).toBe(105);
     // 96 and not 97 since ADR-0370 dropped `notification_templates.approved_by`'s, which is this
     // assertion doing its job rather than a figure to carry: the edit that removed the reference
     // failed here, naming the count, before anything else in the sweep noticed. 96: ADR-0490 added

@@ -472,8 +472,10 @@ describe("policy role canonicalization", () => {
     // INSERT-pairing rule skips it — the same escape `gdpr_deletion_requests`,
     // `tenant_lifecycle_events` and `tenant_tombstones` already take on a NOT NULL `tenant_id`.
     // **108 since the M-01 slice**: six `_no_tenant_delete` fences on tables the erasure does not
-    // retain and a tenant must still not destroy (`tenantUndeletableRecord`).
-    expect(narrowed).toBe(108);
+    // retain and a tenant must still not destroy (`tenantUndeletableRecord`). **109 since ADR-0523**:
+    // `tenant_industry_packs_platform_activation_read`, the activation poller's read of which pack each
+    // company is served, on ADR-0409's grant and with no `INSERT` arm, for the reason above.
+    expect(narrowed).toBe(109);
   });
 });
 

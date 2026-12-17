@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**88 packages + 3 apps, 152 meta-schema tables, 25,820 tests**, all green, no
+**88 packages + 3 apps, 153 meta-schema tables, 25,820 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (all 90 members
@@ -4088,7 +4088,7 @@ packages exist at only one layer, noted below where that is true.
 ### Substrate (the kernel itself)
 
 - **`kernel`** — the meta-schema and manifest compiler. Four areas: `bootstrap/`
-  (`META_TABLES`, the catalog of **152** platform Postgres tables, plus deterministic DDL
+  (`META_TABLES`, the catalog of **153** platform Postgres tables, plus deterministic DDL
   emit), `ddl/` (the DDL *vocabulary* — `resolvedFields`, field→Postgres types, built-in
   traits, column naming, default rendering, identifier quoting, structural entity diff;
   it does **not** emit entity tables, `operate-runtime-pg` does — ADR-0284),
@@ -8762,12 +8762,12 @@ Recurring patterns enforced by zod `superRefine`:
 
 ## Meta-schema
 
-`packages/kernel/src/bootstrap/meta-schema.ts` is the central catalog of **152**
+`packages/kernel/src/bootstrap/meta-schema.ts` is the central catalog of **153**
 platform-level Postgres tables. Each new package adds tables there and updates
 `meta-schema.test.ts` (count, sorted expected-names list, column assertions).
 
 **A fresh database holds one more table than the catalog does**, and it is not a stale count:
-`information_schema` reports 153 `meta` base tables against `META_TABLES`' 152, because
+`information_schema` reports 154 `meta` base tables against `META_TABLES`' 153, because
 `_meta_migrations` is created by `kernel-pg`'s applier for its own per-statement hash bookkeeping and
 is deliberately not emitted from the catalog. Verified. Count the catalog, not the database.
 
@@ -16718,6 +16718,28 @@ on the first array field in any pack; arrays are excluded now. Verified live on 
 upgrade. Open: per-lot balances, the work-order job on tracked items, and an agent that cannot be
 limited to some movement types.
 
+**An industry pack is sold to one company on a shared server (ADR-0523).** `--industry-packs` (on in
+the compose) makes the vertical packs per-company add-ons to the deployment's manifest. A company holds
+at most one, in `meta.tenant_industry_packs` (153rd table: `active` / `lapsed` / `removed`, source
+`operator` or `billing`, a revision, erased with the company), changed through
+`buildIndustryPackService` — **the billing seam** — or the platform routes
+`GET|PUT /v1/platform/tenants/{id}/industry-pack` and `POST …/remove`, each change audited before it is
+written. The catalog is derived: a pack is sellable iff its ancestry contains the deployment's slug.
+Assignment is refused while the company holds records in an entity the pack redefines (retail and
+grocery `SalesOrder`, construction `WorkOrder`/`Project`) and for a pack declaring `phi`/`regulated`
+fields the deployment cannot encrypt (healthcare and government on the shipped `--store pg`, unless
+`--allow-plaintext-phi`; on `pg-columns` the column secret is now kept for packs even when the
+deployment's own manifest has no PHI). Removal never deletes: with nothing in the pack's own entities it
+detaches, otherwise it **lapses** — readable, writes refused `409 industry_pack_lapsed`. On `pg` nothing
+moves; on `pg-columns` the company's records move to and from its own schema in the assignment's
+transaction. One resolver (`tenant-serving.ts`) answers what a company is served and what its design may
+extend, read by the gateway cache, lineage, activation check, designer, design diff, role directory and
+agent management; the activation watermark includes the assignments. **Found live**: the tenant routes'
+UUID pattern was anchored and `InMemoryRouteRegistry` splices patterns mid-regex, so they all 404'd
+while the handler tests passed. Verified live on both stores as `crossengin_app` across two replicas.
+Open: jobs and the starter-chart route still read the deployment's manifest, the lapsed 409 is
+undeclared in the API description, and one pack per company.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -16741,7 +16763,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 516 records; 437 Accepted, 79 Proposed (the
+title or status change cannot drift. 517 records; 438 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

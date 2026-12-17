@@ -403,6 +403,12 @@ export interface ActiveManifestSourceLike {
 export interface DiffLineageLike {
   readonly deploymentManifest: Record<string, unknown>;
   resolve(manifest: Record<string, unknown>): Promise<Record<string, unknown>>;
+  /**
+   * The lineage for one company, where it differs from this one (ADR-0523): a company assigned an
+   * industry pack resolves its designs against the pack and is served the pack today, so its first
+   * design is compared against the pack rather than against the deployment's manifest.
+   */
+  readonly forTenant?: (tenantId: string) => Promise<DiffLineageLike>;
 }
 
 /**
@@ -517,6 +523,14 @@ export async function diffFragment(
     return { diff: { ...diffManifests(null, next), baseline: "unreadable" } };
   }
   if (lineage === undefined) return { diff: diffManifests(active, next) };
+  if (lineage.forTenant !== undefined) {
+    try {
+      lineage = await lineage.forTenant(tenantId);
+    } catch {
+      // The tenant's served pack cannot be named (an assignment this deployment does not serve):
+      // the gateway refuses the tenant, and the diff says the lineage cannot be composed below.
+    }
+  }
 
   // Both sides are compared at the same level of composition or not at all: a stored manifest
   // against a composed one reads every inherited entity, relation and grant as added or removed

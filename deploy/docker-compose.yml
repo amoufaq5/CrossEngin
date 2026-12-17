@@ -411,6 +411,13 @@ services:
       - --scheme
       - https
       - --platform-admin
+      # Industry packs per company (ADR-0523): retail, grocery, healthcare, construction, education and
+      # government are sold as add-ons to ERP Core on this one server. A platform operator assigns one
+      # to a company on its tenant page (or billing does), and that company is then served the pack's
+      # entities and roles while every other company keeps ERP Core. Removing a pack never deletes a
+      # record: with records in the pack's entities it lapses and they stay readable. The boot
+      # `[industry-packs]` line names the packs this deployment can assign.
+      - --industry-packs
       # Mounts POST /v1/platform/users — provision a principal, grant it a membership in a tenant,
       # retire it. Without it there is no route that creates the user `set-credential` sets a
       # password on, so the documented first-user step below could not be carried out at all: the

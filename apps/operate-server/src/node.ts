@@ -33,13 +33,7 @@ import {
   type CheckAdmissionSurvey,
 } from "@crossengin/kernel-pg";
 import { META_TABLES } from "@crossengin/kernel/bootstrap";
-import {
-  ManifestSchema,
-  dataSubjectIdentifiers,
-  producibleEntityEventNames,
-  resolveManifest,
-  type Manifest,
-} from "@crossengin/kernel/manifest";
+import { dataSubjectIdentifiers, producibleEntityEventNames, type Manifest } from "@crossengin/kernel/manifest";
 import {
   InMemoryEntityStore,
   InMemorySequenceAllocator,
@@ -124,7 +118,13 @@ import {
   readLimitedBody,
   resolveMaxRequestBodyBytes,
 } from "./request-body-limit.js";
-import { loadBuiltinPack, loadManifestFromJson } from "./manifest-source.js";
+import {
+  BUILTIN_PACK_NAMES,
+  builtinPackAncestry,
+  builtinPackSlug,
+  loadBuiltinPack,
+  loadManifestFromJson,
+} from "./manifest-source.js";
 import {
   isDanglingLinkPruner,
   relationPairsFromManifest,
@@ -630,9 +630,26 @@ import { buildTenantManifestLineage } from "./tenant-manifest-lineage.js";
 import {
   ManifestActivationPoller,
   PostgresActivationWatermarkSource,
+  combinedWatermarkSource,
 } from "./manifest-activation-poller.js";
 import { DEFAULT_AI_DESIGN_MAX_USD_PER_MONTH, buildAiDesignBudget } from "./ai-design-budget.js";
 import { buildActivationCheck } from "./activation-check.js";
+import {
+  INDUSTRY_PACK_CHANGED_OPERATION,
+  buildIndustryPackCatalog,
+  formatIndustryPackCatalog,
+  type IndustryPackCatalog,
+} from "./industry-packs.js";
+import { PostgresIndustryPackStore } from "./industry-pack-store.js";
+import {
+  columnIndustryPackStorage,
+  documentIndustryPackStorage,
+  requireColumnStorage,
+  type IndustryPackStorage,
+} from "./industry-pack-storage.js";
+import { buildIndustryPackService, type IndustryPackService } from "./industry-pack-service.js";
+import { buildIndustryPackRoutes } from "./industry-pack-routes.js";
+import { buildTenantServingResolver, type TenantServingResolver } from "./tenant-serving.js";
 import { AiModelPriceInvalid, decideAiDesignPricing, parseDeclaredModelPrice } from "./ai-design-pricing.js";
 import { buildAiProviderResidencyGate, formatAiProviderResidency } from "./ai-provider-residency.js";
 import { PostgresDesignJobStore } from "./design-jobs.js";
@@ -699,7 +716,7 @@ import {
 } from "./integrity-verdict-store.js";
 import { assessManifestRisk } from "./design-review.js";
 import { projectManifestView } from "./manifest-view.js";
-import { buildDiffLineage, diffManifests } from "./manifest-diff.js";
+import { buildDiffLineage, diffManifests, type DiffLineage } from "./manifest-diff.js";
 import { enrolNewProposalsForReview } from "./review-enrolment.js";
 import { buildDesignDecisionDispatch } from "./design-notifications.js";
 import { PostgresNotificationStore } from "./notification-store.js";
@@ -1114,8 +1131,22 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
   // PHI" on the record and throw immediately after: the very shape of defect this increment
   // closes, one layer in. Built once and shared, so the per-tenant derivation is cached across
   // every store that needs it rather than once per store.
+  // Industry packs (ADR-0523): on the column store a company may be given a pack that declares
+  // phi/regulated fields even when the deployment's own manifest declares none, so a set secret is
+  // kept for them rather than reported unused. Without it such a pack is listed unassignable.
+  const keptForIndustryPacks =
+    phiDecision.verdict === "no_phi" &&
+    options.industryPacks &&
+    options.store === "pg-columns" &&
+    rawSecret.trim().length > 0;
   const derivedColumnKey =
-    phiDecision.verdict === "encrypted" ? buildColumnKeySource(rawSecret) : undefined;
+    phiDecision.verdict === "encrypted" || keptForIndustryPacks ? buildColumnKeySource(rawSecret) : undefined;
+  if (keptForIndustryPacks) {
+    console.info(
+      `[phi] ${COLUMN_ENCRYPTION_SECRET_VAR} is kept for industry packs: a company given one that declares ` +
+        "phi/regulated fields has them encrypted in its own schema with a key derived per company",
+    );
+  }
   if (phiDecision.fields.length > 0) {
     // Said at boot either way, including when it is fine: "this deployment encrypts PHI" and
     // "this deployment stores PHI in the clear because it was told to" are the two facts an
@@ -3041,6 +3072,137 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       adminRoles: options.notificationAdminRoles,
     });
   }
+  // ---- Industry packs per company (ADR-0523) -------------------------------------------------
+  // One answer to "what is this company served", read by the gateway cache, the role directory, the
+  // activation check, the designer's parent, the design diff and agent management. With no
+  // `--industry-packs` the catalog is null and every company is served exactly as before.
+  const industryPackCatalog: IndustryPackCatalog | null = options.industryPacks
+    ? await buildIndustryPackCatalog({
+        deploymentManifest: manifest,
+        aliases: BUILTIN_PACK_NAMES,
+        slugOf: builtinPackSlug,
+        ancestryOf: builtinPackAncestry,
+        load: loadBuiltinPack,
+        // A pack is held to the PHI decision the deployment's own manifest was held to at boot.
+        cannotServe: (_alias, packManifest) => {
+          const decision = decidePhiStorage({
+            store: options.store,
+            phiFields: surveyPhiFields(packManifest),
+            secretPresent: columnKey !== undefined,
+            allowPlaintextPhi: options.allowPlaintextPhi,
+          });
+          if (decision.mayServe) return null;
+          return (
+            `it declares ${decision.fields.length.toString()} phi/regulated field(s) ` +
+            `(${decision.fields.map((f) => `${f.entity}.${f.field}`).join(", ")}) that this deployment cannot ` +
+            (options.store === "pg-columns"
+              ? `encrypt: set ${COLUMN_ENCRYPTION_SECRET_VAR}`
+              : `store encrypted: serve --store pg-columns with ${COLUMN_ENCRYPTION_SECRET_VAR}, or pass --allow-plaintext-phi`)
+          );
+        },
+      })
+    : null;
+  const industryPackStore =
+    industryPackCatalog !== null && conn !== undefined ? new PostgresIndustryPackStore(conn, schemaOpt) : null;
+  const tenantServing: TenantServingResolver = buildTenantServingResolver({
+    deploymentManifest: manifest,
+    deploymentLineage: tenantLineage,
+    catalog: industryPackCatalog,
+    assignments: industryPackStore,
+    designs: options.perTenantManifests ? manifestStore : null,
+  });
+  // The design diff's lineage, per company where packs are sold: a company served a pack is compared
+  // against the pack, and its designs resolve against it.
+  const tenantDiffLineage: DiffLineage = {
+    ...buildDiffLineage(manifest, tenantLineage.registry),
+    ...(industryPackCatalog !== null
+      ? {
+          forTenant: async (tenantId: string): Promise<DiffLineage> => {
+            const serving = await tenantServing.servingFor(tenantId);
+            const pack = serving.pack === null ? undefined : industryPackCatalog.packs.get(serving.pack.alias);
+            return buildDiffLineage(pack?.manifest ?? manifest, serving.lineage.registry);
+          },
+        }
+      : {}),
+  };
+  // The seam billing calls (ADR-0523) is `industryPackService` inside this block:
+  // `industryPackService.assign(tenantId, "erp-retail", {source: "billing", personId: null, reason})`
+  // when a company buys the add-on, and `industryPackService.remove(tenantId, {source: "billing", …})`
+  // when the add-on line goes. It exists only when this deployment sells packs (`--industry-packs`).
+  if (industryPackCatalog !== null && industryPackStore !== null && conn !== undefined) {
+    const packConn = conn;
+    const designs = manifestStore;
+    // The column store's registry is built with the per-tenant gateways further down; the storage
+    // reads it when a change is made, by which time it exists.
+    const columnStorage = (): IndustryPackStorage | null =>
+      tenantStoreRegistry === null
+        ? null
+        : columnIndustryPackStorage({
+            conn: packConn,
+            bootSchema: bootErasureSchema,
+            deploymentManifest: manifest,
+            registry: tenantStoreRegistry,
+          });
+    const documentStorage = documentIndustryPackStorage(packConn, schemaOpt);
+    const storage: IndustryPackStorage =
+      store instanceof ColumnMappedEntityStore
+        ? {
+            kind: "column",
+            heldRecords: (t, r, e) => requireColumnStorage(columnStorage()).heldRecords(t, r, e),
+            prepare: (t, r) => requireColumnStorage(columnStorage()).prepare(t, r),
+            relocateWithin: (tx, t, f, to) => requireColumnStorage(columnStorage()).relocateWithin(tx, t, f, to),
+            sweep: (t, m) => requireColumnStorage(columnStorage()).sweep(t, m),
+          }
+        : documentStorage;
+    const tenants = new PostgresTenantStore(packConn);
+    const industryPackService: IndustryPackService = buildIndustryPackService({
+      catalog: industryPackCatalog,
+      store: industryPackStore,
+      conn: packConn,
+      storage,
+      tenantStatus: async (tenantId) => (await tenants.getById(tenantId))?.status ?? null,
+      activeDesign: (tenantId) => (designs === null ? Promise.resolve(null) : designs.activeManifestFor(tenantId)),
+      record: async (event) => {
+        await requireEmitter("--industry-packs").emit(
+          auditEntry({
+            id: randomUUID(),
+            tenantId: event.tenantId,
+            occurredAt: event.at,
+            operation: INDUSTRY_PACK_CHANGED_OPERATION,
+            entity: "Tenant",
+            entityId: event.tenantId,
+            actor:
+              event.actor.personId !== null
+                ? auditActor({ userId: event.actor.personId })
+                : auditActor({ kind: "system" }),
+            after: {
+              outcome: event.outcome,
+              pack: event.pack,
+              fromStatus: event.fromStatus,
+              toStatus: event.toStatus,
+              source: event.actor.source,
+              held: event.held,
+            },
+            reason: event.actor.reason,
+          }),
+        );
+      },
+      onChanged: (tenantId) => {
+        gatewayCache?.invalidate(tenantId);
+        tenantStoreRegistry?.forgetApplication(tenantId);
+      },
+    });
+    extraRouteList.push(
+      ...buildIndustryPackRoutes({
+        service: industryPackService,
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        operatorRoles: new Set(options.platformAdminRoles),
+        tenantAdminRoles: new Set(options.adminRoles),
+      }),
+    );
+    for (const line of formatIndustryPackCatalog(industryPackCatalog, storage.kind)) console.info(`[industry-packs] ${line}`);
+  }
+  // ---- end industry packs ------------------------------------------------------------------------
   // Platform design-review queue: /v1/platform/design-reviews lets an operator triage AI-generated
   // proposals across every tenant (with an automated risk report) before they can go live. The
   // cross-tenant reads run under the explicit, transaction-scoped `app.platform_review` grant.
@@ -4117,6 +4279,18 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
         manifest,
         operations: agentOperations,
+        // A company served an industry pack has its agents checked against the pack (ADR-0523,
+        // closing ADR-0501's open question): the deployment's manifest does not declare its roles.
+        ...(industryPackCatalog !== null
+          ? {
+              servedFor: async (tenantId: string) => {
+                const served = await tenantServing.effectiveManifestFor(tenantId);
+                return served === null
+                  ? null
+                  : { manifest: served, operations: agentOperationIndex(manifestRouteSpecs(served)) };
+              },
+            }
+          : {}),
         // Recorded before each change; `emit` throwing is the refusal the route turns into a 503.
         audit: async (event): Promise<void> => {
           await requireEmitter("--agent-admin-role").emit(
@@ -4301,34 +4475,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // naming a role the tenant's own pack declares perfectly well is a remedy that cannot
           // work, which ADR-0334 ranks below saying nothing.
           roleDirectory: async (tenantId: string): Promise<ReadonlySet<string> | null> => {
-            const manifests = manifestStore;
-            // Without per-tenant manifests every tenant is served this one, so the boot set is
+            // Without per-tenant serving every tenant is served this one, so the boot set is
             // authoritative for all of them — no store read, and the common case pays nothing.
-            if (!options.perTenantManifests || manifests === null) return manifestRoleNames;
-            const stored = await manifests.activeManifestFor(tenantId);
-            // No activated manifest means this tenant falls back to the boot one, which is the same
-            // answer `TenantGatewayCache.serverFor` gives for a `null` source read.
-            if (stored === null) return manifestRoleNames;
-            const parsed = ManifestSchema.safeParse(stored);
-            // An unparseable stored manifest is one the cache will refuse to build anyway, so the
-            // tenant is served nothing and no role set describes them.
-            if (!parsed.success) return null;
-            // A stored manifest that extends a lineage contributes roles its own `roles` does not
-            // hold, so the set has to be read off the RESOLVED manifest. This arm used to return
-            // `null` here, on the stated premise that "resolving that lineage is the gateway
-            // cache's job" — and that premise was false: the cache did not resolve anything
-            // either, so `meta.extends` was parsed and never followed anywhere (ADR-0368). It is
-            // true now, and the agreement is structural rather than asserted: both readers take
-            // `tenantLineage`, the same object, so one stored manifest cannot resolve two ways.
-            //
-            // A resolution failure still answers `null` and does not propagate. `null` is the
-            // claim *this process cannot name the set this tenant is served*, which is exactly
-            // right for a manifest the cache is about to refuse to build — and a throw here would
-            // surface as a failed membership grant rather than as the warning the directory exists
-            // to produce.
+            if (!options.perTenantManifests) return manifestRoleNames;
+            // The served manifest, resolved, from the same resolver the gateway cache builds with
+            // (ADR-0523): a company assigned an industry pack is served the pack's roles, and a
+            // warning naming `store_manager` as undeclared for a retail company would be a remedy
+            // that cannot work. `null` — an unparseable or unresolvable stored design — is the claim
+            // *this process cannot name the set this tenant is served*, which the cache will refuse
+            // to build anyway (ADR-0368); a throw here would surface as a failed membership grant
+            // rather than as the warning the directory exists to produce.
             try {
-              const resolved = await resolveManifest(parsed.data, { registry: tenantLineage.registry });
-              return new Set(Object.keys(resolved.roles ?? {}));
+              const served = await tenantServing.effectiveManifestFor(tenantId);
+              return served === null ? null : new Set(Object.keys(served.roles ?? {}));
             } catch {
               return null;
             }
@@ -4790,7 +4949,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ? {
               diffManifests,
               activeManifests: manifestStore,
-              diffLineage: buildDiffLineage(manifest, tenantLineage.registry),
+              diffLineage: tenantDiffLineage,
               // The diff in plain language, said from the diff above (ADR-0494).
               summarizeChanges: reviewerChangeSummary,
             }
@@ -5074,13 +5233,20 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             // nothing resolves. `entityNames` comes off the resolved boot manifest, so it is the
             // real set a design may not redeclare — redeclaring one without `overrides: true`
             // raises `UndeclaredEntityOverrideError` at resolution and refuses the activation.
-            parentPack: {
-              slug: manifest.meta.slug,
-              // `?? []` and not a non-null assertion: `ManifestSchema.entities` is `.optional()`,
-              // and `[]` is the honest claim here — a parent declaring no entity forbids the model
-              // nothing, which is exactly what a design against an empty pack should be told.
-              entityNames: (manifest.entities ?? []).map((e) => e.name),
-            },
+            //
+            // Per company with industry packs (ADR-0523): a company given a pack extends its pack,
+            // and the prompt names the pack's slug and entities, because the gateway permits that
+            // parent and only that one.
+            parentPack:
+              industryPackCatalog !== null
+                ? (tenantId: string) => tenantServing.parentPackFor(tenantId)
+                : {
+                    slug: manifest.meta.slug,
+                    // `?? []` and not a non-null assertion: `ManifestSchema.entities` is `.optional()`,
+                    // and `[]` is the honest claim here — a parent declaring no entity forbids the
+                    // model nothing, which is exactly what a design against an empty pack should be told.
+                    entityNames: (manifest.entities ?? []).map((e) => e.name),
+                  },
           })
         : null;
     if (providerBuild === null) {
@@ -5241,7 +5407,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // summary's facts on a person's request, recorded before it is served. Mounted whether or not
     // there is a provider, so an ask on a deployment without one is a named 503 rather than a 404.
     {
-      const narrativeLineage = buildDiffLineage(manifest, tenantLineage.registry);
+      const narrativeLineage = tenantDiffLineage;
       const proposals = manifestStore;
       const reviews = reviewStore;
       const narrativeContext = {
@@ -5291,7 +5457,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // The same lineage, ABAC layer and sealing mode the gateway cache builds with, so a
         // proposal refused here is one that cache would have refused after activation (ADR-0470).
         activationCheck: buildActivationCheck({
-          lineage: tenantLineage,
+          // The company's own lineage (ADR-0523): a company given a pack may extend the pack, and only it.
+          lineage: (tenantId) => tenantServing.lineageFor(tenantId),
           abac:
             abac === undefined
               ? null
@@ -5302,7 +5469,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         projectSchema: projectManifestView,
         diffManifests,
         activeManifests: manifestStore,
-        diffLineage: buildDiffLineage(manifest, tenantLineage.registry),
+        diffLineage: tenantDiffLineage,
         summarizeChanges: tenantChangeSummary,
         ...(budget !== undefined ? { budget } : {}),
         ...(providerAdmission !== undefined ? { providerAdmission } : {}),
@@ -7439,11 +7606,31 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             fallback: jsonbStore,
             encryptedEntities: encryptedEntityNames(tenantManifest),
           });
+    // One document store per served pack, enforcing that pack's references and unique fields over
+    // the same `operate_entity_records` rows (ADR-0423's integrity, for the manifest actually served).
+    const packDocumentStores = new Map<string, EntityStore>();
+    // Keyed by the pack and built from the catalog's manifest, never from the one being compiled: a
+    // company's design over the pack must not become the next retail company's integrity plan.
+    const packDocumentStore = (pack: string): EntityStore => {
+      const existing = packDocumentStores.get(pack);
+      if (existing !== undefined) return existing;
+      const packManifest = industryPackCatalog?.packs.get(pack)?.manifest;
+      const created =
+        conn === undefined || packManifest === undefined
+          ? jsonbStore
+          : new PostgresEntityStore(conn, {
+              ...schemaOpt,
+              manifest: packManifest,
+              enforceReferences: !options.allowDanglingReferences,
+            });
+      packDocumentStores.set(pack, created);
+      return created;
+    };
     gatewayCache = new TenantGatewayCache({
-      source: manifestStore,
-      // The same object `roleDirectory` reads, so the set a membership warning names and the set
-      // the tenant is actually served are one resolution rather than two.
-      lineage: tenantLineage,
+      // The same resolver `roleDirectory` reads, so the set a membership warning names and the set
+      // the tenant is actually served are one resolution rather than two — and, with industry packs
+      // (ADR-0523), so a company given a pack is compiled from the pack, or from its design over it.
+      serving: tenantServing,
       // Tenant gateways mirror the default server's cross-cutting wiring — extra routes (AI
       // design, platform admin), the subscription gate, the residency guard, the per-request
       // observer chain (SLO burn/latency, usage metering, audit chain), write effects and job
@@ -7463,7 +7650,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // *not* a comment to keep in step by hand — `node.test.ts` compares this literal against
       // `BuildOperateHttpServerOptions` field by field, so a fifth exception has to declare
       // itself with a reason rather than arriving in prose.
-      build: async (tenantManifest, tenantId): Promise<OperateHttpServer> => {
+      build: async (tenantManifest, tenantId, serving): Promise<OperateHttpServer> => {
         // Provision before compiling, not on first request: `storeFor` is synchronous and does not
         // provision, so a gateway built before `ensure` resolved would route that tenant's very
         // first requests to the fallback store and then silently switch tables under them.
@@ -7481,16 +7668,53 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // fallback serving is a fact the tenant cannot see and the operator must be told.
         let servingKind: "applied" | "retained" | "refused" | null = null;
         if (tenantStoreRegistry !== null) {
-          const serving = await tenantStoreRegistry.ensureServing(tenantId, tenantManifest);
-          if (serving.kind === "stranded") {
-            throw new TenantSchemaStranded(tenantId, serving.application.schema);
+          const schemaServing = await tenantStoreRegistry.ensureServing(tenantId, tenantManifest);
+          if (schemaServing.kind === "stranded") {
+            throw new TenantSchemaStranded(tenantId, schemaServing.application.schema);
           }
-          served = serving.manifest;
-          servingKind = serving.kind;
+          served = schemaServing.manifest;
+          servingKind = schemaServing.kind;
+          // A company given an industry pack lives in its own schema (ADR-0523). A replica that had
+          // not yet noticed the assignment may have written its rows to the shared tables in the
+          // window before; they are moved here, before the gateway reads, rather than left where the
+          // company's gateway never looks. Reported and never thrown: a refused sweep leaves those
+          // rows where they are, which is no worse than not sweeping.
+          const pack = serving.pack === null ? undefined : industryPackCatalog?.packs.get(serving.pack.alias);
+          if (pack !== undefined && conn !== undefined && schemaServing.kind === "applied") {
+            try {
+              const swept = await columnIndustryPackStorage({
+                conn,
+                bootSchema: bootErasureSchema,
+                deploymentManifest: manifest,
+                registry: tenantStoreRegistry,
+              }).sweep(tenantId, pack.manifest);
+              if (swept !== null && swept.movedRows > 0) {
+                console.warn(
+                  `[industry-packs] tenant ${tenantId}: moved ${swept.movedRows.toString()} row(s) a stale gateway ` +
+                    "wrote to the shared tables into the company's own schema",
+                );
+              }
+            } catch (err) {
+              console.error(
+                `[industry-packs] tenant ${tenantId}: rows in the shared tables could not be moved to its own schema;` +
+                  ` they are kept where they are: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+          }
         }
         return buildOperateHttpServer({
           manifest: served,
-          store: tenantStoreFor(served),
+          store:
+            // On `--store pg` a company served a pack gets a document store that enforces the pack's
+            // references and unique fields (ADR-0523), over the same rows; every other company the
+            // shared one, as before.
+            tenantStoreRegistry === null && serving.pack !== null
+              ? packDocumentStore(serving.pack.alias)
+              : tenantStoreFor(served),
+          // A lapsed pack's contributed entities are read-only (ADR-0523).
+          ...(serving.readOnlyEntities.size > 0 && serving.pack !== null
+            ? { lapsedIndustryPack: { entities: serving.readOnlyEntities, pack: serving.pack.alias } }
+            : {}),
           ...(preAuthLimiter !== undefined ? { preAuthLimiter } : {}),
           // The deployment's, not the tenant's: the secret is one deployment secret and the key is
           // derived per tenant inside the sealer, so an activated manifest gets sealed cursors on
@@ -7716,7 +7940,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // than a single `query`; the tenant-count independence is unchanged.
     if (options.manifestRefreshMs !== null && conn !== undefined) {
       manifestPoller = new ManifestActivationPoller({
-        source: new PostgresActivationWatermarkSource(conn, schemaOpt),
+        // An industry-pack assignment changes what a company is served as surely as an activation,
+        // so the poller reads both (ADR-0523).
+        source:
+          industryPackStore === null
+            ? new PostgresActivationWatermarkSource(conn, schemaOpt)
+            : combinedWatermarkSource([
+                { label: "manifest", source: new PostgresActivationWatermarkSource(conn, schemaOpt) },
+                { label: "pack", source: { activationWatermarks: () => industryPackStore.watermarks() } },
+              ]),
         cache: gatewayCache,
         intervalMs: options.manifestRefreshMs,
         onInvalidated: (tenantId) => {

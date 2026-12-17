@@ -22,6 +22,7 @@ import type {
 // are called below, which is what makes the per-tenant survey possible. There is no cycle —
 // `cursor-encryption.ts` references `server.js` zero times.
 import { applyAgentAutonomyGate, agentOperationIndex } from "./agent-autonomy.js";
+import { applyLapsedPackGate, type LapsedPackGateOptions } from "./industry-pack-gate.js";
 import { withAgentCredentials, type AgentDirectory } from "./agent-identity.js";
 import {
   buildAgentProposalRoutes,
@@ -651,6 +652,11 @@ export interface BuildOperateHttpServerOptions {
    */
   readonly agents?: AgentDirectory;
   /**
+   * A lapsed industry pack's contributed entities, whose writes this gateway refuses (ADR-0523). Set
+   * only on a per-tenant gateway for a company whose pack was removed while it held those records.
+   */
+  readonly lapsedIndustryPack?: LapsedPackGateOptions;
+  /**
    * The approval inbox (ADR-0502). Its routes are built **per gateway**, because approving a proposal
    * runs it through this gateway's own handlers and is checked against this gateway's own manifest.
    */
@@ -1074,6 +1080,11 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
   };
   agentFactsCell.value = agentFacts;
+  // A lapsed pack's read-only retention (ADR-0523), inside the status and residency gates so a
+  // request they refuse is answered first, and outside nothing else that writes.
+  if (options.lapsedIndustryPack !== undefined) {
+    applyLapsedPackGate(gateway.handlers, gateway.routeSpecs, options.lapsedIndustryPack);
+  }
   bankDispatcherCell.value = agentFacts.dispatcher;
   if (options.tenantStatusGate !== undefined) {
     tenantStatusDeclaration = tenantStatusOpenApiDeclaration(

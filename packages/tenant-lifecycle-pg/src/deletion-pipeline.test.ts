@@ -700,8 +700,9 @@ describe("deleteTenantAtomically", () => {
     // is a tenant's row like any other, so the erasure that already walks this set destroys it, and
     // the crypto-shred is a consequence of the existing pipeline rather than a new step in it.
     // 99 since ADR-0490's two single sign-on tables, both erased with the tenant; 102 since
-    // ADR-0501/ADR-0502's agents, agent_proposals and agent_runs, which are the tenant's own.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(102);
+    // ADR-0501/ADR-0502's agents, agent_proposals and agent_runs, which are the tenant's own; 103
+    // since ADR-0523's `meta.tenant_industry_packs` (the assignment is the company's own row).
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(103);
     expect(out.erasedSharedTables.retainedTables).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 
@@ -1157,9 +1158,9 @@ describe("the boot-schema target seam", () => {
     );
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    // 102 catalogued plus the two handed over, in deletion order — the only list in which a boot
+    // 103 catalogued plus the two handed over, in deletion order — the only list in which a boot
     // target this tenant had no rows in is visible at all.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(104);
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(105);
     expect(out.erasedSharedTables.examinedTables.slice(0, 2)).toEqual([
       "public.encounter",
       "public.patient",
@@ -1299,7 +1300,7 @@ describe("the boot-schema target seam", () => {
     if (!out.ok) return;
     // Identical to what a deployment with no entity tables of its own always got: 97 catalogued
     // tables examined and a scope naming only the catalogued rows and the dropped schema's.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(102);
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(103);
     expect(out.stored.record.scope.tables).toEqual([
       "meta.operate_entity_records",
       "meta.operate_sequences",

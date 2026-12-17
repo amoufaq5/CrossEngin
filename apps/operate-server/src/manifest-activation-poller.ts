@@ -201,3 +201,28 @@ export class ManifestActivationPoller {
     this.opts.onInvalidated?.(tenantId, watermark);
   }
 }
+
+/**
+ * Several watermark sources read as one (ADR-0523): what a company is served is decided by its
+ * activated design *and* its industry-pack assignment, so a change to either must invalidate other
+ * replicas' cached gateways. Each tenant's watermark is the labelled values of every source naming
+ * it, so a change in any one moves the combined string, and a tenant leaving one source still has a
+ * combined watermark that changed.
+ */
+export function combinedWatermarkSource(
+  sources: ReadonlyArray<{ readonly label: string; readonly source: ActivationWatermarkSource }>,
+): ActivationWatermarkSource {
+  return {
+    async activationWatermarks() {
+      const parts = await Promise.all(sources.map(async (s) => [s.label, await s.source.activationWatermarks()] as const));
+      const out = new Map<string, string>();
+      for (const [label, map] of parts) {
+        for (const [tenantId, watermark] of map) {
+          const prior = out.get(tenantId);
+          out.set(tenantId, `${prior === undefined ? "" : `${prior}|`}${label}:${watermark}`);
+        }
+      }
+      return out;
+    },
+  };
+}
