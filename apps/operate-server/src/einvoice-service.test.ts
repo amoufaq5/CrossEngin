@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { parseXml, verifyZatcaStamp, decodeZatcaQr } from "@crossengin/einvoicing";
+import { parseXml, validatePintAeDocument, verifyZatcaStamp, decodeZatcaQr } from "@crossengin/einvoicing";
 import type { TenantSettings } from "@crossengin/operate-runtime";
 
 import type { FetchLike } from "./einvoice-clients.js";
@@ -293,6 +293,28 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
     await fetch(`${asp.url}/__control`, { method: "POST", body: JSON.stringify({ mode: "ok" }) });
     expect((await service.submit((await store.documentById(T2, doc.documentId))!)).status).toBe("accepted");
     expect(asp.state.received.filter((r) => r.status === 202)).toHaveLength(1);
+  });
+
+  it("carries a UAE invoice's notes as its document note, where a further charge names its original (ADR-0550)", async () => {
+    const T2 = "22222222-2222-4222-8222-222222222222";
+    const doc = await service.issue({
+      tenantId: T2,
+      sourceId: "ae-further",
+      records: {
+        invoice: invoice("ae-further", { currency: "AED", notes: "Further charge on INV-2026-ae1: freight" }),
+        lines: LINES,
+        account: AE_ACCOUNT,
+        taxCodes: new Map(),
+        original: null,
+        settings: AE_SETTINGS,
+        at: new Date("2026-12-16T09:00:00Z"),
+      },
+      createdBy: null,
+    });
+    expect(doc.documentType).toBe("invoice");
+    expect(doc.documentXml).toContain("<cbc:Note>Further charge on INV-2026-ae1: freight</cbc:Note>");
+    expect(doc.documentXml.indexOf("<cbc:InvoiceTypeCode>380<")).toBeLessThan(doc.documentXml.indexOf("<cbc:Note>"));
+    expect(validatePintAeDocument(parseXml(doc.documentXml))).toEqual([]);
   });
 
   it("refuses a UAE line with no classification", async () => {

@@ -59,6 +59,8 @@ export interface FakeEtaState {
   duplicateWindowMs: number;
   /** Submissions that should be accepted but answered with a dropped connection (a lost answer). */
   dropNextAnswers: number;
+  /** Cancellations that should take effect but be answered with a dropped connection (ADR-0550). */
+  dropNextCancelAnswers: number;
   readonly documents: Map<string, FakeEtaDocument>;
   /** Every submission POST, in arrival order. */
   readonly submissions: { readonly internalIds: readonly string[]; readonly status: number }[];
@@ -102,6 +104,7 @@ export async function startFakeEta(opts: {
     cancelWindowMs: 7 * 24 * 3_600_000,
     duplicateWindowMs: 10 * 60_000,
     dropNextAnswers: 0,
+    dropNextCancelAnswers: 0,
     documents: new Map(),
     submissions: [],
     tokensIssued: 0,
@@ -139,12 +142,13 @@ export async function startFakeEta(opts: {
       const url = new URL(req.url ?? "/", "http://fake");
       const text = await body(req);
       if (req.method === "POST" && url.pathname === "/__control") {
-        const c = JSON.parse(text) as Partial<Pick<FakeEtaState, "mode" | "validationReads" | "cancelWindowMs" | "duplicateWindowMs" | "dropNextAnswers">>;
+        const c = JSON.parse(text) as Partial<Pick<FakeEtaState, "mode" | "validationReads" | "cancelWindowMs" | "duplicateWindowMs" | "dropNextAnswers" | "dropNextCancelAnswers">>;
         if (c.mode !== undefined) state.mode = c.mode;
         if (c.validationReads !== undefined) state.validationReads = c.validationReads;
         if (c.cancelWindowMs !== undefined) state.cancelWindowMs = c.cancelWindowMs;
         if (c.duplicateWindowMs !== undefined) state.duplicateWindowMs = c.duplicateWindowMs;
         if (c.dropNextAnswers !== undefined) state.dropNextAnswers = c.dropNextAnswers;
+        if (c.dropNextCancelAnswers !== undefined) state.dropNextCancelAnswers = c.dropNextCancelAnswers;
         send(res, 200, { ok: true });
         return;
       }
@@ -287,6 +291,11 @@ export async function startFakeEta(opts: {
           return;
         }
         doc.status = "Cancelled";
+        if (state.dropNextCancelAnswers > 0) {
+          state.dropNextCancelAnswers -= 1;
+          res.destroy();
+          return;
+        }
         send(res, 200, {});
         return;
       }

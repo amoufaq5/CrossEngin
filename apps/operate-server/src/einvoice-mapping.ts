@@ -14,7 +14,7 @@ import {
 } from "@crossengin/einvoicing";
 import { parseDecimal, type TenantSettings } from "@crossengin/operate-runtime";
 
-import type { EinvoiceDocumentKind, EinvoiceDocumentType, EinvoiceJurisdiction } from "./einvoice-model.js";
+import { UAE_DEBIT_NOTE_REMEDY, type EinvoiceDocumentKind, type EinvoiceDocumentType, type EinvoiceJurisdiction } from "./einvoice-model.js";
 
 /**
  * From the ERP's own records to what an e-invoice states (ADR-0530, ADR-0531). Pure: every fact comes
@@ -220,14 +220,12 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
     }
   }
   if (type === "debit_note") {
-    // ADR-0539. A UAE debit note is not a document PINT AE's two types (invoice, credit note) can
-    // state, so it is refused by name rather than issued as an invoice that would read as a new sale.
+    // ADR-0539, ADR-0550. PINT AE 1.0.4's code lists admit invoice type codes 380 and 480 and credit
+    // note type codes 381 and 81 (ibr-cl-01) and no debit note, so a UAE debit note is refused by name
+    // rather than issued as a type 380 that would read as a new sale. The guard refuses it earlier,
+    // when it is written; this is the backstop for a draft written before a UAE unit was onboarded.
     if (jurisdiction !== "SA") {
-      throw new EinvoiceRefused(
-        422,
-        "einvoice_debit_note_unsupported",
-        "a debit note cannot be e-invoiced in the UAE here: PINT AE states invoices and credit notes only; issue the further charge as an invoice",
-      );
+      throw new EinvoiceRefused(422, "einvoice_debit_note_unsupported", `a debit note cannot be e-invoiced in the UAE: ${UAE_DEBIT_NOTE_REMEDY}`);
     }
     if (records.original === null) {
       throw new EinvoiceRefused(422, "einvoice_debit_reference_required", "a debit note must name the invoice it adjusts (debit_note_of)");
@@ -424,7 +422,11 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
             },
             reason: reason!,
           }
-        : {}),
+        : // An invoice's notes ride as its document note (IBT-022), which is where the UAE remedy for a
+          // further charge names the invoice it adds to (ADR-0550).
+          reason !== null
+          ? { reason }
+          : {}),
       ...(s.iban !== undefined ? { sellerIban: s.iban } : {}),
       seller: {
         name: sellerName(records.settings)!,

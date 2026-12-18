@@ -1,7 +1,7 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
 import type { WriteGuard, WriteGuardBlock } from "@crossengin/operate-runtime";
 
-import { statusAdmitsSending } from "./einvoice-model.js";
+import { statusAdmitsSending, UAE_DEBIT_NOTE_REMEDY } from "./einvoice-model.js";
 import type { PostgresEinvoiceStore } from "./einvoice-store.js";
 
 /**
@@ -25,6 +25,15 @@ import type { PostgresEinvoiceStore } from "./einvoice-store.js";
  * Reads go through the write's own transaction when there is one (`currentTx`), which carries the
  * tenant's context already and must be the connection used (ADR-0422).
  */
+function uaeDebitNoteRefused(invoiceId: string | null): WriteGuardBlock {
+  return {
+    status: 422,
+    error: "einvoice_debit_note_unsupported",
+    detail: `a debit note cannot be e-invoiced in the UAE: ${UAE_DEBIT_NOTE_REMEDY}`,
+    facts: invoiceId === null ? {} : { invoiceId },
+  };
+}
+
 export function einvoiceGuard(
   store: Pick<PostgresEinvoiceStore, "guardFacts">,
   currentTx: () => PgConnection | undefined,
@@ -56,7 +65,15 @@ export function einvoiceGuard(
       }
       return null;
     }
-    if (input.entity !== invoiceEntity || input.id === null) return null;
+    if (input.entity !== invoiceEntity) return null;
+    // ADR-0550. PINT AE 1.0.4 has no debit note: its invoice type codes are 380 and 480 and its credit
+    // note type codes 381 and 81 (ibr-cl-01). A UAE debit note would be a draft that can never be issued
+    // and so never sent, so it is refused when it is written, before a number or a GL entry depends on it.
+    if (input.after["document_type"] === "debit_note" && input.before?.["document_type"] !== "debit_note") {
+      const facts = await store.guardFacts(input.tenantId, null, currentTx());
+      if (facts.activeJurisdiction === "AE") return uaeDebitNoteRefused(input.id);
+    }
+    if (input.id === null) return null;
     const before = input.before?.[stateField];
     const after = input.after[stateField];
     const entersSent = after === "sent" && before !== "sent";

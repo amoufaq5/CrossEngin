@@ -3,19 +3,23 @@ import { describe, expect, it } from "vitest";
 import type { EntityStore, WriteGuardInput } from "@crossengin/operate-runtime";
 
 import { einvoiceGuard } from "./einvoice-guard.js";
-import type { EinvoiceDocumentKind, EinvoiceDocumentStatus } from "./einvoice-model.js";
+import type { EinvoiceDocumentKind, EinvoiceDocumentStatus, EinvoiceJurisdiction } from "./einvoice-model.js";
 import type { EinvoiceGuardFacts } from "./einvoice-store.js";
 
 const T = "11111111-1111-4111-8111-111111111111";
 
-function facts(activeUnit: boolean, live: { kind: EinvoiceDocumentKind; status: EinvoiceDocumentStatus } | null) {
+function facts(
+  activeUnit: boolean,
+  live: { kind: EinvoiceDocumentKind; status: EinvoiceDocumentStatus } | null,
+  activeJurisdiction: EinvoiceJurisdiction | null = activeUnit ? "SA" : null,
+) {
   const calls: (string | null)[] = [];
   return {
     calls,
     store: {
       guardFacts: async (_t: string, sourceId: string | null): Promise<EinvoiceGuardFacts> => {
         calls.push(sourceId);
-        return { activeUnit, live: live === null ? null : { documentId: "edoc_x", documentKind: live.kind, status: live.status } };
+        return { activeUnit, activeJurisdiction, live: live === null ? null : { documentId: "edoc_x", documentKind: live.kind, status: live.status } };
       },
     },
   };
@@ -81,5 +85,28 @@ describe("einvoiceGuard (ADR-0530)", () => {
     expect(await guard(input({ entity: "Account", id: "a1", operation: "update" }))).toBeNull();
     expect(await guard(input({ before: { state: "sent" }, after: { state: "overdue" } }))).toBeNull();
     expect(f.calls).toEqual([]);
+  });
+
+  it("refuses a UAE debit note when it is written, naming the invoice remedy (ADR-0550)", async () => {
+    const ae = facts(true, null, "AE");
+    const guard = einvoiceGuard(ae.store, () => undefined);
+    const create = input({ operation: "create", id: null, before: null, after: { state: "draft", document_type: "debit_note", debit_note_of: "inv0" } });
+    const r = await guard(create);
+    expect(r).toMatchObject({ status: 422, error: "einvoice_debit_note_unsupported" });
+    expect(r?.detail).toContain("ibr-cl-01");
+    expect(r?.detail).toContain("document_type invoice");
+    // Turning an existing draft into a debit note is the same write.
+    expect(
+      await guard(input({ operation: "update", before: { state: "draft", document_type: "invoice" }, after: { state: "draft", document_type: "debit_note" } })),
+    ).toMatchObject({ error: "einvoice_debit_note_unsupported" });
+    // An invoice and a credit note are untouched.
+    expect(await guard(input({ operation: "create", id: null, before: null, after: { state: "draft", document_type: "credit_note" } }))).toBeNull();
+  });
+
+  it("lets a Saudi debit note and one on a tenant with no unit be written (ADR-0550)", async () => {
+    const write = input({ operation: "create", id: null, before: null, after: { state: "draft", document_type: "debit_note" } });
+    expect(await einvoiceGuard(facts(true, null, "SA").store, () => undefined)(write)).toBeNull();
+    expect(await einvoiceGuard(facts(true, null, "EG").store, () => undefined)(write)).toBeNull();
+    expect(await einvoiceGuard(facts(false, null).store, () => undefined)(write)).toBeNull();
   });
 });

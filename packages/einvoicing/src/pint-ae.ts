@@ -33,6 +33,15 @@ export type PintAeVatCategory = (typeof PINT_AE_VAT_CATEGORIES)[number];
 /** Emirate codes for `CountrySubentity` (BTAE-? seller/buyer emirate), from the PINT AE code list. */
 export const PINT_AE_EMIRATES = ["AUH", "DXB", "SHJ", "AJM", "UAQ", "RAK", "FUJ"] as const;
 
+/**
+ * The document type codes PINT AE 1.0.4 admits (rule `ibr-cl-01`, code lists `UNCL1001-inv` and
+ * `UNCL1001-cn` of the release's resources): 380 (commercial invoice) and 480 (invoice out of scope of
+ * tax) for an invoice; 381 (credit note) and 81 (credit note related to goods or services) for a credit
+ * note. There is no debit note — no 383 — so a further charge in the UAE is an invoice (ADR-0550).
+ */
+export const PINT_AE_INVOICE_TYPE_CODES = ["380", "480"] as const;
+export const PINT_AE_CREDIT_NOTE_TYPE_CODES = ["381", "81"] as const;
+
 export const PINT_AE_DOCUMENT_TYPES = ["invoice", "credit_note"] as const;
 export type PintAeDocumentType = (typeof PINT_AE_DOCUMENT_TYPES)[number];
 
