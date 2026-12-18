@@ -10,6 +10,7 @@ import { ERP_CORE_PACK_SLUG, buildErpCorePack } from "@crossengin/pack-erp-core"
 import { describe, expect, it } from "vitest";
 
 import { ERP_PHARMA_ENTITIES } from "./entities.js";
+import { ERP_PHARMA_PV_ENTITIES } from "./pharmacovigilance.js";
 import { ERP_PHARMA_PACK_SLUG, ERP_PHARMA_PACK_VERSION, buildErpPharmaPack } from "./pack.js";
 import { ERP_PHARMA_SERIALISATION_ENTITIES } from "./serialisation.js";
 
@@ -64,11 +65,13 @@ describe("buildErpPharmaPack — resolved against core", () => {
       else expect(JSON.stringify(e)).toBe(base);
     }
     // Every entity the pack itself declares, and nothing else: the sixteen companions of ADR-0533, the
-    // stored batch balance of ADR-0542 and the three serialisation entities of ADR-0543.
+    // stored batch balance of ADR-0542, the three serialisation entities of ADR-0543 and the three
+    // pharmacovigilance entities of ADR-0544.
     expect(added.sort()).toEqual((buildErpPharmaPack().entities ?? []).map((e) => e.name).sort());
     expect(added).toContain("PharmaLotBalance");
     expect(added).toEqual(expect.arrayContaining(ERP_PHARMA_SERIALISATION_ENTITIES.map((e) => e.name)));
-    expect(added.length).toBeGreaterThanOrEqual(20);
+    expect(added).toEqual(expect.arrayContaining(ERP_PHARMA_PV_ENTITIES.map((e) => e.name)));
+    expect(added).toHaveLength(23);
   });
 
   it("keeps every core role and adds the qualified person and regulatory affairs", async () => {
@@ -78,11 +81,14 @@ describe("buildErpPharmaPack — resolved against core", () => {
     expect(roles).toContain("regulatory_affairs");
   });
 
-  it("classifies no field it adds, so it is sellable on the shipped --store pg without an at-rest key", async () => {
+  it("classifies no field it adds phi or regulated, so it is sellable on the shipped --store pg without an at-rest key", async () => {
     const m = await resolved();
     const own = new Set((buildErpPharmaPack().entities ?? []).map((e) => e.name));
     const classified = manifestClassifiedFields(m).filter((f) => own.has(f.entity));
-    expect(classified).toEqual([]);
+    // The distribution entities classify nothing; pharmacovigilance holds personal data as `pii`
+    // and identifies no patient (ADR-0544), so nothing here needs a column-encryption key.
+    expect(classified.filter((f) => !ERP_PHARMA_PV_ENTITIES.some((e) => e.name === f.entity))).toEqual([]);
+    expect(classified.filter((f) => f.classification === "phi" || f.classification === "regulated")).toEqual([]);
   });
 
   it("gives every entity it adds a permission set, and every lifecycle transition a grant", async () => {
@@ -100,12 +106,13 @@ describe("buildErpPharmaPack — resolved against core", () => {
     expect(wf?.kind === "entityLifecycle" ? wf.initialState : null).toBe("quarantine");
   });
 
-  it("declares four alerts and three track-and-trace reports", async () => {
+  it("declares five alerts and three track-and-trace reports", async () => {
     const ids = Object.keys((await resolved()).jobs ?? {}).filter((id) => id.startsWith("erp-pharma-")).sort();
     expect(ids).toEqual([
       "erp-pharma-eda-reporting",
       "erp-pharma-licence-expiry-alert",
       "erp-pharma-lot-expiry-alert",
+      "erp-pharma-pv-deadlines",
       "erp-pharma-recall-follow-up",
       "erp-pharma-registration-expiry-alert",
       "erp-pharma-rsd-reporting",

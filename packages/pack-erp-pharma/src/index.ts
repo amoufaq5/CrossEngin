@@ -6,6 +6,7 @@ export * from "./workflows.js";
 export * from "./jobs.js";
 export * from "./views.js";
 export * from "./serialisation.js";
+export * from "./pharmacovigilance.js";
 export * from "./pack.js";
 export * from "./i18n.js";
 export * from "./lot-balances.js";

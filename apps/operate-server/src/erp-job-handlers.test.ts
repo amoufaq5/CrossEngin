@@ -41,6 +41,8 @@ import {
   type FxRatesSource,
 } from "./fx-rates.js";
 import { loadBuiltinPack } from "./manifest-source.js";
+import { automationNoticeContent, type NoticeRecorder } from "./automation-notices.js";
+import type { DispatchInput } from "./notification-store.js";
 
 /** Every company is served every job: the per-company admission has its own tests (ADR-0541). */
 const SERVED_EVERYWHERE = async (): Promise<{ readonly kind: "served" }> => ({ kind: "served" });
@@ -55,6 +57,7 @@ function harness(
     segregationOfDuties?: boolean;
     tenantStanding?: TenantStandingReader;
     fxRates?: FxRatesSource | FxRatesPlan | null;
+    notices?: NoticeRecorder | null;
   } = {},
 ) {
   const manifest = opts.manifest ?? buildErpCorePack();
@@ -87,6 +90,7 @@ function harness(
     tenantStanding: opts.tenantStanding ?? NO_TENANT_REGISTRY_STANDING,
     settings,
     fxRates,
+    notices: opts.notices ?? null,
     now: () => new Date(FIRE),
   });
   const seed = (entity: string, record: EntityRecord): Promise<EntityRecord> =>
@@ -190,6 +194,87 @@ describe("erpJobCoverage over the pharma pack", () => {
       output: { released_expiring_within_90_days: 1, past_expiry_in_quarantine: 1 },
     });
     expect(h.audited).toHaveLength(0);
+  });
+});
+
+// ── pharmacovigilance deadlines (ADR-0544) ──
+describe("erp-pharma-pv-deadlines", () => {
+  function ledger(): NoticeRecorder & { rows: DispatchInput[] } {
+    const rows: DispatchInput[] = [];
+    return {
+      rows,
+      record: async (d) => {
+        if (rows.some((r) => r.idempotencyKey === d.idempotencyKey)) return false;
+        rows.push(d);
+        return true;
+      },
+    };
+  }
+
+  async function seeded(notices: NoticeRecorder | null) {
+    const h = harness({ manifest: await loadBuiltinPack("erp-pharma"), notices });
+    const kase = (id: string, over: EntityRecord) =>
+      h.seed("SafetyCase", { id, case_number: id, case_kind: "adverse_event", country_of_occurrence: "SA", expectedness: "unknown", ...over });
+    // Serious SA case, nothing planned, day zero 2026-02-10 → SFDA 15 days → 2026-02-25: overdue.
+    await kase("c1", { state: "received", day_zero: "2026-02-10", hospitalisation: true });
+    // Serious AE case received yesterday → EDE 5 days → 2026-03-05: still pending.
+    await kase("c2", { state: "triaged", day_zero: "2026-02-28", country_of_occurrence: "AE", life_threatening: true });
+    // A planned submission due tomorrow: due soon.
+    await kase("c3", { state: "reviewed", day_zero: "2026-02-20" });
+    await h.seed("SafetyCaseSubmission", { id: "s1", case_id: "c3", recipient_kind: "authority", authority: "sfda", due_on: "2026-03-02", state: "due" });
+    // Reported, then reopened by a significant follow-up on 2026-02-01 → 15 days → 2026-02-16: overdue.
+    await kase("c4", { state: "triaged", day_zero: "2026-01-05" });
+    await h.seed("SafetyCaseSubmission", { id: "s2", case_id: "c4", recipient_kind: "authority", authority: "sfda", due_on: "2026-01-20", state: "submitted" });
+    await h.seed("SafetyCaseFollowUp", { id: "f1", case_id: "c4", received_on: "2026-02-01", significant: true, information: "x" });
+    // Reported and reopened with nothing new: no deadline to watch.
+    await kase("c5", { state: "triaged", day_zero: "2026-01-05" });
+    await h.seed("SafetyCaseSubmission", { id: "s3", case_id: "c5", recipient_kind: "authority", authority: "sfda", due_on: "2026-01-20", state: "acknowledged" });
+    return h;
+  }
+
+  it("is served by the pharma pack", async () => {
+    const coverage = erpJobCoverage(await loadBuiltinPack("erp-pharma"), ["erp_admin"], { segregationOfDuties: false, fxRatesSources: [] });
+    expect(coverage.handled).toContain("erp-pharma-pv-deadlines");
+  });
+
+  it("raises a notice before and at a missed deadline, once, and writes no record", async () => {
+    const notices = ledger();
+    const h = await seeded(notices);
+    const result = await h.run("erp-pharma-pv-deadlines");
+    expect(result).toMatchObject({
+      status: "completed",
+      output: {
+        submissions_due_soon: 1,
+        unplanned_cases_overdue: 2,
+        unplanned_cases_pending: 1,
+        reopened_cases_without_new_information: 1,
+        notices_raised: 5,
+      },
+    });
+    expect(h.audited).toHaveLength(0);
+    // Overdue reaches the officers and the administrators; due-soon the officers alone.
+    const audiences = notices.rows.map((r) => `${(r.audienceJson as { kind: string }).kind}|${r.correlationId ?? ""}`).sort();
+    expect(audiences).toEqual([
+      "role_in_tenant|due_soon:submission:s1:c3:2026-03-02",
+      "role_in_tenant|overdue:case:c1:c1:2026-02-25",
+      "role_in_tenant|overdue:case:c4:c4:2026-02-16",
+      "tenant_admins|overdue:case:c1:c1:2026-02-25",
+      "tenant_admins|overdue:case:c4:c4:2026-02-16",
+    ]);
+    // Nothing from the case reaches the ledger: ids and a date only.
+    expect(JSON.stringify(notices.rows)).not.toMatch(/hospitalisation|adverse_event/);
+    const shown = automationNoticeContent(notices.rows[0]!.templateId, notices.rows[0]!.correlationId ?? null, () => null);
+    expect(shown?.href).toMatch(/^\/pharmacovigilance\?case=c/);
+    // A second run raises nothing new.
+    const again = await h.run("erp-pharma-pv-deadlines");
+    expect(again.status).toBe("completed");
+    expect(again.status === "completed" ? again.output : null).not.toHaveProperty("notices_raised");
+    expect(notices.rows).toHaveLength(5);
+  });
+
+  it("only counts when no notification store is configured", async () => {
+    const h = await seeded(null);
+    expect(await h.run("erp-pharma-pv-deadlines")).toMatchObject({ status: "completed", output: { notices_not_configured: 3 } });
   });
 });
 // ── end pack-erp-pharma ──

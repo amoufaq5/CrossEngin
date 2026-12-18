@@ -364,6 +364,12 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [{ kind: "vocabulary", file: `${SERVER}/track-trace-routes.ts`, constant: "TRACK_TRACE_ROUTE_REFUSALS", take: "keys" }],
   },
+  // ── pack-erp-pharma pharmacovigilance (ADR-0544) ──
+  [`${RUNTIME}/pharmacovigilance.ts::code`]: {
+    occurrences: 2,
+    sources: [{ kind: "vocabulary", file: `${RUNTIME}/pharmacovigilance.ts`, constant: "PV_REFUSAL_STATUS", take: "keys" }],
+  },
+  // ── end pharmacovigilance ──
   [`${RUNTIME}/stock-trace.ts::error`]: {
     occurrences: 2,
     sources: [{ kind: "helper_argument", callee: "block", argument: 1, files: [`${RUNTIME}/stock-trace.ts`] }],

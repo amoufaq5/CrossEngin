@@ -146,6 +146,13 @@ import {
 import { buildPharmaScanHandler, PHARMA_SCAN_OPERATION_ID, PHARMA_SCAN_PATH_SEGMENTS } from "./pharma-scan-handler.js";
 import { pharmaSerialisationEffects, pharmaSerialisationGuards, pharmaSerialisationStamps, pharmaSerialisationWired } from "./pharma-serialisation.js";
 import {
+  PV_EFFECT_STAMPS,
+  pharmacovigilanceEffects,
+  pharmacovigilanceGuards,
+  pharmacovigilanceWired,
+} from "./pharmacovigilance.js";
+import { buildPvIcsrHandler, PV_ICSR_OPERATION_ID } from "./pv-icsr.js";
+import {
   buildOpenApiHandler,
   OPENAPI_OPERATION_ID,
   OPENAPI_PATH_SEGMENTS,
@@ -761,6 +768,9 @@ function defaultWriteGuards(
   // Pack serialisation (ADR-0543): which packs, after ADR-0533 has decided which batch.
   if (pharmaSerialisationWired(manifest)) guards.push(...pharmaSerialisationGuards(clock !== undefined ? { clock } : {}));
   // ── end pack-erp-pharma ──
+  // ── pack-erp-pharma pharmacovigilance (ADR-0544) ── deadlines, four eyes, lateness with a reason.
+  if (pharmacovigilanceWired(manifest)) guards.push(...pharmacovigilanceGuards(clock !== undefined ? { clock } : {}));
+  // ── end pack-erp-pharma pharmacovigilance ──
   return guards;
 }
 
@@ -1413,6 +1423,13 @@ function defaultWriteEffectsWithStamps(
     stamps.push(...pharmaSerialisationStamps(manifest));
   }
   // ── end pack-erp-pharma ──
+  // ── pack-erp-pharma pharmacovigilance (ADR-0544) ── who triaged and reviewed, each submission's
+  // due date, a late submission marked late, and a quality complaint's draft recall.
+  if (pharmacovigilanceWired(manifest)) {
+    effects.push(...pharmacovigilanceEffects(clockOpt));
+    stamps.push(...PV_EFFECT_STAMPS);
+  }
+  // ── end pack-erp-pharma pharmacovigilance ──
   return { effects, stamps };
 }
 
@@ -2027,6 +2044,18 @@ export function compileOperateServer(
     }
   }
   // ── end pack-erp-pharma ──
+  // ── pack-erp-pharma pharmacovigilance (ADR-0544) ── a submission as an E2B(R3) ICSR document.
+  if (pharmacovigilanceWired(manifest)) {
+    routes.register({
+      ...literalRoute(PV_ICSR_OPERATION_ID, "GET", []),
+      pathSegments: [lit("v1"), lit("pharma"), lit("safety-submissions"), { kind: "parameter", name: "id", pattern: null }, lit("icsr")],
+    });
+    handlers.register(
+      PV_ICSR_OPERATION_ID,
+      gate(buildPvIcsrHandler({ ctx, store, ...(options.clock !== undefined ? { clock: options.clock } : {}) }), "read"),
+    );
+  }
+  // ── end pack-erp-pharma pharmacovigilance ──
 
   // AR/AP aging report, when the manifest models invoices/bills + payments.
   const agingNames = new Set((manifest.entities ?? []).map((e) => e.name));

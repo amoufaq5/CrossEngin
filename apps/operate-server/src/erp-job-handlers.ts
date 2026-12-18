@@ -1,8 +1,10 @@
 import { resolvedFieldNames } from "@crossengin/kernel/ddl";
 import type { Manifest } from "@crossengin/kernel";
 import {
+  pvAddDays,
   approveClassTransitions,
   currencyMinorUnits,
+  deadlineStanding,
   exchangeRateSourceRank,
   functionalCurrencyOf,
   isApproveClassTransition,
@@ -17,9 +19,11 @@ import {
   TenantNotWritable,
   TenantStandingUnknown,
   type TenantStandingReader,
+  unplannedCaseDeadline,
 } from "@crossengin/operate-runtime";
 import type { JobHandlerContext, JobHandlerProvider, JobHandlerResult } from "@crossengin/workflow-runtime-pg";
 
+import { buildPvDeadlineDispatches, type NoticeRecorder, type PvDeadlineNotice } from "./automation-notices.js";
 import {
   FxRatesUnavailable,
   pegDrift,
@@ -120,13 +124,15 @@ function sourceConfigured(jobId: string, options: ErpJobCoverageOptions): boolea
 
 /** What a handler in this module actually performs, where its declaration promises more. */
 const PHARMA_ALERT_NOTE =
-  "counts what it finds into the run's output in meta.job_runs; it raises no in-app notice (ADR-0500's notices cover failed runs and the unusual-entries scan, and no pharma notice template exists); on a deployment selling the pack per company it runs for each company holding the pack, and stops while the pack is lapsed (ADR-0541)";
+  "counts what it finds into the run's output in meta.job_runs; it raises no in-app notice (ADR-0500's notices cover failed runs and the unusual-entries scan, and these alerts have no notice template — only the pharmacovigilance deadlines do, ADR-0544); on a deployment selling the pack per company it runs for each company holding the pack, and stops while the pack is lapsed (ADR-0541)";
 
 const PARTIAL_COVERAGE: Readonly<Record<string, string>> = Object.freeze({
   "erp-pharma-lot-expiry-alert": PHARMA_ALERT_NOTE,
   "erp-pharma-licence-expiry-alert": PHARMA_ALERT_NOTE,
   "erp-pharma-registration-expiry-alert": PHARMA_ALERT_NOTE,
   "erp-pharma-recall-follow-up": PHARMA_ALERT_NOTE,
+  "erp-pharma-pv-deadlines":
+    "raises an in-app notice to the tenant's pharmacovigilance officers two days before a reporting deadline and again when it is missed (and to its administrators when missed) only where the deployment has a notification store; without one it counts into the run's output alone; on a deployment selling the pack per company it runs for each company holding the pack and stops while the pack is lapsed (ADR-0541)",
   "erp-core-overdue-invoice-reminder":
     "moves past-due invoices to 'overdue'; the reminder email its description promises is NOT sent — an account's billing_email is not a notification recipient and no channel addresses it",
   "erp-core-depreciation-run":
@@ -147,6 +153,16 @@ const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freez
   },
   "erp-pharma-registration-expiry-alert": { fields: { ProductRegistration: ["status", "expires_on"] }, transitions: [], creates: [] },
   "erp-pharma-recall-follow-up": { fields: { Recall: ["state"], RecallImpact: ["recall_id", "status"] }, transitions: [], creates: [] },
+  // Reads and notifies; writes no entity record (ADR-0544).
+  "erp-pharma-pv-deadlines": {
+    fields: {
+      SafetyCase: ["state", "case_kind", "day_zero", "country_of_occurrence", "expectedness", "results_in_death", "life_threatening", "hospitalisation", "disability", "congenital_anomaly", "other_medically_important"],
+      SafetyCaseSubmission: ["case_id", "follow_up_id", "state", "due_on"],
+      SafetyCaseFollowUp: ["case_id", "received_on", "significant"],
+    },
+    transitions: [],
+    creates: [],
+  },
   // ── end pack-erp-pharma ──
   "erp-core-einvoice-submission": {
     // Writes no entity record: it submits stored e-invoices and records what the authority answered.
@@ -405,6 +421,11 @@ export interface ErpJobProvidersInput {
   readonly fxRates: FxRatesPlan | null;
   /** What the e-invoice submission submits through; null or absent when `--einvoicing` is off. */
   readonly einvoicing?: EinvoiceSubmitter | null;
+  /**
+   * Where a job's in-app notices are recorded (ADR-0500's ledger); null or absent when the
+   * deployment has no notification store, and the pharmacovigilance deadline job then only counts.
+   */
+  readonly notices?: NoticeRecorder | null;
   readonly now?: () => Date;
 }
 
@@ -420,6 +441,7 @@ interface Run {
   readonly settings: SettingsStore;
   readonly fxRates: FxRatesPlan | null;
   readonly einvoicing: EinvoiceSubmitter | null;
+  readonly notices: NoticeRecorder | null;
   readonly tally: Tally;
 }
 
@@ -450,6 +472,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, Impl>> = Object.freeze({
   "erp-pharma-licence-expiry-alert": pharmaLicenceExpiryAlert,
   "erp-pharma-registration-expiry-alert": pharmaRegistrationExpiryAlert,
   "erp-pharma-recall-follow-up": pharmaRecallFollowUp,
+  "erp-pharma-pv-deadlines": pharmaPvDeadlines,
   "erp-core-einvoice-submission": einvoiceSubmission,
 });
 
@@ -501,6 +524,7 @@ export function buildErpJobProviders(input: ErpJobProvidersInput): readonly JobH
             settings: input.settings,
             fxRates: input.fxRates,
             einvoicing: input.einvoicing ?? null,
+            notices: input.notices ?? null,
             tally,
           });
           return early ?? conclude(tally);
@@ -937,6 +961,99 @@ async function pharmaRecallFollowUp(run: Run): Promise<JobHandlerResult | null> 
     run.tally.count("open_customer_quantities", open.length);
   }
   run.tally.count("initiated_recalls", recalls.length);
+  return null;
+}
+
+// ---- pharmacovigilance deadlines (ADR-0544) ---------------------------------------------------
+
+const PV_BATCH = 200;
+
+async function readInBatches(run: Run, entity: string, field: string, ids: readonly string[], extra: readonly ListFilter[], computing: string): Promise<EntityRecord[]> {
+  const out: EntityRecord[] = [];
+  for (let i = 0; i < ids.length; i += PV_BATCH) {
+    out.push(...(await readAll(run, entity, [{ field, op: "in", value: ids.slice(i, i + PV_BATCH) }, ...extra], computing)));
+  }
+  return out;
+}
+
+/**
+ * Every planned submission and every case awaiting one, measured against its deadline. A planned
+ * submission carries its own `due_on` (stamped from day zero, the case's seriousness and its
+ * recipient); a case with nothing planned faces its country's authority's deadline from day zero,
+ * or — once it has been reported and reopened — from its earliest significant follow-up no
+ * submission covers. Notices are raised two days before a deadline and again when it is missed.
+ */
+async function pharmaPvDeadlines(run: Run): Promise<JobHandlerResult | null> {
+  const today = isoDate(run.at);
+  const notices: PvDeadlineNotice[] = [];
+  const due = await readAll(run, "SafetyCaseSubmission", [{ field: "state", value: "due" }], "planned safety submissions");
+  const casesWithDueSubmission = new Set<string>();
+  for (const sub of due) {
+    const id = str(sub, "id");
+    const caseId = str(sub, "case_id");
+    const dueOn = str(sub, "due_on")?.slice(0, 10) ?? null;
+    if (caseId !== null) casesWithDueSubmission.add(caseId);
+    if (id === null || caseId === null || dueOn === null) {
+      run.tally.count("submissions_without_due_date");
+      continue;
+    }
+    const standing = deadlineStanding(dueOn, today);
+    run.tally.count(`submissions_${standing}`);
+    if (standing !== "pending") notices.push({ stage: standing, subject: "submission", subjectId: id, caseId, dueOn });
+  }
+  const open = (
+    await readAll(run, "SafetyCase", [{ field: "state", op: "in", value: ["received", "triaged"] }], "safety cases awaiting a submission")
+  ).filter((c) => !casesWithDueSubmission.has(str(c, "id") ?? ""));
+  const openIds = open.map((c) => str(c, "id")).filter((id): id is string => id !== null);
+  const earlier = await readInBatches(run, "SafetyCaseSubmission", "case_id", openIds, [{ field: "state", op: "in", value: ["submitted", "acknowledged"] }], "earlier submissions of open cases");
+  const reported = new Map<string, Set<string>>();
+  for (const sub of earlier) {
+    const caseId = str(sub, "case_id");
+    if (caseId === null) continue;
+    const covered = reported.get(caseId) ?? new Set<string>();
+    covered.add(str(sub, "follow_up_id") ?? "initial");
+    reported.set(caseId, covered);
+  }
+  const reopened = openIds.filter((id) => reported.has(id));
+  const followUps = await readInBatches(run, "SafetyCaseFollowUp", "case_id", reopened, [], "follow-ups of reopened cases");
+  for (const c of open) {
+    const id = str(c, "id");
+    if (id === null) continue;
+    const covered = reported.get(id);
+    let clockStart: string | null;
+    if (covered === undefined) {
+      clockStart = str(c, "day_zero")?.slice(0, 10) ?? null;
+    } else {
+      const pending = followUps
+        .filter((f) => str(f, "case_id") === id && f["significant"] === true && !covered.has(str(f, "id") ?? ""))
+        .map((f) => str(f, "received_on")?.slice(0, 10) ?? "")
+        .filter((d) => d.length === 10)
+        .sort();
+      clockStart = pending[0] ?? null;
+      if (clockStart === null) {
+        run.tally.count("reopened_cases_without_new_information");
+        continue;
+      }
+    }
+    if (clockStart === null) {
+      run.tally.count("cases_without_day_zero");
+      continue;
+    }
+    const dueOn = pvAddDays(clockStart, unplannedCaseDeadline(c).days);
+    const standing = deadlineStanding(dueOn, today);
+    run.tally.count(`unplanned_cases_${standing}`);
+    if (standing !== "pending") notices.push({ stage: standing, subject: "case", subjectId: id, caseId: id, dueOn });
+  }
+  if (run.notices === null) {
+    run.tally.count("notices_not_configured", notices.length);
+    return null;
+  }
+  const at = run.at.toISOString();
+  for (const notice of notices) {
+    for (const dispatch of buildPvDeadlineDispatches(run.ctx.tenantId, notice, at)) {
+      if (await run.notices.record(dispatch)) run.tally.count("notices_raised");
+    }
+  }
   return null;
 }
 

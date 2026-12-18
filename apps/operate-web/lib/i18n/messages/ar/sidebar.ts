@@ -15,4 +15,5 @@ export const sidebar: TranslationOf<typeof en> = {
   "sidebar.withholdingTax": "ضريبة الاستقطاع",
   "sidebar.pharmaDistribution": "توزيع الأدوية",
   "sidebar.trackTrace": "التتبع والتعقب",
+  "sidebar.pharmacovigilance": "اليقظة الدوائية",
 };

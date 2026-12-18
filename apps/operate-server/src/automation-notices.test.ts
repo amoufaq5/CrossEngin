@@ -7,6 +7,7 @@ import {
   automationNoticeContent,
   buildBillingBandDispatch,
   buildJobFailureDispatch,
+  buildPvDeadlineDispatches,
   buildUnusualEntriesDispatch,
   displayableFailureCode,
   findingsFingerprint,
@@ -442,5 +443,41 @@ describe("the billing band notice (ADR-0525)", () => {
     expect(automationNoticeContent("automation.billing_band", "moved_up:erp_core:u10:u25", () => null)).toBeNull();
     expect(automationNoticeContent("automation.billing_band", "deleted:erp_core:u10:u25:11", () => null)).toBeNull();
     expect(automationNoticeContent("automation.billing_band", "moved_up:erp_core:u10:huge:11", () => null)).toBeNull();
+  });
+});
+
+// ── pharmacovigilance deadlines (ADR-0544) ──
+describe("pharmacovigilance deadline notices", () => {
+  const T = "11111111-1111-4111-8111-111111111111";
+  it("tells the officers when a deadline is near, and the administrators too once it is missed", () => {
+    const soon = buildPvDeadlineDispatches(T, { stage: "due_soon", subject: "submission", subjectId: "s1", caseId: "c1", dueOn: "2026-03-02" }, NOW);
+    expect(soon.map((d) => (d.audienceJson as { kind: string }).kind)).toEqual(["role_in_tenant"]);
+    expect(soon[0]?.audienceJson).toMatchObject({ roleSlug: "pharmacovigilance_officer", tenantId: T });
+    const late = buildPvDeadlineDispatches(T, { stage: "overdue", subject: "case", subjectId: "c1", caseId: "c1", dueOn: "2026-02-25" }, NOW);
+    expect(late.map((d) => (d.audienceJson as { kind: string }).kind)).toEqual(["role_in_tenant", "tenant_admins"]);
+    expect(new Set(late.map((d) => d.idempotencyKey)).size).toBe(2);
+    // A recomputed deadline is a new notice, not a duplicate the ledger swallows.
+    const moved = buildPvDeadlineDispatches(T, { stage: "overdue", subject: "case", subjectId: "c1", caseId: "c1", dueOn: "2026-02-26" }, NOW);
+    expect(moved[0]?.idempotencyKey).not.toBe(late[0]?.idempotencyKey);
+  });
+
+  it("refuses an id or date the grammar cannot carry", () => {
+    expect(() =>
+      buildPvDeadlineDispatches(T, { stage: "overdue", subject: "case", subjectId: "c:1", caseId: "c1", dueOn: "2026-02-25" }, NOW),
+    ).toThrow();
+    expect(() =>
+      buildPvDeadlineDispatches(T, { stage: "overdue", subject: "case", subjectId: "c1", caseId: "c1", dueOn: "25/02/2026" }, NOW),
+    ).toThrow();
+  });
+
+  it("shows each stage and subject with a link to the case, and nothing it cannot parse", () => {
+    const show = (c: string) => automationNoticeContent(AUTOMATION_NOTICE_TEMPLATES.pvDeadline, c, () => null);
+    expect(show("overdue:submission:s1:c1:2026-02-25")).toMatchObject({ title: "Safety report submission is late", href: "/pharmacovigilance?case=c1" });
+    expect(show("due_soon:submission:s1:c1:2026-03-02")?.title).toBe("Safety report submission due soon");
+    expect(show("overdue:case:c1:c1:2026-02-25")?.detail).toContain("late report is still accepted");
+    expect(show("due_soon:case:c1:c1:2026-03-02")?.title).toContain("no submission planned");
+    for (const bad of ["late:case:c1:c1:2026-02-25", "overdue:case:c1:c1", "overdue:thing:c1:c1:2026-02-25", "overdue:case:c1:c1:tomorrow"]) {
+      expect(show(bad)).toBeNull();
+    }
   });
 });

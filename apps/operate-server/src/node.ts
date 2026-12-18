@@ -747,6 +747,7 @@ import {
   AutomationNoticeScheduler,
   automationNoticeContent,
   notifiedRolesWithoutInbox,
+  PV_NOTICE_ROLE,
   PostgresFailedJobRunSource,
   type UnusualEntriesScanPlan,
 } from "./automation-notices.js";
@@ -6926,6 +6927,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     tenantStanding: systemWriteStanding,
     fxRates,
     einvoicing: einvoicing?.service ?? null, // E-invoicing (ADR-0530, ADR-0531)
+    notices: automationNoticeStore(), // pharmacovigilance deadline notices (ADR-0544)
   });
   // The names this deployment's emitter can actually produce, for `event_unproducible` (ADR-0362).
   // Computed from the same `--event-prefix` `entityEventEffect` is given above, because a prefix on
@@ -7329,10 +7331,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // role, would teach people to ignore the line (found live).
       const declaredRoles = new Set(Object.keys(manifest.roles ?? {}));
       const inboxRoles = notificationListGrant(options.readStateRoles, options.aiDesignRoles).roles;
+      // The pharmacovigilance deadline job (ADR-0544) notifies its officers in every company that
+      // runs it: the deployment's own manifest, or a sellable industry pack running per company
+      // (ADR-0541). Counted when a manifest this deployment can serve declares both job and role.
+      const servesPvDeadlines = [manifest, ...[...(industryPackCatalog?.packs.values() ?? [])].map((p) => p.manifest)].some(
+        (m) => m.jobs?.["erp-pharma-pv-deadlines"] !== undefined && m.roles?.[PV_NOTICE_ROLE] !== undefined,
+      );
       const unreadable = notifiedRolesWithoutInbox(
         [
           ...(scanPlan !== null ? options.unusualEntriesRoles : []),
           ...(wantsFailures ? options.notificationAdminRoles.filter((r) => declaredRoles.has(r)) : []),
+          ...(wantsFailures && servesPvDeadlines ? [PV_NOTICE_ROLE] : []),
         ],
         inboxRoles,
       );

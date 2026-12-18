@@ -28,6 +28,7 @@ export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
   unusualEntries: "automation.unusual_entries",
   billingBand: "automation.billing_band",
   einvoiceRejected: "automation.einvoice_rejected",
+  pvDeadline: "automation.pv_deadline",
 } as const);
 
 export type AutomationNoticeTemplate =
@@ -243,6 +244,67 @@ export function buildEinvoiceRejectionDispatch(
   });
 }
 
+/**
+ * A pharmacovigilance reporting deadline that is close or missed (ADR-0544). The subject is either a
+ * planned submission (`submission`) or a case nobody has planned a submission for yet (`case`, whose
+ * deadline is its country's authority's). Ids and a date only: nothing from the case — no product,
+ * no reaction, no patient detail — travels in the ledger or the notice.
+ */
+export const PV_DEADLINE_STAGES = ["due_soon", "overdue"] as const;
+export type PvDeadlineStage = (typeof PV_DEADLINE_STAGES)[number];
+export const PV_DEADLINE_SUBJECTS = ["submission", "case"] as const;
+export type PvDeadlineSubject = (typeof PV_DEADLINE_SUBJECTS)[number];
+
+/** Who reports safety cases; the pack declares the role (`pack-erp-pharma`'s `pharmacovigilance_officer`). */
+export const PV_NOTICE_ROLE = "pharmacovigilance_officer";
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+export interface PvDeadlineNotice {
+  readonly stage: PvDeadlineStage;
+  readonly subject: PvDeadlineSubject;
+  readonly subjectId: string;
+  readonly caseId: string;
+  readonly dueOn: string;
+}
+
+/**
+ * One notice per audience per subject per stage per due date. The officers are told on both stages;
+ * a missed deadline is told to the tenant's administrators as well, because it is now a compliance
+ * finding rather than a reminder. The due date is in the key, so a deadline recomputed after a
+ * seriousness change is a new notice rather than a duplicate swallowed by the ledger.
+ */
+export function buildPvDeadlineDispatches(tenantId: string, notice: PvDeadlineNotice, now: string): readonly DispatchInput[] {
+  if (!RECORD_ID.test(notice.subjectId) || !RECORD_ID.test(notice.caseId) || !DAY.test(notice.dueOn)) {
+    throw new Error("a pharmacovigilance deadline notice needs record ids and a YYYY-MM-DD due date");
+  }
+  const correlationId = `${notice.stage}:${notice.subject}:${notice.subjectId}:${notice.caseId}:${notice.dueOn}`;
+  const key = (audience: string): string =>
+    `${AUTOMATION_NOTICE_TEMPLATES.pvDeadline}:${audience}:${notice.subject}:${notice.subjectId}:${notice.stage}:${notice.dueOn}`;
+  const officers = baseDispatch({
+    tenantId,
+    templateId: AUTOMATION_NOTICE_TEMPLATES.pvDeadline,
+    idempotencyKey: key("officers"),
+    correlationId,
+    audience: { kind: "role_in_tenant", tenantId, roleSlug: PV_NOTICE_ROLE },
+    priority: "high",
+    queuedAt: now,
+  });
+  if (notice.stage !== "overdue") return [officers];
+  return [
+    officers,
+    baseDispatch({
+      tenantId,
+      templateId: AUTOMATION_NOTICE_TEMPLATES.pvDeadline,
+      idempotencyKey: key("admins"),
+      correlationId,
+      audience: { kind: "tenant_admins", tenantId },
+      priority: "high",
+      queuedAt: now,
+    }),
+  ];
+}
+
 const MODULE_NAMES: Readonly<Record<string, string>> = Object.freeze({
   erp_core: "ERP Core",
   erp_industry_pack: "Industry pack",
@@ -365,6 +427,44 @@ export function automationNoticeContent(
         "The tax authority rejected an e-invoice. Open the invoice to read its messages; correct the invoice and issue it again, or, if it was already sent, issue a credit note and a new invoice.",
       href: `/e/invoices/${sourceId}`,
     };
+  }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.pvDeadline) {
+    if (parts.length !== 5) return null;
+    const [stage, subject, subjectId, caseId, dueOn] = parts as [string, string, string, string, string];
+    if (
+      !(PV_DEADLINE_STAGES as readonly string[]).includes(stage) ||
+      !(PV_DEADLINE_SUBJECTS as readonly string[]).includes(subject) ||
+      !RECORD_ID.test(subjectId) ||
+      !RECORD_ID.test(caseId) ||
+      !DAY.test(dueOn)
+    ) {
+      return null;
+    }
+    const href = `/pharmacovigilance?case=${encodeURIComponent(caseId)}`;
+    if (subject === "case") {
+      return stage === "overdue"
+        ? {
+            title: "Safety case past its reporting deadline with no submission planned",
+            detail: `A safety case was due to be reported by ${dueOn} and has no submission planned. Plan and record its submission; a late report is still accepted with the reason it was late.`,
+            href,
+          }
+        : {
+            title: "Safety case due for reporting with no submission planned",
+            detail: `A safety case must be reported by ${dueOn} and has no submission planned yet. Triage it and plan its submission to the authority or the marketing authorisation holder.`,
+            href,
+          };
+    }
+    return stage === "overdue"
+      ? {
+          title: "Safety report submission is late",
+          detail: `A planned safety report submission was due by ${dueOn} and is not recorded as submitted. Submit it and record it with the reason it was late.`,
+          href,
+        }
+      : {
+          title: "Safety report submission due soon",
+          detail: `A planned safety report submission is due by ${dueOn}. A second person must review the case before it is submitted.`,
+          href,
+        };
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.unusualEntries) {
     if (parts.length !== 2) return null;

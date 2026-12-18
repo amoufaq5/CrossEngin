@@ -17,7 +17,7 @@ import { CREDENTIAL_PEPPER_RETIRED_PREFIX, CREDENTIAL_PEPPER_VERSION_VAR } from 
 import { DEFAULT_HTTP_LISTENER_SETTINGS } from "./http-listener.js";
 import { IntegrityProofConfigSchema } from "./integrity-proof.js";
 import { notificationListGrant } from "./notification-routes.js";
-import { notifiedRolesWithoutInbox } from "./automation-notices.js";
+import { notifiedRolesWithoutInbox, PV_NOTICE_ROLE } from "./automation-notices.js";
 import { STRIPE_API_KEY_VAR, STRIPE_WEBHOOK_SECRET_VAR } from "./stripe-secret-source.js";
 
 /**
@@ -685,6 +685,14 @@ describe("background jobs (ADR-0430, ADR-0440; on by the owner's decision)", () 
     // notified and refused its inbox with a 403.
     const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role")).roles;
     expect(notifiedRolesWithoutInbox(valuesAfter(args, "--unusual-entries-role"), inbox)).toEqual([]);
+  });
+
+  it("lets the pharmacovigilance officers open the deadline notices their job sends (ADR-0544)", () => {
+    // The pharma pack is sellable per company on this compose (--industry-packs), and its deadline
+    // job notifies holders of the officer role; a notice in an inbox they may not open is read by
+    // no one.
+    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role")).roles;
+    expect(notifiedRolesWithoutInbox([PV_NOTICE_ROLE], inbox)).toEqual([]);
   });
 });
 

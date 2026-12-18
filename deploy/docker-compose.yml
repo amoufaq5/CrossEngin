@@ -766,6 +766,11 @@ services:
       # (ADR-0500). The boot `[automation]` line names any notified role still missing here.
       - --read-state-role
       - controller
+      # And the pharmacovigilance officer (ADR-0544): a company holding the pharma pack runs its
+      # safety-report deadline job (per company, ADR-0541), which notifies the officers two days
+      # before a deadline and again when it is missed.
+      - --read-state-role
+      - pharmacovigilance_officer
       # Enforce `meta.tenants.status` on every request: a suspended, archived or pending_deletion
       # tenant is read-only and a deleted one is refused. `/v1/platform` routes are exempt, because
       # the gate answers for the tenant a request ACTS ON and a platform route acts on the
