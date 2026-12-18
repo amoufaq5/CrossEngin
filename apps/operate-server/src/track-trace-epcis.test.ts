@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildEpcis12Xml,
   buildEpcis20JsonLd,
+  AGGREGATION_CBV_FOR_KIND,
   buildRsdOperation,
   CBV_FOR_KIND,
   EpcUnencodable,
@@ -63,6 +64,7 @@ describe("the CBV map", () => {
   it("is total over the event kinds", () => {
     expect(Object.keys(CBV_FOR_KIND).sort()).toEqual([...TRACK_TRACE_EVENT_KINDS].sort());
     expect(Object.keys(RSD_SERVICE_FOR_KIND).sort()).toEqual([...TRACK_TRACE_EVENT_KINDS].sort());
+    expect(Object.keys(AGGREGATION_CBV_FOR_KIND).sort()).toEqual([...TRACK_TRACE_EVENT_KINDS].sort());
     expect(Object.keys(PAYLOAD_FOR_AUTHORITY).sort()).toEqual([...TRACK_TRACE_AUTHORITIES].sort());
   });
 
@@ -195,5 +197,79 @@ describe("aggregation (cases and pallets, ADR-0549)", () => {
     expect(() => buildEpcis12Xml(stray, EVENT_ID, "6291100000005")).toThrow(EpcUnencodable);
     const noPrefix = dispatchEvent({ aggregations: [{ sscc: CASE, companyPrefixLength: null, level: "case", parentSscc: null, packKeys: [], childSsccs: [] }] });
     expect(() => buildEpcis20JsonLd(noPrefix, EVENT_ID, "6291100000005")).toThrow(EpcUnencodable);
+  });
+});
+
+describe("closing, reopening and receiving units (ADR-0555)", () => {
+  const PALLET = "062911000000000108";
+  const CASE = "062911000000000207";
+  const closing = (kind: "aggregate" | "disaggregate"): SupplyChainEvent =>
+    dispatchEvent({
+      kind,
+      dedupeKey: `${kind}:LogisticUnit:lu_1:2026-12-17T09:30:00.000Z`,
+      sourceEntity: "LogisticUnit",
+      sourceId: "lu_1",
+      reference: PALLET,
+      partner: null,
+      packs: [{ gtin: "06291100012343", companyPrefixLength: 7, serial: "SN0001", lotNumber: "L1", expiresOn: "2028-01-31" }],
+      // A pallet closed over a case closed earlier: the case is named, with its prefix, and not reported.
+      aggregations: [
+        {
+          sscc: PALLET,
+          companyPrefixLength: 7,
+          level: "pallet",
+          parentSscc: null,
+          packKeys: ["06291100012343|SN0001"],
+          childSsccs: [CASE],
+          childUnits: [{ sscc: CASE, companyPrefixLength: 7 }],
+        },
+      ],
+    });
+
+  it("writes a closing as one ADD packing AggregationEvent and nothing else (EDA)", () => {
+    const xml = buildEpcis12Xml(closing("aggregate"), EVENT_ID, "6291100000005").body;
+    expect(xml.match(/<AggregationEvent>/g)).toHaveLength(1);
+    expect(xml).not.toContain("<ObjectEvent>");
+    expect(xml).toContain(`<parentID>${ssccUrn(PALLET, 7)}</parentID>`);
+    expect(xml).toContain(`<childEPCs><epc>${ssccUrn(CASE, 7)}</epc><epc>${sgtinUrn("06291100012343", 7, "SN0001")}</epc></childEPCs>`);
+    expect(xml).toContain("<action>ADD</action><bizStep>urn:epcglobal:cbv:bizstep:packing</bizStep><disposition>urn:epcglobal:cbv:disp:in_progress</disposition>");
+    expect(xml.trimEnd().endsWith("</epcis:EPCISDocument>")).toBe(true);
+  });
+
+  it("writes a reopening as DELETE unpacking (Tatmeen), with what the unit held", () => {
+    const doc = JSON.parse(buildEpcis20JsonLd(closing("disaggregate"), EVENT_ID, "6291100000005").body) as { epcisBody: { eventList: Array<Record<string, unknown>> } };
+    expect(doc.epcisBody.eventList).toHaveLength(1);
+    expect(doc.epcisBody.eventList[0]).toMatchObject({ type: "AggregationEvent", action: "DELETE", bizStep: "unpacking", parentID: ssccUrn(PALLET, 7) });
+    expect(doc.epcisBody.eventList[0]?.["childEPCs"]).toEqual([ssccUrn(CASE, 7), sgtinUrn("06291100012343", 7, "SN0001")]);
+  });
+
+  it("observes a received unit's packing ahead of the receiving event, rather than claiming it", () => {
+    const receive = dispatchEvent({
+      kind: "receive",
+      partner: { gln: "6291100000029", companyPrefixLength: 7 },
+      aggregations: [
+        { sscc: CASE, companyPrefixLength: 7, level: "case", parentSscc: PALLET, packKeys: ["06291100012343|SN0001"], childSsccs: [] },
+        { sscc: PALLET, companyPrefixLength: 7, level: "pallet", parentSscc: null, packKeys: ["06291100012343|A/B&<1>"], childSsccs: [CASE] },
+      ],
+    });
+    const xml = buildEpcis12Xml(receive, EVENT_ID, "6291100000005").body;
+    // Two units observed on one line each; the receiving ObjectEvent writes its action on a line of its own.
+    expect(xml.match(/<action>OBSERVE<\/action><bizStep>urn:epcglobal:cbv:bizstep:receiving<\/bizStep>/g)).toHaveLength(2);
+    expect(xml).not.toContain("<action>ADD</action>");
+    expect(xml.indexOf("</AggregationEvent>")).toBeLessThan(xml.indexOf("<ObjectEvent>"));
+    const doc = JSON.parse(buildEpcis20JsonLd(receive, EVENT_ID, "6291100000005").body) as { epcisBody: { eventList: Array<Record<string, unknown>> } };
+    expect(doc.epcisBody.eventList.map((e) => [e["type"], e["action"]])).toEqual([
+      ["AggregationEvent", "OBSERVE"],
+      ["AggregationEvent", "OBSERVE"],
+      ["ObjectEvent", "OBSERVE"],
+    ]);
+  });
+
+  it("gives RSD no packing service, and refuses a unit event with no unit or a return carrying units", () => {
+    expect(RSD_SERVICE_FOR_KIND.aggregate).toBeNull();
+    expect(() => buildRsdOperation(closing("aggregate"), EVENT_ID, "6291100000005")).toThrow(EpcUnencodable);
+    expect(() => buildEpcis12Xml({ ...closing("aggregate"), aggregations: [] }, EVENT_ID, "6291100000005")).toThrow(EpcUnencodable);
+    const returned = dispatchEvent({ kind: "return_receive", aggregations: closing("aggregate").aggregations ?? [] });
+    expect(() => buildEpcis20JsonLd(returned, EVENT_ID, "6291100000005")).toThrow(EpcUnencodable);
   });
 });

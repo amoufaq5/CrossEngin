@@ -4,7 +4,14 @@ import type { Manifest } from "@crossengin/kernel/manifest";
 import { normaliseGtin, ssccCheckDigitValid } from "./gs1.js";
 import { QTY_SCALE, renderUnits, toUnits } from "./inventory.js";
 import { PHARMA_ENTITY } from "./pharma-distribution.js";
-import { pharmaSerialisationWired, SERIAL_ENTITY, type SupplyChainAggregation, type SupplyChainEvent } from "./pharma-serialisation.js";
+import {
+  describeSupplyChainLocation,
+  describeSupplyChainPacks,
+  pharmaSerialisationWired,
+  SERIAL_ENTITY,
+  type SupplyChainAggregation,
+  type SupplyChainEvent,
+} from "./pharma-serialisation.js";
 import { PostingRefused } from "./posting-period.js";
 import type { EntityRecord, EntityStore, ListFilter } from "./store.js";
 import { attributedToTrigger, type WriteEffect, type WriteEffectInput } from "./write-effects.js";
@@ -35,8 +42,18 @@ import type { EffectStamp } from "./write-surface.js";
  * it moves with its unit, or is unpacked first. Loading picks under the shipment's row lock, so two units
  * loaded at once cannot over-pick a batch's shipment lot.
  *
- * What is reported is the dispatch's aggregation ({@link withShipmentAggregation}): the serving layer
- * writes it as EPCIS `AggregationEvent`s where the authority's format has them.
+ * **Closing and receiving** (ADR-0555). A unit is *closed* once its contents are final: closing reports
+ * its packing (`aggregate`), reopening reports its unpacking (`disaggregate`), and a closed unit's
+ * contents and the pallet it is stacked on do not change; only a closed unit is loaded. A unit
+ * *received* from a supplier names the goods receipt it arrived on: while that receipt is a draft, its
+ * packs are scanned into it as they are recorded, it holds only that receipt's packs and cases, and it
+ * is not closed by hand; posting the receipt closes it, so it is loaded intact or reopened and unpacked.
+ *
+ * What is reported ({@link pharmaAggregationEvents}, {@link withLogisticUnits}): a closed or reopened
+ * unit is an event of its own, a posted receipt's `receive` carries the units it received, and a
+ * dispatch carries only units loaded while still open (ADR-0549's, before closing existed) — so no
+ * packing is reported twice. The serving layer writes these as EPCIS `AggregationEvent`s where the
+ * authority's format has them.
  */
 
 export const AGGREGATION_ENTITY = Object.freeze({ unit: "LogisticUnit" } as const);
@@ -54,6 +71,13 @@ export const PHARMA_AGGREGATION_REFUSAL_STATUS = Object.freeze({
   pharma_logistic_unit_exceeds_allocation: 409,
   pharma_pack_not_packable: 409,
   pharma_pack_aggregated: 409,
+  // ADR-0555: closing a unit, and units received on a goods receipt.
+  pharma_logistic_unit_open: 409,
+  pharma_logistic_unit_closed: 409,
+  pharma_logistic_unit_origin_invalid: 422,
+  pharma_logistic_unit_receipt_locked: 409,
+  pharma_logistic_unit_receipt_mismatch: 409,
+  pharma_logistic_unit_inbound_pending: 409,
 } as const);
 
 export type PharmaAggregationRefusal = keyof typeof PHARMA_AGGREGATION_REFUSAL_STATUS;
@@ -65,7 +89,19 @@ function refuse(code: PharmaAggregationRefusal, detail: string, facts?: Readonly
 }
 
 export const PHARMA_AGGREGATION_REQUIREMENTS = Object.freeze({
-  LogisticUnit: ["sscc", "level", "gs1_company_prefix_length", "warehouse_id", "parent_unit_id", "shipment_id", "status", "last_event_ref"],
+  LogisticUnit: [
+    "sscc",
+    "level",
+    "gs1_company_prefix_length",
+    "warehouse_id",
+    "parent_unit_id",
+    "shipment_id",
+    "status",
+    "last_event_ref",
+    "origin",
+    "goods_receipt_id",
+    "closed",
+  ],
   PackSerial: ["logistic_unit_id"],
 } satisfies Record<string, readonly string[]>);
 
@@ -103,6 +139,38 @@ function units(v: unknown): bigint {
 }
 
 const ONE = 10n ** BigInt(QTY_SCALE);
+
+/** A unit received from a supplier on a goods receipt (ADR-0555); absent is packed here (ADR-0549's units). */
+function received(u: EntityRecord | null | undefined): boolean {
+  return text(u, "origin") === "received";
+}
+
+/** Whether a unit's contents are final (ADR-0555). Absent is open: ADR-0549's units had no such field. */
+export function logisticUnitClosed(u: EntityRecord | null | undefined): boolean {
+  const v = u?.["closed"];
+  return v === true || v === "true";
+}
+
+/**
+ * The goods receipt a received unit is still arriving on: its id while the receipt is not posted, null
+ * once it is (or for a unit packed here). Until then the unit belongs to that receipt alone.
+ */
+async function arrivingOn(store: EntityStore, tenantId: string, u: EntityRecord | null): Promise<string | null> {
+  if (!received(u)) return null;
+  const grId = text(u, "goods_receipt_id");
+  if (grId === null) return null;
+  const gr = await store.get(tenantId, "GoodsReceipt", grId);
+  return gr !== null && text(gr, "status") === "draft" ? grId : null;
+}
+
+/** The goods receipt a pack is being received on, while the receipt is a draft. */
+async function packArrivingOn(store: EntityStore, tenantId: string, pack: EntityRecord): Promise<string | null> {
+  const rl = await (text(pack, "receipt_lot_id") === null ? null : store.get(tenantId, PHARMA_ENTITY.receiptLot, text(pack, "receipt_lot_id") ?? ""));
+  const grId = text(rl, "goods_receipt_id");
+  if (grId === null) return null;
+  const gr = await store.get(tenantId, "GoodsReceipt", grId);
+  return gr !== null && text(gr, "status") === "draft" ? grId : null;
+}
 const eq = (field: string, value: string): ListFilter => ({ field, op: "eq", value });
 
 async function all(store: EntityStore, tenantId: string, entity: string, filters: readonly ListFilter[]): Promise<EntityRecord[]> {
@@ -208,7 +276,34 @@ async function placements(store: EntityStore, tenantId: string, shipmentId: stri
 
 // ---- guards -------------------------------------------------------------------------------------
 
-const UNIT_IDENTITY = ["sscc", "level", "gs1_company_prefix_length"] as const;
+const UNIT_IDENTITY = ["sscc", "level", "gs1_company_prefix_length", "goods_receipt_id"] as const;
+
+/** A unit's origin, with ADR-0549's units (no such field) read as packed here. */
+function originOf(u: EntityRecord | null | undefined): string {
+  return text(u, "origin") ?? "packed_here";
+}
+
+/**
+ * Where a unit is not to be changed because it is closed (ADR-0555): its own contents when `self` is
+ * asked, the pallet it is on when a case on a closed pallet is reopened.
+ */
+function closedRefusal(u: EntityRecord, what: string): WriteGuardBlock {
+  return refuse("pharma_logistic_unit_closed", `unit ${text(u, "sscc") ?? "?"} is closed; ${what}`, { sscc: text(u, "sscc") });
+}
+
+/**
+ * Two units, or a unit and a pack, that may sit together while a goods receipt is still a draft: a
+ * unit arriving on a receipt holds only that receipt's packs and cases, and goes on nothing but a
+ * pallet of the same receipt (ADR-0555). Null when the pairing is allowed.
+ */
+function receiptPairing(left: string | null, right: string | null, what: string): WriteGuardBlock | null {
+  if (left === right) return null;
+  return refuse(
+    "pharma_logistic_unit_receipt_mismatch",
+    `${what}: a unit received on a goods receipt holds only that receipt's packs and cases, and goes only on a pallet of that receipt, until the receipt is posted`,
+    { goodsReceiptId: left ?? right },
+  );
+}
 
 /** A case goes on an open pallet in its own warehouse, and nothing else nests. */
 async function nestingRefusal(store: EntityStore, tenantId: string, unit: EntityRecord, selfId: string | null): Promise<WriteGuardBlock | null> {
@@ -226,10 +321,41 @@ async function nestingRefusal(store: EntityStore, tenantId: string, unit: Entity
   if (text(parent, "warehouse_id") !== text(unit, "warehouse_id")) {
     return refuse("pharma_logistic_unit_warehouse_mismatch", "a case is stacked on a pallet in its own warehouse");
   }
-  return lockedReason(store, tenantId, parent);
+  const locked = await lockedReason(store, tenantId, parent);
+  if (locked !== null) return locked;
+  if (logisticUnitClosed(parent)) return closedRefusal(parent, "reopen the pallet before stacking a case on it");
+  return receiptPairing(await arrivingOn(store, tenantId, unit), await arrivingOn(store, tenantId, parent), "this case and this pallet arrive on different receipts");
 }
 
-/** A case or pallet: its SSCC, its nesting, and loading it onto a shipment. */
+/** What closing a unit needs (ADR-0555): something in it, every case on it closed, and its receipt posted. */
+async function closingRefusal(store: EntityStore, tenantId: string, unit: EntityRecord, selfId: string): Promise<WriteGuardBlock | null> {
+  if ((await arrivingOn(store, tenantId, unit)) !== null) {
+    return refuse(
+      "pharma_logistic_unit_inbound_pending",
+      `unit ${text(unit, "sscc") ?? "?"} is arriving on a goods receipt that is not posted yet; posting the receipt closes it`,
+      { sscc: text(unit, "sscc"), goodsReceiptId: text(unit, "goods_receipt_id") },
+    );
+  }
+  const cases = await all(store, tenantId, AGGREGATION_ENTITY.unit, [eq("parent_unit_id", selfId)]);
+  const open = cases.find((c) => !logisticUnitClosed(c));
+  if (open !== undefined) {
+    return refuse("pharma_logistic_unit_open", `case ${text(open, "sscc") ?? "?"} on this pallet is open; close it first`, { sscc: text(open, "sscc") });
+  }
+  const packs = await packsInTree(store, tenantId, [unit, ...cases]);
+  if (packs.length === 0) return refuse("pharma_logistic_unit_empty", "this unit holds no packs; pack it before closing it");
+  // What a closed unit reports holding is stock here: not packs still expected on a receipt that never posted.
+  const stray = packs.find((p) => text(p, "status") !== "in_stock");
+  if (stray !== undefined) {
+    return refuse(
+      "pharma_logistic_unit_contents_unavailable",
+      `pack ${text(stray, "serial_number") ?? "?"} in this unit is ${text(stray, "status") ?? "?"}; only a unit of packs in stock is closed — unpack it first`,
+      { serialNumber: text(stray, "serial_number"), status: text(stray, "status") },
+    );
+  }
+  return null;
+}
+
+/** A case or pallet: its SSCC, where it came from, closing it, its nesting, and loading it onto a shipment. */
 function logisticUnitGuard(): WriteGuard {
   return async (input) => {
     if (input.entity !== AGGREGATION_ENTITY.unit) return null;
@@ -240,6 +366,8 @@ function logisticUnitGuard(): WriteGuard {
       if (b === null || input.id === null) return null;
       if (text(b, "status") === "shipped") return refuse("pharma_logistic_unit_shipped", "a shipped unit is a record and is never deleted");
       if (text(b, "shipment_id") !== null) return refuse("pharma_logistic_unit_loaded", "this unit is loaded on a shipment; unload it first");
+      // Its packing was reported when it closed; reopening it is what reports the unpacking.
+      if (logisticUnitClosed(b)) return closedRefusal(b, "reopen it before deleting it");
       const n = await contentsOf(store, tenantId, input.id);
       if (n > 0) return refuse("pharma_logistic_unit_not_empty", "this unit still holds packs or cases; unpack it first", { contents: n });
       return null;
@@ -250,6 +378,32 @@ function logisticUnitGuard(): WriteGuard {
       if (text(a, "shipment_id") !== null) {
         return refuse("pharma_logistic_unit_empty", "a new unit holds nothing yet; pack it, then load it onto the shipment");
       }
+      if (logisticUnitClosed(a)) return refuse("pharma_logistic_unit_empty", "a new unit holds nothing yet; pack it, then close it");
+      const grId = text(a, "goods_receipt_id");
+      if (received(a) !== (grId !== null)) {
+        return refuse(
+          "pharma_logistic_unit_origin_invalid",
+          received(a)
+            ? "a unit received from a supplier names the goods receipt it arrived on (goods_receipt_id)"
+            : "only a unit received from a supplier (origin received) names a goods receipt",
+          { origin: originOf(a) },
+        );
+      }
+      if (grId !== null) {
+        const gr = await store.get(tenantId, "GoodsReceipt", grId);
+        if (gr === null) return null; // the reference check names a missing receipt
+        if (text(gr, "status") !== "draft") {
+          return refuse("pharma_logistic_unit_receipt_locked", "this goods receipt is not a draft; a received unit is recorded on a receipt still being received", {
+            receiptStatus: text(gr, "status"),
+          });
+        }
+        if (text(gr, "warehouse_id") !== text(a, "warehouse_id")) {
+          return refuse("pharma_logistic_unit_warehouse_mismatch", "a received unit is in the warehouse its goods receipt receives into", {
+            unitWarehouseId: text(a, "warehouse_id"),
+            receiptWarehouseId: text(gr, "warehouse_id"),
+          });
+        }
+      }
       return nestingRefusal(store, tenantId, a, null);
     }
     if (b === null || input.id === null) return null;
@@ -257,14 +411,31 @@ function logisticUnitGuard(): WriteGuard {
     if (text(b, "status") === "shipped") {
       return refuse("pharma_logistic_unit_shipped", `unit ${text(b, "sscc") ?? "?"} has shipped; it is a record and does not change`, { sscc: text(b, "sscc") });
     }
+    if (originOf(a) !== originOf(b)) {
+      return refuse("pharma_logistic_unit_identity_fixed", "a unit's origin is fixed once it is labelled; label a new unit instead", { field: "origin" });
+    }
     for (const f of UNIT_IDENTITY) {
       if (String(a[f] ?? "") !== String(b[f] ?? "")) {
         return refuse("pharma_logistic_unit_identity_fixed", `a unit's ${f} is fixed once it is labelled; label a new unit instead`, { field: f });
       }
     }
+    const arriving = await arrivingOn(store, tenantId, b);
     if (text(a, "warehouse_id") !== text(b, "warehouse_id")) {
+      if (arriving !== null) return receiptPairing(arriving, null, "a unit arriving on a goods receipt stays in the warehouse the receipt receives into");
       const n = await contentsOf(store, tenantId, unitId);
       if (n > 0) return refuse("pharma_logistic_unit_not_empty", "a unit holding packs or cases stays in its warehouse; move the stock, not the label", { contents: n });
+    }
+    const wasClosed = logisticUnitClosed(b);
+    const closes = !wasClosed && logisticUnitClosed(a);
+    const reopens = wasClosed && !logisticUnitClosed(a);
+    if (reopens) {
+      const locked = await lockedReason(store, tenantId, b);
+      if (locked !== null) return locked;
+      const parentId = text(b, "parent_unit_id");
+      const parent = parentId === null ? null : await store.get(tenantId, AGGREGATION_ENTITY.unit, parentId);
+      if (parent !== null && logisticUnitClosed(parent) && text(a, "parent_unit_id") === parentId) {
+        return closedRefusal(parent, "reopen the pallet before reopening a case on it");
+      }
     }
     const fromShipment = text(b, "shipment_id");
     const toShipment = text(a, "shipment_id");
@@ -277,9 +448,16 @@ function logisticUnitGuard(): WriteGuard {
       if (oldParent !== null) {
         const locked = await lockedReason(store, tenantId, oldParent);
         if (locked !== null) return locked;
+        if (logisticUnitClosed(oldParent)) return closedRefusal(oldParent, "reopen the pallet before taking a case off it");
       }
       const nesting = await nestingRefusal(store, tenantId, a, unitId);
       if (nesting !== null) return nesting;
+    }
+    if (closes) {
+      const locked = await lockedReason(store, tenantId, b);
+      if (locked !== null) return locked;
+      const closing = await closingRefusal(store, tenantId, a, unitId);
+      if (closing !== null) return closing;
     }
     if (fromShipment === toShipment) return null;
     if (fromShipment !== null && toShipment !== null) {
@@ -304,7 +482,17 @@ function logisticUnitGuard(): WriteGuard {
         shipmentWarehouseId: text(shipment, "warehouse_id"),
       });
     }
-    const packs = await packsInTree(store, tenantId, await unitTree(store, tenantId, b));
+    // The unit as this write leaves it, then the cases on it as stored.
+    const tree = [a, ...(await unitTree(store, tenantId, b)).slice(1)];
+    const unclosed = tree.find((u) => !logisticUnitClosed(u));
+    if (unclosed !== undefined) {
+      return refuse(
+        "pharma_logistic_unit_open",
+        `unit ${text(unclosed, "sscc") ?? "?"} is open; close every case and the pallet before loading, so their packing is reported first`,
+        { sscc: text(unclosed, "sscc") },
+      );
+    }
+    const packs = await packsInTree(store, tenantId, tree);
     if (packs.length === 0) return refuse("pharma_logistic_unit_empty", "this unit holds no packs; there is nothing to load");
     const stray = packs.find((p) => text(p, "status") !== "in_stock" || text(p, "warehouse_id") !== text(b, "warehouse_id"));
     if (stray !== undefined) {
@@ -327,6 +515,33 @@ function logisticUnitGuard(): WriteGuard {
   };
 }
 
+/**
+ * Packing a pack into a unit. A pack is packed once it is in stock in the unit's warehouse — or, while
+ * its goods receipt is a draft, into a unit received on that same receipt (ADR-0555), so a supplier's
+ * case is scanned with what is in it.
+ */
+async function packingRefusal(store: EntityStore, tenantId: string, pack: EntityRecord, unit: EntityRecord): Promise<WriteGuardBlock | null> {
+  const locked = await lockedReason(store, tenantId, unit);
+  if (locked !== null) return locked;
+  if (logisticUnitClosed(unit)) return closedRefusal(unit, "reopen it before packing into it");
+  const packReceipt = text(pack, "status") === "expected" ? await packArrivingOn(store, tenantId, pack) : null;
+  const unitReceipt = await arrivingOn(store, tenantId, unit);
+  if (packReceipt !== null || unitReceipt !== null) {
+    return receiptPairing(packReceipt, unitReceipt, packReceipt === null ? "this pack is not being received on that unit's receipt" : "this pack is being received on another receipt than that unit");
+  }
+  const status = text(pack, "status");
+  if (status !== "in_stock") {
+    return refuse("pharma_pack_not_packable", `this pack is ${status ?? "?"}; only a pack in stock is packed, or one being received into a unit received on its receipt`, { status });
+  }
+  if (text(pack, "warehouse_id") !== text(unit, "warehouse_id")) {
+    return refuse("pharma_logistic_unit_warehouse_mismatch", "a pack is packed into a unit in its own warehouse", {
+      packWarehouseId: text(pack, "warehouse_id"),
+      unitWarehouseId: text(unit, "warehouse_id"),
+    });
+  }
+  return null;
+}
+
 /** Packing and unpacking a pack, and a packed pack refused moving on its own. */
 function packAggregationGuard(): WriteGuard {
   return async (input) => {
@@ -335,9 +550,12 @@ function packAggregationGuard(): WriteGuard {
       const a = input.after;
       const b = input.before;
       if (input.operation === "create") {
-        return text(a, "logistic_unit_id") === null
-          ? null
-          : refuse("pharma_pack_not_packable", "a pack is packed once it is in stock; scan it into its receipt first");
+        const unitId = text(a, "logistic_unit_id");
+        if (unitId === null) return null;
+        const unit = await store.get(tenantId, AGGREGATION_ENTITY.unit, unitId);
+        if (unit === null) return null; // the reference check names a missing unit
+        // A new pack is `expected` on its receipt lot; only a unit arriving on that receipt takes it.
+        return packingRefusal(store, tenantId, { ...a, status: "expected" }, unit);
       }
       if (input.operation !== "update" || b === null) return null;
       const fromUnitId = text(b, "logistic_unit_id");
@@ -361,22 +579,13 @@ function packAggregationGuard(): WriteGuard {
         if (inLiveUnit) {
           const locked = await lockedReason(store, tenantId, fromUnit);
           if (locked !== null) return locked;
+          if (logisticUnitClosed(fromUnit)) return closedRefusal(fromUnit, "reopen it before unpacking from it");
         }
         if (toUnitId !== null) {
           const unit = await store.get(tenantId, AGGREGATION_ENTITY.unit, toUnitId);
           if (unit === null) return null; // the reference check names a missing unit
-          const status = text(b, "status");
-          if (status !== "in_stock") {
-            return refuse("pharma_pack_not_packable", `this pack is ${status ?? "?"}; only a pack in stock is packed`, { status });
-          }
-          if (text(b, "warehouse_id") !== text(unit, "warehouse_id")) {
-            return refuse("pharma_logistic_unit_warehouse_mismatch", "a pack is packed into a unit in its own warehouse", {
-              packWarehouseId: text(b, "warehouse_id"),
-              unitWarehouseId: text(unit, "warehouse_id"),
-            });
-          }
-          const locked = await lockedReason(store, tenantId, unit);
-          if (locked !== null) return locked;
+          const refused = await packingRefusal(store, tenantId, b, unit);
+          if (refused !== null) return refused;
         }
       }
       // A packed pack moves with its unit: it is not picked, unpicked or returned on its own.
@@ -388,6 +597,21 @@ function packAggregationGuard(): WriteGuard {
           `this pack is packed in unit ${text(fromUnit, "sscc") ?? "?"}; load the unit onto the shipment, or unpack the pack first`,
           { sscc: text(fromUnit, "sscc") },
         );
+      }
+      return null;
+    }
+    if (input.entity === "GoodsReceipt" && input.id !== null && input.operation !== "delete" && text(input.before, "status") !== "posted" && text(input.after, "status") === "posted") {
+      // A label scanned with nothing in it is not a unit the receipt received (ADR-0555).
+      for (const u of await all(store, tenantId, AGGREGATION_ENTITY.unit, [eq("goods_receipt_id", input.id)])) {
+        if (!received(u)) continue;
+        const packs = await packsInTree(store, tenantId, await unitTree(store, tenantId, u));
+        if (packs.length === 0) {
+          return refuse(
+            "pharma_logistic_unit_empty",
+            `received unit ${text(u, "sscc") ?? "?"} holds no packs; scan the packs it holds, or delete its label, before posting the receipt`,
+            { sscc: text(u, "sscc") },
+          );
+        }
       }
       return null;
     }
@@ -433,10 +657,22 @@ async function unload(store: EntityStore, tenantId: string, tree: readonly Entit
   }
 }
 
-/** Loading and unloading a unit, and a shipment shipping or being cancelled with units on it. */
+/**
+ * Loading and unloading a unit, a shipment shipping or being cancelled with units on it, and a goods
+ * receipt posting with the supplier's units on it (ADR-0555): those close, as they arrived — so they are
+ * loaded intact, or reopened (which reports the unpacking) and unpacked.
+ */
 function aggregationEffect(config: PharmaAggregationConfig): WriteEffect {
   return async (input) => {
     const { store, tenantId } = input;
+    if (input.entity === "GoodsReceipt" && input.id !== null && input.operation !== "delete" && text(input.before, "status") !== "posted" && text(input.after, "status") === "posted") {
+      const stamp = stampsFor(input, config);
+      for (const u of await all(store, tenantId, AGGREGATION_ENTITY.unit, [eq("goods_receipt_id", input.id)])) {
+        if (!received(u) || logisticUnitClosed(u)) continue;
+        await store.update(tenantId, AGGREGATION_ENTITY.unit, String(u["id"]), { closed: true, last_event_ref: `GoodsReceipt:${input.id}`, ...stamp });
+      }
+      return;
+    }
     if (input.entity === AGGREGATION_ENTITY.unit && input.operation === "update" && input.id !== null && input.before !== null) {
       const from = text(input.before, "shipment_id");
       const to = text(input.after, "shipment_id");
@@ -495,7 +731,7 @@ export function pharmaAggregationEffects(config: PharmaAggregationConfig = {}): 
   return [aggregationEffect(config)];
 }
 
-// ---- what a dispatch reports --------------------------------------------------------------------
+// ---- what is reported ---------------------------------------------------------------------------
 
 /** The key a pack is matched to an aggregation by: its product's GTIN-14 and its serial. */
 export function aggregationPackKey(gtin: string, serial: string): string {
@@ -509,12 +745,8 @@ function prefixLength(v: unknown): number | null {
 
 const bySscc = (x: EntityRecord, y: EntityRecord): number => String(x["sscc"]).localeCompare(String(y["sscc"]));
 
-/**
- * The units loaded on a shipment and what each directly holds, cases before their pallet (the order an
- * aggregation is built in). Empty when nothing was loaded as a unit — a shipment picked pack by pack.
- */
-export async function shipmentAggregation(store: EntityStore, tenantId: string, shipmentId: string): Promise<readonly SupplyChainAggregation[]> {
-  const out: SupplyChainAggregation[] = [];
+/** Reads each pack's `gtin|serial` key, caching a product's GTIN. */
+function packKeyReader(store: EntityStore, tenantId: string): (unitId: string) => Promise<string[]> {
   const gtinOf = new Map<string, string>();
   const packKeyOf = async (pack: EntityRecord): Promise<string> => {
     const productId = text(pack, "pharma_product_id") ?? "";
@@ -525,49 +757,119 @@ export async function shipmentAggregation(store: EntityStore, tenantId: string, 
     }
     return aggregationPackKey(gtin, text(pack, "serial_number") ?? "");
   };
-  const packKeys = async (unitId: string): Promise<string[]> =>
-    (await Promise.all((await all(store, tenantId, SERIAL_ENTITY.serial, [eq("logistic_unit_id", unitId)])).map(packKeyOf))).sort();
-  for (const top of (await all(store, tenantId, AGGREGATION_ENTITY.unit, [eq("shipment_id", shipmentId)])).sort(bySscc)) {
+  return async (unitId) => (await Promise.all((await all(store, tenantId, SERIAL_ENTITY.serial, [eq("logistic_unit_id", unitId)])).map(packKeyOf))).sort();
+}
+
+/** One unit as an aggregation: what it directly holds, naming its cases with their prefix lengths. */
+function asAggregation(unit: EntityRecord, parent: EntityRecord | null, children: readonly EntityRecord[], packKeys: readonly string[]): SupplyChainAggregation {
+  return {
+    sscc: text(unit, "sscc") ?? "",
+    companyPrefixLength: prefixLength(unit["gs1_company_prefix_length"]),
+    level: text(unit, "level") ?? (parent === null ? "pallet" : "case"),
+    parentSscc: parent === null ? null : text(parent, "sscc"),
+    packKeys,
+    childSsccs: children.map((c) => text(c, "sscc") ?? ""),
+    childUnits: children.map((c) => ({ sscc: text(c, "sscc") ?? "", companyPrefixLength: prefixLength(c["gs1_company_prefix_length"]) })),
+  };
+}
+
+/**
+ * Top-level units and the cases on them as aggregations, cases before their pallet (the order an
+ * aggregation is built in), keeping only the units `include` admits.
+ */
+async function treeAggregations(
+  store: EntityStore,
+  tenantId: string,
+  tops: readonly EntityRecord[],
+  include: (u: EntityRecord) => boolean,
+): Promise<readonly SupplyChainAggregation[]> {
+  const out: SupplyChainAggregation[] = [];
+  const packKeys = packKeyReader(store, tenantId);
+  for (const top of [...tops].sort(bySscc)) {
     const children = (await all(store, tenantId, AGGREGATION_ENTITY.unit, [eq("parent_unit_id", String(top["id"]))])).sort(bySscc);
-    for (const child of children) {
-      out.push({
-        sscc: text(child, "sscc") ?? "",
-        companyPrefixLength: prefixLength(child["gs1_company_prefix_length"]),
-        level: text(child, "level") ?? "case",
-        parentSscc: text(top, "sscc"),
-        packKeys: await packKeys(String(child["id"])),
-        childSsccs: [],
-      });
-    }
-    out.push({
-      sscc: text(top, "sscc") ?? "",
-      companyPrefixLength: prefixLength(top["gs1_company_prefix_length"]),
-      level: text(top, "level") ?? "pallet",
-      parentSscc: null,
-      packKeys: await packKeys(String(top["id"])),
-      childSsccs: children.map((c) => text(c, "sscc") ?? ""),
-    });
+    for (const child of children) if (include(child)) out.push(asAggregation(child, top, [], await packKeys(String(child["id"]))));
+    if (include(top)) out.push(asAggregation(top, null, children, await packKeys(String(top["id"]))));
   }
   return out;
 }
 
 /**
- * The events a write produced, with each shipment dispatch carrying the units it was loaded in. A step
- * of its own, after `pharmaSupplyChainEvents`, so a manifest with serialisation and no logistic units
- * reports exactly as before; a dispatch of a shipment picked pack by pack carries none.
+ * The units loaded on a shipment whose packing nothing has reported yet: those still **open** — loaded
+ * before closing a unit was what reported its packing (ADR-0549's, ADR-0555). Cases before their pallet.
+ * Empty for a shipment picked pack by pack, and for one loaded with closed units only: their packing went
+ * to the authority when each closed, so a dispatch that named it again would report it twice.
  */
-export async function withShipmentAggregation(
-  store: EntityStore,
-  tenantId: string,
-  events: readonly SupplyChainEvent[],
-): Promise<readonly SupplyChainEvent[]> {
+export async function shipmentAggregation(store: EntityStore, tenantId: string, shipmentId: string): Promise<readonly SupplyChainAggregation[]> {
+  const tops = await all(store, tenantId, AGGREGATION_ENTITY.unit, [eq("shipment_id", shipmentId)]);
+  return treeAggregations(store, tenantId, tops, (u) => !logisticUnitClosed(u));
+}
+
+/** The units received on a goods receipt (ADR-0555) and what each held when it arrived, cases before their pallet. */
+export async function receiptAggregation(store: EntityStore, tenantId: string, goodsReceiptId: string): Promise<readonly SupplyChainAggregation[]> {
+  const units = (await all(store, tenantId, AGGREGATION_ENTITY.unit, [eq("goods_receipt_id", goodsReceiptId)])).filter(received);
+  const ids = new Set(units.map((u) => String(u["id"])));
+  const tops = units.filter((u) => !ids.has(text(u, "parent_unit_id") ?? ""));
+  return treeAggregations(store, tenantId, tops, (u) => ids.has(String(u["id"])));
+}
+
+/**
+ * The event a unit closing or reopening owes (ADR-0555): `aggregate` when it closes — its packing, with
+ * what it directly holds — and `disaggregate` when it reopens. One unit per event; a pallet names the
+ * cases on it, each reported by its own closing. Empty for any other write, and for a unit closed by a
+ * goods receipt posting (an effect's write, which reaches no write effect): a supplier's unit arrives
+ * packed, and the receipt's `receive` reports what it held.
+ */
+export async function pharmaAggregationEvents(input: WriteEffectInput, config: PharmaAggregationConfig = {}): Promise<readonly SupplyChainEvent[]> {
+  if (input.entity !== AGGREGATION_ENTITY.unit || input.operation !== "update" || input.id === null || input.before === null) return [];
+  const wasClosed = logisticUnitClosed(input.before);
+  const isClosed = logisticUnitClosed(input.after);
+  if (wasClosed === isClosed) return [];
+  const kind = isClosed ? "aggregate" : "disaggregate";
+  const { store, tenantId } = input;
+  const unit = input.after;
+  const warehouseId = text(unit, "warehouse_id");
+  if (warehouseId === null) return [];
+  const serials = await all(store, tenantId, SERIAL_ENTITY.serial, [eq("logistic_unit_id", input.id)]);
+  const children = (await all(store, tenantId, AGGREGATION_ENTITY.unit, [eq("parent_unit_id", input.id)])).sort(bySscc);
+  if (serials.length === 0 && children.length === 0) return [];
+  const parentId = text(unit, "parent_unit_id");
+  const parent = parentId === null ? null : await store.get(tenantId, AGGREGATION_ENTITY.unit, parentId);
+  const occurredAt = (config.clock?.now() ?? new Date()).toISOString();
+  // A unit closes and reopens more than once: the write's own stamp keeps each report its own.
+  const stamp = text(unit, "updated_at") ?? occurredAt;
+  return [
+    {
+      kind,
+      dedupeKey: `${kind}:${AGGREGATION_ENTITY.unit}:${input.id}:${stamp}`,
+      occurredAt,
+      sourceEntity: AGGREGATION_ENTITY.unit,
+      sourceId: input.id,
+      reference: text(unit, "sscc"),
+      warehouseId,
+      location: await describeSupplyChainLocation(store, tenantId, warehouseId),
+      partner: null,
+      decommissionReason: null,
+      packs: await describeSupplyChainPacks(store, tenantId, serials),
+      aggregations: [asAggregation(unit, parent, children, await packKeyReader(store, tenantId)(input.id))],
+    },
+  ];
+}
+
+/**
+ * The events a write produced, with the units each carries. A step of its own, after
+ * `pharmaSupplyChainEvents`, so a manifest with serialisation and no logistic units reports exactly as
+ * before. A goods receipt's `receive` carries the units received on it (ADR-0555); a shipment's
+ * `dispatch` carries only units loaded while open ({@link shipmentAggregation}).
+ */
+export async function withLogisticUnits(store: EntityStore, tenantId: string, events: readonly SupplyChainEvent[]): Promise<readonly SupplyChainEvent[]> {
   const out: SupplyChainEvent[] = [];
   for (const e of events) {
-    if (e.kind !== "dispatch" || e.sourceEntity !== "Shipment") {
-      out.push(e);
-      continue;
-    }
-    const aggregations = await shipmentAggregation(store, tenantId, e.sourceId);
+    const aggregations =
+      e.kind === "dispatch" && e.sourceEntity === "Shipment"
+        ? await shipmentAggregation(store, tenantId, e.sourceId)
+        : e.kind === "receive" && e.sourceEntity === "GoodsReceipt"
+          ? await receiptAggregation(store, tenantId, e.sourceId)
+          : [];
     out.push(aggregations.length === 0 ? e : { ...e, aggregations });
   }
   return out;

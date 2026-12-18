@@ -85,6 +85,12 @@ export const ERP_PHARMA_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "field.logistic_unit_id": "الوحدة اللوجستية",
   "field.level": "المستوى",
   "value.case": "كرتونة",
+  // ---- received cases and pallets, and closing a unit (ADR-0555) ------------------------------
+  "field.origin": "المصدر",
+  "field.closed": "مغلقة",
+  "value.packed_here": "عُبّئت هنا",
+  // Core's `value.received` (مستلَم) agrees with a masculine noun; وحدة is feminine.
+  "entity.LogisticUnit.field.origin.value.received": "مستلَمة من المورّد",
   // ---- pharmacovigilance (ADR-0544) ----------------------------------------------------------
   "entity.SafetyCase": "حالات السلامة الدوائية",
   "entity.SafetyCase.singular": "حالة سلامة دوائية",

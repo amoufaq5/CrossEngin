@@ -27,12 +27,22 @@ import type { TrackTraceAuthority, TrackTraceEventKind } from "./track-trace-mod
  *   WSDLs are issued only to registered stakeholders, so the element names here are a **reference
  *   shape**, unverified against RSD.
  *
- * A dispatch of packs loaded in cases and pallets (SSCC, ADR-0549) carries its **aggregation**: one
- * EPCIS `AggregationEvent` (ADD, `packing`) per case and pallet, cases before their pallet, ahead of the
- * shipping `ObjectEvent` in the same document — for the EDA and for Tatmeen. The shipping event still
- * lists every pack's SGTIN, so a receiver that reads no aggregation reads the same packs as before. RSD
- * gets none: the services its guide names (Accept, Dispatch, Return, Deactivate, Import, Export, as read
- * for ADR-0543) include no aggregation, so its dispatch stays a list of packs and carries no SSCC.
+ * Cases and pallets (SSCC) are reported as EPCIS `AggregationEvent`s, for the EDA and for Tatmeen
+ * ({@link AGGREGATION_CBV_FOR_KIND}, ADR-0549 and ADR-0555):
+ *
+ * - closing a unit is a document holding one `AggregationEvent` (ADD, `packing`) and nothing else, and
+ *   reopening it one `AggregationEvent` (DELETE, `unpacking`) naming what it held — the packing and the
+ *   unpacking, reported once, when they happen;
+ * - a goods receipt's receiving document carries the supplier's units it received as `AggregationEvent`s
+ *   with action **OBSERVE** (`receiving`) ahead of the receiving `ObjectEvent`: the distributor saw the
+ *   hierarchy at its dock and did not make it, which is what OBSERVE says and ADD would not;
+ * - a dispatch carries ADD `packing` events only for units loaded while still open (ADR-0549's, before
+ *   closing a unit existed), whose packing was never reported; a closed unit's was.
+ *
+ * Every receiving and shipping `ObjectEvent` still lists each pack's SGTIN, so a receiver that reads no
+ * aggregation reads the same packs. RSD is told none of it: the services its guide names (Accept,
+ * Dispatch, Return, Deactivate, Import, Export, as read for ADR-0543) carry packs and no SSCC, so its
+ * reports stay lists of packs and packing owes it nothing (`AUTHORITY_REPORTS_KIND`).
  */
 
 // ── GS1 EPC URNs (Tag Data Standard) ───────────────────────────────────────────────────────────
@@ -107,16 +117,45 @@ interface CbvShape {
   readonly disposition: string;
   /** Whether the event carries `owning_party` source and destination (an ownership transfer). */
   readonly transfer: boolean;
+  /**
+   * Whether the document carries an `ObjectEvent` for the packs. A unit closed or reopened (ADR-0555)
+   * moves no pack anywhere: its document is its `AggregationEvent` alone.
+   */
+  readonly objectEvent: boolean;
 }
 
-/** A total map, so a sixth event kind is a compile error until it says how it is written. */
+/** A total map, so a new event kind is a compile error until it says how it is written. */
 export const CBV_FOR_KIND: Readonly<Record<TrackTraceEventKind, CbvShape>> = Object.freeze({
-  receive: { action: "OBSERVE", bizStep: "receiving", disposition: "active", transfer: false },
-  dispatch: { action: "OBSERVE", bizStep: "shipping", disposition: "in_transit", transfer: true },
+  receive: { action: "OBSERVE", bizStep: "receiving", disposition: "active", transfer: false, objectEvent: true },
+  dispatch: { action: "OBSERVE", bizStep: "shipping", disposition: "in_transit", transfer: true, objectEvent: true },
   // A customer return comes back into quarantine, not into saleable stock.
-  return_receive: { action: "OBSERVE", bizStep: "receiving", disposition: "non_sellable_other", transfer: false },
-  return_dispatch: { action: "OBSERVE", bizStep: "returning", disposition: "returned", transfer: true },
-  decommission: { action: "DELETE", bizStep: "decommissioning", disposition: "inactive", transfer: false },
+  return_receive: { action: "OBSERVE", bizStep: "receiving", disposition: "non_sellable_other", transfer: false, objectEvent: true },
+  return_dispatch: { action: "OBSERVE", bizStep: "returning", disposition: "returned", transfer: true, objectEvent: true },
+  decommission: { action: "DELETE", bizStep: "decommissioning", disposition: "inactive", transfer: false, objectEvent: true },
+  aggregate: { action: "OBSERVE", bizStep: "packing", disposition: "in_progress", transfer: false, objectEvent: false },
+  disaggregate: { action: "OBSERVE", bizStep: "unpacking", disposition: "in_progress", transfer: false, objectEvent: false },
+});
+
+interface AggregationCbv {
+  readonly action: "ADD" | "OBSERVE" | "DELETE";
+  readonly bizStep: string;
+  readonly disposition: string;
+}
+
+/**
+ * How each event kind's cases and pallets are written, or null for a kind that carries none — a total
+ * map, so the action a unit is reported with is decided once per kind (ADR-0555). Closing is the packing
+ * (ADD); reopening the unpacking (DELETE); a receipt observes the supplier's packing (OBSERVE); a
+ * dispatch carries ADD only for a unit loaded open, whose packing nothing reported.
+ */
+export const AGGREGATION_CBV_FOR_KIND: Readonly<Record<TrackTraceEventKind, AggregationCbv | null>> = Object.freeze({
+  receive: { action: "OBSERVE", bizStep: "receiving", disposition: "active" },
+  dispatch: { action: "ADD", bizStep: "packing", disposition: "in_progress" },
+  return_receive: null,
+  return_dispatch: null,
+  decommission: null,
+  aggregate: { action: "ADD", bizStep: "packing", disposition: "in_progress" },
+  disaggregate: { action: "DELETE", bizStep: "unpacking", disposition: "in_progress" },
 });
 
 /** A decommission's disposition by its reason, in CBV's own words. */
@@ -149,6 +188,8 @@ interface Resolved {
   readonly senderGln: string;
   /** Each case and pallet as a parent and its children's EPCs, cases before their pallet. */
   readonly aggregations: readonly { readonly eventId: string; readonly parent: string; readonly children: readonly string[] }[];
+  /** How those are written for this event's kind. */
+  readonly aggregationCbv: AggregationCbv;
 }
 
 /** A deterministic EPCIS event id for the nth aggregation of an outbox event, as hex. */
@@ -166,9 +207,12 @@ function aggregationEpcs(event: SupplyChainEvent, instanceId: string): Resolved[
     sgtinOf.set(aggregationPackKey(p.gtin, p.serial), sgtinUrn(p.gtin, p.companyPrefixLength, p.serial));
   }
   const urnOf = new Map<string, string>();
-  for (const u of units) {
-    if (u.companyPrefixLength === null) throw new EpcUnencodable(`the company-prefix length of unit ${u.sscc} is not on record`);
-    urnOf.set(u.sscc, ssccUrn(u.sscc, u.companyPrefixLength));
+  // A case the event names without reporting it as a unit of its own (a pallet closed over cases closed
+  // earlier) carries its prefix length beside its SSCC.
+  for (const ref of units.flatMap((u) => [u, ...(u.childUnits ?? [])])) {
+    if (urnOf.has(ref.sscc)) continue;
+    if (ref.companyPrefixLength === null) throw new EpcUnencodable(`the company-prefix length of unit ${ref.sscc} is not on record`);
+    urnOf.set(ref.sscc, ssccUrn(ref.sscc, ref.companyPrefixLength));
   }
   return units.map((u, n) => {
     const packs = u.packKeys.map((k) => {
@@ -196,6 +240,13 @@ function resolve(event: SupplyChainEvent, eventId: string, senderGln: string, ag
     return sgtinUrn(p.gtin, p.companyPrefixLength, p.serial);
   });
   const instanceId = eventId.replace(/^tte_/, "");
+  const aggregationCbv = AGGREGATION_CBV_FOR_KIND[event.kind];
+  if (aggregate && aggregationCbv === null && (event.aggregations ?? []).length > 0) {
+    throw new EpcUnencodable(`a ${event.kind} event carries no cases or pallets`);
+  }
+  if (aggregate && !cbv.objectEvent && (event.aggregations ?? []).length === 0) {
+    throw new EpcUnencodable(`a ${event.kind} event names the case or pallet it is about`);
+  }
   return {
     eventId,
     instanceId,
@@ -210,6 +261,7 @@ function resolve(event: SupplyChainEvent, eventId: string, senderGln: string, ag
     partner: partner === null ? null : sglnUrn(partner.gln, partner.companyPrefixLength),
     senderGln,
     aggregations: aggregate ? aggregationEpcs(event, instanceId) : [],
+    aggregationCbv: aggregationCbv ?? { action: "ADD", bizStep: "packing", disposition: "in_progress" },
   };
 }
 
@@ -243,9 +295,16 @@ export function buildEpcis12Xml(event: SupplyChainEvent, eventId: string, sender
     lines.push(`<eventTime>${xml(r.eventTime)}</eventTime><eventTimeZoneOffset>+00:00</eventTimeZoneOffset>`);
     lines.push(`<parentID>${xml(agg.parent)}</parentID>`);
     lines.push(`<childEPCs>${agg.children.map((e) => `<epc>${xml(e)}</epc>`).join("")}</childEPCs>`);
-    lines.push("<action>ADD</action><bizStep>urn:epcglobal:cbv:bizstep:packing</bizStep><disposition>urn:epcglobal:cbv:disp:in_progress</disposition>");
+    lines.push(
+      `<action>${r.aggregationCbv.action}</action><bizStep>urn:epcglobal:cbv:bizstep:${r.aggregationCbv.bizStep}</bizStep>` +
+        `<disposition>urn:epcglobal:cbv:disp:${r.aggregationCbv.disposition}</disposition>`,
+    );
     lines.push(`<readPoint><id>${xml(r.readPoint)}</id></readPoint><bizLocation><id>${xml(r.readPoint)}</id></bizLocation>`);
     lines.push("</AggregationEvent>");
+  }
+  if (!r.cbv.objectEvent) {
+    lines.push("</EventList></EPCISBody></epcis:EPCISDocument>");
+    return { body: lines.join("\n"), contentType: "application/xml" };
   }
   lines.push("<ObjectEvent>");
   lines.push(`<eventTime>${xml(r.eventTime)}</eventTime><eventTimeZoneOffset>+00:00</eventTimeZoneOffset>`);
@@ -306,13 +365,13 @@ export function buildEpcis20JsonLd(event: SupplyChainEvent, eventId: string, sen
           eventTimeZoneOffset: "+00:00",
           parentID: agg.parent,
           childEPCs: agg.children,
-          action: "ADD",
-          bizStep: "packing",
-          disposition: "in_progress",
+          action: r.aggregationCbv.action,
+          bizStep: r.aggregationCbv.bizStep,
+          disposition: r.aggregationCbv.disposition,
           readPoint: { id: r.readPoint },
           bizLocation: { id: r.readPoint },
         })),
-        objectEvent,
+        ...(r.cbv.objectEvent ? [objectEvent] : []),
       ],
     },
   };
@@ -324,13 +383,18 @@ function uuidFromHex(hex32: string): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
 }
 
-/** RSD's service for each event kind, by the integration guide's names. */
-export const RSD_SERVICE_FOR_KIND: Readonly<Record<TrackTraceEventKind, string>> = Object.freeze({
+/**
+ * RSD's service for each event kind, by the integration guide's names; null where the guide names none
+ * (packing and unpacking, which `AUTHORITY_REPORTS_KIND` therefore does not owe RSD — ADR-0555).
+ */
+export const RSD_SERVICE_FOR_KIND: Readonly<Record<TrackTraceEventKind, string | null>> = Object.freeze({
   receive: "AcceptService",
   return_receive: "AcceptService",
   dispatch: "DispatchService",
   return_dispatch: "ReturnService",
   decommission: "DeactivationService",
+  aggregate: null,
+  disaggregate: null,
 });
 
 /**
@@ -342,8 +406,9 @@ export const RSD_SERVICE_FOR_KIND: Readonly<Record<TrackTraceEventKind, string>>
  * WSDL, which SFDA issues only to registered stakeholders.
  */
 export function buildRsdOperation(event: SupplyChainEvent, eventId: string, senderGln: string): EpcisMessage {
-  const r = resolve(event, eventId, senderGln, false);
   const service = RSD_SERVICE_FOR_KIND[event.kind];
+  if (service === null) throw new EpcUnencodable(`RSD's services carry no ${event.kind} event`);
+  const r = resolve(event, eventId, senderGln, false);
   const lines: string[] = [];
   lines.push(`<${service}Request xmlns="urn:crossengin:reference:sfda-dtts" requestId="${xml(r.instanceId)}">`);
   lines.push(`<FROMGLN>${xml(r.self)}</FROMGLN>`);

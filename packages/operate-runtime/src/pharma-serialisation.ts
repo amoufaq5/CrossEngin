@@ -793,8 +793,12 @@ export function pharmaSerialisationEffects(config: PharmaSerialisationConfig = {
 
 // ---- what a write reports -----------------------------------------------------------------------
 
-/** The supply-chain events a distributor reports, in the words every scheme shares. */
-export const SUPPLY_CHAIN_EVENT_KINDS = ["receive", "dispatch", "return_receive", "return_dispatch", "decommission"] as const;
+/**
+ * The supply-chain events a distributor reports, in the words every scheme shares. `aggregate` and
+ * `disaggregate` are a case or pallet being closed and reopened (ADR-0555): its packing and unpacking,
+ * reported where the scheme has a word for it.
+ */
+export const SUPPLY_CHAIN_EVENT_KINDS = ["receive", "dispatch", "return_receive", "return_dispatch", "decommission", "aggregate", "disaggregate"] as const;
 export type SupplyChainEventKind = (typeof SUPPLY_CHAIN_EVENT_KINDS)[number];
 
 export interface SupplyChainPack {
@@ -827,8 +831,10 @@ export interface SupplyChainEvent {
   readonly decommissionReason: string | null;
   readonly packs: readonly SupplyChainPack[];
   /**
-   * The cases and pallets (SSCC) the packs travelled in, cases before their pallet (ADR-0549). Only a
-   * shipment's dispatch carries any, and only when units were loaded onto it; absent otherwise.
+   * Cases and pallets (SSCC), cases before their pallet. An `aggregate` or `disaggregate` carries the one
+   * unit closed or reopened (ADR-0555); a goods receipt's `receive` carries the units received on it, as
+   * observed at the dock; a shipment's `dispatch` carries only units loaded before closing a unit was
+   * what reported its packing (ADR-0549's units, still open when loaded). Absent otherwise.
    */
   readonly aggregations?: readonly SupplyChainAggregation[];
 }
@@ -844,6 +850,18 @@ export interface SupplyChainAggregation {
   readonly packKeys: readonly string[];
   /** The SSCCs of the cases directly on this pallet. */
   readonly childSsccs: readonly string[];
+  /**
+   * Those cases with their company-prefix lengths, for an event that names a case without reporting it
+   * as a unit of its own (a pallet closed over cases closed earlier, ADR-0555). Absent when every case
+   * in `childSsccs` is itself one of the event's aggregations.
+   */
+  readonly childUnits?: readonly SupplyChainUnitRef[];
+}
+
+/** A case or pallet named by its SSCC and the length of its GS1 company prefix. */
+export interface SupplyChainUnitRef {
+  readonly sscc: string;
+  readonly companyPrefixLength: number | null;
 }
 
 function prefixLength(v: unknown): number | null {
@@ -855,6 +873,36 @@ async function glnOf(party: EntityRecord | null): Promise<SupplyChainGln | null>
   const gln = text(party, "gln");
   const len = prefixLength(party?.["gs1_company_prefix_length"]);
   return gln === null || len === null ? null : { gln, companyPrefixLength: len };
+}
+
+/** Packs as a scheme names them: GTIN, serial, batch and expiry. Only serial-tracked products' packs. */
+export async function describeSupplyChainPacks(store: EntityStore, tenantId: string, serials: readonly EntityRecord[]): Promise<SupplyChainPack[]> {
+  const facts = new Facts(store, tenantId);
+  const packs: SupplyChainPack[] = [];
+  for (const s of serials) {
+    const product = await facts.get(PHARMA_ENTITY.product, text(s, "pharma_product_id"));
+    const lot = await facts.get(PHARMA_ENTITY.lot, text(s, "pharma_lot_id"));
+    if (!serialTracked(product) || product === null || lot === null) continue;
+    packs.push({
+      gtin: normaliseGtin(text(product, "gtin") ?? ""),
+      companyPrefixLength: prefixLength(product["gs1_company_prefix_length"]),
+      serial: text(s, "serial_number") ?? "",
+      lotNumber: text(lot, "lot_number") ?? "",
+      expiresOn: day(lot["expires_on"]),
+    });
+  }
+  return packs;
+}
+
+/** A warehouse's GLN and market, or null when it has no `TrackTraceLocation` that names both. */
+export async function describeSupplyChainLocation(
+  store: EntityStore,
+  tenantId: string,
+  warehouseId: string,
+): Promise<(SupplyChainGln & { readonly market: string }) | null> {
+  const loc = await new Facts(store, tenantId).location(warehouseId);
+  const gln = await glnOf(loc);
+  return gln === null || text(loc, "market") === null ? null : { ...gln, market: (text(loc, "market") ?? "").toUpperCase() };
 }
 
 /**
@@ -872,23 +920,6 @@ export async function pharmaSupplyChainEvents(input: WriteEffectInput, config: P
   const at = input.entity === "StockMovement" && typeof occurred === "string" && !Number.isNaN(Date.parse(occurred)) ? new Date(occurred).toISOString() : nowIso(config);
   const out: SupplyChainEvent[] = [];
 
-  async function packsOf(serials: readonly EntityRecord[]): Promise<SupplyChainPack[]> {
-    const packs: SupplyChainPack[] = [];
-    for (const s of serials) {
-      const product = await facts.get(PHARMA_ENTITY.product, text(s, "pharma_product_id"));
-      const lot = await facts.get(PHARMA_ENTITY.lot, text(s, "pharma_lot_id"));
-      if (!serialTracked(product) || product === null || lot === null) continue;
-      packs.push({
-        gtin: normaliseGtin(text(product, "gtin") ?? ""),
-        companyPrefixLength: prefixLength(product["gs1_company_prefix_length"]),
-        serial: text(s, "serial_number") ?? "",
-        lotNumber: text(lot, "lot_number") ?? "",
-        expiresOn: day(lot["expires_on"]),
-      });
-    }
-    return packs;
-  }
-
   async function push(
     kind: SupplyChainEventKind,
     sourceEntity: string,
@@ -899,10 +930,9 @@ export async function pharmaSupplyChainEvents(input: WriteEffectInput, config: P
     extra: { readonly reference?: string | null; readonly reason?: string | null; readonly suffix?: string } = {},
   ): Promise<void> {
     if (warehouseId === null || serials.length === 0) return;
-    const packs = await packsOf(serials);
+    const packs = await describeSupplyChainPacks(facts.store, facts.tenantId, serials);
     if (packs.length === 0) return;
-    const loc = await facts.location(warehouseId);
-    const locGln = await glnOf(loc);
+    const location = await describeSupplyChainLocation(facts.store, facts.tenantId, warehouseId);
     out.push({
       kind,
       dedupeKey: `${kind}:${sourceEntity}:${sourceId}${extra.suffix !== undefined ? `:${extra.suffix}` : ""}`,
@@ -911,7 +941,7 @@ export async function pharmaSupplyChainEvents(input: WriteEffectInput, config: P
       sourceId,
       reference: extra.reference ?? null,
       warehouseId,
-      location: locGln === null || text(loc, "market") === null ? null : { ...locGln, market: (text(loc, "market") ?? "").toUpperCase() },
+      location,
       partner,
       decommissionReason: extra.reason ?? null,
       packs,

@@ -17,6 +17,7 @@ import {
   eventKindLabel,
   LOGISTIC_UNIT_SLUG,
   logisticUnitLevelLabel,
+  logisticUnitOriginLabel,
   logisticUnits,
   logisticUnitStateLabel,
   orderLogisticUnits,
@@ -242,6 +243,7 @@ export default function TrackTracePage() {
                     <th className="py-2 text-start">{tr("trackTrace.unitSscc")}</th>
                     <th className="py-2 text-start">{tr("trackTrace.unitLevel")}</th>
                     <th className="py-2 text-start">{tr("trackTrace.unitOn")}</th>
+                    <th className="py-2 text-start">{tr("trackTrace.unitOrigin")}</th>
                     <th className="py-2 text-start">{tr("trackTrace.unitState")}</th>
                   </tr>
                 </thead>
@@ -255,6 +257,7 @@ export default function TrackTracePage() {
                       </td>
                       <td className="py-2">{logisticUnitLevelLabel(u.level)}</td>
                       <td className="py-2 text-ink-muted">{u.parentSscc === null ? "" : <bdi>{u.parentSscc}</bdi>}</td>
+                      <td className="py-2">{logisticUnitOriginLabel(u.origin)}</td>
                       <td className="py-2">{logisticUnitStateLabel(u.state)}</td>
                     </tr>
                   ))}

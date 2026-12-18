@@ -41,6 +41,8 @@ describe("cases and pallets (ADR-0549)", () => {
     expect(logisticUnitState({ status: "open" })).toBe("open");
     expect(logisticUnitState({ status: "open", shipment_id: "shp_1" })).toBe("loaded");
     expect(logisticUnitState({ status: "shipped", shipment_id: "shp_1" })).toBe("shipped");
+    expect(logisticUnitState({ status: "open", closed: true })).toBe("closed");
+    expect(logisticUnitState({ status: "open", closed: true, shipment_id: "shp_1" })).toBe("loaded");
   });
 
   it("lists loaded units first, then open, then shipped, and names a case's pallet", () => {
@@ -48,11 +50,13 @@ describe("cases and pallets (ADR-0549)", () => {
       { id: "p", sscc: "2", level: "pallet", status: "shipped" },
       { id: "c", sscc: "3", level: "case", status: "open", parent_unit_id: "q" },
       { id: "q", sscc: "1", level: "pallet", status: "open", shipment_id: "shp" },
+      { id: "r", sscc: "0", level: "case", status: "open", closed: true, origin: "received" },
     ]);
-    expect(rows.map((r) => [r.id, r.state, r.parentSscc])).toEqual([
-      ["q", "loaded", null],
-      ["c", "open", "1"],
-      ["p", "shipped", null],
+    expect(rows.map((r) => [r.id, r.state, r.parentSscc, r.origin])).toEqual([
+      ["q", "loaded", null, "packed_here"],
+      ["c", "open", "1", "packed_here"],
+      ["r", "closed", null, "received"],
+      ["p", "shipped", null, "packed_here"],
     ]);
   });
 });

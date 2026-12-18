@@ -1,10 +1,11 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
 import {
   manifestScopedEffect,
+  pharmaAggregationEvents,
   pharmaAggregationWired,
   pharmaSerialisationWired,
   pharmaSupplyChainEvents,
-  withShipmentAggregation,
+  withLogisticUnits,
   type WriteEffect,
 } from "@crossengin/operate-runtime";
 
@@ -13,7 +14,9 @@ import type { TrackTraceService } from "./track-trace-service.js";
 /**
  * The write effect that queues an authority report in the same transaction as the document that
  * moved the packs (ADR-0543): a posted goods receipt, a shipped shipment, a decided return, an
- * initiated recall, a stock movement that receives, returns or decommissions serialised packs.
+ * initiated recall, a stock movement that receives, returns or decommissions serialised packs — and a
+ * case or pallet closed or reopened (ADR-0555), which is its packing or unpacking, reported when it
+ * happens and in the same transaction as the write that closed it.
  *
  * It runs after the runtime's own effects (which move the `PackSerial` rows), so the events read the
  * packs as the write left them. It writes through the ambient transaction — the entity write's own
@@ -32,11 +35,11 @@ export function trackTraceEffect(
 ): WriteEffect {
   const effect = (aggregation: boolean): WriteEffect => async (input) => {
     if (input.id === null) return;
-    const read = await pharmaSupplyChainEvents(input);
+    const read = [...(await pharmaSupplyChainEvents(input)), ...(aggregation ? await pharmaAggregationEvents(input) : [])];
     if (read.length === 0) return;
-    // A shipment's dispatch carries the cases and pallets it was loaded in (ADR-0549), read in the same
-    // transaction, after the runtime's effects marked them shipped.
-    const events = aggregation ? await withShipmentAggregation(input.store, input.tenantId, read) : read;
+    // A receipt carries the supplier's units it received and a dispatch the units loaded while still open
+    // (ADR-0549, ADR-0555), read in the same transaction, after the runtime's effects moved them.
+    const events = aggregation ? await withLogisticUnits(input.store, input.tenantId, read) : read;
     await service.queue(input.tenantId, events, currentTransaction());
   };
   return manifestScopedEffect((manifest) => (pharmaSerialisationWired(manifest) ? effect(pharmaAggregationWired(manifest)) : null));
