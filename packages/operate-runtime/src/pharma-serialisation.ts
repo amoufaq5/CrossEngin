@@ -826,6 +826,24 @@ export interface SupplyChainEvent {
   readonly partner: SupplyChainGln | null;
   readonly decommissionReason: string | null;
   readonly packs: readonly SupplyChainPack[];
+  /**
+   * The cases and pallets (SSCC) the packs travelled in, cases before their pallet (ADR-0549). Only a
+   * shipment's dispatch carries any, and only when units were loaded onto it; absent otherwise.
+   */
+  readonly aggregations?: readonly SupplyChainAggregation[];
+}
+
+/** One logistic unit (GS1 SSCC) on a dispatch, and what it directly holds (ADR-0549). */
+export interface SupplyChainAggregation {
+  readonly sscc: string;
+  readonly companyPrefixLength: number | null;
+  readonly level: string;
+  /** The pallet this case is on, or null for a top-level unit. */
+  readonly parentSscc: string | null;
+  /** The packs directly in this unit, as `gtin|serial` keys matching the event's packs. */
+  readonly packKeys: readonly string[];
+  /** The SSCCs of the cases directly on this pallet. */
+  readonly childSsccs: readonly string[];
 }
 
 function prefixLength(v: unknown): number | null {

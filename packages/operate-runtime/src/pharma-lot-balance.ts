@@ -379,17 +379,19 @@ const render = (b: LotBalance): { onHand: string; allocated: string } => ({
 /**
  * Compares every stored balance with the balance derived from the movements and the companion rows —
  * the check that the five effects above cover every event that moves a batch. Reads only. One batch
- * when `lotId` is given, else every batch of the tenant.
+ * when `lotId` is given, the named batches when `lotIds` is (the scheduled job's bounded window,
+ * ADR-0549; an id naming no batch is skipped), else every batch of the tenant.
  */
 export async function reconcilePharmaLotBalances(
   store: EntityStore,
   tenantId: string,
-  options: { readonly lotId?: string } = {},
+  options: { readonly lotId?: string; readonly lotIds?: readonly string[] } = {},
 ): Promise<LotBalanceReconciliation> {
   const facts = new PharmaFacts(store, tenantId);
+  const named = options.lotIds ?? (options.lotId !== undefined ? [options.lotId] : undefined);
   const lots =
-    options.lotId !== undefined
-      ? [await store.get(tenantId, PHARMA_ENTITY.lot, options.lotId)].filter((l): l is EntityRecord => l !== null)
+    named !== undefined
+      ? (await Promise.all(named.map((id) => store.get(tenantId, PHARMA_ENTITY.lot, id)))).filter((l): l is EntityRecord => l !== null)
       : await listAll(store, tenantId, PHARMA_ENTITY.lot, []);
   let pairs = 0;
   let agree = 0;

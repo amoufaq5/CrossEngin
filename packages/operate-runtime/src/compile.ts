@@ -145,6 +145,7 @@ import {
 } from "./pharma-lot-balance-handler.js";
 import { buildPharmaScanHandler, PHARMA_SCAN_OPERATION_ID, PHARMA_SCAN_PATH_SEGMENTS } from "./pharma-scan-handler.js";
 import { pharmaSerialisationEffects, pharmaSerialisationGuards, pharmaSerialisationStamps, pharmaSerialisationWired } from "./pharma-serialisation.js";
+import { pharmaAggregationEffects, pharmaAggregationGuards, pharmaAggregationStamps, pharmaAggregationWired } from "./pharma-aggregation.js";
 import {
   PV_EFFECT_STAMPS,
   pharmacovigilanceEffects,
@@ -767,6 +768,8 @@ function defaultWriteGuards(
   }
   // Pack serialisation (ADR-0543): which packs, after ADR-0533 has decided which batch.
   if (pharmaSerialisationWired(manifest)) guards.push(...pharmaSerialisationGuards(clock !== undefined ? { clock } : {}));
+  // SSCC cases and pallets (ADR-0549): packing, stacking and loading a unit onto a shipment.
+  if (pharmaAggregationWired(manifest)) guards.push(...pharmaAggregationGuards(clock !== undefined ? { clock } : {}));
   // ── end pack-erp-pharma ──
   // ── pack-erp-pharma pharmacovigilance (ADR-0544) ── deadlines, four eyes, lateness with a reason.
   if (pharmacovigilanceWired(manifest)) guards.push(...pharmacovigilanceGuards(clock !== undefined ? { clock } : {}));
@@ -1331,6 +1334,16 @@ function defaultWriteEffectsWithStamps(
     ...inventoryConfigFor(settingsStore),
     ...(hasFx ? { fx: { ...functionalResolver } } : {}),
   };
+  // ── pack-erp-pharma (ADR-0549) ── the stored batch balance runs BEFORE core's stock postings, so
+  // its batch lock is taken first and its floor is the one a pharmaceutical over-issue meets, alone
+  // or in a race: 409 `pharma_lot_insufficient`, never core's 422 `stock_insufficient` from the
+  // item's level. Measured live before the move: eight concurrent issues of 1 from a batch of 4
+  // (the item's only batch) answered four 422 `stock_insufficient`, because the level's
+  // compare-and-set refused the losers before the batch effect ran (ADR-0542 measured its race with
+  // a second batch keeping the level above both takes). Lock order is batch, then level, on every
+  // pharmaceutical path; a non-pharmaceutical item takes no batch lock.
+  if (pharmaLotBalanceWired(manifest)) effects.push(pharmaLotBalanceEffect(clockOpt));
+  // ── end pack-erp-pharma ──
   if (inventory.ledger) {
     effects.push(stockMovementEffect(inventoryConfig), stockLevelEditEffect(inventoryConfig));
     if (hasGl) effects.push(standardCostRevaluationEffect(inventoryConfig));
@@ -1414,13 +1427,17 @@ function defaultWriteEffectsWithStamps(
   // ── pack-erp-pharma (ADR-0533) ── a recall marks its batches and lists who received them; an
   // assessed excursion moves its batches' QA status.
   if (pharmaDistributionWired(manifest)) effects.push(...pharmaDistributionEffects(clockOpt));
-  // ADR-0542: the stored batch balance, kept in the write's own transaction under the batch's lock.
-  if (pharmaLotBalanceWired(manifest)) effects.push(pharmaLotBalanceEffect(clockOpt));
+  // ADR-0542's stored batch balance is pushed above, before core's stock postings (ADR-0549).
   // Pack serialisation (ADR-0543): a document's state change moves the packs it names; their state
   // fields are stamps a client cannot write.
   if (pharmaSerialisationWired(manifest)) {
     effects.push(...pharmaSerialisationEffects(clockOpt));
     stamps.push(...pharmaSerialisationStamps(manifest));
+  }
+  // Loading a case or pallet picks its packs; a shipment shipping or cancelled moves its units (ADR-0549).
+  if (pharmaAggregationWired(manifest)) {
+    effects.push(...pharmaAggregationEffects(clockOpt));
+    stamps.push(...pharmaAggregationStamps(manifest));
   }
   // ── end pack-erp-pharma ──
   // ── pack-erp-pharma pharmacovigilance (ADR-0544) ── who triaged and reviewed, each submission's
@@ -2041,7 +2058,7 @@ export function compileOperateServer(
     routes.register(literalRoute(PHARMA_SCAN_OPERATION_ID, "POST", [...PHARMA_SCAN_PATH_SEGMENTS]));
     handlers.register(
       PHARMA_SCAN_OPERATION_ID,
-      gate(buildPharmaScanHandler({ store, permissions: ctx.permissions, roles, principalRoles: options.principalRoles, serials: pharmaSerialisationWired(manifest) }), "read"),
+      gate(buildPharmaScanHandler({ store, permissions: ctx.permissions, roles, principalRoles: options.principalRoles, serials: pharmaSerialisationWired(manifest), aggregation: pharmaAggregationWired(manifest) }), "read"),
     );
     // ADR-0542: the stored batch balance checked against the derived one, and rebuilt from it.
     if (pharmaLotBalanceWired(manifest)) {

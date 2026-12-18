@@ -12,6 +12,7 @@ import {
   RSD_SERVICE_FOR_KIND,
   sglnUrn,
   sgtinUrn,
+  ssccUrn,
 } from "./track-trace-epcis.js";
 import { TRACK_TRACE_AUTHORITIES, TRACK_TRACE_EVENT_KINDS } from "./track-trace-model.js";
 
@@ -141,5 +142,58 @@ describe("RSD reference operation", () => {
     const { body } = buildRsdOperation(dispatchEvent({ kind: "decommission", partner: null, decommissionReason: "destroyed" }), EVENT_ID, "6291100000098");
     expect(body).toContain("<DEACTIVATIONREASON>destroyed</DEACTIVATIONREASON>");
     expect(body).not.toContain("TOGLN");
+  });
+});
+
+describe("aggregation (cases and pallets, ADR-0549)", () => {
+  const PALLET = "062911000000000108";
+  const CASE = "062911000000000207";
+  const aggregated = (): SupplyChainEvent =>
+    dispatchEvent({
+      aggregations: [
+        { sscc: CASE, companyPrefixLength: 7, level: "case", parentSscc: PALLET, packKeys: ["06291100012343|SN0001"], childSsccs: [] },
+        { sscc: PALLET, companyPrefixLength: 7, level: "pallet", parentSscc: null, packKeys: ["06291100012343|A/B&<1>"], childSsccs: [CASE] },
+      ],
+    });
+
+  it("writes an SSCC as its EPC URN, the extension digit moved in front of the serial reference", () => {
+    // GS1 Tag Data Standard's own example: (00)106141411234567897 with a seven-digit company prefix.
+    expect(ssccUrn("106141411234567897", 7)).toBe("urn:epc:id:sscc:0614141.1123456789");
+    expect(() => ssccUrn("12345", 7)).toThrow(EpcUnencodable);
+    expect(() => ssccUrn("106141411234567897", 13)).toThrow(EpcUnencodable);
+  });
+
+  it("puts one AggregationEvent per unit, cases before their pallet, ahead of the shipping event (EDA)", () => {
+    const xml = buildEpcis12Xml(aggregated(), EVENT_ID, "6291100000005").body;
+    const caseAt = xml.indexOf(`<parentID>${ssccUrn(CASE, 7)}</parentID>`);
+    const palletAt = xml.indexOf(`<parentID>${ssccUrn(PALLET, 7)}</parentID>`);
+    const shipAt = xml.indexOf("<ObjectEvent>");
+    expect(caseAt).toBeGreaterThan(0);
+    expect(caseAt).toBeLessThan(palletAt);
+    expect(palletAt).toBeLessThan(shipAt);
+    expect(xml.match(/<AggregationEvent>/g)).toHaveLength(2);
+    // The pallet holds the case and its own loose pack; the case holds its pack.
+    expect(xml).toContain(`<childEPCs><epc>${ssccUrn(CASE, 7)}</epc><epc>${sgtinUrn("06291100012343", 7, "A/B&<1>").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</epc></childEPCs>`);
+    expect(xml).toContain("<action>ADD</action><bizStep>urn:epcglobal:cbv:bizstep:packing</bizStep>");
+    // The shipping event still lists every pack, so a receiver reading no aggregation sees the same packs.
+    expect(xml.slice(shipAt)).toContain(sgtinUrn("06291100012343", 7, "SN0001"));
+  });
+
+  it("carries the same aggregation in the EPCIS 2.0 document (Tatmeen) and none in RSD's", () => {
+    const doc = JSON.parse(buildEpcis20JsonLd(aggregated(), EVENT_ID, "6291100000005").body) as { epcisBody: { eventList: Array<Record<string, unknown>> } };
+    expect(doc.epcisBody.eventList.map((e) => e["type"])).toEqual(["AggregationEvent", "AggregationEvent", "ObjectEvent"]);
+    expect(doc.epcisBody.eventList[1]?.["childEPCs"]).toEqual([ssccUrn(CASE, 7), sgtinUrn("06291100012343", 7, "A/B&<1>")]);
+    const ids = new Set(doc.epcisBody.eventList.map((e) => e["eventID"]));
+    expect(ids.size).toBe(3);
+    // Deterministic: the same event yields the same ids, so a resend is the same document.
+    expect(buildEpcis20JsonLd(aggregated(), EVENT_ID, "6291100000005").body).toBe(buildEpcis20JsonLd(aggregated(), EVENT_ID, "6291100000005").body);
+    expect(buildRsdOperation(aggregated(), EVENT_ID, "6291100000005").body).not.toContain("sscc");
+  });
+
+  it("refuses an aggregation naming a pack the dispatch does not ship, or a unit with no company prefix", () => {
+    const stray = dispatchEvent({ aggregations: [{ sscc: CASE, companyPrefixLength: 7, level: "case", parentSscc: null, packKeys: ["06291100012343|NOPE"], childSsccs: [] }] });
+    expect(() => buildEpcis12Xml(stray, EVENT_ID, "6291100000005")).toThrow(EpcUnencodable);
+    const noPrefix = dispatchEvent({ aggregations: [{ sscc: CASE, companyPrefixLength: null, level: "case", parentSscc: null, packKeys: [], childSsccs: [] }] });
+    expect(() => buildEpcis20JsonLd(noPrefix, EVENT_ID, "6291100000005")).toThrow(EpcUnencodable);
   });
 });

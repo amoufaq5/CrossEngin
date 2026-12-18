@@ -17,7 +17,7 @@ import { CREDENTIAL_PEPPER_RETIRED_PREFIX, CREDENTIAL_PEPPER_VERSION_VAR } from 
 import { DEFAULT_HTTP_LISTENER_SETTINGS } from "./http-listener.js";
 import { IntegrityProofConfigSchema } from "./integrity-proof.js";
 import { notificationListGrant } from "./notification-routes.js";
-import { notifiedRolesWithoutInbox, PV_NOTICE_ROLE } from "./automation-notices.js";
+import { LOT_BALANCE_DRIFT_NOTICE_ROLES, notifiedRolesWithoutInbox, PV_NOTICE_ROLE } from "./automation-notices.js";
 import { STRIPE_API_KEY_VAR, STRIPE_WEBHOOK_SECRET_VAR } from "./stripe-secret-source.js";
 import { SHIPPED_TENANT_SCHEMA_OWNER, TENANT_SCHEMA_OWNER_MARKER } from "./tenant-schema-owner.js";
 
@@ -695,6 +695,11 @@ describe("background jobs (ADR-0430, ADR-0440; on by the owner's decision)", () 
     // no one.
     const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role")).roles;
     expect(notifiedRolesWithoutInbox([PV_NOTICE_ROLE], inbox)).toEqual([]);
+  });
+
+  it("lets the qualified persons and inventory managers open the batch-balance drift notices (ADR-0549)", () => {
+    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role")).roles;
+    expect(notifiedRolesWithoutInbox([...LOT_BALANCE_DRIFT_NOTICE_ROLES], inbox)).toEqual([]);
   });
 });
 

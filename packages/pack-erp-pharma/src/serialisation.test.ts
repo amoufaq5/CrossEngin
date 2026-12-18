@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { PRODUCT_REGISTRATION_ENTITY, PHARMA_PRODUCT_ENTITY } from "./entities.js";
 import {
   ERP_PHARMA_SERIALISATION_PERMISSIONS,
+  LOGISTIC_UNIT_ENTITY,
   PACK_SERIAL_ENTITY,
   PACK_SERIAL_STATUSES,
   TRACK_TRACE_LOCATION_ENTITY,
@@ -37,5 +38,14 @@ describe("pack serialisation (ADR-0543)", () => {
   it("lets the warehouse scan packs and only an administrator delete a location", () => {
     expect(ERP_PHARMA_SERIALISATION_PERMISSIONS["PackSerial"]?.create?.roles).toContain("warehouse_clerk");
     expect(ERP_PHARMA_SERIALISATION_PERMISSIONS["TrackTraceLocation"]?.delete?.roles).toEqual(["erp_admin"]);
+  });
+
+  it("identifies a case or pallet by a unique SSCC, open until it ships, and a pack by at most one unit (ADR-0549)", () => {
+    expect(field(LOGISTIC_UNIT_ENTITY, "sscc")).toMatchObject({ required: true, unique: true, type: { kind: "text", maxLength: 18 } });
+    expect(field(LOGISTIC_UNIT_ENTITY, "status")).toMatchObject({ default: { kind: "literal", value: "open" } });
+    expect(field(LOGISTIC_UNIT_ENTITY, "parent_unit_id")).toMatchObject({ type: { kind: "reference", target: "LogisticUnit" } });
+    // One reference field, so a pack names one unit and no more.
+    expect(field(PACK_SERIAL_ENTITY, "logistic_unit_id")).toMatchObject({ type: { kind: "reference", target: "LogisticUnit" } });
+    expect(ERP_PHARMA_SERIALISATION_PERMISSIONS["LogisticUnit"]?.update?.roles).toContain("warehouse_clerk");
   });
 });

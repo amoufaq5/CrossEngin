@@ -77,6 +77,14 @@ export const ERP_PHARMA_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "value.in_stock": "في المخزون",
   "value.issued": "مصروفة",
   "value.sample": "عينة",
+  // ---- logistic units: SSCC cases and pallets (ADR-0549) -------------------------------------
+  "entity.LogisticUnit": "الوحدات اللوجستية",
+  "entity.LogisticUnit.singular": "وحدة لوجستية",
+  "field.sscc": "رقم الحاوية التسلسلي (SSCC)",
+  "field.parent_unit_id": "الوحدة الحاوية",
+  "field.logistic_unit_id": "الوحدة اللوجستية",
+  "field.level": "المستوى",
+  "value.case": "كرتونة",
   // ---- pharmacovigilance (ADR-0544) ----------------------------------------------------------
   "entity.SafetyCase": "حالات السلامة الدوائية",
   "entity.SafetyCase.singular": "حالة سلامة دوائية",

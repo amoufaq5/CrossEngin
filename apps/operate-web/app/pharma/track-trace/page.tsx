@@ -15,6 +15,11 @@ import { classifyRequestFailure, requestFailureSentence } from "@/lib/request-fa
 import {
   authorityLabel,
   eventKindLabel,
+  LOGISTIC_UNIT_SLUG,
+  logisticUnitLevelLabel,
+  logisticUnits,
+  logisticUnitStateLabel,
+  orderLogisticUnits,
   needsAttention,
   requeueTrackTraceEvent,
   statusLabel,
@@ -40,6 +45,7 @@ export default function TrackTracePage() {
   const [acting, setActing] = useState<string | null>(null);
   const [queued, setQueued] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<{ err: unknown; operation: string } | null>(null);
+  const [units, setUnits] = useState<{ rows: ReturnType<typeof orderLogisticUnits>; complete: boolean } | null>(null);
 
   const load = useCallback(async (f: Filter) => {
     setError(null);
@@ -59,6 +65,13 @@ export default function TrackTracePage() {
   useEffect(() => {
     void load(filter);
   }, [load, filter]);
+
+  // The cases and pallets (ADR-0549): a manifest without them answers 404, and the section is left out.
+  useEffect(() => {
+    logisticUnits()
+      .then((l) => setUnits({ rows: orderLogisticUnits(l.records), complete: l.complete }))
+      .catch(() => setUnits(null));
+  }, []);
 
   async function sendAgain(eventId: string): Promise<void> {
     setActing(eventId);
@@ -214,6 +227,46 @@ export default function TrackTracePage() {
               ))}
             </tbody>
           </table>
+        )}
+        {units && (
+          <section className="mt-10">
+            <h2 className="mb-2 text-lg font-semibold">{tr("trackTrace.unitsTitle")}</h2>
+            <p className="mb-2 max-w-3xl text-sm text-ink-muted">{tr("trackTrace.unitsIntro")}</p>
+            <p className="mb-4 max-w-3xl text-sm text-ink-muted">{tr("trackTrace.unitsAggregation")}</p>
+            {units.rows.length === 0 && <p className="text-sm text-ink-muted">{tr("trackTrace.unitsNone")}</p>}
+            {!units.complete && <p className="mb-2 text-sm text-ink-muted">{tr("trackTrace.unitsIncomplete", { count: n(units.rows.length) })}</p>}
+            {units.rows.length > 0 && (
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-line text-start text-xs uppercase tracking-wide text-ink-faint">
+                    <th className="py-2 text-start">{tr("trackTrace.unitSscc")}</th>
+                    <th className="py-2 text-start">{tr("trackTrace.unitLevel")}</th>
+                    <th className="py-2 text-start">{tr("trackTrace.unitOn")}</th>
+                    <th className="py-2 text-start">{tr("trackTrace.unitState")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {units.rows.map((u) => (
+                    <tr key={u.id} className="border-b border-line">
+                      <td className="py-2">
+                        <Link className="text-brand-700 underline" href={`/e/${LOGISTIC_UNIT_SLUG}/${encodeURIComponent(u.id)}`}>
+                          <bdi>{u.sscc}</bdi>
+                        </Link>
+                      </td>
+                      <td className="py-2">{logisticUnitLevelLabel(u.level)}</td>
+                      <td className="py-2 text-ink-muted">{u.parentSscc === null ? "" : <bdi>{u.parentSscc}</bdi>}</td>
+                      <td className="py-2">{logisticUnitStateLabel(u.state)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            <p className="mt-2 text-sm">
+              <Link className="text-brand-700 underline" href={`/e/${LOGISTIC_UNIT_SLUG}`}>
+                {tr("trackTrace.unitsAll")}
+              </Link>
+            </p>
+          </section>
         )}
       </div>
     </>

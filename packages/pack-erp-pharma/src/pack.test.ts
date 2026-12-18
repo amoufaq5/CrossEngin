@@ -64,13 +64,13 @@ describe("buildErpPharmaPack — resolved against core", () => {
       else expect(JSON.stringify(e)).toBe(base);
     }
     // Every entity the pack itself declares, and nothing else: the sixteen companions of ADR-0533, the
-    // stored batch balance of ADR-0542, the three serialisation entities of ADR-0543 and the three
-    // pharmacovigilance entities of ADR-0544.
+    // stored batch balance of ADR-0542, the three serialisation entities of ADR-0543 (with the
+    // logistic unit of ADR-0549) and the three pharmacovigilance entities of ADR-0544.
     expect(added.sort()).toEqual((buildErpPharmaPack().entities ?? []).map((e) => e.name).sort());
     expect(added).toContain("PharmaLotBalance");
     expect(added).toEqual(expect.arrayContaining(ERP_PHARMA_SERIALISATION_ENTITIES.map((e) => e.name)));
     expect(added).toEqual(expect.arrayContaining(ERP_PHARMA_PV_ENTITIES.map((e) => e.name)));
-    expect(added).toHaveLength(23);
+    expect(added).toHaveLength(24);
   });
 
   it("keeps every core role and adds the qualified person and regulatory affairs", async () => {
@@ -105,11 +105,12 @@ describe("buildErpPharmaPack — resolved against core", () => {
     expect(wf?.kind === "entityLifecycle" ? wf.initialState : null).toBe("quarantine");
   });
 
-  it("declares five alerts and three track-and-trace reports", async () => {
+  it("declares five alerts, a batch-balance reconciliation and three track-and-trace reports", async () => {
     const ids = Object.keys((await resolved()).jobs ?? {}).filter((id) => id.startsWith("erp-pharma-")).sort();
     expect(ids).toEqual([
       "erp-pharma-eda-reporting",
       "erp-pharma-licence-expiry-alert",
+      "erp-pharma-lot-balance-reconciliation",
       "erp-pharma-lot-expiry-alert",
       "erp-pharma-pv-deadlines",
       "erp-pharma-recall-follow-up",

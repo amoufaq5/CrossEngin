@@ -22,6 +22,7 @@ import {
   depreciationPeriodFromKey,
   depreciationPeriodsDue,
   JOB_READ_CEILING,
+  lotReconciliationWindow,
   ERP_JOB_ABSENCES,
   ERP_JOB_HANDLER_IDS,
   ERP_JOB_SOURCE_ABSENCES,
@@ -275,6 +276,74 @@ describe("erp-pharma-pv-deadlines", () => {
   it("only counts when no notification store is configured", async () => {
     const h = await seeded(null);
     expect(await h.run("erp-pharma-pv-deadlines")).toMatchObject({ status: "completed", output: { notices_not_configured: 3 } });
+  });
+});
+// ── batch balance reconciliation (ADR-0549) ──
+describe("erp-pharma-lot-balance-reconciliation", () => {
+  function ledger(): NoticeRecorder & { rows: DispatchInput[] } {
+    const rows: DispatchInput[] = [];
+    return {
+      rows,
+      record: async (d) => {
+        if (rows.some((r) => r.idempotencyKey === d.idempotencyKey)) return false;
+        rows.push(d);
+        return true;
+      },
+    };
+  }
+
+  async function drifted(notices: NoticeRecorder | null) {
+    const h = harness({ manifest: await loadBuiltinPack("erp-pharma"), notices });
+    await h.seed("Warehouse", { id: "w1", code: "W1", name: "Main" });
+    await h.seed("PharmaLot", { id: "lot-a", item_id: "i1", lot_number: "A", expires_on: "2027-12-31", qa_status: "released" });
+    await h.seed("PharmaLot", { id: "lot-b", item_id: "i1", lot_number: "B", expires_on: "2027-12-31", qa_status: "released" });
+    // Batch A's stored balance says 5 on hand; nothing moved it, so the derived balance is 0.
+    await h.seed("PharmaLotBalance", { id: "bal-a", pharma_lot_id: "lot-a", warehouse_id: "w1", lot_number: "A", expires_on: "2027-12-31", quantity_on_hand: "5.000", quantity_allocated: "0.000" });
+    // Batch B's agrees with its (empty) movements.
+    await h.seed("PharmaLotBalance", { id: "bal-b", pharma_lot_id: "lot-b", warehouse_id: "w1", lot_number: "B", expires_on: "2027-12-31", quantity_on_hand: "0.000", quantity_allocated: "0.000" });
+    return h;
+  }
+
+  it("is served by the pharma pack", async () => {
+    const coverage = erpJobCoverage(await loadBuiltinPack("erp-pharma"), ["erp_admin"], { segregationOfDuties: false, fxRatesSources: [] });
+    expect(coverage.handled).toContain("erp-pharma-lot-balance-reconciliation");
+  });
+
+  it("names a disagreeing batch to the stock and quality roles once, and never rewrites the balance", async () => {
+    const notices = ledger();
+    const h = await drifted(notices);
+    const result = await h.run("erp-pharma-lot-balance-reconciliation");
+    expect(result).toMatchObject({
+      status: "completed",
+      output: { lots_total: 2, lots_checked: 2, pairs_checked: 2, pairs_agree: 1, pairs_disagree: 1, notices_raised: 2 },
+    });
+    expect(result.status === "completed" ? result.output : null).not.toHaveProperty("lots_not_checked_this_run", 1);
+    expect(h.audited).toHaveLength(0);
+    expect((await h.store.get(TENANT, "PharmaLotBalance", "bal-a"))?.["quantity_on_hand"]).toBe("5.000");
+    expect(notices.rows.map((r) => (r.audienceJson as { roleSlug?: string }).roleSlug).sort()).toEqual(["inventory_manager", "qualified_person"]);
+    const shown = automationNoticeContent(notices.rows[0]!.templateId, notices.rows[0]!.correlationId ?? null, () => null);
+    expect(shown?.title).toMatch(/1 batch balance/);
+    expect(shown?.href).toBe("/pharma");
+    // The same disagreement is not raised twice.
+    expect(await h.run("erp-pharma-lot-balance-reconciliation")).toMatchObject({ status: "completed", output: { pairs_disagree: 1 } });
+    expect(notices.rows).toHaveLength(2);
+  });
+
+  it("only counts when no notification store is configured", async () => {
+    const h = await drifted(null);
+    expect(await h.run("erp-pharma-lot-balance-reconciliation")).toMatchObject({ status: "completed", output: { pairs_disagree: 1, notices_not_configured: 1 } });
+  });
+
+  it("checks at most one window a run, moving on each day so every batch is reached", () => {
+    const ids = Array.from({ length: 1201 }, (_, i) => `lot-${String(i).padStart(4, "0")}`);
+    const seen = new Set<string>();
+    for (let day = 0; day < 3; day++) {
+      const window = lotReconciliationWindow(ids, new Date(Date.UTC(2026, 0, 1 + day)), 500);
+      expect(window.length).toBeLessThanOrEqual(500);
+      for (const id of window) seen.add(id);
+    }
+    expect(seen.size).toBe(1201);
+    expect(lotReconciliationWindow(["b", "a"], new Date(0), 500)).toEqual(["a", "b"]);
   });
 });
 // ── end pack-erp-pharma ──

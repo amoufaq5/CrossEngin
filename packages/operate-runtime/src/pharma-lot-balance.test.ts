@@ -379,4 +379,24 @@ describe("the stored batch balance (ADR-0542)", () => {
     // rollback restores a whole-store snapshot taken when the loser began, which predates the
     // winner's commit, so what it leaves says nothing about the effect.
   });
+
+  it("refuses the losing take as the batch's shortfall even when the batch is the item's only stock (ADR-0549)", async () => {
+    // With no second batch the item's own stock level runs out at the same moment the batch does, and
+    // until ADR-0549 core's stock posting ran first and answered 422 stock_insufficient. The batch
+    // balance runs before core's postings now, so a concurrent over-issue reads as the batch's.
+    const h = harness();
+    const c = await catalogue(h);
+    const lot = await c.lot("L1", "2026-12-31");
+    await c.receive("L1", "2026-12-31", "10");
+    await h.ok("pharmaLot.release", { as: "qp", params: { id: lot } });
+    const take = () =>
+      h.call("stockMovement.create", {
+        as: "clerk",
+        body: { item_id: c.item, warehouse_id: c.main, movement_type: "issue", quantity: "6", occurred_at: AT, lot_number: "L1", expiry_date: "2026-12-31" },
+      });
+    const results = await Promise.all([take(), take()]);
+    expect(results.map((r) => (r.kind === "json" ? r.status : 0)).sort()).toEqual([201, 409]);
+    const loser = results.find((r) => r.kind === "json" && r.status === 409);
+    expect(loser?.kind === "json" ? (loser.body as Record<string, unknown>)["error"] : null).toBe("pharma_lot_insufficient");
+  });
 });

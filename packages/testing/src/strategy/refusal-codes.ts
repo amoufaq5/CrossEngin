@@ -358,6 +358,11 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 2,
     sources: [{ kind: "vocabulary", file: `${RUNTIME}/pharma-serialisation.ts`, constant: "PHARMA_SERIAL_REFUSAL_STATUS", take: "keys" }],
   },
+  // SSCC cases and pallets (ADR-0549).
+  [`${RUNTIME}/pharma-aggregation.ts::code`]: {
+    occurrences: 2,
+    sources: [{ kind: "vocabulary", file: `${RUNTIME}/pharma-aggregation.ts`, constant: "PHARMA_AGGREGATION_REFUSAL_STATUS", take: "keys" }],
+  },
   // ── end pack-erp-pharma ──
   // Drug track-and-trace reporting (ADR-0543): the outbox routes' own codes.
   [`${SERVER}/track-trace-routes.ts::code`]: {

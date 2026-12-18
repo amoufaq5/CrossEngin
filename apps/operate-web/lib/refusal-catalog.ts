@@ -1562,6 +1562,20 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "gs1_value_malformed": badInput("A field in the code is not in the format GS1 requires."),
   "gs1_gtin_check_digit": e("The product code's check digit is wrong: it was misread, or the pack is not genuine.", "Scan it again; if it fails again, quarantine the pack and tell the qualified person."),
   "gs1_expiry_invalid": badInput("The expiry date in the code is not a real date."),
+  "gs1_sscc_check_digit": e("The shipping label's SSCC check digit is wrong: it was misread, or the label is not genuine.", "Scan the label again; if it fails again, check the case or pallet by hand."),
+  // SSCC cases and pallets (ADR-0549).
+  "pharma_sscc_invalid": e("An SSCC is 18 digits ending in a GS1 check digit, and this one is not.", "Scan the case or pallet label again, or type the SSCC exactly as printed."),
+  "pharma_logistic_unit_identity_fixed": e("A case or pallet keeps its SSCC, level and company prefix once it is labelled.", "Label a new case or pallet instead."),
+  "pharma_logistic_unit_shipped": e("That case or pallet has shipped, or its shipment is no longer open, so what it holds is a record and does not change.", "Work with a case or pallet that has not shipped."),
+  "pharma_logistic_unit_loaded": e("That case or pallet is loaded on a shipment, so its contents do not change.", "Unload it from the shipment first, then change it."),
+  "pharma_logistic_unit_not_empty": e("That case or pallet still holds packs or cases.", "Unpack it first."),
+  "pharma_logistic_unit_empty": e("That case or pallet holds no packs, so there is nothing to load.", "Pack it before loading it onto the shipment."),
+  "pharma_logistic_unit_nesting": e("Only a case goes on a pallet, and a case on a pallet ships with its pallet.", "Stack cases on a pallet, and load the pallet rather than the case."),
+  "pharma_logistic_unit_warehouse_mismatch": e("The pack, case, pallet or shipment are in different warehouses.", "Pack, stack and load within one warehouse."),
+  "pharma_logistic_unit_contents_unavailable": e("A pack in that case or pallet is no longer in stock here, so it cannot be loaded.", "Unpack that pack, then load the case or pallet again."),
+  "pharma_logistic_unit_exceeds_allocation": e("The shipment has not picked enough of a batch for every pack in that case or pallet.", "Pick the batch onto the shipment for at least that many packs first."),
+  "pharma_pack_not_packable": e("Only a pack in stock is packed into a case or pallet.", "Receive the pack first, or choose a pack that is in stock."),
+  "pharma_pack_aggregated": e("That pack is packed in a case or pallet, so it moves with it.", "Load the case or pallet onto the shipment, or unpack the pack first."),
   // ── end pack-erp-pharma ──
   // ── pack-erp-pharma pharmacovigilance (ADR-0544) ──
   "pv_actor_unattributed": e(

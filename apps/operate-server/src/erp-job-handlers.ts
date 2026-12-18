@@ -10,7 +10,9 @@ import {
   isApproveClassTransition,
   parseDecimal,
   ReadCeilingExceeded,
+  reconcilePharmaLotBalances,
   type EntityRecord,
+  type EntityStore,
   type ListFilter,
   type SettingsStore,
   type SystemEntityAccess,
@@ -23,7 +25,12 @@ import {
 } from "@crossengin/operate-runtime";
 import type { JobHandlerContext, JobHandlerProvider, JobHandlerResult } from "@crossengin/workflow-runtime-pg";
 
-import { buildPvDeadlineDispatches, type NoticeRecorder, type PvDeadlineNotice } from "./automation-notices.js";
+import {
+  buildLotBalanceDriftDispatches,
+  buildPvDeadlineDispatches,
+  type NoticeRecorder,
+  type PvDeadlineNotice,
+} from "./automation-notices.js";
 import {
   FxRatesUnavailable,
   pegDrift,
@@ -131,6 +138,8 @@ const PARTIAL_COVERAGE: Readonly<Record<string, string>> = Object.freeze({
   "erp-pharma-licence-expiry-alert": PHARMA_ALERT_NOTE,
   "erp-pharma-registration-expiry-alert": PHARMA_ALERT_NOTE,
   "erp-pharma-recall-follow-up": PHARMA_ALERT_NOTE,
+  "erp-pharma-lot-balance-reconciliation":
+    "checks at most 500 batches a run, a window that moves through the batches by date so every batch is checked within ceil(batches / 500) days, and counts the rest as not checked; tells the tenant's qualified persons and inventory managers once per distinct set of disagreements only where the deployment has a notification store; never rewrites a balance (ADR-0549); on a deployment selling the pack per company it runs for each company holding the pack and stops while the pack is lapsed (ADR-0541)",
   "erp-pharma-pv-deadlines":
     "raises an in-app notice to the tenant's pharmacovigilance officers two days before a reporting deadline and again when it is missed (and to its administrators when missed) only where the deployment has a notification store; without one it counts into the run's output alone; on a deployment selling the pack per company it runs for each company holding the pack and stops while the pack is lapsed (ADR-0541)",
   "erp-core-overdue-invoice-reminder":
@@ -153,6 +162,20 @@ const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freez
   },
   "erp-pharma-registration-expiry-alert": { fields: { ProductRegistration: ["status", "expires_on"] }, transitions: [], creates: [] },
   "erp-pharma-recall-follow-up": { fields: { Recall: ["state"], RecallImpact: ["recall_id", "status"] }, transitions: [], creates: [] },
+  // Reads the stored balances and everything they are derived from; writes nothing (ADR-0549).
+  "erp-pharma-lot-balance-reconciliation": {
+    fields: {
+      PharmaLot: ["pharma_product_id", "item_id", "lot_number", "expires_on"],
+      PharmaLotBalance: ["pharma_lot_id", "warehouse_id", "quantity_on_hand", "quantity_allocated"],
+      StockMovement: ["item_id", "warehouse_id", "lot_number", "movement_type", "quantity"],
+      ReceiptLot: ["goods_receipt_id", "pharma_lot_id", "quantity"],
+      ShipmentLot: ["shipment_id", "pharma_lot_id", "quantity"],
+      GoodsReceipt: ["status", "warehouse_id"],
+      Shipment: ["state", "warehouse_id"],
+    },
+    transitions: [],
+    creates: [],
+  },
   // Reads and notifies; writes no entity record (ADR-0544).
   "erp-pharma-pv-deadlines": {
     fields: {
@@ -472,6 +495,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, Impl>> = Object.freeze({
   "erp-pharma-licence-expiry-alert": pharmaLicenceExpiryAlert,
   "erp-pharma-registration-expiry-alert": pharmaRegistrationExpiryAlert,
   "erp-pharma-recall-follow-up": pharmaRecallFollowUp,
+  "erp-pharma-lot-balance-reconciliation": pharmaLotBalanceReconciliation,
   "erp-pharma-pv-deadlines": pharmaPvDeadlines,
   "erp-core-einvoice-submission": einvoiceSubmission,
 });
@@ -973,6 +997,83 @@ async function pharmaRecallFollowUp(run: Run): Promise<JobHandlerResult | null> 
     run.tally.count("open_customer_quantities", open.length);
   }
   run.tally.count("initiated_recalls", recalls.length);
+  return null;
+}
+
+// ---- batch-balance reconciliation (ADR-0549) ----------------------------------------------------
+
+/** How many batches one run reconciles; the rest are counted as not checked and come round later. */
+export const LOT_BALANCE_RECONCILIATION_BATCH = 500;
+
+/**
+ * The batches one run checks: at most {@link LOT_BALANCE_RECONCILIATION_BATCH}, a window over the
+ * batches in id order whose start moves on by one window each day, so a tenant with more batches than
+ * one run checks has every batch checked within `ceil(total / batch)` days and nothing is skipped for
+ * ever. Pure, so the window is testable without a store.
+ */
+export function lotReconciliationWindow(ids: readonly string[], at: Date, batch = LOT_BALANCE_RECONCILIATION_BATCH): readonly string[] {
+  const sorted = [...ids].sort();
+  if (sorted.length <= batch) return sorted;
+  const day = Math.floor(at.getTime() / 86_400_000);
+  const windows = Math.ceil(sorted.length / batch);
+  const start = (day % windows) * batch;
+  return sorted.slice(start, start + batch);
+}
+
+/**
+ * A read-only {@link EntityStore} over the job's tenant access, for the runtime's reconciliation: every
+ * read goes through the gateway's own handlers as the job actor (so the grants hold), a list answers in
+ * one page under the job's read ceiling, and anything that would write throws — the reconciliation reads
+ * only, and an adapter that could write would be a second write path past the guards.
+ */
+function readOnlyStoreOver(access: TenantEntityAccess, computing: string): EntityStore {
+  const refused = (op: string): Error => new Error(`the batch-balance reconciliation reads only; ${op} is not available to it`);
+  const bounds = { ceiling: JOB_READ_CEILING, computing };
+  return {
+    list: async (_tenant, entity) => access.readAll(entity, {}, bounds),
+    listPage: async (_tenant, entity, query) => ({ records: await access.readAll(entity, { filters: query.filters ?? [] }, bounds), nextCursor: null }),
+    get: async (_tenant, entity, id) => access.read(entity, id),
+    getLocked: () => Promise.reject(refused("a row lock")),
+    create: () => Promise.reject(refused("create")),
+    update: () => Promise.reject(refused("update")),
+    updateIf: () => Promise.reject(refused("a conditional update")),
+    remove: () => Promise.reject(refused("remove")),
+    removeIf: () => Promise.reject(refused("a conditional remove")),
+  };
+}
+
+/**
+ * Compares each batch's stored stock per warehouse (`PharmaLotBalance`, ADR-0542) with the balance
+ * derived from its movements, receipts and shipments, and tells the people who handle stock and quality
+ * when they disagree. **It never rebuilds**: which figure is right is a judgement — a direct database
+ * edit, a lost write, a path that moved a batch without naming it — and a rebuild is a person's act
+ * through `POST /v1/pharma/lot-balances/rebuild`. Counts what it checked and what it did not.
+ */
+async function pharmaLotBalanceReconciliation(run: Run): Promise<JobHandlerResult | null> {
+  const all = await readAll(run, "PharmaLot", [], "every batch, for the balance reconciliation");
+  const ids = all.map((l) => str(l, "id")).filter((id): id is string => id !== null);
+  const window = lotReconciliationWindow(ids, run.at);
+  run.tally.count("lots_total", ids.length);
+  run.tally.count("lots_checked", window.length);
+  run.tally.count("lots_not_checked_this_run", ids.length - window.length);
+  if (window.length === 0) return null;
+  const store = readOnlyStoreOver(run.access, "a batch's balance reconciliation");
+  const result = await reconcilePharmaLotBalances(store, run.ctx.tenantId, { lotIds: window });
+  run.tally.count("pairs_checked", result.pairsChecked);
+  run.tally.count("pairs_agree", result.agree);
+  run.tally.count("pairs_disagree", result.disagree.length);
+  // Moved before the stored row existed and not since: not a disagreement (the next change creates the
+  // row from the derived balance), counted so a reader of the stored rows alone is not misled.
+  run.tally.count("pairs_unmaterialised", result.unmaterialised.length);
+  if (result.disagree.length === 0) return null;
+  if (run.notices === null) {
+    run.tally.count("notices_not_configured", 1);
+    return null;
+  }
+  const drift = result.disagree.map((d) => ({ lotId: d.lotId, warehouseId: d.warehouseId, stored: d.stored, derived: d.derived }));
+  for (const dispatch of buildLotBalanceDriftDispatches(run.ctx.tenantId, drift, run.at.toISOString())) {
+    if (await run.notices.record(dispatch)) run.tally.count("notices_raised");
+  }
   return null;
 }
 

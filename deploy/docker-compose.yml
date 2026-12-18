@@ -820,6 +820,13 @@ services:
       # before a deadline and again when it is missed.
       - --read-state-role
       - pharmacovigilance_officer
+      # And the qualified person and the inventory manager (ADR-0549): the pharma pack's daily
+      # batch-balance reconciliation tells them when a batch's stored stock disagrees with its
+      # movements.
+      - --read-state-role
+      - qualified_person
+      - --read-state-role
+      - inventory_manager
       # Enforce `meta.tenants.status` on every request: a suspended, archived or pending_deletion
       # tenant is read-only and a deleted one is refused. `/v1/platform` routes are exempt, because
       # the gate answers for the tenant a request ACTS ON and a platform route acts on the
