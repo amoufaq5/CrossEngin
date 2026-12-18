@@ -57,7 +57,12 @@ export interface EinvoiceSourceRecords {
   readonly account: Rec;
   /** The tax codes the lines name, by record id. */
   readonly taxCodes: ReadonlyMap<string, Rec>;
-  /** For a credit note, the invoice it credits. */
+  /**
+   * The invoice this document references: for a credit note the invoice it credits, for a debit note
+   * the one it adjusts, and for an ordinary invoice the one it follows (`preceding_invoice_id`,
+   * ADR-0556) — stated on a UAE invoice as its preceding invoice reference (IBG-03) and on no Saudi or
+   * Egyptian invoice, whose formats ask for a reference on a credit or debit note only.
+   */
   readonly original: Rec | null;
   readonly settings: TenantSettings;
   /** When the document is issued: its `IssueTime` is this instant in the jurisdiction's own time. */
@@ -188,6 +193,9 @@ function checkTotals(records: EinvoiceSourceRecords, taxExclusive: bigint, tax: 
 function decToCents(d: Dec): bigint {
   return cents(render(rescale(d, 2))) ?? 0n;
 }
+
+/** The states of an invoice that make it a preceding invoice an e-invoice may state (ADR-0556). */
+export const PRECEDING_ISSUED_STATES: readonly string[] = ["sent", "paid", "overdue"];
 
 export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records: EinvoiceSourceRecords): MappedDocument {
   if (jurisdiction === "EG") throw new Error("an Egyptian document is mapped by einvoice-eta-mapping.ts (ADR-0545)");
@@ -352,6 +360,25 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
   }
   // Refused above for the UAE; narrowed here for PINT AE's two document types.
   const aeType = type === "credit_note" ? "credit_note" : "invoice";
+  // ADR-0556. An invoice that follows another (a further charge, the UAE's answer to a debit note)
+  // states it as its preceding invoice reference. The write guard held the reference to an issued
+  // invoice when it was written; this is the backstop for one voided or drafted since, because a
+  // reference to a withdrawn invoice is not one a buyer can read as a link.
+  const preceding = type === "invoice" ? records.original : null;
+  if (preceding !== null) {
+    const state = str(preceding, "state");
+    if (state === null || !PRECEDING_ISSUED_STATES.includes(state)) {
+      throw new EinvoiceRefused(
+        409,
+        "einvoice_preceding_invoice_not_issued",
+        `the invoice this one follows (preceding_invoice_id) must be issued (${PRECEDING_ISSUED_STATES.join(", ")}) to be stated as its preceding invoice; it is ${state ?? "in no state"}`,
+        { precedingInvoiceId: str(preceding, "id") },
+      );
+    }
+    if (str(preceding, "invoice_number") === null || str(preceding, "issue_date") === null) {
+      throw new EinvoiceRefused(422, "einvoice_invoice_incomplete", "the invoice this one follows has no invoice_number or issue_date");
+    }
+  }
 
   requireAll("the seller's e-invoicing settings", "einvoice_seller_incomplete", {
     sellerName: sellerName(records.settings),
@@ -422,11 +449,14 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
             },
             reason: reason!,
           }
-        : // An invoice's notes ride as its document note (IBT-022), which is where the UAE remedy for a
-          // further charge names the invoice it adds to (ADR-0550).
-          reason !== null
-          ? { reason }
-          : {}),
+        : {
+            // ADR-0556: the invoice this one follows, as IBG-03 (number IBT-025, issue date IBT-026).
+            ...(preceding !== null
+              ? { billingReference: { id: str(preceding, "invoice_number")!, issueDate: str(preceding, "issue_date")! } }
+              : {}),
+            // An invoice's notes ride as its document note (IBT-022) (ADR-0550).
+            ...(reason !== null ? { reason } : {}),
+          }),
       ...(s.iban !== undefined ? { sellerIban: s.iban } : {}),
       seller: {
         name: sellerName(records.settings)!,

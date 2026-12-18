@@ -141,6 +141,10 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [{ kind: "vocabulary", file: `${RUNTIME}/record-query.ts`, constant: "RECORD_QUERY_REFUSALS", take: "members" }],
   },
+  [`${RUNTIME}/preceding-invoices.ts::error`]: {
+    occurrences: 1,
+    sources: [{ kind: "vocabulary", file: `${RUNTIME}/preceding-invoices.ts`, constant: "PRECEDING_INVOICE_REFUSALS", take: "members" }],
+  },
   [`${RUNTIME}/unusual-entries.ts::err`]: { occurrences: 1, sources: [{ kind: "not_a_code", reason: FAULT_REPORT }] },
   [`${RUNTIME}/unusual-entries.ts::UNUSUAL_ENTRIES_ROLE_REQUIRED`]: {
     occurrences: 1,

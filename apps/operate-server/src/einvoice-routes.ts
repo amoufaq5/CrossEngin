@@ -39,6 +39,7 @@ export const EINVOICE_REFUSAL_CODES = [
   "einvoice_debit_reference_required",
   "einvoice_debit_reason_required",
   "einvoice_debit_note_unsupported",
+  "einvoice_preceding_invoice_not_issued",
   "einvoice_seller_incomplete",
   "einvoice_buyer_incomplete",
   "einvoice_amount_unreadable",
@@ -62,6 +63,16 @@ export const EINVOICE_REFUSAL_CODES = [
   "einvoice_authority_unreachable",
   "einvoice_cancel_reason_required",
 ] as const;
+
+/**
+ * Which field of an `Invoice` names the invoice its e-invoice references, by `document_type`: the
+ * credited invoice, the adjusted one, or — for an ordinary invoice — the one it follows (ADR-0556).
+ */
+export const ORIGINAL_FIELD_BY_TYPE: Readonly<Record<string, string>> = {
+  credit_note: "credit_note_of",
+  debit_note: "debit_note_of",
+  invoice: "preceding_invoice_id",
+};
 
 /** Most lines one e-invoice states; an invoice with more is refused rather than truncated (ADR-0367). */
 export const EINVOICE_LINE_CEILING = 500;
@@ -194,9 +205,10 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
       const t = l["tax_code_id"];
       if (typeof t === "string" && t.length > 0 && !taxCodes.has(t)) taxCodes.set(t, await read(c, "taxCode", t));
     }
-    // The invoice a credit note credits or a debit note adjusts (ZATCA ADR-0539, ETA ADR-0545): one
-    // field per kind, read only for its kind, so a stray value in the other field names nothing.
-    const ofId = invoice[invoice["document_type"] === "debit_note" ? "debit_note_of" : "credit_note_of"];
+    // The invoice this document references: the one a credit note credits, a debit note adjusts
+    // (ZATCA ADR-0539, ETA ADR-0545), or an ordinary invoice follows (ADR-0556). One field per kind,
+    // read only for its kind, so a stray value in another kind's field names nothing.
+    const ofId = invoice[ORIGINAL_FIELD_BY_TYPE[scalarText(invoice["document_type"])] ?? "preceding_invoice_id"];
     const original = typeof ofId === "string" && ofId.length > 0 ? await read(c, "invoice", ofId) : null;
     let settings;
     try {

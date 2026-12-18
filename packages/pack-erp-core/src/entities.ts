@@ -138,6 +138,10 @@ export const INVOICE_ENTITY: Entity = {
     },
     { name: "credit_note_of", type: { kind: "reference", target: "Invoice" }, indexed: true },
     { name: "debit_note_of", type: { kind: "reference", target: "Invoice" }, indexed: true },
+    // The invoice an ordinary invoice follows (ADR-0556): a further charge on an issued invoice. PINT AE
+    // has no debit note (ADR-0550), so in the UAE this is how a further charge names its original, and
+    // the e-invoice states it as the preceding invoice reference (IBG-03).
+    { name: "preceding_invoice_id", type: { kind: "reference", target: "Invoice" }, indexed: true },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
     // Foreign→functional rate captured at issue; period-close revaluation compares the
     // period-end rate against this (absent → treated as 1).

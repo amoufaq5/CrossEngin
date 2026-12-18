@@ -95,6 +95,9 @@ describe("einvoiceGuard (ADR-0530)", () => {
     expect(r).toMatchObject({ status: 422, error: "einvoice_debit_note_unsupported" });
     expect(r?.detail).toContain("ibr-cl-01");
     expect(r?.detail).toContain("document_type invoice");
+    // ADR-0556: the remedy names the field the original goes in, not the notes.
+    expect(r?.detail).toContain("preceding_invoice_id");
+    expect(r?.detail).not.toContain("in its notes");
     // Turning an existing draft into a debit note is the same write.
     expect(
       await guard(input({ operation: "update", before: { state: "draft", document_type: "invoice" }, after: { state: "draft", document_type: "debit_note" } })),

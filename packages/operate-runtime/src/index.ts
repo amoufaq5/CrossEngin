@@ -27,6 +27,7 @@ export * from "./unit-of-work.js";
 export * from "./settings-defaults.js";
 export * from "./write-guards.js";
 export * from "./debit-notes.js";
+export * from "./preceding-invoices.js";
 export * from "./write-effects.js";
 export * from "./inventory.js";
 export * from "./stock-trace.js";
