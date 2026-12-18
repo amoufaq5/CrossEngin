@@ -12,6 +12,7 @@ import { ALLOW_UNCOVERED_SETTLEMENT_FLAG } from "./settlement-coverage-survey.js
 import {
   CliUsageError,
   helpText,
+  columnSchemaSkipReason,
   parseColumnSchemaArgs,
   parseDocumentIndexesArgs,
   parsePruneArgs,
@@ -1002,7 +1003,7 @@ describe("parseColumnSchemaArgs", () => {
   it("takes the pack, the schema and every role to grant, de-duplicated", () => {
     expect(
       parseColumnSchemaArgs(["--pack", "erp-core", "--grant-to", "crossengin_app", "--grant-to=crossengin_app"]),
-    ).toEqual({ pack: "erp-core", manifestPath: null, schema: null, grantTo: ["crossengin_app"], help: false });
+    ).toEqual({ pack: "erp-core", manifestPath: null, schema: null, grantTo: ["crossengin_app"], store: null, help: false });
     expect(parseColumnSchemaArgs(["--manifest=m.json", "--schema", "tenant_app"]).schema).toBe("tenant_app");
   });
 
@@ -1019,7 +1020,26 @@ describe("parseColumnSchemaArgs", () => {
   it("requires exactly one manifest source, and refuses an unknown argument", () => {
     expect(() => parseColumnSchemaArgs([])).toThrow(/one of --pack or --manifest is required/);
     expect(() => parseColumnSchemaArgs(["--pack", "a", "--manifest", "b"])).toThrow(/mutually exclusive/);
-    expect(() => parseColumnSchemaArgs(["--pack", "a", "--store", "pg"])).toThrow(/unknown argument: --store/);
+    expect(() => parseColumnSchemaArgs(["--pack", "a", "--stor", "pg"])).toThrow(/unknown argument: --stor/);
+  });
+
+  // ADR-0547: the compose runs the one-shot on every `up` with `--store ${OPERATE_STORE:-pg}`, so the
+  // `eraser-role` step after it can grant on the tables it creates. A store with no per-entity tables
+  // is a named no-op, never DDL for a store nobody serves, and a mistyped store is a usage error.
+  it("takes the store the API serves and applies only for pg-columns", () => {
+    const columns = parseColumnSchemaArgs(["--pack", "erp-core", "--store", "pg-columns"]);
+    expect(columns.store).toBe("pg-columns");
+    expect(columnSchemaSkipReason(columns)).toBeNull();
+    expect(columnSchemaSkipReason(parseColumnSchemaArgs(["--pack", "erp-core"]))).toBeNull();
+    expect(columnSchemaSkipReason(parseColumnSchemaArgs(["--pack", "erp-core", "--store=pg"]))).toMatch(
+      /no per-entity tables.*nothing done/,
+    );
+    expect(columnSchemaSkipReason(parseColumnSchemaArgs(["--pack", "erp-core", "--store", "memory"]))).toMatch(
+      /nothing done/,
+    );
+    expect(() => parseColumnSchemaArgs(["--pack", "erp-core", "--store", "pg_columns"])).toThrow(
+      /--store must be one of memory, pg, pg-columns.*OPERATE_STORE/,
+    );
   });
 
   it("answers --help without a source", () => {

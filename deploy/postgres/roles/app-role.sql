@@ -37,6 +37,24 @@
 \else
   \set owner_password ''
 \endif
+-- The store the API serves (OPERATE_STORE, ADR-0547). On --store pg-columns a company with an industry
+-- pack or its own activated design is served from its own schema, and the confined role this step
+-- makes holds no CREATE on the database, so without a schema owner every such schema is refused —
+-- measured, assigning a pack answered an unclassified 500 (`permission denied for database`). So on
+-- that store an unset TENANT_SCHEMA_OWNER means the shipped name rather than none. Not on --store pg,
+-- which creates no per-tenant schema: there the role would only give the app a SET ROLE to something
+-- holding CREATE on the database, for nothing. The opt-out below (the API on the owner) still provisions
+-- nothing, because the owner can create schemas itself. The API adopts the role this provisions only
+-- when it carries the marker below, so the two cannot disagree about whether it exists.
+\getenv store CROSSENGIN_STORE
+\if :{?store}
+\else
+  \set store ''
+\endif
+SELECT (:'tenant_owner' = '' AND :'store' = 'pg-columns') AS tenant_owner_defaulted \gset
+\if :tenant_owner_defaulted
+  \set tenant_owner 'crossengin_tenant_schemas'
+\endif
 
 -- Refusals first, before any role is touched. Each raises through \gexec, so a refusal is one
 -- named sentence and a non-zero exit, and `api` (which waits on this service) never starts.
@@ -173,6 +191,9 @@ SELECT format('REVOKE DELETE ON %I.%I FROM %I', n.nspname, c.relname, :'app_user
 SELECT (:'tenant_owner' = '') AS tenant_owner_unset \gset
 \if :tenant_owner_unset
 \else
+\if :tenant_owner_defaulted
+  \echo 'app-role: --store pg-columns (OPERATE_STORE) and TENANT_SCHEMA_OWNER unset, so per-tenant schemas are owned by crossengin_tenant_schemas (ADR-0547)'
+\endif
 SELECT format('DO $r$ BEGIN RAISE EXCEPTION %L; END $r$', refusal)
   FROM (
     SELECT CASE

@@ -3879,8 +3879,25 @@ export interface ColumnSchemaOptions {
   readonly schema: string | null;
   /** Roles granted USAGE on the schema and the four DML privileges on every planned table. */
   readonly grantTo: readonly string[];
+  /**
+   * The store the API serves (ADR-0547), or `null` when not given. The compose runs this one-shot on
+   * every `up` whatever the store, with `--store ${OPERATE_STORE:-pg}`, so that the `eraser-role`
+   * step after it can grant on the tables it creates; on any store but `pg-columns` there are no
+   * per-entity tables and the run is a named no-op rather than DDL for a store nobody serves.
+   */
+  readonly store: StoreKind | null;
   readonly help: boolean;
 }
+
+/** Why a `column-schema` run applies nothing, or `null` when it applies the pg-columns DDL. */
+export function columnSchemaSkipReason(options: Pick<ColumnSchemaOptions, "store">): string | null {
+  if (options.store === null || options.store === "pg-columns") return null;
+  return options.store === "pg"
+    ? "--store pg keeps every record in meta.operate_entity_records, so there are no per-entity tables to apply or grant; nothing done"
+    : "--store memory keeps nothing in Postgres; nothing done";
+}
+
+const STORE_KINDS: readonly StoreKind[] = ["memory", "pg", "pg-columns"];
 
 const ROLE_NAME = /^[A-Za-z_][A-Za-z0-9_$]{0,62}$/;
 
@@ -3890,6 +3907,7 @@ export function parseColumnSchemaArgs(argv: readonly string[]): ColumnSchemaOpti
   let manifestPath: string | null = null;
   let schema: string | null = null;
   const grantTo: string[] = [];
+  let store: StoreKind | null = null;
   let help = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -3906,6 +3924,13 @@ export function parseColumnSchemaArgs(argv: readonly string[]): ColumnSchemaOpti
       i += consumed();
     } else if (arg === "--schema" || arg.startsWith("--schema=")) {
       schema = takeValue(arg, next, "--schema");
+      i += consumed();
+    } else if (arg === "--store" || arg.startsWith("--store=")) {
+      const value = takeValue(arg, next, "--store");
+      if (!(STORE_KINDS as readonly string[]).includes(value)) {
+        throw new CliUsageError(`--store must be one of ${STORE_KINDS.join(", ")} (got '${value}'; OPERATE_STORE in deploy/.env)`);
+      }
+      store = value as StoreKind;
       i += consumed();
     } else if (arg === "--grant-to" || arg.startsWith("--grant-to=")) {
       const role = takeValue(arg, next, "--grant-to");
@@ -3926,14 +3951,14 @@ export function parseColumnSchemaArgs(argv: readonly string[]): ColumnSchemaOpti
       throw new CliUsageError("--pack and --manifest are mutually exclusive");
     }
   }
-  return { pack, manifestPath, schema, grantTo, help };
+  return { pack, manifestPath, schema, grantTo, store, help };
 }
 
 export const columnSchemaHelpText = `operate-server column-schema — apply --store pg-columns' tables as the owner
 
 Usage:
-  operate-server column-schema --pack <name> [--schema <name>] [--grant-to <role>]...
-  operate-server column-schema --manifest <file.json> [--schema <name>] [--grant-to <role>]...
+  operate-server column-schema --pack <name> [--store <kind>] [--schema <name>] [--grant-to <role>]...
+  operate-server column-schema --manifest <file.json> [--store <kind>] [--schema <name>] [--grant-to <role>]...
 
 Creates and migrates the per-entity tables --store pg-columns serves from (the
 same DDL the API applied at boot before it connected as a role that owns
@@ -3953,6 +3978,9 @@ Options:
   --manifest <file>    Path to a resolved manifest JSON document
   --schema <name>      Schema holding the entity tables (default public)
   --grant-to <role>    A role to grant DML to (repeatable); none grants nothing
+  --store <kind>       The store the API serves: pg-columns applies; pg and memory
+                       are a no-op that exits 0 (the compose one-shot passes
+                       OPERATE_STORE here on every up)
   -h, --help           Show this help
 `;
 

@@ -1405,6 +1405,14 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     `Tell ${OPERATOR}: the server log names the tables involved.`,
   ),
   "industry_pack_storage_unavailable": unavailable("Preparing the workspace's records for this pack"),
+  "tenant_schema_owner_unset": e(
+    "A workspace with a pack keeps its records in its own database schema, and this deployment has no role allowed to create one. Nothing was changed.",
+    DEPLOYMENT,
+  ),
+  "industry_pack_storage_not_permitted": e(
+    "The database refused a permission this change needs. Nothing was changed.",
+    `Tell ${OPERATOR}: the server log names what was refused under this request's id.`,
+  ),
   "concurrent_change": conflict("Someone else changed this workspace's pack while you were making your change."),
   // ── pack-erp-pharma (ADR-0533) ──
   "pharma_item_tracking_mismatch": e(

@@ -52,6 +52,32 @@ export class IndustryPackStorageUnavailable extends Error {
   }
 }
 
+/**
+ * The database refused a privilege the change needs (SQLSTATE `42501`), so nothing was written
+ * (ADR-0547). `tenant_schema_owner_unset` is the measured case: on `--store pg-columns`, with no
+ * per-tenant schema owner, the confined serving role cannot `CREATE SCHEMA` for the company, and the
+ * remedy is a variable. Any other `42501` is `privilege_missing`, whose remedy is a grant the log names.
+ */
+export class IndustryPackStoragePrivilegeRefused extends Error {
+  readonly reason: "tenant_schema_owner_unset" | "privilege_missing";
+  readonly error: unknown;
+
+  constructor(reason: "tenant_schema_owner_unset" | "privilege_missing", error: unknown) {
+    super(error instanceof Error ? error.message : String(error));
+    this.name = "IndustryPackStoragePrivilegeRefused";
+    this.reason = reason;
+    this.error = error;
+  }
+}
+
+/** The SQLSTATE Postgres answers a refused privilege with. */
+export const INSUFFICIENT_PRIVILEGE = "42501";
+
+export function sqlstateOf(err: unknown): string | null {
+  const code = (err as { readonly code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : null;
+}
+
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
 
 /** `--store pg`: one table for every tenant and entity, so nothing ever moves. */
@@ -103,7 +129,20 @@ export function columnIndustryPackStorage(input: {
     },
     async prepare(tenantId, residence) {
       if (residence.kind === "shared") return;
-      const serving = await input.registry.ensureServing(tenantId, residence.manifest);
+      let serving;
+      try {
+        serving = await input.registry.ensureServing(tenantId, residence.manifest);
+      } catch (err) {
+        // `applyTenantManifestSchema` runs its DDL inside a transaction it does not catch, so a
+        // privilege the session lacks arrives here as a throw rather than as a refused application.
+        if (sqlstateOf(err) === INSUFFICIENT_PRIVILEGE) {
+          throw new IndustryPackStoragePrivilegeRefused(
+            input.registry.schemaOwnerRole === null ? "tenant_schema_owner_unset" : "privilege_missing",
+            err,
+          );
+        }
+        throw err;
+      }
       if (serving.kind !== "applied") {
         throw new IndustryPackStorageUnavailable(
           `the tenant's own schema could not be prepared for this pack (${serving.kind}); ` +

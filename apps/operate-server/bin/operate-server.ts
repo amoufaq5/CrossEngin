@@ -5,6 +5,7 @@ import {
   helpText,
   columnSchemaHelpText,
   documentIndexesHelpText,
+  columnSchemaSkipReason,
   parseColumnSchemaArgs,
   parseDocumentIndexesArgs,
   parsePruneArgs,
@@ -152,6 +153,11 @@ async function runColumnSchemaCommand(argv: readonly string[]): Promise<number> 
   }
   if (options.help) {
     process.stdout.write(columnSchemaHelpText);
+    return 0;
+  }
+  const skip = columnSchemaSkipReason(options);
+  if (skip !== null) {
+    process.stdout.write(`[column-schema] ${skip}\n`);
     return 0;
   }
   const report = await runColumnSchema(options);

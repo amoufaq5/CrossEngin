@@ -19,6 +19,7 @@ import { IntegrityProofConfigSchema } from "./integrity-proof.js";
 import { notificationListGrant } from "./notification-routes.js";
 import { notifiedRolesWithoutInbox, PV_NOTICE_ROLE } from "./automation-notices.js";
 import { STRIPE_API_KEY_VAR, STRIPE_WEBHOOK_SECRET_VAR } from "./stripe-secret-source.js";
+import { SHIPPED_TENANT_SCHEMA_OWNER, TENANT_SCHEMA_OWNER_MARKER } from "./tenant-schema-owner.js";
 
 /**
  * The first fence over `deploy/`, and it exists because this increment's own class is **a default
@@ -294,8 +295,9 @@ describe("the api command's shape", () => {
   it("serves the JSONB store, which is what the other assertions here are measured against", () => {
     // Several reasons below are store-specific — the drain needs Postgres, and on this store the
     // unique indexes are built by the `document-indexes` owner step rather than by the API (ADR-0423)
-    // — so a change here invalidates them rather than merely differing.
-    expect(valueAfter(args, "--store")).toBe("pg");
+    // — so a change here invalidates them rather than merely differing. The store is one variable
+    // since ADR-0547, and its default is what these assertions are measured against.
+    expect(valueAfter(args, "--store")).toBe("${OPERATE_STORE:-pg}");
   });
 });
 
@@ -711,10 +713,10 @@ describe("what the command must not carry", () => {
 
   it("passes no secret-bearing value by interpolation", () => {
     // A `${...}` on the command line is the shape the api-key exposure took, so the fence is on the
-    // shape and not on a name list. `--pack` and `--jwt-issuer` are the two legitimate ones: a pack
-    // name and a public URL, neither a credential.
+    // shape and not on a name list. `--pack`, `--store` and `--jwt-issuer` are the legitimate ones: a
+    // pack name, a store kind (ADR-0547) and a public URL, none a credential.
     const interpolated = args.filter((a) => a.includes("${"));
-    const allowed = new Set(["${OPERATE_PACK:-erp-core}", "https://${DOMAIN:-localhost}/"]);
+    const allowed = new Set(["${OPERATE_PACK:-erp-core}", "${OPERATE_STORE:-pg}", "https://${DOMAIN:-localhost}/"]);
     expect(interpolated.filter((a) => !allowed.has(a))).toEqual([]);
   });
 });
@@ -1765,7 +1767,7 @@ describe("there is no import route, and the README says so (register P1.13)", ()
     // asserting it after the defect was fixed. It reads the mechanism off the code now: the compose
     // runs the step before the API, the handler answers the code the bullet names, and the two
     // reasons the bullet tells an operator to read are the survey's own keys.
-    expect(valueAfter(apiCommandArgs(), "--store")).toBe("pg");
+    expect(valueAfter(apiCommandArgs(), "--store")).toBe("${OPERATE_STORE:-pg}");
     expect(section).not.toContain("not enforced on `--store pg`");
     const apiBlock = liveLines(composeService(COMPOSE, "api"));
     expect(apiBlock, "api no longer waits for the document-indexes step").toMatch(
@@ -2775,5 +2777,91 @@ describe("rotation, the subscription gate and backups are documented where an op
     const entry = helpText.slice(helpText.indexOf("  --jwt-optional-claim <claim>"));
     expect(helpText).toContain("  --jwt-optional-claim <claim>");
     for (const claim of REQUIRED_JWT_CLAIMS) expect(entry.slice(0, 400)).toContain(claim);
+  });
+});
+
+/**
+ * ADR-0547. A `--store pg-columns` deployment needed two manual steps, measured on a fresh cluster in
+ * compose order: `column-schema` run by hand after `up` left the deletion role holding `DELETE` on 0 of
+ * the 54 entity tables it created (the `eraser-role` grants are derived from the catalog, and ran
+ * first), and with `TENANT_SCHEMA_OWNER` unset assigning an industry pack answered an unclassified 500
+ * (`permission denied for database`). The store is one variable now, read by four services, and each
+ * ordering and default is fenced here as text, because nothing else reads the compose file.
+ */
+describe("--store pg-columns sets itself up in compose order (ADR-0547)", () => {
+  const AI_COMPOSE = resolve(here, "../../../deploy/docker-compose.ai.yml");
+  const strip = (path: string): string =>
+    readFileSync(resolve(here, path), "utf8")
+      .split("\n")
+      .filter((l) => !l.trim().startsWith("--"))
+      .join("\n");
+  const columnSchema = liveLines(composeService(COMPOSE, "column-schema"));
+  const eraser = liveLines(composeService(COMPOSE, "eraser-role"));
+  const appRole = liveLines(composeService(COMPOSE, "app-role"));
+  const api = liveLines(composeService(COMPOSE, "api"));
+
+  it("runs column-schema as the owner after app-role, for the store and pack the API serves", () => {
+    expect(columnSchema).toContain("<<: *pg-env");
+    expect(columnSchema).not.toMatch(/^\s*PGUSER:/m);
+    expect(columnSchema).toMatch(/ {6}app-role:\n {8}condition: service_completed_successfully/);
+    for (const arg of [
+      '"column-schema"',
+      '"--store",\n        "${OPERATE_STORE:-pg}"',
+      '"--pack",\n        "${OPERATE_PACK:-erp-core}"',
+      // The app role the API connects as, with the same owner fallback the api service uses.
+      '"--grant-to",\n        "${POSTGRES_APP_USER:-${POSTGRES_USER}}"',
+    ]) {
+      expect(columnSchema, arg).toContain(arg);
+    }
+    // One variable: the API's store and the step's store are the same string.
+    expect(valueAfter(apiCommandArgs(), "--store")).toBe("${OPERATE_STORE:-pg}");
+  });
+
+  it("grants the deletion role only after the tables exist, and starts the API after both", () => {
+    expect(eraser).toMatch(/ {6}column-schema:\n {8}condition: service_completed_successfully/);
+    expect(api).toMatch(/ {6}column-schema:\n {8}condition: service_completed_successfully/);
+    const overlay = liveLines(composeService(AI_COMPOSE, "api"));
+    expect(overlay).toMatch(/ {6}column-schema:\n {8}condition: service_completed_successfully/);
+    // And eraser-role still grants the boot schema's entity tables by the emitter's policy signature.
+    expect(strip("../../../deploy/postgres/roles/eraser-role.sql")).toContain(
+      "p.polname = c.relname || '_tenant_isolation'",
+    );
+  });
+
+  it("passes the store to both role steps, which default the per-tenant schema owner on pg-columns only", () => {
+    for (const block of [appRole, eraser]) {
+      expect(block).toContain("CROSSENGIN_STORE: ${OPERATE_STORE:-pg}");
+      expect(block).toContain("CROSSENGIN_TENANT_SCHEMA_OWNER: ${TENANT_SCHEMA_OWNER:-}");
+    }
+    const app = strip("../../../deploy/postgres/roles/app-role.sql");
+    const del = strip("../../../deploy/postgres/roles/eraser-role.sql");
+    for (const sql of [app, del]) {
+      expect(sql).toContain("\\getenv store CROSSENGIN_STORE");
+      // The default is the name the API adopts, and the marker the API checks is the one written.
+      expect(sql).toContain(`\\set tenant_owner '${SHIPPED_TENANT_SCHEMA_OWNER}'`);
+    }
+    expect(app).toContain("\\set tenant_marker '" + TENANT_SCHEMA_OWNER_MARKER + "'");
+    expect(app).toContain("SELECT (:'tenant_owner' = '' AND :'store' = 'pg-columns') AS tenant_owner_defaulted \\gset");
+    // Not when the API connects as the owner: app-role provisions nothing then, and naming the role
+    // would make eraser-role refuse it as unprovisioned.
+    expect(del).toContain(
+      "SELECT (:'tenant_owner' = '' AND :'store' = 'pg-columns' AND :'app_user' <> current_user) AS tenant_owner_defaulted \\gset",
+    );
+    // The default is set before anything reads the name.
+    for (const sql of [app, del]) {
+      expect(sql.indexOf("AS tenant_owner_defaulted")).toBeLessThan(sql.indexOf("DO $r$ BEGIN RAISE EXCEPTION"));
+    }
+  });
+
+  it("documents the variable, commented, and says the manual column-schema step is gone", () => {
+    const env = readFileSync(resolve(here, "../../../deploy/.env.example"), "utf8");
+    expect(env).toMatch(/^#OPERATE_STORE=pg-columns$/m);
+    expect(env).not.toMatch(/^OPERATE_STORE=/m);
+    const readme = readFileSync(README, "utf8");
+    expect(readme).toContain("set `OPERATE_STORE=pg-columns` in `.env` (ADR-0547)");
+    expect(readme).toContain("503 tenant_schema_owner_unset");
+    expect(readme).not.toContain("compose file has no step for it");
+    expect(readme).not.toContain("the compose has no step that creates");
+    expect(readme).not.toContain("without it an assignment answers `503 industry_pack_storage_unavailable`");
   });
 });

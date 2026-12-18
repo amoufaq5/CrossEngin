@@ -1397,6 +1397,14 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
     `أبلغ ${OPERATOR}: سجل الخادم يذكر الجداول المعنية.`,
   ),
   "industry_pack_storage_unavailable": unavailable("تجهيز سجلات مساحة العمل لهذه الحزمة"),
+  "tenant_schema_owner_unset": e(
+    "تحفظ مساحة العمل التي لديها حزمة سجلاتها في مخطط قاعدة بيانات خاص بها، ولا يوجد في هذا النشر دور مسموح له بإنشائه. لم يتغير شيء.",
+    DEPLOYMENT,
+  ),
+  "industry_pack_storage_not_permitted": e(
+    "رفضت قاعدة البيانات صلاحية يحتاجها هذا التغيير. لم يتغير شيء.",
+    `أبلغ ${OPERATOR}: سجل الخادم يذكر ما رُفض تحت معرّف هذا الطلب.`,
+  ),
   "concurrent_change": conflict("غيّر شخص آخر حزمة مساحة العمل هذه أثناء إجرائك للتغيير."),
   // ── pack-erp-pharma (ADR-0533) ──
   "pharma_item_tracking_mismatch": e(

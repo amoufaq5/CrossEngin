@@ -548,9 +548,12 @@ import {
   tenantSchemaDroppable,
 } from "./deletion-owner-connection.js";
 import {
+  adoptProvisionedTenantSchemaOwner,
   formatTenantSchemaOwner,
   probeTenantSchemaOwner,
   resolveTenantSchemaOwner,
+  servingRoleCreatesSchemas,
+  type TenantSchemaOwnerSource,
 } from "./tenant-schema-owner.js";
 import {
   DeletionCapabilitiesSchema,
@@ -1730,8 +1733,39 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   const { store, allocator, settingsStore, conn, columnKey, columnConn, ambient, documentUniqueIndexes = [] } =
     await resolveStore(options, manifest);
   // The role per-tenant schemas are created as and owned by (ADR-0491). Read once, because the
-  // deletion probe and the per-tenant registry must mean the same role by it.
-  const tenantSchemaOwner = resolveTenantSchemaOwner(process.env);
+  // deletion probe and the per-tenant registry must mean the same role by it. Unset on
+  // `--store pg-columns`, the shipped owner is adopted when the app-role step provisioned it, which it
+  // does by default on that store (ADR-0547) — asked of Postgres, never assumed, so a deployment
+  // connecting as the owner without that role keeps creating schemas as itself.
+  const declaredTenantSchemaOwner = resolveTenantSchemaOwner(process.env);
+  const tenantSchemaOwnerSource: TenantSchemaOwnerSource =
+    declaredTenantSchemaOwner !== null ? "declared" : "provisioned";
+  const tenantSchemaOwner =
+    declaredTenantSchemaOwner ??
+    (options.store === "pg-columns" && conn !== undefined
+      ? await adoptProvisionedTenantSchemaOwner(columnConn ?? conn)
+      : null);
+  // The store is one compose variable now (`OPERATE_STORE`, ADR-0547), where it used to be a
+  // hand-edited `--store` in the api command — so an upgrade that took the new compose file and not
+  // the variable flips a `pg-columns` deployment back to `pg`, and every record the column store
+  // holds reads as absent with a 200. Said at boot when this database holds the column store's tables.
+  // Swallowed on a failed read, for `censusBootSchemaTables`' reason.
+  if (options.store === "pg" && conn !== undefined) {
+    try {
+      const columnTables = await censusBootSchemaTables(conn, [COLUMN_STORE_DEFAULT_SCHEMA]);
+      if (columnTables.length > 0) {
+        console.warn(
+          `[store] this process serves --store pg (meta.operate_entity_records), and schema ` +
+            `${COLUMN_STORE_DEFAULT_SCHEMA} holds ${columnTables.length.toString()} table(s) --store pg-columns created ` +
+            `(${columnTables.slice(0, 3).join(", ")}${columnTables.length > 3 ? ", …" : ""}); records in them are not ` +
+            "served by this process. If this deployment served pg-columns, set OPERATE_STORE=pg-columns in deploy/.env " +
+            "and re-run docker compose up (ADR-0547)",
+        );
+      }
+    } catch {
+      // A failed read establishes nothing.
+    }
+  }
   if (conn !== undefined) {
     // Whether the isolation policies apply to the role this process connected as, said before the
     // first request either way (ADR-0338's rule: reported, never refused).
@@ -7971,6 +8005,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       const said = formatTenantSchemaOwner(
         owner,
         owner === null ? null : await probeTenantSchemaOwner(columnConn ?? conn, owner),
+        {
+          source: tenantSchemaOwnerSource,
+          ...(owner === null ? { servingCreates: await servingRoleCreatesSchemas(columnConn ?? conn) } : {}),
+        },
       );
       if (said.level === "info") console.info(`[tenant-schema] ${said.line}`);
       else console.warn(`[tenant-schema] ${said.line}`);

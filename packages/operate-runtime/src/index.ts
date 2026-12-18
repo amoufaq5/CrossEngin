@@ -34,6 +34,9 @@ export * from "./posting-period.js";
 export * from "./entity-events.js";
 export * from "./job-invoke-handler.js";
 export * from "./handlers.js";
+// The redacted one-line cause a fixed-body refusal logs under its request id (ADR-0474), for a
+// surface outside the handlers that answers such a refusal too (ADR-0547).
+export { describeFaultError } from "./handler-fault.js";
 export * from "./admin-handlers.js";
 export * from "./ui-schema.js";
 export * from "./write-mask.js";

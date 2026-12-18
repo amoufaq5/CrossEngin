@@ -2,7 +2,10 @@ import type { PgConnection } from "@crossengin/kernel-pg";
 import { describe, expect, it } from "vitest";
 
 import {
+  adoptProvisionedTenantSchemaOwner,
   formatTenantSchemaOwner,
+  servingRoleCreatesSchemas,
+  TENANT_SCHEMA_OWNER_MARKER,
   probeTenantSchemaOwner,
   resolveTenantSchemaOwner,
   SHIPPED_TENANT_SCHEMA_OWNER,
@@ -85,5 +88,51 @@ describe("probeTenantSchemaOwner + formatTenantSchemaOwner", () => {
     const unset = formatTenantSchemaOwner(null, null);
     expect(unset.level).toBe("info");
     expect(unset.line).toContain(`${TENANT_SCHEMA_OWNER_VAR}=${SHIPPED_TENANT_SCHEMA_OWNER}`);
+  });
+});
+
+// ADR-0547: on `--store pg-columns` the role steps provision the shipped owner when the variable is
+// unset, and the API adopts it only when that role carries the step's marker — so an owner-run
+// deployment with no such role keeps creating schemas as itself.
+describe("adoptProvisionedTenantSchemaOwner + the unset case on a confined role", () => {
+  it("adopts the shipped owner only when the role exists with the app-role step's marker", async () => {
+    const yes = conn({ provisioned: true });
+    expect(await adoptProvisionedTenantSchemaOwner(yes.conn)).toBe(SHIPPED_TENANT_SCHEMA_OWNER);
+    expect(yes.params).toEqual([[SHIPPED_TENANT_SCHEMA_OWNER, TENANT_SCHEMA_OWNER_MARKER]]);
+    expect(await adoptProvisionedTenantSchemaOwner(conn({ provisioned: false }).conn)).toBeNull();
+    // A failed read is the behaviour before this existed, never a guess in either direction.
+    expect(await adoptProvisionedTenantSchemaOwner(conn(new Error("down")).conn)).toBeNull();
+  });
+
+  it("the marker is the one app-role.sql writes and reads", async () => {
+    const { readFileSync } = await import("node:fs");
+    const sql = readFileSync(new URL("../../../deploy/postgres/roles/app-role.sql", import.meta.url), "utf8");
+    expect(sql).toContain(`\\set tenant_marker '${TENANT_SCHEMA_OWNER_MARKER}'`);
+  });
+
+  it("asks whether the serving role may create a schema itself", async () => {
+    expect(await servingRoleCreatesSchemas(conn({ creates: true }).conn)).toBe(true);
+    expect(await servingRoleCreatesSchemas(conn({ creates: false }).conn)).toBe(false);
+    expect(await servingRoleCreatesSchemas(conn(new Error("down")).conn)).toBeNull();
+  });
+
+  it("warns, naming the refusal and the variable, when nobody may create a company's schema", () => {
+    const said = formatTenantSchemaOwner(null, null, { servingCreates: false });
+    expect(said.level).toBe("warn");
+    expect(said.line).toContain("tenant_schema_owner_unset");
+    expect(said.line).toContain(`${TENANT_SCHEMA_OWNER_VAR}=${SHIPPED_TENANT_SCHEMA_OWNER}`);
+    // An owner-run session creates its own schemas: the unset case stays informational there.
+    expect(formatTenantSchemaOwner(null, null, { servingCreates: true }).level).toBe("info");
+    expect(formatTenantSchemaOwner(null, null, { servingCreates: null }).level).toBe("info");
+  });
+
+  it("says when the owner was adopted rather than declared", () => {
+    const ready = { kind: "ready", role: SHIPPED_TENANT_SCHEMA_OWNER } as const;
+    expect(formatTenantSchemaOwner(SHIPPED_TENANT_SCHEMA_OWNER, ready, { source: "provisioned" }).line).toContain(
+      "adopted because the app-role step provisioned it",
+    );
+    expect(formatTenantSchemaOwner(SHIPPED_TENANT_SCHEMA_OWNER, ready, { source: "declared" }).line).not.toContain(
+      "adopted",
+    );
   });
 });

@@ -155,8 +155,11 @@ services:
       # lines, the password as a placeholder this script refuses (ADR-0424).
       CROSSENGIN_APP_DB_USER: ${POSTGRES_APP_USER:-${POSTGRES_USER}}
       CROSSENGIN_APP_DB_PASSWORD: ${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD}}
-      # The NOLOGIN role per-tenant schemas are created as (ADR-0491), opt-in; empty provisions none.
+      # The NOLOGIN role per-tenant schemas are created as (ADR-0491). Empty provisions none on
+      # `--store pg`, and means `crossengin_tenant_schemas` on `--store pg-columns` (ADR-0547), where
+      # the app role cannot create a company's own schema without it.
       CROSSENGIN_TENANT_SCHEMA_OWNER: ${TENANT_SCHEMA_OWNER:-}
+      CROSSENGIN_STORE: ${OPERATE_STORE:-pg}
     volumes:
       - ./postgres/roles:/roles:ro
     entrypoint: ["psql"]
@@ -164,16 +167,49 @@ services:
     logging: *logging
     restart: "no"
 
+  # `--store pg-columns`' per-entity tables, created and migrated by the OWNER (ADR-0440), and the app
+  # role's DML on them. On every `up` whatever the store: with OPERATE_STORE unset or `pg` it prints
+  # that there is nothing to apply and exits 0, so the stack has one shape and the store is one
+  # variable. After `app-role`, because it grants that role; before `eraser-role`, because the
+  # deletion role's grants on these tables are derived from the catalog and a table created after
+  # that step had none — measured (ADR-0547): with this run by hand after `up`, the deletion role held
+  # DELETE on 0 of 54 entity tables until `eraser-role` was re-run. The API verifies this schema at
+  # boot and refuses, naming what is missing, when it does not match the pack it serves.
+  column-schema:
+    build: *app-build
+    depends_on:
+      app-role:
+        condition: service_completed_successfully
+    environment:
+      <<: *pg-env
+    command:
+      [
+        "node",
+        "apps/operate-server/dist/bin/operate-server.js",
+        "column-schema",
+        "--store",
+        "${OPERATE_STORE:-pg}",
+        "--pack",
+        "${OPERATE_PACK:-erp-core}",
+        "--grant-to",
+        "${POSTGRES_APP_USER:-${POSTGRES_USER}}",
+      ]
+    logging: *logging
+    restart: "no"
+
   # The Article 17 deletion role (ADR-0458): NOSUPERUSER, BYPASSRLS, owning nothing, holding exactly
   # what an erasure uses. Opt-in and a no-op until DELETION_PGUSER is set; a DELETION_PGUSER naming
   # POSTGRES_USER (ADR-0453's configuration) is left alone and said. Re-run on every `up`, which is
   # what re-grants a table `migrate` added since. After `app-role`, so the app role it must never be
-  # (or be reachable from) already exists to be compared against.
+  # (or be reachable from) already exists to be compared against, and after `column-schema`, so the
+  # boot schema's entity tables it grants on exist (ADR-0547).
   eraser-role:
     build:
       context: ./postgres
     depends_on:
       app-role:
+        condition: service_completed_successfully
+      column-schema:
         condition: service_completed_successfully
     environment:
       <<: *pg-env
@@ -182,8 +218,9 @@ services:
       CROSSENGIN_APP_DB_USER: ${POSTGRES_APP_USER:-${POSTGRES_USER}}
       CROSSENGIN_APP_DB_PASSWORD: ${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD}}
       # The deletion role is made a member of it, inheriting and never SET-able, so it can DROP a
-      # per-tenant schema (ADR-0491).
+      # per-tenant schema (ADR-0491). Defaulted on `--store pg-columns` exactly as in `app-role`.
       CROSSENGIN_TENANT_SCHEMA_OWNER: ${TENANT_SCHEMA_OWNER:-}
+      CROSSENGIN_STORE: ${OPERATE_STORE:-pg}
     volumes:
       - ./postgres/roles:/roles:ro
     entrypoint: ["psql"]
@@ -220,6 +257,8 @@ services:
         condition: service_completed_successfully
       app-role:
         condition: service_completed_successfully
+      column-schema:
+        condition: service_completed_successfully
       eraser-role:
         condition: service_completed_successfully
       document-indexes:
@@ -240,7 +279,10 @@ services:
       DELETION_PGUSER: ${DELETION_PGUSER:-}
       DELETION_PGPASSWORD: ${DELETION_PGPASSWORD:-}
       # The role per-tenant schemas are created as, which the API SET ROLEs to (ADR-0491). Only
-      # `--store pg-columns --per-tenant-manifests` creates one; empty keeps the API's own role.
+      # `--store pg-columns` creates one (for an industry pack or an activated design). Empty there
+      # means the shipped `crossengin_tenant_schemas`, which `app-role` provisions on that store and
+      # the API adopts after checking it carries that step's marker (ADR-0547); empty on `--store pg`
+      # keeps the API's own role, which never needs one.
       TENANT_SCHEMA_OWNER: ${TENANT_SCHEMA_OWNER:-}
       NODE_ENV: production
       # Credentials reach the API through the environment, not through `command`, because argv is
@@ -394,7 +436,7 @@ services:
       # erp-core declares no phi/regulated field, so this default serves on the JSONB store below.
       # erp-healthcare (4 such fields) and erp-government (Citizen.national_id) do, and the JSONB
       # store cannot encrypt a column -- it would hold them as plaintext -- so setting OPERATE_PACK
-      # to either one is REFUSED at boot. To serve one, switch `--store` to `pg-columns` and set
+      # to either one is REFUSED at boot. To serve one, set OPERATE_STORE=pg-columns in .env and set
       # COLUMN_ENCRYPTION_SECRET above. `--allow-plaintext-phi` overrides the refusal and is what
       # its name says: the fields are stored in the clear.
       #
@@ -411,8 +453,15 @@ services:
       # columns under it and retires the old generation, in one transaction.
       - --pack
       - ${OPERATE_PACK:-erp-core}
+      # The store is one variable (ADR-0547): `pg` (the default) keeps every record in
+      # meta.operate_entity_records; `pg-columns` keeps them in typed per-entity tables, which the
+      # `column-schema` step above creates as the owner, and serves a company with an industry pack
+      # from its own schema. Set OPERATE_STORE in deploy/.env rather than editing this line: the
+      # `column-schema`, `app-role` and `eraser-role` steps read the same variable, so the tables, the
+      # grants and the per-tenant schema owner follow the store. A deployment switching stores moves
+      # no data, and the API says at boot when this database holds the other store's tables.
       - --store
-      - pg
+      - ${OPERATE_STORE:-pg}
       - --port
       - "8787"
       - --scheme

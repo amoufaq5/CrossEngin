@@ -51,6 +51,18 @@ export const INDUSTRY_PACK_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
     sentence:
       "The company's records could not be prepared for the change, so nothing was changed; the server log names the cause.",
   },
+  {
+    status: "503",
+    code: "tenant_schema_owner_unset",
+    sentence:
+      "This deployment has no role that may create a company's own schema (TENANT_SCHEMA_OWNER), so nothing was changed.",
+  },
+  {
+    status: "503",
+    code: "industry_pack_storage_not_permitted",
+    sentence:
+      "The database refused a privilege the change needs, so nothing was changed; the server log names it under the request id.",
+  },
 ];
 
 function json(status: number, body: unknown): HandlerOutput {
@@ -111,8 +123,17 @@ export function assignmentView(
   };
 }
 
-function resultOutput(catalog: IndustryPackCatalog, result: IndustryPackChangeResult): HandlerOutput {
+function resultOutput(
+  catalog: IndustryPackCatalog,
+  result: IndustryPackChangeResult,
+  requestId: string,
+): HandlerOutput {
   if (result.kind === "refused") {
+    // A refusal carrying a cause names it in the log under the id the caller holds in `x-request-id`
+    // (ADR-0474's shape, ADR-0547) and never in the body: the cause names tables and roles.
+    if (result.cause !== undefined) {
+      console.error(`[industry-pack] ${requestId} ${result.error}: ${result.cause}`);
+    }
     return json(INDUSTRY_PACK_REFUSALS[result.error], {
       error: result.error,
       detail: result.detail,
@@ -158,7 +179,7 @@ export function buildIndustryPackRoutes(ctx: IndustryPackRoutesContext): readonl
     return json(200, assignmentView(catalog, await ctx.service.current(tenantId)));
   };
 
-  const assign: Handler = async ({ principal, params, parsedBody }) => {
+  const assign: Handler = async ({ request, principal, params, parsedBody }) => {
     const denial = guard(ctx, principal, ctx.operatorRoles, "assigning an industry pack");
     if (denial !== null) return denial;
     const person = principalUserId(principal);
@@ -174,10 +195,10 @@ export function buildIndustryPackRoutes(ctx: IndustryPackRoutesContext): readonl
       personId: person,
       reason: body.data.reason,
     });
-    return resultOutput(catalog, result);
+    return resultOutput(catalog, result, request.id);
   };
 
-  const remove: Handler = async ({ principal, params, parsedBody }) => {
+  const remove: Handler = async ({ request, principal, params, parsedBody }) => {
     const denial = guard(ctx, principal, ctx.operatorRoles, "removing an industry pack");
     if (denial !== null) return denial;
     const person = principalUserId(principal);
@@ -191,6 +212,7 @@ export function buildIndustryPackRoutes(ctx: IndustryPackRoutesContext): readonl
     return resultOutput(
       catalog,
       await ctx.service.remove(tenantId, { source: "operator", personId: person, reason: body.data.reason }),
+      request.id,
     );
   };
 

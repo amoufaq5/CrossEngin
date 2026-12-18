@@ -251,32 +251,47 @@ RLS-bypassing role is one of its refusals above.
 - **Everything the shipped command mounts works as the app role** — the full first-tenant bootstrap
   below, entity reads and writes, `?q=` search, the hourly checkpoint and integrity passes (both
   write their rows), the notification drain, the idempotency store and `set-credential`.
-- **`--store pg-columns`** does not: it creates and alters its entity tables at every boot
-  (`CREATE TABLE`, `ALTER TABLE`, `CREATE POLICY`, unique indexes, the `public.ce_unaccent` wrapper),
-  which needs `CREATE` on schema `public` and ownership of the tables it alters. A deployment
-  switching to it connects the API as the owner, or grants the app role `CREATE ON SCHEMA public` —
-  and either way the API then owns the entity tables, so on those tables the store's own `tenant_id`
-  predicates are again the only isolation. `--per-tenant-manifests` on that store additionally
-  creates one schema per tenant, which needs `CREATE` on the database — and the confined app role
-  holds none, so without the next paragraph every tenant's activated manifest is refused
-  (`42501 permission denied for database`, measured) and served from the JSONB fallback.
-  **Set `TENANT_SCHEMA_OWNER=crossengin_tenant_schemas`** (ADR-0491) and the `app-role` step
+- **`--store pg-columns`** is one variable: set `OPERATE_STORE=pg-columns` in `.env` (ADR-0547) and
+  run `docker compose up -d`. Do not edit `--store` in the `api` command: four services read the
+  variable, and a hand edit changes only one of them. On that store the API keeps its records in
+  typed per-entity tables in `public`, which a role that owns nothing cannot create or alter, so the
+  one-shot **`column-schema`** step creates and migrates them **as the owner** on every `up`
+  (ADR-0440), after `app-role` and before `eraser-role`, and grants the app role DML on each. With
+  `OPERATE_STORE` unset or `pg` the step prints that there is nothing to apply and exits 0. Its order
+  is the point: the deletion role's grants on those tables are derived from the catalog, so a table
+  created after `eraser-role` ran had none — measured, with `column-schema` run by hand after `up`
+  as these notes used to say, the deletion role held `DELETE` on 0 of 54 entity tables until
+  `eraser-role` was re-run. The API verifies the schema at boot and refuses, naming each missing
+  column, when it does not match the pack it serves. **Switching stores moves no data**: the API on
+  `--store pg` warns at boot (`[store] … schema public holds N table(s) --store pg-columns
+  created …`) when this database holds the other store's tables, which is what an upgrade that kept a
+  hand-edited `--store pg-columns` line out of the new compose file would look like.
+  A company with an industry pack or its own activated design is served from **its own schema**
+  (`t_<hex>`), which needs `CREATE` on the database — and the confined app role holds none
+  (`42501 permission denied for database`, measured). So on `--store pg-columns` an unset
+  **`TENANT_SCHEMA_OWNER` means `crossengin_tenant_schemas`** (ADR-0547): the `app-role` step
   provisions a `NOLOGIN` role that owns the per-tenant schemas and nothing else (`NOSUPERUSER`,
   `NOBYPASSRLS`, a member of no role, holding `CREATE` on the database and `USAGE` on `public`),
   grants it to the app role `WITH INHERIT FALSE, SET TRUE`, and moves any `t_<hex>` schema the app
-  role already owns (with its tables) to it. The API then `SET LOCAL ROLE`s to it for the one
-  transaction that applies a tenant's DDL and grants itself `USAGE` and DML on the schema, so it
-  serves a tenant's tables **without owning them** — row-level security now confines it there too,
-  where as their owner it bypassed every policy. The boot line `[tenant-schema] per-tenant schemas
-  are created as and owned by …` asks Postgres whether the API can `SET ROLE` to it and whether it
-  holds `CREATE`, rather than trusting the variable. The step refuses a name equal to the app role or
-  the owner, a role it did not create, and one that has since gained a membership or a table in
+  role already owns (with its tables) to it (ADR-0491); the API adopts that role after checking it
+  carries the step's marker, and says so. On `--store pg`, which creates no per-tenant schema, unset
+  means none, because the role would only give the app a `SET ROLE` to something that can create
+  schemas. Setting the variable names another role (or the same one explicitly) on either store. The
+  API `SET LOCAL ROLE`s to it for the one transaction that applies a tenant's DDL and grants itself
+  `USAGE` and DML on the schema, so it serves a tenant's tables **without owning them** — row-level
+  security confines it there too. The boot line `[tenant-schema] per-tenant schemas are created as
+  and owned by …` asks Postgres whether the API can `SET ROLE` to it and whether it holds `CREATE`,
+  rather than trusting the variable; with no owner and a confined role it warns that assigning a pack
+  is refused, and the assignment answers **`503 tenant_schema_owner_unset`** naming the variable
+  instead of the unclassified 500 it used to be. The step refuses a name equal to the app role or the
+  owner, a role it did not create, and one that has since gained a membership or a table in
   `meta`/`public`. It needs the app-role split: with `POSTGRES_APP_USER` naming the owner the step
-  provisions nothing, and the API (a superuser then) owns what it creates as before. A session that
-  issues `SET ROLE` to it *is* the schemas' owner, so the confinement holds for the API's ordinary
-  statements and not against one that can issue arbitrary SQL — the same reach the app role had when
-  it owned the schemas itself. Unsetting the variable later leaves the role and its schemas as they are; on
-  Postgres before 16 a membership always carries `SET`, so the app role is made `NOINHERIT` instead.
+  provisions nothing, and the API (a superuser then) creates and owns its schemas as before. A
+  session that issues `SET ROLE` to it *is* the schemas' owner, so the confinement holds for the
+  API's ordinary statements and not against one that can issue arbitrary SQL — the same reach the app
+  role had when it owned the schemas itself. Unsetting the variable on `--store pg` later leaves the
+  role and its schemas as they are; on Postgres before 16 a membership always carries `SET`, so the
+  app role is made `NOINHERIT` instead.
 - **The Article 17 deletion pipeline** (run by `--tenant-deletion-routes` and `--deletion-runner-ms`)
   refuses every deletion on a confined session with `rls_would_confine_this_session`, by design: the
   shared-table erasure asks Postgres before it deletes anything, because a `DELETE` the policies
@@ -910,10 +925,15 @@ for a company until it is given a pack.
   *cannot be sold here* and an assignment is refused `422 industry_pack_not_assignable`, until you
   either pass `--allow-plaintext-phi` (stored in the clear) or serve `--store pg-columns` with
   `COLUMN_ENCRYPTION_SECRET` set (encrypted, with a key derived per company).
-- **On `--store pg-columns`** a company given a pack is served from its own schema, and its existing
-  records **move there in the same transaction as the assignment** (and move back when the pack is
-  detached). That needs `TENANT_SCHEMA_OWNER` (see *The database roles*), as any per-tenant schema
-  does; without it an assignment answers `503 industry_pack_storage_unavailable` and changes nothing.
+- **On `--store pg-columns`** (`OPERATE_STORE=pg-columns`) a company given a pack is served from its
+  own schema, and its existing records **move there in the same transaction as the assignment** (and
+  move back when the pack is detached). That needs a per-tenant schema owner, which the `app-role`
+  step provisions by default on that store (see *The database roles*). Without one an assignment
+  answers `503 tenant_schema_owner_unset` naming `TENANT_SCHEMA_OWNER`, and any other privilege the
+  database withholds answers `503 industry_pack_storage_not_permitted`; either way nothing changes,
+  and the server log names the cause under the response's `x-request-id`
+  (`[industry-pack] req_… tenant_schema_owner_unset: error sqlstate=42501 (permission denied for database crossengin)`).
+  Both used to be an unclassified 500 (ADR-0547).
 - **A company's own design** (the AI Architect) now extends **its pack** when it has one, and a
   design naming any other parent is refused at activation.
 - **A pack's `unique` fields are enforced on `--store pg` too** (ADR-0534): the `document-indexes`
@@ -1136,10 +1156,10 @@ The starter chart now includes **6100 Bank charges**. An existing workspace gets
 pointed at it, by running the starter chart again (Platform → tenant → **Starter chart**), which adds
 only what is missing; or set `bankChargesAccountCode` under Settings → Finance.
 
-**Upgrading on `--store pg-columns`:** the compose has no step that creates the two new tables and
-the new `Payment` columns (`bank_statement_line_id`, and `fee_amount` from ADR-0505), so run
-`column-schema` once as the database owner before the upgraded API boots, as for ADR-0466 below;
-otherwise the boot refuses, naming what is missing. `--store pg` needs nothing: the
+**Upgrading on `--store pg-columns`:** the two new tables and the new `Payment` columns
+(`bank_statement_line_id`, and `fee_amount` from ADR-0505) are created by the `column-schema` step,
+which `docker compose up` runs as the owner when `OPERATE_STORE=pg-columns` (ADR-0547; before it, by
+hand, as for ADR-0466 below); otherwise the boot refuses, naming what is missing. `--store pg` needs nothing: the
 `document-indexes` step builds the unique index on statement lines on the next `up`. ADR-0508's
 `PaymentBankLine` table is a third new table and is created the same way, by the same
 `column-schema` run; on `--store pg` its one-share-per-line-per-payment index is built by
@@ -1628,10 +1648,13 @@ document and reads every finance setting as empty. Remove the key before rolling
 `paid_at`. A bill is now owed, aged, revalued and settled at its total less the withholding, so
 paying the supplier the net settles it.
 
-- **On `--store pg-columns`, add the columns before the API boots as `crossengin_app`.** The
-  compose file has no step for it, so run `column-schema` once, as the database owner, before the
-  upgraded API starts; otherwise the boot refuses, naming the missing column. `--store pg` needs
-  nothing.
+- **On `--store pg-columns`, add the columns before the API boots as `crossengin_app`.** Since
+  ADR-0547 the compose's `column-schema` step does it on every `up` when `OPERATE_STORE=pg-columns`,
+  so this and every later "run `column-schema` once" note below is what `docker compose up` already
+  runs. A deployment that switched store by editing `--store` in the `api` command instead must move
+  to the variable first (*The database roles*), or run the step by hand as below, then re-run
+  `eraser-role` so the deletion role is granted the new tables; otherwise the boot refuses, naming the
+  missing column. `--store pg` needs nothing.
 
   ```sh
   docker compose run --rm --no-deps \

@@ -21,6 +21,13 @@ export const TENANT_SCHEMA_OWNER_VAR = "TENANT_SCHEMA_OWNER";
 /** The name `deploy/` ships for it, commented in `.env.example`. */
 export const SHIPPED_TENANT_SCHEMA_OWNER = "crossengin_tenant_schemas";
 
+/**
+ * The comment the app-role step writes on the role it provisions, and reads back before adopting an
+ * existing one (`deploy/postgres/roles/app-role.sql`'s `tenant_marker`). One spelling here so the
+ * adoption below asks Postgres for exactly what that step wrote.
+ */
+export const TENANT_SCHEMA_OWNER_MARKER = "crossengin:tenant-schema-owner";
+
 const ROLE_RE = /^[a-z_][a-z0-9_]{0,62}$/;
 
 /** Unset, or a role name the role scripts would also accept. A malformed name refuses the boot. */
@@ -33,6 +40,57 @@ export function resolveTenantSchemaOwner(env: NodeJS.ProcessEnv = process.env): 
     );
   }
   return raw;
+}
+
+/**
+ * Where the owner this process uses came from (ADR-0547): `declared` by `TENANT_SCHEMA_OWNER`, or
+ * `provisioned` — the variable is unset, the store is `pg-columns`, and the app-role step made the
+ * shipped role, which it does by default on that store.
+ */
+export type TenantSchemaOwnerSource = "declared" | "provisioned";
+
+const PROVISIONED_OWNER_QUESTION = `SELECT EXISTS (
+    SELECT 1 FROM pg_roles r
+     WHERE r.rolname = $1 AND coalesce(shobj_description(r.oid, 'pg_authid'), '') = $2
+  ) AS provisioned`;
+
+/**
+ * The shipped owner when the app-role step provisioned it, or `null` (ADR-0547).
+ *
+ * The compose's role steps default `TENANT_SCHEMA_OWNER` to the shipped name on `--store pg-columns`,
+ * because the confined serving role holds no CREATE on the database and so cannot create a company's
+ * schema at all — measured: assigning an industry pack answered an unclassified 500, `permission
+ * denied for database`. The API does not default the name blindly: a deployment connecting as the
+ * owner (or outside the compose) has no such role, and setting a role that does not exist would turn
+ * a schema it can create today into a refused `SET ROLE`. So it is asked of Postgres — the role
+ * exists **and** carries the marker only that step writes — and the answer is used only when the
+ * variable is unset. A failed read answers `null`, the behaviour before this existed.
+ */
+export async function adoptProvisionedTenantSchemaOwner(conn: PgConnection): Promise<string | null> {
+  try {
+    const result = await conn.query<Record<string, unknown>>(PROVISIONED_OWNER_QUESTION, [
+      SHIPPED_TENANT_SCHEMA_OWNER,
+      TENANT_SCHEMA_OWNER_MARKER,
+    ]);
+    return yes(result.rows[0]?.["provisioned"]) ? SHIPPED_TENANT_SCHEMA_OWNER : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the serving session may create a schema itself — the one way a per-tenant schema is made
+ * with no owner role. `null` when the question could not be asked.
+ */
+export async function servingRoleCreatesSchemas(conn: PgConnection): Promise<boolean | null> {
+  try {
+    const result = await conn.query<Record<string, unknown>>(
+      "SELECT has_database_privilege(current_user, current_database(), 'CREATE') AS creates",
+    );
+    return yes(result.rows[0]?.["creates"]);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -94,7 +152,27 @@ export async function probeTenantSchemaOwner(
 export function formatTenantSchemaOwner(
   owner: string | null,
   standing: TenantSchemaOwnerStanding | null,
+  context: {
+    readonly source?: TenantSchemaOwnerSource;
+    /** Whether the serving session holds CREATE on the database, asked only when `owner` is null. */
+    readonly servingCreates?: boolean | null;
+  } = {},
 ): { readonly level: "info" | "warn"; readonly line: string } {
+  if ((owner === null || standing === null) && context.servingCreates === false) {
+    // The configuration ADR-0547 measured: the confined serving role and no owner, so a company's
+    // schema cannot be created by anyone. Said as a warning naming the variable, because the request
+    // that meets it is refused `tenant_schema_owner_unset` and an operator should not first learn of
+    // it from a refused pack assignment.
+    return {
+      level: "warn",
+      line:
+        `${TENANT_SCHEMA_OWNER_VAR} is unset, no ${SHIPPED_TENANT_SCHEMA_OWNER} role was provisioned, and this session ` +
+        "holds no CREATE on the database, so no company's own schema can be created: assigning an industry pack " +
+        "is refused tenant_schema_owner_unset and a tenant's activated design cannot be applied to its own schema — " +
+        `set ${TENANT_SCHEMA_OWNER_VAR}=${SHIPPED_TENANT_SCHEMA_OWNER} (or OPERATE_STORE=pg-columns, which defaults it) ` +
+        'and re-run docker compose up (deploy/README.md, "The database roles")',
+    };
+  }
   if (owner === null || standing === null) {
     return {
       level: "info",
@@ -110,7 +188,11 @@ export function formatTenantSchemaOwner(
       return {
         level: "info",
         line:
-          `per-tenant schemas are created as and owned by ${owner}, which this session may SET ROLE to and ` +
+          `per-tenant schemas are created as and owned by ${owner}` +
+          (context.source === "provisioned"
+            ? ` (${TENANT_SCHEMA_OWNER_VAR} unset; adopted because the app-role step provisioned it for --store pg-columns)`
+            : "") +
+          ", which this session may SET ROLE to and " +
           "inherits nothing from, so row-level security confines its ordinary statements on every " +
           "tenant's tables (a statement issued after SET ROLE runs as their owner, which is the one " +
           "transaction that applies a tenant's DDL)",
