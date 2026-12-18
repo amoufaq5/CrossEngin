@@ -16911,7 +16911,8 @@ cleared XML after a tenant's erasure, and Egypt's ETA (not built). Renewal and t
 are closed by ADR-0539, retention by ADR-0538, and Egypt by ADR-0545. **A UAE debit note is
 refused by design**, not pending (ADR-0550): PINT AE 1.0.4 has no debit-note type code, so a tenant
 with an active UAE unit gets `422 einvoice_debit_note_unsupported` when it writes one and records the
-further charge as an invoice naming the original in its notes. Still open: B2C in the UAE and receiving
+further charge as an invoice naming the original in `preceding_invoice_id` (ADR-0556), which the PINT AE
+document carries as its preceding-invoice reference. Still open: B2C in the UAE and receiving
 supplier e-invoices.
 <!-- E-invoicing — end -->
 
@@ -16935,7 +16936,7 @@ kernel is the key convention (`entity.<E>`, `.singular`, `field.<f>`, `value.<v>
 `module.<slug>`, `role.<r>.description`, a role's label in `RoleDefinition.label[locale]`, most specific
 first, falling back to derived English), and `localizeUiSchema` serves `/v1/meta/schema?locale=ar`.
 `erp-core` carries 662 Arabic labels and the extending packs inherit them. Open: the industry packs'
-own entities stay English; the AI designer writes no Arabic labels; the starter chart's account names
+own entities stay English (closed by ADR-0551); the AI designer wrote no Arabic labels (closed by ADR-0558); the starter chart's account names
 are English records; server `detail` sentences stay English.
 
 **A pharmaceutical distributor sells only a released batch to a licensed customer (ADR-0533).**
@@ -17118,8 +17119,8 @@ of the SHA-256 of the key-sorted document, so both stores agree with no column),
 `If-Match` is a compare-and-swap (`SettingsStore.replaceIfRevision`, required; the Postgres store reads
 `FOR UPDATE` under the tenant's context): a mismatch is **412 `settings_changed`** with
 `currentRevision` and nothing written, `If-Match: *` is unconditional, a weak or malformed tag is
-**400 `invalid_if_match`**. A `PUT` without `If-Match` still replaces unconditionally, so documented
-scripts keep working; the console always sends its tag, takes the new one from the response, and its
+**400 `invalid_if_match`**. A `PUT` without `If-Match` replaced unconditionally until ADR-0553 made it
+**428 `if_match_required`** (send the `ETag`, or `If-Match: *` to replace on purpose); the console always sends its tag, takes the new one from the response, and its
 proxy forwards `If-Match`. This closes the starter chart's account codes being wiped by a console
 save loaded before the chart ran. Slugs: see register P3.9.
 
@@ -17138,7 +17139,7 @@ was a 500; and `--store pg` warns when the database holds the other store's tabl
 (ADR-0548).** A declaration names its work by id and carries none of it, so a design may change
 **when** a job runs and **how it is governed**, never **what it does**. `compareJobDeclaration` is the
 field line (a total map over `JobDeclaration`'s keys): cron/timezone/delay, retry, `onFailure` and
-labels honoured; concurrency, rateLimit and invokeRoles reported as read by nothing; a changed
+labels honoured; concurrency, rateLimit and invokeRoles were reported as read by nothing until ADR-0554 enforced them; a changed
 trigger kind/event/action (`trigger_differs`) or a lowered data class (`data_class_lowered`) withheld;
 an id nothing knows is `unknown_job`. "Knows" is the ids this binary implements or declines
 (`ERP_KNOWN_JOB_IDS`, derived from its handler and absence tables) **plus every id a shipped manifest
@@ -17168,7 +17169,7 @@ Tatmeen (EPCIS 2.0) carries `AggregationEvent`s ahead of the shipping event; RSD
 (ADR-0550).** PINT AE 1.0.4's code lists admit invoice types 380/480 and credit notes 381/81 and **no
 debit note**, so on a tenant with an active UAE unit a `document_type: debit_note` create or update is
 **422 `einvoice_debit_note_unsupported`** (record the further charge as an invoice naming the original
-in its notes, which now ride as `cbc:Note`). `EtaFlow.cancel` reads ETA's status on any refusal and
+in `preceding_invoice_id` since ADR-0556; notes still ride as `cbc:Note`). `EtaFlow.cancel` reads ETA's status on any refusal and
 records a cancellation ETA already holds, so a lost answer no longer strands an invoice `sent`; a
 repeat cancel is 200 `alreadyCancelled`.
 
@@ -17208,6 +17209,65 @@ unpacking refused, shipped freezes all three units, unloading refused); a UAE de
 retail company with Arabic labels on 57 of 57 entities and 500 of 500 fields. Not verified: a real
 `docker compose up`, ETA cancel recovery and the aggregation reports (fakes and unit tests only).
 
+**The console installs as an app, and the small ERP items: one change and six merged slices
+(ADR-0552 – ADR-0558).** The owner chose two apps for now (the CRM in the stores, the ERP console as an
+installable web app), and then the small open items.
+
+- **ADR-0552, the console installs as an app**: see the `apps/operate-web` entry.
+- **ADR-0553, a settings save must say what it replaces.** `PUT /v1/admin/settings` with no
+  `If-Match` is **428 `if_match_required`**, writing nothing; send the `ETag` from `GET`, or
+  `If-Match: *` to replace on purpose. **Scripts outside the repo that PUT settings break on upgrade**,
+  and the ADR-0546 upgrade note says so. Route-level refusal declarations now take 400, 412, 422 and
+  428 as well as 403 and 503 (`OPENAPI_ROUTE_REFUSAL_STATUSES`), and the settings PUT declares
+  all five of its refusals.
+- **ADR-0554, a job's `concurrency`, `rateLimit` and `invokeRoles` are enforced.** Per company and
+  per job, in the claim, under a per-(company, job) try-lock, so replicas cannot together exceed them;
+  over-limit runs stay `pending`. New nullable `meta.job_runs.claimed_at` (set on every claim, indexed)
+  counts starts for the rate. The invoke route answers **403 `job_invoke_role_required`** from the
+  company's own served declarations, all or nothing. A company's design may change all three for itself
+  (`compareJobDeclaration` has no `inert` category any more). Every shipped job declares a
+  concurrency, some of them 1, so this changes behaviour on every deployment running the worker; a
+  replica on the old binary during a rolling upgrade ignores the limits.
+- **ADR-0555, a supplier pallet is received whole, and packing is reported when a unit closes.**
+  `LogisticUnit` gains `origin` (`packed_here` | `received`), `goods_receipt_id` and `closed`; supplier
+  cases are scanned onto a draft receipt, posting stocks the packs and closes the units, and a received
+  unit ships unopened or is reopened and unpacked. Closing and reopening queue `aggregate` /
+  `disaggregate` events (EDA and Tatmeen; RSD gets packs only) in the write's transaction, and **only a
+  closed unit can be loaded**, which changes the outbound flow: pack, close, then load.
+  `meta.track_trace_events.event_kind` admits the two new kinds (a widening `apply` plans on a populated
+  table). Found live: the drain sent events in claim order, which is no order; each batch is now sorted.
+- **ADR-0556, a UAE further charge names the invoice it follows.** `Invoice.preceding_invoice_id`
+  (not unique), held by `precedingInvoiceGuard` on every write (seven named 422s: unexpected on a
+  note, self, unknown, not an invoice, not issued, other customer, other currency) and
+  `409 einvoice_preceding_invoice_not_issued` at issue; PINT AE carries it as
+  `cac:BillingReference` (IBG-03), which passed the official schematron. ZATCA and ETA ordinary
+  invoices do not state it.
+- **ADR-0557, a refused pack assignment leaves no schema.** On `pg-columns` the company's schema was
+  created and committed in one transaction and the rows moved in another, so any later refusal left
+  the schema (one case left 78 empty tables). `prepareTenantManifestSchema` /
+  `applyTenantManifestSchemaWithin` put the DDL in the assignment's transaction (owner role switched in
+  and back with `SET LOCAL ROLE NONE`); nothing ever drops a schema. Detaching still leaves an emptied
+  one, and the old upgrade notes no longer say to run `column-schema` by hand.
+- **ADR-0558, the AI designer labels its design in Arabic.** `DESIGN_SPEC` teaches the `i18n` key
+  convention with an Arabic worked example, and `designLabelIssues` sends a design back naming every
+  missing Arabic label, a label with no Arabic letter, a parent-wide key that would relabel the parent,
+  or a key naming nothing. Required on every design (the console offers Arabic everywhere and no
+  tenant setting chooses a language). Two defects fixed with it: the operator role added to every
+  design replaced the parent's labelled role, and a design whose English labels covered fewer keys
+  than its Arabic ones could not be read back once stored (the server now fills English for every key).
+
+**Verified after the merge**: the full sweep green (30,755 tests across 92 members, build and
+typecheck clean). Live on PG 16 in compose order (`crossengin apply` clean and re-planning as
+unchanged, `document-indexes` 69 of 69, `claimed_at` present, the widened event-kind CHECK), the API
+as `crossengin_app` on `--store pg` with `--industry-packs --einvoicing --track-trace
+--enable-job-invoke`: the OpenAPI document declares the settings PUT's 400/412/422/428 and the invoke
+route's `job_invoke_role_required` (the one merge conflict kept both declarations); a settings PUT
+with no `If-Match` is 428; an invoice naming a draft or an unknown invoice is refused by name;
+`erp-pharma` assigned to a company and `/v1/meta/schema?locale=ar` serving `LogisticUnit`'s three new
+fields and `preceding_invoice_id` in Arabic; the `[jobs] claim limits` boot line. The deeper flows
+(concurrency races, the inbound pallet, the schematron, the stub-model designer, the pg-columns
+refusals) were verified live by each slice before the merge and not repeated after it.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -17231,7 +17291,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 546 records; 467 Accepted, 79 Proposed (the
+title or status change cannot drift. 552 records; 473 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

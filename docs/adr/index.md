@@ -1,10 +1,10 @@
 # ADR index
 
-546 records. Generated from the ADR files themselves — regenerate rather than
+552 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 467  **Proposed:** 79
+- **Accepted:** 473  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -558,3 +558,9 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0550](0550-a-uae-debit-note-is-refused-when-written-and-an-eta-cancellation-can-be-asked-again.md) | A UAE debit note is refused when it is written, and an ETA cancellation can be asked again | — | Accepted | 2026-12-18 |
 | [0551](0551-arabic-labels-for-every-industry-pack.md) | Every industry pack carries Arabic labels for what it declares, and one fence covers all eight | — | Accepted | 2026-12-18 |
 | [0552](0552-the-console-can-be-installed-as-an-app.md) | The console can be installed as an app | — | Accepted | 2026-12-18 |
+| [0553](0553-a-settings-save-must-say-what-it-replaces-and-the-api-description-says-so.md) | A settings save must say which document it replaces, and the API description says so | — | Accepted | 2026-12-18 |
+| [0554](0554-a-jobs-concurrency-rate-limit-and-invoke-roles-are-enforced.md) | A job's concurrency, rate limit and invoke roles are enforced | — | Accepted | 2026-12-18 |
+| [0555](0555-a-supplier-pallet-is-received-whole-and-packing-is-reported-when-a-unit-closes.md) | A supplier's pallet is received whole, and packing is reported when a unit closes | — | Accepted | 2026-12-18 |
+| [0556](0556-a-uae-further-charge-names-the-invoice-it-follows.md) | A UAE further charge names the invoice it follows | — | Accepted | 2026-12-18 |
+| [0557](0557-a-refused-pack-assignment-leaves-no-schema.md) | A refused industry-pack assignment leaves no schema behind | — | Accepted | 2026-12-18 |
+| [0558](0558-the-ai-designer-labels-its-design-in-arabic.md) | The AI designer labels its design in Arabic | — | Accepted | 2026-12-18 |
