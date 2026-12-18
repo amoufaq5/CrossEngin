@@ -735,7 +735,7 @@ describe("ai-design-routes — activation is refused when it cannot be served (A
 
 describe("ai-design-routes — a design's jobs are reported, never refused (ADR-0548)", () => {
   const report: DesignJobReport = {
-    runs: [{ jobId: "erp-core-overdue-invoice-reminder", adapted: ["trigger.cron"], inert: [] }],
+    runs: [{ jobId: "erp-core-overdue-invoice-reminder", adapted: ["trigger.cron"] }],
     withheld: [{ jobId: "acme-nightly-export", reason: "unknown_job", detail: "names its work by id alone" }],
   };
 

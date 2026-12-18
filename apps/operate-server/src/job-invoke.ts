@@ -1,4 +1,4 @@
-import { planUserInvokedJobRuns, type JobDeclaration } from "@crossengin/jobs";
+import { invokeRoleRefusal, planUserInvokedJobRuns, type JobDeclaration } from "@crossengin/jobs";
 import type { PgConnection } from "@crossengin/kernel-pg";
 import type { JobInvocationOutcome, JobInvocationRequest, JobInvoker } from "@crossengin/operate-runtime";
 import { deterministicRunId, enqueueUserInvokedJob } from "@crossengin/workflow-runtime-pg";
@@ -21,20 +21,6 @@ export function buildActionRoleMap(specs: readonly string[]): ReadonlyMap<string
     map.set(action, set);
   }
   return map;
-}
-
-/**
- * Merges per-action role maps, with `override` winning per action — a deployment's operator overrides
- * (CLI) replace a manifest-declared action's roles entirely, while un-overridden manifest actions
- * carry through. Returns a fresh map.
- */
-export function mergeActionRoleMaps(
-  base: ReadonlyMap<string, ReadonlySet<string>>,
-  override: ReadonlyMap<string, ReadonlySet<string>>,
-): ReadonlyMap<string, ReadonlySet<string>> {
-  const merged = new Map<string, ReadonlySet<string>>(base);
-  for (const [action, roles] of override) merged.set(action, roles);
-  return merged;
 }
 
 export interface PostgresJobInvokerOptions {
@@ -110,6 +96,20 @@ export class PostgresJobInvoker implements JobInvoker {
     const jobs = typeof this.jobs === "function" ? await this.jobs(request.tenantId) : this.jobs;
     const matching = planUserInvokedJobRuns(invocation, jobs);
     if (matching.length === 0) return { kind: "no_listener" };
+    // Each matched job is held to its own `invokeRoles` as this company declares it (ADR-0554) —
+    // before the served check, so a caller who may not start the job learns nothing about whether a
+    // handler would. Skipped only where the operator overrode the action's roles, which the handler
+    // has already applied. In addition to the route's own gate (`--job-invoke-role`), never instead
+    // of it: a company's design can narrow who may start its job, and cannot widen that past the
+    // deployment's gate.
+    if (!request.invokeRolesOverridden) {
+      const matchedIds = new Set(matching.map((p) => p.jobId));
+      const refusal = invokeRoleRefusal(
+        jobs.filter((j) => matchedIds.has(j.id)),
+        request.callerRoles,
+      );
+      if (refusal !== null) return { kind: "role_required", jobIds: refusal.jobIds, requiredRoles: refusal.requiredRoles };
+    }
     const servedPlan = matching.filter((p) => served.has(p.jobId));
     const unservedJobIds = matching.filter((p) => !served.has(p.jobId)).map((p) => p.jobId);
     if (servedPlan.length === 0) return { kind: "not_served", jobIds: unservedJobIds };

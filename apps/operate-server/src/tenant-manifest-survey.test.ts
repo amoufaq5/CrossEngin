@@ -355,7 +355,7 @@ describe("tenantSurveyHasFinding", () => {
       knownJobIds: new Set([SCHEDULED_JOB.id]),
       declinedFor: () => null,
     });
-    expect(served).toEqual({ runs: [{ jobId: SCHEDULED_JOB.id, adapted: ["trigger.cron"], inert: [] }], withheld: [] });
+    expect(served).toEqual({ runs: [{ jobId: SCHEDULED_JOB.id, adapted: ["trigger.cron"] }], withheld: [] });
     expect(tenantSurveyFindings(reportOf(m, {}, { deploymentManifest: theirs, designJobs: served }))).toEqual([]);
     // Declared identically is not the tenant's contribution at all.
     expect(reportOf(m, {}, { deploymentManifest: m }).jobs).toEqual({ runs: [], withheld: [] });

@@ -193,7 +193,6 @@ describe("buildTenantJobSource — a job runs for a company iff its served manif
     expect(a.adapted).toContainEqual({
       jobId: "erp-core-overdue-invoice-reminder",
       adapted: ["description", "retry", "trigger.cron", "trigger.timezone"].sort(),
-      inert: [],
     });
     const ran = a.jobs.find((j) => j.id === "erp-core-overdue-invoice-reminder");
     expect(ran?.trigger).toEqual({ kind: "scheduled", cron: "*/5 * * * *", timezone: "Asia/Dubai" });
@@ -301,10 +300,10 @@ describe("compareJobDeclaration — what a company may change about a job (ADR-0
   };
 
   it("runs an identical declaration with nothing adapted", () => {
-    expect(compareJobDeclaration(base, { ...base })).toEqual({ kind: "runs", adapted: [], inert: [] });
+    expect(compareJobDeclaration(base, { ...base })).toEqual({ kind: "runs", adapted: [] });
   });
 
-  it("honours schedule, governance and a raised data class; names the fields nothing reads", () => {
+  it("honours schedule, governance, claim limits, invoke roles and a raised data class (ADR-0554)", () => {
     const c = compareJobDeclaration(base, {
       ...base,
       trigger: { kind: "scheduled", cron: "0 7 * * *" },
@@ -315,8 +314,7 @@ describe("compareJobDeclaration — what a company may change about a job (ADR-0
     });
     expect(c).toEqual({
       kind: "runs",
-      adapted: ["onFailure", "outputDataClass", "trigger.cron", "trigger.timezone"].sort(),
-      inert: ["concurrency", "invokeRoles"],
+      adapted: ["concurrency", "invokeRoles", "onFailure", "outputDataClass", "trigger.cron", "trigger.timezone"].sort(),
     });
   });
 
@@ -337,7 +335,6 @@ describe("compareJobDeclaration — what a company may change about a job (ADR-0
     expect(compareJobDeclaration(delayed, { ...delayed, trigger: { kind: "delayed", afterEvent: "a.b", delay: "PT1H" } })).toEqual({
       kind: "runs",
       adapted: ["trigger.delay"],
-      inert: [],
     });
   });
 
@@ -373,7 +370,7 @@ describe("reportDesignJobs — what a design does to its company's jobs (ADR-054
       knownJobIds: ERP_KNOWN_JOB_IDS,
       declinedFor: () => null,
     });
-    expect(report.runs).toEqual([{ jobId: "erp-core-overdue-invoice-reminder", adapted: ["trigger.cron"], inert: [] }]);
+    expect(report.runs).toEqual([{ jobId: "erp-core-overdue-invoice-reminder", adapted: ["trigger.cron"] }]);
     expect(report.withheld.map((w) => [w.jobId, w.reason])).toEqual([["acme-nightly-export", "unknown_job"]]);
     const lines = formatDesignJobReport(report);
     expect(lines).toContain("erp-core-overdue-invoice-reminder runs on its own trigger.cron");

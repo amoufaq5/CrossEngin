@@ -1002,6 +1002,11 @@ export const META_JOB_RUNS: TableDefinition = {
     { name: "error", type: "JSONB" },
     { name: "claimed_by", type: "TEXT" },
     { name: "claim_expires_at", type: "TIMESTAMPTZ" },
+    // When the run was last claimed (ADR-0554): the start a job's `rateLimit` counts. Not
+    // `started_at`, which is the visibility column (above), and not `claim_expires_at`, which a lease
+    // renewal moves. Nullable with no default, because a row written before the column was never
+    // claimed by a claim that stamped it, and a default would date a start nobody made.
+    { name: "claimed_at", type: "TIMESTAMPTZ" },
     // `cancel_requested_at` *is* the cancellation: it outlives the process that asked, it is what the
     // claim predicate excludes on so a cancelled run is never handed to a worker, and it is what the
     // finalize fail-closes against so a worker may only cancel what someone durably requested.
@@ -1026,6 +1031,13 @@ export const META_JOB_RUNS: TableDefinition = {
     { name: "idx_job_runs_job_id", columns: ["tenant_id", "job_id"] },
     { name: "idx_job_runs_status", columns: ["tenant_id", "status"] },
     { name: "idx_job_runs_due", columns: ["status", "started_at"] },
+    {
+      // Backs the rate-limit count in the claim (ADR-0554): starts of one job for one company in a
+      // window. Partial, because a never-claimed row cannot be a start.
+      name: "idx_job_runs_claimed_at",
+      columns: ["tenant_id", "job_id", "claimed_at"],
+      where: "claimed_at IS NOT NULL",
+    },
     {
       // Backs the reaper, which sweeps on every claim poll. Partial, because the rows it wants are a
       // vanishing fraction of the table.

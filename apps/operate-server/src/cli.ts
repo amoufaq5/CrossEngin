@@ -4368,9 +4368,12 @@ Options:
   --enable-job-invoke  Expose POST /v1/meta/jobs/invoke to run userInvoked jobs on demand
                        (needs --store pg|pg-columns)
   --job-invoke-role <role>  Restrict job invocation to this role (repeatable; with
-                       --enable-job-invoke). Omit to allow any authenticated tenant principal
+                       --enable-job-invoke). Omit to allow any authenticated tenant principal.
+                       A job's own declared invokeRoles apply as well, per company, and a caller
+                       holding none of them is refused 403 job_invoke_role_required
   --job-invoke-action-role <action:role>  Per-action role override (repeatable); an action
-                       listed here uses its own roles instead of --job-invoke-role
+                       listed here uses its own roles instead of --job-invoke-role and instead
+                       of the jobs' declared invokeRoles
   --workflow-cancel-role <r>  Role permitted to cancel a workflow instance (repeatable). Mounts the
                        engine over meta.workflow_definitions. Fail-closed on empty. Needs --store pg
   --workflow-workers   Mount the three durable workers that DRIVE the workflow queues — timer,

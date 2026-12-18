@@ -580,6 +580,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "no_job_for_action": notServed("No background job runs for that action."),
   "job_not_served": notServed("That background job is declared but nothing on this deployment runs it, so it was not started."),
   "job_queue_unavailable": unavailable("The background job queue"),
+  "job_invoke_role_required": e(
+    "That background job may only be started by certain roles, and yours is not one of them, so nothing was started.",
+    ASK_ROLE,
+  ),
 
   // ---- audit, deletion, erasure, integrity -------------------------------------------------------
   "audit_unavailable": e(
