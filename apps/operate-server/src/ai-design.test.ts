@@ -23,6 +23,7 @@ import { stripComments } from "@crossengin/testing/strategy";
 
 import {
   DESIGN_EXAMPLE_MANIFEST,
+  moneyMarkerIssues,
   parentLineageIssues,
   DESIGN_FAILURE_FAULT,
   DESIGN_FAILURE_KINDS,
@@ -353,9 +354,12 @@ describe("buildDesignSystemPrompt", () => {
     // classified fields someone can read. ADR-0493's list views — three spec lines and one view per
     // example entity — cost 1,566 more (10,021 at the commit before it, measured on the built prompt,
     // → 11,587), about 447 tokens per attempt: the price of a design whose list screens show the
-    // columns it chose rather than a name heuristic's.
-    expect(buildDesignSystemPrompt({ parentPack: null }).length).toBeLessThan(12_000);
-    expect(withParent.length).toBeLessThan(12_000);
+    // columns it chose rather than a name heuristic's. ADR-0535's money marker — one spec line and a
+    // `currency` field plus the marked `quoted_price` in the example — cost 708 more (11,587 →
+    // 12,295 with a 51-name parent, measured on the built prompt), about 200 tokens per attempt: the
+    // price of a design whose amounts hold a fils.
+    expect(buildDesignSystemPrompt({ parentPack: null }).length).toBeLessThan(12_500);
+    expect(withParent.length).toBeLessThan(12_500);
     expect(withParent.length).toBeGreaterThan(buildDesignSystemPrompt({ parentPack: null }).length);
   });
 });
@@ -2142,5 +2146,85 @@ describe("designManifest — revising an existing proposal (ADR-0493)", () => {
     // The revised manifest dropped meta.extends, so it would replace the ERP on activation.
     expect(result.failure).toBe("cross_validation_failed");
     expect(result.issues.join(" ")).toContain("meta.extends must be exactly");
+  });
+});
+
+// ADR-0535: the designer is taught ADR-0528's money marker, shows it in the worked example, and
+// refuses the one incoherent use of it a manifest alone can decide.
+describe("the money marker in a design (ADR-0535)", () => {
+  type Raw = Record<string, unknown> & { entities: Array<{ name: string; fields: Array<Record<string, unknown>> }> };
+  const raw = (): Raw => JSON.parse(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)) as Raw;
+  const visit = (m: Raw): { name: string; fields: Array<Record<string, unknown>> } => {
+    const v = m.entities.find((e) => e.name === "ServiceVisit");
+    if (v === undefined) throw new Error("the example has no ServiceVisit");
+    return v;
+  };
+
+  it("teaches the marker, the scale and where a transaction amount's currency comes from", () => {
+    const prompt = buildDesignSystemPrompt({ parentPack: null });
+    expect(prompt).toContain("decimal {precision, scale, money?}");
+    expect(prompt).toContain('money: "transaction"');
+    expect(prompt).toContain('"functional" is the company\'s own currency');
+    expect(prompt).toContain("scale 3");
+    expect(prompt).toContain("declare a field named currency");
+  });
+
+  it("shows a money amount in the worked example, at scale 3 beside the record's own currency", () => {
+    const parsed = ManifestSchema.parse(DESIGN_EXAMPLE_MANIFEST);
+    const entity = parsed.entities?.find((e) => e.name === "ServiceVisit");
+    const price = entity?.fields.find((f) => f.name === "quoted_price");
+    expect(price?.type).toEqual({ kind: "decimal", precision: 13, scale: 3, money: "transaction" });
+    expect(entity?.fields.find((f) => f.name === "currency")?.type.kind).toBe("text");
+    expect(moneyMarkerIssues(parsed)).toEqual([]);
+  });
+
+  it("refuses money: transaction on an entity with no currency of its own or of a document it references", () => {
+    const m = raw();
+    visit(m).fields = visit(m).fields.filter((f) => f["name"] !== "currency");
+    const issues = moneyMarkerIssues(ManifestSchema.parse(m));
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain("ServiceVisit: quoted_price is money: \"transaction\"");
+    expect(issues[0]).toContain('money: "functional"');
+  });
+
+  it("accepts a line whose document carries the currency, and a functional amount with no currency at all", () => {
+    const line = raw();
+    line.entities.push({
+      name: "VisitCharge",
+      fields: [
+        { name: "visit", type: { kind: "reference", target: "ServiceVisit" }, required: true },
+        { name: "amount", type: { kind: "decimal", precision: 13, scale: 3, money: "transaction" } },
+      ],
+    });
+    expect(moneyMarkerIssues(ManifestSchema.parse(line))).toEqual([]);
+
+    const functional = raw();
+    visit(functional).fields = visit(functional).fields
+      .filter((f) => f["name"] !== "currency")
+      .map((f) =>
+        f["name"] === "quoted_price" ? { ...f, type: { kind: "decimal", precision: 13, scale: 3, money: "functional" } } : f,
+      );
+    expect(moneyMarkerIssues(ManifestSchema.parse(functional))).toEqual([]);
+  });
+
+  // A two-decimal decimal is not refused by its name: the marker is read, never guessed (ADR-0528).
+  it("does not guess money from a two-decimal field", () => {
+    const m = raw();
+    visit(m).fields.push({ name: "total_price", type: { kind: "decimal", precision: 12, scale: 2 } });
+    expect(moneyMarkerIssues(ManifestSchema.parse(m))).toEqual([]);
+  });
+
+  it("retries a design whose transaction amount has no currency, with the issue as feedback", async () => {
+    const broken = raw();
+    visit(broken).fields = visit(broken).fields.filter((f) => f["name"] !== "currency");
+    const { provider, requests } = scriptedProvider([
+      textTurn(JSON.stringify(broken)),
+      textTurn(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)),
+    ]);
+    const result = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    expect(result.ok).toBe(true);
+    expect(result.attempts).toBe(2);
+    expect(result.diagnosis[0]?.failure).toBe("cross_validation_failed");
+    expect(requests[1]?.messages.at(-1)?.content ?? "").toContain("has no field named currency");
   });
 });

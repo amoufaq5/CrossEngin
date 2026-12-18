@@ -232,3 +232,45 @@ describe("an industry-pack line's pack (ADR-0527)", () => {
     expect(industryPackNamedBy(undefined)).toBeNull();
   });
 });
+
+// ADR-0536: coupons beyond the non-profit one, limited to modules' products.
+describe("the catalog's coupons", () => {
+  it("lists the non-profit coupon first, then the Pharma CRM's first month free, limited to the CRM product", () => {
+    expect(ACCEPTED_MODULE_CATALOG.coupons.map((c) => c.id)).toEqual([
+      "crossengin_nonprofit_30",
+      "crossengin_crm_pharma_first_month_free",
+    ]);
+    const [nonProfit, crm] = ACCEPTED_MODULE_CATALOG.coupons;
+    expect(nonProfit).toMatchObject({ percentOff: 30, duration: "forever", metadata: {} });
+    expect(ACCEPTED_MODULE_CATALOG.couponProductIds(nonProfit!)).toBeNull();
+    expect(crm).toMatchObject({ percentOff: 100, duration: "once", appliesToModules: ["crm_pharma"] });
+    expect(crm?.metadata).toEqual({ crossengin_module: "crm_pharma", crossengin_offer: "first_month_free" });
+    expect(ACCEPTED_MODULE_CATALOG.couponProductIds(crm!)).toEqual([ACCEPTED_MODULE_CATALOG.productId("crm_pharma")]);
+  });
+
+  const withCoupons = (coupons: unknown[]): unknown => ({ ...ACCEPTED_MODULE_CATALOG_DOCUMENT, coupons });
+
+  it("refuses a coupon applied to a module the catalog does not declare, and a duplicate id", () => {
+    const onlyErp = {
+      ...ACCEPTED_MODULE_CATALOG_DOCUMENT,
+      modules: ACCEPTED_MODULE_CATALOG_DOCUMENT.modules.filter((m) => m.id === "erp_core"),
+      coupons: [{ id: "c", name: "C", percentOff: 10, duration: "once", appliesToModules: ["crm_pharma"] }],
+    };
+    expect(() => buildModuleCatalog(onlyErp)).toThrow(/applies to crm_pharma/);
+    expect(() =>
+      buildModuleCatalog(withCoupons([{ id: "crossengin_nonprofit_30", name: "Again", percentOff: 10, duration: "once" }])),
+    ).toThrow(/declared twice/);
+  });
+
+  it("holds durationInMonths to a repeating coupon, and a name to Stripe's 40 characters", () => {
+    expect(() => buildModuleCatalog(withCoupons([{ id: "r", name: "R", percentOff: 10, duration: "repeating" }]))).toThrow();
+    expect(() =>
+      buildModuleCatalog(withCoupons([{ id: "o", name: "O", percentOff: 10, duration: "once", durationInMonths: 3 }])),
+    ).toThrow();
+    expect(
+      buildModuleCatalog(withCoupons([{ id: "r", name: "R", percentOff: 10, duration: "repeating", durationInMonths: 3 }]))
+        .coupons[1],
+    ).toMatchObject({ durationInMonths: 3, metadata: {} });
+    expect(() => buildModuleCatalog(withCoupons([{ id: "n", name: "x".repeat(41), percentOff: 10, duration: "once" }]))).toThrow();
+  });
+});

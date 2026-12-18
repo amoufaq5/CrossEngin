@@ -22,7 +22,8 @@ import {
   summariseRecallImpacts,
   type BoundedList,
 } from "@/lib/pharma";
-import { localizeDigits, tr, type MessageKey } from "@/lib/i18n";
+import { codeLabel, localizeDigits, tr, type MessageKey } from "@/lib/i18n";
+import { entityBySlug, enumLabel, useSchema, type UiEntitySchema } from "@/lib/schema";
 import { classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
 
 type Tab = "expiry" | "qa" | "recalls";
@@ -44,7 +45,18 @@ function str(r: Record<string, unknown>, k: string): string {
   return typeof v === "string" ? v : typeof v === "number" ? String(v) : "";
 }
 
+/**
+ * An enum value as the server labels it in the page's language (the pack's `i18n` bundle), or the
+ * value's derived English before the schema has loaded — never the raw identifier.
+ */
+function valueText(entity: UiEntitySchema | undefined, r: Record<string, unknown>, field: string): string {
+  const value = str(r, field);
+  const declared = entity?.fields.find((f) => f.name === field);
+  return declared === undefined ? codeLabel(value) : enumLabel(declared, value);
+}
+
 export default function PharmaPage() {
+  const { schema } = useSchema();
   const [tab, setTab] = useState<Tab>("expiry");
   const [lots, setLots] = useState<BoundedList | null>(null);
   const [recalls, setRecalls] = useState<BoundedList | null>(null);
@@ -140,7 +152,12 @@ export default function PharmaPage() {
           <QaTab lots={lots.records} acting={acting} onAct={(id, t) => void act(id, t)} />
         )}
         {tab === "recalls" && recalls && impacts && (
-          <RecallsTab recalls={recalls.records} impacts={impacts.records} />
+          <RecallsTab
+            recalls={recalls.records}
+            impacts={impacts.records}
+            recallEntity={entityBySlug(schema, RECALL_SLUG)}
+            impactEntity={entityBySlug(schema, RECALL_IMPACT_SLUG)}
+          />
         )}
       </div>
     </>
@@ -255,9 +272,13 @@ function QaTab({
 function RecallsTab({
   recalls,
   impacts,
+  recallEntity,
+  impactEntity,
 }: {
   recalls: ReadonlyArray<Record<string, unknown>>;
   impacts: ReadonlyArray<Record<string, unknown>>;
+  recallEntity: UiEntitySchema | undefined;
+  impactEntity: UiEntitySchema | undefined;
 }) {
   if (recalls.length === 0) return <p className="text-sm text-ink-muted">{tr("pharma.noRecall")}</p>;
   return (
@@ -272,8 +293,8 @@ function RecallsTab({
               <Link className="font-semibold text-brand-700 underline" href={`/e/${RECALL_SLUG}/${encodeURIComponent(id)}`}>
                 {str(r, "recall_number") || id}
               </Link>
-              <span className="text-xs uppercase text-ink-faint">{str(r, "state")}</span>
-              <span className="text-xs text-ink-faint">{str(r, "recall_class").replace("_", " ")}</span>
+              <span className="text-xs text-ink-faint">{valueText(recallEntity, r, "state")}</span>
+              <span className="text-xs text-ink-faint">{valueText(recallEntity, r, "recall_class")}</span>
             </div>
             <p className="mb-3 text-sm text-ink-muted">{str(r, "reason")}</p>
             {rows.length === 0 ? (
@@ -302,7 +323,7 @@ function RecallsTab({
                         <td className="py-2">{str(i, "pharma_lot_id")}</td>
                         <td className="py-2">{str(i, "shipment_id")}</td>
                         <td className="py-2 text-right">{str(i, "quantity")}</td>
-                        <td className="py-2">{str(i, "status")}</td>
+                        <td className="py-2">{valueText(impactEntity, i, "status")}</td>
                       </tr>
                     ))}
                   </tbody>

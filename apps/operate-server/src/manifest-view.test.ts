@@ -78,6 +78,9 @@ describe("formatFieldType", () => {
 
   it("renders decimal precision and scale", () => {
     expect(formatFieldType({ kind: "decimal", precision: 12, scale: 2 })).toBe("decimal(12,2)");
+    expect(formatFieldType({ kind: "decimal", precision: 13, scale: 3, money: "functional" })).toBe(
+      "decimal(13,3, money: functional)",
+    );
   });
 
   it("renders integer bounds when either bound is present", () => {
@@ -160,7 +163,7 @@ describe("projectManifestView — the design example", () => {
       (view.entities[1]?.fields ?? []).map((field) => [field.name, field.type]),
     );
     expect(types["status"]).toBe("enum(open | in_progress | closed)");
-    expect(types["quoted_price"]).toBe("decimal(12,2)");
+    expect(types["quoted_price"]).toBe("decimal(13,3, money: transaction)");
     const price = view.entities[1]?.fields.find((field) => field.name === "quoted_price");
     expect(price?.classification).toBe("commercial_sensitive");
     expect(price?.sensitive).toBe(true);
@@ -191,7 +194,7 @@ describe("projectManifestView — the design example", () => {
   it("computes the counts", () => {
     expect(view.counts).toEqual({
       entities: 2,
-      fields: 6,
+      fields: 7,
       roles: 2,
       relations: 1,
       sensitiveFields: 2,

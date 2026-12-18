@@ -97,11 +97,12 @@ describe("canTransitionReview", () => {
 describe("assessManifestRisk — DESIGN_EXAMPLE_MANIFEST", () => {
   it("counts entities, fields, roles, relations and sensitive fields", () => {
     const report = assessManifestRisk(DESIGN_EXAMPLE_MANIFEST);
-    // 14 and not 6: both entities carry `auditable`, whose four fields are columns of the served
-    // table, and the count is over the fields the table has (ADR-0470). 6 was the own-field count.
+    // 15 and not 7: both entities carry `auditable`, whose four fields are columns of the served
+    // table, and the count is over the fields the table has (ADR-0470). 7 is the own-field count
+    // since ADR-0535 gave the example's ServiceVisit a `currency` field for its money amount.
     expect(report.counts).toEqual({
       entities: 2,
-      fields: 14,
+      fields: 15,
       roles: 2,
       relations: 1,
       sensitiveFields: 2,
