@@ -1097,8 +1097,8 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   ),
   "einvoice_debit_reason_required": e("A debit note must state why it is issued.", "Write the reason in the debit note's notes."),
   "einvoice_debit_note_unsupported": e(
-    "A debit note cannot be e-invoiced in the UAE: the UAE format states invoices and credit notes only.",
-    "Issue the further charge as an ordinary invoice instead.",
+    "A debit note cannot be e-invoiced in the UAE: the UAE format (PINT AE) has invoices and credit notes, and no debit note.",
+    "Record the further charge as an ordinary invoice and write the original invoice's number in its notes; the e-invoice carries the notes.",
   ),
   "debit_note_reference_required": e(
     "A debit note must name the invoice it adds a charge to.",

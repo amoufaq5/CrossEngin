@@ -259,6 +259,11 @@ export interface EinvoiceOutcome {
 /** The facts the send guard needs, read in the caller's own transaction. */
 export interface EinvoiceGuardFacts {
   readonly activeUnit: boolean;
+  /**
+   * The active unit's jurisdiction, `null` when there is none (ADR-0550). Read so the guard can refuse
+   * a UAE debit note when it is written rather than leave a draft no PINT AE document can carry.
+   */
+  readonly activeJurisdiction: EinvoiceJurisdiction | null;
   readonly live: Pick<EinvoiceDocument, "documentId" | "documentKind" | "status"> | null;
 }
 
@@ -595,11 +600,14 @@ export class PostgresEinvoiceStore {
   async guardFacts(tenantId: string, sourceId: string | null, tx: PgConnection | undefined): Promise<EinvoiceGuardFacts> {
     const read = async (c: PgConnection): Promise<EinvoiceGuardFacts> => {
       if (tx !== undefined) await setTenantContextWithin(c, tenantId);
-      const unit = await c.query<{ readonly unit_id: unknown }>(
-        `SELECT unit_id FROM ${this.units} WHERE tenant_id = $1 AND status = 'active'`,
+      const unit = await c.query<{ readonly unit_id: unknown; readonly jurisdiction: unknown }>(
+        `SELECT unit_id, jurisdiction FROM ${this.units} WHERE tenant_id = $1 AND status = 'active'`,
         [tenantId],
       );
-      if (sourceId === null) return { activeUnit: unit.rows.length > 0, live: null };
+      const unitRow = unit.rows[0];
+      const activeJurisdiction =
+        unitRow === undefined ? null : member<EinvoiceJurisdiction>("einvoice_units", "jurisdiction", EINVOICE_JURISDICTIONS, unitRow.jurisdiction);
+      if (sourceId === null) return { activeUnit: unitRow !== undefined, activeJurisdiction, live: null };
       const doc = await c.query<{ readonly document_id: unknown; readonly document_kind: unknown; readonly status: unknown }>(
         `SELECT document_id, document_kind, status FROM ${this.documents}` +
           ` WHERE tenant_id = $1 AND source_id = $2 AND ${LIVE}`,
@@ -607,7 +615,8 @@ export class PostgresEinvoiceStore {
       );
       const row = doc.rows[0];
       return {
-        activeUnit: unit.rows.length > 0,
+        activeUnit: unitRow !== undefined,
+        activeJurisdiction,
         live:
           row === undefined
             ? null

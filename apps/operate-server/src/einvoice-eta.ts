@@ -320,13 +320,33 @@ export class EtaFlow {
    * Cancels a submitted or valid document at ETA, then records it `cancelled`. ETA decides the window
    * (`OperationPeriodOver`) and refuses a document a credit note still references
    * (`ActiveReferencingDocuments`); either is a 409 naming ETA's code.
+   *
+   * A refusal is checked against what ETA holds before it is believed (ADR-0550). ETA refuses to cancel a
+   * document it has already cancelled, and that is exactly the answer a retry meets after an earlier
+   * cancellation took effect at ETA and its answer was lost on the way back: without the check the
+   * document stayed `valid` here while ETA held it cancelled, the invoice could be neither voided nor
+   * cancelled, and the remedy the 503 named ("ask again") failed for ever. Measured live against the
+   * local fake. A document cancelled at ETA by any route (the portal included) is recorded as such.
    */
   async cancel(unit: EinvoiceUnit, doc: EinvoiceDocument, reason: string): Promise<EinvoiceDocument> {
     if ((doc.status !== "valid" && doc.status !== "submitted") || doc.authorityUuid === null) {
       throw new EinvoiceRefused(409, "einvoice_state_unsupported", `an e-document in status ${doc.status} cannot be cancelled at ETA`);
     }
-    const answer = await this.clientFor(unit).cancel(doc.authorityUuid, reason);
+    const client = this.clientFor(unit);
+    const answer = await client.cancel(doc.authorityUuid, reason);
     if (answer.kind === "refused") {
+      const held = await client.status(doc.authorityUuid);
+      if (held.kind !== "unreachable" && held.status === "cancelled") {
+        return this.decided(
+          doc,
+          {
+            status: "cancelled",
+            messages: [...doc.messages, { level: "info", code: "cancelled_at_eta", message: `the document was already cancelled at ETA; recorded here (${reason})` }],
+            lastFailure: null,
+          },
+          doc.status,
+        );
+      }
       throw new EinvoiceRefused(409, "einvoice_cancel_refused", `ETA refused the cancellation (${answer.code}): ${answer.message}`, { authorityCode: answer.code });
     }
     if (answer.kind === "unreachable") {

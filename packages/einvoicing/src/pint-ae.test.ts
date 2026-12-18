@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { buildPintAeDocument, PintAeInputRefused, tinFromTrn, validatePintAeDocument, type PintAeInput } from "./pint-ae.js";
+import {
+  buildPintAeDocument,
+  PINT_AE_CREDIT_NOTE_TYPE_CODES,
+  PINT_AE_DOCUMENT_TYPES,
+  PINT_AE_INVOICE_TYPE_CODES,
+  PintAeInputRefused,
+  tinFromTrn,
+  validatePintAeDocument,
+  type PintAeInput,
+} from "./pint-ae.js";
 import { at, parseXml, serializeDocument, textOf } from "./xml.js";
 
 export const PINT_SAMPLE: PintAeInput = {
@@ -30,6 +39,14 @@ export const PINT_SAMPLE: PintAeInput = {
 };
 
 describe("PINT AE", () => {
+  it("states only the type codes PINT AE 1.0.4 admits, and no debit note (ADR-0550)", () => {
+    // ibr-cl-01 and the release's UNCL1001-inv / UNCL1001-cn code lists.
+    expect(PINT_AE_INVOICE_TYPE_CODES).toEqual(["380", "480"]);
+    expect(PINT_AE_CREDIT_NOTE_TYPE_CODES).toEqual(["381", "81"]);
+    expect([...PINT_AE_INVOICE_TYPE_CODES, ...PINT_AE_CREDIT_NOTE_TYPE_CODES]).not.toContain("383");
+    expect(PINT_AE_DOCUMENT_TYPES).toEqual(["invoice", "credit_note"]);
+  });
+
   it("builds an invoice with the PINT AE identifiers, endpoints and totals", () => {
     const { document, totals } = buildPintAeDocument(PINT_SAMPLE);
     expect(document.name).toBe("Invoice");

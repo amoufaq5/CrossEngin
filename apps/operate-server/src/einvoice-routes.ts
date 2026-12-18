@@ -341,10 +341,32 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
       return refuse(422, "einvoice_cancel_reason_required", "state why the document is cancelled (ETA asks for a reason, such as 'Wrong buyer details' or 'Wrong invoice details'), at most 500 characters");
     }
     try {
-      await read(c, "invoice", id);
+      const invoice = await read(c, "invoice", id);
       const doc = await wiring.store.liveDocument(c.tenantId, id);
-      if (doc === null || doc.documentKind !== "eta") {
+      if (doc !== null && doc.documentKind !== "eta") {
         return refuse(409, "einvoice_state_unsupported", "only an Egyptian e-document is cancelled; a Saudi or UAE invoice is corrected with a credit note");
+      }
+      if (doc === null) {
+        // A repeat (ADR-0550). The document this invoice was issued as is already cancelled, so the
+        // cancellation has happened and is answered again rather than refused; the void is asked once
+        // more if the first answer did not void the invoice (`voided: false`), which a plain void would
+        // now also do, since nothing live blocks it.
+        const cancelled = (await wiring.store.documentsForSource(c.tenantId, id)).find((d) => d.documentKind === "eta" && d.status === "cancelled");
+        if (cancelled === undefined) {
+          return refuse(409, "einvoice_state_unsupported", "this invoice has no live Egyptian e-document to cancel; issue it first, or void it directly if it was never e-invoiced");
+        }
+        if (invoice["state"] === "void") {
+          return json(200, { invoiceId: id, voided: true, alreadyCancelled: true, document: documentSummary(cancelled) });
+        }
+        const voided = await call(c, "invoice.void", { id }, {});
+        const voidRefusal = refusalOf(voided);
+        return json(200, {
+          invoiceId: id,
+          voided: voidRefusal === null,
+          alreadyCancelled: true,
+          ...(voidRefusal !== null ? { voidRefusal } : {}),
+          document: documentSummary(cancelled),
+        });
       }
       const probe = await call(c, "invoice.void", { id }, {});
       const probeRefusal = refusalOf(probe);

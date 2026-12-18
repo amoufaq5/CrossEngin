@@ -193,9 +193,11 @@ export class InMemoryEinvoiceStore implements EinvoiceStorePort {
   }
 
   async guardFacts(tenantId: string, sourceId: string | null): Promise<EinvoiceGuardFacts> {
-    const activeUnit = (await this.activeUnit(tenantId)) !== null;
-    if (sourceId === null) return { activeUnit, live: null };
+    const unit = await this.activeUnit(tenantId);
+    const activeUnit = unit !== null;
+    const activeJurisdiction = unit?.jurisdiction ?? null;
+    if (sourceId === null) return { activeUnit, activeJurisdiction, live: null };
     const live = await this.liveDocument(tenantId, sourceId);
-    return { activeUnit, live: live === null ? null : { documentId: live.documentId, documentKind: live.documentKind, status: live.status } };
+    return { activeUnit, activeJurisdiction, live: live === null ? null : { documentId: live.documentId, documentKind: live.documentKind, status: live.status } };
   }
 }

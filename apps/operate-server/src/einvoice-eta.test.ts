@@ -205,6 +205,7 @@ describe("Egyptian e-invoices against the local fake ETA (ADR-0545)", () => {
     eta.state.mode = "ok";
     eta.state.validationReads = 0;
     eta.state.dropNextAnswers = 0;
+    eta.state.dropNextCancelAnswers = 0;
     eta.state.cancelWindowMs = 7 * 24 * 3_600_000;
     eta.state.duplicateWindowMs = 10 * 60_000;
     store = new InMemoryEinvoiceStore();
@@ -335,6 +336,25 @@ describe("Egyptian e-invoices against the local fake ETA (ADR-0545)", () => {
     await expect(service.eta.cancel(unit, late, "Wrong invoice details")).rejects.toMatchObject({ facts: { authorityCode: "ActiveReferencingDocuments" } });
   });
 
+  it("records a cancellation ETA took whose answer was lost, rather than refusing the retry for ever (ADR-0550)", async () => {
+    const valid = await service.submit(await issue("i12"), { awaitValidation: true });
+    const unit = (await store.getUnit(TENANT, "eta-1"))!;
+    eta.state.dropNextCancelAnswers = 1;
+    await expect(service.eta.cancel(unit, valid, "Wrong buyer details")).rejects.toMatchObject({ code: "einvoice_authority_unreachable" });
+    // ETA holds it cancelled; this side still holds it valid, which is what the retry meets.
+    expect([...eta.state.documents.values()].find((d) => d.uuid === valid.authorityUuid)?.status).toBe("Cancelled");
+    expect((await store.liveDocument(TENANT, "i12"))?.status).toBe("valid");
+    const retried = await service.eta.cancel(unit, (await store.liveDocument(TENANT, "i12"))!, "Wrong buyer details");
+    expect(retried.status).toBe("cancelled");
+    expect(retried.messages.map((m) => m.code)).toContain("cancelled_at_eta");
+    expect(await store.liveDocument(TENANT, "i12")).toBeNull();
+    // A refusal ETA means is still a refusal: a valid document out of its window stays valid.
+    const late = await service.submit(await issue("i13"), { awaitValidation: true });
+    eta.state.cancelWindowMs = -1;
+    await expect(service.eta.cancel(unit, late, "Wrong invoice details")).rejects.toMatchObject({ facts: { authorityCode: "OperationPeriodOver" } });
+    expect((await store.liveDocument(TENANT, "i13"))?.status).toBe("valid");
+  });
+
   it("signs through a signing service beside the token, and refuses one that answers with another taxpayer's certificate", async () => {
     const token = "signer-token";
     const good = await startFakeEtaSigner(signer, token);
@@ -359,7 +379,7 @@ describe("Egyptian e-invoices against the local fake ETA (ADR-0545)", () => {
 
 describe("the send guard over an Egyptian document (ADR-0545)", () => {
   const guard = (status: EinvoiceDocument["status"]) =>
-    einvoiceGuard({ guardFacts: () => Promise.resolve({ activeUnit: true, live: { documentId: "edoc_x", documentKind: "eta", status } }) }, () => undefined);
+    einvoiceGuard({ guardFacts: () => Promise.resolve({ activeUnit: true, activeJurisdiction: "EG" as const, live: { documentId: "edoc_x", documentKind: "eta", status } }) }, () => undefined);
 
   it("refuses sending until ETA has validated, and voiding until the document is cancelled", async () => {
     const send = { tenantId: TENANT, entity: "Invoice", id: "i1", operation: "transition" as const, before: { state: "draft" }, after: { state: "sent" } };
