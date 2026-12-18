@@ -675,6 +675,15 @@ export interface ServeOptions {
    * `EINVOICE_SECRET` in the environment. ── end
    */
   readonly einvoicing: boolean;
+  /**
+   * Drug track-and-trace reporting (ADR-0543) ── begin. Queues each pharma document's serialised
+   * supply-chain events for the authority of its warehouse's market (RSD, Tatmeen, EDA) and drains
+   * them every `trackTraceDrainMs`. Off by default; needs a Postgres store and `TRACK_TRACE_SECRET`.
+   * `trackTraceRoles` gates the console routes. ── end
+   */
+  readonly trackTrace: boolean;
+  readonly trackTraceRoles: readonly string[];
+  readonly trackTraceDrainMs: number;
   /** Model override for the AI designer (defaults per provider). */
   readonly aiModel: string | null;
   /** Poll interval (ms) for cross-replica manifest-activation invalidation of the per-tenant gateway cache; null disables it (TTL-only). */
@@ -1147,6 +1156,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let perTenantManifests = false;
   let industryPacks = false;
   let einvoicing = false; // E-invoicing (ADR-0530, ADR-0531)
+  let trackTrace = false; // Drug track-and-trace (ADR-0543)
+  const trackTraceRoles: string[] = []; // Drug track-and-trace (ADR-0543)
+  let trackTraceDrainMs = 60_000; // Drug track-and-trace (ADR-0543)
   let aiModel: string | null = null;
   let manifestRefreshMs: number | null = null;
   let aiMaxUsdPerMonth: number | null = null;
@@ -1963,6 +1975,19 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       industryPacks = true;
     } else if (arg === "--einvoicing") {
       einvoicing = true; // E-invoicing (ADR-0530, ADR-0531)
+    } else if (arg === "--track-trace") {
+      trackTrace = true; // Drug track-and-trace (ADR-0543)
+    } else if (arg === "--track-trace-role" || arg.startsWith("--track-trace-role=")) {
+      trackTraceRoles.push(takeValue(arg, next, "--track-trace-role")); // Drug track-and-trace (ADR-0543)
+      i += consumed();
+    } else if (arg === "--track-trace-drain-ms" || arg.startsWith("--track-trace-drain-ms=")) {
+      const raw = takeValue(arg, next, "--track-trace-drain-ms"); // Drug track-and-trace (ADR-0543)
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1000 || n > 86_400_000) {
+        throw new CliUsageError(`invalid --track-trace-drain-ms: ${raw} (1000..86400000)`);
+      }
+      trackTraceDrainMs = n;
+      i += consumed();
     } else if (arg === "--ai-model" || arg.startsWith("--ai-model=")) {
       aiModel = takeValue(arg, next, "--ai-model");
       i += consumed();
@@ -2549,6 +2574,13 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   // E-invoicing (ADR-0530, ADR-0531): its units, documents and chain heads are tables.
   if (einvoicing && store === "memory") {
     throw new CliUsageError("--einvoicing requires a Postgres store (--store pg or pg-columns)");
+  }
+  // Drug track-and-trace (ADR-0543): its connections and outbox are tables.
+  if (trackTrace && store === "memory") {
+    throw new CliUsageError("--track-trace requires a Postgres store (--store pg or pg-columns)");
+  }
+  if (!trackTrace && trackTraceRoles.length > 0) {
+    throw new CliUsageError("--track-trace-role needs --track-trace");
   }
   if ((aiDesign || perTenantManifests) && store === "memory") {
     throw new CliUsageError("--ai-design / --per-tenant-manifests require a Postgres store (--store pg or pg-columns)");
@@ -3560,6 +3592,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     perTenantManifests: perTenantManifests || aiDesign || industryPacks,
     industryPacks,
     einvoicing,
+    trackTrace,
+    trackTraceRoles: trackTraceRoles.length > 0 ? trackTraceRoles : ["qualified_person", "regulatory_affairs", "erp_admin"],
+    trackTraceDrainMs,
     aiModel,
     manifestRefreshMs,
     aiMaxUsdPerMonth,
@@ -4830,6 +4865,16 @@ Options:
                        /v1/einvoicing, an invoice sent only once its e-invoice allows it, and the
                        erp-core-einvoice-submission job. Needs a Postgres store and EINVOICE_SECRET;
                        a tenant is onboarded with 'operate-server einvoice' (ADR-0530, ADR-0531)
+  --track-trace        Drug track-and-trace reporting: each serialised pharma receipt, shipment,
+                       return and decommission is queued for the authority of the warehouse's
+                       market (Saudi RSD, UAE Tatmeen, Egypt EDA) and submitted with retries; console
+                       routes under /v1/pharma/track-trace. Needs a Postgres store and
+                       TRACK_TRACE_SECRET; a tenant connects with 'operate-server track-trace connect'.
+                       The transports are reference shapes, not verified against the authorities
+                       (ADR-0543)
+  --track-trace-role <role>  May read the reporting outbox and queue a failed event again (repeatable;
+                       default qualified_person, regulatory_affairs, erp_admin)
+  --track-trace-drain-ms <ms>  How often due events are submitted (default 60000, 1000..86400000)
   --region <id>        This instance's serving region (e.g. eu-central) — with --residency-file,
                        enables data-residency edge routing (redirect/deny by tenant home region)
   --residency-file <file>  Residency directory JSON ({tenants:[{tenantId, profile}]}) mapping each

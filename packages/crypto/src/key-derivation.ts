@@ -724,3 +724,40 @@ export function deriveEinvoiceSealingKey(secret: Uint8Array, tenantId: string): 
     ),
   );
 }
+
+/**
+ * The info string for the key a tenant's drug track-and-trace credentials are sealed under at rest
+ * (ADR-0543): whatever an authority issues a distributor — RSD's username and password, a Tatmeen API
+ * key and password, an EDA bearer token. Its own label and its own deployment secret
+ * (`TRACK_TRACE_SECRET`) for `EINVOICE_SEALING_KEY_DERIVATION_INFO`'s reason: rotating an unrelated
+ * variable must not make a regulator's credentials unreadable.
+ */
+export const TRACK_TRACE_SEALING_KEY_DERIVATION_INFO = "crossengin.track-trace-sealing.v1";
+
+const TRACK_TRACE_SECRET_LABEL = "track-and-trace secret (TRACK_TRACE_SECRET)";
+
+/**
+ * The same validation for the track-and-trace deployment secret, naming its own variable.
+ *
+ * @throws ColumnSecretRefused `unreplaced_placeholder`, `too_short` or `too_uniform`.
+ */
+export function parseTrackTraceSecret(raw: string): Uint8Array {
+  const bytes = new TextEncoder().encode(raw);
+  refuseWeakSecret(bytes, TRACK_TRACE_SECRET_LABEL);
+  return bytes;
+}
+
+/** HKDF-SHA256(secret, salt = tenantId, info = `TRACK_TRACE_SEALING_KEY_DERIVATION_INFO`), tenant-salted. */
+export function deriveTrackTraceSealingKey(secret: Uint8Array, tenantId: string): Uint8Array {
+  refuseWeakSecret(secret, TRACK_TRACE_SECRET_LABEL);
+  requireDerivationArguments(tenantId, DEFAULT_KEY_GENERATION);
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      secret,
+      new TextEncoder().encode(tenantId),
+      new TextEncoder().encode(TRACK_TRACE_SEALING_KEY_DERIVATION_INFO),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}

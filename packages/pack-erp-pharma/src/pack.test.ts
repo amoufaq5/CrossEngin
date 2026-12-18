@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 
 import { ERP_PHARMA_ENTITIES } from "./entities.js";
 import { ERP_PHARMA_PACK_SLUG, ERP_PHARMA_PACK_VERSION, buildErpPharmaPack } from "./pack.js";
+import { ERP_PHARMA_SERIALISATION_ENTITIES } from "./serialisation.js";
 
 function coreRegistry(): ManifestRegistry {
   const core = buildErpCorePack();
@@ -62,11 +63,12 @@ describe("buildErpPharmaPack — resolved against core", () => {
       if (base === undefined) added.push(e.name);
       else expect(JSON.stringify(e)).toBe(base);
     }
-    // Every entity the pack itself declares, and nothing else: the sixteen companions of ADR-0533 plus
-    // the stored batch balance of ADR-0542.
+    // Every entity the pack itself declares, and nothing else: the sixteen companions of ADR-0533, the
+    // stored batch balance of ADR-0542 and the three serialisation entities of ADR-0543.
     expect(added.sort()).toEqual((buildErpPharmaPack().entities ?? []).map((e) => e.name).sort());
     expect(added).toContain("PharmaLotBalance");
-    expect(added.length).toBeGreaterThanOrEqual(17);
+    expect(added).toEqual(expect.arrayContaining(ERP_PHARMA_SERIALISATION_ENTITIES.map((e) => e.name)));
+    expect(added.length).toBeGreaterThanOrEqual(20);
   });
 
   it("keeps every core role and adds the qualified person and regulatory affairs", async () => {
@@ -78,16 +80,16 @@ describe("buildErpPharmaPack — resolved against core", () => {
 
   it("classifies no field it adds, so it is sellable on the shipped --store pg without an at-rest key", async () => {
     const m = await resolved();
-    const own = new Set(ERP_PHARMA_ENTITIES.map((e) => e.name));
+    const own = new Set((buildErpPharmaPack().entities ?? []).map((e) => e.name));
     const classified = manifestClassifiedFields(m).filter((f) => own.has(f.entity));
     expect(classified).toEqual([]);
   });
 
   it("gives every entity it adds a permission set, and every lifecycle transition a grant", async () => {
     const m = await resolved();
-    for (const e of ERP_PHARMA_ENTITIES) expect(m.permissions?.[e.name]).toBeDefined();
+    for (const e of buildErpPharmaPack().entities ?? []) expect(m.permissions?.[e.name]).toBeDefined();
     for (const wf of Object.values(m.workflows ?? {})) {
-      if (wf.kind !== "entityLifecycle" || !ERP_PHARMA_ENTITIES.some((e) => e.name === wf.entity)) continue;
+      if (wf.kind !== "entityLifecycle" || !(buildErpPharmaPack().entities ?? []).some((e) => e.name === wf.entity)) continue;
       const granted = m.permissions?.[wf.entity]?.transitions ?? {};
       for (const t of wf.transitions) expect(Object.keys(granted)).toContain(t.name);
     }

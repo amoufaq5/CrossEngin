@@ -35,6 +35,9 @@ import {
   EINVOICE_SEALING_KEY_DERIVATION_INFO,
   deriveEinvoiceSealingKey,
   parseEinvoiceSecret,
+  deriveTrackTraceSealingKey,
+  parseTrackTraceSecret,
+  TRACK_TRACE_SEALING_KEY_DERIVATION_INFO,
 } from "./key-derivation.js";
 
 const SECRET_TEXT = "crossengin-column-secret-0123456789abcdef";
@@ -955,5 +958,23 @@ describe("e-invoicing sealing derivation (ADR-0530)", () => {
     expect(() => parseEinvoiceSecret("short")).toThrow(/EINVOICE_SECRET.*too_short/);
     expect(() => parseEinvoiceSecret("REPLACE_WITH_32_PLUS_RANDOM_CHARS_xxxxx")).toThrow(/unreplaced_placeholder/);
     expect(() => deriveEinvoiceSealingKey(SECRET_E, "")).toThrow(/non-empty/);
+  });
+});
+
+describe("track-and-trace sealing derivation (ADR-0543)", () => {
+  const SECRET_T = new TextEncoder().encode("crossengin-track-trace-secret-0123456789abcdefXYZ");
+  const T1 = "00000000-0000-4000-8000-000000000001";
+
+  it("is HKDF-SHA256 with the tenant as salt and its own label as info, apart from e-invoicing's", () => {
+    const expected = Buffer.from(
+      hkdfSync("sha256", SECRET_T, new TextEncoder().encode(T1), new TextEncoder().encode("crossengin.track-trace-sealing.v1"), 32),
+    );
+    expect(TRACK_TRACE_SEALING_KEY_DERIVATION_INFO).toBe("crossengin.track-trace-sealing.v1");
+    expect(Buffer.from(deriveTrackTraceSealingKey(SECRET_T, T1)).equals(expected)).toBe(true);
+    expect(Buffer.from(deriveEinvoiceSealingKey(SECRET_T, T1)).equals(expected)).toBe(false);
+  });
+
+  it("refuses a weak secret by its own variable's name", () => {
+    expect(() => parseTrackTraceSecret("short")).toThrow(/TRACK_TRACE_SECRET.*too_short/);
   });
 });

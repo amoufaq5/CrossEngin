@@ -40,6 +40,7 @@ import { installProcessLifecycle } from "../src/process-lifecycle.js";
 /** The time a shutdown may spend past the listener's grace on the drains and the pool's close. */
 const SHUTDOWN_DRAIN_ALLOWANCE_MS = 2_000;
 import { einvoiceCommand } from "../src/einvoice-command.js";
+import { trackTraceCommand } from "../src/track-trace-command.js";
 import { formatRekeyColumnKeys, formatRekeyResult, formatRekeySurvey, formatRewrapKek } from "../src/rekey.js";
 import { formatSetCredentialReport, runSetCredential } from "../src/set-credential.js";
 import { billWithholdingBackfillCommand } from "../src/bill-withholding-backfill-command.js";
@@ -371,6 +372,15 @@ async function main(): Promise<number> {
   }
   if (argv[0] === "einvoice") {
     return einvoiceCommand(argv.slice(1), {
+      env: process.env,
+      stdout: (text) => process.stdout.write(text),
+      stderr: (text) => process.stderr.write(text),
+    });
+  }
+  // Drug track-and-trace (ADR-0543): connect an authority, disable it, read the outbox, drain now.
+  // Credentials from the environment only.
+  if (argv[0] === "track-trace") {
+    return trackTraceCommand(argv.slice(1), {
       env: process.env,
       stdout: (text) => process.stdout.write(text),
       stderr: (text) => process.stderr.write(text),

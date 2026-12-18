@@ -353,7 +353,17 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [{ kind: "vocabulary", file: `${RUNTIME}/gs1.ts`, constant: "GS1_REFUSALS", take: "members" }],
   },
+  // Pack serialisation (ADR-0543).
+  [`${RUNTIME}/pharma-serialisation.ts::code`]: {
+    occurrences: 2,
+    sources: [{ kind: "vocabulary", file: `${RUNTIME}/pharma-serialisation.ts`, constant: "PHARMA_SERIAL_REFUSAL_STATUS", take: "keys" }],
+  },
   // ── end pack-erp-pharma ──
+  // Drug track-and-trace reporting (ADR-0543): the outbox routes' own codes.
+  [`${SERVER}/track-trace-routes.ts::code`]: {
+    occurrences: 1,
+    sources: [{ kind: "vocabulary", file: `${SERVER}/track-trace-routes.ts`, constant: "TRACK_TRACE_ROUTE_REFUSALS", take: "keys" }],
+  },
   [`${RUNTIME}/stock-trace.ts::error`]: {
     occurrences: 2,
     sources: [{ kind: "helper_argument", callee: "block", argument: 1, files: [`${RUNTIME}/stock-trace.ts`] }],

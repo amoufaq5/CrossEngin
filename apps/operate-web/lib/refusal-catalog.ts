@@ -1196,6 +1196,104 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "ETA needs a reason to cancel a document.",
     "Write the reason for cancelling, then cancel again.",
   ),
+  // ── Drug track-and-trace and pack serialisation (ADR-0543) ── begin
+  "pharma_serial_not_serialised": e(
+    "This product is not tracked by pack serial, so packs of it are not recorded one by one.",
+    "Record the batch only, or ask regulatory affairs to set the product's tracking to serial.",
+  ),
+  "pharma_serial_malformed": e(
+    "That serial number is not a valid GS1 serial (up to 20 letters, digits or GS1 symbols).",
+    "Scan the pack's DataMatrix again, or type the serial exactly as printed.",
+  ),
+  "pharma_serial_lot_mismatch": e(
+    "That pack's batch is not the batch of the receipt, shipment or return line it is being recorded on.",
+    "Record it on the line for its own batch.",
+  ),
+  "pharma_serial_receipt_required": e(
+    "A pack serial is first recorded when it is received, on a receipt line of a draft goods receipt.",
+    "Scan it on the receipt it arrived with.",
+  ),
+  "pharma_serial_identity_fixed": e(
+    "A pack's product, serial number, batch and receipt cannot be changed once it is recorded.",
+    "If it was recorded wrongly, remove it from the draft receipt and scan it again.",
+  ),
+  "pharma_serial_not_removable": e(
+    "Only a pack still expected on a draft receipt can be removed; this one has moved since.",
+    "Leave it, and correct the stock with a return or a destruction if it is wrong.",
+  ),
+  "pharma_serial_unknown": e(
+    "That pack serial is not recorded in this workspace.",
+    "Check the serial, or receive the pack first.",
+  ),
+  "pharma_serial_not_available": e(
+    "That pack is not in stock in this warehouse, so it cannot be picked, issued or destroyed here.",
+    "Scan a pack that is in stock here, or check where this one is.",
+  ),
+  "pharma_serial_already_registered": e(
+    "That pack serial is already recorded for this product.",
+    "Check whether the pack was scanned twice; each pack is recorded once.",
+  ),
+  "pharma_serial_return_mismatch": e(
+    "That pack was not shipped to this customer from this batch, so it cannot come back on this return.",
+    "Scan only packs this customer received.",
+  ),
+  "pharma_serial_movement_unsupported": e(
+    "This kind of stock movement cannot carry serialised packs.",
+    "Use a goods receipt, a shipment, a return or a destruction for serialised packs.",
+  ),
+  "pharma_serial_document_locked": e(
+    "Packs cannot be added to or removed from a document that is already posted, shipped or decided.",
+    "Correct it with a return, a destruction or a new document.",
+  ),
+  "pharma_serials_exceed_allocation": e(
+    "More packs are recorded than the line's quantity.",
+    "Remove the extra scans, or raise the line's quantity.",
+  ),
+  "pharma_serials_attached": e(
+    "Packs are recorded on this line, so its batch, quantity or existence cannot change.",
+    "Remove the packs from the line first.",
+  ),
+  "pharma_serials_not_captured": e(
+    "This product's market requires every pack to be scanned, and the number of packs recorded does not equal the quantity.",
+    "Scan every pack on the line before posting or shipping.",
+  ),
+  "pharma_serialisation_tracking_required": e(
+    "A market that requires pack serialisation needs the product tracked by serial, with its GS1 company-prefix length on record.",
+    "Set the product's tracking to serial and enter its GS1 company-prefix length.",
+  ),
+  "pharma_trace_location_required": e(
+    "This warehouse has no GLN on record, which the track-and-trace authority needs to identify where packs are.",
+    "Ask regulatory affairs to add the warehouse's GLN under track-and-trace locations.",
+  ),
+  "pharma_trace_party_required": e(
+    "This customer or supplier has no GLN on record, which the track-and-trace authority needs for a transfer.",
+    "Ask regulatory affairs to add their GLN under track-and-trace parties.",
+  ),
+  "pharma_gln_invalid": e(
+    "That GLN is not a valid 13-digit Global Location Number (its check digit does not match).",
+    "Copy the GLN exactly from the GS1 registration.",
+  ),
+  "pharma_trace_party_ambiguous": e(
+    "A track-and-trace party names either a customer or a supplier, never both and never neither.",
+    "Check what you entered against the message below and submit it again.",
+  ),
+  "track_trace_event_unknown": e(
+    "There is no such track-and-trace report in this workspace.",
+    "Reload the list.",
+  ),
+  "track_trace_event_not_requeueable": e(
+    "Only a report the authority rejected, or one that ran out of retries, can be sent again.",
+    "Wait for it to finish; a pending report is still being retried.",
+  ),
+  "track_trace_event_unencodable": e(
+    "This report could not be written in the authority's format, so sending it again would send nothing the authority reads.",
+    "Correct the missing GLN or company-prefix length, then report these packs to the authority by hand.",
+  ),
+  "track_trace_filter_invalid": e(
+    "That filter is not one the report list understands.",
+    "Choose a status or an authority from the list.",
+  ),
+  // ── Drug track-and-trace ── end
   "bank_combine_invalid": e(
     "Those payments cannot be recorded together on this line as given.",
     "Name each payment once, each in the line's currency and direction (received payments for money in, sent ones for money out).",

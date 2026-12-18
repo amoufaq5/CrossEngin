@@ -71,9 +71,11 @@ import { moduleBilling } from "./moduleBilling";
 import { einvoicing } from "./einvoicing";
 import { einvoicePanel } from "./einvoicePanel";
 import { pharma } from "./pharma";
+import { trackTrace } from "./trackTrace";
 
 export const AR: Readonly<Record<keyof typeof EN, Message>> = {
   ...pharma,
+  ...trackTrace,
   ...einvoicePanel,
   ...einvoicing,
   ...moduleBilling,

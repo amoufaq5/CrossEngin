@@ -73,14 +73,16 @@ export const ERP_JOB_ABSENCES: Readonly<Record<string, string>> = Object.freeze(
     "calls a firmographics provider (Clearbit/ZoomInfo); no enrichment client exists in this repository",
   "erp-core-payroll-disbursement":
     "pushes disbursements to a payroll/banking provider; no such client exists, the pack declares no Payroll entity, and its event name has no producer",
-  // ── pack-erp-pharma (ADR-0533) ── each scheme takes serialised supply-chain events over a
-  // government interface this repository has no client for; ADR-0533 records what each would send.
+  // ── pack-erp-pharma (ADR-0533, ADR-0543) ── the reporting these three name is done, but not by a
+  // job: `--track-trace` queues each serialised event in the document's own transaction and drains
+  // the outbox on a server scheduler across every tenant, because a pack sold per company gets no
+  // manifest jobs (ADR-0523) and an outbox row must commit with the document that owes it.
   "erp-pharma-rsd-reporting":
-    "reports serialised pack events (GTIN + serial, batch, expiry, GLN) to the SFDA Drug Track and Trace System (RSD); no RSD client exists in this repository, and a ShipmentLot carries a batch but not the pack serials RSD needs",
+    "served by --track-trace (ADR-0543), not by this job: each serialised pack event is queued for the SFDA Drug Track and Trace System (RSD) in the document's own transaction and submitted by the outbox drain; the RSD transport is a reference shape not verified against SFDA",
   "erp-pharma-tatmeen-reporting":
-    "reports serialised supply-chain events to the UAE Tatmeen platform; no Tatmeen client exists in this repository",
+    "served by --track-trace (ADR-0543), not by this job: serialised supply-chain events are queued for the UAE Tatmeen platform and submitted by the outbox drain; Tatmeen publishes no specification, so its transport is a reference shape",
   "erp-pharma-eda-reporting":
-    "reports serialised supply-chain events to the Egyptian Drug Authority's track-and-trace system (EPTTS); no EPTTS client exists in this repository",
+    "served by --track-trace (ADR-0543), not by this job: serialised supply-chain events are queued for the Egyptian Drug Authority's track-and-trace system (EDA) as EPCIS 1.2 XML and submitted by the outbox drain; not verified against the EDA",
   // ── end pack-erp-pharma ──
   "erp-core-payment-received-handler":
     "its work — applying a payment to the invoice it names and marking the invoice paid once covered — is already done in the same transaction as the Payment write by paymentApplicationEffect, so a handler would apply every payment twice; its event name also has no producer",

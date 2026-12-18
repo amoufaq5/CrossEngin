@@ -330,9 +330,11 @@ describe("the erasable set is derived, the retention set is named", () => {
     // changed it lives in `meta.audit_log`, which is retained. 123 since ADR-0530's two e-invoicing
     // tables, both the tenant's own (the cleared XML is the taxpayer's record, not the platform's);
     // since ADR-0538 the documents one of them is statutorily retained, so the erasable count is
-    // the derived one below and not a second figure.
-    expect(tenantScoped).toHaveLength(123);
-    expect(partition.erasable).toHaveLength(123 - RETAINED_SHARED_TABLES.length);
+    // the derived one below and not a second figure. 125 since ADR-0543's two track-and-trace
+    // tables: the connection and the reporting outbox are the tenant's own, and the authority keeps
+    // the official copy of every event reported.
+    expect(tenantScoped).toHaveLength(125);
+    expect(partition.erasable).toHaveLength(125 - RETAINED_SHARED_TABLES.length);
     expect(partition.retained).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 

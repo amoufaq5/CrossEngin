@@ -956,7 +956,8 @@ function parseEntities(
   }
   // Every identifier in the pack's `entities: [...]` literal is a root, not only the first spread:
   // a pack appending a companion module's entity (`[...ERP_PHARMA_ENTITIES, PHARMA_LOT_BALANCE_ENTITY]`,
-  // ADR-0542) would otherwise read that entity as unreachable while the manifest serves it.
+  // ADR-0542) would otherwise read that entity as unreachable while the manifest serves it, and so would
+  // a second spread list (ADR-0543's serialisation entities beside ADR-0533's).
   const rootAt = /\bentities:\s*\[/.exec(packFile.text);
   const rootBody = rootAt === null ? null : span(packFile.text, rootAt.index + rootAt[0].length - 1);
   const roots = rootBody === null ? [] : [...rootBody.matchAll(/\b([A-Z][A-Z0-9_]*)\b/g)].map((m) => m[1] ?? "");

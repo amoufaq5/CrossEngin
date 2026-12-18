@@ -739,6 +739,13 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
   { table: "einvoice_documents", column: "document_kind", link: "mirrors", ref: "@crossengin/operate-server:EINVOICE_DOCUMENT_KINDS" },
   { table: "einvoice_documents", column: "document_type", link: "mirrors", ref: "@crossengin/operate-server:EINVOICE_DOCUMENT_TYPES" },
   { table: "einvoice_documents", column: "status", link: "mirrors", ref: "@crossengin/operate-server:EINVOICE_DOCUMENT_STATUSES" },
+  // Drug track-and-trace reporting (ADR-0543).
+  { table: "track_trace_connections", column: "authority", link: "mirrors", ref: "@crossengin/operate-server:TRACK_TRACE_AUTHORITIES" },
+  { table: "track_trace_connections", column: "environment", link: "mirrors", ref: "@crossengin/operate-server:TRACK_TRACE_ENVIRONMENTS" },
+  { table: "track_trace_connections", column: "status", link: "mirrors", ref: "@crossengin/operate-server:TRACK_TRACE_CONNECTION_STATUSES" },
+  { table: "track_trace_events", column: "authority", link: "mirrors", ref: "@crossengin/operate-server:TRACK_TRACE_AUTHORITIES" },
+  { table: "track_trace_events", column: "event_kind", link: "mirrors", ref: "@crossengin/operate-server:TRACK_TRACE_EVENT_KINDS" },
+  { table: "track_trace_events", column: "status", link: "mirrors", ref: "@crossengin/operate-server:TRACK_TRACE_EVENT_STATUSES" },
   {
     table: "tenant_industry_packs",
     column: "status",

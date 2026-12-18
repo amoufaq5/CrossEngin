@@ -265,6 +265,20 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
               {tr("sidebar.pharmaDistribution")}
             </Link>
           )}
+        {/* Drug track-and-trace reporting (ADR-0543): offered when this workspace records pack serials.
+            Who may read the outbox is --track-trace-role, so a viewer without it meets the page's 403. */}
+        {schema !== null && schema.entities.some((e) => e.name === "PackSerial") && (
+          <Link
+            href="/pharma/track-trace"
+            className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
+              pathname === "/pharma/track-trace"
+                ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+            }`}
+          >
+            {tr("sidebar.trackTrace")}
+          </Link>
+        )}
         {/* Spreadsheet import (ADR-0497): offered when the viewer may create some entity, since the
             rows are written by the viewer's own creates. A deployment without --record-import answers
             the page's first request with the route matcher's 404, which the page says in its words. */}
