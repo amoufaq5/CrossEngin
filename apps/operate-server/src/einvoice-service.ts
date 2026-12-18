@@ -43,6 +43,7 @@ import {
   einvoiceCertificateStanding,
   openEinvoiceSecret,
   sealEinvoiceSecret,
+  statusAdmitsSending,
   type EinvoiceCertificateStanding,
   type AspCredentials,
   type EinvoiceDocument,
@@ -171,6 +172,9 @@ export class EinvoiceService {
     }
     if (unit.jurisdiction === "EG") return this.eta.issue({ ...req, unit });
     const mapped = mapEinvoiceDocument(unit.jurisdiction, req.records);
+    if (mapped.jurisdiction === "AE" && mapped.input.billingReference !== undefined && mapped.type === "invoice") {
+      await this.requireIssuedPreceding(req.tenantId, req.records.original);
+    }
     const number = String(req.records.invoice["invoice_number"]);
     const at = req.records.at;
     try {
@@ -264,6 +268,27 @@ export class EinvoiceService {
         throw new EinvoiceRefused(409, "einvoice_issue_in_progress", "this invoice is being issued by another request; ask again");
       }
       throw err;
+    }
+  }
+
+  /**
+   * ADR-0556. A UAE invoice states the invoice it follows as its preceding invoice reference, which
+   * the buyer reads as a link to a tax invoice they already hold. So when that invoice was e-invoiced,
+   * one of its documents must still stand: one the authority rejected, and nothing since, is a document
+   * the buyer never received. An invoice with no document at all was issued before this workspace's
+   * unit existed, and its number and date still identify it to the buyer, so it is admitted.
+   */
+  private async requireIssuedPreceding(tenantId: string, preceding: Readonly<Record<string, unknown>> | null): Promise<void> {
+    const id = preceding?.["id"];
+    if (typeof id !== "string" || id.length === 0) return;
+    const documents = await this.deps.store.documentsForSource(tenantId, id);
+    if (documents.length > 0 && !documents.some((d) => statusAdmitsSending(d.documentKind, d.status))) {
+      throw new EinvoiceRefused(
+        409,
+        "einvoice_preceding_invoice_not_issued",
+        "the invoice this one follows (preceding_invoice_id) has no e-invoice that still stands — the authority rejected it; issue that invoice's e-invoice again first",
+        { precedingInvoiceId: id },
+      );
     }
   }
 

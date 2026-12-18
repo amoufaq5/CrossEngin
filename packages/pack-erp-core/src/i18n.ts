@@ -307,6 +307,7 @@ export const ERP_CORE_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "field.position": "الترتيب",
   "field.position_id": "الوظيفة",
   "field.posted_at": "تاريخ الترحيل",
+  "field.preceding_invoice_id": "الفاتورة السابقة",
   "field.price_list_id": "قائمة الأسعار",
   "field.priority": "الأولوية",
   "field.probability_pct": "احتمال الفوز (%)",

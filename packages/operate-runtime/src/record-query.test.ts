@@ -100,6 +100,7 @@ describe("recordQueryCatalog", () => {
         "debit_note_of",
         "due_date",
         "invoice_number",
+        "preceding_invoice_id",
         "state",
         "total",
       ].sort(),

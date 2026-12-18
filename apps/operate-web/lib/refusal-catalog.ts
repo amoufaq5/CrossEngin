@@ -1103,7 +1103,11 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "einvoice_debit_reason_required": e("A debit note must state why it is issued.", "Write the reason in the debit note's notes."),
   "einvoice_debit_note_unsupported": e(
     "A debit note cannot be e-invoiced in the UAE: the UAE format (PINT AE) has invoices and credit notes, and no debit note.",
-    "Record the further charge as an ordinary invoice and write the original invoice's number in its notes; the e-invoice carries the notes.",
+    "Record the further charge as an ordinary invoice and choose the original in its Preceding invoice field; the e-invoice states it as the invoice it follows.",
+  ),
+  "einvoice_preceding_invoice_not_issued": e(
+    "The invoice this one follows has not been issued, or its e-invoice was rejected, so it cannot be stated as the preceding invoice.",
+    "Issue that invoice (and its e-invoice) first, or clear the Preceding invoice field.",
   ),
   "debit_note_reference_required": e(
     "A debit note must name the invoice it adds a charge to.",
@@ -1116,6 +1120,31 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "debit_note_reference_invalid": e(
     "The invoice this debit note names cannot be adjusted by it: the response says why.",
     "Name an issued invoice (not a draft, void, credit note or debit note) of the same customer and currency.",
+  ),
+  "preceding_invoice_unexpected": e(
+    "Only an ordinary invoice names the invoice it follows; a credit or debit note names its original in its own field.",
+    "Clear the Preceding invoice field, or use the Credit note of or Debit note of field.",
+  ),
+  "preceding_invoice_self": e("An invoice cannot follow itself.", "Choose the earlier invoice this one follows in the Preceding invoice field."),
+  "preceding_invoice_unknown": e(
+    "The invoice named as the preceding invoice does not exist in this workspace.",
+    "Choose an existing invoice in the Preceding invoice field.",
+  ),
+  "preceding_invoice_not_an_invoice": e(
+    "The preceding invoice must be an ordinary invoice, not a credit note or debit note.",
+    "Choose the original invoice in the Preceding invoice field.",
+  ),
+  "preceding_invoice_not_issued": e(
+    "The preceding invoice has not been issued (it is a draft) or has been voided.",
+    "Send that invoice first, or choose an issued invoice in the Preceding invoice field.",
+  ),
+  "preceding_invoice_customer_differs": e(
+    "The preceding invoice belongs to a different customer.",
+    "Choose an invoice of this customer, or change the customer to match.",
+  ),
+  "preceding_invoice_currency_differs": e(
+    "The preceding invoice is in a different currency.",
+    "Use the preceding invoice's currency, or choose an invoice in this currency.",
   ),
   "einvoice_seller_incomplete": e(
     "Your company's e-invoicing details are incomplete: the response names the missing fields.",

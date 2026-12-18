@@ -317,6 +317,133 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
     expect(validatePintAeDocument(parseXml(doc.documentXml))).toEqual([]);
   });
 
+  it("states the invoice a UAE invoice follows as its preceding invoice reference (ADR-0556)", async () => {
+    const T2 = "22222222-2222-4222-8222-222222222222";
+    const doc = await service.issue({
+      tenantId: T2,
+      sourceId: "ae-follow",
+      records: {
+        invoice: invoice("ae-follow", { currency: "AED", preceding_invoice_id: "ae1", notes: "Freight" }),
+        lines: LINES,
+        account: AE_ACCOUNT,
+        taxCodes: new Map(),
+        original: invoice("ae1", { currency: "AED", state: "sent", issue_date: "2026-12-10" }),
+        settings: AE_SETTINGS,
+        at: new Date("2026-12-16T09:00:00Z"),
+      },
+      createdBy: null,
+    });
+    expect(doc.documentType).toBe("invoice");
+    expect(doc.documentXml).toContain(
+      "<cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>INV-2026-ae1</cbc:ID><cbc:IssueDate>2026-12-10</cbc:IssueDate></cac:InvoiceDocumentReference></cac:BillingReference>",
+    );
+    expect(doc.documentXml).toContain("<cbc:InvoiceTypeCode>380</cbc:InvoiceTypeCode>");
+    expect(doc.documentXml).toContain("<cbc:Note>Freight</cbc:Note>");
+    // Still an invoice: its due date stays (ibr-127-ae), and no credit-note reason code appears.
+    expect(doc.documentXml).toContain("<cbc:DueDate>2027-01-15</cbc:DueDate>");
+    expect(doc.documentXml).not.toContain("DiscrepancyResponse");
+    expect(validatePintAeDocument(parseXml(doc.documentXml))).toEqual([]);
+  });
+
+  it("admits a preceding invoice issued before the unit existed, which has no e-invoice", async () => {
+    const T2 = "22222222-2222-4222-8222-222222222222";
+    const doc = await service.issue({
+      tenantId: T2,
+      sourceId: "ae-follow-old",
+      records: {
+        invoice: invoice("ae-follow-old", { currency: "AED", preceding_invoice_id: "legacy" }),
+        lines: LINES,
+        account: AE_ACCOUNT,
+        taxCodes: new Map(),
+        original: invoice("legacy", { currency: "AED", state: "paid" }),
+        settings: AE_SETTINGS,
+        at: new Date("2026-12-16T09:00:00Z"),
+      },
+      createdBy: null,
+    });
+    expect(doc.documentXml).toContain("<cbc:ID>INV-2026-legacy</cbc:ID>");
+  });
+
+  it("refuses a preceding invoice that is a draft or voided, or whose only e-invoice was rejected", async () => {
+    const T2 = "22222222-2222-4222-8222-222222222222";
+    const follow = (sourceId: string, original: Record<string, unknown>) =>
+      service.issue({
+        tenantId: T2,
+        sourceId,
+        records: {
+          invoice: invoice(sourceId, { currency: "AED", preceding_invoice_id: original["id"] }),
+          lines: LINES,
+          account: AE_ACCOUNT,
+          taxCodes: new Map(),
+          original,
+          settings: AE_SETTINGS,
+          at: new Date("2026-12-16T09:00:00Z"),
+        },
+        createdBy: null,
+      });
+    for (const state of ["draft", "void"]) {
+      await expect(follow(`ae-f-${state}`, invoice("p-draft", { currency: "AED", state })), state).rejects.toMatchObject({
+        code: "einvoice_preceding_invoice_not_issued",
+        status: 409,
+      });
+    }
+    // An invoice whose one e-invoice the ASP rejected.
+    await fetch(`${asp.url}/__control`, { method: "POST", body: JSON.stringify({ mode: "reject" }) });
+    const refused = await service.issue({
+      tenantId: T2,
+      sourceId: "ae-rej",
+      records: { invoice: invoice("ae-rej", { currency: "AED" }), lines: LINES, account: AE_ACCOUNT, taxCodes: new Map(), original: null, settings: AE_SETTINGS, at: new Date("2026-12-16T09:00:00Z") },
+      createdBy: null,
+    });
+    expect((await service.submit(refused)).status).toBe("rejected");
+    await fetch(`${asp.url}/__control`, { method: "POST", body: JSON.stringify({ mode: "ok" }) });
+    await expect(follow("ae-f-rej", invoice("ae-rej", { currency: "AED", state: "sent" }))).rejects.toMatchObject({
+      code: "einvoice_preceding_invoice_not_issued",
+    });
+    // The same original with a document that stands is admitted.
+    expect((await follow("ae-f-ok", invoice("ae1", { currency: "AED", state: "sent" }))).documentXml).toContain("<cbc:ID>INV-2026-ae1</cbc:ID>");
+  });
+
+  it("leaves a UAE credit note's reference to the invoice it credits alone, even a voided one", async () => {
+    // The preceding-invoice rule is an ordinary invoice's; a credit note is the remedy for a voided
+    // invoice, so its original being `void` must not refuse it.
+    const T2 = "22222222-2222-4222-8222-222222222222";
+    const doc = await service.issue({
+      tenantId: T2,
+      sourceId: "ae-cn",
+      records: {
+        invoice: invoice("ae-cn", { currency: "AED", document_type: "credit_note", credit_note_of: "ae-void", notes: "Cancelled order" }),
+        lines: LINES,
+        account: AE_ACCOUNT,
+        taxCodes: new Map(),
+        original: invoice("ae-void", { currency: "AED", state: "void" }),
+        settings: AE_SETTINGS,
+        at: new Date("2026-12-16T09:00:00Z"),
+      },
+      createdBy: null,
+    });
+    expect(doc.documentType).toBe("credit_note");
+    expect(doc.documentXml).toContain("<cbc:ID>INV-2026-ae-void</cbc:ID>");
+  });
+
+  it("states no preceding invoice on a Saudi invoice, whose format asks for a reference on a credit or debit note only", async () => {
+    const doc = await service.issue({
+      tenantId: TENANT,
+      sourceId: "sa-follow",
+      records: {
+        invoice: invoice("sa-follow", { preceding_invoice_id: "inv1" }),
+        lines: LINES,
+        account: B2B_ACCOUNT,
+        taxCodes: new Map(),
+        original: invoice("inv1", { state: "sent" }),
+        settings: SA_SETTINGS,
+        at: new Date("2026-12-16T15:00:00Z"),
+      },
+      createdBy: null,
+    });
+    expect(doc.documentXml).not.toContain("BillingReference");
+  });
+
   it("refuses a UAE line with no classification", async () => {
     const T2 = "22222222-2222-4222-8222-222222222222";
     await expect(

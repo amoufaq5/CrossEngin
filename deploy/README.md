@@ -1192,7 +1192,10 @@ rejected, the QR code a Saudi invoice must carry, and the submitted and cleared 
 rejected e-invoice is a visible state with the authority's messages, and the workspace's
 administrators get a notice. A cleared or reported invoice cannot be voided or edited: correct it
 with a credit note (Document type *Credit note*, *Credit note of* the original, the reason in
-*Notes*), which is e-invoiced the same way. A document ZATCA or the ASP could not be reached for is
+*Notes*), which is e-invoiced the same way. A further charge on an issued invoice is a debit note in
+Saudi Arabia and Egypt (*Debit note of* the original); the UAE format has no debit note, so there it
+is an ordinary invoice naming the original in *Preceding Invoice Id*, which its e-invoice states as
+the preceding invoice reference (ADR-0556). A document ZATCA or the ASP could not be reached for is
 kept pending and retried every 15 minutes by the `erp-core-einvoice-submission` job (on with
 `--workflow-workers --schedule-ms … --schedule-all-tenants`, as in the shipped compose).
 

@@ -271,8 +271,12 @@ export function scalarText(value: unknown, fallback = ""): string {
   return fallback;
 }
 
-/** The UAE remedy for a further charge, said where the debit note is refused (ADR-0550). */
+/**
+ * The UAE remedy for a further charge, said where the debit note is refused (ADR-0550). Since ADR-0556
+ * the original is named in a field, `preceding_invoice_id`, which the e-invoice states as its preceding
+ * invoice reference (IBG-03), instead of in free text.
+ */
 export const UAE_DEBIT_NOTE_REMEDY =
   "PINT AE 1.0.4 states invoices (type codes 380, 480) and credit notes (381, 81) and has no debit note (rule ibr-cl-01); " +
-  "record the further charge as an invoice (document_type invoice) and e-invoice that as a tax invoice, " +
-  "naming the original invoice's number in its notes, which the e-invoice carries as its note (IBT-022)";
+  "record the further charge as an invoice (document_type invoice) naming the original in preceding_invoice_id, " +
+  "and e-invoice that as a tax invoice, which states the original as its preceding invoice reference (IBG-03)";
