@@ -9,7 +9,6 @@ import {
 import { ERP_CORE_PACK_SLUG, buildErpCorePack } from "@crossengin/pack-erp-core";
 import { describe, expect, it } from "vitest";
 
-import { ERP_PHARMA_ENTITIES } from "./entities.js";
 import { ERP_PHARMA_PV_ENTITIES } from "./pharmacovigilance.js";
 import { ERP_PHARMA_PACK_SLUG, ERP_PHARMA_PACK_VERSION, buildErpPharmaPack } from "./pack.js";
 import { ERP_PHARMA_SERIALISATION_ENTITIES } from "./serialisation.js";

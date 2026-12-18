@@ -24,6 +24,8 @@ const PHARMA_ALERTS = [
   "erp-pharma-recall-follow-up",
   "erp-pharma-registration-expiry-alert",
 ];
+// ADR-0544's safety-report deadline job is the pack's fifth served job, and runs per company too.
+const PHARMA_SERVED = [...PHARMA_ALERTS, "erp-pharma-pv-deadlines"].sort();
 const COVERAGE_OPTIONS = { segregationOfDuties: false, fxRatesSources: [], einvoicing: false } as const;
 
 let catalogMemo: { core: Manifest; catalog: IndustryPackCatalog } | null = null;
@@ -256,11 +258,11 @@ describe("surveySellablePackJobs — each sold pack's own jobs at boot (ADR-0541
       servedOnlyProducers: ["cron_scheduler"],
     });
     const pharma = coverage.find((c) => c.alias === "erp-pharma");
-    expect(pharma?.added.length).toBe(7);
-    expect([...(pharma?.survey.served ?? [])].sort()).toEqual(PHARMA_ALERTS);
+    expect(pharma?.added.length).toBe(8);
+    expect([...(pharma?.survey.served ?? [])].sort()).toEqual(PHARMA_SERVED);
     expect(pharma?.survey.unservable.length).toBe(3);
     const lines = formatPackJobCoverage(coverage);
-    expect(lines.find((l) => l.startsWith("erp-pharma "))).toContain("4 run for each company holding it");
+    expect(lines.find((l) => l.startsWith("erp-pharma "))).toContain("5 run for each company holding it");
     // A pack whose own jobs nothing here handles still gets a line saying none of them run.
     expect(lines.find((l) => l.startsWith("erp-retail "))).toContain("0 run for each company holding it");
   });
