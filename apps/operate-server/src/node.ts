@@ -6797,6 +6797,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     tenantStanding: systemWriteStanding,
     fxRates,
     einvoicing: einvoicing?.service ?? null, // E-invoicing (ADR-0530, ADR-0531)
+    notices: automationNoticeStore(), // pharmacovigilance deadline notices (ADR-0544)
   });
   // The names this deployment's emitter can actually produce, for `event_unproducible` (ADR-0362).
   // Computed from the same `--event-prefix` `entityEventEffect` is given above, because a prefix on

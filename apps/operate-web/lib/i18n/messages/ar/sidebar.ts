@@ -14,4 +14,5 @@ export const sidebar: TranslationOf<typeof en> = {
   "sidebar.tenants": "المستأجرون",
   "sidebar.withholdingTax": "ضريبة الاستقطاع",
   "sidebar.pharmaDistribution": "توزيع الأدوية",
+  "sidebar.pharmacovigilance": "اليقظة الدوائية",
 };

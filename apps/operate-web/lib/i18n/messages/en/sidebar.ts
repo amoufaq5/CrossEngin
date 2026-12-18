@@ -11,4 +11,5 @@ export const sidebar = {
   "sidebar.tenants": "Tenants",
   "sidebar.withholdingTax": "Withholding Tax",
   "sidebar.pharmaDistribution": "Pharma distribution",
+  "sidebar.pharmacovigilance": "Pharmacovigilance",
 } as const;

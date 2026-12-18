@@ -5,4 +5,5 @@ export * from "./permissions.js";
 export * from "./workflows.js";
 export * from "./jobs.js";
 export * from "./views.js";
+export * from "./pharmacovigilance.js";
 export * from "./pack.js";

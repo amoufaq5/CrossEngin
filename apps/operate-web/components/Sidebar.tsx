@@ -265,6 +265,21 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
               {tr("sidebar.pharmaDistribution")}
             </Link>
           )}
+        {/* Pharmacovigilance (ADR-0544): offered when this workspace holds safety cases and the
+            viewer may list them. */}
+        {schema !== null &&
+          schema.entities.some((e) => e.name === "SafetyCase" && canAccess(schema, e, "list")) && (
+            <Link
+              href="/pharmacovigilance"
+              className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
+                pathname === "/pharmacovigilance"
+                  ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                  : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+              }`}
+            >
+              {tr("sidebar.pharmacovigilance")}
+            </Link>
+          )}
         {/* Spreadsheet import (ADR-0497): offered when the viewer may create some entity, since the
             rows are written by the viewer's own creates. A deployment without --record-import answers
             the page's first request with the route matcher's 404, which the page says in its words. */}

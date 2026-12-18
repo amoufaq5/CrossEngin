@@ -1396,4 +1396,122 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "gs1_gtin_check_digit": e("The product code's check digit is wrong: it was misread, or the pack is not genuine.", "Scan it again; if it fails again, quarantine the pack and tell the qualified person."),
   "gs1_expiry_invalid": badInput("The expiry date in the code is not a real date."),
   // ── end pack-erp-pharma ──
+  // ── pack-erp-pharma pharmacovigilance (ADR-0544) ──
+  "pv_actor_unattributed": e(
+    "The server could not tell which person made this change, so it cannot check that two different people handled the case.",
+    "Sign in as a person (not an API key) and try again.",
+  ),
+  "pv_cancel_reason_required": e(
+    "A planned safety report submission is cancelled only with a reason.",
+    "Write why it is no longer needed, then cancel it.",
+  ),
+  "pv_case_invalid": e(
+    "This safety case was marked invalid, so it can no longer be changed or reported.",
+    "Record a new case if the report turns out to be valid.",
+  ),
+  "pv_case_locked": e(
+    "This safety case has been reviewed, so its contents are frozen.",
+    "Add what is new as a follow-up; a significant follow-up reopens the case.",
+  ),
+  "pv_case_not_reviewed": e(
+    "A safety report is submitted only after a second person has reviewed the case.",
+    "Ask a qualified person or another pharmacovigilance officer to approve the case first.",
+  ),
+  "pv_date_invalid": e(
+    "A date on this safety record is not a valid calendar date.",
+    "Enter the date as year, month and day.",
+  ),
+  "pv_day_zero_in_future": e(
+    "Day zero, or the date the reaction began, is later than today.",
+    "Enter the day the information reached your company and when the reaction began, neither in the future.",
+  ),
+  "pv_exchange_days_exceed_authority": e(
+    "The days agreed with the marketing authorisation holder are longer than the authority's own deadline for this case, so the holder could not report it in time.",
+    "Shorten the agreed days to no more than the authority's deadline.",
+  ),
+  "pv_export_needs_full_read": e(
+    "Exporting a safety report needs every field of the case, and some are hidden from your role.",
+    "Ask a pharmacovigilance officer or qualified person to export it.",
+  ),
+  "pv_export_too_many_follow_ups": e(
+    "This case has more follow-ups than one export carries, and the export does not leave any out.",
+    "Ask your administrator; the case needs to be reported in parts.",
+  ),
+  "pv_follow_up_locked": e(
+    "A follow-up already recorded is not changed.",
+    "Record a new follow-up with the corrected information.",
+  ),
+  "pv_follow_up_mismatch": e(
+    "This follow-up belongs to a different safety case.",
+    "Choose a follow-up of the same case.",
+  ),
+  "pv_four_eyes": e(
+    "The person who recorded, triaged or last changed this case cannot also approve it.",
+    "Ask a different qualified person or pharmacovigilance officer to approve it.",
+  ),
+  "pv_late_reason_required": e(
+    "This submission is past its deadline, so it is recorded with the reason it was late.",
+    "Write why the report was late (at least ten characters) and record it again.",
+  ),
+  "pv_lot_product_mismatch": e(
+    "The batch chosen is not a batch of the product on this case.",
+    "Choose a batch of the same product, or correct the product.",
+  ),
+  "pv_minimum_criteria_unmet": e(
+    "A safety case is valid only with a reporter, a patient, a product and a reaction.",
+    "Fill in the missing information before triage, or mark the case invalid.",
+  ),
+  "pv_no_submission_planned": e(
+    "A case is approved only once at least one submission is planned for it.",
+    "Plan its submission to the authority or the marketing authorisation holder, then approve.",
+  ),
+  "pv_patient_identity_not_recorded": e(
+    "When the reporter is the patient, no name or contact is stored, because the case must not identify the patient.",
+    "Leave the reporter's name and contact empty; sex and age group are enough.",
+  ),
+  "pv_recall_already_raised": e(
+    "A recall has already been raised for this quality complaint.",
+    "Open the recall linked from the case.",
+  ),
+  "pv_recall_class_required": e(
+    "A recall is raised only with its proposed class.",
+    "Choose class I, II or III, then mark the complaint as requiring a recall.",
+  ),
+  "pv_recall_needs_lot": e(
+    "A recall needs the batch the complaint is about.",
+    "Choose the batch on the case first.",
+  ),
+  "pv_recall_needs_quality_complaint": e(
+    "Only a product quality complaint can raise a recall from a safety case.",
+    "Change the case kind if this is a quality defect, or raise the recall from the recall page.",
+  ),
+  "pv_recipient_incomplete": e(
+    "The submission does not say fully who receives it.",
+    "For an authority choose which one; for a marketing authorisation holder give its name and the agreed days.",
+  ),
+  "pv_reopen_needs_follow_up": e(
+    "A reported case is reopened only by significant new information that no submission has carried yet.",
+    "Record a significant follow-up first.",
+  ),
+  "pv_submission_cancelled": e(
+    "This submission was cancelled, so it is not exported.",
+    "Export the submission that replaced it.",
+  ),
+  "pv_submission_duplicate": e(
+    "A submission to this recipient for this report is already planned.",
+    "Use the existing submission.",
+  ),
+  "pv_submission_locked": e(
+    "A submission already made is not changed, except to record the recipient's acknowledgement.",
+    "Record the acknowledgement, or plan a new submission for new information.",
+  ),
+  "pv_submissions_outstanding": e(
+    "The case is marked submitted only once every planned submission is submitted or cancelled.",
+    "Submit or cancel the remaining submissions first.",
+  ),
+  "pv_submitted_on_required": e(
+    "A submission is recorded with the day it was sent, no earlier than its clock started and no later than today.",
+    "Enter the day it was sent.",
+  ),
+  // ── end pharmacovigilance ──
 };

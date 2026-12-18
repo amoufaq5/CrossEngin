@@ -68,3 +68,5 @@ export * from "./bill-extraction.js";
 export * from "./gs1.js";
 export * from "./pharma-distribution.js";
 export * from "./pharma-scan-handler.js";
+export * from "./pharmacovigilance.js";
+export * from "./pv-icsr.js";

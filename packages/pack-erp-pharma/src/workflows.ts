@@ -13,7 +13,7 @@ interface TransitionDef {
 }
 
 /** A lifecycle whose every transition is a person's act behind `<Entity>.transition.<name>`. */
-function lifecycle(
+export function lifecycle(
   entity: string,
   stateField: string,
   initialState: string,

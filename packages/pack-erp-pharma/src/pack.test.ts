@@ -10,6 +10,7 @@ import { ERP_CORE_PACK_SLUG, buildErpCorePack } from "@crossengin/pack-erp-core"
 import { describe, expect, it } from "vitest";
 
 import { ERP_PHARMA_ENTITIES } from "./entities.js";
+import { ERP_PHARMA_PV_ENTITIES } from "./pharmacovigilance.js";
 import { ERP_PHARMA_PACK_SLUG, ERP_PHARMA_PACK_VERSION, buildErpPharmaPack } from "./pack.js";
 
 function coreRegistry(): ManifestRegistry {
@@ -52,7 +53,7 @@ describe("buildErpPharmaPack — resolved against core", () => {
     expect(result.ok).toBe(true);
   });
 
-  it("adds sixteen entities and redefines no core entity, so it can be sold to a company holding core records", async () => {
+  it("adds nineteen entities and redefines no core entity, so it can be sold to a company holding core records", async () => {
     const core = buildErpCorePack();
     const coreByName = new Map((core.entities ?? []).map((e) => [e.name, JSON.stringify(e)]));
     const m = await resolved();
@@ -62,8 +63,8 @@ describe("buildErpPharmaPack — resolved against core", () => {
       if (base === undefined) added.push(e.name);
       else expect(JSON.stringify(e)).toBe(base);
     }
-    expect(added.sort()).toEqual(ERP_PHARMA_ENTITIES.map((e) => e.name).sort());
-    expect(added).toHaveLength(16);
+    expect(added.sort()).toEqual([...ERP_PHARMA_ENTITIES, ...ERP_PHARMA_PV_ENTITIES].map((e) => e.name).sort());
+    expect(added).toHaveLength(19);
   });
 
   it("keeps every core role and adds the qualified person and regulatory affairs", async () => {
@@ -73,11 +74,14 @@ describe("buildErpPharmaPack — resolved against core", () => {
     expect(roles).toContain("regulatory_affairs");
   });
 
-  it("classifies no field it adds, so it is sellable on the shipped --store pg without an at-rest key", async () => {
+  it("classifies no field it adds phi or regulated, so it is sellable on the shipped --store pg without an at-rest key", async () => {
     const m = await resolved();
-    const own = new Set(ERP_PHARMA_ENTITIES.map((e) => e.name));
+    const own = new Set([...ERP_PHARMA_ENTITIES, ...ERP_PHARMA_PV_ENTITIES].map((e) => e.name));
     const classified = manifestClassifiedFields(m).filter((f) => own.has(f.entity));
-    expect(classified).toEqual([]);
+    // The distribution entities classify nothing; pharmacovigilance holds personal data as `pii`
+    // and identifies no patient (ADR-0544), so nothing here needs a column-encryption key.
+    expect(classified.filter((f) => !ERP_PHARMA_PV_ENTITIES.some((e) => e.name === f.entity))).toEqual([]);
+    expect(classified.filter((f) => f.classification === "phi" || f.classification === "regulated")).toEqual([]);
   });
 
   it("gives every entity it adds a permission set, and every lifecycle transition a grant", async () => {
@@ -95,12 +99,13 @@ describe("buildErpPharmaPack — resolved against core", () => {
     expect(wf?.kind === "entityLifecycle" ? wf.initialState : null).toBe("quarantine");
   });
 
-  it("declares four alerts and three track-and-trace reports", async () => {
+  it("declares five alerts and three track-and-trace reports", async () => {
     const ids = Object.keys((await resolved()).jobs ?? {}).filter((id) => id.startsWith("erp-pharma-")).sort();
     expect(ids).toEqual([
       "erp-pharma-eda-reporting",
       "erp-pharma-licence-expiry-alert",
       "erp-pharma-lot-expiry-alert",
+      "erp-pharma-pv-deadlines",
       "erp-pharma-recall-follow-up",
       "erp-pharma-registration-expiry-alert",
       "erp-pharma-rsd-reporting",
