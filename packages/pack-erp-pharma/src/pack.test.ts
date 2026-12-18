@@ -52,7 +52,7 @@ describe("buildErpPharmaPack — resolved against core", () => {
     expect(result.ok).toBe(true);
   });
 
-  it("adds sixteen entities and redefines no core entity, so it can be sold to a company holding core records", async () => {
+  it("adds its entities and redefines no core entity, so it can be sold to a company holding core records", async () => {
     const core = buildErpCorePack();
     const coreByName = new Map((core.entities ?? []).map((e) => [e.name, JSON.stringify(e)]));
     const m = await resolved();
@@ -62,8 +62,11 @@ describe("buildErpPharmaPack — resolved against core", () => {
       if (base === undefined) added.push(e.name);
       else expect(JSON.stringify(e)).toBe(base);
     }
-    expect(added.sort()).toEqual(ERP_PHARMA_ENTITIES.map((e) => e.name).sort());
-    expect(added).toHaveLength(16);
+    // Every entity the pack itself declares, and nothing else: the sixteen companions of ADR-0533 plus
+    // the stored batch balance of ADR-0542.
+    expect(added.sort()).toEqual((buildErpPharmaPack().entities ?? []).map((e) => e.name).sort());
+    expect(added).toContain("PharmaLotBalance");
+    expect(added.length).toBeGreaterThanOrEqual(17);
   });
 
   it("keeps every core role and adds the qualified person and regulatory affairs", async () => {

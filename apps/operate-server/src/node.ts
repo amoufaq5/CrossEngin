@@ -889,7 +889,20 @@ import {
   type StripeUsageSync,
 } from "./stripe-usage-sync.js";
 import { PostgresJobInvoker, buildActionRoleMap, mergeActionRoleMaps } from "./job-invoke.js";
-import { buildErpJobProviders, erpJobCoverage, type JobAccessResolver } from "./erp-job-handlers.js";
+import {
+  buildErpJobProviders,
+  erpJobCoverage,
+  unionErpJobCoverage,
+  type ErpJobCoverage,
+  type JobAccessResolver,
+} from "./erp-job-handlers.js";
+import {
+  buildTenantJobSource,
+  formatPackJobCoverage,
+  surveySellablePackJobs,
+  TENANT_JOB_WITHHELD_DETAIL,
+  type TenantJobSource,
+} from "./tenant-jobs.js";
 import { buildEinvoicing } from "./einvoice-wiring.js"; // E-invoicing (ADR-0530, ADR-0531)
 import {
   buildEcbRatesSource,
@@ -907,7 +920,7 @@ import {
   subscriptionCoverageWarrantsWarning,
   surveySubscriptionCoverage,
 } from "./entitlement-survey.js";
-import { invokeRolesByAction, isUnservableJobVerdict, type JobProducer } from "@crossengin/jobs";
+import { invokeRolesByAction, isUnservableJobVerdict, surveyManifestJobs, type JobDeclaration, type JobProducer } from "@crossengin/jobs";
 
 function firstHeader(v: string | readonly string[] | undefined): string | undefined {
   return v === undefined ? undefined : Array.isArray(v) ? v[0] : (v as string);
@@ -2505,14 +2518,36 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       })
     : null;
   // ── E-invoicing ── end
-  const erpJobs = erpJobCoverage(manifest, options.jobActorRoles, {
+  const erpJobCoverageOptions = {
     segregationOfDuties: options.segregationOfDuties,
     fxRatesSources: options.fxRatesSources,
     einvoicing: einvoicing !== null,
-  });
-  const jobsThisBinaryServes = Object.values(manifest.jobs ?? {}).filter((j) => erpJobs.handled.includes(j.id));
+  };
+  const erpJobs = erpJobCoverage(manifest, options.jobActorRoles, erpJobCoverageOptions);
+  // Which jobs run is a per-company answer (ADR-0541): a company served an industry pack, or its own
+  // design, declares jobs the deployment's manifest does not, and must get none its own manifest
+  // does not declare. Coverage is decided per manifest and memoised on the manifest object — the
+  // deployment's and the catalog's packs are each one object for the life of the process.
+  const erpJobCoverageByManifest = new WeakMap<Manifest, ErpJobCoverage>([[manifest, erpJobs]]);
+  const erpJobCoverageOf = (m: Manifest): ErpJobCoverage => {
+    let c = erpJobCoverageByManifest.get(m);
+    if (c === undefined) {
+      c = erpJobCoverage(m, options.jobActorRoles, erpJobCoverageOptions);
+      erpJobCoverageByManifest.set(m, c);
+    }
+    return c;
+  };
+  // The declaration each registered handler was registered under; set once the registry is built
+  // (far below). Until then nothing is registered, so the per-company source serves nothing — the
+  // fail-closed answer for a producer asked before the listener opens.
+  let registeredJobDeclarations: ReadonlyMap<string, JobDeclaration> = new Map();
+  // Built once the serving resolver exists; the producers below read it through these closures, and
+  // are asked only once the listener opens.
+  let tenantJobs: TenantJobSource | null = null;
+  const jobsRunningFor = (tenantId: string): Promise<readonly JobDeclaration[]> =>
+    tenantJobs === null ? Promise.resolve([]) : tenantJobs.declarationsFor(tenantId);
   if (options.emitEntityEvents && conn !== undefined) {
-    const sink = new PostgresEntityEventSink(conn, jobsThisBinaryServes, {
+    const sink = new PostgresEntityEventSink(conn, jobsRunningFor, {
       ...schemaOpt,
       // The same omission as the scheduler's, one file over and with a worse consequence, because
       // this one is on the request path: `emit` swallows every failure by contract so that a
@@ -2551,9 +2586,16 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       : systemWriteStandingReader(tenantId);
   const jobInvoker =
     options.enableJobInvoke && conn !== undefined
-      ? new PostgresJobInvoker(conn, Object.values(manifest.jobs ?? {}), {
+      ? new PostgresJobInvoker(
+          conn,
+          (tenantId) => (tenantJobs === null ? Promise.resolve([]) : tenantJobs.declaredFor(tenantId)),
+          {
           ...schemaOpt,
-          servedJobIds: () => servedJobIdsForInvoke,
+          // Per company (ADR-0541): the jobs its own served manifest runs, within what this binary serves.
+          servedJobIds: async (tenantId) => {
+            const runs = new Set(tenantJobs === null ? [] : await tenantJobs.servedIdsFor(tenantId));
+            return servedJobIdsForInvoke.filter((id) => runs.has(id));
+          },
           onError: (failure) =>
             console.error(
               `[jobs] invoke '${failure.action}' for tenant ${failure.tenantId} could not enqueue` +
@@ -3254,6 +3296,28 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     assignments: industryPackStore,
     designs: options.perTenantManifests ? manifestStore : null,
   });
+  // The jobs each company runs (ADR-0541), read by the three producers and by every handler before
+  // it does any work. One answer per company per 30 s; a pack change on this process forgets it at
+  // once, and one made on another replica is seen through the activation poller or the TTL.
+  tenantJobs = buildTenantJobSource({
+    served: (tenantId) => tenantServing.servedManifestFor(tenantId),
+    deploymentManifest: manifest,
+    catalog: industryPackCatalog,
+    handledFor: (m) => new Set(erpJobCoverageOf(m).handled),
+    registered: () => registeredJobDeclarations,
+    onWithheld: (answer) => {
+      if (answer.kind === "unservable") {
+        console.warn(`[jobs] tenant ${answer.tenantId}: no job runs for it — ${answer.reason}`);
+        return;
+      }
+      for (const w of answer.withheld) {
+        if (w.reason === "not_handled") continue;
+        console.info(
+          `[jobs] tenant ${answer.tenantId}: ${w.jobId} does not run — ${TENANT_JOB_WITHHELD_DETAIL[w.reason]}`,
+        );
+      }
+    },
+  });
   // The design diff's lineage, per company where packs are sold: a company served a pack is compared
   // against the pack, and its designs resolve against it.
   const tenantDiffLineage: DiffLineage = {
@@ -3344,6 +3408,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       },
       onChanged: (tenantId) => {
         gatewayCache?.invalidate(tenantId);
+        tenantJobs?.invalidate(tenantId);
         tenantStoreRegistry?.forgetApplication(tenantId);
       },
     });
@@ -5646,7 +5711,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         designer,
         principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
         allowedRoles: new Set(options.aiDesignRoles),
-        onActivated: (tenantId) => gatewayCache?.invalidate(tenantId),
+        onActivated: (tenantId) => {
+          gatewayCache?.invalidate(tenantId);
+          tenantJobs?.invalidate(tenantId);
+        },
         // The same lineage, ABAC layer and sealing mode the gateway cache builds with, so a
         // proposal refused here is one that cache would have refused after activation (ADR-0470).
         activationCheck: buildActivationCheck({
@@ -6790,8 +6858,36 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             .join(", ")}`,
     );
   }
+  // Every manifest this deployment can serve a company: its own, and each industry pack it sells per
+  // company (ADR-0541). A handler is provided for a job **some** of them serve; whether it runs for a
+  // given company is that company's question (`tenantJobs.admits`), asked of its own manifest by the
+  // handler before any work. One declaration per job id across them — measured identical across the
+  // eight built-in packs — because a handler is registered under one retry policy and one failure
+  // strategy; two that differ refuse the boot rather than run one company's job under another's.
+  const servableManifests: readonly Manifest[] = [
+    manifest,
+    ...[...(industryPackCatalog?.packs.values() ?? [])].map((p) => p.manifest),
+  ];
+  const servableJobs = new Map<string, JobDeclaration>();
+  for (const m of servableManifests) {
+    for (const job of Object.values(m.jobs ?? {})) {
+      const seen = servableJobs.get(job.id);
+      if (seen !== undefined && JSON.stringify(seen) !== JSON.stringify(job)) {
+        throw new Error(
+          `[jobs] job '${job.id}' is declared differently by two manifests this deployment serves (` +
+            `'${manifest.meta.slug}' and '${m.meta.slug}'); a handler is registered under one declaration, ` +
+            "so one company's runs would be governed by another's retry policy (ADR-0541)",
+        );
+      }
+      if (seen === undefined) servableJobs.set(job.id, job);
+    }
+  }
   const JOB_HANDLER_PROVIDERS: readonly JobHandlerProvider[] = buildErpJobProviders({
-    coverage: erpJobs,
+    coverage: unionErpJobCoverage(servableManifests.map(erpJobCoverageOf)),
+    admits: (tenantId, jobId) =>
+      tenantJobs === null
+        ? Promise.resolve({ kind: "not_served", reason: "the per-company job source is not built", retryable: true })
+        : tenantJobs.admits(tenantId, jobId),
     resolveAccess: resolveJobAccess,
     settings: settingsStore,
     tenantStanding: systemWriteStanding,
@@ -6840,15 +6936,31 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // shipped compose passes neither flag, so **nothing said that none of the manifest's job
   // declarations can run**, which is the one fact an operator reading this boot cannot derive.
   const jobHandlers = buildJobHandlerRegistry({
-    jobs: manifestJobs,
+    jobs: [...servableJobs.values()],
     providers: JOB_HANDLER_PROVIDERS,
     producibleEventNames,
     mountedProducers,
-    // The scheduler and the event sink are handed `jobsThisBinaryServes`, so neither enqueues a
+    // The scheduler and the event sink are handed each company's served jobs, so neither enqueues a
     // declaration nothing here serves; the invoke route is handed every declaration. Without this
     // the survey told an operator that runs were accumulating for the nine declined declarations.
     servedOnlyProducers: mountedProducers.filter((p) => p !== "invoke_route"),
   });
+  // The registry spans every servable manifest; the deployment's own line surveys the deployment's
+  // own declarations, as before, and each sold pack gets its own line below.
+  const deploymentJobSurvey = surveyManifestJobs({
+    jobs: manifestJobs,
+    handledJobIds: manifestJobs
+      .filter((j) => erpJobs.handled.includes(j.id) && jobHandlers.registry.resolve(j.id, j.trigger.kind) !== undefined)
+      .map((j) => j.id),
+    producibleEventNames,
+    mountedProducers,
+    servedOnlyProducers: mountedProducers.filter((p) => p !== "invoke_route"),
+  });
+  registeredJobDeclarations = new Map(
+    [...servableJobs.values()]
+      .filter((j) => jobHandlers.registry.resolve(j.id, j.trigger.kind) !== undefined)
+      .map((j) => [j.id, j] as const),
+  );
   // ADR-0331's rule applied to jobs: a declaration that will never run is named with the reason,
   // never passed over. Said **either way, including when nothing is served**, because "0 of 14
   // served" is the sentence the gate withheld and `servedJobIds.length > 0` withheld after it — an
@@ -6856,8 +6968,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // nothing about either.
   console.info(
     `[jobs] ${manifestJobs.length.toString()} declaration(s): ` +
-      `${jobHandlers.servedJobIds.length.toString()} served, ` +
-      `${jobHandlers.survey.unservable.length.toString()} unservable; producers mounted: ` +
+      `${deploymentJobSurvey.served.length.toString()} served, ` +
+      `${deploymentJobSurvey.unservable.length.toString()} unservable; producers mounted: ` +
       `${mountedProducers.length > 0 ? mountedProducers.join(", ") : "none"}`,
   );
   servedJobIdsForInvoke = jobHandlers.servedJobIds;
@@ -6869,9 +6981,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // job worker as `no_job_handlers` with five handlers registered, and every run the other replica
   // enqueued sat `pending` for ever. Measured live before this: `0 served … producers mounted:
   // none`, the job worker not started, the run never claimed.
-  const executableJobIds = manifestJobs
-    .filter((j) => jobHandlers.registry.resolve(j.id, j.trigger.kind) !== undefined)
-    .map((j) => j.id);
+  //
+  // Over every servable manifest (ADR-0541): a pharma company's batch-alert run is claimed by the
+  // same worker as an erp-core run, and its handler then asks whether that company runs it.
+  const executableJobIds = [...registeredJobDeclarations.keys()];
   if (executableJobIds.length > 0) {
     console.info(
       `[jobs] handlers registered, writing through the gateway as ${erpJobs.actorRoles.join("+")}: ` +
@@ -6894,7 +7007,30 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         " a run for any other would stay pending for ever with nothing to claim it",
     );
   }
-  for (const finding of jobHandlers.survey.findings) {
+  // Each pack sold per company, its own jobs, as they run for a company holding it (ADR-0541). Said
+  // where the deployment's line is, because a pack job used to run for no company and nothing said so.
+  if (industryPackCatalog !== null) {
+    const packCoverage = surveySellablePackJobs({
+      catalog: industryPackCatalog,
+      handledFor: (m) => new Set(erpJobCoverageOf(m).handled),
+      registered: registeredJobDeclarations,
+      producibleEventNames: (m) =>
+        options.emitEntityEvents
+          ? producibleEntityEventNames(m, options.eventPrefix !== null ? { eventPrefix: options.eventPrefix } : {})
+          : [],
+      mountedProducers,
+      servedOnlyProducers: mountedProducers.filter((p) => p !== "invoke_route"),
+    });
+    for (const line of formatPackJobCoverage(packCoverage)) console.info(`[jobs] ${line}`);
+    for (const c of packCoverage) {
+      for (const finding of c.survey.findings) {
+        if (isUnservableJobVerdict(finding.verdict)) {
+          console.info(`[jobs] ${c.alias}: ${finding.jobId} (${finding.verdict}): ${finding.detail}`);
+        }
+      }
+    }
+  }
+  for (const finding of deploymentJobSurvey.findings) {
     // `isUnservableJobVerdict` and never a list of verdict names. The hand-maintained
     // `handler_missing || no_producer` pair this replaces dropped `event_unproducible` **entirely**:
     // ADR-0362 created that verdict, threaded its input through two packages, and its only
@@ -6916,7 +7052,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       : new StaticTenantSource(options.scheduleTenants);
     jobScheduler = new JobScheduler({
       conn,
-      jobs: jobsThisBinaryServes,
+      // Per company (ADR-0541): the jobs its own served manifest declares and this binary runs.
+      jobs: jobsRunningFor,
       tenants,
       intervalMs: options.scheduleMs,
       ...schemaOpt,
@@ -8177,6 +8314,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // evidence the schema is gone, so the last applied store keeps serving until the new
           // application succeeds. `forget` also drops that store, which is right only for an erasure.
           tenantStoreRegistry?.forgetApplication(tenantId);
+          tenantJobs?.invalidate(tenantId);
           console.info(`[manifest-refresh] tenant ${tenantId} activated elsewhere; cache invalidated`);
         },
         onError: (err) => console.error("[manifest-refresh] poll error", err),

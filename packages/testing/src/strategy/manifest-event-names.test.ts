@@ -252,16 +252,17 @@ describe("scanPackEventFacts — the walk", () => {
       "operate-erp/government": 256,
       "operate-erp/grocery": 260,
       "operate-erp/healthcare": 256,
-      // ADR-0533: core's 243 + 16 entities x 3 verbs + 16 transition targets.
-      "operate-erp/pharma": 307,
+      // ADR-0533: core's 243 + 16 entities x 3 verbs + 16 transition targets; ADR-0542 adds one entity (3).
+      "operate-erp/pharma": 310,
       "operate-erp/retail": 251,
     });
   });
 
-  it("unions to 371 names across the eight packs", () => {
+  it("unions to 374 names across the eight packs", () => {
     const union = new Set(scan.packs.flatMap((p) => p.producibleEventNames));
-    // 307 across the seven; pharma's 64 names (16 entities x 3 + 16 targets) are its own.
-    expect(union.size).toBe(371);
+    // 307 across the seven; pharma's 67 names (17 entities x 3 + 16 targets) are its own — the
+    // seventeenth being ADR-0542's PharmaLotBalance.
+    expect(union.size).toBe(374);
   });
 
   it("merges workflows by key, so an overlay that re-keys a lifecycle takes its targets away", () => {

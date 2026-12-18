@@ -36,4 +36,7 @@ export const pharma = {
   "pharma.shipment": "Shipment",
   "pharma.quantity": "Quantity",
   "pharma.status": "Status",
+  "pharma.unitsOnHand": "Units on hand",
+  "pharma.recallHeld": "Units of the recalled batches still in our warehouses: {quantity}.",
+  "pharma.balancesUnread": "Units on hand are not shown: the stored batch balances could not be read.",
 } as const;

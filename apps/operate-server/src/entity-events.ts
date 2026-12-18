@@ -23,7 +23,8 @@ export interface PostgresEntityEventSinkOptions {
 export class PostgresEntityEventSink implements EntityEventSink {
   constructor(
     private readonly conn: PgConnection,
-    private readonly jobs: readonly JobDeclaration[],
+    /** Fixed, or asked per event's tenant (ADR-0541): a company's served manifest decides its jobs. */
+    private readonly jobs: readonly JobDeclaration[] | ((tenantId: string) => Promise<readonly JobDeclaration[]>),
     private readonly options: PostgresEntityEventSinkOptions = {},
   ) {}
 
@@ -31,6 +32,11 @@ export class PostgresEntityEventSink implements EntityEventSink {
     const now = (this.options.now ?? (() => new Date()))().toISOString();
     const schemaOpt = this.options.schema !== undefined ? { schema: this.options.schema } : {};
     try {
+      const jobs = typeof this.jobs === "function" ? await this.jobs(event.tenantId) : this.jobs;
+      if (jobs.length === 0) {
+        this.options.onEnqueue?.(event, []);
+        return;
+      }
       const enqueued = await enqueueJobsForEvent(this.conn, {
         event: {
           name: event.name,
@@ -39,7 +45,7 @@ export class PostgresEntityEventSink implements EntityEventSink {
           idempotencyKey: event.idempotencyKey,
           occurredAt: now,
         },
-        jobs: this.jobs,
+        jobs,
         now,
         ...schemaOpt,
       });

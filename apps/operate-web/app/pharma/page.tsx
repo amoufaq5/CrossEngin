@@ -16,10 +16,15 @@ import {
   expiryBucketLabel,
   expiryDashboard,
   listAll,
+  lotsByRecall,
+  onHandByLot,
+  PHARMA_LOT_BALANCE_SLUG,
   PHARMA_LOT_SLUG,
   RECALL_IMPACT_SLUG,
+  RECALL_LOT_SLUG,
   RECALL_SLUG,
   summariseRecallImpacts,
+  unitsHeld,
   type BoundedList,
 } from "@/lib/pharma";
 import { localizeDigits, tr, type MessageKey } from "@/lib/i18n";
@@ -49,6 +54,10 @@ export default function PharmaPage() {
   const [lots, setLots] = useState<BoundedList | null>(null);
   const [recalls, setRecalls] = useState<BoundedList | null>(null);
   const [impacts, setImpacts] = useState<BoundedList | null>(null);
+  const [recallLinks, setRecallLinks] = useState<BoundedList | null>(null);
+  // The stored per-batch balances (ADR-0542). Null when they could not be read — a role without
+  // them, or a deployment predating them — which costs the units columns and not the page.
+  const [balances, setBalances] = useState<BoundedList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
   const [acting, setActing] = useState<string | null>(null);
@@ -58,14 +67,18 @@ export default function PharmaPage() {
     setError(null);
     setForbidden(false);
     try {
-      const [l, r, i] = await Promise.all([
+      const [l, r, i, rl, b] = await Promise.all([
         listAll(PHARMA_LOT_SLUG, ""),
         listAll(RECALL_SLUG, ""),
         listAll(RECALL_IMPACT_SLUG, ""),
+        listAll(RECALL_LOT_SLUG, ""),
+        listAll(PHARMA_LOT_BALANCE_SLUG, "").catch(() => null),
       ]);
       setLots(l);
+      setBalances(b);
       setRecalls(r);
       setImpacts(i);
+      setRecallLinks(rl);
     } catch (e: unknown) {
       const failure = classifyRequestFailure(e);
       if (failure.kind === "role_refused") setForbidden(true);
@@ -92,7 +105,8 @@ export default function PharmaPage() {
   }
 
   const day = today();
-  const incomplete = [lots, recalls, impacts].some((x) => x !== null && !x.complete);
+  const onHand = balances === null ? null : onHandByLot(balances.records);
+  const incomplete = [lots, recalls, impacts, recallLinks, balances].some((x) => x !== null && !x.complete);
 
   return (
     <>
@@ -134,21 +148,34 @@ export default function PharmaPage() {
         )}
 
         {tab === "expiry" && lots && (
-          <ExpiryTab lots={lots.records} day={day} />
+          <ExpiryTab lots={lots.records} day={day} onHand={onHand} />
         )}
         {tab === "qa" && lots && (
           <QaTab lots={lots.records} acting={acting} onAct={(id, t) => void act(id, t)} />
         )}
         {tab === "recalls" && recalls && impacts && (
-          <RecallsTab recalls={recalls.records} impacts={impacts.records} />
+          <RecallsTab
+            recalls={recalls.records}
+            impacts={impacts.records}
+            recallLots={lotsByRecall(recallLinks?.records ?? [])}
+            onHand={onHand}
+          />
         )}
       </div>
     </>
   );
 }
 
-function ExpiryTab({ lots, day }: { lots: ReadonlyArray<Record<string, unknown>>; day: string }) {
-  const { rows, unreadable } = expiryDashboard(lots, day);
+function ExpiryTab({
+  lots,
+  day,
+  onHand,
+}: {
+  lots: ReadonlyArray<Record<string, unknown>>;
+  day: string;
+  onHand: ReadonlyMap<string, bigint> | null;
+}) {
+  const { rows, unreadable } = expiryDashboard(lots, day, onHand);
   return (
     <div>
       <p className="mb-4 text-sm text-ink-muted">
@@ -161,6 +188,7 @@ function ExpiryTab({ lots, day }: { lots: ReadonlyArray<Record<string, unknown>>
             <th className="py-2 text-right">{tr("pharma.batches")}</th>
             <th className="py-2 text-right">{tr("pharma.released")}</th>
             <th className="py-2 text-right">{tr("pharma.inQuarantine")}</th>
+            {onHand !== null && <th className="py-2 text-right">{tr("pharma.unitsOnHand")}</th>}
           </tr>
         </thead>
         <tbody>
@@ -170,6 +198,7 @@ function ExpiryTab({ lots, day }: { lots: ReadonlyArray<Record<string, unknown>>
               <td className="py-2 text-right">{n(r.lots)}</td>
               <td className="py-2 text-right">{n(r.released)}</td>
               <td className="py-2 text-right">{n(r.quarantine)}</td>
+              {r.units !== null && <td className="py-2 text-right">{localizeDigits(r.units)}</td>}
             </tr>
           ))}
         </tbody>
@@ -177,6 +206,7 @@ function ExpiryTab({ lots, day }: { lots: ReadonlyArray<Record<string, unknown>>
       {unreadable > 0 && (
         <p className="mt-3 text-xs text-ink-faint">{tr("pharma.unreadableExpiry", { count: unreadable })}</p>
       )}
+      {onHand === null && <p className="mt-3 text-xs text-ink-faint">{tr("pharma.balancesUnread")}</p>}
       <p className="mt-4 text-sm">
         <Link className="text-brand-700 underline" href={`/e/${PHARMA_LOT_SLUG}`}>
           {tr("pharma.allBatches")}
@@ -255,9 +285,13 @@ function QaTab({
 function RecallsTab({
   recalls,
   impacts,
+  recallLots,
+  onHand,
 }: {
   recalls: ReadonlyArray<Record<string, unknown>>;
   impacts: ReadonlyArray<Record<string, unknown>>;
+  recallLots: ReadonlyMap<string, readonly string[]>;
+  onHand: ReadonlyMap<string, bigint> | null;
 }) {
   if (recalls.length === 0) return <p className="text-sm text-ink-muted">{tr("pharma.noRecall")}</p>;
   return (
@@ -276,6 +310,11 @@ function RecallsTab({
               <span className="text-xs text-ink-faint">{str(r, "recall_class").replace("_", " ")}</span>
             </div>
             <p className="mb-3 text-sm text-ink-muted">{str(r, "reason")}</p>
+            {onHand !== null && recallLots.has(id) && (
+              <p className="mb-2 text-sm">
+                {tr("pharma.recallHeld", { quantity: localizeDigits(unitsHeld(recallLots.get(id) ?? [], onHand)) })}
+              </p>
+            )}
             {rows.length === 0 ? (
               <p className="text-sm text-ink-muted">
                 {str(r, "state") === "draft" ? tr("pharma.recallDraftNoImpacts") : tr("pharma.recallNoCustomer")}

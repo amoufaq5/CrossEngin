@@ -177,6 +177,35 @@ describe("PostgresJobInvoker served gating and enqueue failures (ADR-0469)", () 
   });
 });
 
+describe("PostgresJobInvoker per company (ADR-0541)", () => {
+  it("matches the invoking tenant's own jobs and asks its served set by tenant", async () => {
+    const calls: Call[] = [];
+    const askedJobs: string[] = [];
+    const askedServed: string[] = [];
+    const invoker = new PostgresJobInvoker(
+      mockConn(calls),
+      async (tenantId) => {
+        askedJobs.push(tenantId);
+        return tenantId === TENANT ? [reindexJob] : [];
+      },
+      {
+        now: NOW,
+        servedJobIds: async (tenantId) => {
+          askedServed.push(tenantId);
+          return tenantId === TENANT ? ["reindex-catalog"] : [];
+        },
+        onError: unexpectedError,
+      },
+    );
+    expect((await invoker.invoke({ tenantId: TENANT, action: "reindex-catalog", data: {} })).kind).toBe("enqueued");
+    const other = "00000000-0000-4000-8000-000000000002";
+    expect(await invoker.invoke({ tenantId: other, action: "reindex-catalog", data: {} })).toEqual({ kind: "no_listener" });
+    expect(askedJobs).toEqual([TENANT, other]);
+    expect(askedServed).toEqual([TENANT, other]);
+    expect(inserts(calls).every((c) => c.params?.[0] === TENANT)).toBe(true);
+  });
+});
+
 describe("buildActionRoleMap", () => {
   it("parses action:role specs, accumulating roles per action", () => {
     const map = buildActionRoleMap([

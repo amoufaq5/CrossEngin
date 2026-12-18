@@ -80,8 +80,13 @@ export interface SchedulerTickResult {
 
 export interface JobSchedulerOptions {
   readonly conn: PgConnection;
-  /** The manifest's job declarations; only `scheduled`-trigger jobs are enqueued (the rest ignored). */
-  readonly jobs: readonly JobDeclaration[];
+  /**
+   * The job declarations to enqueue; only `scheduled`-trigger jobs are enqueued (the rest ignored).
+   * A function is asked **per tenant** each tick (ADR-0541): a company served an industry pack, or its
+   * own design, declares jobs the deployment's manifest does not, and must not get jobs its own
+   * manifest does not declare.
+   */
+  readonly jobs: readonly JobDeclaration[] | ((tenantId: string) => Promise<readonly JobDeclaration[]>);
   readonly tenants: TenantSource;
   readonly intervalMs: number;
   readonly schema?: string;
@@ -131,8 +136,13 @@ export class JobScheduler {
     }
     for (const tenantId of tenantIds) {
       try {
+        const jobs = typeof this.opts.jobs === "function" ? await this.opts.jobs(tenantId) : this.opts.jobs;
+        if (jobs.length === 0) {
+          this.opts.onTick?.({ tenantId, enqueued: [] });
+          continue;
+        }
         const enqueued = await enqueueScheduledJobs(this.opts.conn, {
-          jobs: this.opts.jobs,
+          jobs,
           tenantId,
           now,
           ...schemaOpt,

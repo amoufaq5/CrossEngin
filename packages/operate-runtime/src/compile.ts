@@ -132,6 +132,15 @@ import {
 } from "./inventory.js";
 import { custodyLocationGuard, stockMovementTraceGuard, stockTraceShape } from "./stock-trace.js";
 import { pharmaDistributionEffects, pharmaDistributionGuards, pharmaDistributionWired } from "./pharma-distribution.js";
+import { pharmaLotBalanceEffect, pharmaLotBalanceWired, pharmaStockLevelGuard } from "./pharma-lot-balance.js";
+import {
+  buildPharmaLotBalanceRebuildHandler,
+  buildPharmaLotBalanceReconcileHandler,
+  PHARMA_LOT_BALANCE_REBUILD_OPERATION_ID,
+  PHARMA_LOT_BALANCE_REBUILD_PATH_SEGMENTS,
+  PHARMA_LOT_BALANCE_RECONCILE_OPERATION_ID,
+  PHARMA_LOT_BALANCE_RECONCILE_PATH_SEGMENTS,
+} from "./pharma-lot-balance-handler.js";
 import { buildPharmaScanHandler, PHARMA_SCAN_OPERATION_ID, PHARMA_SCAN_PATH_SEGMENTS } from "./pharma-scan-handler.js";
 import {
   buildOpenApiHandler,
@@ -735,7 +744,13 @@ function defaultWriteGuards(
   }
   // ── pack-erp-pharma (ADR-0533) ── Good Distribution Practice over the pack's companions: last, so
   // a write the core rules refuse (a locked document, a movement with no lot) answers that first.
-  if (pharmaDistributionWired(manifest)) guards.push(...pharmaDistributionGuards(clock !== undefined ? { clock } : {}));
+  if (pharmaDistributionWired(manifest)) {
+    // ADR-0542: where the manifest keeps the stored batch balance, the guards read it, and a stock
+    // level set by hand for a pharmaceutical item — the one batchless path left — is refused.
+    const storedLotBalances = pharmaLotBalanceWired(manifest);
+    guards.push(...pharmaDistributionGuards({ ...(clock !== undefined ? { clock } : {}), storedLotBalances }));
+    if (storedLotBalances) guards.push(pharmaStockLevelGuard());
+  }
   // ── end pack-erp-pharma ──
   return guards;
 }
@@ -1380,6 +1395,8 @@ function defaultWriteEffectsWithStamps(
   // ── pack-erp-pharma (ADR-0533) ── a recall marks its batches and lists who received them; an
   // assessed excursion moves its batches' QA status.
   if (pharmaDistributionWired(manifest)) effects.push(...pharmaDistributionEffects(clockOpt));
+  // ADR-0542: the stored batch balance, kept in the write's own transaction under the batch's lock.
+  if (pharmaLotBalanceWired(manifest)) effects.push(pharmaLotBalanceEffect(clockOpt));
   // ── end pack-erp-pharma ──
   return { effects, stamps };
 }
@@ -1979,6 +1996,20 @@ export function compileOperateServer(
       PHARMA_SCAN_OPERATION_ID,
       gate(buildPharmaScanHandler({ store, permissions: ctx.permissions, roles, principalRoles: options.principalRoles }), "read"),
     );
+    // ADR-0542: the stored batch balance checked against the derived one, and rebuilt from it.
+    if (pharmaLotBalanceWired(manifest)) {
+      const balanceCtx = {
+        store,
+        permissions: ctx.permissions,
+        roles,
+        principalRoles: options.principalRoles,
+        ...(options.clock !== undefined ? { clock: options.clock } : {}),
+      };
+      routes.register(literalRoute(PHARMA_LOT_BALANCE_RECONCILE_OPERATION_ID, "GET", [...PHARMA_LOT_BALANCE_RECONCILE_PATH_SEGMENTS]));
+      handlers.register(PHARMA_LOT_BALANCE_RECONCILE_OPERATION_ID, gate(buildPharmaLotBalanceReconcileHandler(balanceCtx), "read"));
+      routes.register(literalRoute(PHARMA_LOT_BALANCE_REBUILD_OPERATION_ID, "POST", [...PHARMA_LOT_BALANCE_REBUILD_PATH_SEGMENTS]));
+      handlers.register(PHARMA_LOT_BALANCE_REBUILD_OPERATION_ID, gate(buildPharmaLotBalanceRebuildHandler(balanceCtx), "write"));
+    }
   }
   // ── end pack-erp-pharma ──
 

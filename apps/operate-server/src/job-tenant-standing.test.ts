@@ -53,7 +53,10 @@ describe("the job worker serves every registered handler, not only the produced 
   it("gates the job engine and its claim scope on the registry, and the admission refusal with them", async () => {
     const { readFile } = await import("node:fs/promises");
     const src = await readFile(new URL("./node.ts", import.meta.url), "utf8");
-    expect(src).toMatch(/const executableJobIds = manifestJobs\s*\.filter\(\(j\) => jobHandlers\.registry\.resolve\(j\.id, j\.trigger\.kind\) !== undefined\)/);
+    // Since ADR-0541 the set is every servable manifest's declarations (a per-company pack's too),
+    // still filtered on the registry, so the property this fences is unchanged.
+    expect(src).toMatch(/registeredJobDeclarations = new Map\(\s*\[\.\.\.servableJobs\.values\(\)\]\s*\.filter\(\(j\) => jobHandlers\.registry\.resolve\(j\.id, j\.trigger\.kind\) !== undefined\)/);
+    expect(src).toContain("const executableJobIds = [...registeredJobDeclarations.keys()];");
     expect(src).toContain("jobServes: { jobIds: executableJobIds }");
     expect(src).not.toContain("jobServes: { jobIds: jobHandlers.servedJobIds }");
     expect(src).toMatch(/\.\.\.\(executableJobIds\.length > 0\s*\?\s*\{\s*jobEngine: new PostgresJobRunEngine/);

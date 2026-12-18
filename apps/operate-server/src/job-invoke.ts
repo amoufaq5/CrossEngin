@@ -50,8 +50,10 @@ export interface PostgresJobInvokerOptions {
    *
    * A thunk, read on each invocation, because the serving binary builds this invoker before the
    * handler registry it is read from; requests arrive only once the listener opens, after both.
+   * Given the invoking tenant (ADR-0541), because which jobs run is a per-company answer once a
+   * company can be served an industry pack or its own design.
    */
-  readonly servedJobIds: () => readonly string[];
+  readonly servedJobIds: (tenantId: string) => readonly string[] | Promise<readonly string[]>;
   /**
    * The enqueue statement threw. Required: the route answers `503 job_queue_unavailable` with a fixed
    * body, so this is the only place the cause, the run ids that were being written and the remedy
@@ -92,7 +94,8 @@ export const JOB_INVOKE_ENQUEUE_REMEDY =
 export class PostgresJobInvoker implements JobInvoker {
   constructor(
     private readonly conn: PgConnection,
-    private readonly jobs: readonly JobDeclaration[],
+    /** Fixed, or asked per invoking tenant (ADR-0541): a company's served manifest decides its jobs. */
+    private readonly jobs: readonly JobDeclaration[] | ((tenantId: string) => Promise<readonly JobDeclaration[]>),
     private readonly options: PostgresJobInvokerOptions,
   ) {}
 
@@ -103,14 +106,15 @@ export class PostgresJobInvoker implements JobInvoker {
       data: request.data,
       ...(request.idempotencyKey !== undefined ? { idempotencyKey: request.idempotencyKey } : {}),
     };
-    const served = new Set(this.options.servedJobIds());
-    const matching = planUserInvokedJobRuns(invocation, this.jobs);
+    const served = new Set(await this.options.servedJobIds(request.tenantId));
+    const jobs = typeof this.jobs === "function" ? await this.jobs(request.tenantId) : this.jobs;
+    const matching = planUserInvokedJobRuns(invocation, jobs);
     if (matching.length === 0) return { kind: "no_listener" };
     const servedPlan = matching.filter((p) => served.has(p.jobId));
     const unservedJobIds = matching.filter((p) => !served.has(p.jobId)).map((p) => p.jobId);
     if (servedPlan.length === 0) return { kind: "not_served", jobIds: unservedJobIds };
 
-    const servedJobs = this.jobs.filter((j) => served.has(j.id));
+    const servedJobs = jobs.filter((j) => served.has(j.id));
     const now = (this.options.now ?? (() => new Date()))().toISOString();
     const schemaOpt = this.options.schema !== undefined ? { schema: this.options.schema } : {};
     try {

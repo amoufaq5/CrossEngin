@@ -1059,7 +1059,7 @@ describe("the job survey is unconditional, derived, and total over its own vocab
     // drop out of the boot line. The two-member list it replaces dropped `event_unproducible`
     // entirely: ADR-0362 created that verdict and threaded its input through two packages, and its
     // only appearance in this file was a comment — ADR-0288's maintained list, wrong a fifth time.
-    const at = src.indexOf("for (const finding of jobHandlers.survey.findings)");
+    const at = src.indexOf("for (const finding of deploymentJobSurvey.findings)");
     expect(at, "the findings loop").toBeGreaterThan(-1);
     const span = src.slice(at, src.indexOf("\n  }", at));
     expect(span, "the disposition predicate").toContain("isUnservableJobVerdict(finding.verdict)");
@@ -1078,7 +1078,7 @@ describe("the job survey is unconditional, derived, and total over its own vocab
     // between the registry call and this line opens a condition.
     const head = src.slice(src.indexOf("buildJobHandlerRegistry("), at);
     expect(head, "no condition between the survey and its boot line").not.toContain("if (");
-    expect(src.slice(at, at + 400), "the served count").toContain("servedJobIds.length");
+    expect(src.slice(at, at + 400), "the served count").toContain("deploymentJobSurvey.served.length");
     expect(src.slice(at, at + 400), "the unservable count").toContain("unservable.length");
     expect(src.slice(at, at + 400), "the mounted producer set").toContain("mountedProducers");
   });
@@ -1093,26 +1093,39 @@ describe("the job producers enqueue only what this binary handles", () => {
    */
   const src = stripComments(readFileSync(resolve(import.meta.dirname, "./node.ts"), "utf8"));
 
-  it("derives the served set from the manifest and --job-actor-role, before either producer is built", () => {
-    const decl = src.indexOf("const erpJobs = erpJobCoverage(manifest, options.jobActorRoles, {");
-    const filtered = src.indexOf("const jobsThisBinaryServes =");
+  it("derives each company's served set from its own manifest and --job-actor-role, before either producer is built (ADR-0541)", () => {
+    const opts = src.indexOf("const erpJobCoverageOptions = {");
+    const decl = src.indexOf("const erpJobs = erpJobCoverage(manifest, options.jobActorRoles, erpJobCoverageOptions);");
+    const perCompany = src.indexOf("const jobsRunningFor = (tenantId: string)");
     const sink = src.indexOf("new PostgresEntityEventSink(");
-    expect(decl, "the coverage").toBeGreaterThan(-1);
-    expect(filtered, "the filtered declaration list").toBeGreaterThan(decl);
-    expect(sink, "the event sink after the filter").toBeGreaterThan(filtered);
-    expect(src.slice(filtered, filtered + 200)).toContain("erpJobs.handled.includes(j.id)");
+    expect(opts, "the coverage options").toBeGreaterThan(-1);
+    expect(decl, "the deployment's coverage").toBeGreaterThan(opts);
+    expect(perCompany, "the per-company declaration list").toBeGreaterThan(decl);
+    expect(sink, "the event sink after it").toBeGreaterThan(perCompany);
+    expect(src.slice(perCompany, perCompany + 200)).toContain("tenantJobs.declarationsFor(tenantId)");
     // The coverage is told about --segregation-of-duties, which decides whether a job may draft a
-    // record that a person could never approve.
-    expect(src.slice(decl, filtered)).toContain("segregationOfDuties: options.segregationOfDuties");
+    // record that a person could never approve — under every manifest a company can be served.
+    expect(src.slice(opts, decl)).toContain("segregationOfDuties: options.segregationOfDuties");
+    const source = src.indexOf("tenantJobs = buildTenantJobSource({");
+    expect(source, "the per-company source").toBeGreaterThan(-1);
+    expect(src.slice(source, source + 400)).toContain("handledFor: (m) => new Set(erpJobCoverageOf(m).handled)");
   });
 
-  it("hands both producers the filtered list and neither the whole manifest's", () => {
-    expect(src).toContain("new PostgresEntityEventSink(conn, jobsThisBinaryServes,");
+  it("hands both producers each company's list and neither the whole manifest's", () => {
+    expect(src).toContain("new PostgresEntityEventSink(conn, jobsRunningFor,");
     const scheduler = src.indexOf("jobScheduler = new JobScheduler({");
     expect(scheduler, "the scheduler").toBeGreaterThan(-1);
     const literal = src.slice(scheduler, src.indexOf("});", scheduler));
-    expect(literal, "the scheduler's job list").toContain("jobs: jobsThisBinaryServes");
+    expect(literal, "the scheduler's job list").toContain("jobs: jobsRunningFor");
     expect(literal).not.toContain("jobs: manifestJobs");
+  });
+
+  it("asks each company's admission before a handler does any work", () => {
+    const at = src.indexOf("const JOB_HANDLER_PROVIDERS: readonly JobHandlerProvider[] = buildErpJobProviders({");
+    expect(at).toBeGreaterThan(-1);
+    const literal = src.slice(at, src.indexOf("});", at));
+    expect(literal).toContain("coverage: unionErpJobCoverage(servableManifests.map(erpJobCoverageOf))");
+    expect(literal).toContain("tenantJobs.admits(tenantId, jobId)");
   });
 
   it("tells the survey which producers were narrowed, so it does not say runs accumulate for the declined", () => {
