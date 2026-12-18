@@ -40,6 +40,7 @@ import {
   tryValidateManifest,
   type Manifest,
 } from "@crossengin/kernel/manifest";
+import { MONEY_CURRENCY_FIELD, moneyFieldIndexFromManifest } from "@crossengin/operate-runtime";
 import {
   buildRevisionUserPrompt,
   formatRevisionRemoval,
@@ -270,9 +271,14 @@ export const DESIGN_EXAMPLE_MANIFEST: Record<string, unknown> = {
         // sees the two lined up.
         { name: "status", type: { kind: "enum", values: ["open", "in_progress", "closed"] } },
         { name: "customer", type: { kind: "reference", target: "Customer" }, required: true },
+        // A money amount carries the `money` marker (ADR-0528): stored to three decimals so a fils
+        // fits, one digit of precision more than a two-decimal amount, and held to its own
+        // currency's minor unit by the server. `transaction` reads the currency from the record's
+        // own `currency` field, which is why the example declares one beside it (ADR-0535).
+        { name: "currency", type: { kind: "text", maxLength: 3 } },
         {
           name: "quoted_price",
-          type: { kind: "decimal", precision: 12, scale: 2 },
+          type: { kind: "decimal", precision: 13, scale: 3, money: "transaction" },
           classification: "commercial_sensitive",
         },
       ],
@@ -447,7 +453,8 @@ export function buildDesignSystemPrompt(opts: {
     '- meta: { name, slug (kebab-case path like "generated/field-service"), version (semver like "0.1.0"), description? }.',
     '- entities: array of { name (PascalCase), fields (at least 1), traits? }. Give every entity the "auditable" trait.',
     "- Each field: { name (snake_case), type, required?, classification? }.",
-    "- Field type kinds: text {maxLength?}, long_text, integer {min?, max?}, decimal {precision, scale}, boolean, date, datetime, uuid, enum {values: [...]}, reference {target: EntityName}, json, email, phone, url, currency_amount.",
+    "- Field type kinds: text {maxLength?}, long_text, integer {min?, max?}, decimal {precision, scale, money?}, boolean, date, datetime, uuid, enum {values: [...]}, reference {target: EntityName}, json, email, phone, url, currency_amount.",
+    '- A money amount (price, cost, fee, total, payment) is a decimal at scale 3 with a money marker, e.g. { kind: "decimal", precision: 15, scale: 3, money: "transaction" }: scale 3 so a fils fits, precision one more than a two-decimal amount would need. "transaction" reads the record\'s own currency — declare a field named currency ({ kind: "text", maxLength: 3 }) on the entity, or on the document a line references; "functional" is the company\'s own currency and needs none. Quantities, rates and percentages carry no marker.',
     '- Classify sensitive fields: "pii" (emails, names, addresses), "phi" (health data), "commercial_sensitive" (costs, margins, prices), "regulated". Any "phi"/"regulated" field REQUIRES its entity to carry the "auditable" trait.',
     "- Give EVERY classified field a field grant, or no role can read it: permissions.<Entity>.fields = { <field_name>: { read: { roles: [...] }, update: { roles: [...] }, create?: { roles: [...] } } }.",
     "- Field grant rules: each arm's roles must also appear in the entity's grant for the same operation; every update role must also be a read role; create (who may set it on a new record; absent means update) may name roles that cannot read it; on a required field, create (or update) must name every role the entity's create grant names.",
@@ -522,6 +529,33 @@ export function parentLineageIssues(
         `entity ${entity.name} is already declared by ${parent.slug}: rename it, or set overrides: true to replace the inherited definition deliberately`,
       );
     }
+  }
+  return issues;
+}
+
+/**
+ * Why a design's `money` markers cannot mean what they say, or `[]` (ADR-0535).
+ *
+ * `money: "transaction"` says an amount is in the record's own currency, which the server reads from
+ * a field named `currency` on the entity or, for a line, on the document a reference names
+ * (`moneyFieldIndexFromManifest`). An entity marking a field `transaction` with neither has no
+ * currency to read, so the minor-unit guard falls back to two places for every value — a KWD fils
+ * amount refused and the marker meaning nothing. That is decidable from the manifest alone and the
+ * model can correct it, so it is a corrective retry like any other content failure.
+ *
+ * Deliberately **not** checked: a two-decimal `decimal` that "looks like" money. The marker is read
+ * and never guessed from a field's name (ADR-0528), a false positive here costs the whole design
+ * (three attempts and the design refused) over a percentage or a unit price, and a false negative
+ * costs a 422 on a sub-cent value that a revision (ADR-0493) can mark. The prompt and the worked
+ * example are what teach the marker.
+ */
+export function moneyMarkerIssues(manifest: Manifest): readonly string[] {
+  const issues: string[] = [];
+  for (const [entity, fields] of moneyFieldIndexFromManifest(manifest)) {
+    if (fields.transaction.length === 0 || fields.ownCurrency || fields.parents.length > 0) continue;
+    issues.push(
+      `${entity}: ${fields.transaction.join(", ")} ${fields.transaction.length === 1 ? "is" : "are"} money: "transaction", but ${entity} has no field named ${MONEY_CURRENCY_FIELD} and references no entity that has one, so the amount has no currency — add { "name": "${MONEY_CURRENCY_FIELD}", "type": { "kind": "text", "maxLength": 3 } } to ${entity}, or mark the field money: "functional" if it is in the company's own currency`,
+    );
   }
   return issues;
 }
@@ -1237,6 +1271,19 @@ export async function designManifest(opts: {
       const result = tryValidateManifest(manifest);
       // After validation, so the removal check runs on a manifest the platform accepts and a
       // corrective message about removals is never mixed with one about broken references.
+      const moneyIssues = result.ok ? moneyMarkerIssues(manifest) : [];
+      if (moneyIssues.length > 0) {
+        record(
+          "cross_validation_failed",
+          moneyIssues.slice(0, MAX_FEEDBACK_ISSUES),
+          text.length,
+          classified.shape,
+          classified.wrapper,
+        );
+        messages.push({ role: "assistant", content: truncate(text, MAX_ASSISTANT_ECHO_CHARS) });
+        messages.push({ role: "user", content: correctiveMessage(issues) });
+        continue;
+      }
       const removals =
         result.ok && revision !== undefined && revisionBase !== null && !revision.allowRemovals
           ? revisionRemovals(revisionBase, manifest)

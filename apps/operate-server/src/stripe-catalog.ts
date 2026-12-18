@@ -1,7 +1,9 @@
 /**
  * `operate-server stripe-catalog` — creates the Stripe objects the module catalog describes (ADR-0526):
  * one product per module and one for AI overage, the thirty listed module × band × interval prices,
- * the two metered AI overage prices and their Billing Meter, and the non-profit coupon.
+ * the two metered AI overage prices and their Billing Meter, and the catalog's coupons — the
+ * non-profit one and, since ADR-0536, the product-limited ones such as the Pharma CRM's first month
+ * free.
  *
  * Idempotent by construction rather than by care: a product and a coupon carry an id this command
  * chooses, a price carries a lookup key, and each is read before it is created, so a second run
@@ -13,13 +15,21 @@
  * Quoted bands are written per company and are not created here; `deploy/README.md` says how a
  * quoted price names its module and cap so the webhook can read it.
  */
-import { StripeClient, type FetchLike, type StripeMeterSummary, type StripePriceSummary } from "@crossengin/billing-stripe";
+import {
+  StripeClient,
+  type CreateCouponInput,
+  type FetchLike,
+  type StripeCouponSummary,
+  type StripeMeterSummary,
+  type StripePriceSummary,
+} from "@crossengin/billing-stripe";
 import {
   ACCEPTED_MODULE_CATALOG,
   AI_OVERAGE_METER_EVENT_NAME,
   BILLING_INTERVALS,
   buildPlanCatalog,
   type BillingInterval,
+  type CatalogCoupon,
   type ModuleCatalog,
 } from "@crossengin/operate-runtime";
 
@@ -40,8 +50,8 @@ export interface StripeCatalogClient {
     readonly nickname?: string;
     readonly metadata?: Readonly<Record<string, string>>;
   }): Promise<StripePriceSummary>;
-  retrieveCoupon(id: string): Promise<{ readonly id: string; readonly percentOff: number | null } | null>;
-  createCoupon(input: { readonly id: string; readonly name: string; readonly percentOff: number }): Promise<void>;
+  retrieveCoupon(id: string): Promise<StripeCouponSummary | null>;
+  createCoupon(input: CreateCouponInput): Promise<void>;
   listMeters(): Promise<readonly StripeMeterSummary[]>;
   createMeter(input: { readonly displayName: string; readonly eventName: string }): Promise<StripeMeterSummary>;
 }
@@ -186,22 +196,81 @@ export async function setUpStripeCatalog(
     add({ kind: "price", key: w.lookupKey, state: "created", detail: created.id });
   }
 
-  const coupon = catalog.nonProfitCoupon;
-  const found = await client.retrieveCoupon(coupon.id);
-  if (found !== null) {
-    add(
-      found.percentOff === coupon.percentOff
-        ? { kind: "coupon", key: coupon.id, state: "exists", detail: null }
-        : { kind: "coupon", key: coupon.id, state: "mismatch", detail: `percent off ${String(found.percentOff)} ≠ ${coupon.percentOff.toString()}` },
-    );
-  } else if (opts.apply) {
-    await client.createCoupon({ id: coupon.id, name: `Non-profit ${coupon.percentOff.toString()}% off`, percentOff: coupon.percentOff });
-    add({ kind: "coupon", key: coupon.id, state: "created", detail: null });
-  } else {
-    add({ kind: "coupon", key: coupon.id, state: "would_create", detail: `${coupon.percentOff.toString()}% off, forever` });
+  for (const coupon of catalog.coupons) {
+    const products = catalog.couponProductIds(coupon);
+    const found = await client.retrieveCoupon(coupon.id);
+    if (found !== null) {
+      const differences = couponDifferences(found, coupon, products);
+      add(
+        differences.length === 0
+          ? { kind: "coupon", key: coupon.id, state: "exists", detail: null }
+          : { kind: "coupon", key: coupon.id, state: "mismatch", detail: differences.join(", ") },
+      );
+    } else if (opts.apply) {
+      await client.createCoupon({
+        id: coupon.id,
+        name: coupon.name,
+        percentOff: coupon.percentOff,
+        duration: coupon.duration,
+        ...(coupon.durationInMonths !== undefined ? { durationInMonths: coupon.durationInMonths } : {}),
+        ...(products !== null ? { appliesToProducts: products } : {}),
+        ...(Object.keys(coupon.metadata).length > 0 ? { metadata: coupon.metadata } : {}),
+      });
+      add({ kind: "coupon", key: coupon.id, state: "created", detail: null });
+    } else {
+      add({ kind: "coupon", key: coupon.id, state: "would_create", detail: describeCoupon(coupon, products) });
+    }
   }
 
   return { applied: opts.apply, actions, ok: actions.every((a) => a.state !== "mismatch") };
+}
+
+/** What a coupon gives, as the plan prints it: `100% off, once, on crossengin_crm_pharma`. */
+function describeCoupon(coupon: CatalogCoupon, products: readonly string[] | null): string {
+  const duration =
+    coupon.duration === "repeating" ? `for ${String(coupon.durationInMonths)} months` : coupon.duration;
+  return `${coupon.percentOff.toString()}% off, ${duration}${products === null ? "" : `, on ${products.join(" ")}`}`;
+}
+
+/**
+ * How a coupon Stripe holds differs from the catalog's, or `[]` (ADR-0536). Every term that decides
+ * what a customer is charged is compared — the percentage, the duration and its months, and the
+ * products it is limited to (as a set; null and a list are different answers, because an unrestricted
+ * coupon discounts the ERP lines on a subscription too) — and so is every metadata key the catalog
+ * declares. A difference is **reported and never repaired**: Stripe cannot change a coupon's terms,
+ * and the only remedy for wrong terms is a new id, which is a pricing decision. Name and metadata keys
+ * the catalog does not declare are not compared, because both are editable in the Stripe dashboard and
+ * an annotation there is not a wrong coupon.
+ */
+export function couponDifferences(
+  found: StripeCouponSummary,
+  coupon: CatalogCoupon,
+  products: readonly string[] | null,
+): readonly string[] {
+  const differences: string[] = [];
+  if (found.percentOff !== coupon.percentOff) {
+    differences.push(`percent off ${String(found.percentOff)} ≠ ${coupon.percentOff.toString()}`);
+  }
+  if (found.duration !== coupon.duration) differences.push(`duration ${String(found.duration)} ≠ ${coupon.duration}`);
+  const months = coupon.durationInMonths ?? null;
+  if (found.durationInMonths !== months) {
+    differences.push(`duration in months ${String(found.durationInMonths)} ≠ ${String(months)}`);
+  }
+  const sameProducts =
+    found.appliesToProducts === null || products === null
+      ? found.appliesToProducts === products
+      : found.appliesToProducts.length === products.length &&
+        [...found.appliesToProducts].sort().join(" ") === [...products].sort().join(" ");
+  if (!sameProducts) {
+    const shown = (p: readonly string[] | null): string => (p === null ? "every product" : p.join(" "));
+    differences.push(`applies to ${shown(found.appliesToProducts)} ≠ ${shown(products)}`);
+  }
+  for (const [key, value] of Object.entries(coupon.metadata)) {
+    if (found.metadata[key] !== value) {
+      differences.push(`metadata ${key} ${JSON.stringify(found.metadata[key] ?? null)} ≠ ${JSON.stringify(value)}`);
+    }
+  }
+  return differences;
 }
 
 export function formatCatalogSetupReport(report: CatalogSetupReport): string {
@@ -214,7 +283,7 @@ export function formatCatalogSetupReport(report: CatalogSetupReport): string {
   const head = report.applied ? "stripe-catalog --apply" : "stripe-catalog (plan only; pass --apply to create)";
   const tail = report.ok
     ? ""
-    : "\nA mismatched object was left alone: a Stripe price's amount cannot be changed. Archive it and run again, or keep it deliberately.";
+    : "\nA mismatched object was left alone: a Stripe price's amount and a coupon's terms cannot be changed. Archive the price and run again, delete the coupon or give the catalog's coupon a new id, or keep it deliberately.";
   return `${head}: ${summary}\n${lines.join("\n")}${tail}\n`;
 }
 
@@ -260,8 +329,9 @@ Reads the Stripe secret key from STRIPE_API_KEY (or STRIPE_SECRET_KEY; if both a
 agree), never from argv. Without --apply it reads Stripe and says what it would create. With it, it
 creates the three module products, the AI overage product, the thirty listed module x band x
 interval prices (annual at ten months' price), the two metered AI overage prices and their Billing
-Meter, and the non-profit coupon. A second run creates nothing. A price that exists with another
-amount is reported and left alone. --plan-catalog reads a document's modules section instead of the
+Meter, and the catalog's coupons (the non-profit one and the Pharma CRM's first month free, which is
+limited to the CRM product). A second run creates nothing. A price that exists with another amount,
+or a coupon with other terms, products or declared metadata, is reported and left alone. --plan-catalog reads a document's modules section instead of the
 built-in accepted catalog. STRIPE_API_BASE_URL points the command at another Stripe-compatible API
 (https, or http on loopback only). Exit 0 when everything matches, 1 on a mismatch or a failure.
 `;

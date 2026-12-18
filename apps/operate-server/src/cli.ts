@@ -4067,6 +4067,7 @@ Subcommands (each takes --help):
   replay               Re-derive each subsystem's projections from its log and report drift
   rekey                Move one tenant's at-rest column key to a fresh random data key
   backfill-bill-withholding  Stamp legacy bills' withholding from their posted -GL entries
+  fx-backfill          Record the ECB's reference rates for past dates, as the daily refresh would
   set-credential       Set a user's login password (the bootstrap path; no mail channel)
   ai-pseudonym-lookup  Name the tenant an AI provider's report means by its ctp_ pseudonym
   stripe-catalog       Create the Stripe products and prices module billing reads (STRIPE_API_KEY)

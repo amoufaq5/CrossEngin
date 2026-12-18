@@ -88,6 +88,55 @@ export interface StripePriceSummary {
   readonly active: boolean;
 }
 
+/** The coupon durations Stripe offers. */
+export const STRIPE_COUPON_DURATIONS = ["once", "repeating", "forever"] as const;
+export type StripeCouponDuration = (typeof STRIPE_COUPON_DURATIONS)[number];
+
+/**
+ * A coupon as Stripe holds it, read with `applies_to` expanded. `appliesToProducts` is null when the
+ * coupon is not limited to products (it then discounts every line), never an empty list.
+ */
+export interface StripeCouponSummary {
+  readonly id: string;
+  readonly name: string | null;
+  readonly percentOff: number | null;
+  readonly duration: string | null;
+  readonly durationInMonths: number | null;
+  readonly appliesToProducts: readonly string[] | null;
+  readonly metadata: Readonly<Record<string, string>>;
+}
+
+export interface CreateCouponInput {
+  readonly id: string;
+  readonly name: string;
+  readonly percentOff: number;
+  /** Absent: `forever`, which is what every coupon this client created before ADR-0536 was. */
+  readonly duration?: StripeCouponDuration;
+  /** Required by Stripe for `repeating`, refused for the others. */
+  readonly durationInMonths?: number;
+  /** Limits the discount to these products (`applies_to[products]`); absent, it applies to every line. */
+  readonly appliesToProducts?: readonly string[];
+  readonly metadata?: Readonly<Record<string, string>>;
+}
+
+export function mapStripeCoupon(json: unknown): StripeCouponSummary | null {
+  const o = recordOf(json);
+  const id = stringOrNull(o["id"]);
+  if (id === null) return null;
+  const appliesTo = recordOf(o["applies_to"])["products"];
+  const metadata: Record<string, string> = {};
+  for (const [k, v] of Object.entries(recordOf(o["metadata"]))) if (typeof v === "string") metadata[k] = v;
+  return {
+    id,
+    name: stringOrNull(o["name"]),
+    percentOff: typeof o["percent_off"] === "number" ? o["percent_off"] : null,
+    duration: stringOrNull(o["duration"]),
+    durationInMonths: typeof o["duration_in_months"] === "number" ? o["duration_in_months"] : null,
+    appliesToProducts: Array.isArray(appliesTo) ? appliesTo.filter((p): p is string => typeof p === "string") : null,
+    metadata,
+  };
+}
+
 export interface CreatePriceInput {
   readonly productId: string;
   readonly currency: string;
@@ -322,22 +371,39 @@ export class StripeClient {
     return mapStripePrice(await this.request("POST", "/v1/prices", form, `crossengin-price-${input.lookupKey}`));
   }
 
-  async retrieveCoupon(id: string): Promise<{ readonly id: string; readonly percentOff: number | null } | null> {
+  /**
+   * A coupon by id with its product restriction expanded, or null when Stripe has none. `applies_to`
+   * is an expandable field, so without the expand a coupon limited to one product would read as
+   * applying to every line.
+   */
+  async retrieveCoupon(id: string): Promise<StripeCouponSummary | null> {
     try {
-      const o = recordOf(await this.request("GET", `/v1/coupons/${encodeURIComponent(id)}`));
-      const got = stringOrNull(o["id"]);
-      return got === null ? null : { id: got, percentOff: typeof o["percent_off"] === "number" ? o["percent_off"] : null };
+      return mapStripeCoupon(
+        await this.request("GET", `/v1/coupons/${encodeURIComponent(id)}?expand[]=applies_to`),
+      );
     } catch (err) {
       if (err instanceof StripeError && err.httpStatus === 404) return null;
       throw err;
     }
   }
 
-  async createCoupon(input: { readonly id: string; readonly name: string; readonly percentOff: number }): Promise<void> {
+  async createCoupon(input: CreateCouponInput): Promise<void> {
+    const products = input.appliesToProducts ?? [];
     await this.request(
       "POST",
       "/v1/coupons",
-      { id: input.id, name: input.name, percent_off: input.percentOff, duration: "forever" },
+      {
+        id: input.id,
+        name: input.name,
+        percent_off: input.percentOff,
+        duration: input.duration ?? "forever",
+        ...(input.durationInMonths !== undefined ? { duration_in_months: input.durationInMonths } : {}),
+        // Indexed rather than `[]`: `encodeForm` walks an object, and Stripe reads both spellings.
+        ...(products.length > 0
+          ? { applies_to: { products: Object.fromEntries(products.map((p, i) => [String(i), p])) } }
+          : {}),
+        ...(input.metadata !== undefined && Object.keys(input.metadata).length > 0 ? { metadata: input.metadata } : {}),
+      },
       `crossengin-coupon-${input.id}`,
     );
   }

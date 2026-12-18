@@ -2,6 +2,7 @@ import { ERP_CORE_PACK_SLUG } from "@crossengin/pack-erp-core";
 import type { Manifest } from "@crossengin/kernel/manifest";
 
 import { ERP_PHARMA_ENTITIES } from "./entities.js";
+import { buildErpPharmaI18n } from "./i18n.js";
 import { ERP_PHARMA_JOBS } from "./jobs.js";
 import { ERP_PHARMA_PERMISSIONS } from "./permissions.js";
 import { ERP_PHARMA_RELATIONS } from "./relations.js";
@@ -50,5 +51,6 @@ export function buildErpPharmaPack(opts: BuildErpPharmaPackOptions = {}): Manife
     workflows: { ...ERP_PHARMA_WORKFLOWS },
     jobs: { ...ERP_PHARMA_JOBS },
     views: { ...ERP_PHARMA_VIEWS },
+    i18n: buildErpPharmaI18n(),
   };
 }

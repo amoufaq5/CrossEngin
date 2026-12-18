@@ -105,22 +105,93 @@ export function parseEcbDaily(xml: string): FxRatesSnapshot {
     throw new FxRatesUnavailable(`the ECB document carries ${times.length.toString()} dated rate sets, not one`, true);
   }
   const date = times[0] ?? "";
-  if (!DATE_RE.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`)) || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) {
+  if (!isCalendarDate(date)) {
     throw new FxRatesUnavailable("the ECB document's date is not a calendar date", false);
   }
-  const rates = new Map<string, QuotedRate>();
-  for (const m of xml.matchAll(RATE_CUBE_RE)) {
-    const code = m[2] ?? "";
-    const raw = m[4] ?? "";
-    if (!CODE_RE.test(code)) throw new FxRatesUnavailable("the ECB document names a currency that is not a three-letter code", false);
-    if (code === "EUR") throw new FxRatesUnavailable("the ECB document quotes the euro against itself", false);
-    if (rates.has(code)) throw new FxRatesUnavailable(`the ECB document quotes ${code} twice`, false);
-    const rate = parseQuotedRate(raw);
-    if (rate === null) throw new FxRatesUnavailable(`the ECB document's rate for ${code} is not a positive decimal`, false);
-    rates.set(code, rate);
-  }
+  const rates = readEcbRateCubes(xml, "the ECB document");
   if (rates.size === 0) throw new FxRatesUnavailable("the ECB document quotes no currency", true);
   return { source: "ecb", base: "EUR", date, rates };
+}
+
+/** A `YYYY-MM-DD` that names a real day: `2026-02-30` is refused rather than rolled into March. */
+export function isCalendarDate(date: string): boolean {
+  return (
+    DATE_RE.test(date) &&
+    !Number.isNaN(Date.parse(`${date}T00:00:00Z`)) &&
+    new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date
+  );
+}
+
+/** Every `<Cube currency rate/>` in `text`, refusing the whole text on one it cannot read. */
+function readEcbRateCubes(text: string, label: string): Map<string, QuotedRate> {
+  const rates = new Map<string, QuotedRate>();
+  for (const m of text.matchAll(RATE_CUBE_RE)) {
+    const code = m[2] ?? "";
+    const raw = m[4] ?? "";
+    if (!CODE_RE.test(code)) throw new FxRatesUnavailable(`${label} names a currency that is not a three-letter code`, false);
+    if (code === "EUR") throw new FxRatesUnavailable(`${label} quotes the euro against itself`, false);
+    if (rates.has(code)) throw new FxRatesUnavailable(`${label} quotes ${code} twice`, false);
+    const rate = parseQuotedRate(raw);
+    if (rate === null) throw new FxRatesUnavailable(`${label}'s rate for ${code} is not a positive decimal`, false);
+    rates.set(code, rate);
+  }
+  return rates;
+}
+
+/** The ECB's history documents (ADR-0537): the last ninety days, and every day since 4 January 1999. */
+export const ECB_HISTORY_90D_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml";
+export const ECB_HISTORY_FULL_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.xml";
+
+/**
+ * The longest history document read before refusing. The full history is about 8 MB (8,249,798 bytes, 7,160 days, on 2026-12-17) and grows
+ * by roughly 1 KB a working day; this leaves room for decades of growth while still bounding a hostile
+ * or mistaken URL.
+ */
+export const ECB_HISTORY_MAX_BYTES = 64 * 1024 * 1024;
+
+const ANY_CUBE_OPEN_RE = /<Cube\b/g;
+
+/**
+ * An ECB history document: one dated rate set per working day, newest first (ADR-0537). As strict as
+ * the daily document and strict about one more thing a multi-day document can get wrong: **every**
+ * `<Cube` element must be the envelope, a dated set, or a rate inside a dated set. A rate before the
+ * first date, an element neither regular expression reads, a date that is not a calendar day, a day
+ * twice, a day quoting nothing, or one rate this module cannot read refuses the whole document —
+ * a history read in part writes some days and silently omits others, which is what the backfill
+ * exists to stop. Returned oldest first.
+ */
+export function parseEcbHistory(xml: string): readonly FxRatesSnapshot[] {
+  const times = [...xml.matchAll(TIME_CUBE_RE)];
+  if (times.length === 0) throw new FxRatesUnavailable("the ECB history document carries no dated rate set", true);
+  const rateCubes = [...xml.matchAll(RATE_CUBE_RE)].length;
+  const anyCubes = [...xml.matchAll(ANY_CUBE_OPEN_RE)].length;
+  // The one envelope `<Cube>` around the dated sets, plus every set and every rate: nothing else.
+  if (anyCubes !== 1 + times.length + rateCubes) {
+    throw new FxRatesUnavailable(
+      `the ECB history document carries ${(anyCubes - 1 - times.length - rateCubes).toString()} Cube element(s) that are neither a dated set nor a rate`,
+      false,
+    );
+  }
+  if ([...xml.slice(0, times[0]?.index ?? 0).matchAll(RATE_CUBE_RE)].length > 0) {
+    throw new FxRatesUnavailable("the ECB history document quotes a rate before its first date", false);
+  }
+  const seen = new Set<string>();
+  const out: FxRatesSnapshot[] = [];
+  for (let i = 0; i < times.length; i += 1) {
+    const m = times[i] as RegExpMatchArray;
+    const date = m[2] ?? "";
+    if (!isCalendarDate(date)) {
+      throw new FxRatesUnavailable(`the ECB history document's date ${JSON.stringify(date.slice(0, 20))} is not a calendar date`, false);
+    }
+    if (seen.has(date)) throw new FxRatesUnavailable(`the ECB history document carries ${date} twice`, false);
+    seen.add(date);
+    const start = (m.index ?? 0) + m[0].length;
+    const end = times[i + 1]?.index ?? xml.length;
+    const rates = readEcbRateCubes(xml.slice(start, end), `the ECB history document's ${date} set`);
+    if (rates.size === 0) throw new FxRatesUnavailable(`the ECB history document's ${date} set quotes no currency`, false);
+    out.push({ source: "ecb", base: "EUR", date, rates });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
 /** Scale the rate field `ExchangeRate.rate` carries (`decimal(20,10)`). */
@@ -197,6 +268,59 @@ interface HttpRatesSourceSpec {
 }
 
 /**
+ * One bounded read of a rates document: no redirect followed, a timeout, a size ceiling checked
+ * against the declared length and again against the body. A network failure, a 5xx and a 429 are
+ * retryable; anything else is a fact about the document. Shared by the daily sources and the history
+ * read (ADR-0537), so both refuse alike.
+ */
+async function fetchRatesText(input: {
+  readonly url: string;
+  readonly noun: string;
+  readonly accept: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly fetch: typeof fetch;
+  readonly timeoutMs: number;
+  readonly maxBytes: number;
+}): Promise<string> {
+  let res: Response;
+  try {
+    res = await input.fetch(input.url, {
+      headers: { accept: input.accept, ...(input.headers ?? {}) },
+      signal: AbortSignal.timeout(input.timeoutMs),
+      redirect: "error",
+    });
+  } catch {
+    throw new FxRatesUnavailable(`${input.noun} could not be reached`, true);
+  }
+  if (!res.ok) {
+    throw new FxRatesUnavailable(`${input.noun} answered HTTP ${res.status.toString()}`, res.status >= 500 || res.status === 429);
+  }
+  const declared = Number(res.headers.get("content-length") ?? "0");
+  if (declared > input.maxBytes) throw new FxRatesUnavailable(`${input.noun} is larger than expected`, false);
+  const text = await res.text();
+  if (text.length > input.maxBytes) throw new FxRatesUnavailable(`${input.noun} is larger than expected`, false);
+  return text;
+}
+
+/** Reads and parses an ECB history document (ADR-0537); `url` is validated as every rates URL is. */
+export async function fetchEcbHistory(input: {
+  readonly url: string;
+  readonly fetch?: typeof fetch;
+  readonly timeoutMs?: number;
+}): Promise<readonly FxRatesSnapshot[]> {
+  return parseEcbHistory(
+    await fetchRatesText({
+      url: validateFxRatesUrl(input.url, "--ecb-history-url").toString(),
+      noun: "the ECB history document",
+      accept: "application/xml, text/xml",
+      fetch: input.fetch ?? fetch,
+      timeoutMs: input.timeoutMs ?? 120_000,
+      maxBytes: ECB_HISTORY_MAX_BYTES,
+    }),
+  );
+}
+
+/**
  * One read for every tenant whose run lands in the cache window; concurrent reads collapse into one;
  * a failure is not remembered, so the next run asks again rather than being refused by a fault that
  * may have passed. No redirect is followed: a rates document that moved is a configuration change.
@@ -209,26 +333,18 @@ function buildHttpRatesSource(spec: HttpRatesSourceSpec, options: HttpRatesSourc
   let cached: { readonly at: number; readonly snapshot: FxRatesSnapshot } | null = null;
   let inFlight: Promise<FxRatesSnapshot> | null = null;
 
-  const read = async (): Promise<FxRatesSnapshot> => {
-    let res: Response;
-    try {
-      res = await doFetch(spec.url, {
-        headers: { accept: spec.accept, ...(spec.headers ?? {}) },
-        signal: AbortSignal.timeout(timeoutMs),
-        redirect: "error",
-      });
-    } catch {
-      throw new FxRatesUnavailable(`${spec.noun} could not be reached`, true);
-    }
-    if (!res.ok) {
-      throw new FxRatesUnavailable(`${spec.noun} answered HTTP ${res.status.toString()}`, res.status >= 500 || res.status === 429);
-    }
-    const declared = Number(res.headers.get("content-length") ?? "0");
-    if (declared > FX_RATES_MAX_BYTES) throw new FxRatesUnavailable(`${spec.noun} is larger than expected`, false);
-    const text = await res.text();
-    if (text.length > FX_RATES_MAX_BYTES) throw new FxRatesUnavailable(`${spec.noun} is larger than expected`, false);
-    return spec.parse(text);
-  };
+  const read = async (): Promise<FxRatesSnapshot> =>
+    spec.parse(
+      await fetchRatesText({
+        url: spec.url,
+        noun: spec.noun,
+        accept: spec.accept,
+        ...(spec.headers !== undefined ? { headers: spec.headers } : {}),
+        fetch: doFetch,
+        timeoutMs,
+        maxBytes: FX_RATES_MAX_BYTES,
+      }),
+    );
 
   return {
     name: spec.name,

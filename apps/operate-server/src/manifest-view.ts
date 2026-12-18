@@ -188,8 +188,12 @@ export function formatFieldType(type: unknown): string {
   if (kind === "decimal") {
     const precision = numberOf(record["precision"]);
     const scale = numberOf(record["scale"]);
+    // A money amount names its currency (ADR-0528), so a reviewer approving a design sees which
+    // decimals are held to a currency's minor unit and which are plain numbers (ADR-0535).
+    const money = stringOf(record["money"]);
+    const suffix = money === "transaction" || money === "functional" ? `, money: ${money}` : "";
     if (precision !== null && scale !== null) {
-      return `decimal(${precision.toString()},${scale.toString()})`;
+      return `decimal(${precision.toString()},${scale.toString()}${suffix})`;
     }
     if (precision !== null) return `decimal(${precision.toString()})`;
     return "decimal";

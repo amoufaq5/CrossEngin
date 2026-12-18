@@ -1011,7 +1011,8 @@ What the run will not do:
 - Derive a rate the ECB does not publish, unless you add the sources below. AED, SAR, QAR, KWD,
   BHD, OMR, JOD and EGP are among the currencies it does not quote; the run lists them in its output.
   If the functional currency itself is unquoted, the run fails `functional_currency_unquoted`.
-- Fill in earlier dates. It records the latest published day only.
+- Fill in earlier dates. It records the latest published day only; `operate-server fx-backfill`
+  (below) fills them.
 
 To read the document through a proxy or a mirror, add `--fx-rates-url <https url>`. To turn the
 feed off, remove `--fx-rates-source ecb`; the job is then declined by name at boot and never enqueued.
@@ -1043,6 +1044,26 @@ source also quotes a pegged currency, the run's output lists any peg more than 1
 On `--store pg-columns`, an upgraded deployment needs the new `basis` column added once, as the
 database owner, with the `column-schema` command shown under the ADR-0466 upgrade notes below;
 otherwise the boot refuses, naming the column. `--store pg` needs nothing.
+
+### Rates for past dates (ADR-0537)
+
+The daily job records the latest day only, so a document dated before the feed was turned on is
+refused `exchange_rate_unresolved`. `operate-server fx-backfill` records the ECB's rates for a range
+of past dates, exactly as the daily job would have recorded them on each day:
+
+```sh
+docker compose exec api node apps/operate-server/dist/bin/operate-server.js fx-backfill \
+  --pack erp-core --store pg --all-tenants --from 2026-01-01 --to 2026-06-30 --plan
+```
+
+Drop `--plan` to write. It runs as the serving role, through the same create handler and with an
+audit row per rate (`maintenance:fx_rate_backfill`); a rate already present for a pair and date,
+including one you typed in, is left alone, so it can be re-run. It reads the ECB's history document
+first (the ninety-day one for recent ranges, the full history back to 1999 otherwise) and refuses the
+whole document on one line it cannot read. Pegs are off unless you pass `--fx-usd-pegs builtin` or
+`--fx-usd-peg CODE=rate`, and a peg is applied to every date as declared today, so pass one only for
+a range over which it held. Open Exchange Rates' history is not read. On `--store pg-columns` a
+company holding an industry pack is refused by name.
 
 ## Importing bank statements (ADR-0504)
 
@@ -2091,11 +2112,15 @@ The key comes from `STRIPE_API_KEY` (or `STRIPE_SECRET_KEY`) in the environment,
 It creates four products (`crossengin_erp_core`, `crossengin_erp_industry_pack`,
 `crossengin_crm_pharma`, `crossengin_ai_overage`), thirty prices with lookup keys
 `crossengin_<module>_<band>_<month|year>`, the Billing Meter `crossengin_ai_overage` and its two
-metered prices (`crossengin_ai_overage_month`/`_year`, one cent per unit), and the coupon
-`crossengin_nonprofit_30` (30% off, forever). A second run creates nothing. A price that already
-exists with another amount is reported and left alone, because a Stripe price's amount cannot be
-changed: archive it and run again if the change is meant. The exit code is 1 when anything
-mismatches. Run it in test mode first.
+metered prices (`crossengin_ai_overage_month`/`_year`, one cent per unit), and two coupons:
+`crossengin_nonprofit_30` (30% off every line, forever) and `crossengin_crm_pharma_first_month_free`
+(100% off once, limited to the `crossengin_crm_pharma` product, so an ERP line on the same
+subscription is still charged). A second run creates nothing. A price that already exists with another
+amount, or a coupon with another percentage, duration, product restriction or catalogued metadata, is
+reported and left alone, because Stripe cannot change a price's amount or a coupon's terms: archive
+the price and run again, or delete the coupon, if the change is meant. A coupon's name and any
+metadata key you add in the dashboard are not compared. The exit code is 1 when anything mismatches.
+Run it in test mode first.
 
 **2. Quoted bands** (over 200 users) are a price you write per company in Stripe. Give it the
 metadata `crossengin_module` (`erp_core`, `erp_industry_pack` or `crm_pharma`),

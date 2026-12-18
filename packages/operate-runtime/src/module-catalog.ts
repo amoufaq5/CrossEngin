@@ -98,6 +98,43 @@ export const BillingModuleSchema = z
   .strict();
 export type BillingModule = z.infer<typeof BillingModuleSchema>;
 
+/** The coupon durations Stripe offers; the catalog's coupons use its words. */
+export const CATALOG_COUPON_DURATIONS = ["once", "repeating", "forever"] as const;
+export type CatalogCouponDuration = (typeof CATALOG_COUPON_DURATIONS)[number];
+
+/**
+ * A coupon the set-up command creates (ADR-0536), beside the non-profit one. `appliesToModules`
+ * limits the discount to those modules' products, which the catalog resolves through its own
+ * `productId` so a coupon names a module and never a Stripe id the command did not choose; absent,
+ * the coupon discounts every line. Name and metadata within Stripe's own limits (40 characters for a
+ * coupon name; 50 metadata keys of at most 40 characters with values of at most 500), so a catalog
+ * that would be refused by Stripe at `--apply` is refused here instead.
+ */
+export const CatalogCouponSchema = z
+  .object({
+    id: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
+    name: z.string().min(1).max(40),
+    percentOff: z.number().positive().max(100),
+    duration: z.enum(CATALOG_COUPON_DURATIONS),
+    durationInMonths: z.number().int().positive().max(1200).optional(),
+    appliesToModules: z.array(z.enum(BILLING_MODULE_IDS)).min(1).optional(),
+    metadata: z
+      .record(z.string().min(1).max(40), z.string().max(500))
+      .refine((m) => Object.keys(m).length <= 50, { message: "a coupon carries at most 50 metadata keys" })
+      .default({}),
+  })
+  .strict()
+  .superRefine((c, ctx) => {
+    if ((c.duration === "repeating") !== (c.durationInMonths !== undefined)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "durationInMonths is given exactly when the duration is repeating",
+        path: ["durationInMonths"],
+      });
+    }
+  });
+export type CatalogCoupon = z.infer<typeof CatalogCouponSchema>;
+
 export const ModuleCatalogDocumentSchema = z
   .object({
     modules: z.array(BillingModuleSchema).min(1),
@@ -113,6 +150,8 @@ export const ModuleCatalogDocumentSchema = z
     nonProfitCoupon: z
       .object({ id: z.string().min(1).max(100), percentOff: z.number().positive().max(100) })
       .strict(),
+    /** Coupons beyond the non-profit one, created by the set-up command (ADR-0536). */
+    coupons: z.array(CatalogCouponSchema).default([]),
     /**
      * Stripe price ids this deployment already has, mapped to `<module>:<band>:<interval>`. Optional:
      * the prices `operate-server stripe-catalog` creates are recognised by their lookup key, so a
@@ -166,6 +205,11 @@ export class ModuleCatalog {
   readonly modules: readonly BillingModule[];
   readonly trial: { readonly days: number; readonly module: BillingModuleId; readonly band: UserBandId };
   readonly nonProfitCoupon: { readonly id: string; readonly percentOff: number };
+  /**
+   * Every coupon the set-up command creates: the non-profit one (30% off every line, for ever, as it
+   * has always been created) first, then the document's own `coupons`.
+   */
+  readonly coupons: readonly CatalogCoupon[];
   private readonly byId: ReadonlyMap<BillingModuleId, BillingModule>;
   private readonly allowance: Readonly<Partial<Record<UserBandId, number>>>;
   private readonly priceIds: Readonly<Record<string, string>>;
@@ -202,6 +246,25 @@ export class ModuleCatalog {
     this.byId = byId;
     this.trial = parsed.trial;
     this.nonProfitCoupon = parsed.nonProfitCoupon;
+    const coupons: CatalogCoupon[] = [
+      {
+        id: parsed.nonProfitCoupon.id,
+        name: `Non-profit ${parsed.nonProfitCoupon.percentOff.toString()}% off`,
+        percentOff: parsed.nonProfitCoupon.percentOff,
+        duration: "forever",
+        metadata: {},
+      },
+      ...parsed.coupons,
+    ];
+    const couponIds = new Set<string>();
+    for (const c of coupons) {
+      if (couponIds.has(c.id)) throw new Error(`module catalog: coupon ${c.id} is declared twice`);
+      couponIds.add(c.id);
+      for (const m of c.appliesToModules ?? []) {
+        if (!byId.has(m)) throw new Error(`module catalog: coupon ${c.id} applies to ${m}, which the catalog does not declare`);
+      }
+    }
+    this.coupons = coupons;
     this.allowance = parsed.aiAllowanceUsdByBand;
     this.priceIds = parsed.priceIds;
   }
@@ -226,6 +289,11 @@ export class ModuleCatalog {
   /** The Stripe product id the set-up command creates for a module (Stripe permits a chosen id). */
   productId(module: BillingModuleId): string {
     return `${STRIPE_CATALOG_PREFIX}_${module}`;
+  }
+
+  /** The Stripe products a coupon is limited to, from its modules; null when it discounts every line. */
+  couponProductIds(coupon: CatalogCoupon): readonly string[] | null {
+    return coupon.appliesToModules === undefined ? null : coupon.appliesToModules.map((m) => this.productId(m));
   }
 
   aiOverageProductId(): string {
@@ -441,6 +509,18 @@ export const ACCEPTED_MODULE_CATALOG_DOCUMENT: ModuleCatalogDocument = Object.fr
   aiAllowanceUsdByBand: { u10: 10, u25: 25, u50: 50, u100: 100, u200: 200 },
   trial: { days: 30, module: "erp_core", band: "u10" },
   nonProfitCoupon: { id: "crossengin_nonprofit_30", percentOff: 30 },
+  coupons: [
+    // The Pharma CRM's first month free (ADR-0536): the whole first invoice of a CRM line, and
+    // nothing on an ERP line beside it on the same subscription — hence the product restriction.
+    {
+      id: "crossengin_crm_pharma_first_month_free",
+      name: "Pharma CRM: first month free",
+      percentOff: 100,
+      duration: "once",
+      appliesToModules: ["crm_pharma"],
+      metadata: { crossengin_module: "crm_pharma", crossengin_offer: "first_month_free" },
+    },
+  ],
   priceIds: {},
 });
 

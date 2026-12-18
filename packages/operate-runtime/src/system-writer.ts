@@ -32,17 +32,21 @@ export type SystemWriteOrigin =
     }
   | {
       /**
-       * An operator-run maintenance pass correcting a server-owned fact the running server would have
-       * written had it existed at the time — today only stamping a legacy bill's withholding from its
-       * own recognition entry. Its own kind for `provisioning`'s reason: the row must say neither a
-       * job nor a tenant-creating act made the write. The field it corrects is server-owned, so the
-       * handler a `buildSystemEntityAccess` dispatch goes through refuses it `field_server_owned`
-       * like any other caller's: such a write goes through the store directly, and this origin is
-       * what its audit row carries. No dispatch runs under it today; the pass names its audit rows'
-       * request ids through `systemRequestId`, so they carry the same prefix a dispatch would.
+       * An operator-run maintenance pass writing what the running server would have written had it
+       * existed at the time. Its own kind for `provisioning`'s reason: the row must say neither a job
+       * nor a tenant-creating act made the write. Two passes:
+       *
+       * - `bill_withholding_backfill` stamps a legacy bill's withholding from its own recognition
+       *   entry. That field is server-owned, so the handler a `buildSystemEntityAccess` dispatch goes
+       *   through refuses it `field_server_owned` like any other caller's: the pass writes through the
+       *   store directly, and this origin is what its audit row carries, its request ids named through
+       *   `systemRequestId` so they carry the same prefix a dispatch would.
+       * - `fx_rate_backfill` (ADR-0537) records the ECB's past rates, which the daily refresh would
+       *   have recorded on those days. An `ExchangeRate` is an ordinary record, so this pass **does**
+       *   dispatch through the handlers, exactly as the refresh job does, and only its origin differs.
        */
       readonly kind: "maintenance";
-      readonly operation: "bill_withholding_backfill";
+      readonly operation: "bill_withholding_backfill" | "fx_rate_backfill";
       /** The invocation this pass ran as, so every row one run wrote joins to the run. */
       readonly runId: string;
     };

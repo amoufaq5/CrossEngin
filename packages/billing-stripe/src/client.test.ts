@@ -328,3 +328,77 @@ describe("StripeClient module billing", () => {
     expect(body).toContain("payload[value]=1800");
   });
 });
+
+// ADR-0536: a coupon may be limited to products and carry metadata, and is read back with its
+// restriction expanded so a product-limited coupon is not mistaken for one that discounts every line.
+describe("StripeClient coupons", () => {
+  it("creates a once, product-limited coupon with metadata, form-encoded", async () => {
+    const capture: CapturedCall[] = [];
+    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ capture }) });
+    await client.createCoupon({
+      id: "crossengin_crm_pharma_first_month_free",
+      name: "Pharma CRM: first month free",
+      percentOff: 100,
+      duration: "once",
+      appliesToProducts: ["crossengin_crm_pharma"],
+      metadata: { crossengin_module: "crm_pharma" },
+    });
+    const body = new URLSearchParams(capture[0]?.body ?? "");
+    expect(body.get("percent_off")).toBe("100");
+    expect(body.get("duration")).toBe("once");
+    expect(body.get("applies_to[products][0]")).toBe("crossengin_crm_pharma");
+    expect(body.get("metadata[crossengin_module]")).toBe("crm_pharma");
+    expect(body.has("duration_in_months")).toBe(false);
+    expect(capture[0]?.headers["idempotency-key"]).toBe(
+      "crossengin-coupon-crossengin_crm_pharma_first_month_free",
+    );
+  });
+
+  it("keeps a coupon created with no options forever and unrestricted, as before", async () => {
+    const capture: CapturedCall[] = [];
+    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ capture }) });
+    await client.createCoupon({ id: "c", name: "C", percentOff: 30 });
+    const body = new URLSearchParams(capture[0]?.body ?? "");
+    expect(body.get("duration")).toBe("forever");
+    expect([...body.keys()].some((k) => k.startsWith("applies_to") || k.startsWith("metadata"))).toBe(false);
+  });
+
+  it("reads a coupon with applies_to expanded, and null products when it is unrestricted", async () => {
+    const capture: CapturedCall[] = [];
+    const limited = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({
+        capture,
+        responseBody: JSON.stringify({
+          id: "c1",
+          name: "Free month",
+          percent_off: 100,
+          duration: "once",
+          duration_in_months: null,
+          applies_to: { products: ["prod_a"] },
+          metadata: { crossengin_module: "crm_pharma" },
+        }),
+      }),
+    });
+    expect(await limited.retrieveCoupon("c1")).toEqual({
+      id: "c1",
+      name: "Free month",
+      percentOff: 100,
+      duration: "once",
+      durationInMonths: null,
+      appliesToProducts: ["prod_a"],
+      metadata: { crossengin_module: "crm_pharma" },
+    });
+    expect(new URL(capture[0]?.url ?? "").searchParams.getAll("expand[]")).toEqual(["applies_to"]);
+    const open = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ responseBody: JSON.stringify({ id: "c2", percent_off: 30, duration: "forever" }) }),
+    });
+    expect((await open.retrieveCoupon("c2"))?.appliesToProducts).toBeNull();
+    const missing = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ status: 404, responseBody: JSON.stringify({ error: { type: "invalid_request_error" } }) }),
+    });
+    expect(await missing.retrieveCoupon("nope")).toBeNull();
+  });
+});

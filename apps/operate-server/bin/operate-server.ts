@@ -44,6 +44,7 @@ import { formatRekeyColumnKeys, formatRekeyResult, formatRekeySurvey, formatRewr
 import { formatSetCredentialReport, runSetCredential } from "../src/set-credential.js";
 import { billWithholdingBackfillCommand } from "../src/bill-withholding-backfill-command.js";
 import { runStripeCatalogCommand } from "../src/stripe-catalog.js";
+import { fxBackfillCommand, runFxBackfill } from "../src/fx-backfill.js";
 import {
   aiPseudonymLookupHelpText,
   formatAiPseudonymLookupReport,
@@ -335,6 +336,14 @@ async function main(): Promise<number> {
   if (argv[0] === "backfill-bill-withholding") {
     return billWithholdingBackfillCommand(argv.slice(1), {
       run: (options) => runBillWithholdingBackfill(options),
+      stdout: (text) => process.stdout.write(text),
+      stderr: (text) => process.stderr.write(text),
+    });
+  }
+  // ADR-0537: record the ECB's reference rates for past dates, as the daily refresh would have.
+  if (argv[0] === "fx-backfill") {
+    return fxBackfillCommand(argv.slice(1), {
+      run: (options) => runFxBackfill(options),
       stdout: (text) => process.stdout.write(text),
       stderr: (text) => process.stderr.write(text),
     });

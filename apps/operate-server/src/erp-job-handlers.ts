@@ -612,33 +612,9 @@ async function fxRateRefresh(run: Run): Promise<JobHandlerResult | null> {
   if (run.fxRates === null || run.fxRates.sources.length === 0) {
     return failed("rates_source_unconfigured", "no --fx-rates-source is configured", false);
   }
-  const currencies = (await readAll(run, "Currency", [], "the currencies")).filter((c) => c["is_active"] !== false);
-  const codes = new Map<string, string>();
-  for (const c of currencies) {
-    const code = str(c, "code")?.toUpperCase();
-    const id = str(c, "id");
-    if (code !== undefined && id !== null && !codes.has(code)) codes.set(code, id);
-  }
-  const functional = functionalCurrencyOf(await run.settings.get(run.access.tenantId));
-  if (functional === null) {
-    if (codes.size <= 1) return { status: "completed", output: { nothing_to_rate: 1 } };
-    return failed(
-      "functional_currency_unset",
-      "this tenant records more than one currency and has no functional currency; set defaults.currency in its settings so rates know what they convert into",
-      false,
-    );
-  }
-  const functionalId = codes.get(functional);
-  if (functionalId === undefined) {
-    if (codes.size === 0) return { status: "completed", output: { nothing_to_rate: 1 } };
-    return failed(
-      "functional_currency_unrecorded",
-      `the functional currency ${functional} has no active Currency record, so no rate into it can name one`,
-      false,
-    );
-  }
-  const foreign = [...codes.entries()].filter(([code]) => code !== functional).sort(([a], [b]) => a.localeCompare(b));
-  if (foreign.length === 0) return { status: "completed", output: { nothing_to_rate: 1 } };
+  const targets = await fxRateTargets(run.access, run.settings);
+  if (targets.kind === "nothing_to_rate") return { status: "completed", output: { nothing_to_rate: 1 } };
+  if (targets.kind === "refused") return failed(targets.code, targets.message, false);
 
   const snapshots: FxRatesSnapshot[] = [];
   for (const source of run.fxRates.sources) {
@@ -650,40 +626,165 @@ async function fxRateRefresh(run: Run): Promise<JobHandlerResult | null> {
     }
   }
   const { pegs } = run.fxRates;
-  const sourceNames = snapshots.map((x) => x.source);
+  const recorded = await recordFxRates({
+    access: run.access,
+    targets,
+    snapshots,
+    pegs,
+    plan: false,
+    signal: run.ctx.signal,
+    tally: run.tally,
+  });
+  if (recorded.kind === "cancelled") return failed("cancelled", "the run was cancelled while it ran", false);
+  if (recorded.kind === "functional_unquoted") return failed("functional_currency_unquoted", recorded.message, false);
+  const done = conclude(run.tally);
+  if (done.status !== "completed") return done;
+  return {
+    status: "completed",
+    output: {
+      ...run.tally.counts,
+      sources: snapshots.map((x) => x.source),
+      rateDates: Object.fromEntries(snapshots.map((x) => [x.source, x.date])),
+      bySource: recorded.bySource,
+      functional: targets.functional,
+      unquoted: recorded.unquoted,
+      pegs: [...pegs.keys()].sort(),
+      pegDrift: pegDrift(snapshots, pegs),
+    },
+  };
+}
+
+/** What a rate refresh rates, for one tenant: into its functional currency, from each other active one. */
+export type FxRateTargets =
+  | { readonly kind: "nothing_to_rate" }
+  | { readonly kind: "refused"; readonly code: "functional_currency_unset" | "functional_currency_unrecorded"; readonly message: string }
+  | {
+      readonly kind: "ready";
+      readonly functional: string;
+      readonly functionalId: string;
+      /** `[code, Currency id]`, in code order, the functional currency excluded. */
+      readonly foreign: readonly (readonly [string, string])[];
+    };
+
+/**
+ * The tenant's functional currency and the active currencies rated into it (ADR-0503). Shared by the
+ * daily refresh and `operate-server fx-backfill` (ADR-0537), so the two decide alike which pairs a
+ * tenant has and refuse alike when the functional currency is unset or has no Currency record.
+ */
+export async function fxRateTargets(access: TenantEntityAccess, settings: SettingsStore): Promise<FxRateTargets> {
+  const currencies = (
+    await access.readAll("Currency", { filters: [] }, { ceiling: JOB_READ_CEILING, computing: "the currencies" })
+  ).filter((c) => c["is_active"] !== false);
+  const codes = new Map<string, string>();
+  for (const c of currencies) {
+    const code = str(c, "code")?.toUpperCase();
+    const id = str(c, "id");
+    if (code !== undefined && id !== null && !codes.has(code)) codes.set(code, id);
+  }
+  const functional = functionalCurrencyOf(await settings.get(access.tenantId));
+  if (functional === null) {
+    if (codes.size <= 1) return { kind: "nothing_to_rate" };
+    return {
+      kind: "refused",
+      code: "functional_currency_unset",
+      message:
+        "this tenant records more than one currency and has no functional currency; set defaults.currency in its settings so rates know what they convert into",
+    };
+  }
+  const functionalId = codes.get(functional);
+  if (functionalId === undefined) {
+    if (codes.size === 0) return { kind: "nothing_to_rate" };
+    return {
+      kind: "refused",
+      code: "functional_currency_unrecorded",
+      message: `the functional currency ${functional} has no active Currency record, so no rate into it can name one`,
+    };
+  }
+  const foreign = [...codes.entries()].filter(([code]) => code !== functional).sort(([a], [b]) => a.localeCompare(b));
+  if (foreign.length === 0) return { kind: "nothing_to_rate" };
+  return { kind: "ready", functional, functionalId, foreign };
+}
+
+/** Where a rate recording counts what it did and names what was refused; the job's own tally is one. */
+export interface FxRateTally {
+  count(key: string, n?: number): void;
+  refuse(where: string, r: Extract<SystemWriteResult, { kind: "refused" }>): void;
+}
+
+export type FxRateRecording =
+  | { readonly kind: "cancelled" }
+  | { readonly kind: "functional_unquoted"; readonly message: string }
+  | {
+      readonly kind: "recorded";
+      /** Rows written (or, under `plan`, that would be), by `ExchangeRate.source`. */
+      readonly bySource: Readonly<Record<string, number>>;
+      /** Foreign currencies no snapshot quotes and no peg derives, in code order. */
+      readonly unquoted: readonly string[];
+    };
+
+/**
+ * Records one rate per foreign currency from `snapshots` (ADR-0503, ADR-0529) — the daily refresh's
+ * write, shared with the backfill (ADR-0537) so both obey one precedence rule.
+ *
+ * Which figure: `resolveFxRate` — a market quote from the first snapshot that quotes the pair, else a
+ * derivation through a declared US-dollar peg, recorded `source: "peg"` with its inputs in `basis`.
+ * Whether to write it: only when the pair's date holds no rate of equal or higher rank
+ * (`EXCHANGE_RATE_SOURCE_PRECEDENCE`), so a rate a person entered for the day wins, a market rate is
+ * added beside a peg derivation for the same date (and the lookup then prefers it), and a re-run
+ * writes nothing twice. A currency nothing quotes is listed and never derived. Under `plan` nothing is
+ * written and `would_record` is counted where `recorded` would be.
+ *
+ * Every write goes through `access`, which dispatches to the gateway's own create handler, so the row
+ * meets the grants, the guards and the audit row a person's write does.
+ */
+export async function recordFxRates(input: {
+  readonly access: TenantEntityAccess;
+  readonly targets: Extract<FxRateTargets, { kind: "ready" }>;
+  readonly snapshots: readonly FxRatesSnapshot[];
+  readonly pegs: FxRatesPlan["pegs"];
+  readonly plan: boolean;
+  readonly signal?: AbortSignal;
+  readonly tally: FxRateTally;
+}): Promise<FxRateRecording> {
+  const { access, targets, snapshots, pegs, tally } = input;
+  const { functional, functionalId } = targets;
   if (resolveFxRate(snapshots, pegs, functional, functional) === null) {
-    return failed(
-      "functional_currency_unquoted",
-      `no configured rates source (${sourceNames.join(", ")}) quotes ${functional}, this tenant's functional currency, and no declared peg derives it, so no rate into it can be recorded; record rates by hand`,
-      false,
-    );
+    return {
+      kind: "functional_unquoted",
+      message: `no configured rates source (${snapshots.map((x) => x.source).join(", ")}) quotes ${functional}, this tenant's functional currency, and no declared peg derives it, so no rate into it can be recorded; record rates by hand`,
+    };
   }
   const unquoted: string[] = [];
   const bySource: Record<string, number> = {};
-  for (const [code, fromId] of foreign) {
-    const stop = aborted(run);
-    if (stop !== null) return stop;
+  for (const [code, fromId] of targets.foreign) {
+    if (input.signal?.aborted === true) return { kind: "cancelled" };
     const resolved = resolveFxRate(snapshots, pegs, code, functional);
     if (resolved === null) {
       unquoted.push(code);
       continue;
     }
-    const existing = await readAll(
-      run,
+    const existing = await access.readAll(
       "ExchangeRate",
-      [
-        { field: "from_currency_id", value: fromId },
-        { field: "to_currency_id", value: functionalId },
-        { field: "rate_date", value: resolved.date },
-      ],
-      `the ${code} rates dated ${resolved.date}`,
+      {
+        filters: [
+          { field: "from_currency_id", value: fromId },
+          { field: "to_currency_id", value: functionalId },
+          { field: "rate_date", value: resolved.date },
+        ],
+      },
+      { ceiling: JOB_READ_CEILING, computing: `the ${code} rates dated ${resolved.date}` },
     );
     const rank = exchangeRateSourceRank(resolved.source);
     if (existing.some((x) => exchangeRateSourceRank(x["source"]) >= rank)) {
-      run.tally.count("already_recorded");
+      tally.count("already_recorded");
       continue;
     }
-    const r = await run.access.create("ExchangeRate", {
+    if (input.plan) {
+      tally.count("would_record");
+      bySource[resolved.source] = (bySource[resolved.source] ?? 0) + 1;
+      continue;
+    }
+    const r = await access.create("ExchangeRate", {
       from_currency_id: fromId,
       to_currency_id: functionalId,
       rate_type: "spot",
@@ -693,26 +794,12 @@ async function fxRateRefresh(run: Run): Promise<JobHandlerResult | null> {
       basis: resolved.basis,
     });
     if (r.kind === "written") {
-      run.tally.count("recorded");
+      tally.count("recorded");
       bySource[resolved.source] = (bySource[resolved.source] ?? 0) + 1;
-      if (existing.length > 0) run.tally.count("outranked_lower_source");
-    } else run.tally.refuse(`ExchangeRate ${code}->${functional}`, r);
+      if (existing.length > 0) tally.count("outranked_lower_source");
+    } else tally.refuse(`ExchangeRate ${code}->${functional} ${resolved.date}`, r);
   }
-  const done = conclude(run.tally);
-  if (done.status !== "completed") return done;
-  return {
-    status: "completed",
-    output: {
-      ...run.tally.counts,
-      sources: sourceNames,
-      rateDates: Object.fromEntries(snapshots.map((x) => [x.source, x.date])),
-      bySource,
-      functional,
-      unquoted,
-      pegs: [...pegs.keys()].sort(),
-      pegDrift: pegDrift(snapshots, pegs),
-    },
-  };
+  return { kind: "recorded", bySource, unquoted };
 }
 
 // ---- overdue invoices ---------------------------------------------------------------------------
