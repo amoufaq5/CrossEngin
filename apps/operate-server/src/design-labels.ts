@@ -1,11 +1,14 @@
 import { resolvedFieldNames } from "@crossengin/kernel/ddl";
 import {
+  derivedEnglishLabel,
   entityLabelKey,
   entitySingularKey,
   fieldLabelKeys,
   localeBase,
   moduleLabelKey,
+  moduleSlug,
   roleDescriptionKey,
+  titleCaseIdentifier,
   transitionLabelKeys,
   valueLabelKeys,
   type Manifest,
@@ -235,11 +238,45 @@ export function designLabelSpecLines(withParent: boolean): readonly string[] {
 }
 
 /**
- * The `i18n` section as the schema reads it. `TenantI18nConfigSchema` requires a bundle for the
- * default locale (`en`) and holds every later bundle to the first bundle's keys, so a model that
- * writes only `ar`, or writes `ar` before an `en` carrying fewer keys, would be refused for a fact
- * about key order rather than about its labels. English is derived per key wherever its bundle lacks
- * one, so an empty `en` first is exactly what was meant; nothing the model wrote is changed.
+ * The English a key reads as when the design states none: the label derived from the identifiers,
+ * a role's own description, a department's own name — the twin every built-in pack builds the same
+ * way (ADR-0551). `null` only for a key the design does not use, which the label rule then refuses.
+ */
+function derivedEnglishFor(key: string, manifest: Record<string, unknown>): string | null {
+  const derived = derivedEnglishLabel(key);
+  if (derived !== null) return derived;
+  const role = /^role\.([^.]+)\.description$/.exec(key)?.[1];
+  if (role !== undefined) {
+    const roles = manifest["roles"];
+    const def = typeof roles === "object" && roles !== null ? (roles as Record<string, unknown>)[role] : undefined;
+    const description = typeof def === "object" && def !== null ? (def as Record<string, unknown>)["description"] : undefined;
+    return typeof description === "string" && description.trim() !== "" ? description : titleCaseIdentifier(role);
+  }
+  const slug = /^module\.(.+)$/.exec(key)?.[1];
+  if (slug !== undefined) {
+    const entities = Array.isArray(manifest["entities"]) ? (manifest["entities"] as unknown[]) : [];
+    for (const entity of entities) {
+      const module = typeof entity === "object" && entity !== null ? (entity as Record<string, unknown>)["module"] : undefined;
+      if (typeof module === "string" && moduleSlug(module) === slug) return module;
+    }
+  }
+  return null;
+}
+
+/**
+ * The `i18n` section as the schema reads it, in any key order (ADR-0558).
+ *
+ * `TranslationBundleSchema` holds every bundle to the **first** bundle's keys, and the first bundle
+ * is whichever key comes first — which is not the order the model wrote, because a proposal is
+ * stored as JSONB and JSONB orders keys itself (`ar` before `en`). So a design whose `en` carried
+ * fewer keys than its `ar` validated in the designer and was refused by every later read of the
+ * stored row — found live, as a diff `lineage_unresolved` on the reviewer's page. Every bundle must
+ * therefore hold the same keys: `en` is completed here with the English each missing key is derived
+ * as (what the console would show for it anyway, so the stored twin changes no label), and is put
+ * first because `TenantI18nConfigSchema` requires a bundle for the default locale. With `en` first and
+ * holding every key any bundle carries, the schema itself then refuses any other bundle that lacks one
+ * — naming the Arabic gap when a label exists in some language but not in Arabic — so the stored row
+ * parses whatever order JSONB gives its keys. Nothing the model wrote is changed.
  */
 export function normalizeDesignI18n(manifest: Record<string, unknown>): Record<string, unknown> {
   const i18n = manifest["i18n"];
@@ -247,7 +284,18 @@ export function normalizeDesignI18n(manifest: Record<string, unknown>): Record<s
   const translations = (i18n as Record<string, unknown>)["translations"];
   if (typeof translations !== "object" || translations === null || Array.isArray(translations)) return manifest;
   const bundles = translations as Record<string, unknown>;
-  const ordered: Record<string, unknown> = { en: bundles["en"] ?? {} };
+  const rawEn = bundles["en"];
+  const en: Record<string, unknown> =
+    typeof rawEn === "object" && rawEn !== null && !Array.isArray(rawEn) ? { ...(rawEn as Record<string, unknown>) } : {};
+  for (const [locale, bundle] of Object.entries(bundles)) {
+    if (locale === "en" || typeof bundle !== "object" || bundle === null || Array.isArray(bundle)) continue;
+    for (const key of Object.keys(bundle)) {
+      if (key in en) continue;
+      const english = derivedEnglishFor(key, manifest);
+      if (english !== null) en[key] = english;
+    }
+  }
+  const ordered: Record<string, unknown> = { en };
   for (const [locale, bundle] of Object.entries(bundles)) if (locale !== "en") ordered[locale] = bundle;
   return { ...manifest, i18n: { ...(i18n as Record<string, unknown>), translations: ordered } };
 }

@@ -168,6 +168,37 @@ describe("designLabelIssues — what is refused besides a gap", () => {
 });
 
 describe("normalizeDesignI18n", () => {
+  /** The bundles in the order JSONB stores them: `ar` before `en`. */
+  function asStored(raw: Record<string, unknown>): Record<string, unknown> {
+    const copy = JSON.parse(JSON.stringify(raw)) as Raw;
+    const t = copy.i18n.translations;
+    copy.i18n.translations = Object.fromEntries(Object.keys(t).sort().map((k) => [k, t[k]!]));
+    return copy;
+  }
+
+  it("completes English so the stored row still parses in JSONB's key order", () => {
+    // Found live: the example's one-key `en` beside an 18-key `ar` validated in the designer and was
+    // refused by every read of the stored row, because JSONB puts `ar` first and the schema checks
+    // every bundle against the first one.
+    expect(ManifestSchema.safeParse(asStored(DESIGN_EXAMPLE_MANIFEST)).success).toBe(false);
+    const normalized = normalizeDesignI18n(DESIGN_EXAMPLE_MANIFEST) as Raw;
+    expect(ManifestSchema.safeParse(asStored(normalized)).success).toBe(true);
+    const en = normalized.i18n.translations["en"]!;
+    expect(Object.keys(en).sort()).toEqual(Object.keys(normalized.i18n.translations["ar"]!).sort());
+    // What the model wrote stands; the rest is the English the console derives anyway.
+    expect(en["entity.ServiceVisit.transition.start"]).toBe("Start visit");
+    expect(en["entity.ServiceVisit.field.quoted_price"]).toBe("Quoted Price");
+    expect(en["entity.ServiceVisit"]).toBe("Service Visits");
+    expect(en["role.app_admin.description"]).toBe("Full access to every entity.");
+  });
+
+  it("derives a department's English from the module name the design uses", () => {
+    const raw = example();
+    raw.entities[0]!.module = "Field Service";
+    raw.i18n.translations["ar"]!["module.field-service"] = "الخدمة الميدانية";
+    expect((normalizeDesignI18n(raw) as Raw).i18n.translations["en"]!["module.field-service"]).toBe("Field Service");
+  });
+
   it("gives an Arabic-only bundle the English bundle the schema requires, first", () => {
     const raw = example();
     raw.i18n = { translations: { ar: raw.i18n.translations["ar"]! } };
@@ -177,19 +208,27 @@ describe("normalizeDesignI18n", () => {
     expect(ManifestSchema.safeParse(normalized).success).toBe(true);
   });
 
-  it("moves an English bundle ahead of the Arabic one without changing either", () => {
-    const raw = example();
-    const { en, ar } = raw.i18n.translations;
-    raw.i18n = { translations: { ar: ar!, en: en! } };
-    const normalized = normalizeDesignI18n(raw) as Raw;
-    expect(Object.keys(normalized.i18n.translations)).toEqual(["en", "ar"]);
-    expect(normalized.i18n.translations["en"]).toEqual(en);
-    expect(normalized.i18n.translations["ar"]).toEqual(ar);
-  });
-
   it("leaves a manifest with no i18n section alone", () => {
     const raw = { entities: [] };
     expect(normalizeDesignI18n(raw)).toBe(raw);
+  });
+});
+
+describe("bundles that disagree", () => {
+  it("leaves an English label with no Arabic beside it to the schema, which names the Arabic gap", () => {
+    const raw = example();
+    raw.i18n.translations["en"]!["entity.Customer.field.created_at"] = "Joined";
+    const parsed = ManifestSchema.safeParse(normalizeDesignI18n(raw));
+    expect(parsed.success).toBe(false);
+    expect(JSON.stringify(parsed.error?.issues)).toContain("locale 'ar' is missing key 'entity.Customer.field.created_at'");
+  });
+
+  it("carries a third language's extra key into English, so the schema names the Arabic gap too", () => {
+    const raw = example();
+    raw.i18n.translations["fr"] = { ...raw.i18n.translations["ar"]!, "entity.Customer.field.created_at": "Inscrit" };
+    const parsed = ManifestSchema.safeParse(normalizeDesignI18n(raw));
+    expect(parsed.success).toBe(false);
+    expect(JSON.stringify(parsed.error?.issues)).toContain("locale 'ar' is missing key 'entity.Customer.field.created_at'");
   });
 });
 
