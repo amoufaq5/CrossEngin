@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { buildIndustryPackService, privilegeRefusal, type IndustryPackChangeEvent } from "./industry-pack-service.js";
 import {
   IndustryPackStoragePrivilegeRefused,
+  IndustryPackStorageUnavailable,
   columnIndustryPackStorage,
   type IndustryPackStorage,
   type Residence,
@@ -35,17 +36,39 @@ interface Harness {
   readonly relocations: { from: Residence; to: Residence }[];
   readonly changed: string[];
   readonly statements: string[];
+  /** Each `prepare`, and whether a transaction was open when it ran. */
+  readonly prepares: { inTransaction: boolean }[];
+  /** Each `provisionWithin`, with the connection it was handed and whether a transaction was open. */
+  readonly provisions: { tx: PgConnection; inTransaction: boolean }[];
+  /** The connections the fake handed transaction bodies, so a step can be shown to run on one. */
+  readonly transactions: PgConnection[];
+  /** Transactions whose body threw, which a real connection rolls back. */
+  rolledBack: number;
+  inTransaction: boolean;
 }
 
 function fakeConn(h: Harness): PgConnection {
+  const query: PgConnection["query"] = (async (sql: string, params: readonly unknown[] = []) => {
+    assertBindArity(sql, params);
+    h.statements.push(sql);
+    return { rows: [], rowCount: 0 };
+  }) as PgConnection["query"];
   const conn: PgConnection = {
-    async query(sql, params = []) {
-      assertBindArity(sql, params);
-      h.statements.push(sql);
-      return { rows: [], rowCount: 0 } as never;
-    },
+    query,
     async transaction(fn) {
-      return fn(conn);
+      // A connection of its own, so a step can be shown to have run on the transaction's and not on
+      // the pool's (ADR-0557).
+      const tx: PgConnection = { ...conn, query };
+      h.transactions.push(tx);
+      h.inTransaction = true;
+      try {
+        return await fn(tx);
+      } catch (err) {
+        h.rolledBack += 1;
+        throw err;
+      } finally {
+        h.inTransaction = false;
+      }
     },
     async withAdvisoryLock(_k, fn) {
       return fn();
@@ -67,8 +90,21 @@ async function harness(opts: {
   prepareThrows?: unknown;
   /** Thrown by `heldRecords`: a read the serving role was refused. */
   heldThrows?: unknown;
+  /** Thrown by `writeWithin`: the assignment row refused, after the schema was provisioned. */
+  writeThrows?: unknown;
 } = {}) {
-  const h: Harness = { rows: new Map(), events: [], relocations: [], changed: [], statements: [] };
+  const h: Harness = {
+    rows: new Map(),
+    events: [],
+    relocations: [],
+    changed: [],
+    statements: [],
+    prepares: [],
+    provisions: [],
+    transactions: [],
+    rolledBack: 0,
+    inTransaction: false,
+  };
   if (opts.current != null) h.rows.set(TENANT, opts.current);
   let revision = opts.current?.revision ?? 0;
   const write = (w: IndustryPackWrite): IndustryPackAssignment => {
@@ -94,7 +130,11 @@ async function harness(opts: {
       return new Map(entities.map((e) => [e, opts.held?.[e] ?? 0] as const));
     },
     async prepare() {
+      h.prepares.push({ inTransaction: h.inTransaction });
       if (opts.prepareThrows !== undefined) throw opts.prepareThrows;
+    },
+    async provisionWithin(tx) {
+      h.provisions.push({ tx, inTransaction: h.inTransaction });
     },
     async relocateWithin(_tx, _t, from, to) {
       if (opts.relocateRefuses === true) throw new RelocationRefused("shape_differs_and_holds_rows", [{ table: "sales_order", rows: 2 }]);
@@ -113,7 +153,10 @@ async function harness(opts: {
         const row = h.rows.get(t) ?? null;
         return opts.raceOnLock === true && row === null ? write({ tenantId: t, pack: "erp-retail", status: "active", source: "billing", changedBy: null, reason: "x" }) : row;
       },
-      writeWithin: async (_tx, w) => write(w),
+      writeWithin: async (_tx, w) => {
+        if (opts.writeThrows !== undefined) throw opts.writeThrows;
+        return write(w);
+      },
     },
     conn: fakeConn(h),
     storage,
@@ -198,6 +241,69 @@ describe("IndustryPackService.assign", () => {
     expect(await lapsed.service.assign(TENANT, "erp-retail", BILLING)).toMatchObject({ outcome: "reactivated", relocated: null });
     expect(lapsed.h.relocations).toEqual([]);
     expect(lapsed.h.rows.get(TENANT)).toMatchObject({ status: "active", source: "billing", changedBy: null });
+  });
+});
+
+// ADR-0557. Measured live on `--store pg-columns`: the company's schema was created by a transaction
+// of its own before the write's, so every refusal raised inside the write's — a raced revision, rows
+// that could not move, a privilege withheld on the assignment row — left a `t_<hex>` schema of empty
+// tables behind. It is created inside the write's transaction now, which rolls it back with the rest.
+describe("a refused assignment leaves no schema behind (ADR-0557)", () => {
+  it("prepares outside any transaction, then creates the schema inside the write's, before the rows move", async () => {
+    const { h, service } = await harness();
+    expect(await service.assign(TENANT, "erp-retail", OPERATOR)).toMatchObject({ kind: "changed", outcome: "assigned" });
+    expect(h.prepares).toEqual([{ inTransaction: false }]);
+    expect(h.provisions).toHaveLength(1);
+    expect(h.provisions[0]?.inTransaction).toBe(true);
+    expect(h.provisions[0]?.tx).toBe(h.transactions[0]);
+    expect(h.relocations).toHaveLength(1);
+  });
+
+  const pgDenied = Object.assign(new Error("permission denied for table tenant_industry_packs"), { code: "42501" });
+  for (const [name, opts, error] of [
+    ["rows that cannot move", { relocateRefuses: true }, "industry_pack_records_not_relocatable"],
+    ["a concurrent change", { raceOnLock: true }, "concurrent_change"],
+    ["a privilege withheld on the assignment row", { writeThrows: pgDenied }, "industry_pack_storage_not_permitted"],
+  ] as const) {
+    it(`creates the schema only inside the transaction that ${name} rolls back`, async () => {
+      const { h, service } = await harness(opts);
+      expect(await service.assign(TENANT, "erp-healthcare", OPERATOR)).toMatchObject({ kind: "refused", error });
+      // Either nothing was provisioned (the race is seen before), or it was provisioned on the very
+      // transaction that then rolled back — never on a connection whose commit would outlive it.
+      for (const p of h.provisions) {
+        expect(p.inTransaction).toBe(true);
+        expect(h.transactions).toContain(p.tx);
+      }
+      expect(h.rolledBack).toBe(1);
+      expect(h.rows.size).toBe(name === "a concurrent change" ? 1 : 0);
+      expect(h.changed).toEqual([]);
+    });
+  }
+
+  it("provisions after the revision is confirmed, so a raced change creates nothing at all", async () => {
+    const { h, service } = await harness({ raceOnLock: true });
+    await service.assign(TENANT, "erp-healthcare", OPERATOR);
+    expect(h.provisions).toEqual([]);
+  });
+
+  it("refuses a pack the store cannot plan before any transaction opens", async () => {
+    const { h, service } = await harness({ prepareThrows: new IndustryPackStorageUnavailable("cannot plan") });
+    expect(await service.assign(TENANT, "erp-healthcare", OPERATOR)).toMatchObject({
+      error: "industry_pack_storage_unavailable",
+    });
+    expect(h.transactions).toEqual([]);
+    expect(h.provisions).toEqual([]);
+  });
+
+  it("neither prepares nor provisions a reactivation or a removal, which create nothing", async () => {
+    const lapsed = await harness({ current: row({ status: "lapsed" }) });
+    await lapsed.service.assign(TENANT, "erp-retail", BILLING);
+    const removed = await harness({ current: row() });
+    await removed.service.remove(TENANT, BILLING);
+    for (const { h } of [lapsed, removed]) {
+      expect(h.prepares).toEqual([]);
+      expect(h.provisions).toEqual([]);
+    }
   });
 });
 
@@ -294,14 +400,17 @@ describe("a withheld privilege is a named refusal, never a 500 (ADR-0547)", () =
     expect(privilegeRefusal(new Error("boom"))).toBeNull();
   });
 
-  it("columnIndustryPackStorage.prepare names a withheld CREATE by whether a schema owner is configured", async () => {
+  it("columnIndustryPackStorage names a withheld CREATE by whether a schema owner is configured, in either half", async () => {
     const denied = pgError("permission denied for database crossengin", "42501");
-    const registry = (owner: string | null) =>
+    const registry = (owner: string | null, fail: unknown) =>
       ({
         schemaOwnerRole: owner,
         schemaFor: () => "t_x",
-        ensureServing: async () => {
-          throw denied;
+        prepare: async () => {
+          throw fail;
+        },
+        applyWithin: async () => {
+          throw fail;
         },
       }) as unknown as Parameters<typeof columnIndustryPackStorage>[0]["registry"];
     const manifest = await loadBuiltinPack("erp-pharma");
@@ -314,28 +423,81 @@ describe("a withheld privilege is a named refusal, never a 500 (ADR-0547)", () =
         conn: {} as PgConnection,
         bootSchema: "public",
         deploymentManifest: manifest,
-        registry: registry(owner),
+        registry: registry(owner, denied),
       });
-      const thrown = await storage.prepare(TENANT, own).then(
-        () => null,
-        (e: unknown) => e,
-      );
-      expect(thrown).toBeInstanceOf(IndustryPackStoragePrivilegeRefused);
-      expect((thrown as IndustryPackStoragePrivilegeRefused).reason).toBe(reason);
+      for (const step of [() => storage.prepare(TENANT, own), () => storage.provisionWithin({} as PgConnection, TENANT, own)]) {
+        const thrown = await step().then(
+          () => null,
+          (e: unknown) => e,
+        );
+        expect(thrown).toBeInstanceOf(IndustryPackStoragePrivilegeRefused);
+        expect((thrown as IndustryPackStoragePrivilegeRefused).reason).toBe(reason);
+      }
     }
     // Any other failure passes through unchanged.
     const other = columnIndustryPackStorage({
       conn: {} as PgConnection,
       bootSchema: "public",
       deploymentManifest: manifest,
+      registry: registry(null, new Error("connection reset")),
+    });
+    await expect(other.prepare(TENANT, own)).rejects.toThrow("connection reset");
+    await expect(other.provisionWithin({} as PgConnection, TENANT, own)).rejects.toThrow("connection reset");
+  });
+
+  it("columnIndustryPackStorage creates the schema only in provisionWithin, on the caller's transaction (ADR-0557)", async () => {
+    const manifest = await loadBuiltinPack("erp-pharma");
+    const own: Residence = { kind: "own", manifest };
+    const calls: { step: string; tx: PgConnection | null }[] = [];
+    const tx = {} as PgConnection;
+    const application = (applied: boolean) => ({
+      tenantId: TENANT,
+      schema: "t_x",
+      manifestHash: "h",
+      applied,
+      statements: [],
+      uniqueIndexRefusals: [],
+      changes: applied
+        ? []
+        : [{ kind: "column_type_change", table: "sales_order", column: "total", detail: "x", blocking: true, sql: null }],
+    });
+    let applied = true;
+    const storage = columnIndustryPackStorage({
+      conn: {} as PgConnection,
+      bootSchema: "public",
+      deploymentManifest: manifest,
       registry: {
-        schemaOwnerRole: null,
+        schemaOwnerRole: "crossengin_tenant_schemas",
         schemaFor: () => "t_x",
+        prepare: async () => {
+          calls.push({ step: "prepare", tx: null });
+          return null;
+        },
+        applyWithin: async (given: PgConnection) => {
+          calls.push({ step: "applyWithin", tx: given });
+          return application(applied);
+        },
         ensureServing: async () => {
-          throw new Error("connection reset");
+          throw new Error("an assignment must not provision through the memoising path");
         },
       } as unknown as Parameters<typeof columnIndustryPackStorage>[0]["registry"],
     });
-    await expect(other.prepare(TENANT, own)).rejects.toThrow("connection reset");
+    await storage.prepare(TENANT, own);
+    await storage.provisionWithin(tx, TENANT, own);
+    expect(calls).toEqual([
+      { step: "prepare", tx: null },
+      { step: "applyWithin", tx },
+    ]);
+    // A blocking change is thrown, so the caller's transaction rolls back the schema it created.
+    applied = false;
+    await expect(storage.provisionWithin(tx, TENANT, own)).rejects.toThrow(
+      /schema t_x could not be prepared for this pack: column_type_change sales_order\.total/,
+    );
+    await expect(storage.provisionWithin(tx, TENANT, own)).rejects.toBeInstanceOf(IndustryPackStorageUnavailable);
+    // The shared residence needs nothing.
+    calls.length = 0;
+    await storage.prepare(TENANT, { kind: "shared" });
+    await storage.provisionWithin(tx, TENANT, { kind: "shared" });
+    expect(calls).toEqual([]);
   });
 });

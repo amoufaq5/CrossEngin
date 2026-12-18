@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   applyTenantManifestSchema,
+  applyTenantManifestSchemaWithin,
+  prepareTenantManifestSchema,
   resolveTenantSchema,
   TENANT_SCHEMA_LOCK_SQL,
   tenantSchemaServingGrants,
@@ -423,6 +425,79 @@ describe("applyTenantManifestSchema — a declared schema owner (ADR-0491)", () 
       applyTenantManifestSchema(cap.conn, TENANT, manifestOf([ACCOUNT]), { ownerRole: 'x"; DROP' }),
     ).rejects.toThrow();
     expect(cap.sql()).toEqual([]);
+  });
+});
+
+// ADR-0557: an industry-pack assignment creates the company's schema inside the transaction that
+// records it, so a refusal anywhere in that transaction leaves no schema behind. The two halves below
+// are what make that possible: one outside any transaction that creates nothing, and one inside the
+// caller's that creates everything and hands the session role back.
+describe("prepareTenantManifestSchema / applyTenantManifestSchemaWithin (ADR-0557)", () => {
+  const OWNER = { ownerRole: "crossengin_tenant_schemas" } as const;
+
+  it("prepare installs the extensions and creates nothing in the tenant's schema", async () => {
+    const cap = capturePg();
+    const refused = await prepareTenantManifestSchema(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]), OWNER);
+    expect(refused).toBeNull();
+    const all = cap.sql();
+    expect(all.some((s) => s.startsWith("CREATE EXTENSION"))).toBe(true);
+    expect(all.some((s) => s.includes(SCHEMA))).toBe(false);
+    expect(all).not.toContain("BEGIN");
+  });
+
+  it("prepare answers a manifest the store cannot plan as a refusal, having issued nothing", async () => {
+    const cap = capturePg();
+    const timed = manifestOf([{ name: "Job", fields: [{ name: "every", type: { kind: "duration" } }] }]);
+    const refused = await prepareTenantManifestSchema(cap.conn, TENANT, timed);
+    expect(refused?.applied).toBe(false);
+    expect(refused?.changes.map((c) => c.kind)).toEqual(["unservable_field_type"]);
+    expect(cap.sql()).toEqual([]);
+  });
+
+  it("within opens no transaction and installs no extension: both are the caller's", async () => {
+    const cap = capturePg();
+    const result = await applyTenantManifestSchemaWithin(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]));
+    expect(result.applied).toBe(true);
+    const all = cap.sql();
+    expect(all).not.toContain("BEGIN");
+    expect(all).not.toContain("COMMIT");
+    expect(all.some((s) => s.startsWith("CREATE EXTENSION"))).toBe(false);
+    expect(all.some((s) => s.startsWith(`CREATE SCHEMA IF NOT EXISTS "${SCHEMA}"`))).toBe(true);
+  });
+
+  it("within hands the session role back after the owner's DDL, so the caller's next statement is not the owner's", async () => {
+    const cap = capturePg();
+    await applyTenantManifestSchemaWithin(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]), OWNER);
+    const all = cap.sql();
+    expect(all[0]).toBe('SET LOCAL ROLE "crossengin_tenant_schemas"');
+    // Last, after the grants the session role needs to serve what the owner created.
+    expect(all.at(-1)).toBe("SET LOCAL ROLE NONE");
+    expect(all.indexOf("SET LOCAL ROLE NONE")).toBeGreaterThan(all.indexOf(tenantSchemaServingGrants(SCHEMA)[1] ?? ""));
+  });
+
+  it("within hands the role back on a blocking refusal too, which it answers rather than throws", async () => {
+    const drifted = TICKET_LIVE.map((r) => (r["column_name"] === "subject" ? { ...r, formatted_type: "integer" } : r));
+    const cap = capturePg(drifted);
+    const result = await applyTenantManifestSchemaWithin(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]), OWNER);
+    expect(result.applied).toBe(false);
+    expect(cap.sql().at(-1)).toBe("SET LOCAL ROLE NONE");
+  });
+
+  it("within issues no role change without an owner, and a transaction it opened still issues none", async () => {
+    const within = capturePg();
+    await applyTenantManifestSchemaWithin(within.conn, TENANT, manifestOf([ACCOUNT]));
+    expect(within.sql().some((s) => s.startsWith("SET LOCAL ROLE"))).toBe(false);
+    // The self-contained form ends the role with its own commit, so it never says NONE.
+    const own = capturePg();
+    await applyTenantManifestSchema(own.conn, TENANT, manifestOf([ACCOUNT]), OWNER);
+    expect(own.sql()).not.toContain("SET LOCAL ROLE NONE");
+  });
+
+  it("applies the same statements either way, so the two forms cannot drift apart", async () => {
+    const manifest = manifestOf([TICKET, ACCOUNT], [RELATION]);
+    const own = await applyTenantManifestSchema(capturePg().conn, TENANT, manifest, OWNER);
+    const within = await applyTenantManifestSchemaWithin(capturePg().conn, TENANT, manifest, OWNER);
+    expect(within.statements).toEqual(own.statements);
   });
 });
 

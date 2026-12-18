@@ -3458,6 +3458,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             kind: "column",
             heldRecords: (t, r, e) => requireColumnStorage(columnStorage()).heldRecords(t, r, e),
             prepare: (t, r) => requireColumnStorage(columnStorage()).prepare(t, r),
+            provisionWithin: (tx, t, r) => requireColumnStorage(columnStorage()).provisionWithin(tx, t, r),
             relocateWithin: (tx, t, f, to) => requireColumnStorage(columnStorage()).relocateWithin(tx, t, f, to),
             sweep: (t, m) => requireColumnStorage(columnStorage()).sweep(t, m),
           }

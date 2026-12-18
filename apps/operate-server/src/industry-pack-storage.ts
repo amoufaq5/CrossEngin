@@ -8,6 +8,7 @@ import {
   type RelocationReport,
   type RelocationSide,
   type TenantColumnStoreRegistry,
+  type TenantSchemaApplication,
 } from "@crossengin/operate-runtime-pg";
 
 /**
@@ -32,8 +33,21 @@ export interface IndustryPackStorage {
   readonly kind: "document" | "column";
   /** The company's record count in each entity, where `residence` keeps them. */
   heldRecords(tenantId: string, residence: Residence, entities: readonly string[]): Promise<ReadonlyMap<string, number>>;
-  /** Makes `residence` able to receive the company's rows. Outside the write's transaction. */
+  /**
+   * What making `residence` ready needs **outside** any transaction, and creates nothing: the plan
+   * (a manifest the store cannot serve is refused here, before anything is written) and the
+   * database-wide extensions. Called before the write's transaction opens.
+   */
   prepare(tenantId: string, residence: Residence): Promise<void>;
+  /**
+   * Makes `residence` able to receive the company's rows, **inside** the write's transaction
+   * (ADR-0557): the company's own schema is created by the transaction that records the assignment,
+   * so a refusal anywhere in it — a concurrent change, rows that cannot move, a withheld privilege on
+   * the assignment row — rolls the schema back with everything else. It used to be created by a
+   * transaction of its own before the write, and every refusal after that left a `t_<hex>` schema of
+   * empty tables behind.
+   */
+  provisionWithin(tx: PgConnection, tenantId: string, residence: Residence): Promise<void>;
   /** Moves the company's rows, inside `tx`; `null` where the store keeps them in one place. */
   relocateWithin(tx: PgConnection, tenantId: string, from: Residence, to: Residence): Promise<RelocationReport | null>;
   /**
@@ -100,6 +114,7 @@ export function documentIndustryPackStorage(conn: PgConnection, opts: { readonly
       return out;
     },
     prepare: () => Promise.resolve(),
+    provisionWithin: () => Promise.resolve(),
     relocateWithin: () => Promise.resolve(null),
     sweep: () => Promise.resolve(null),
   };
@@ -129,26 +144,28 @@ export function columnIndustryPackStorage(input: {
     },
     async prepare(tenantId, residence) {
       if (residence.kind === "shared") return;
-      let serving;
+      let refused;
       try {
-        serving = await input.registry.ensureServing(tenantId, residence.manifest);
+        refused = await input.registry.prepare(tenantId, residence.manifest);
       } catch (err) {
-        // `applyTenantManifestSchema` runs its DDL inside a transaction it does not catch, so a
-        // privilege the session lacks arrives here as a throw rather than as a refused application.
-        if (sqlstateOf(err) === INSUFFICIENT_PRIVILEGE) {
-          throw new IndustryPackStoragePrivilegeRefused(
-            input.registry.schemaOwnerRole === null ? "tenant_schema_owner_unset" : "privilege_missing",
-            err,
-          );
-        }
-        throw err;
+        throw privilegeRefusedOr(err, input.registry.schemaOwnerRole);
       }
-      if (serving.kind !== "applied") {
-        throw new IndustryPackStorageUnavailable(
-          `the tenant's own schema could not be prepared for this pack (${serving.kind}); ` +
-            "the [tenant-schema] log line names the statement",
-        );
+      if (refused !== null) throw unprepared(refused);
+    },
+    async provisionWithin(tx, tenantId, residence) {
+      if (residence.kind === "shared") return;
+      let application;
+      try {
+        application = await input.registry.applyWithin(tx, tenantId, residence.manifest);
+      } catch (err) {
+        // A privilege the session lacks arrives as a throw out of the DDL — `CREATE SCHEMA` refused
+        // the confined role with no owner configured is the measured case — and has already aborted
+        // the caller's transaction, so nothing this attempt did survives it.
+        throw privilegeRefusedOr(err, input.registry.schemaOwnerRole);
       }
+      // A blocking change is answered, not thrown, so it is thrown here: the caller's transaction
+      // then rolls back the `CREATE SCHEMA` that preceded the refusal (ADR-0557).
+      if (!application.applied) throw unprepared(application);
     },
     async relocateWithin(tx, tenantId, from, to) {
       if (from.kind === to.kind && from.kind === "shared") return null;
@@ -162,6 +179,30 @@ export function columnIndustryPackStorage(input: {
       });
     },
   };
+}
+
+/** A withheld privilege, named by whether a schema owner is configured; any other failure unchanged. */
+function privilegeRefusedOr(err: unknown, schemaOwnerRole: string | null): unknown {
+  if (sqlstateOf(err) !== INSUFFICIENT_PRIVILEGE) return err;
+  return new IndustryPackStoragePrivilegeRefused(
+    schemaOwnerRole === null ? "tenant_schema_owner_unset" : "privilege_missing",
+    err,
+  );
+}
+
+/**
+ * The refusal, naming each blocking change. Said here rather than left to the `[tenant-schema]` log
+ * line, because neither half of an assignment's provisioning goes through the registry's `ensure`,
+ * which is what writes that line (ADR-0557).
+ */
+function unprepared(application: TenantSchemaApplication): IndustryPackStorageUnavailable {
+  const blocking = application.changes
+    .filter((c) => c.blocking)
+    .map((c) => `${c.kind} ${c.table}${c.column === null ? "" : `.${c.column}`}`);
+  return new IndustryPackStorageUnavailable(
+    `the tenant's own schema ${application.schema} could not be prepared for this pack: ` +
+      (blocking.length > 0 ? blocking.join("; ") : "the application was refused"),
+  );
 }
 
 /**
