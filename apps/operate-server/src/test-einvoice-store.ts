@@ -1,15 +1,21 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
 
-import type { EinvoiceDocument, EinvoiceUnit } from "./einvoice-model.js";
+import type { EinvoiceDocument, EinvoiceDocumentStatus, EinvoiceUnit } from "./einvoice-model.js";
 import type {
   ChainedIssue,
   EinvoiceDocumentInsert,
   EinvoiceGuardFacts,
   EinvoiceOutcome,
   EinvoiceStorePort,
+  EtaAcceptance,
   EinvoiceUnitCredentialUpdate,
   EinvoiceUnitInsert,
 } from "./einvoice-store.js";
+
+/** The rows the live-source index excludes (ADR-0545 adds `cancelled`). */
+function isLive(d: EinvoiceDocument): boolean {
+  return d.status !== "rejected" && d.status !== "cancelled";
+}
 
 const GENESIS = "NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjcyOWQ3M2EyN2ZiNTdlOQ==";
 
@@ -80,7 +86,7 @@ export class InMemoryEinvoiceStore implements EinvoiceStorePort {
       const issue = await build(unit, {} as PgConnection);
       const d: EinvoiceDocumentInsert = issue.document;
       for (const existing of this.documents.values()) {
-        if (existing.tenantId === tenantId && existing.sourceId === d.sourceId && existing.status !== "rejected") {
+        if (existing.tenantId === tenantId && existing.sourceId === d.sourceId && isLive(existing)) {
           throw Object.assign(new Error("duplicate key value violates unique constraint"), { code: "23505" });
         }
       }
@@ -94,6 +100,9 @@ export class InMemoryEinvoiceStore implements EinvoiceStorePort {
         lastFailure: null,
         decidedAt: null,
         createdAt: this.stamp(),
+        authorityUuid: null,
+        authorityLongId: null,
+        submissionId: null,
       };
       this.documents.set(this.key(tenantId, d.documentId), doc);
       if (issue.nextHead !== null) this.units.set(k, { ...unit, lastIcv: issue.nextHead.lastIcv, lastInvoiceHash: issue.nextHead.lastInvoiceHash });
@@ -104,7 +113,7 @@ export class InMemoryEinvoiceStore implements EinvoiceStorePort {
   }
 
   async liveDocument(tenantId: string, sourceId: string): Promise<EinvoiceDocument | null> {
-    return [...this.documents.values()].find((d) => d.tenantId === tenantId && d.sourceId === sourceId && d.status !== "rejected") ?? null;
+    return [...this.documents.values()].find((d) => d.tenantId === tenantId && d.sourceId === sourceId && isLive(d)) ?? null;
   }
 
   async documentsForSource(tenantId: string, sourceId: string): Promise<readonly EinvoiceDocument[]> {
@@ -119,10 +128,10 @@ export class InMemoryEinvoiceStore implements EinvoiceStorePort {
     return [...this.documents.values()].filter((d) => d.tenantId === tenantId && d.status === "pending").slice(0, limit);
   }
 
-  async recordOutcome(tenantId: string, documentId: string, o: EinvoiceOutcome): Promise<EinvoiceDocument | null> {
+  async recordOutcome(tenantId: string, documentId: string, o: EinvoiceOutcome, from: EinvoiceDocumentStatus = "pending"): Promise<EinvoiceDocument | null> {
     const k = this.key(tenantId, documentId);
     const d = this.documents.get(k);
-    if (d === undefined || d.status !== "pending") return null;
+    if (d === undefined || d.status !== from) return null;
     const next: EinvoiceDocument = {
       ...d,
       status: o.status,
@@ -132,10 +141,36 @@ export class InMemoryEinvoiceStore implements EinvoiceStorePort {
       lastFailure: o.lastFailure,
       attempts: d.attempts + 1,
       lastAttemptAt: this.stamp(),
-      decidedAt: o.status === "pending" ? null : this.stamp(),
+      decidedAt: o.status === "pending" || o.status === "submitted" ? null : this.stamp(),
     };
     this.documents.set(k, next);
     return next;
+  }
+
+  async recordEtaAcceptance(
+    tenantId: string,
+    documentId: string,
+    a: EtaAcceptance,
+  ): Promise<EinvoiceDocument | null> {
+    const k = this.key(tenantId, documentId);
+    const d = this.documents.get(k);
+    if (d === undefined || d.status !== "pending") return null;
+    const next: EinvoiceDocument = {
+      ...d,
+      status: "submitted",
+      authorityUuid: a.authorityUuid,
+      authorityLongId: a.authorityLongId,
+      submissionId: a.submissionId,
+      lastFailure: null,
+      attempts: d.attempts + 1,
+      lastAttemptAt: this.stamp(),
+    };
+    this.documents.set(k, next);
+    return next;
+  }
+
+  async documentsAwaitingValidation(tenantId: string, limit: number): Promise<readonly EinvoiceDocument[]> {
+    return [...this.documents.values()].filter((d) => d.tenantId === tenantId && d.status === "submitted").slice(0, limit);
   }
 
   async guardFacts(tenantId: string, sourceId: string | null): Promise<EinvoiceGuardFacts> {

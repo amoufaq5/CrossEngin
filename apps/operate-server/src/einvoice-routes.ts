@@ -20,6 +20,8 @@ export const EINVOICE_OPERATIONS = {
   invoiceIssue: "einvoicing.invoice.issue",
   documentXml: "einvoicing.document.xml",
   unitRead: "einvoicing.unit.read",
+  /** Egypt (ADR-0545): cancel the e-document at ETA, then void the invoice. */
+  invoiceCancel: "einvoicing.invoice.cancel",
 } as const;
 
 export const EINVOICE_REFUSAL_CODES = [
@@ -45,6 +47,17 @@ export const EINVOICE_REFUSAL_CODES = [
   "einvoice_invalid",
   "einvoice_issue_in_progress",
   "einvoice_document_not_found",
+  // Egypt (ADR-0545).
+  "einvoice_eta_tax_type_required",
+  "einvoice_eta_tax_type_unsupported",
+  "einvoice_line_item_code_required",
+  "einvoice_issue_date_in_future",
+  "einvoice_reference_not_valid",
+  "einvoice_signature_invalid",
+  "einvoice_signer_unreachable",
+  "einvoice_cancel_refused",
+  "einvoice_authority_unreachable",
+  "einvoice_cancel_reason_required",
 ] as const;
 
 /** Most lines one e-invoice states; an invoice with more is refused rather than truncated (ADR-0367). */
@@ -112,6 +125,10 @@ export function documentSummary(doc: EinvoiceDocument): Rec {
     decidedAt: doc.decidedAt,
     createdAt: doc.createdAt,
     hasAuthorityXml: doc.authorityXml !== null,
+    // Egypt (ADR-0545): what ETA assigned the document when it accepted it.
+    authorityUuid: doc.authorityUuid,
+    authorityLongId: doc.authorityLongId,
+    submissionId: doc.submissionId,
   };
 }
 
@@ -174,7 +191,8 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
       const t = l["tax_code_id"];
       if (typeof t === "string" && t.length > 0 && !taxCodes.has(t)) taxCodes.set(t, await read(c, "taxCode", t));
     }
-    const ofId = invoice["credit_note_of"];
+    // A credit note names the invoice it credits; a debit note (Egypt, ADR-0545) the one it adds to.
+    const ofId = invoice["credit_note_of"] ?? invoice["debit_note_of"];
     const original = typeof ofId === "string" && ofId.length > 0 ? await read(c, "invoice", ofId) : null;
     let settings;
     try {
@@ -232,6 +250,12 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
       // A standard invoice is cleared before anything else happens to it: clearance is what makes it
       // an invoice (ADR-0530). A pending one is retried here, so asking again is how a person retries.
       if (doc.status === "pending" && doc.documentKind === "zatca_standard") doc = await wiring.service.submit(doc);
+      // An Egyptian document is submitted and given a few seconds of ETA's validation before the
+      // invoice may be sent (ADR-0545); one still being validated answers 202, and asking again (or
+      // the job) finishes it.
+      if (doc.documentKind === "eta" && (doc.status === "pending" || doc.status === "submitted")) {
+        doc = await wiring.service.submit(doc, { awaitValidation: true });
+      }
       if (doc.status === "rejected") {
         return refuse(422, "einvoice_rejected", "the tax authority rejected the e-invoice; correct the invoice and issue it again", {
           messages: doc.messages,
@@ -248,7 +272,7 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
       }
       // A simplified or UAE document is reported or transmitted after it is issued; one attempt is
       // made now, and the job retries what this one could not reach.
-      if (doc.status === "pending" && doc.documentKind !== "zatca_standard" && sent) doc = await wiring.service.submit(doc);
+      if (doc.status === "pending" && doc.documentKind !== "zatca_standard" && doc.documentKind !== "eta" && sent) doc = await wiring.service.submit(doc);
       // A simplified or UAE document is refused after the invoice was sent, so the answer says both:
       // the invoice stands in the books, and its e-invoice must be issued again on a new link.
       if (doc.status === "rejected") {
@@ -281,12 +305,60 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
       await read(c, "invoice", doc.sourceId);
       const text = which === "authority" ? doc.authorityXml : doc.documentXml;
       if (text === null) return refuse(404, "einvoice_document_not_found", "the authority returned no document for this e-invoice");
+      // An Egyptian document is ETA's JSON, not XML (ADR-0545).
+      const json = doc.documentKind === "eta";
       return {
         kind: "bytes",
         status: 200,
-        headers: { "content-type": "application/xml; charset=utf-8", "content-disposition": `attachment; filename="${doc.sourceNumber.replace(/[^A-Za-z0-9._-]/g, "_")}.xml"` },
+        headers: {
+          "content-type": json ? "application/json; charset=utf-8" : "application/xml; charset=utf-8",
+          "content-disposition": `attachment; filename="${doc.sourceNumber.replace(/[^A-Za-z0-9._-]/g, "_")}.${json ? "json" : "xml"}"`,
+        },
         bodyBytes: new TextEncoder().encode(text),
       };
+    } catch (err) {
+      return asRefusal(err);
+    }
+  };
+
+  /**
+   * Cancels an Egyptian e-document at ETA and voids its invoice (ADR-0545), as the caller. The void is
+   * asked **first**: the e-invoice guard refuses it while the document is live (`einvoice_void_refused`),
+   * and only that refusal — rather than a role or a state refusal — proves the caller may void this
+   * invoice and that it can be voided, so nothing is cancelled at ETA for an invoice that cannot follow.
+   * The void is then asked again once ETA has cancelled the document.
+   */
+  const cancel = async (principal: ResolvedPrincipal | null, requestId: string, id: string | undefined, body: Rec | null): Promise<HandlerOutput> => {
+    const c = callerOf(principal, requestId);
+    if (!("dispatcher" in c)) return c;
+    if (id === undefined) return refuse(400, "invalid_request", "an invoice id is required");
+    const reason = scalarText(body?.["reason"]).trim();
+    if (reason.length === 0 || reason.length > 500) {
+      return refuse(422, "einvoice_cancel_reason_required", "state why the document is cancelled (ETA asks for a reason, such as 'Wrong buyer details' or 'Wrong invoice details'), at most 500 characters");
+    }
+    try {
+      await read(c, "invoice", id);
+      const doc = await wiring.store.liveDocument(c.tenantId, id);
+      if (doc === null || doc.documentKind !== "eta") {
+        return refuse(409, "einvoice_state_unsupported", "only an Egyptian e-document is cancelled; a Saudi or UAE invoice is corrected with a credit note");
+      }
+      const probe = await call(c, "invoice.void", { id }, {});
+      const probeRefusal = refusalOf(probe);
+      if (probeRefusal === null || probeRefusal.code !== "einvoice_void_refused") {
+        if (probeRefusal === null) throw new Error(`invoice ${id} was voided while its e-document ${doc.documentId} was live`);
+        return probe;
+      }
+      const unit = await wiring.store.getUnit(c.tenantId, doc.unitId);
+      if (unit === null) return refuse(409, "einvoice_unit_absent", "the unit this document was issued on no longer exists");
+      const cancelled = await wiring.service.eta.cancel(unit, doc, reason);
+      const voided = await call(c, "invoice.void", { id }, {});
+      const voidRefusal = refusalOf(voided);
+      return json(200, {
+        invoiceId: id,
+        voided: voidRefusal === null,
+        ...(voidRefusal !== null ? { voidRefusal } : {}),
+        document: documentSummary(cancelled),
+      });
     } catch (err) {
       return asRefusal(err);
     }
@@ -327,6 +399,10 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
         const q = input.request.query["which"];
         return xml(input.principal, input.request.id, input.params["documentId"], typeof q === "string" ? q : "submitted");
       },
+    },
+    {
+      route: route(EINVOICE_OPERATIONS.invoiceCancel, "POST", ["v1", "einvoicing", "invoices", { param: "id" }, "cancel"]),
+      handler: (input) => cancel(input.principal, input.request.id, input.params["id"], (input.parsedBody ?? null) as Rec | null),
     },
     {
       route: route(EINVOICE_OPERATIONS.unitRead, "GET", ["v1", "einvoicing", "unit"]),

@@ -1,4 +1,4 @@
-// The invoice page's contract with `/v1/einvoicing` (ADR-0530, ADR-0531). The server reads the
+// The invoice page's contract with `/v1/einvoicing` (ADR-0530, ADR-0531, ADR-0545). The server reads the
 // invoice and sends it as the signed-in person; this module holds no copy of the rules, only the
 // sentences that say what each status means to the person reading it.
 
@@ -6,7 +6,7 @@ import { ApiError } from "@/lib/request-failure";
 import { handleUnauthorized } from "@/lib/unauthorized";
 import { tr } from "@/lib/i18n";
 
-export const EINVOICE_STATUSES = ["pending", "cleared", "reported", "accepted", "rejected"] as const;
+export const EINVOICE_STATUSES = ["pending", "cleared", "reported", "accepted", "rejected", "submitted", "valid", "cancelled"] as const;
 export type EinvoiceStatus = (typeof EINVOICE_STATUSES)[number];
 
 export interface EinvoiceMessage {
@@ -17,8 +17,8 @@ export interface EinvoiceMessage {
 
 export interface EinvoiceDocumentSummary {
   readonly documentId: string;
-  readonly kind: "zatca_standard" | "zatca_simplified" | "pint_ae";
-  readonly type: "invoice" | "credit_note";
+  readonly kind: "zatca_standard" | "zatca_simplified" | "pint_ae" | "eta";
+  readonly type: "invoice" | "credit_note" | "debit_note";
   readonly status: EinvoiceStatus;
   readonly sendable: boolean;
   readonly uuid: string;
@@ -34,11 +34,14 @@ export interface EinvoiceDocumentSummary {
   readonly decidedAt: string | null;
   readonly createdAt: string;
   readonly hasAuthorityXml: boolean;
+  /** Egypt (ADR-0545): ETA's own identifiers, set once ETA accepted the document for validation. */
+  readonly authorityUuid?: string | null;
+  readonly authorityLongId?: string | null;
 }
 
 export interface EinvoiceInvoiceView {
   readonly invoiceId: string;
-  readonly unit: { readonly unitId: string; readonly jurisdiction: "SA" | "AE"; readonly environment: string; readonly status: string } | null;
+  readonly unit: { readonly unitId: string; readonly jurisdiction: "SA" | "AE" | "EG"; readonly environment: string; readonly status: string } | null;
   readonly live: EinvoiceDocumentSummary | null;
   readonly documents: readonly EinvoiceDocumentSummary[];
 }
@@ -52,6 +55,8 @@ export function einvoiceKindLabel(kind: EinvoiceDocumentSummary["kind"]): string
       return tr("einvoicing.kindZatcaSimplified");
     case "pint_ae":
       return tr("einvoicing.kindPintAe");
+    case "eta":
+      return tr("einvoicing.kindEta");
   }
 }
 
@@ -71,11 +76,24 @@ export function statusSentence(doc: Pick<EinvoiceDocumentSummary, "kind" | "stat
       return tr("einvoicing.acceptedSentence");
     case "rejected":
       return tr("einvoicing.rejectedSentence");
+    case "submitted":
+      return doc.lastFailure !== null
+        ? tr("einvoicing.etaValidatingWithFailure", { failure: doc.lastFailure })
+        : tr("einvoicing.etaValidating");
+    case "valid":
+      return tr("einvoicing.etaValidSentence");
+    case "cancelled":
+      return tr("einvoicing.etaCancelledSentence");
     case "pending":
       if (doc.kind === "zatca_standard") {
         return doc.lastFailure !== null
           ? tr("einvoicing.notClearedYetWithFailure", { failure: doc.lastFailure })
           : tr("einvoicing.notClearedYet");
+      }
+      if (doc.kind === "eta") {
+        return doc.lastFailure !== null
+          ? tr("einvoicing.waitingEtaWithFailure", { failure: doc.lastFailure })
+          : tr("einvoicing.waitingEta");
       }
       if (doc.kind === "pint_ae") {
         return doc.lastFailure !== null
@@ -88,8 +106,8 @@ export function statusSentence(doc: Pick<EinvoiceDocumentSummary, "kind" | "stat
   }
 }
 
-async function call<T>(method: "GET" | "POST", path: string): Promise<T> {
-  const res = await fetch(path, { method, headers: { accept: "application/json", ...(method === "POST" ? { "content-type": "application/json" } : {}) }, ...(method === "POST" ? { body: "{}" } : {}) });
+async function call<T>(method: "GET" | "POST", path: string, body: Record<string, unknown> = {}): Promise<T> {
+  const res = await fetch(path, { method, headers: { accept: "application/json", ...(method === "POST" ? { "content-type": "application/json" } : {}) }, ...(method === "POST" ? { body: JSON.stringify(body) } : {}) });
   if (!res.ok) {
     handleUnauthorized(res);
     throw new ApiError(res.status, await res.text().catch(() => ""));
@@ -103,6 +121,30 @@ export function einvoiceForInvoice(invoiceId: string): Promise<EinvoiceInvoiceVi
 
 export function issueEinvoice(invoiceId: string): Promise<{ readonly sent: boolean; readonly document: EinvoiceDocumentSummary }> {
   return call("POST", `/api/v1/einvoicing/invoices/${encodeURIComponent(invoiceId)}/issue`);
+}
+
+/**
+ * Egypt (ADR-0545): cancels the e-document at ETA and then voids the invoice. ETA decides whether it
+ * may still be cancelled (a window after validation, and not while a note references it).
+ */
+export function cancelEinvoice(
+  invoiceId: string,
+  reason: string,
+): Promise<{ readonly voided: boolean; readonly voidRefusal?: string; readonly document: EinvoiceDocumentSummary }> {
+  return call("POST", `/api/v1/einvoicing/invoices/${encodeURIComponent(invoiceId)}/cancel`, { reason });
+}
+
+/** ETA's public portal, where a valid document can be opened by its share link (ADR-0545). */
+const ETA_PORTAL: Readonly<Record<string, string>> = {
+  sandbox: "https://preprod.invoicing.eta.gov.eg",
+  production: "https://invoicing.eta.gov.eg",
+};
+
+/** The document's share link on ETA's portal, or null until ETA has assigned its identifiers. */
+export function etaShareHref(doc: Pick<EinvoiceDocumentSummary, "authorityUuid" | "authorityLongId">, environment: string): string | null {
+  const portal = ETA_PORTAL[environment];
+  if (portal === undefined || doc.authorityUuid == null || doc.authorityLongId == null) return null;
+  return `${portal}/documents/${encodeURIComponent(doc.authorityUuid)}/share/${encodeURIComponent(doc.authorityLongId)}`;
 }
 
 export function einvoiceXmlHref(documentId: string, which: "submitted" | "authority"): string {

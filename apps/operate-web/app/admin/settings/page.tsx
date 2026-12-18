@@ -76,6 +76,19 @@ const EINVOICING_FIELDS: ReadonlyArray<{ key: string; label: string; hint?: stri
   { key: "emirate", label: tr("adminSettings.einvEmirate") },
   { key: "iban", label: tr("adminSettings.einvIban") },
 ];
+// The issuer details an Egyptian ETA e-document states (ADR-0545), kept under `einvoicing.eta`.
+const ETA_ISSUER_FIELDS: ReadonlyArray<{ key: string; label: string }> = [
+  { key: "registrationNumber", label: tr("adminSettings.etaRegistrationNumber") },
+  { key: "activityCode", label: tr("adminSettings.etaActivityCode") },
+  { key: "branchId", label: tr("adminSettings.etaBranchId") },
+  { key: "governorate", label: tr("adminSettings.etaGovernorate") },
+  { key: "regionCity", label: tr("adminSettings.etaRegionCity") },
+  { key: "street", label: tr("adminSettings.etaStreet") },
+  { key: "buildingNumber", label: tr("adminSettings.etaBuildingNumber") },
+  { key: "postalCode", label: tr("adminSettings.etaPostalCode") },
+  { key: "floor", label: tr("adminSettings.etaFloor") },
+  { key: "room", label: tr("adminSettings.etaRoom") },
+];
 const WEEKDAYS = [tr("adminSettings.sunday"), tr("adminSettings.monday"), tr("adminSettings.tuesday"), tr("adminSettings.wednesday"), tr("adminSettings.thursday"), tr("adminSettings.friday"), tr("adminSettings.saturday")];
 
 type Company = Record<string, string>;
@@ -107,6 +120,7 @@ export default function SettingsPage() {
   const [defaults, setDefaults] = useState<StrMap>({});
   const [finance, setFinance] = useState<StrMap>({});
   const [einvoicing, setEinvoicing] = useState<StrMap>({});
+  const [etaIssuer, setEtaIssuer] = useState<StrMap>({});
   const [jurisdictions, setJurisdictions] = useState<JurisdictionRow[]>([]);
   const [features, setFeatures] = useState<FeatureRow[]>([]);
   const [newFeature, setNewFeature] = useState("");
@@ -138,7 +152,10 @@ export default function SettingsPage() {
         setCompany(s.company ?? {});
         setDefaults(toStrMap(s.defaults));
         setFinance(toStrMap(s.finance));
-        setEinvoicing(toStrMap(s.einvoicing));
+        // `eta` is a nested object (ADR-0545): edited as its own fields, never flattened to a string.
+        const { eta, ...flatEinvoicing } = s.einvoicing ?? {};
+        setEinvoicing(toStrMap(flatEinvoicing));
+        setEtaIssuer(toStrMap(eta !== null && typeof eta === "object" ? (eta as Record<string, unknown>) : undefined));
         const jmap = (s.finance?.["taxAccountsByJurisdiction"] ?? {}) as Record<string, unknown>;
         setJurisdictions(
           Object.entries(jmap)
@@ -193,9 +210,12 @@ export default function SettingsPage() {
       if (Object.keys(jmap).length > 0) fin["taxAccountsByJurisdiction"] = jmap;
       if (Object.keys(fin).length > 0) payload["finance"] = fin;
 
-      const einv: StrMap = {};
-      for (const [k, v] of Object.entries(einvoicing)) if (v.trim() !== "") einv[k] = v.trim();
-      if (Object.keys(einv).length > 0) payload["einvoicing"] = einv;
+      const einvPayload: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(einvoicing)) if (v.trim() !== "") einvPayload[k] = v.trim();
+      const eta: StrMap = {};
+      for (const [k, v] of Object.entries(etaIssuer)) if (v.trim() !== "") eta[k] = v.trim();
+      if (Object.keys(eta).length > 0) einvPayload["eta"] = eta;
+      if (Object.keys(einvPayload).length > 0) payload["einvoicing"] = einvPayload;
 
       if (features.length > 0) {
         const map: Record<string, boolean> = {};
@@ -323,6 +343,13 @@ export default function SettingsPage() {
               ))}
             </div>
             <p className="mt-3 text-xs text-ink-faint">{tr("adminSettings.einvoicingSellerExplainer")}</p>
+            <h3 className="mb-2 mt-5 text-xs font-semibold text-ink">{tr("adminSettings.etaIssuer")}</h3>
+            <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+              {ETA_ISSUER_FIELDS.map((f) => (
+                <Text label={f.label} value={etaIssuer[f.key] ?? ""} onChange={(v) => setD(setEtaIssuer, f.key, v)} key={f.key} />
+              ))}
+            </div>
+            <p className="mt-3 text-xs text-ink-faint">{tr("adminSettings.etaIssuerExplainer")}</p>
           </Section>
 
           <Section title={tr("adminSettings.featureToggles")}>

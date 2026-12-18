@@ -4070,7 +4070,7 @@ Subcommands (each takes --help):
   set-credential       Set a user's login password (the bootstrap path; no mail channel)
   ai-pseudonym-lookup  Name the tenant an AI provider's report means by its ctp_ pseudonym
   stripe-catalog       Create the Stripe products and prices module billing reads (STRIPE_API_KEY)
-  einvoice             Onboard a ZATCA unit or register a UAE ASP; submit pending e-invoices
+  einvoice             Onboard a ZATCA or ETA unit, or register a UAE ASP; submit pending e-invoices
 
 Manifest source (exactly one):
   --pack <name>        Built-in vertical pack: ${BUILTIN_PACK_NAMES.join(", ")}

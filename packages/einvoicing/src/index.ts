@@ -9,3 +9,6 @@ export * from "./pint-ae.js";
 export * from "./chain.js";
 export * from "./qr-code.js";
 export * from "./fake-ca.js";
+export * from "./eta-json.js";
+export * from "./eta-document.js";
+export * from "./eta-cades.js";

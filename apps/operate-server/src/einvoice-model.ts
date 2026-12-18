@@ -6,7 +6,7 @@ import { aeadOpen, aeadSeal, ColumnSecretRefused, deriveEinvoiceSealingKey, pars
  * `pg-value-set-domains.ts` — so the table and the code cannot come to admit different values.
  */
 
-export const EINVOICE_JURISDICTIONS = ["SA", "AE"] as const;
+export const EINVOICE_JURISDICTIONS = ["SA", "AE", "EG"] as const;
 export type EinvoiceJurisdiction = (typeof EINVOICE_JURISDICTIONS)[number];
 
 /**
@@ -22,10 +22,11 @@ export type EinvoiceEnvironment = (typeof EINVOICE_ENVIRONMENTS)[number];
 export const EINVOICE_UNIT_STATUSES = ["onboarding", "active", "retired"] as const;
 export type EinvoiceUnitStatus = (typeof EINVOICE_UNIT_STATUSES)[number];
 
-export const EINVOICE_DOCUMENT_KINDS = ["zatca_standard", "zatca_simplified", "pint_ae"] as const;
+/** `eta` is an Egyptian Tax Authority e-document (ADR-0545). */
+export const EINVOICE_DOCUMENT_KINDS = ["zatca_standard", "zatca_simplified", "pint_ae", "eta"] as const;
 export type EinvoiceDocumentKind = (typeof EINVOICE_DOCUMENT_KINDS)[number];
 
-export const EINVOICE_DOCUMENT_TYPES = ["invoice", "credit_note"] as const;
+export const EINVOICE_DOCUMENT_TYPES = ["invoice", "credit_note", "debit_note"] as const;
 export type EinvoiceDocumentType = (typeof EINVOICE_DOCUMENT_TYPES)[number];
 
 /**
@@ -34,8 +35,13 @@ export type EinvoiceDocumentType = (typeof EINVOICE_DOCUMENT_TYPES)[number];
  * reached. The three accepting outcomes are named by what the authority did, because what the buyer
  * may be given differs: a cleared standard invoice is the authority's document, a reported simplified
  * one is this platform's.
+ *
+ * Egypt (ADR-0545) adds three: `submitted` (ETA accepted the document for validation and assigned its
+ * UUID; validation is asynchronous), `valid` (ETA validated it) and `cancelled` (the issuer cancelled it
+ * at ETA inside the cancellation window). ETA's `invalid`, and a submission ETA refused outright, are
+ * `rejected`, as an authority's refusal is everywhere else.
  */
-export const EINVOICE_DOCUMENT_STATUSES = ["pending", "cleared", "reported", "accepted", "rejected"] as const;
+export const EINVOICE_DOCUMENT_STATUSES = ["pending", "cleared", "reported", "accepted", "rejected", "submitted", "valid", "cancelled"] as const;
 export type EinvoiceDocumentStatus = (typeof EINVOICE_DOCUMENT_STATUSES)[number];
 
 /**
@@ -47,6 +53,9 @@ export type EinvoiceDocumentStatus = (typeof EINVOICE_DOCUMENT_STATUSES)[number]
 export function statusAdmitsSending(kind: EinvoiceDocumentKind, status: EinvoiceDocumentStatus): boolean {
   if (status === "rejected") return false;
   if (kind === "zatca_standard") return status === "cleared";
+  // An Egyptian document is an invoice once ETA has validated it (ADR-0545); `submitted` is ETA's
+  // validation still running, and `cancelled` is a document the issuer withdrew.
+  if (kind === "eta") return status === "valid";
   return true;
 }
 
@@ -102,6 +111,10 @@ export interface EinvoiceDocument {
   readonly decidedAt: string | null;
   readonly createdBy: string | null;
   readonly createdAt: string;
+  /** ETA's own UUID for the document, once ETA accepted it (ADR-0545); null otherwise. */
+  readonly authorityUuid: string | null;
+  readonly authorityLongId: string | null;
+  readonly submissionId: string | null;
 }
 
 /** ZATCA's credential pair for one CSID: the certificate token and the API secret (Basic auth). */
