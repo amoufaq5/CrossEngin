@@ -39,6 +39,7 @@ import {
   buildDesignSystemPrompt,
   designExampleManifestFor,
   designManifest,
+  designParentPackOf,
   ensureRolesInManifest,
   extractJsonObject,
   normalizeGeneratedManifest,
@@ -81,6 +82,8 @@ function textTurn(text: string, usage?: { input: number; output: number; cost: n
 }
 
 const DESIGN_TENANT = "00000000-0000-4000-8000-0000000000d1";
+/** A parent that carries no labels and no roles: the claim, for tests about something else. */
+const NO_PARENT_LABELS = { translations: {}, roles: {} } as const;
 const VALID_JSON = JSON.stringify(DESIGN_EXAMPLE_MANIFEST);
 
 /**
@@ -145,7 +148,7 @@ describe("DESIGN_EXAMPLE_MANIFEST fixture", () => {
   it("is embedded verbatim in the standalone prompt, and as a child in the with-parent one", () => {
     const json = JSON.stringify(DESIGN_EXAMPLE_MANIFEST, null, 2);
     expect(buildDesignSystemPrompt({ parentPack: null })).toContain(json);
-    const parent = { slug: "operate-erp/core", entityNames: ["Invoice"], jobs: [] };
+    const parent = { slug: "operate-erp/core", entityNames: ["Invoice"], jobs: [], labels: NO_PARENT_LABELS };
     const withParent = buildDesignSystemPrompt({ parentPack: parent });
     // The with-parent prompt shows the example extending its parent rather than the standalone
     // one with a sentence beside it saying the reply must differ (ADR-0470).
@@ -166,7 +169,7 @@ describe("DESIGN_EXAMPLE_MANIFEST fixture", () => {
   // real parent. Before ADR-0470 the example the model was shown failed `parentLineageIssues`.
   it("shows an example that extends the real parent and passes the lineage check", async () => {
     const core = buildErpCorePack();
-    const parent = { slug: core.meta.slug, entityNames: (core.entities ?? []).map((e) => e.name), jobs: [] };
+    const parent = { slug: core.meta.slug, entityNames: (core.entities ?? []).map((e) => e.name), jobs: [], labels: NO_PARENT_LABELS };
     const shown = ManifestSchema.parse(designExampleManifestFor(parent));
     expect(shown.meta.extends).toEqual([core.meta.slug]);
     expect(parentLineageIssues(shown, parent)).toEqual([]);
@@ -280,7 +283,7 @@ describe("DESIGN_EXAMPLE_MANIFEST fixture", () => {
 
 describe("buildDesignSystemPrompt", () => {
   const CORE_SLUG = "operate-erp/core";
-  const parentPack = { slug: CORE_SLUG, entityNames: ["Invoice", "Payment", "WorkOrder"], jobs: [] };
+  const parentPack = { slug: CORE_SLUG, entityNames: ["Invoice", "Payment", "WorkOrder"], jobs: [], labels: NO_PARENT_LABELS };
 
   it("names no parent and no extends instruction when parentPack is null", () => {
     const prompt = buildDesignSystemPrompt({ parentPack: null });
@@ -322,7 +325,7 @@ describe("buildDesignSystemPrompt", () => {
   });
 
   it("reports an empty parent entity list as the claim it is", () => {
-    const prompt = buildDesignSystemPrompt({ parentPack: { slug: CORE_SLUG, entityNames: [], jobs: [] } });
+    const prompt = buildDesignSystemPrompt({ parentPack: { slug: CORE_SLUG, entityNames: [], jobs: [], labels: NO_PARENT_LABELS } });
     expect(prompt).toContain(`meta MUST carry extends: ["${CORE_SLUG}"]`);
     expect(prompt).toContain("Do NOT reuse one of the parent's 0 entity names");
   });
@@ -348,7 +351,7 @@ describe("buildDesignSystemPrompt", () => {
 
   it("stays inside the size budget for the model's context", () => {
     const withParent = buildDesignSystemPrompt({
-      parentPack: { slug: CORE_SLUG, entityNames: Array.from({ length: 51 }, (_, i) => `Entity${i}`), jobs: [] },
+      parentPack: { slug: CORE_SLUG, entityNames: Array.from({ length: 51 }, (_, i) => `Entity${i}`), jobs: [], labels: NO_PARENT_LABELS },
     });
     // 9668 was twice the 4,834-character spec ADR-0368 measured. P2.2's field-grant syntax and its
     // worked instance in the example cost 1,223 more (8,749 → 9,972 with a 51-name parent), about
@@ -362,7 +365,11 @@ describe("buildDesignSystemPrompt", () => {
     // price of a design whose amounts hold a fils. ADR-0548's jobs line — what a design may redeclare,
     // and the jobs this deployment runs — cost 108 more with an empty list (12,295 → 12,403) and 655
     // with erp-core's five runnable jobs (12,950, measured on the built prompt), about 190 tokens per
-    // attempt: the price of a design that stops inventing jobs nothing here can run.
+    // attempt: the price of a design that stops inventing jobs nothing here can run. ADR-0558's
+    // labels — three spec lines and the example's Arabic bundle and role labels — cost 2,387 more
+    // with the 51-name parent and erp-core's jobs (12,950 → 15,337, measured on the built prompt;
+    // standalone 13,035, the 51-name parent alone 14,790), about 680 tokens per attempt at the
+    // estimator's 3.5 chars/token: the price of a design whose own records read in Arabic.
     const core = buildErpCorePack();
     const runnable = ["erp-core-overdue-invoice-reminder", "erp-core-inventory-reorder", "erp-core-sales-order-to-invoice", "erp-core-work-order-completion", "erp-core-depreciation-run"];
     const withJobs = buildDesignSystemPrompt({
@@ -370,11 +377,12 @@ describe("buildDesignSystemPrompt", () => {
         slug: CORE_SLUG,
         entityNames: Array.from({ length: 51 }, (_, i) => `Entity${i}`),
         jobs: runnable.map((id) => core.jobs![id]!),
+        labels: NO_PARENT_LABELS,
       },
     });
-    expect(buildDesignSystemPrompt({ parentPack: null }).length).toBeLessThan(13_250);
-    expect(withParent.length).toBeLessThan(13_250);
-    expect(withJobs.length).toBeLessThan(13_250);
+    expect(buildDesignSystemPrompt({ parentPack: null }).length).toBeLessThan(15_750);
+    expect(withParent.length).toBeLessThan(15_750);
+    expect(withJobs.length).toBeLessThan(15_750);
     expect(withParent.length).toBeGreaterThan(buildDesignSystemPrompt({ parentPack: null }).length);
   });
 });
@@ -1872,7 +1880,7 @@ describe("the design spec teaches the field-grant syntax its classification rule
   it("states the shape and the coherence rules, with and without a parent", () => {
     for (const prompt of [
       buildDesignSystemPrompt({ parentPack: null }),
-      buildDesignSystemPrompt({ parentPack: { slug: "operate-erp/core", entityNames: ["Invoice"], jobs: [] } }),
+      buildDesignSystemPrompt({ parentPack: { slug: "operate-erp/core", entityNames: ["Invoice"], jobs: [], labels: NO_PARENT_LABELS } }),
     ]) {
       expect(prompt).toContain(
         "permissions.<Entity>.fields = { <field_name>: { read: { roles: [...] }, update: { roles: [...] }, create?: { roles: [...] } } }",
@@ -1919,7 +1927,7 @@ describe("the design spec teaches the field-grant syntax its classification rule
 });
 
 describe("a design on a deployment that serves a pack must extend that pack", () => {
-  const CORE = { slug: "operate-erp/core", entityNames: ["Invoice", "Account"], jobs: [] } as const;
+  const CORE = { slug: "operate-erp/core", entityNames: ["Invoice", "Account"], jobs: [], labels: NO_PARENT_LABELS } as const;
   const standalone = ManifestSchema.parse(DESIGN_EXAMPLE_MANIFEST);
 
   it("refuses a design that forgot meta.extends, naming the parent and the consequence", () => {
@@ -2026,6 +2034,9 @@ describe("designManifest — revising an existing proposal (ADR-0493)", () => {
     const visit = clone.entities.find((e) => e.name === "ServiceVisit");
     if (visit === undefined) throw new Error("example lost ServiceVisit");
     visit.fields.push({ name: "due_date", type: { kind: "date" } });
+    // A field the revision adds is labelled in Arabic with it (ADR-0558).
+    const ar = (clone as unknown as { i18n: { translations: { ar: Record<string, string> } } }).i18n.translations.ar;
+    ar["entity.ServiceVisit.field.due_date"] = "تاريخ الاستحقاق";
     return clone as unknown as Record<string, unknown>;
   }
 
@@ -2042,6 +2053,10 @@ describe("designManifest — revising an existing proposal (ADR-0493)", () => {
     delete clone.permissions["ServiceVisit"]?.fields?.["quoted_price"];
     const view = clone.views["service_visit.list"];
     if (view !== undefined) view.columns = view.columns.filter((c) => c.field !== "quoted_price");
+    // And its label: a label naming nothing the manifest declares is refused (ADR-0558).
+    delete (clone as unknown as { i18n: { translations: { ar: Record<string, string> } } }).i18n.translations.ar[
+      "entity.ServiceVisit.field.quoted_price"
+    ];
     return clone as unknown as Record<string, unknown>;
   }
 
@@ -2154,7 +2169,7 @@ describe("designManifest — revising an existing proposal (ADR-0493)", () => {
       provider,
       description: "add a due date",
       tenantId: DESIGN_TENANT,
-      parentPack: { slug: "operate-erp/core", entityNames: ["Account"], jobs: [] },
+      parentPack: { slug: "operate-erp/core", entityNames: ["Account"], jobs: [], labels: NO_PARENT_LABELS },
       revision: { previous: child, allowRemovals: false },
       maxAttempts: 1,
     });
@@ -2247,7 +2262,7 @@ describe("the money marker in a design (ADR-0535)", () => {
 describe("the designer is told which jobs it may declare, and held to it (ADR-0548)", () => {
   const core = buildErpCorePack();
   const overdue = core.jobs!["erp-core-overdue-invoice-reminder"]!;
-  const PARENT = { slug: core.meta.slug, entityNames: (core.entities ?? []).map((e) => e.name), jobs: [overdue] };
+  const PARENT = designParentPackOf(core, [overdue]);
   const withJobs = (jobs: Record<string, unknown>): Manifest =>
     ManifestSchema.parse({ ...exampleExtending(PARENT.slug), jobs });
 
@@ -2292,5 +2307,172 @@ describe("the designer is told which jobs it may declare, and held to it (ADR-05
     expect(r.attempts).toBe(2);
     const feedback = requests[1]?.messages.map((m) => m.content).join("\n") ?? "";
     expect(feedback).toContain("jobs.acme-nightly-export");
+  });
+});
+
+describe("a design labels what it declares in Arabic (ADR-0558)", () => {
+  const core = buildErpCorePack();
+  const PARENT = designParentPackOf(core, []);
+
+  /** The example extending core, without its Arabic bundle and role labels: what a design was before. */
+  function unlabelled(): Record<string, unknown> {
+    const clone = JSON.parse(JSON.stringify(designExampleManifestFor(PARENT))) as Record<string, unknown> & {
+      roles: Record<string, { label: Record<string, string> }>;
+    };
+    delete clone["i18n"];
+    for (const role of Object.values(clone.roles)) delete role.label["ar"];
+    return clone;
+  }
+
+  it("teaches the section, its keys and the Arabic script in the prompt", () => {
+    const prompt = buildDesignSystemPrompt({ parentPack: PARENT });
+    expect(prompt).toContain("give everything your manifest declares an Arabic label");
+    expect(prompt).toContain("entity.<Entity>.transition.<transition>");
+    expect(prompt).toContain("never a bare field.<field>");
+    expect(prompt).toContain("زيارات الخدمة");
+  });
+
+  it("retries a design with no Arabic labels, naming the keys, and accepts the labelled one", async () => {
+    const { provider, requests } = scriptedProvider([
+      textTurn(JSON.stringify(unlabelled())),
+      textTurn(JSON.stringify(designExampleManifestFor(PARENT))),
+    ]);
+    const r = await designManifest({ provider, description: "field service", tenantId: DESIGN_TENANT, parentPack: PARENT });
+    expect(r.ok).toBe(true);
+    expect(r.attempts).toBe(2);
+    expect(r.diagnosis[0]?.failure).toBe("cross_validation_failed");
+    const feedback = requests[1]?.messages.at(-1)?.content ?? "";
+    expect(feedback).toContain("ServiceVisit: no Arabic label for entity.ServiceVisit, entity.ServiceVisit.singular");
+    expect(feedback).toContain("roles.app_admin.label.ar");
+    const stored = r.manifest as { i18n: { translations: Record<string, Record<string, string>> } };
+    expect(stored.i18n.translations["ar"]?.["entity.ServiceVisit"]).toBe("زيارات الخدمة");
+  });
+
+  it("fails the design when the model never labels it", async () => {
+    const { provider } = scriptedProvider([textTurn(JSON.stringify(unlabelled()))]);
+    const r = await designManifest({ provider, description: "field service", tenantId: DESIGN_TENANT, parentPack: PARENT });
+    expect(r.ok).toBe(false);
+    expect(r.failure).toBe("cross_validation_failed");
+    expect(r.attempts).toBe(MAX_DESIGN_ATTEMPTS);
+  });
+
+  it("accepts a reply carrying only the Arabic bundle: the English one is the schema's, derived per key", async () => {
+    const reply = JSON.parse(JSON.stringify(designExampleManifestFor(PARENT))) as {
+      i18n: { translations: Record<string, Record<string, string>> };
+    };
+    reply.i18n = { translations: { ar: reply.i18n.translations["ar"]! } };
+    const { provider } = scriptedProvider([textTurn(JSON.stringify(reply))]);
+    const r = await designManifest({ provider, description: "field service", tenantId: DESIGN_TENANT, parentPack: PARENT });
+    expect(r.ok).toBe(true);
+    expect(r.attempts).toBe(1);
+  });
+
+  it("grafts an operator role the parent declares with the parent's labelled definition", async () => {
+    const { provider } = scriptedProvider([textTurn(JSON.stringify(designExampleManifestFor(PARENT)))]);
+    const r = await designManifest({
+      provider,
+      description: "field service",
+      tenantId: DESIGN_TENANT,
+      parentPack: PARENT,
+      ensureRoles: ["erp_admin", "platform_admin"],
+    });
+    expect(r.ok).toBe(true);
+    const roles = r.manifest?.["roles"] as Record<string, { label: Record<string, string> }>;
+    // Roles merge by key with the overlay winning, so a bare graft replaced core's labelled role.
+    expect(roles["erp_admin"]?.label).toEqual(core.roles?.["erp_admin"]?.label);
+    expect(roles["erp_admin"]?.label["ar"]).toMatch(/[\u0621-\u064A]/);
+    // A role the parent does not declare is grafted bare, and the label rule excuses it.
+    expect(roles["platform_admin"]?.label).toEqual({ en: "platform_admin" });
+  });
+
+  it("keeps the bare graft when no parent roles are given", () => {
+    const grafted = ensureRolesInManifest({ entities: [] }, ["erp_admin"]) as { roles: Record<string, unknown> };
+    expect(grafted.roles["erp_admin"]).toEqual({
+      name: "erp_admin",
+      label: { en: "erp_admin" },
+      description: "Deployment operator role (auto-granted).",
+    });
+  });
+
+  it("tells a revision to keep and extend the labels", async () => {
+    const { provider, requests } = scriptedProvider([textTurn(JSON.stringify(designExampleManifestFor(PARENT)))]);
+    await designManifest({
+      provider,
+      description: "rename nothing",
+      tenantId: DESIGN_TENANT,
+      parentPack: PARENT,
+      revision: { previous: designExampleManifestFor(PARENT), allowRemovals: false },
+    });
+    expect(requests[0]?.messages.find((m) => m.role === "user")?.content).toContain("Keep i18n.translations");
+  });
+
+  it("retries a revision that adds a field without its Arabic label", async () => {
+    const base = designExampleManifestFor(PARENT);
+    const added = JSON.parse(JSON.stringify(base)) as {
+      entities: { name: string; fields: unknown[] }[];
+      i18n: { translations: Record<string, Record<string, string>> };
+    };
+    added.entities.find((e) => e.name === "ServiceVisit")?.fields.push({ name: "due_date", type: { kind: "date" } });
+    const labelled = JSON.parse(JSON.stringify(added)) as typeof added;
+    labelled.i18n.translations["ar"]!["entity.ServiceVisit.field.due_date"] = "تاريخ الاستحقاق";
+    const { provider, requests } = scriptedProvider([textTurn(JSON.stringify(added)), textTurn(JSON.stringify(labelled))]);
+    const r = await designManifest({
+      provider,
+      description: "add a due date",
+      tenantId: DESIGN_TENANT,
+      parentPack: PARENT,
+      revision: { previous: base, allowRemovals: false },
+    });
+    expect(r.ok).toBe(true);
+    expect(r.attempts).toBe(2);
+    expect(requests[1]?.messages.at(-1)?.content).toContain("entity.ServiceVisit.field.due_date");
+  });
+
+  it("tells a revision that dropped a field to put it back, not to delete the label it left behind", async () => {
+    const base = designExampleManifestFor(PARENT);
+    const dropped = JSON.parse(JSON.stringify(base)) as { entities: { name: string; fields: { name: string }[] }[] };
+    const visit = dropped.entities.find((e) => e.name === "ServiceVisit");
+    if (visit === undefined) throw new Error("example lost ServiceVisit");
+    // `title` carries no grant and no sort, so dropping it leaves a valid manifest whose only
+    // trace is the label `entity.ServiceVisit.field.title`, now naming nothing.
+    visit.fields = visit.fields.filter((f) => f.name !== "title");
+    const views = (dropped as unknown as { views: Record<string, { columns: { field: string }[]; sort: { field: string }[] }> }).views;
+    const list = views["service_visit.list"]!;
+    list.columns = list.columns.filter((c) => c.field !== "title");
+    list.sort = [{ field: "status", direction: "asc" } as never];
+    const { provider } = scriptedProvider([textTurn(JSON.stringify(dropped))]);
+    const r = await designManifest({
+      provider,
+      description: "anything",
+      tenantId: DESIGN_TENANT,
+      parentPack: PARENT,
+      maxAttempts: 1,
+      revision: { previous: base, allowRemovals: false },
+    });
+    expect(r.failure).toBe("revision_removed_content");
+    expect(r.issues).toEqual(["revision removed field ServiceVisit.title"]);
+  });
+
+  it("holds a revision base to its Arabic tokens, not only its characters", async () => {
+    // A 2,500-letter Arabic label on the example: under the character bound for 2,000 output tokens
+    // (7,000 characters at 3.5 a token), and over the budget by the script-aware reading, which prices
+    // Arabic at about two characters a token.
+    const base = JSON.parse(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)) as {
+      i18n: { translations: Record<string, Record<string, string>> };
+    };
+    base.i18n.translations["ar"]!["entity.Customer"] = "ع".repeat(2500);
+    expect(JSON.stringify(base).length).toBeLessThan(7000);
+    const { provider, requests } = scriptedProvider([textTurn(VALID_JSON)]);
+    const r = await designManifest({
+      provider,
+      description: "anything",
+      tenantId: DESIGN_TENANT,
+      parentPack: null,
+      maxTokens: 2000,
+      revision: { previous: base as unknown as Record<string, unknown>, allowRemovals: false },
+    });
+    expect(r.failure).toBe("revision_base_too_large");
+    expect(r.issues[0]).toContain("tokens of JSON");
+    expect(requests).toHaveLength(0);
   });
 });

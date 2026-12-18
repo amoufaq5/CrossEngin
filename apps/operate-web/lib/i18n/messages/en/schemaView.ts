@@ -10,6 +10,7 @@ export const schemaView = {
   "schemaView.lifecycle": "lifecycle",
   "schemaView.lifecycle2": "Lifecycle{v0}",
   "schemaView.lifecycles": "Lifecycles",
+  "schemaView.arabicLabels": "Arabic labels",
   "schemaView.noFieldsDeclared": "No fields declared.",
   "schemaView.noRelationsDeclared": "No relations declared.",
   "schemaView.noRoles": "— no roles",

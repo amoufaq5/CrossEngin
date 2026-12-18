@@ -13,6 +13,7 @@ export const schemaView: TranslationOf<typeof en> = {
   "schemaView.lifecycle": "دورة الحياة",
   "schemaView.lifecycle2": "دورة الحياة{v0}",
   "schemaView.lifecycles": "دورات الحياة",
+  "schemaView.arabicLabels": "التسميات العربية",
   "schemaView.noFieldsDeclared": "لا توجد حقول معرّفة.",
   "schemaView.noRelationsDeclared": "لا توجد علاقات معرّفة.",
   "schemaView.noRoles": "— لا أدوار",

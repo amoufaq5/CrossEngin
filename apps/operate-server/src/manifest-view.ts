@@ -1,3 +1,13 @@
+import {
+  entityLabelKey,
+  entitySingularKey,
+  fieldLabelKeys,
+  localeBase,
+  roleDescriptionKey,
+  transitionLabelKeys,
+  valueLabelKeys,
+} from "@crossengin/kernel/manifest";
+
 export interface FieldView {
   readonly name: string;
   readonly kind: string;
@@ -6,12 +16,21 @@ export interface FieldView {
   readonly classification: string | null;
   readonly sensitive: boolean;
   readonly referenceTarget: string | null;
+  /**
+   * The design's own Arabic label for the field (ADR-0558), entity-scoped key first, or `null` when
+   * its bundle has none. Read from the manifest projected, so a reviewer sees what *this* design adds;
+   * an inherited field's label comes from its pack and is not this design's to show.
+   */
+  readonly arabicLabel: string | null;
+  /** The Arabic label of each enum value that has one, in declared order; `[]` for a non-enum. */
+  readonly arabicValues: readonly { readonly value: string; readonly label: string }[];
 }
 
 export interface TransitionView {
   readonly name: string;
   readonly from: readonly string[];
   readonly to: string;
+  readonly arabicLabel: string | null;
 }
 
 export interface StateView {
@@ -35,6 +54,9 @@ export interface PermissionView {
 export interface EntityView {
   readonly name: string;
   readonly label: string;
+  /** The design's Arabic plural and singular for the entity, or `null` (ADR-0558). */
+  readonly arabicLabel: string | null;
+  readonly arabicSingular: string | null;
   readonly traits: readonly string[];
   readonly auditable: boolean;
   readonly fields: readonly FieldView[];
@@ -54,6 +76,8 @@ export interface RoleView {
   readonly name: string;
   readonly label: string;
   readonly description: string | null;
+  readonly arabicLabel: string | null;
+  readonly arabicDescription: string | null;
   readonly grantCount: number;
 }
 
@@ -76,6 +100,8 @@ export interface ManifestView {
     relations: number;
     sensitiveFields: number;
     lifecycles: number;
+    /** How many labels the design's own Arabic bundle carries (ADR-0558). */
+    arabicLabels: number;
   };
 }
 
@@ -110,6 +136,30 @@ function labelOf(value: unknown, fallback: string): string {
   if (direct !== null) return direct;
   const en = stringOf(recordOf(value)?.["en"]);
   return en ?? fallback;
+}
+
+/**
+ * The design's own Arabic bundle: `translations.ar`, else the first bundle whose base language is
+ * Arabic, the choice the console's lookup makes.
+ */
+function arabicBundleOf(i18n: unknown): Readonly<Record<string, unknown>> {
+  const translations = recordOf(recordOf(i18n)?.["translations"]);
+  if (translations === null) return {};
+  const exact = recordOf(translations["ar"]);
+  if (exact !== null) return exact;
+  for (const [locale, bundle] of Object.entries(translations)) {
+    const record = recordOf(bundle);
+    if (record !== null && localeBase(locale) === "ar") return record;
+  }
+  return {};
+}
+
+function lookup(bundle: Readonly<Record<string, unknown>>, keys: readonly string[]): string | null {
+  for (const key of keys) {
+    const text = stringOf(bundle[key]);
+    if (text !== null && text.trim() !== "") return text;
+  }
+  return null;
 }
 
 function stringList(value: unknown): readonly string[] {
@@ -207,9 +257,20 @@ export function formatFieldType(type: unknown): string {
   return kind;
 }
 
-function projectField(name: string, field: Record<string, unknown>): FieldView {
+function projectField(
+  entity: string,
+  name: string,
+  field: Record<string, unknown>,
+  ar: Readonly<Record<string, unknown>>,
+): FieldView {
   const type = recordOf(field["type"]);
   const classification = stringOf(field["classification"]);
+  const values = stringOf(type?.["kind"]) === "enum" ? stringList(type?.["values"]) : [];
+  const arabicValues: { value: string; label: string }[] = [];
+  for (const value of values) {
+    const label = lookup(ar, valueLabelKeys(entity, name, value));
+    if (label !== null) arabicValues.push({ value, label });
+  }
   return {
     name,
     kind: stringOf(type?.["kind"]) ?? "unknown",
@@ -219,6 +280,8 @@ function projectField(name: string, field: Record<string, unknown>): FieldView {
     sensitive: classification !== null && SENSITIVE_CLASSIFICATIONS.includes(classification),
     referenceTarget:
       stringOf(type?.["kind"]) === "reference" ? stringOf(type?.["target"]) : null,
+    arabicLabel: lookup(ar, fieldLabelKeys(entity, name)),
+    arabicValues,
   };
 }
 
@@ -230,15 +293,24 @@ function projectStates(value: unknown): readonly StateView[] {
   }));
 }
 
-function projectTransitions(value: unknown): readonly TransitionView[] {
+function projectTransitions(
+  entity: string,
+  value: unknown,
+  ar: Readonly<Record<string, unknown>>,
+): readonly TransitionView[] {
   return namedEntries(value, "transition").map(([name, transition]) => {
     const rawFrom = transition["from"];
     const from = typeof rawFrom === "string" ? [rawFrom] : stringList(rawFrom);
-    return { name, from, to: stringOf(transition["to"]) ?? "" };
+    return {
+      name,
+      from,
+      to: stringOf(transition["to"]) ?? "",
+      arabicLabel: lookup(ar, transitionLabelKeys(entity, name)),
+    };
   });
 }
 
-function lifecycleIndex(value: unknown): ReadonlyMap<string, LifecycleView> {
+function lifecycleIndex(value: unknown, ar: Readonly<Record<string, unknown>>): ReadonlyMap<string, LifecycleView> {
   const index = new Map<string, LifecycleView>();
   for (const workflow of recordList(value)) {
     if (stringOf(workflow["kind"]) !== "entityLifecycle") continue;
@@ -248,7 +320,7 @@ function lifecycleIndex(value: unknown): ReadonlyMap<string, LifecycleView> {
       stateField: stringOf(workflow["stateField"]),
       initialState: stringOf(workflow["initialState"]),
       states: projectStates(workflow["states"]),
-      transitions: projectTransitions(workflow["transitions"]),
+      transitions: projectTransitions(entity, workflow["transitions"], ar),
     });
   }
   return index;
@@ -311,7 +383,8 @@ function projectMeta(value: unknown): ManifestMetaView {
 
 export function projectManifestView(manifest: Record<string, unknown>): ManifestView {
   const source = recordOf(manifest) ?? {};
-  const lifecycles = lifecycleIndex(source["workflows"]);
+  const ar = arabicBundleOf(source["i18n"]);
+  const lifecycles = lifecycleIndex(source["workflows"], ar);
   const permissions = source["permissions"];
 
   const entities: EntityView[] = namedEntries(source["entities"], "entity").map(
@@ -320,10 +393,12 @@ export function projectManifestView(manifest: Record<string, unknown>): Manifest
       return {
         name,
         label: labelOf(entity["label"], name),
+        arabicLabel: lookup(ar, [entityLabelKey(name)]),
+        arabicSingular: lookup(ar, [entitySingularKey(name)]),
         traits,
         auditable: traits.includes("auditable"),
         fields: namedEntries(entity["fields"], "field").map(([fieldName, field]) =>
-          projectField(fieldName, field),
+          projectField(name, fieldName, field, ar),
         ),
         permissions: projectPermissions(recordOf(permissions)?.[name]),
         lifecycle: lifecycles.get(name) ?? null,
@@ -336,6 +411,8 @@ export function projectManifestView(manifest: Record<string, unknown>): Manifest
     name,
     label: labelOf(role["label"], name),
     description: stringOf(role["description"]),
+    arabicLabel: stringOf(recordOf(role["label"])?.["ar"]),
+    arabicDescription: lookup(ar, [roleDescriptionKey(name)]),
     grantCount: countGrantsForRole(permissions, name),
   }));
 
@@ -360,6 +437,7 @@ export function projectManifestView(manifest: Record<string, unknown>): Manifest
       relations: relations.length,
       sensitiveFields,
       lifecycles: lifecycleCount,
+      arabicLabels: Object.values(ar).filter((t) => stringOf(t) !== null).length,
     },
   };
 }

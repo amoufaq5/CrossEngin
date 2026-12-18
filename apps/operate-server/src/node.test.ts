@@ -1139,9 +1139,10 @@ describe("the job producers enqueue only what this binary handles", () => {
     // job is never reported to its company as one a design invented.
     expect(src).toContain("const knownJobIds = new Set<string>(ERP_KNOWN_JOB_IDS);");
     expect(src).toContain("for (const id of servableJobs.keys()) knownJobIds.add(id);");
-    // The designer's parent carries the jobs this binary runs under it, in both spellings of the parent.
+    // The designer's parent carries the jobs this binary runs under it, in both spellings of the parent
+    // — the deployment's own one built by `designParentPackOf`, which also carries its labels (ADR-0558).
     expect(src).toContain("    runnableJobsOf,\n  });");
-    expect(src).toContain("jobs: runnableJobsOf(manifest),");
+    expect(src).toContain("designParentPackOf(manifest, runnableJobsOf(manifest))");
     // The per-tenant survey and the design routes read one report.
     const survey = src.indexOf("onSurvey: (report): void => {");
     expect(src.slice(survey, survey + 2400)).toContain("designJobs: designJobReportFor(");

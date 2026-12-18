@@ -628,7 +628,7 @@ import {
   pendingDeletionAdmissionMessage,
 } from "./pending-deletion-admission.js";
 import { PostgresTenantManifestStore, manifestSummary } from "./tenant-manifests.js";
-import { buildDesignDesigner, buildDesignProviderFromEnv, DEFAULT_DESIGN_MAX_TOKENS } from "./ai-design.js";
+import { buildDesignDesigner, buildDesignProviderFromEnv, designParentPackOf, DEFAULT_DESIGN_MAX_TOKENS } from "./ai-design.js";
 import {
   formatAiTenantPseudonym,
   resolveAiTenantPseudonymSource,
@@ -5614,14 +5614,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             parentPack:
               industryPackCatalog !== null
                 ? (tenantId: string) => tenantServing.parentPackFor(tenantId)
-                : {
-                    slug: manifest.meta.slug,
-                    // `?? []` and not a non-null assertion: `ManifestSchema.entities` is `.optional()`,
-                    // and `[]` is the honest claim here — a parent declaring no entity forbids the
-                    // model nothing, which is exactly what a design against an empty pack should be told.
-                    entityNames: (manifest.entities ?? []).map((e) => e.name),
-                    jobs: runnableJobsOf(manifest),
-                  },
+                : designParentPackOf(manifest, runnableJobsOf(manifest)),
           })
         : null;
     if (providerBuild === null) {

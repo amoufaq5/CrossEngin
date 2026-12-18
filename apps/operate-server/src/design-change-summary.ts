@@ -77,6 +77,7 @@ export const SUMMARY_FACT_KINDS = [
   "role_inheritance_changed",
   "lifecycle_changed",
   "meta_labels_changed",
+  "labels_changed",
   "warning",
   "impact_unattributed",
   "risk_finding",
@@ -258,9 +259,17 @@ export const SUMMARY_SECTION_DESCRIBED: Readonly<Record<ManifestSectionName, boo
   views: false,
   customWidgets: false,
   theme: false,
-  i18n: false,
+  i18n: true,
   search: false,
 };
+
+/**
+ * The `i18n` members the labels sentence describes (ADR-0558). The section is described member by
+ * member like `meta`, because its other members (`currency`, `timezone`, `weekendDays`, …) decide
+ * something besides a label, and a change to one is listed as not described rather than counted as
+ * covered by a sentence about labels.
+ */
+const I18N_LABEL_MEMBERS: ReadonlySet<string> = new Set(["translations", "supportedLocales", "rtlLocales"]);
 
 /**
  * Which `meta` keys only name the system. Every first activation changes them — a design is
@@ -777,11 +786,12 @@ function describeWarnings(diff: ManifestDiffViewLike, out: SummaryFact[]): void 
 
 function describeUncovered(diff: ManifestDiffViewLike, facts: readonly SummaryFact[], out: NotCoveredItem[]): void {
   const describedSections = new Set(facts.flatMap((f) => f.sections));
+  const labelsDescribed = facts.some((f) => f.kind === "labels_changed");
   diff.sectionChanges.forEach((change, i) => {
     const source = `diff.sectionChanges[${String(i)}]`;
     const known = isSectionName(change.section);
-    const part = undescribedPart(change);
-    if (change.section === "meta") {
+    const part = undescribedPart(change, labelsDescribed);
+    if (change.section === "meta" || change.section === "i18n") {
       // Member-level for meta alone, because its members are the keys `META_KEY_IS_LABEL` answers.
       if (part.added.length + part.removed.length + part.changed.length === 0) return;
     } else if (known && SUMMARY_SECTION_DESCRIBED[change.section] && describedSections.has(change.section)) {
@@ -837,14 +847,54 @@ function describeMeta(diff: ManifestDiffViewLike, out: SummaryFact[]): void {
 }
 
 /** A section change with the members this summary has already said removed from it. */
-function undescribedPart(change: ManifestDiffViewLike["sectionChanges"][number]): {
+function undescribedPart(
+  change: ManifestDiffViewLike["sectionChanges"][number],
+  labelsDescribed: boolean,
+): {
   readonly added: readonly string[];
   readonly removed: readonly string[];
   readonly changed: readonly string[];
 } {
-  if (change.section !== "meta") return change;
-  const keep = (keys: readonly string[]): readonly string[] => keys.filter((k) => !isMetaLabel(k));
+  const described =
+    change.section === "meta"
+      ? isMetaLabel
+      : change.section === "i18n" && labelsDescribed
+        ? (k: string): boolean => I18N_LABEL_MEMBERS.has(k)
+        : null;
+  if (described === null) return change;
+  const keep = (keys: readonly string[]): readonly string[] => keys.filter((k) => !described(k));
   return { added: keep(change.added), removed: keep(change.removed), changed: keep(change.changed) };
+}
+
+/**
+ * What the design does to the labels the console shows (ADR-0558), when the census reports the
+ * `i18n` section's translations changed. For record types the diff reports as added, the sentence
+ * names each one's Arabic name as the proposal's own schema projection carries it and counts the
+ * labels it still lacks — a reviewer reading in English sees that the Arabic exists and what it says.
+ * Otherwise it says only that labels change, which is true and is all the census can support.
+ */
+function describeLabels(diff: ManifestDiffViewLike, schema: ManifestViewLike | undefined, out: SummaryFact[]): void {
+  const index = diff.sectionChanges.findIndex(
+    (c) => c.section === "i18n" && [...c.added, ...c.changed].includes("translations"),
+  );
+  if (index === -1) return;
+  const source = [`diff.sectionChanges[${String(index)}]`];
+  const added = new Set(diff.entitiesAdded);
+  const named: string[] = [];
+  let lacking = 0;
+  schema?.entities.forEach((entity, ei) => {
+    if (!added.has(entity.name)) return;
+    source.push(`schema.entities[${String(ei)}]`);
+    if (entity.arabicLabel !== undefined && entity.arabicLabel !== null) named.push(`${entity.name}: ${entity.arabicLabel}`);
+    else lacking += 1;
+    for (const field of entity.fields) if (field.arabicLabel === undefined || field.arabicLabel === null) lacking += 1;
+  });
+  const clause =
+    named.length > 0
+      ? `names the new record types in Arabic (${list(named)})` +
+        (lacking > 0 ? `; ${String(lacking)} of their labels ${lacking === 1 ? "has" : "have"} no Arabic and ${lacking === 1 ? "reads" : "read"} in English in the Arabic console` : "")
+      : "changes the labels the console shows";
+  out.push(fact("labels_changed", "follows", clause, source, ["i18n"]));
 }
 
 /**
@@ -907,6 +957,7 @@ export function summarizeDesignChanges(input: DesignChangeSummaryInput): DesignC
   describeRoles(diff, facts);
   describeLifecycles(diff, facts);
   describeMeta(diff, facts);
+  describeLabels(diff, input.schema, facts);
 
   const notCovered: NotCoveredItem[] = [...unknown];
   describeUncovered(diff, facts, notCovered);
@@ -936,8 +987,9 @@ export function summarizeDesignChanges(input: DesignChangeSummaryInput): DesignC
     }
   }
 
+  const labelsDescribed = facts.some((f) => f.kind === "labels_changed");
   const sectionRemoves = diff.sectionChanges.some(
-    (c) => undescribedPart(c).removed.length > 0 || c.presence === "removed",
+    (c) => undescribedPart(c, labelsDescribed).removed.length > 0 || c.presence === "removed",
   );
   const removesNothing = diff.comparable && !facts.some((f) => f.removes) && !sectionRemoves;
 

@@ -137,6 +137,8 @@ describe("projectManifestView — the design example", () => {
         classification: null,
         sensitive: false,
         referenceTarget: null,
+        arabicLabel: "الاسم",
+        arabicValues: [],
       },
       {
         name: "contact_email",
@@ -146,6 +148,8 @@ describe("projectManifestView — the design example", () => {
         classification: "pii",
         sensitive: true,
         referenceTarget: null,
+        arabicLabel: "البريد الإلكتروني للتواصل",
+        arabicValues: [],
       },
     ]);
   });
@@ -186,8 +190,22 @@ describe("projectManifestView — the design example", () => {
   // field too — a design that classified and did not grant shipped fields nobody could read.
   it("projects roles with i18n labels and grant counts", () => {
     expect(view.roles).toEqual([
-      { name: "app_admin", label: "Administrator", description: "Full access to every entity.", grantCount: 17 },
-      { name: "app_user", label: "Staff User", description: "Day-to-day operational access.", grantCount: 11 },
+      {
+        name: "app_admin",
+        label: "Administrator",
+        description: "Full access to every entity.",
+        arabicLabel: "المسؤول",
+        arabicDescription: "وصول كامل إلى كل السجلات.",
+        grantCount: 17,
+      },
+      {
+        name: "app_user",
+        label: "Staff User",
+        description: "Day-to-day operational access.",
+        arabicLabel: "موظف",
+        arabicDescription: "وصول تشغيلي يومي.",
+        grantCount: 11,
+      },
     ]);
   });
 
@@ -199,6 +217,7 @@ describe("projectManifestView — the design example", () => {
       relations: 1,
       sensitiveFields: 2,
       lifecycles: 1,
+      arabicLabels: 18,
     });
   });
 
@@ -213,8 +232,8 @@ describe("projectManifestView — the design example", () => {
       { name: "closed", label: "Closed", category: "terminal" },
     ]);
     expect(lifecycle?.transitions).toEqual([
-      { name: "start", from: ["open"], to: "in_progress" },
-      { name: "close", from: ["open", "in_progress"], to: "closed" },
+      { name: "start", from: ["open"], to: "in_progress", arabicLabel: "بدء الزيارة" },
+      { name: "close", from: ["open", "in_progress"], to: "closed", arabicLabel: "إغلاق الزيارة" },
     ]);
   });
 });
@@ -300,7 +319,14 @@ describe("projectManifestView — permissions", () => {
   it("falls back to the role name and a null description", () => {
     const view = projectManifestView({ roles: { auditor: {} } });
     expect(view.roles).toEqual([
-      { name: "auditor", label: "auditor", description: null, grantCount: 0 },
+      {
+        name: "auditor",
+        label: "auditor",
+        description: null,
+        arabicLabel: null,
+        arabicDescription: null,
+        grantCount: 0,
+      },
     ]);
   });
 });
@@ -321,8 +347,8 @@ describe("projectManifestView — lifecycles", () => {
 
   it("normalizes a string `from` to an array and keeps array `from` as-is", () => {
     expect(view.entities[0]?.lifecycle?.transitions).toEqual([
-      { name: "place", from: ["cart"], to: "placed" },
-      { name: "cancel", from: ["cart", "placed"], to: "cancelled" },
+      { name: "place", from: ["cart"], to: "placed", arabicLabel: null },
+      { name: "cancel", from: ["cart", "placed"], to: "cancelled", arabicLabel: null },
     ]);
   });
 
@@ -348,7 +374,7 @@ describe("projectManifestView — defensive handling", () => {
       entities: [],
       relations: [],
       roles: [],
-      counts: { entities: 0, fields: 0, roles: 0, relations: 0, sensitiveFields: 0, lifecycles: 0 },
+      counts: { entities: 0, fields: 0, roles: 0, relations: 0, sensitiveFields: 0, lifecycles: 0, arabicLabels: 0 },
     });
   });
 
@@ -397,6 +423,8 @@ describe("projectManifestView — defensive handling", () => {
       classification: null,
       sensitive: false,
       referenceTarget: null,
+      arabicLabel: null,
+      arabicValues: [],
     });
   });
 
@@ -409,5 +437,48 @@ describe("projectManifestView — defensive handling", () => {
     expect(view.entities[0]?.fields[0]?.classification).toBe("internal");
     expect(view.entities[0]?.fields[0]?.sensitive).toBe(false);
     expect(view.counts.sensitiveFields).toBe(0);
+  });
+});
+
+describe("projectManifestView — the Arabic labels a design adds (ADR-0558)", () => {
+  const view = projectManifestView(DESIGN_EXAMPLE_MANIFEST);
+
+  it("shows each entity's Arabic plural and singular", () => {
+    expect(view.entities.map((e) => [e.name, e.arabicLabel, e.arabicSingular])).toEqual([
+      ["Customer", "العملاء", "عميل"],
+      ["ServiceVisit", "زيارات الخدمة", "زيارة خدمة"],
+    ]);
+  });
+
+  it("shows an enum's Arabic value labels in declared order", () => {
+    const status = view.entities[1]?.fields.find((f) => f.name === "status");
+    expect(status?.arabicLabel).toBe("الحالة");
+    expect(status?.arabicValues).toEqual([
+      { value: "open", label: "مفتوحة" },
+      { value: "in_progress", label: "قيد التنفيذ" },
+      { value: "closed", label: "مغلقة" },
+    ]);
+  });
+
+  it("reads the entity-scoped key before the generic one, as the console does", () => {
+    const view2 = projectManifestView({
+      entities: [{ name: "E", fields: [{ name: "f", type: { kind: "text" } }, { name: "g", type: { kind: "text" } }] }],
+      i18n: { translations: { ar: { "field.f": "عام", "entity.E.field.f": "خاص", "field.g": "حقل" } } },
+    });
+    expect(view2.entities[0]?.fields.map((f) => f.arabicLabel)).toEqual(["خاص", "حقل"]);
+  });
+
+  it("reads a regional Arabic bundle when there is no plain one, and nothing from another language", () => {
+    const regional = projectManifestView({
+      entities: [{ name: "E", fields: [] }],
+      i18n: { translations: { en: { "entity.E": "Es" }, "ar-AE": { "entity.E": "إيات" } } },
+    });
+    expect(regional.entities[0]?.arabicLabel).toBe("إيات");
+    const englishOnly = projectManifestView({
+      entities: [{ name: "E", fields: [] }],
+      i18n: { translations: { en: { "entity.E": "Es" } } },
+    });
+    expect(englishOnly.entities[0]?.arabicLabel).toBeNull();
+    expect(englishOnly.counts.arabicLabels).toBe(0);
   });
 });

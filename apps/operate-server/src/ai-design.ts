@@ -48,9 +48,17 @@ import {
   parseRevisionBase,
   removalCorrectiveMessage,
   revisionBaseLimitChars,
+  revisionBaseTokens,
   revisionRemovals,
   type DesignRevision,
 } from "./design-revision.js";
+import {
+  designLabelIssues,
+  designLabelSpecLines,
+  designParentLabelsOf,
+  normalizeDesignI18n,
+  type DesignParentLabels,
+} from "./design-labels.js";
 import { compareJobDeclaration } from "./tenant-jobs.js";
 
 export interface DesignCompletionProvider {
@@ -299,12 +307,12 @@ export const DESIGN_EXAMPLE_MANIFEST: Record<string, unknown> = {
   roles: {
     app_admin: {
       name: "app_admin",
-      label: { en: "Administrator" },
+      label: { en: "Administrator", ar: "المسؤول" },
       description: "Full access to every entity.",
     },
     app_user: {
       name: "app_user",
-      label: { en: "Staff User" },
+      label: { en: "Staff User", ar: "موظف" },
       description: "Day-to-day operational access.",
     },
   },
@@ -396,6 +404,39 @@ export const DESIGN_EXAMPLE_MANIFEST: Record<string, unknown> = {
       pageSize: 25,
     },
   },
+  // The labels a person reads (ADR-0532), in Arabic for everything the design declares (ADR-0558).
+  // Every field, value and transition key is entity-scoped: the lookup reads it first, so a parent
+  // pack's generic word for `title` or `status` (core's `field.title` is an employee's job title)
+  // never lands on a design's entity, and the design's own key relabels nothing the parent declares.
+  // `en` carries only what the English derived from the identifier gets wrong (`start` alone does
+  // not say what starts); every other English label is derived.
+  i18n: {
+    translations: {
+      en: {
+        "entity.ServiceVisit.transition.start": "Start visit",
+      },
+      ar: {
+        "entity.Customer": "العملاء",
+        "entity.Customer.singular": "عميل",
+        "entity.Customer.field.display_name": "الاسم",
+        "entity.Customer.field.contact_email": "البريد الإلكتروني للتواصل",
+        "entity.ServiceVisit": "زيارات الخدمة",
+        "entity.ServiceVisit.singular": "زيارة خدمة",
+        "entity.ServiceVisit.field.title": "عنوان الزيارة",
+        "entity.ServiceVisit.field.status": "الحالة",
+        "entity.ServiceVisit.field.status.value.open": "مفتوحة",
+        "entity.ServiceVisit.field.status.value.in_progress": "قيد التنفيذ",
+        "entity.ServiceVisit.field.status.value.closed": "مغلقة",
+        "entity.ServiceVisit.field.customer": "العميل",
+        "entity.ServiceVisit.field.currency": "العملة",
+        "entity.ServiceVisit.field.quoted_price": "السعر المعروض",
+        "entity.ServiceVisit.transition.start": "بدء الزيارة",
+        "entity.ServiceVisit.transition.close": "إغلاق الزيارة",
+        "role.app_admin.description": "وصول كامل إلى كل السجلات.",
+        "role.app_user.description": "وصول تشغيلي يومي.",
+      },
+    },
+  },
 };
 
 /**
@@ -420,6 +461,24 @@ export interface DesignParentPack {
    * the prompt then says to declare no jobs.
    */
   readonly jobs: readonly JobDeclaration[];
+  /**
+   * The parent's labels and role definitions (ADR-0558): what a design inherits and so must not
+   * restate, and the role definitions a grafted operator role keeps. Required, because an absent
+   * answer cannot be read as *the parent labels nothing* — that would ask a design to restate the
+   * parent's generic keys, relabelling the parent's own records.
+   */
+  readonly labels: DesignParentLabels;
+}
+
+/** The parent a design over `manifest` extends: its slug, entity names, runnable jobs and labels. */
+export function designParentPackOf(manifest: Manifest, jobs: readonly JobDeclaration[]): DesignParentPack {
+  return {
+    slug: manifest.meta.slug,
+    // `?? []`: `ManifestSchema.entities` is optional, and a parent declaring no entity forbids nothing.
+    entityNames: (manifest.entities ?? []).map((e) => e.name),
+    jobs,
+    labels: designParentLabelsOf(manifest),
+  };
 }
 
 /**
@@ -480,6 +539,7 @@ export function buildDesignSystemPrompt(opts: {
     "- A view's columns are what the list screen shows, in order: name 3 to 6 of that entity's own declared fields. Only a column can be sorted on, and sort must name a column.",
     "- A classified field may be a column but must carry sortable: false and filterable: false and never appear in sort, so its value is not exposed through sorting or filtering.",
     "- Every reference target, relation endpoint, permission entity, workflow entity, view entity, and granted role must resolve to something declared in the same manifest.",
+    ...designLabelSpecLines(parent !== null),
     ...designJobSpecLines(parent),
     "",
     parent !== null
@@ -673,7 +733,7 @@ export function normalizeGeneratedManifest(
     meta["version"] = "0.1.0";
   }
   out["meta"] = meta;
-  return out;
+  return normalizeDesignI18n(out);
 }
 
 function slugify(name: string): string {
@@ -738,6 +798,15 @@ function correctiveForShape(shape: DesignOutputShape, wrapper: DesignOutputWrapp
   return `${head} Respond with ONLY one JSON object — the manifest.${fence}`;
 }
 
+/**
+ * The ensured roles the model did not declare itself, which `ensureRolesInManifest` grafted in. Only
+ * those are excused from the label rule: a role the model wrote, the model labels.
+ */
+function graftedRoleNames(raw: Record<string, unknown>, ensureRoles: readonly string[]): readonly string[] {
+  const declared = isRecord(raw["roles"]) ? (raw["roles"] as Record<string, unknown>) : {};
+  return ensureRoles.filter((role) => !isRecord(declared[role]));
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -794,13 +863,23 @@ function graftFieldCreateArms(
 export function ensureRolesInManifest(
   manifest: Record<string, unknown>,
   ensureRoles: readonly string[],
+  /**
+   * The parent's role definitions (ADR-0558). A grafted role the parent declares takes the parent's
+   * definition: roles merge by key with the overlay winning, so a bare `{label: {en: "erp_admin"}}`
+   * here replaced the parent's labelled role and the tenant's console read the operator's role by
+   * its identifier, in English and Arabic alike, from the moment any design was activated.
+   */
+  inheritedRoles: Readonly<Record<string, unknown>> = {},
 ): Record<string, unknown> {
   if (ensureRoles.length === 0) return manifest;
   const out: Record<string, unknown> = { ...manifest };
   const roles: Record<string, unknown> = isRecord(out["roles"]) ? { ...(out["roles"] as Record<string, unknown>) } : {};
   for (const role of ensureRoles) {
     if (!isRecord(roles[role])) {
-      roles[role] = { name: role, label: { en: role }, description: "Deployment operator role (auto-granted)." };
+      const inherited = inheritedRoles[role];
+      roles[role] = isRecord(inherited)
+        ? { ...inherited }
+        : { name: role, label: { en: role }, description: "Deployment operator role (auto-granted)." };
     }
   }
   out["roles"] = roles;
@@ -995,6 +1074,20 @@ export async function designManifest(opts: {
         "revision_base_too_large",
         [
           `the proposal being revised is ${previousJson.length.toString()} characters of JSON; a revision answers with the whole manifest, and ${limit.toString()} is the most this deployment's output budget can return`,
+        ],
+        0,
+        null,
+      );
+    }
+    // The character bound prices every character at 3.5 to a token, which over-counts Latin JSON
+    // and under-counts Arabic, about two characters a token. A base carrying its Arabic labels
+    // (ADR-0558) is therefore also held to the script-aware reading, the one the cost ceiling uses.
+    const baseTokens = revisionBaseTokens(previousJson);
+    if (baseTokens > maxTokens) {
+      return fail(
+        "revision_base_too_large",
+        [
+          `the proposal being revised is about ${baseTokens.toString()} tokens of JSON; a revision answers with the whole manifest, and this deployment's output budget is ${maxTokens.toString()} tokens`,
         ],
         0,
         null,
@@ -1319,6 +1412,7 @@ export async function designManifest(opts: {
         opts.name !== undefined ? { name: opts.name } : {},
       ),
       opts.ensureRoles ?? [],
+      opts.parentPack?.labels.roles ?? {},
     );
     const parsed = ManifestSchema.safeParse(normalized);
     if (!parsed.success) {
@@ -1376,6 +1470,27 @@ export async function designManifest(opts: {
         );
         messages.push({ role: "assistant", content: truncate(text, MAX_ASSISTANT_ECHO_CHARS) });
         messages.push({ role: "user", content: removalCorrectiveMessage(removals) });
+        continue;
+      }
+      // Labels last (ADR-0558): after the removal check, because a revision that dropped a field it
+      // may not drop usually left the field's label behind, and "put the field back" is the
+      // corrective that fixes both — "this label names nothing" would teach the model to delete it.
+      const labelIssues = result.ok
+        ? designLabelIssues(manifest, {
+            parent: opts.parentPack?.labels ?? null,
+            graftedRoles: graftedRoleNames(classified.object, opts.ensureRoles ?? []),
+          })
+        : [];
+      if (labelIssues.length > 0) {
+        record(
+          "cross_validation_failed",
+          labelIssues.slice(0, MAX_FEEDBACK_ISSUES),
+          text.length,
+          classified.shape,
+          classified.wrapper,
+        );
+        messages.push({ role: "assistant", content: truncate(text, MAX_ASSISTANT_ECHO_CHARS) });
+        messages.push({ role: "user", content: correctiveMessage(issues) });
         continue;
       }
       if (result.ok) {

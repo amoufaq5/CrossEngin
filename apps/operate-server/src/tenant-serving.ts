@@ -1,7 +1,7 @@
 import type { JobDeclaration } from "@crossengin/jobs";
 import { ManifestSchema, resolveManifest, type Manifest } from "@crossengin/kernel/manifest";
 
-import type { DesignParentPack } from "./ai-design.js";
+import { designParentPackOf, type DesignParentPack } from "./ai-design.js";
 import {
   tenantServingFor,
   type IndustryPackAssignment,
@@ -57,11 +57,8 @@ export interface TenantServingResolverInput {
 }
 
 export function buildTenantServingResolver(input: TenantServingResolverInput): TenantServingResolver {
-  const parentOf = (manifest: Manifest): DesignParentPack => ({
-    slug: manifest.meta.slug,
-    entityNames: (manifest.entities ?? []).map((e) => e.name),
-    jobs: input.runnableJobsOf(manifest),
-  });
+  const parentOf = (manifest: Manifest): DesignParentPack =>
+    designParentPackOf(manifest, input.runnableJobsOf(manifest));
   const manifestOf = async (serving: TenantServing): Promise<Manifest | null> => {
     if (serving.stored === null) return input.deploymentManifest;
     // A pack served as it is (no design over it) is the catalog's manifest, already resolved: parsing

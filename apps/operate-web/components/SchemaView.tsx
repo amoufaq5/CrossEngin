@@ -11,6 +11,9 @@ export interface FieldView {
   readonly classification: string | null;
   readonly sensitive: boolean;
   readonly referenceTarget: string | null;
+  /** The design's own Arabic label (ADR-0558); absent from a server that predates it. */
+  readonly arabicLabel?: string | null;
+  readonly arabicValues?: ReadonlyArray<{ readonly value: string; readonly label: string }>;
 }
 
 export interface PermissionView {
@@ -28,6 +31,7 @@ export interface TransitionView {
   readonly name: string;
   readonly from: ReadonlyArray<string>;
   readonly to: string;
+  readonly arabicLabel?: string | null;
 }
 
 export interface LifecycleView {
@@ -40,6 +44,8 @@ export interface LifecycleView {
 export interface EntityView {
   readonly name: string;
   readonly label: string;
+  readonly arabicLabel?: string | null;
+  readonly arabicSingular?: string | null;
   readonly traits: ReadonlyArray<string>;
   readonly auditable: boolean;
   readonly fields: ReadonlyArray<FieldView>;
@@ -59,6 +65,8 @@ export interface RoleView {
   readonly name: string;
   readonly label: string;
   readonly description: string | null;
+  readonly arabicLabel?: string | null;
+  readonly arabicDescription?: string | null;
   readonly grantCount: number;
 }
 
@@ -76,6 +84,7 @@ export interface ManifestCountsView {
   readonly relations: number;
   readonly sensitiveFields: number;
   readonly lifecycles: number;
+  readonly arabicLabels?: number;
 }
 
 export interface ManifestView {
@@ -106,6 +115,20 @@ function classificationChip(classification: string): string {
  * The projector already renders a reference type as "reference → Target"; the
  * target gets its own inline link-ish cell, so drop the duplicated suffix.
  */
+/**
+ * A label the design gives in Arabic (ADR-0558), shown beside its identifier so a reviewer reading in
+ * either language sees what the console will say. Marked as Arabic for the browser's shaping and
+ * screen readers whatever the page's own language is.
+ */
+function ArabicLabel({ text, className }: { text: string | null | undefined; className?: string }) {
+  if (text === undefined || text === null || text === "") return null;
+  return (
+    <span lang="ar" dir="rtl" className={className ?? "text-xs text-ink-muted"}>
+      {text}
+    </span>
+  );
+}
+
 function typeLabel(field: FieldView): string {
   if (field.referenceTarget === null) return field.type;
   const arrow = field.type.indexOf("→");
@@ -146,6 +169,9 @@ export function SchemaView({ schema }: { schema: ManifestView }) {
           accent={schema.counts.sensitiveFields > 0}
         />
         <CountPill label={tr("schemaView.lifecycles")} value={schema.counts.lifecycles} />
+        {schema.counts.arabicLabels !== undefined && (
+          <CountPill label={tr("schemaView.arabicLabels")} value={schema.counts.arabicLabels} />
+        )}
       </div>
 
       {(schema.meta.name !== null ||
@@ -227,6 +253,7 @@ function EntityBlock({
           {open ? "▾" : "▸"}
         </span>
         <span className="text-sm font-bold text-ink">{entity.label}</span>
+        <ArabicLabel text={entity.arabicLabel} className="text-sm font-semibold text-ink-muted" />
         <span className="font-mono text-xs text-ink-faint">{entity.name}</span>
         {entity.auditable && (
           <span className="inline-flex items-center rounded-md bg-surface-sunken px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-ink-muted">{tr("schemaView.auditable")}</span>
@@ -281,7 +308,20 @@ function FieldsTable({ fields }: { fields: ReadonlyArray<FieldView> }) {
         <tbody>
           {fields.map((f) => (
             <tr key={f.name}>
-              <td className="whitespace-nowrap font-mono text-xs font-semibold text-ink">{f.name}</td>
+              <td className="whitespace-nowrap">
+                <div className="font-mono text-xs font-semibold text-ink">{f.name}</div>
+                <ArabicLabel text={f.arabicLabel} />
+                {f.arabicValues !== undefined && f.arabicValues.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {f.arabicValues.map((v) => (
+                      <span key={v.value} className="chip">
+                        <span className="font-mono">{v.value}</span>{" "}
+                        <ArabicLabel text={v.label} />
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </td>
               <td className="whitespace-nowrap">
                 <span className="text-ink-muted">{typeLabel(f)}</span>
                 {f.referenceTarget !== null && (
@@ -391,6 +431,7 @@ function LifecyclePanel({ lifecycle }: { lifecycle: LifecycleView }) {
             {lifecycle.transitions.map((t) => (
               <li key={t.name} className="flex flex-wrap items-baseline gap-2 text-xs">
                 <span className="font-mono font-semibold text-ink">{t.name}</span>
+                <ArabicLabel text={t.arabicLabel} />
                 <span className="text-ink-muted">
                   {t.from.length === 0 ? tr("common.anyLower") : t.from.join(" | ")}{" "}
                   <span className="text-brand-600">{forwardArrow()}</span> {t.to === "" ? "—" : t.to}
@@ -453,12 +494,16 @@ function RolesSection({ roles }: { roles: ReadonlyArray<RoleView> }) {
           {roles.map((r) => (
             <li key={r.name} className="flex flex-wrap items-baseline gap-2 px-3 py-2">
               <span className="text-sm font-semibold text-ink">{r.label}</span>
+              <ArabicLabel text={r.arabicLabel} className="text-sm text-ink-muted" />
               <span className="font-mono text-xs text-ink-faint">{r.name}</span>
               <span className="ms-auto chip">
                 {tr("schemaView.nGrants", { count: r.grantCount })}
               </span>
               {r.description !== null && (
                 <p className="w-full text-xs text-ink-muted">{r.description}</p>
+              )}
+              {r.arabicDescription !== undefined && r.arabicDescription !== null && (
+                <p lang="ar" dir="rtl" className="w-full text-xs text-ink-muted">{r.arabicDescription}</p>
               )}
             </li>
           ))}
