@@ -1,6 +1,8 @@
 import {
   DATA_CLASSES,
+  jobClaimLimits,
   surveyManifestJobs,
+  type JobClaimLimit,
   type DataClass,
   type JobDeclaration,
   type JobProducer,
@@ -65,17 +67,19 @@ export const TENANT_JOB_WITHHELD_DETAIL: Readonly<Record<TenantJobWithheldReason
  *
  * - **Honoured per company** (`adapted`): a `scheduled` trigger's `cron` and `timezone` and a
  *   `delayed` trigger's `delay` (the producers already read the company's declaration), `retry` and
- *   `onFailure` (read per run through `JobHandlerRegistration.governanceFor`), `name`, `description`,
- *   `idempotent`, `deprecated` (every producer skips a deprecated declaration), and a data class
- *   raised.
- * - **Declared and read by nothing** (`inert`): `concurrency` and `rateLimit`, which no producer and
- *   no engine in this repository enforces for any company; and `invokeRoles`, which the invoke route
- *   reads from the deployment's manifest only.
+ *   `onFailure` (read per run through `JobHandlerRegistration.governanceFor`), `concurrency` and
+ *   `rateLimit` (read per company by the claim, `companyJobClaimLimits`, ADR-0554), `invokeRoles`
+ *   (read per company by the invoke route from the declarations the caller's company is served,
+ *   ADR-0554), `name`, `description`, `idempotent`, `deprecated` (every producer skips a deprecated
+ *   declaration), and a data class raised.
+ * - There is no third side. ADR-0548 reported `concurrency`, `rateLimit` and `invokeRoles` as declared
+ *   and read by nothing (`inert`); ADR-0554 made all three enforced, and a side with no member left is
+ *   not a judgement (ADR-0375), so it is gone rather than kept empty.
  * - **Withheld**: a different trigger kind, a different `eventName`, `afterEvent` or `action`, any
  *   difference in a `workflow` or `cdc` trigger, and a lowered data class.
  */
 export type JobDeclarationComparison =
-  | { readonly kind: "runs"; readonly adapted: readonly string[]; readonly inert: readonly string[] }
+  | { readonly kind: "runs"; readonly adapted: readonly string[] }
   | {
       readonly kind: "withheld";
       readonly reason: Extract<TenantJobWithheldReason, "trigger_differs" | "data_class_lowered">;
@@ -101,7 +105,7 @@ function dataClassRank(c: DataClass | undefined): number {
 }
 
 /** Every `JobDeclaration` key, said once each — a total map, so a new field must say which side it is on. */
-const JOB_FIELD_SIDE: Readonly<Record<keyof JobDeclaration, "identity" | "trigger" | "adapted" | "inert" | "data_class">> = {
+const JOB_FIELD_SIDE: Readonly<Record<keyof JobDeclaration, "identity" | "trigger" | "adapted" | "data_class">> = {
   id: "identity",
   trigger: "trigger",
   name: "adapted",
@@ -110,9 +114,9 @@ const JOB_FIELD_SIDE: Readonly<Record<keyof JobDeclaration, "identity" | "trigge
   onFailure: "adapted",
   idempotent: "adapted",
   deprecated: "adapted",
-  concurrency: "inert",
-  rateLimit: "inert",
-  invokeRoles: "inert",
+  concurrency: "adapted",
+  rateLimit: "adapted",
+  invokeRoles: "adapted",
   inputDataClass: "data_class",
   outputDataClass: "data_class",
 };
@@ -120,7 +124,6 @@ const JOB_FIELD_SIDE: Readonly<Record<keyof JobDeclaration, "identity" | "trigge
 /** Pure: how `declared` (a company's) stands against `registered` (the handler's). */
 export function compareJobDeclaration(registered: JobDeclaration, declared: JobDeclaration): JobDeclarationComparison {
   const adapted: string[] = [];
-  const inert: string[] = [];
   const triggerDiffs: string[] = [];
   const lowered: string[] = [];
   for (const key of Object.keys(JOB_FIELD_SIDE) as (keyof JobDeclaration)[]) {
@@ -129,9 +132,6 @@ export function compareJobDeclaration(registered: JobDeclaration, declared: JobD
     switch (side) {
       case "adapted":
         adapted.push(key);
-        break;
-      case "inert":
-        inert.push(key);
         break;
       case "data_class":
         if (dataClassRank(declared[key] as DataClass | undefined) < dataClassRank(registered[key] as DataClass | undefined)) {
@@ -164,7 +164,7 @@ export function compareJobDeclaration(registered: JobDeclaration, declared: JobD
   }
   if (triggerDiffs.length > 0) return { kind: "withheld", reason: "trigger_differs", fields: triggerDiffs };
   if (lowered.length > 0) return { kind: "withheld", reason: "data_class_lowered", fields: lowered };
-  return { kind: "runs", adapted: adapted.sort(), inert: inert.sort() };
+  return { kind: "runs", adapted: adapted.sort() };
 }
 
 export interface WithheldTenantJob {
@@ -175,10 +175,8 @@ export interface WithheldTenantJob {
 /** A job that runs for a company on a declaration that differs from the registered one. */
 export interface AdaptedTenantJob {
   readonly jobId: string;
-  /** The fields honoured from the company's own declaration (its schedule, its retry policy, …). */
+  /** The fields honoured from the company's own declaration (its schedule, its retry policy, its limits, …). */
   readonly adapted: readonly string[];
-  /** The fields the company declares differently that nothing in this deployment reads. */
-  readonly inert: readonly string[];
 }
 
 export interface DeclaredJobsJudgement {
@@ -238,8 +236,8 @@ export function judgeDeclaredJobs(input: JudgeDeclaredJobsInput): DeclaredJobsJu
       continue;
     }
     jobs.push(job);
-    if (comparison.adapted.length > 0 || comparison.inert.length > 0) {
-      adapted.push({ jobId: job.id, adapted: comparison.adapted, inert: comparison.inert });
+    if (comparison.adapted.length > 0) {
+      adapted.push({ jobId: job.id, adapted: comparison.adapted });
     }
   }
   return { jobs, declared, withheld, adapted };
@@ -355,7 +353,7 @@ export function reportDesignJobs(input: ReportDesignJobsInput): DesignJobReport 
   return {
     runs: judged.jobs
       .filter((j) => contributed.has(j.id))
-      .map((j) => adaptedById.get(j.id) ?? { jobId: j.id, adapted: [], inert: [] }),
+      .map((j) => adaptedById.get(j.id) ?? { jobId: j.id, adapted: [] }),
     withheld: judged.withheld
       .filter((w) => contributed.has(w.jobId))
       .map((w) => ({
@@ -369,9 +367,9 @@ export function reportDesignJobs(input: ReportDesignJobsInput): DesignJobReport 
   };
 }
 
-/** Whether a design's job report says anything a person should act on: a job that will not run, or a field nothing reads. */
+/** Whether a design's job report says anything a person should act on: a job that will not run. */
 export function designJobReportHasFinding(report: DesignJobReport): boolean {
-  return report.withheld.length > 0 || report.runs.some((r) => r.inert.length > 0);
+  return report.withheld.length > 0;
 }
 
 /** The report as sentences, one per job, with no record value — for a log line or a response. */
@@ -380,12 +378,7 @@ export function formatDesignJobReport(report: DesignJobReport): readonly string[
   for (const w of report.withheld) lines.push(`${w.jobId} will not run (${w.reason}): ${w.detail}`);
   for (const r of report.runs) {
     const own = r.adapted.length > 0 ? ` on its own ${r.adapted.join(", ")}` : "";
-    const inert =
-      r.inert.length > 0
-        ? `; its ${r.inert.join(", ")} ${r.inert.length === 1 ? "is" : "are"} declared and read by nothing in this deployment` +
-          (r.inert.includes("invokeRoles") ? " (invoke roles come from the deployment's manifest)" : "")
-        : "";
-    lines.push(`${r.jobId} runs${own}${inert}`);
+    lines.push(`${r.jobId} runs${own}`);
   }
   return lines;
 }
@@ -589,4 +582,41 @@ export function formatPackJobCoverage(coverage: readonly PackJobCoverage[]): rea
     );
   }
   return lines;
+}
+
+/**
+ * The claim limits one company's runs are held to (ADR-0554): each job's `concurrency` and
+ * `rateLimit` as the company declares it, else as the declaration its handler was registered under.
+ *
+ * The company's declaration wins outright for a job it runs — declaring the job without a
+ * `concurrency` removes the limit for that company, because the declaration is the company's
+ * governance (ADR-0548) and a field left out is a field the company did not ask for. A job that does
+ * not run for the company (withheld, or the company unservable) keeps its registered limits: a run of
+ * it already queued is claimed only to be refused by the handler, and must not be handed out faster
+ * than the deployment's own declaration allows while that happens.
+ */
+export function companyJobClaimLimits(
+  answer: TenantJobs | null,
+  registered: ReadonlyMap<string, JobDeclaration>,
+): readonly JobClaimLimit[] {
+  const byId = new Map<string, JobDeclaration>(registered);
+  if (answer !== null && answer.kind === "served") for (const job of answer.jobs) byId.set(job.id, job);
+  return jobClaimLimits(byId.values());
+}
+
+/** The boot line naming what the claim enforces for the registered declarations, said either way. */
+export function formatJobClaimLimits(registered: Iterable<JobDeclaration>): string {
+  const limits = jobClaimLimits(registered);
+  const concurrent = limits.filter((l) => l.concurrency !== null).map((l) => `${l.jobId}=${String(l.concurrency)}`);
+  const rated = limits.filter((l) => l.rate !== null).map((l) => `${l.jobId}=${String(l.rate?.limit)}/${String(l.rate?.windowMs)}ms`);
+  const finer = limits.filter((l) => l.keyFinerThanCompany).map((l) => l.jobId);
+  return (
+    "[jobs] claim limits, per company and per job, enforced in the claim under an advisory lock so " +
+    `replicas cannot together exceed them: concurrency ${concurrent.length > 0 ? concurrent.join(", ") : "none"}; ` +
+    `rate ${rated.length > 0 ? rated.join(", ") : "none"}` +
+    (finer.length > 0
+      ? `; held at the company though declared per a finer key (stricter than declared): ${finer.join(", ")}`
+      : "") +
+    ". A company's own design may redeclare either, and its runs are held to its own"
+  );
 }

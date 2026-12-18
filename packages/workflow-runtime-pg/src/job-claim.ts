@@ -8,6 +8,8 @@ import {
   type SessionPolicyVisibilityRow,
 } from "@crossengin/kernel-pg";
 
+import type { JobClaimLimit } from "@crossengin/jobs";
+
 import { SET_TENANT_CONTEXT_SQL, withTenantContext } from "./tenant-context.js";
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
@@ -72,7 +74,34 @@ export interface ClaimDueJobsOptions {
    * that keeps an exempt session from claiming another tenant's runs under a tenant's context.
    */
   readonly tenantId?: string;
+  /**
+   * The company's declared limits (ADR-0554): no job is handed out past its `concurrency` (runs in
+   * flight under a live lease) or its `rate` (runs claimed within the window). Requires `tenantId`,
+   * because both are counted per company. A run over a limit stays `pending`. Absent or empty, no job
+   * is limited — the behaviour before the limits were enforced.
+   */
+  readonly limits?: readonly JobClaimLimit[];
 }
+
+/**
+ * The namespace of the per-(company, job) advisory lock a limited claim takes (ADR-0554).
+ *
+ * Counting the runs in flight and then claiming is two facts read at two moments, and READ COMMITTED
+ * gives each statement its own snapshot: two workers claiming for one company at once would each count
+ * the other's uncommitted claims as absent and together exceed the limit. So a worker first takes
+ * `pg_try_advisory_xact_lock` on the pair, and only the holder claims that job; the count runs in the
+ * **next** statement, whose snapshot sees every claim committed by a previous holder. A *try* lock and
+ * not a blocking one, because the per-tenant claim visits tenants in a rotating order on every worker,
+ * and blocking locks taken in two different orders deadlock; a worker that does not get the lock simply
+ * claims none of that job this poll — the run waits, it is not lost. The lock is transaction-scoped and
+ * so held until the poll commits, past every claim it made.
+ */
+export const JOB_CLAIM_LOCK_NAMESPACE = "crossengin.job_claim";
+
+/** The advisory-lock statement: one row per limited job id, `locked` true where this session holds it now. */
+export const JOB_CLAIM_LOCK_SQL =
+  `SELECT l.job_id, pg_try_advisory_xact_lock(hashtextextended('${JOB_CLAIM_LOCK_NAMESPACE}:' || $1 || ':' || l.job_id, 0)) AS locked\n` +
+  "  FROM unnest($2::text[]) AS l(job_id)";
 
 interface ClaimRow {
   readonly run_id: unknown;
@@ -118,17 +147,37 @@ export async function claimDueJobs(
   const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
   if (!Number.isInteger(leaseMs) || leaseMs < 1) throw new Error(`invalid leaseMs: ${String(leaseMs)}`);
   const claimExpiresAt = new Date(new Date(options.now).getTime() + leaseMs).toISOString();
+  // The start a rate limit counts (ADR-0554), stamped on every claim whether or not this claimer was
+  // handed limits, so a replica that claims without them still counts toward one that claims with.
+  const claimedAt = options.now;
+  const limits = (options.limits ?? []).filter((l) => l.concurrency !== null || l.rate !== null);
+  if (limits.length > 0 && options.tenantId === undefined) {
+    throw new Error("claim limits are counted per company, so a limited claim needs tenantId");
+  }
+  for (const l of limits) {
+    if (l.concurrency !== null && (!Number.isInteger(l.concurrency) || l.concurrency < 1)) {
+      throw new Error(`invalid concurrency for ${l.jobId}: ${String(l.concurrency)}`);
+    }
+    if (
+      l.rate !== null &&
+      (!Number.isInteger(l.rate.limit) || l.rate.limit < 1 || !Number.isInteger(l.rate.windowMs) || l.rate.windowMs < 1)
+    ) {
+      throw new Error(`invalid rate limit for ${l.jobId}`);
+    }
+  }
 
   // The served predicate goes **inside** the `due` CTE, beside the `LIMIT`. Filtering the claim's
   // output instead would let a head-of-queue run this worker cannot execute consume one of the
   // `LIMIT` slots — so a backlog of unserved runs would starve the served ones behind it while
   // every poll honestly reported claiming nothing.
-  const params: unknown[] = [options.now, limit, options.workerId, claimExpiresAt];
+  const params: unknown[] = [options.now, limit, options.workerId, claimExpiresAt, claimedAt];
   let tenantPredicate = "";
+  let tenantPlaceholder = "";
   if (options.tenantId !== undefined) {
     assertScopeTenantId(options.tenantId);
     params.push(options.tenantId);
-    tenantPredicate = `\n          AND tenant_id = $${params.length.toString()}::uuid`;
+    tenantPlaceholder = `$${params.length.toString()}`;
+    tenantPredicate = `\n          AND tenant_id = ${tenantPlaceholder}::uuid`;
   }
   let servedPredicate = "";
   if (options.serves !== undefined) {
@@ -142,20 +191,96 @@ export async function claimDueJobs(
     servedPredicate = `\n          AND (${clauses.join(" OR ")})`;
   }
 
-  const result = await conn.query<ClaimRow>(
-    `WITH due AS (
-       SELECT id
-         FROM ${schema}.job_runs
-        WHERE status = 'pending'
+  const duePredicate = `status = 'pending'
           AND started_at <= $1::timestamptz
           AND cancel_requested_at IS NULL
-          AND (claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at < $1::timestamptz)${tenantPredicate}${servedPredicate}
+          AND (claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at < $1::timestamptz)${tenantPredicate}${servedPredicate}`;
+
+  let dueCte: string;
+  if (limits.length === 0) {
+    dueCte = `due AS (
+       SELECT id
+         FROM ${schema}.job_runs
+        WHERE ${duePredicate}
         ORDER BY started_at ASC
         LIMIT $2
         FOR UPDATE SKIP LOCKED
-     )
+     )`;
+  } else {
+    const lockRows = await conn.query<{ job_id: unknown; locked: unknown }>(JOB_CLAIM_LOCK_SQL, [
+      options.tenantId,
+      limits.map((l) => l.jobId),
+    ]);
+    const held = new Set(lockRows.rows.filter((r) => r.locked === true).map((r) => str(r.job_id)));
+    const claimable = limits.filter((l) => held.has(l.jobId));
+    // Every limited job is kept out of the unlimited branch, held or not: one another worker holds is
+    // that worker's to claim this poll.
+    params.push(limits.map((l) => l.jobId));
+    const allLimited = `$${params.length.toString()}::text[]`;
+    params.push(claimable.map((l) => l.jobId));
+    const limJob = `$${params.length.toString()}::text[]`;
+    params.push(claimable.map((l) => l.concurrency));
+    const limConc = `$${params.length.toString()}::int[]`;
+    params.push(claimable.map((l) => l.rate?.limit ?? null));
+    const limRate = `$${params.length.toString()}::int[]`;
+    params.push(claimable.map((l) => l.rate?.windowMs ?? null));
+    const limWindow = `$${params.length.toString()}::bigint[]`;
+    // In flight: claimed under a lease that has not lapsed. A lapsed lease is a crashed worker's, and
+    // its run is itself due again — counting it would let it block its own reclaim. The cap is one
+    // `LEAST` of the batch, what the concurrency leaves and what the rate leaves; a negative cap (a
+    // limit lowered below what is already in flight) claims none, through `GREATEST(…, 0)`.
+    dueCte = `lim AS (
+       SELECT * FROM unnest(${limJob}, ${limConc}, ${limRate}, ${limWindow}) AS l(job_id, conc, rate_n, window_ms)
+     ),
+     caps AS (
+       SELECT l.job_id,
+              LEAST(
+                $2::int,
+                COALESCE(l.conc - (SELECT count(*)::int FROM ${schema}.job_runs r
+                                    WHERE r.tenant_id = ${tenantPlaceholder}::uuid AND r.job_id = l.job_id
+                                      AND r.status IN ('pending', 'running')
+                                      AND r.claimed_by IS NOT NULL
+                                      AND r.claim_expires_at >= $1::timestamptz), $2::int),
+                COALESCE(l.rate_n - (SELECT count(*)::int FROM ${schema}.job_runs r
+                                      WHERE r.tenant_id = ${tenantPlaceholder}::uuid AND r.job_id = l.job_id
+                                        AND r.claimed_at IS NOT NULL
+                                        AND r.claimed_at > $1::timestamptz - l.window_ms * interval '1 millisecond'), $2::int)
+              ) AS cap
+         FROM lim l
+     ),
+     free AS (
+       SELECT id, started_at
+         FROM ${schema}.job_runs
+        WHERE ${duePredicate}
+          AND job_id <> ALL(${allLimited})
+        ORDER BY started_at ASC
+        LIMIT $2
+        FOR UPDATE SKIP LOCKED
+     ),
+     capped AS (
+       SELECT r.id, r.started_at
+         FROM caps c
+         CROSS JOIN LATERAL (
+           SELECT id, started_at
+             FROM ${schema}.job_runs
+            WHERE ${duePredicate}
+              AND job_id = c.job_id
+            ORDER BY started_at ASC
+            LIMIT GREATEST(c.cap, 0)
+            FOR UPDATE SKIP LOCKED
+         ) r
+     ),
+     due AS (
+       SELECT id FROM (SELECT id, started_at FROM free UNION ALL SELECT id, started_at FROM capped) u
+        ORDER BY started_at ASC
+        LIMIT $2
+     )`;
+  }
+
+  const result = await conn.query<ClaimRow>(
+    `WITH ${dueCte}
      UPDATE ${schema}.job_runs j
-        SET claimed_by = $3, claim_expires_at = $4::timestamptz
+        SET claimed_by = $3, claim_expires_at = $4::timestamptz, claimed_at = $5::timestamptz
        FROM due
       WHERE j.id = due.id
      RETURNING j.run_id, j.tenant_id, j.job_id, j.job_kind, j.attempts, j.claim_expires_at`,
@@ -210,7 +335,17 @@ export async function listJobClaimTenants(
   return result.rows.map((r) => str(r.id));
 }
 
-export interface ClaimDueJobsPerTenantOptions extends Omit<ClaimDueJobsOptions, "tenantId"> {
+export interface ClaimDueJobsPerTenantOptions extends Omit<ClaimDueJobsOptions, "tenantId" | "limits"> {
+  /**
+   * Each company's declared claim limits (ADR-0554) — a company's own design may change them, so they
+   * are asked per company rather than fixed for the fleet. Asked for every tenant in `tenantIds`
+   * **before** the poll's transaction opens, so a resolver that reads from the pool never waits for a
+   * connection while this poll holds one (ADR-0422's deadlock, avoided by order). A tenant whose
+   * answer throws is not claimed this poll and is reported through `onTenantClaimFailed`, because a
+   * claim made without the limits it should have honoured is the defect this exists to end. Absent,
+   * no job is limited.
+   */
+  readonly limitsFor?: (tenantId: string) => readonly JobClaimLimit[] | Promise<readonly JobClaimLimit[]>;
   /** The tenants to visit — `listJobClaimTenants`, read once per poll. */
   readonly tenantIds: readonly string[];
   /** Where in `tenantIds` this poll starts; the caller carries `nextStartIndex` between polls. */
@@ -300,8 +435,23 @@ export async function claimDueJobsPerTenant(
     startIndex: _start,
     beforeClaim,
     onTenantClaimFailed,
+    limitsFor,
     ...claimOpts
   } = options;
+
+  const limitsByTenant = new Map<string, readonly JobClaimLimit[]>();
+  const unresolved = new Map<string, unknown>();
+  if (limitsFor !== undefined) {
+    await Promise.all(
+      tenants.map(async (t) => {
+        try {
+          limitsByTenant.set(t, await limitsFor(t));
+        } catch (error) {
+          unresolved.set(t, error);
+        }
+      }),
+    );
+  }
 
   return conn.transaction(async (tx) => {
     const claimed: ClaimedJob[] = [];
@@ -310,12 +460,26 @@ export async function claimDueJobsPerTenant(
     let visited = 0;
     let nextStartIndex = start;
     const claimFor = async (tenantId: string, cap: number, first: boolean): Promise<number> => {
+      const unknownLimits = unresolved.get(tenantId);
+      if (unresolved.has(tenantId)) {
+        if (first) {
+          failed.push(tenantId);
+          onTenantClaimFailed({ tenantId, error: unknownLimits, firstVisit: true });
+        }
+        return -1;
+      }
+      const limits = limitsByTenant.get(tenantId);
       await tx.query(`SAVEPOINT ${JOB_CLAIM_TENANT_SAVEPOINT}`);
       let got: readonly ClaimedJob[];
       try {
         await tx.query(SET_TENANT_CONTEXT_SQL, [tenantId]);
         if (first && beforeClaim !== undefined) await beforeClaim(tx, tenantId);
-        got = await claimDueJobs(tx, { ...claimOpts, limit: cap, tenantId });
+        got = await claimDueJobs(tx, {
+          ...claimOpts,
+          limit: cap,
+          tenantId,
+          ...(limits !== undefined ? { limits } : {}),
+        });
       } catch (error) {
         await tx.query(`ROLLBACK TO SAVEPOINT ${JOB_CLAIM_TENANT_SAVEPOINT}`);
         await tx.query(`RELEASE SAVEPOINT ${JOB_CLAIM_TENANT_SAVEPOINT}`);

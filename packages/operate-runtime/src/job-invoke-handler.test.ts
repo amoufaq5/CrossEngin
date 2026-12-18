@@ -1,14 +1,20 @@
-import type { HandlerInput, HandlerOutput } from "@crossengin/api-gateway-runtime";
+import { buildIncomingRequest, type HandlerInput, type HandlerOutput } from "@crossengin/api-gateway-runtime";
+import type { Manifest } from "@crossengin/kernel/manifest";
 import { describe, expect, it } from "vitest";
 
+import { compileOperateServer } from "./compile.js";
 import {
   buildJobInvokeHandler,
+  JOB_INVOKE_OPERATION_ID,
+  JOB_INVOKE_REFUSALS,
   JOB_QUEUE_RETRY_AFTER_SECONDS,
   type InvokedJobRun,
   type JobInvocationOutcome,
   type JobInvocationRequest,
   type JobInvoker,
 } from "./job-invoke-handler.js";
+import { OPENAPI_OPERATION_ID, routeRefusalComponent } from "./openapi.js";
+import { InMemoryEntityStore } from "./store.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 
@@ -48,14 +54,27 @@ describe("buildJobInvokeHandler", () => {
     const out = await handler(input({ parsedBody: { action: "reindex-catalog", data: { scope: "all" } } }));
     expect(out.status).toBe(202);
     expect(body(out)).toEqual({ action: "reindex-catalog", runs: [{ jobId: "reindex", runId: "run-1", inserted: true }] });
-    expect(captured[0]).toEqual({ tenantId: TENANT, action: "reindex-catalog", data: { scope: "all" } });
+    expect(captured[0]).toEqual({
+      tenantId: TENANT,
+      action: "reindex-catalog",
+      data: { scope: "all" },
+      callerRoles: [],
+      invokeRolesOverridden: false,
+    });
   });
 
   it("passes an idempotencyKey through and defaults data to {}", async () => {
     const captured: JobInvocationRequest[] = [];
     const handler = buildJobInvokeHandler(invokerOf([{ jobId: "j", runId: "r", inserted: true }], captured));
     await handler(input({ parsedBody: { action: "run", idempotencyKey: "k1" } }));
-    expect(captured[0]).toEqual({ tenantId: TENANT, action: "run", data: {}, idempotencyKey: "k1" });
+    expect(captured[0]).toEqual({
+      tenantId: TENANT,
+      action: "run",
+      data: {},
+      idempotencyKey: "k1",
+      callerRoles: [],
+      invokeRolesOverridden: false,
+    });
   });
 
   it("404s when no job listens for the action", async () => {
@@ -186,5 +205,89 @@ describe("buildJobInvokeHandler", () => {
       expect(out.status).toBe(202);
       expect(body(out)).toEqual({ action: "run", runs: [{ jobId: "a", runId: "r", inserted: true }], unservedJobIds: ["b"] });
     });
+  });
+});
+
+describe("buildJobInvokeHandler — a job's own invokeRoles (ADR-0554)", () => {
+  const roles = (primaryRole: string, secondaryRoles: readonly string[] = []) => () => ({ primaryRole, secondaryRoles });
+
+  it("hands the invoker the caller's roles, primary first", async () => {
+    const captured: JobInvocationRequest[] = [];
+    const handler = buildJobInvokeHandler(invokerOf([{ jobId: "a", runId: "r", inserted: true }], captured), {
+      principalRoles: roles("clerk", ["catalog_admin"]),
+    });
+    await handler(input({ parsedBody: { action: "run" } }));
+    expect(captured[0]?.callerRoles).toEqual(["clerk", "catalog_admin"]);
+    expect(captured[0]?.invokeRolesOverridden).toBe(false);
+  });
+
+  it("tells the invoker when the operator overrode the action's roles", async () => {
+    const captured: JobInvocationRequest[] = [];
+    const handler = buildJobInvokeHandler(invokerOf([{ jobId: "a", runId: "r", inserted: true }], captured), {
+      principalRoles: roles("ops"),
+      rolesByAction: new Map([["run", new Set(["ops"])]]),
+    });
+    await handler(input({ parsedBody: { action: "run" } }));
+    expect(captured[0]?.invokeRolesOverridden).toBe(true);
+  });
+
+  it("answers the invoker's role refusal as a named 403 carrying the jobs and the roles", async () => {
+    const refusing: JobInvoker = {
+      invoke: async () => ({ kind: "role_required", jobIds: ["reindex"], requiredRoles: ["catalog_admin"] }),
+    };
+    const out = await buildJobInvokeHandler(refusing, { principalRoles: roles("clerk") })(
+      input({ parsedBody: { action: "run" } }),
+    );
+    expect(out.status).toBe(403);
+    expect(body(out)).toMatchObject({
+      error: "job_invoke_role_required",
+      jobIds: ["reindex"],
+      requiredRoles: ["catalog_admin"],
+    });
+  });
+});
+
+describe("the invoke route's refusals in the API description (ADR-0554)", () => {
+  const MANIFEST: Manifest = {
+    manifestVersion: "1.0",
+    meta: { name: "Jobs", slug: "test/jobs", version: "1.0.0" },
+    entities: [{ name: "Thing", fields: [{ name: "label", type: { kind: "text", maxLength: 50 } }] }],
+  };
+  const compile = (withInvoker: boolean) =>
+    compileOperateServer(MANIFEST, {
+      store: new InMemoryEntityStore(),
+      principalRoles: () => ({ primaryRole: "admin" }),
+      ...(withInvoker ? { jobInvoker: invokerOf([]) } : {}),
+    });
+  const documentOf = async (c: ReturnType<typeof compile>): Promise<string> => {
+    const route = c.routes.list().find((r) => r.operationId === OPENAPI_OPERATION_ID)!;
+    const out = await c.handlers.resolve(OPENAPI_OPERATION_ID)!({
+      request: buildIncomingRequest({
+        id: "req_jobinvoke00001",
+        receivedAt: "2026-12-18T10:00:00.000Z",
+        method: "GET",
+        path: "/v1/meta/openapi",
+        headers: {},
+        host: "api.example.com",
+        scheme: "https",
+        bodyBytes: null,
+        clientIp: "203.0.113.1",
+        edgeTrust: "untrusted",
+      }),
+      route,
+      principal: { tenantId: TENANT } as HandlerInput["principal"],
+      params: {},
+      parsedBody: null,
+    });
+    if (out.kind !== "json" || out.status !== 200) throw new Error(JSON.stringify(out));
+    return JSON.stringify(out.body);
+  };
+
+  it("declares job_invoke_role_required on the invoke route exactly when it is mounted", async () => {
+    expect(JOB_INVOKE_REFUSALS.map((r) => r.code)).toEqual(["job_invoke_role_required"]);
+    const mounted = compile(true);
+    expect(mounted.routes.list().some((r) => r.operationId === JOB_INVOKE_OPERATION_ID)).toBe(true);
+    expect(await documentOf(mounted)).toContain(routeRefusalComponent("job_invoke_role_required"));
+    expect(await documentOf(compile(false))).not.toContain(routeRefusalComponent("job_invoke_role_required"));
   });
 });

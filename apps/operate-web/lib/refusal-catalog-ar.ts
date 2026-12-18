@@ -553,6 +553,10 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
   "no_job_for_action": notServed("لا توجد مهمة خلفية تعمل لهذا الإجراء."),
   "job_not_served": notServed("هذه المهمة الخلفية معرّفة لكن لا شيء في هذا النشر يشغّلها، فلم تبدأ."),
   "job_queue_unavailable": unavailable("قائمة المهام الخلفية"),
+  "job_invoke_role_required": e(
+    "لا يبدأ هذه المهمة الخلفية إلا أدوار محددة، ودورك ليس منها، فلم يبدأ شيء.",
+    ASK_ROLE,
+  ),
 
   // ---- audit, deletion, erasure, integrity -------------------------------------------------------
   "audit_unavailable": e(

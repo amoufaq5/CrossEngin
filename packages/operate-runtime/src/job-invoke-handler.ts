@@ -1,6 +1,8 @@
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 
+import type { OpenApiRouteRefusal } from "./openapi.js";
+
 /** One job run enqueued by an invocation (deterministic id; `inserted:false` = a duplicate no-op). */
 export interface InvokedJobRun {
   readonly jobId: string;
@@ -13,6 +15,18 @@ export interface JobInvocationRequest {
   readonly action: string;
   readonly data: Record<string, unknown>;
   readonly idempotencyKey?: string;
+  /**
+   * The caller's role names (primary first), so the invoker can hold each matched job to its own
+   * `invokeRoles` as the caller's company declares them (ADR-0554). Required: an invoker that is not
+   * told who is asking cannot keep a declaration that says who may.
+   */
+  readonly callerRoles: readonly string[];
+  /**
+   * Whether the deployment's operator overrode the roles for this action (`--job-invoke-action-role`).
+   * An override replaces a declaration's `invokeRoles` for the action — the handler has already held
+   * the caller to it — so the invoker does not apply them a second time.
+   */
+  readonly invokeRolesOverridden: boolean;
 }
 
 /**
@@ -33,6 +47,12 @@ export type JobInvocationOutcome =
       readonly unservedJobIds: readonly string[];
     }
   | { readonly kind: "no_listener" }
+  /**
+   * A matched declaration's `invokeRoles` names none of the caller's roles (ADR-0554), decided before
+   * anything is enqueued and before whether the job is served, so a caller who may not start a job
+   * learns nothing about this deployment's handlers.
+   */
+  | { readonly kind: "role_required"; readonly jobIds: readonly string[]; readonly requiredRoles: readonly string[] }
   | { readonly kind: "not_served"; readonly jobIds: readonly string[] }
   | { readonly kind: "queue_unavailable" };
 
@@ -46,6 +66,24 @@ export interface JobInvoker {
 
 /** How long a caller is told to wait before retrying an invocation the queue could not take. */
 export const JOB_QUEUE_RETRY_AFTER_SECONDS = 30;
+
+/** The invoke route's operation id. */
+export const JOB_INVOKE_OPERATION_ID = "meta.jobs.invoke";
+
+/** The refusals the invoke route declares in the API description, beside the route (ADR-0485's rule). */
+export const JOB_INVOKE_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  {
+    status: "403",
+    code: "job_invoke_role_required",
+    sentence:
+      "A job this action starts declares `invokeRoles` and the caller holds none of them, so nothing was " +
+      "enqueued. `jobIds` names the jobs and `requiredRoles` the roles any of which would admit the caller.",
+    properties: {
+      jobIds: { type: "array", items: { type: "string" } },
+      requiredRoles: { type: "array", items: { type: "string" } },
+    },
+  },
+];
 
 function json(status: number, body: unknown): HandlerOutput {
   return { kind: "json", status, body };
@@ -72,15 +110,14 @@ function effectiveAllowedRoles(action: string, gate: JobInvokeGateOptions): Read
   return gate.rolesByAction?.get(action) ?? gate.allowedRoles;
 }
 
-/** Whether the caller holds one of `allowed`. Fail-closed: no `principalRoles` bridge ⇒ nobody. */
-function callerHasRole(
+/** The caller's role names, primary first. Fail-closed: no `principalRoles` bridge ⇒ none. */
+function callerRoleNames(
   principal: ResolvedPrincipal | null,
-  allowed: ReadonlySet<string>,
   bridge: JobInvokeGateOptions["principalRoles"],
-): boolean {
-  if (bridge === undefined) return false;
+): readonly string[] {
+  if (bridge === undefined) return [];
   const { primaryRole, secondaryRoles } = bridge(principal);
-  return [primaryRole, ...(secondaryRoles ?? [])].some((r) => allowed.has(r));
+  return [primaryRole, ...(secondaryRoles ?? [])];
 }
 
 /**
@@ -90,7 +127,9 @@ function callerHasRole(
  * worker fleet drains), `404 no_job_for_action` when no job listens for the action, `409
  * job_not_served` when every listening job is one no handler serves, `503 job_queue_unavailable` when
  * the enqueue itself failed, `400` for a
- * missing action, `403` when the caller's role is not permitted (if role-gated), `401` when the
+ * missing action, `403` when the caller's role is not permitted (if role-gated), `403
+ * job_invoke_role_required` when a job the action starts declares `invokeRoles` the caller holds none
+ * of (decided by the invoker, per company, ADR-0554), `401` when the
  * principal has no tenant. Own-tenant only — the caller's principal tenant is authoritative, never a
  * body field. When `gate.allowedRoles` is set, only those roles may invoke (fail-closed).
  */
@@ -103,8 +142,9 @@ export function buildJobInvokeHandler(invoker: JobInvoker, gate: JobInvokeGateOp
     const action = typeof body["action"] === "string" ? body["action"].trim() : "";
     if (action.length === 0) return json(400, { error: "invalid_request", detail: "action is required" });
 
+    const callerRoles = callerRoleNames(principal, gate.principalRoles);
     const allowed = effectiveAllowedRoles(action, gate);
-    if (allowed !== undefined && !callerHasRole(principal, allowed, gate.principalRoles)) {
+    if (allowed !== undefined && !callerRoles.some((r) => allowed.has(r))) {
       return json(403, { error: "forbidden", detail: "role not permitted to invoke this action" });
     }
 
@@ -129,10 +169,21 @@ export function buildJobInvokeHandler(invoker: JobInvoker, gate: JobInvokeGateOp
       action,
       data,
       ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+      callerRoles,
+      invokeRolesOverridden: gate.rolesByAction?.has(action) === true,
     });
     switch (outcome.kind) {
       case "no_listener":
         return json(404, { error: "no_job_for_action", detail: `no userInvoked job listens for action '${action}'` });
+      case "role_required":
+        return json(403, {
+          error: "job_invoke_role_required",
+          detail:
+            `a job action '${action}' starts may only be started by the roles it declares, and the caller ` +
+            "holds none of them; nothing was enqueued",
+          jobIds: outcome.jobIds,
+          requiredRoles: outcome.requiredRoles,
+        });
       case "not_served":
         return json(409, {
           error: "job_not_served",

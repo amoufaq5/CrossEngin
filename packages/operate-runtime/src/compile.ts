@@ -173,7 +173,12 @@ import {
   type BillingPortalCreator,
 } from "./billing-portal-handler.js";
 import { buildWhtReconciliationHandler } from "./wht-reconciliation-handler.js";
-import { buildJobInvokeHandler, type JobInvoker } from "./job-invoke-handler.js";
+import {
+  buildJobInvokeHandler,
+  JOB_INVOKE_OPERATION_ID,
+  JOB_INVOKE_REFUSALS,
+  type JobInvoker,
+} from "./job-invoke-handler.js";
 import { withEntitlement, withRecordLimit, type EntitlementResolver } from "./entitlement.js";
 import type { SettingsStore, TenantSettings } from "./settings.js";
 import { transactionSettingsScope, type TransactionSettingsScope } from "./settings-snapshot.js";
@@ -456,6 +461,8 @@ export interface OperateRuntimeOptions {
   /**
    * Per-action role overrides for `POST /v1/meta/jobs/invoke`, keyed by action. An action present here
    * uses its own role set instead of `jobInvokeRoles`; actions absent fall back to `jobInvokeRoles`.
+   * These are the deployment operator's overrides; a job's own declared `invokeRoles` are the
+   * invoker's to apply, per company (ADR-0554), and an override here replaces them for the action.
    */
   readonly jobInvokeActionRoles?: ReadonlyMap<string, ReadonlySet<string>>;
   /**
@@ -1843,6 +1850,8 @@ export function compileOperateServer(
               )
             : []),
           ...(billExtractionMounted ? [[BILL_EXTRACTION_OPERATION_ID, BILL_EXTRACTION_REFUSALS] as const] : []),
+          // The invoke route holds each job to its declared `invokeRoles` (ADR-0554).
+          ...(options.jobInvoker !== undefined ? [[JOB_INVOKE_OPERATION_ID, JOB_INVOKE_REFUSALS] as const] : []),
         ]),
         writeRefusals: {
           checks:
@@ -1929,9 +1938,9 @@ export function compileOperateServer(
   // On-demand job invocation (opt-in): an authenticated caller runs a userInvoked job for their own
   // tenant, enqueuing it into job_runs for the worker fleet.
   if (options.jobInvoker !== undefined) {
-    routes.register(literalRoute("meta.jobs.invoke", "POST", ["v1", "meta", "jobs", "invoke"]));
+    routes.register(literalRoute(JOB_INVOKE_OPERATION_ID, "POST", ["v1", "meta", "jobs", "invoke"]));
     handlers.register(
-      "meta.jobs.invoke",
+      JOB_INVOKE_OPERATION_ID,
       buildJobInvokeHandler(options.jobInvoker, {
         principalRoles: options.principalRoles,
         ...(options.jobInvokeRoles !== undefined

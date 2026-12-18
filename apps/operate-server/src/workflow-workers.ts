@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { PgConnection } from "@crossengin/kernel-pg";
+import type { JobClaimLimit } from "@crossengin/jobs";
 import {
   buildActivityClaimRenewer,
   buildActivityClaimer,
@@ -277,6 +278,12 @@ export interface WorkflowWorkerSupervisorInput {
    * declaration claims nothing, since `= ANY('{}')` is false.
    */
   readonly jobServes?: JobClaimScope;
+  /**
+   * Each company's declared claim limits (ADR-0554): no job is claimed past its `concurrency` or its
+   * `rateLimit` for that company, and a run over a limit stays `pending`. Asked per company, because a
+   * company's own design may redeclare them. Absent, no job is limited.
+   */
+  readonly jobLimitsFor?: (tenantId: string) => readonly JobClaimLimit[] | Promise<readonly JobClaimLimit[]>;
   /** Honour durable job cancellations: pre-flight clear, mid-flight abort, and reap the abandoned. */
   readonly jobCancellation?: boolean;
   readonly schema?: string;
@@ -546,6 +553,7 @@ export class WorkflowWorkerSupervisor {
             ...schemaOpt,
             reapCancellations: cancelling,
             ...(input.jobServes !== undefined ? { serves: input.jobServes } : {}),
+            ...(input.jobLimitsFor !== undefined ? { limitsFor: input.jobLimitsFor } : {}),
             ...(events.onJobsReaped !== undefined ? { onReaped: events.onJobsReaped } : {}),
             onTenantClaimFailed: (failure) => {
               const throttle =

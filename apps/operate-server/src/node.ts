@@ -902,7 +902,7 @@ import {
   loadStripeUsageSyncConfig,
   type StripeUsageSync,
 } from "./stripe-usage-sync.js";
-import { PostgresJobInvoker, buildActionRoleMap, mergeActionRoleMaps } from "./job-invoke.js";
+import { PostgresJobInvoker, buildActionRoleMap } from "./job-invoke.js";
 import {
   buildErpJobProviders,
   ERP_KNOWN_JOB_IDS,
@@ -913,6 +913,8 @@ import {
 } from "./erp-job-handlers.js";
 import {
   buildTenantJobSource,
+  companyJobClaimLimits,
+  formatJobClaimLimits,
   formatPackJobCoverage,
   reportDesignJobs,
   surveySellablePackJobs,
@@ -937,7 +939,7 @@ import {
   subscriptionCoverageWarrantsWarning,
   surveySubscriptionCoverage,
 } from "./entitlement-survey.js";
-import { invokeRolesByAction, isUnservableJobVerdict, surveyManifestJobs, type JobDeclaration, type JobProducer } from "@crossengin/jobs";
+import { isUnservableJobVerdict, surveyManifestJobs, type JobDeclaration, type JobProducer } from "@crossengin/jobs";
 
 function firstHeader(v: string | readonly string[] | undefined): string | undefined {
   return v === undefined ? undefined : Array.isArray(v) ? v[0] : (v as string);
@@ -2694,15 +2696,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             ),
         })
       : undefined;
-  // Per-action invoke roles: the manifest's declared invokeRoles are the baseline; the operator's
-  // --job-invoke-action-role overrides win per action.
+  // Per-action invoke roles: the operator's --job-invoke-action-role overrides, applied by the route.
+  // A job's own declared `invokeRoles` are held per company by the invoker (ADR-0554), which reads the
+  // declarations the caller's company is served — so a design narrowing who may start its job is
+  // honoured for that company, where the deployment's manifest alone used to be read here at boot.
   const invokeActionRoles =
-    jobInvoker !== undefined
-      ? mergeActionRoleMaps(
-          invokeRolesByAction(Object.values(manifest.jobs ?? {})),
-          buildActionRoleMap(options.jobInvokeActionRoles),
-        )
-      : new Map<string, ReadonlySet<string>>();
+    jobInvoker !== undefined ? buildActionRoleMap(options.jobInvokeActionRoles) : new Map<string, ReadonlySet<string>>();
   // Marketplace admin: the /v1/admin/packs routes install/list/uninstall catalog packs per tenant via
   // the persistent install engine. Enabled by --pack-catalog over a pg store (needs the conn for the
   // installation store). Packs are verified against the --pack-publisher-key registry (the CLI refuses
@@ -3407,8 +3406,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       for (const a of answer.adapted) {
         console.info(
           `[jobs] tenant ${answer.tenantId}: ${a.jobId} runs on the company's own declaration` +
-            (a.adapted.length > 0 ? ` (${a.adapted.join(", ")})` : "") +
-            (a.inert.length > 0 ? `; its ${a.inert.join(", ")} is declared and read by nothing here` : ""),
+            (a.adapted.length > 0 ? ` (${a.adapted.join(", ")})` : ""),
         );
       }
       for (const w of answer.withheld) {
@@ -7130,6 +7128,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // same worker as an erp-core run, and its handler then asks whether that company runs it.
   const executableJobIds = [...registeredJobDeclarations.keys()];
   if (executableJobIds.length > 0) {
+    console.info(formatJobClaimLimits(registeredJobDeclarations.values()));
     console.info(
       `[jobs] handlers registered, writing through the gateway as ${erpJobs.actorRoles.join("+")}: ` +
         `${executableJobIds.join(", ")}`,
@@ -7302,6 +7301,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 ),
             }),
             jobServes: { jobIds: executableJobIds },
+            // Each company's `concurrency` and `rateLimit` per job (ADR-0554), as its served manifest
+            // declares them: a design redeclaring a limit changes it for that company alone.
+            jobLimitsFor: async (tenantId: string) =>
+              companyJobClaimLimits(tenantJobs === null ? null : await tenantJobs.jobsFor(tenantId), registeredJobDeclarations),
           }
         : {}),
       ...schemaOpt,

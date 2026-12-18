@@ -101,11 +101,27 @@ describe("buildJobClaimer", () => {
     // The tenant list, then that tenant's context, then its claim confined to it.
     expect(capture[0]!.sql).toContain("FROM meta.tenants");
     expect(capture[claimAt - 1]).toEqual({ sql: SET_TENANT_CONTEXT_SQL, params: [TENANT] });
-    expect(capture[claimAt]!.sql).toContain("AND tenant_id = $5::uuid");
-    expect(capture[claimAt]!.params?.[4]).toBe(TENANT);
+    expect(capture[claimAt]!.sql).toContain("AND tenant_id = $6::uuid");
+    expect(capture[claimAt]!.params?.[5]).toBe(TENANT);
     await claimer.release({ jobId: "r1", workerId: "w", tenantId: TENANT });
     const releaseAt = capture.findIndex((c) => c.sql.includes("SET claimed_by = NULL"));
     expect(capture[releaseAt - 1]).toEqual({ sql: SET_TENANT_CONTEXT_SQL, params: [TENANT] });
+  });
+
+  it("threads each company's claim limits into its claim (ADR-0554)", async () => {
+    const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    const asked: string[] = [];
+    const claimer = buildJobClaimer(mockConn([], capture), {
+      onTenantClaimFailed: unexpected,
+      limitsFor: (tenantId) => {
+        asked.push(tenantId);
+        return [{ jobId: "overdue-invoice-reminder", concurrency: 2, rate: null, keyFinerThanCompany: false }];
+      },
+    });
+    await claimer.claim({ workerId: "w", now: NOW, limit: 5, leaseMs: 30_000 });
+    expect(asked).toEqual([TENANT]);
+    const lock = capture.find((c) => c.sql.includes("pg_try_advisory_xact_lock"));
+    expect(lock?.params).toEqual([TENANT, ["overdue-invoice-reminder"]]);
   });
 
   it("reaps cancellations per tenant under that tenant's context when asked to", async () => {

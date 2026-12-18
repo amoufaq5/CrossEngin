@@ -1,5 +1,5 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
-import { JobCancelledError } from "@crossengin/jobs";
+import { JobCancelledError, type JobClaimLimit } from "@crossengin/jobs";
 import {
   WorkflowJobWorker,
   abortWhile,
@@ -48,6 +48,11 @@ export interface BuildJobClaimerOptions {
    */
   readonly serves?: JobClaimScope;
   /**
+   * Each company's declared claim limits (ADR-0554): its `concurrency` and `rateLimit` per job, which
+   * the claim never exceeds. Passed straight to `claimDueJobsPerTenant`; absent, no job is limited.
+   */
+  readonly limitsFor?: (tenantId: string) => readonly JobClaimLimit[] | Promise<readonly JobClaimLimit[]>;
+  /**
    * A tenant whose claim raised. Required, because the claim rolls that tenant back to a savepoint
    * and goes on to the next one (ADR-0469): the failure is otherwise invisible, since the poll still
    * returns the other tenants' runs and an empty share reads exactly like an empty queue. Any run the
@@ -69,6 +74,7 @@ export interface BuildJobClaimerOptions {
 export function buildJobClaimer(conn: PgConnection, opts: BuildJobClaimerOptions): JobClaimer {
   const schemaOpt = opts.schema !== undefined ? { schema: opts.schema } : {};
   const servesOpt = opts.serves !== undefined ? { serves: opts.serves } : {};
+  const limitsOpt = opts.limitsFor !== undefined ? { limitsFor: opts.limitsFor } : {};
   const reap = opts.reapCancellations === true;
   let startIndex = 0;
   return {
@@ -82,6 +88,7 @@ export function buildJobClaimer(conn: PgConnection, opts: BuildJobClaimerOptions
         ...o,
         ...schemaOpt,
         ...servesOpt,
+        ...limitsOpt,
         tenantIds,
         startIndex,
         onTenantClaimFailed: (failure) => {
