@@ -48,7 +48,7 @@ import { approvalContentFromManifest } from "./maker-checker.js";
 import { resolveManifestScopedEffects } from "./manifest-scoped-effect.js";
 import { buildSystemEntityAccess, type SystemEntityAccess } from "./system-writer.js";
 import type { CursorSealer } from "./cursor-seal.js";
-import { manifestRouteSpecs, routeFromSpec, type RouteAction, type RouteSpec } from "./operations.js";
+import { manifestRouteSpecs, routeFromSpec, slugAliasMap, slugAliasRoutes, type RouteAction, type RouteSpec } from "./operations.js";
 import {
   associationCountRouteFromSpec,
   associationRouteFromSpec,
@@ -1738,6 +1738,21 @@ export function compileOperateServer(
   for (const spec of associationCountSpecs) {
     routes.register(associationCountRouteFromSpec(spec));
     handlers.register(spec.operationId, gate(buildAssociationCountHandler(spec, ctx), "read"));
+  }
+
+  // The pre-ADR-0546 spellings (`/v1/currencys`, `/v1/journal-entrys`, …), still served as
+  // deprecated aliases of the same operations: same operationId, so the same handler, gates,
+  // redaction and audit reach them, and no client that works today breaks. Registered after every
+  // canonical route, and only for a spelling no entity's canonical slug takes.
+  const aliasBySlug = slugAliasMap((manifest.entities ?? []).map((e) => e.name));
+  if (aliasBySlug.size > 0) {
+    for (const route of slugAliasRoutes(routeSpecs.map(routeFromSpec), aliasBySlug, [1])) routes.register(route);
+    const associationRoutes = [
+      ...associationListSpecs.map(associationRouteFromSpec),
+      ...associationWriteSpecs.map(associationWriteRouteFromSpec),
+      ...associationCountSpecs.map(associationCountRouteFromSpec),
+    ];
+    for (const route of slugAliasRoutes(associationRoutes, aliasBySlug, [1, 3])) routes.register(route);
   }
 
   // Manifest-driven UI metadata: any authenticated principal may read the shape.

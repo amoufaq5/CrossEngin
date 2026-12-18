@@ -75,6 +75,8 @@ export interface UiEntityAccess {
 export interface UiEntitySchema {
   readonly name: string;
   readonly slug: string;
+  /** The pre-ADR-0546 spelling still served as an alias (`currencys`); never used to build a link. */
+  readonly legacySlug?: string;
   readonly label: string;
   readonly singular: string;
   /** The department's code — grouped and ordered on, never shown. */
@@ -261,8 +263,12 @@ export function useSchema(): SchemaState {
   return { schema, loading, error };
 }
 
+/**
+ * The entity a slug names. The old spelling (`/e/currencys`, ADR-0546) still finds its entity, so a
+ * bookmark made before the correction keeps working; every link this app builds uses `slug`.
+ */
 export function entityBySlug(schema: UiSchema | null, slug: string): UiEntitySchema | undefined {
-  return schema?.entities.find((e) => e.slug === slug);
+  return schema?.entities.find((e) => e.slug === slug) ?? schema?.entities.find((e) => e.legacySlug === slug);
 }
 
 export function entityByName(schema: UiSchema | null, name: string): UiEntitySchema | undefined {

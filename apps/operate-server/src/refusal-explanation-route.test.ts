@@ -201,7 +201,7 @@ describe("redactOperation", () => {
   it("keeps words and the version and replaces anything that could be an id", () => {
     expect(redactOperation("POST /v1/invoices/rec_muybya7w0002/send")).toBe("POST /v1/invoices/{id}/send");
     expect(redactOperation("GET /v1/platform/tenants/3f1c2d4e-0000-4000-8000-000000000000")).toBe("GET /v1/platform/tenants/{id}");
-    expect(redactOperation("PATCH /v1/journal-entrys/{id}")).toBe("PATCH /v1/journal-entrys/{id}");
+    expect(redactOperation("PATCH /v1/journal-entries/{id}")).toBe("PATCH /v1/journal-entries/{id}");
     expect(redactOperation("DELETE /v1/vendors/ACME")).toBe("DELETE /v1/vendors/{id}");
   });
 });

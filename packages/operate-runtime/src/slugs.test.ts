@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { entityCamel, operationId, resourceSlug, routeId } from "./slugs.js";
+import { entityCamel, legacyResourceSlug, operationId, resourceSlug, resourceSlugAlias, routeId } from "./slugs.js";
 
 describe("slug + operationId conventions", () => {
   it("camel-cases the entity name for operationIds", () => {
@@ -12,6 +12,28 @@ describe("slug + operationId conventions", () => {
     expect(resourceSlug("Product")).toBe("products");
     expect(resourceSlug("SalesOrder")).toBe("sales-orders");
     expect(resourceSlug("OrderLine")).toBe("order-lines");
+  });
+
+  it("pluralises by the regular English rules (ADR-0546)", () => {
+    expect(resourceSlug("Currency")).toBe("currencies");
+    expect(resourceSlug("JournalEntry")).toBe("journal-entries");
+    expect(resourceSlug("Opportunity")).toBe("opportunities");
+    expect(resourceSlug("TrackTraceParty")).toBe("track-trace-parties");
+    expect(resourceSlug("BillOfMaterials")).toBe("bills-of-materials");
+    expect(resourceSlug("TaxBox")).toBe("tax-boxes");
+    expect(resourceSlug("Batch")).toBe("batches");
+    expect(resourceSlug("Status")).toBe("statuses");
+    expect(resourceSlug("Holiday")).toBe("holidays");
+    expect(resourceSlug("Survey")).toBe("surveys");
+  });
+
+  it("keeps the old spelling as an alias only where it differs", () => {
+    expect(legacyResourceSlug("Currency")).toBe("currencys");
+    expect(resourceSlugAlias("Currency")).toBe("currencys");
+    expect(resourceSlugAlias("BillOfMaterials")).toBe("bill-of-materialss");
+    expect(resourceSlugAlias("TrackTraceParty")).toBe("track-trace-partys");
+    expect(resourceSlugAlias("Invoice")).toBeNull();
+    expect(resourceSlugAlias("SalesOrder")).toBeNull();
   });
 
   it("builds operationIds the gateway accepts (no hyphens)", () => {

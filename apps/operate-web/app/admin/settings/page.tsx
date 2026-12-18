@@ -135,12 +135,19 @@ export default function SettingsPage() {
   // the form does not show (notifications, audit sampling, and any finance key outside
   // `lib/finance-settings.ts`) are carried through unchanged instead of being erased by the save.
   const loadedRef = useRef<Record<string, unknown>>({});
+  // The revision the document above was served at (ADR-0546). The save sends it, so a document that
+  // moved after the load — another administrator's save, or the starter chart filling the finance
+  // account codes — is refused with 412 and nothing is written, instead of being erased by a
+  // replacement built from what this page read.
+  const etagRef = useRef<string | null>(null);
 
   useEffect(() => {
     void (async () => {
       try {
-        const raw = await getSettings();
+        const loaded = await getSettings();
+        const raw = loaded.settings;
         loadedRef.current = raw !== null && typeof raw === "object" ? raw : {};
+        etagRef.current = loaded.etag;
         const s = raw as {
           company?: Company;
           defaults?: Record<string, unknown>;
@@ -223,7 +230,12 @@ export default function SettingsPage() {
         payload["features"] = map;
       }
 
-      const numbering: Record<string, { format?: string; start?: number; resetPeriod?: string }> = {};
+      // A numbering override for a sequence this form does not list (a sales order's, a pharma
+      // recall's — set through the API) is carried through unchanged, as `unmanagedFinance` does for
+      // finance keys; before ADR-0546 a save erased every one of them.
+      const numbering: Record<string, { format?: string; start?: number; resetPeriod?: string }> = {
+        ...unlistedNumbering(loadedRef.current["numbering"]),
+      };
       for (const r of rows) {
         const entry: { format?: string; start?: number; resetPeriod?: string } = {};
         if (r.format.trim() !== "") entry.format = r.format.trim();
@@ -233,7 +245,11 @@ export default function SettingsPage() {
       }
       if (Object.keys(numbering).length > 0) payload["numbering"] = numbering;
 
-      await putSettings(payload);
+      const saved = await putSettings(payload, etagRef.current);
+      // The next save is conditional on what this one wrote, not on the first load — otherwise a
+      // second save from this page would be refused as a change made by someone else.
+      loadedRef.current = saved.settings;
+      etagRef.current = saved.etag;
       setStatus({ kind: "ok", msg: tr("adminSettings.settingsSaved") });
     } catch (err) {
       setStatus({ kind: "error", msg: String(err instanceof Error ? err.message : err), err, op: "PUT /v1/admin/settings" });
@@ -475,6 +491,17 @@ function buildDefaults(d: StrMap): Record<string, unknown> {
   if (d.dateFormat) out.dateFormat = d.dateFormat;
   if (d.numberFormat) out.numberFormat = d.numberFormat;
   if (d.weekStartDay !== undefined && d.weekStartDay !== "") out.weekStartDay = Number(d.weekStartDay);
+  return out;
+}
+
+/** The loaded numbering overrides for sequences `KNOWN_SEQUENCES` does not list. */
+function unlistedNumbering(loaded: unknown): Record<string, { format?: string; start?: number; resetPeriod?: string }> {
+  if (loaded === null || typeof loaded !== "object") return {};
+  const listed = new Set(KNOWN_SEQUENCES.map((seq) => seq.key));
+  const out: Record<string, { format?: string; start?: number; resetPeriod?: string }> = {};
+  for (const [k, v] of Object.entries(loaded as Record<string, unknown>)) {
+    if (!listed.has(k) && v !== null && typeof v === "object") out[k] = v as { format?: string; start?: number; resetPeriod?: string };
+  }
   return out;
 }
 

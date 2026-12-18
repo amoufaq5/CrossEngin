@@ -806,6 +806,7 @@ describe("a workspace's spread window (ADR-0519)", () => {
       settingsStore: {
         get: (t) => (down ? Promise.reject(new Error("down")) : real.get(t)),
         put: (t, v) => real.put(t, v),
+        replaceIfRevision: (t, v, r) => real.replaceIfRevision(t, v, r),
       },
     });
     const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Main EUR", currency: "EUR" });

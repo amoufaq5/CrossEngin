@@ -2239,3 +2239,27 @@ describe("compileOperateServer — a fiscal period's close time (ADR-0480, ADR-0
     expect([forged.status, forged.body["error"]]).toEqual([422, "field_server_owned"]);
   });
 });
+
+describe("the pre-ADR-0546 collection spellings are still served (ADR-0546)", () => {
+  it("registers each misspelled collection's routes at both spellings, under the same operation", () => {
+    const compiled = compileOperateServer(buildErpCorePack(), {
+      store: new InMemoryEntityStore(),
+      principalRoles: () => ({ primaryRole: "erp_admin" }),
+    });
+    const paths = (op: string) =>
+      compiled.routes
+        .list()
+        .filter((r) => r.operationId === op)
+        .map((r) => r.pathSegments.map((s) => (s.kind === "literal" ? s.value : "{}")).join("/"))
+        .sort();
+    expect(paths("currency.list")).toEqual(["v1/currencies", "v1/currencys"]);
+    expect(paths("journalEntry.read")).toEqual(["v1/journal-entries/{}", "v1/journal-entrys/{}"]);
+    expect(paths("opportunity.update")).toEqual(["v1/opportunities/{}", "v1/opportunitys/{}"]);
+    expect(paths("billOfMaterials.list")).toEqual(["v1/bill-of-materialss", "v1/bills-of-materials"]);
+    expect(paths("invoice.list")).toEqual(["v1/invoices"]);
+    // Every alias is one registry entry with the canonical route's operation; the redaction index,
+    // the gates and the handler are keyed on that operation, so the alias reaches the same handler.
+    expect(compiled.routes.lookup({ method: "GET", path: "/v1/currencys", apiVersion: "v1" })?.route.operationId).toBe("currency.list");
+    expect(compiled.routes.lookup({ method: "GET", path: "/v1/currencies", apiVersion: "v1" })?.route.operationId).toBe("currency.list");
+  });
+});

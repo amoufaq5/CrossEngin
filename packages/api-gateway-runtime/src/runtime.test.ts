@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import { buildIncomingRequest } from "./adapters.js";
 import { InMemoryJwksProvider, PrincipalDirectoryUnavailable, REQUIRED_JWT_CLAIMS } from "./auth.js";
 import { HandlerRegistry } from "./dispatcher.js";
-import { GatewayRuntime, type GatewayRuntimeOptions } from "./runtime.js";
+import { GatewayRuntime, withDeprecationHeader, type GatewayRuntimeOptions } from "./runtime.js";
 import {
   InMemoryIdempotencyStore,
   InMemoryPrincipalResolver,
@@ -788,5 +788,18 @@ describe("GatewayRuntime — the tenant id is canonical once it leaves authentic
     expect(seenInputTenant).toBe(upper.toLowerCase());
     expect(seenTenant).toBe(upper.toLowerCase());
     expect(execution.tenantId).toBe(upper.toLowerCase());
+  });
+});
+
+describe("withDeprecationHeader (ADR-0546)", () => {
+  const resp = { status: 200, headers: { "content-type": "application/json" }, bodyBytes: null };
+  it("stamps RFC 9745's Deprecation on a deprecated route's response", () => {
+    const out = withDeprecationHeader(resp, { isDeprecated: true, deprecatedSince: "2026-12-18T00:00:00.000Z" });
+    expect(out.headers["deprecation"]).toBe(`@${String(Date.parse("2026-12-18T00:00:00.000Z") / 1000)}`);
+  });
+  it("passes a live route, a route with no instant, and no route through unchanged", () => {
+    expect(withDeprecationHeader(resp, { isDeprecated: false, deprecatedSince: null })).toBe(resp);
+    expect(withDeprecationHeader(resp, { isDeprecated: true, deprecatedSince: null })).toBe(resp);
+    expect(withDeprecationHeader(resp, null)).toBe(resp);
   });
 });

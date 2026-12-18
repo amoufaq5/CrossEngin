@@ -1,9 +1,9 @@
 import { listRecords, runTransition } from "@/lib/api";
 import { moneyUnits, sumMoney, unitsText } from "@/lib/money";
 
-// Entity slugs (naive pluralizer: <kebab> + "s").
+// Entity slugs, as the server derives them (`resourceSlug`, ADR-0546: regular English plurals).
 const PERIOD_SLUG = "fiscal-periods";
-const ENTRY_SLUG = "journal-entrys";
+const ENTRY_SLUG = "journal-entries";
 const LINE_SLUG = "journal-lines";
 const ACCOUNT_SLUG = "ledger-accounts";
 

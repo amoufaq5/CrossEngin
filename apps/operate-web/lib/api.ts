@@ -172,22 +172,36 @@ export async function runTransition(
   return (await res.json()) as Record<string, unknown>;
 }
 
-export async function getSettings(): Promise<Record<string, unknown>> {
+/**
+ * The tenant's settings document and the revision it was served at (its `ETag`, ADR-0546). A save
+ * sends the revision back so it is refused — rather than erasing someone else's change — when the
+ * document moved after this read. `null` when a server a build behind sends no tag.
+ */
+export interface LoadedSettings {
+  readonly settings: Record<string, unknown>;
+  readonly etag: string | null;
+}
+
+export async function getSettings(): Promise<LoadedSettings> {
   const res = await fetch("/api/v1/admin/settings", { headers: { accept: "application/json" } });
   await checkResponse(res);
   if (!res.ok) throw new ApiError(res.status, await safeText(res));
-  return (await res.json()) as Record<string, unknown>;
+  return { settings: (await res.json()) as Record<string, unknown>, etag: res.headers.get("etag") };
 }
 
-export async function putSettings(settings: Record<string, unknown>): Promise<Record<string, unknown>> {
+/**
+ * Replaces the settings document, conditionally on `etag` when one was read: a 412
+ * `settings_changed` means the document changed since and nothing was written.
+ */
+export async function putSettings(settings: Record<string, unknown>, etag: string | null): Promise<LoadedSettings> {
   const res = await fetch("/api/v1/admin/settings", {
     method: "PUT",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...(etag !== null ? { "if-match": etag } : {}) },
     body: JSON.stringify(settings),
   });
   await checkResponse(res);
   if (!res.ok) throw new ApiError(res.status, await safeText(res));
-  return (await res.json()) as Record<string, unknown>;
+  return { settings: (await res.json()) as Record<string, unknown>, etag: res.headers.get("etag") };
 }
 
 export async function fetchAging(asOf?: string): Promise<AgingResponse> {

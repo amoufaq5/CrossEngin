@@ -22,6 +22,7 @@ import { listConfigForEntity, listViewVisibleColumns } from "./list-query.js";
 import { manifestAssociationRoutes } from "./association.js";
 import type { SettingsStore, TenantSettings } from "./settings.js";
 import { entityCamel, resourceSlug } from "./slugs.js";
+import { slugAliasMap } from "./operations.js";
 import { SERVER_OWNED_ADMITTED, type WriteSurface } from "./write-surface.js";
 import { ISO_4217_MINOR_UNITS } from "./currency-minor-units.js";
 
@@ -99,6 +100,12 @@ export interface UiEntityAccess {
 export interface UiEntitySchema {
   readonly name: string;
   readonly slug: string;
+  /**
+   * The pre-ADR-0546 spelling of `slug`, present only when this entity is also served there as a
+   * deprecated alias. A client builds every link from `slug`; this lets a bookmark or a stored link
+   * in the old spelling still resolve to the entity it named.
+   */
+  readonly legacySlug?: string;
   readonly label: string;
   readonly singular: string;
   /** Functional department this entity belongs to (UI grouping) — a code, compared and sorted on. */
@@ -372,13 +379,16 @@ export function buildUiSchema(
     associationsByOwner.set(route.ownerEntity, list);
   }
   const entities: UiEntitySchema[] = [];
+  const aliasBySlug = slugAliasMap((manifest.entities ?? []).map((e) => e.name));
   for (const entity of manifest.entities ?? []) {
+    const legacySlug = aliasBySlug.get(resourceSlug(entity.name));
     const config = listConfigForEntity(manifest, entity.name);
     const { stateField, transitions } = transitionsFor(manifest, entity.name);
     const camel = entityCamel(entity.name);
     entities.push({
       name: entity.name,
       slug: resourceSlug(entity.name),
+      ...(legacySlug !== undefined ? { legacySlug } : {}),
       label: pluralLabel(entity.name),
       singular: entityWords(entity.name),
       module: entity.module ?? "General",

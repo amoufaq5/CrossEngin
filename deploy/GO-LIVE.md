@@ -289,11 +289,10 @@ that fits: `erp_admin`, `erp_accountant`, `controller`, `ap_clerk`, `sales_manag
 2. Check the **chart of accounts**. A workspace approved with the default, or onboarded by the
    script, already has the starter chart (ADR-0465) and its finance account-code settings point at
    it. The admin can rename accounts and add more in the ledger accounts list. **Settings → Finance &
-   tax** shows 12 of the 18 account-code settings (AR, revenue, AP, expense, cash, output tax, input
-   tax, FX gain/loss, unrealized FX, WHT receivable, WHT payable, tax recoverable); the other six —
-   inventory, COGS, GRNI, inventory variance, depreciation expense and accumulated depreciation — are
-   changed through `PUT /v1/admin/settings` (`finance`), and a save from the form keeps them. The
-   chart (version `2026-12`):
+   tax** shows every account-code setting, and a save from the form keeps every setting it does not
+   show. If the settings changed after the page was opened — another administrator saved, or the
+   starter chart filled the codes — the save is refused ("changed after you opened this page") and
+   nothing is written: reload and save again (ADR-0546). The chart (version `2026-12`):
 
    | Code | Account | Type | Setting it fills |
    | --- | --- | --- | --- |

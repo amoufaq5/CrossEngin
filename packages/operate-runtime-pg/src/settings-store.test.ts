@@ -1,4 +1,5 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
+import { settingsRevision } from "@crossengin/operate-runtime";
 import { assertBindArity } from "@crossengin/testing";
 import { describe, expect, it } from "vitest";
 
@@ -343,5 +344,67 @@ describe("PostgresSettingsStore.fillUnsetFinanceAccountCodes", () => {
     );
     expect(out).toEqual({ filled: ["arAccountCode"], inEffect: { arAccountCode: "1100" } });
     expect(pg.writes()[0]?.sql).toContain("DO UPDATE SET settings");
+  });
+});
+
+describe("PostgresSettingsStore.replaceIfRevision (ADR-0546)", () => {
+  it("replaces the row when it is still the revision the caller read, under the lock in the tenant's context", async () => {
+    const pg = fillPg({ initial: { company: { name: "Acme" } } });
+    const out = await new PostgresSettingsStore(pg.conn).replaceIfRevision(
+      TENANT,
+      { company: { name: "Acme Ltd" } },
+      settingsRevision({ company: { name: "Acme" } }),
+      "op-1",
+    );
+    expect(out).toEqual({ written: true, settings: { company: { name: "Acme Ltd" } }, revision: settingsRevision({ company: { name: "Acme Ltd" } }) });
+    const read = pg.calls.find((c) => c.sql.startsWith("SELECT settings"));
+    expect(read?.sql).toMatch(/FOR UPDATE$/);
+    expect(read?.tenantCtx).toBe(TENANT);
+    const [write] = pg.writes();
+    expect(write?.inTx).toBe(true);
+    expect(write?.params[2]).toBe("op-1");
+    expect(pg.rows.get(TENANT)).toEqual({ company: { name: "Acme Ltd" } });
+  });
+
+  it("writes nothing and answers the current revision when the row moved since the read", async () => {
+    // The starter chart filled a code between the page's load and its save.
+    const pg = fillPg({ initial: { company: { name: "Acme" }, finance: { arAccountCode: "1100" } } });
+    const out = await new PostgresSettingsStore(pg.conn).replaceIfRevision(
+      TENANT,
+      { company: { name: "Acme Ltd" } },
+      settingsRevision({ company: { name: "Acme" } }),
+      null,
+    );
+    expect(out).toEqual({
+      written: false,
+      currentRevision: settingsRevision({ company: { name: "Acme" }, finance: { arAccountCode: "1100" } }),
+    });
+    expect(pg.writes()).toEqual([]);
+  });
+
+  it("compares a text row as get reads it, key order aside", async () => {
+    const pg = fillPg({ initial: JSON.stringify({ finance: { cashAccountCode: "C", arAccountCode: "A" } }) });
+    const out = await new PostgresSettingsStore(pg.conn).replaceIfRevision(
+      TENANT,
+      {},
+      settingsRevision({ finance: { arAccountCode: "A", cashAccountCode: "C" } }),
+      null,
+    );
+    expect(out.written).toBe(true);
+  });
+
+  it("inserts for a tenant with no row only against the empty document's revision", async () => {
+    const pg = fillPg();
+    const out = await new PostgresSettingsStore(pg.conn).replaceIfRevision(TENANT, { company: { name: "A" } }, settingsRevision({}), null);
+    expect(out.written).toBe(true);
+    expect(pg.writes()[0]?.sql).toContain("DO NOTHING");
+    expect(pg.rows.get(TENANT)).toEqual({ company: { name: "A" } });
+  });
+
+  it("does not overwrite a row a racing writer inserted after the empty read", async () => {
+    const pg = fillPg({ racingWriter: { company: { name: "Racer" } } });
+    const out = await new PostgresSettingsStore(pg.conn).replaceIfRevision(TENANT, { company: { name: "A" } }, settingsRevision({}), null);
+    expect(out).toEqual({ written: false, currentRevision: settingsRevision({ company: { name: "Racer" } }) });
+    expect(pg.rows.get(TENANT)).toEqual({ company: { name: "Racer" } });
   });
 });

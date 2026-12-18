@@ -1912,6 +1912,21 @@ yen for JPY. The 53 money fields of the packs widen from `decimal(p, 2)` to `dec
   narrow a column, and narrowing it by hand is lossy once a fils is stored, so take a dump before
   upgrading.
 
+### Upgrading to corrected collection paths and conditional settings saves (ADR-0546)
+
+Nothing to run. Five collections are now served under their correct English plural and still
+answer at the old spelling, as a deprecated alias of the same operation (same handler, grants and
+audit), with a `Deprecation` header on every success: `/v1/currencies` (was `/v1/currencys`),
+`/v1/journal-entries` (`journal-entrys`), `/v1/opportunities` (`opportunitys`),
+`/v1/bills-of-materials` (`bill-of-materialss`) and, on a pharma company, `/v1/track-trace-parties`
+(`track-trace-partys`). Move integrations to the new paths; `/v1/meta/openapi` lists the old ones as
+`deprecated`.
+
+`GET /v1/admin/settings` now answers an `ETag`. A `PUT` that sends it back in `If-Match` is refused
+with **412 `settings_changed`** — nothing written — when the settings changed since that read, which
+is what the console sends. A `PUT` with no `If-Match` still replaces the whole document as before,
+so a script that reads, edits and writes should send the tag it read.
+
 ### Before an upgrade that changes the schema
 
 - **Take a dump, because there is no down-migration.** That is a property of how `migrate` works

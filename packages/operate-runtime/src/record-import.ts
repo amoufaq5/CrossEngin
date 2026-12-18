@@ -1022,6 +1022,7 @@ export function buildImportPreviewHandler(ic: RecordImportContext): Handler {
               settingsStore: {
                 get: (tenantId: string) => (once ??= settingsStore.get(tenantId)),
                 put: settingsStore.put.bind(settingsStore),
+                replaceIfRevision: settingsStore.replaceIfRevision.bind(settingsStore),
               },
             };
           })();

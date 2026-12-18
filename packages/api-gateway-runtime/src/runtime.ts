@@ -315,6 +315,24 @@ export function withDefaultSecurityHeaders(resp: OutgoingResponse): OutgoingResp
   return { ...resp, headers: merged };
 }
 
+/**
+ * Marks a response served by a deprecated route with RFC 9745's `Deprecation` header (`@` and the
+ * epoch seconds of `deprecatedSince`), so a client still on, say, the pre-ADR-0546 `/v1/currencys`
+ * spelling learns it from every success it gets rather than only from the API description. A route
+ * that is not deprecated, or declares no instant, is passed through unchanged; a header the handler
+ * set itself is kept.
+ */
+export function withDeprecationHeader(
+  resp: OutgoingResponse,
+  route: Pick<import("@crossengin/api-gateway").RouteDefinition, "isDeprecated" | "deprecatedSince"> | null,
+): OutgoingResponse {
+  if (route === null || !route.isDeprecated || route.deprecatedSince === null) return resp;
+  const at = Date.parse(route.deprecatedSince);
+  if (!Number.isFinite(at)) return resp;
+  if (resp.headers["deprecation"] !== undefined) return resp;
+  return { ...resp, headers: { ...resp.headers, deprecation: `@${String(Math.floor(at / 1000))}` } };
+}
+
 export class GatewayRuntime {
   private readonly routes: RouteRegistry;
   private readonly handlers: HandlerRegistry;
@@ -1891,7 +1909,9 @@ export class GatewayRuntime {
 
   private async stageApplySecurityHeaders(ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
-    if (ctx.finalResponse !== null) ctx.finalResponse = withDefaultSecurityHeaders(ctx.finalResponse);
+    if (ctx.finalResponse !== null) {
+      ctx.finalResponse = withDeprecationHeader(withDefaultSecurityHeaders(ctx.finalResponse), ctx.routeMatch?.route ?? null);
+    }
     rec.record({
       stage: "apply_security_headers",
       outcome: "pass",
