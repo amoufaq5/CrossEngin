@@ -1,10 +1,10 @@
 # ADR index
 
-539 records. Generated from the ADR files themselves — regenerate rather than
+545 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 460  **Proposed:** 79
+- **Accepted:** 466  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -551,3 +551,9 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0543](0543-drug-track-and-trace-reporting.md) | A serialised pack is recorded, and reported to the market's track-and-trace authority | — | Accepted | 2026-12-18 |
 | [0544](0544-a-safety-report-reaches-the-authority-on-time-or-says-why-it-did-not.md) | A safety report reaches the authority on time, or says why it did not | — | Accepted | 2026-12-18 |
 | [0545](0545-an-egyptian-invoice-is-signed-submitted-to-eta-and-sent-only-once-valid.md) | An Egyptian invoice is signed, submitted to ETA, and sent only once ETA reports it valid | — | Accepted | 2026-12-18 |
+| [0546](0546-a-settings-save-is-conditional-and-a-collection-is-spelled-correctly.md) | A settings save is conditional on what it read, and a collection path is spelled correctly | — | Accepted | 2026-12-18 |
+| [0547](0547-pg-columns-sets-itself-up-in-compose-order.md) | `--store pg-columns` sets itself up in compose order | — | Accepted | 2026-12-18 |
+| [0548](0548-a-companys-own-design-reschedules-the-jobs-it-may-and-is-told-of-the-ones-it-may-not.md) | A company's own design reschedules the jobs it may, and is told of the ones it may not | — | Accepted | 2026-12-18 |
+| [0549](0549-pharma-cases-and-pallets-and-batch-balance-checks.md) | Pharma distribution follow-ups — one over-issue code, a nightly batch-balance check, and cases and pallets | — | Accepted | 2026-12-18 |
+| [0550](0550-a-uae-debit-note-is-refused-when-written-and-an-eta-cancellation-can-be-asked-again.md) | A UAE debit note is refused when it is written, and an ETA cancellation can be asked again | — | Accepted | 2026-12-18 |
+| [0551](0551-arabic-labels-for-every-industry-pack.md) | Every industry pack carries Arabic labels for what it declares, and one fence covers all eight | — | Accepted | 2026-12-18 |

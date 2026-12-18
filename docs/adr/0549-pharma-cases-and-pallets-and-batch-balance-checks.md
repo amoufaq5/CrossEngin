@@ -211,3 +211,15 @@ RSD fakes (EPCIS 2.0 aggregation is covered by unit tests).
 - GS1 EPCIS 1.2 and 2.0, `AggregationEvent`; CBV `packing`, `in_progress`.
 - EDA, *XML Commissioning, Packing, and Shipping in Masar B2B EPCIS Events* (as cited by ADR-0543).
 - ADR-0500, ADR-0533, ADR-0541, ADR-0542, ADR-0543, ADR-0544.
+
+## Addendum: the merge (2026-12-18)
+
+The two "not run live" items are partly closed. On `--store pg-columns` (pharma companies served from
+their own schemas, ADR-0547's order with no manual step), as `crossengin_app`: 8 concurrent issues of 1
+from a batch of 4 with no other batch answered 4 × 201 and **4 × 409 `pharma_lot_insufficient`** with
+the stored balance at 0, identical to `--store pg`; and the SSCC flow over `/v1/logistic-units` ran end
+to end on both stores (bad SSCC, pallet on pallet, second packing, case loaded alone, unpacking a loaded
+case and unloading a shipped pallet all refused by name; the pallet scanned; loading picked all three
+packs; shipping froze all three units). `LogisticUnit` keeps the slug `logistic-units` under ADR-0546's
+pluraliser, and the console's track-and-trace code already used it. The reconciliation job is in
+ADR-0548's known-id set by derivation. The Tatmeen and RSD fakes are still not run.

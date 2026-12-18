@@ -178,3 +178,28 @@ prompt lists the jobs the parent runs (`DesignParentPack.jobs`) with `designJobI
 retry. Reported, never refused at activation (ADR-0348, ADR-0338). Live as `crossengin_app`: a design
 running the sweep every minute for its company only, an invented job named and never enqueued, and a
 redeclared `swallow-and-log` suppressing the dead letter its neighbour's run wrote.
+
+## Addendum: the merge (2026-12-18)
+
+Two changes, both found by running the merged batch live as `crossengin_app`.
+
+- **The known-id set also holds every id a shipped manifest declares.** `ERP_KNOWN_JOB_IDS` alone made a
+  retail company's own pack jobs (`erp-retail-low-stock-reminder`, `erp-retail-order-placed-handler`)
+  read `unknown_job` — "a new id in a design has nothing to run" — while the boot survey named the same
+  jobs `handler_missing`. A built-in pack's declaration is not one a design invented, so `node.ts` now
+  passes `knownJobIds`, seeded from `ERP_KNOWN_JOB_IDS` and extended with every id in `servableJobs`
+  (the deployment's manifest and each pack sold per company); such a job is `not_handled`, whose remedy
+  the boot line carries. A design's genuinely invented id is still `unknown_job`. The pharma slice's
+  new `erp-pharma-lot-balance-reconciliation` was already covered: `ERP_KNOWN_JOB_IDS` is derived from
+  the handler table.
+- **A job run no longer waits ten seconds after its work.** `abortWhile` and `renewWhile` awaited a
+  watcher still sleeping out `leaseMs / 3` in `finally`, so every run took at least that long and a
+  batch of 20 took 200 s, on both stores; pre-existing, and invisible in this slice's live run only
+  because the sweep ran once a minute. The wait now races the sleep against the task settling. One `workflow-runtime-pg` test
+  (`heartbeats the lease while a slow execute runs`) resolved the run inside the first sleep and so
+  relied on the renew racing past completion; it now ends the run on the second interval, which is
+  what it describes.
+
+Verified live after the merge on both stores: a design redeclaring the overdue sweep at `* * * * *`
+ran every minute for its company (10 runs in 10 minutes on `pg-columns`, all completed) and at 06:00
+only for its neighbour.

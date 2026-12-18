@@ -145,6 +145,7 @@ describe("buildJobProcessor", () => {
       },
     };
     let resolveExec!: () => void;
+    let sleeps = 0;
     const slow = new Promise<void>((r) => (resolveExec = r));
     const slowEngine: JobExecutingEngine = {
       executeJobRun: async (runId) => {
@@ -158,8 +159,12 @@ describe("buildJobProcessor", () => {
         renewer,
         workerId: "w",
         intervalMs: 5,
+        // The first interval elapses while the run is still executing (so it renews); the second ends
+        // the run. Resolving the run inside the first sleep would let it settle before the renew, and
+        // a settled run is not renewed (the heartbeat stops as soon as the work does).
         sleep: async () => {
-          resolveExec();
+          sleeps += 1;
+          if (sleeps >= 2) resolveExec();
         },
       },
     });

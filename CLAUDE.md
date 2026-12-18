@@ -22,11 +22,11 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**90 packages + 3 apps, 158 meta-schema tables, 30,375 tests**, all green, no
+**90 packages + 3 apps, 158 meta-schema tables, 30,590 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
-sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (all 93 members
-report, `apps/operate-web` included since ADR-0478).
+sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (92 of the 93
+members report — `apps/operate-web` included since ADR-0478 — and `packages/config` has no tests).
 
 - **Phase 1** (contracts) and **Phase 2** (M1–M8, runtime pillars) are complete.
 - **Phase 3** (ADR-0077, P1–P8: serving app → distributed workers → web renderer
@@ -6097,7 +6097,15 @@ shape — `entities` / `relations` / `roles` / `permissions` / `workflows` / `jo
   company already on ERP Core: sixteen companions (PharmaProduct, ProductRegistration, PharmaLot,
   CustomerLicence, ReceiptLot / ShipmentLot, Recall / RecallLot / RecallImpact, PharmaReturn,
   TemperatureExcursion, …), roles `qualified_person` and `regulatory_affairs`. Its rules are guards in
-  `operate-runtime/src/pharma-distribution.ts`; `gs1.ts` parses GS1 DataMatrix.
+  `operate-runtime/src/pharma-distribution.ts`; `gs1.ts` parses GS1 DataMatrix. A batch keeps its stock
+  per warehouse in `PharmaLotBalance` (ADR-0542), kept by an effect that runs **before** core's stock
+  postings so an over-issue is always `409 pharma_lot_insufficient` (ADR-0549), and checked nightly by
+  `erp-pharma-lot-balance-reconciliation`, which reports drift to the qualified person and the
+  inventory manager and never repairs it. Serialised packs (`PackSerial`, ADR-0543) are aggregated into
+  `LogisticUnit` cases and pallets by SSCC (`operate-runtime/src/pharma-aggregation.ts`): packed,
+  stacked, loaded onto a shipment as one, frozen once shipped, and reported to the EDA and Tatmeen as
+  EPCIS `AggregationEvent`s. Six of its nine jobs run per company; the three track-and-trace reporting
+  jobs are declined by name.
 
 ### Business operations
 
@@ -10357,6 +10365,20 @@ Two constraints worth knowing before suggesting a host:
   upgrade, a document a bad row marked paid stays paid until that row is refunded, and
   `deploy/README.md` carries a census query per store. Live on PG 16 as `crossengin_app` on both
   stores.
+- **The store is one variable, and the one-shots run in this order** (ADR-0547): `extensions` →
+  `migrate` → `app-role` → **`column-schema`** → `eraser-role`, with `document-indexes` after
+  `migrate`, and `api` waiting on all of them. `OPERATE_STORE` (default `pg`, set in `deploy/.env`,
+  never by editing `--store` in the command) is read by the `api` command, `app-role`, `column-schema`
+  and `eraser-role`. `column-schema` is the owner creating `--store pg-columns`' entity tables and
+  granting the app role on them; it is a no-op that exits 0 on `pg`, and it must precede `eraser-role`
+  because the deletion role's grants are derived from the tables that exist (measured: run after it,
+  the eraser held DELETE on 0 of 54 entity tables). On `pg-columns` an unset `TENANT_SCHEMA_OWNER`
+  means `crossengin_tenant_schemas`, which `app-role` provisions with a marker comment and the API
+  adopts only after checking that marker, so selling an industry pack to a company needs no manual
+  step; on `pg` unset still means none. A missing owner is `503 tenant_schema_owner_unset` on the
+  assignment, not a 500, and `--store pg` warns at boot when the database holds the column store's
+  tables (an upgrade that dropped a hand-edited `--store` would otherwise answer 200 with every record
+  missing).
 
 ## What's actually left
 
@@ -15789,13 +15811,17 @@ method is that a stale figure misleads.
    request, which builds one provider from `ai-model-source.ts` and calls it. The per-tenant cost
    ceiling is unaffected (that is `ArchitectGuardRuntime`, which the server does wire). Not a wrong
    answer: a design request against a failing provider fails where the CLI would fall back.
-9. **Four `erp-core` collections are served under an ungrammatical slug**, and every extending
-   pack inherits them: `resourceSlug` appends `s`, so `JournalEntry`, `Opportunity`,
-   `BillOfMaterials` and `Currency` are `/v1/journal-entrys`, `/v1/opportunitys`,
-   `/v1/bill-of-materialss` and `/v1/currencys` (measured over the 51 slugs of the built pack).
-   Cosmetic and **not free to fix**: the slugs are in every client's URLs, in the OpenAPI document
-   and in the console's routes, so correcting them is a breaking change that wants either an alias
-   period or an explicit per-entity slug on the manifest — a decision rather than a patch.
+9. ~~**Four `erp-core` collections are served under an ungrammatical slug**~~ — **closed by
+   ADR-0546**, and it was five, not four: pharma's `TrackTraceParty` was `/v1/track-trace-partys`.
+   `resourceSlug` applies the regular English plurals (`currencies`, `journal-entries`,
+   `opportunities`, `bills-of-materials`, `track-trace-parties`), and each old spelling is still
+   served as a **deprecated alias of the same operationId** — same handler, grants, gates and audit
+   row — with RFC 9745's `Deprecation` header on every success and a `deprecated: true` operation
+   per alias in the OpenAPI document. The alias was the decision this entry said it needed; no
+   `sunsetAt` is set, so retiring the aliases is still the owner's call. The English display labels
+   share the rule since the merge (`pluralEnglishWord` / `pluralEnglishPhrase` in the kernel's
+   `labels.ts`, read by both `entityPluralWords` and `resourceSlug`), so the page title reads
+   "Currencies" over `/v1/currencies`.
 
 ### The external due-diligence audit, and what of it is closed
 
@@ -16876,7 +16902,11 @@ issues with consecutive ICVs); live XML cross-checked with lxml C14N and the off
 schematron. Not verified: ZATCA's SDK validator, ZATCA's real sandbox, any real ASP. Open (ADRs):
 CSID renewal, a debit-note document, B2C in the UAE, receiving supplier e-invoices, retention of
 cleared XML after a tenant's erasure, and Egypt's ETA (not built). Renewal and the Saudi debit note
-are closed by ADR-0539, retention by ADR-0538, and Egypt by ADR-0545.
+are closed by ADR-0539, retention by ADR-0538, and Egypt by ADR-0545. **A UAE debit note is
+refused by design**, not pending (ADR-0550): PINT AE 1.0.4 has no debit-note type code, so a tenant
+with an active UAE unit gets `422 einvoice_debit_note_unsupported` when it writes one and records the
+further charge as an invoice naming the original in its notes. Still open: B2C in the UAE and receiving
+supplier e-invoices.
 <!-- E-invoicing — end -->
 
 **The console speaks Arabic, right to left (ADR-0532).** Every string `apps/operate-web` shows comes
@@ -17072,6 +17102,106 @@ receipt refused with one pack unscanned and then queuing one RSD `receive` event
 was retired by hand so the same tenant could onboard ETA (one active unit per tenant). Not verified:
 ZATCA renewal, ETA cancel, the track-and-trace drain, and any real authority.
 
+**The ERP follow-up batch: six slices merged (ADR-0546 – ADR-0551).** Built in parallel worktrees
+from one base and merged with no textual conflict; the merge commits two fixes found by running it
+live (below), and shares one plural rule between routes and labels.
+
+**A settings save is conditional on what it read, and collections are spelled correctly
+(ADR-0546).** `GET /v1/admin/settings` answers a strong `ETag` (`settingsRevision`, the first 128 bits
+of the SHA-256 of the key-sorted document, so both stores agree with no column), and `PUT` with
+`If-Match` is a compare-and-swap (`SettingsStore.replaceIfRevision`, required; the Postgres store reads
+`FOR UPDATE` under the tenant's context): a mismatch is **412 `settings_changed`** with
+`currentRevision` and nothing written, `If-Match: *` is unconditional, a weak or malformed tag is
+**400 `invalid_if_match`**. A `PUT` without `If-Match` still replaces unconditionally, so documented
+scripts keep working; the console always sends its tag, takes the new one from the response, and its
+proxy forwards `If-Match`. This closes the starter chart's account codes being wiped by a console
+save loaded before the chart ran. Slugs: see register P3.9.
+
+**`--store pg-columns` sets itself up in compose order (ADR-0547).** The store is one variable,
+`OPERATE_STORE` (default `pg`), read by the `api` command and by `app-role`, a new **`column-schema`**
+one-shot and `eraser-role` (`CROSSENGIN_STORE`). `column-schema` runs as the owner on every `up`,
+**after `app-role` and before `eraser-role`** (so the deletion role's grants cover the entity tables),
+and prints a no-op and exits 0 on `pg`. On `pg-columns` an unset `TENANT_SCHEMA_OWNER` means
+`crossengin_tenant_schemas`: both role scripts default it, and the API adopts it only after asking
+Postgres that the role exists *and* carries `app-role`'s `crossengin:tenant-schema-owner` marker. With
+no owner, an industry-pack assignment is **503 `tenant_schema_owner_unset`** (or
+`industry_pack_storage_not_permitted` for any other `42501`), logged with its redacted cause, where it
+was a 500; and `--store pg` warns when the database holds the other store's tables.
+
+**A company's own design reschedules the jobs it may, and is told of the ones it may not
+(ADR-0548).** A declaration names its work by id and carries none of it, so a design may change
+**when** a job runs and **how it is governed**, never **what it does**. `compareJobDeclaration` is the
+field line (a total map over `JobDeclaration`'s keys): cron/timezone/delay, retry, `onFailure` and
+labels honoured; concurrency, rateLimit and invokeRoles reported as read by nothing; a changed
+trigger kind/event/action (`trigger_differs`) or a lowered data class (`data_class_lowered`) withheld;
+an id nothing knows is `unknown_job`. "Knows" is the ids this binary implements or declines
+(`ERP_KNOWN_JOB_IDS`, derived from its handler and absence tables) **plus every id a shipped manifest
+declares** — added at the merge, because a retail company's own pack jobs read `unknown_job` ("a new
+id in a design") while the boot survey named them `handler_missing`; they are `not_handled` now. Each
+run's retry ceiling and failure strategy come from the company's declaration
+(`JobHandlerRegistration.governanceFor`, required on `buildJobHandlerRegistry`). `reportDesignJobs`
+is one report read by the per-tenant survey, `GET /v1/ai/manifests/{id}` and the activation's 200
+(`jobs`); the designer's prompt lists the parent's runnable jobs. Reported, never refused at
+activation.
+
+**Pharma: one over-issue code, a nightly batch-balance check, and cases and pallets (ADR-0549).**
+`pharmaLotBalanceEffect` runs **before** core's stock postings, so the losing write of any race is
+**409 `pharma_lot_insufficient`** and never core's `422 stock_insufficient` (still the answer for a
+non-pharma item, and the backstop when a stored balance drifted high). The nightly
+`erp-pharma-lot-balance-reconciliation` (04:55 UTC) compares at most 500 batches a run through a
+read-only store, never repairs, and raises one ADR-0500 notice (`automation.lot_balance_drift`) to
+each `qualified_person` and `inventory_manager` per new drift set; the compose grants both the inbox.
+`LogisticUnit` (an 18-digit SSCC with its GS1 check digit, `case` | `pallet`, server-stamped `open` |
+`shipped`) aggregates `PackSerial`s: pack, stack (a case on a pallet), load onto a shipment (every pack
+picked at once, checked against its `ShipmentLot`s under the shipment's lock), ship (the tree is
+frozen); twelve named refusals in `pharma-aggregation.ts`. A dispatch to the EDA (EPCIS 1.2) or
+Tatmeen (EPCIS 2.0) carries `AggregationEvent`s ahead of the shipping event; RSD gets packs only.
+**None of the aggregation shapes has been checked against an authority.**
+
+**A UAE debit note is refused when it is written, and an ETA cancellation can be asked again
+(ADR-0550).** PINT AE 1.0.4's code lists admit invoice types 380/480 and credit notes 381/81 and **no
+debit note**, so on a tenant with an active UAE unit a `document_type: debit_note` create or update is
+**422 `einvoice_debit_note_unsupported`** (record the further charge as an invoice naming the original
+in its notes, which now ride as `cbc:Note`). `EtaFlow.cancel` reads ETA's status on any refusal and
+records a cancellation ETA already holds, so a lost answer no longer strands an invoice `sent`; a
+repeat cancel is 200 `alreadyCancelled`.
+
+**Every industry pack has Arabic labels (ADR-0551).** Retail, grocery, healthcare, construction,
+education and government gain an `i18n.ts` in ADR-0533's shape carrying only what their ancestors do
+not, entity-scoped where an ancestor's generic word is wrong for a pack entity, and every role gains
+`label.ar`. `apps/operate-server/src/builtin-pack-labels.test.ts` fences **all eight** built-in packs as
+served (`loadBuiltinPack`): every key `manifestLabelKeys` asks for has Arabic and English labels,
+`/v1/meta/schema?locale=ar`'s every label holds an Arabic letter, a pack's own bundle replaces no
+parent's generic key, and `BUILTIN_PACK_NAMES` is exactly the eight it builds. The judgement calls
+await a native-speaker review (the ADR tabulates them).
+
+**Two defects the merge's live run found, both fixed with it.** Every job run took **at least ten
+seconds after its work was done**, on both stores: `abortWhile` and `renewWhile` awaited a watcher
+still sleeping out `leaseMs / 3` in their `finally`, so a batch of 20 quick jobs took 200 s. The wait
+now races the sleep against the task settling (pre-existing since ADR-0315/ADR-0469). And the
+`unknown_job` misreport above.
+
+**Verified live after the merge** on PG 16 in compose order (`crossengin apply` 1040 statements,
+`app-role`, `column-schema`, `eraser-role`, `document-indexes` 69 of 69 including `LogisticUnit.sscc`;
+on `pg-columns` with `OPERATE_STORE=pg-columns` and `TENANT_SCHEMA_OWNER` unset, so `app-role`
+provisioned `crossengin_tenant_schemas`, `column-schema` granted 55 statements, `eraser-role` granted
+DELETE on 54 boot-schema tables and the API adopted the owner), the API as `crossengin_app` with the
+shipped compose's full command plus `--einvoicing`, **identical on both stores**: a settings `PUT`
+with the `ETag` loaded before the starter chart is 412 and the 21 account codes survive, the current
+tag 200; `POST /v1/currencys` and `GET /v1/journal-entrys` / `bill-of-materialss` answer with
+`Deprecation: @1797552000` and the canonical paths without it, the schema serves `Currencies` with
+`legacySlug`; `erp-pharma` (and `erp-retail`) assigned with **no manual step** on `pg-columns`, each
+company's `t_<hex>` schema owned by `crossengin_tenant_schemas`; a design redeclaring the overdue
+sweep at `* * * * *` ran every minute for its company and at 06:00 only for its neighbour; 8
+concurrent issues of 1 from a batch of 4 with no other batch → 4 × 201, **4 × 409
+`pharma_lot_insufficient`**, balance 0; the SSCC flow over `/v1/logistic-units` (a bad SSCC and a
+pallet on a pallet refused, three packs in two cases on a pallet, a second packing refused, the
+pallet scanned, a case loaded alone refused, the pallet loaded with all three packs `picked`,
+unpacking refused, shipped freezes all three units, unloading refused); a UAE debit note create 422
+`einvoice_debit_note_unsupported` (and on `pg-columns` a PATCH turning an invoice into one); and `/v1/meta/schema?locale=ar` for a
+retail company with Arabic labels on 57 of 57 entities and 500 of 500 fields. Not verified: a real
+`docker compose up`, ETA cancel recovery and the aggregation reports (fakes and unit tests only).
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -17095,7 +17225,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 539 records; 460 Accepted, 79 Proposed (the
+title or status change cannot drift. 545 records; 466 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

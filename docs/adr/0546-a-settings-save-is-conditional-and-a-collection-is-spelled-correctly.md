@@ -180,3 +180,14 @@ forwarding and the page's 412 sentence are covered by `tsc` and the operate-web 
    response it carries through `apply_security_headers`; a refusal at an old path carries none.
 6. **Irregular plurals** (`person` → `people`) are not attempted; a tenant's own design naming one gets
    a regular, stable slug.
+
+## Addendum: the merge (2026-12-18)
+
+Open question 2 is closed by the merge of this batch. The plural rule moved into the kernel
+(`pluralEnglishWord` and `pluralEnglishPhrase` in `packages/kernel/src/manifest/labels.ts`), and both
+`entityPluralWords` and `resourceSlug` read it, so the English label and the route agree: "Currencies"
+over `/v1/currencies`, "Bills Of Materials" over `/v1/bills-of-materials`. Every slug pin in this slice
+held unchanged; pharma's `LogisticUnit` (ADR-0549) is `logistic-units` under either rule, so it has no
+alias. Verified live after the merge on both stores as `crossengin_app`: a stale `If-Match` is 412 with
+the 21 starter-chart codes kept, the current tag 200, and `/v1/currencys`, `/v1/journal-entrys` and
+`/v1/bill-of-materialss` answer with `Deprecation: @1797552000` while the canonical paths carry none.

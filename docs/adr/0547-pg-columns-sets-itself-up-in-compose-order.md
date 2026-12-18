@@ -155,3 +155,15 @@ this environment), API as `crossengin_app` with the shipped compose's full comma
 
 - ADR-0440 (`column-schema` as the owner), ADR-0458 (the eraser role), ADR-0474 (fixed-body
   refusals log their cause), ADR-0491 (per-tenant schema owner), ADR-0523 (industry packs per company).
+
+## Addendum: the merge (2026-12-18)
+
+Verified again after the six-slice merge, on a fresh cluster in the full compose order (`extensions`,
+`migrate`, `app-role`, `column-schema`, `eraser-role`, `document-indexes`) with `OPERATE_STORE=pg-columns`
+and `TENANT_SCHEMA_OWNER` unset: `app-role` provisioned `crossengin_tenant_schemas` with its marker,
+`column-schema` granted 55 statements, `eraser-role` reported DELETE on 54 boot-schema tables through
+that owner, and the API (as `crossengin_app`, the shipped compose's full command) adopted it.
+`erp-pharma` was then assigned to three companies and `erp-retail` to a fourth with no manual step,
+each `t_<hex>` schema owned by `crossengin_tenant_schemas`. The pharma slice (ADR-0549) added two
+`--read-state-role` lines and this slice changed `--store`; the merged compose carries both, and
+`deployment-defaults.test.ts` holds both pins. Still not run under a real `docker compose up`.

@@ -285,3 +285,12 @@ answer stranded the invoice `sent` with a `valid` document that ETA held `Cancel
 was refused `IncorrectState`. The cancel route answers a repeat 200 `alreadyCancelled`, voiding again if
 needed. ZATCA CSID renewal and ETA cancellation were verified live as `crossengin_app` against the
 local fakes only.
+
+## Addendum: the merge (2026-12-18)
+
+Verified live after the merge on both stores as `crossengin_app`, against a UAE unit registered with
+`operate-server einvoice register-asp`: creating a `debit_note` that names an issued invoice is
+`422 einvoice_debit_note_unsupported` on `--store pg` and `--store pg-columns`, and on `pg-columns` a
+PATCH turning a draft invoice into a debit note is refused the same way. (Without an issued invoice to
+name, `debitNoteReferenceGuard`'s `debit_note_reference_invalid` answers first, which is the right
+order: the reference is checked before the jurisdiction.)

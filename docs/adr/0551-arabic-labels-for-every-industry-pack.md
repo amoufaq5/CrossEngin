@@ -164,3 +164,11 @@ holds the pack's own bundle to the same inheritance rules against its ancestors'
 - ADR-0532, ADR-0533, ADR-0523.
 - `packages/kernel/src/manifest/labels.ts` (the key convention and lookup).
 - `packages/operate-runtime/src/ui-schema.ts` (`localizeUiSchema`).
+
+## Addendum: the merge (2026-12-18)
+
+The fence held through the merge with pharma's new `LogisticUnit` (ADR-0549 carries its labels in the
+pack's `i18n.ts`) and ADR-0546's alias slugs, with no label added here. The English twins are derived
+from `derivedEnglishLabel`, which now pluralises with the route slugs' rule ("Currencies", not
+"Currencys"). Verified live: `/v1/meta/schema?locale=ar` for a retail company served Arabic labels on
+57 of 57 entities and 500 of 500 fields, on both stores.
