@@ -518,8 +518,9 @@ describe("serve() — the [tax-remittance] line is said at boot and per tenant (
     expect(at).toBeGreaterThan(-1);
     // `served`, not `tenantManifest`: under `--store pg-columns` the registry may serve a different
     // applied manifest than the one just activated, and the effects gate on what is served.
-    // 1800 rather than 900: the callback first renders the per-tenant survey (ADR-0472).
-    const body = src.slice(at, at + 1800);
+    // 1800 rather than 900: the callback first renders the per-tenant survey (ADR-0472); 2400 since
+    // that survey is also handed the design's job report (ADR-0548).
+    const body = src.slice(at, at + 2400);
     expect(body).toContain("formatTenantTaxRemittanceWiring(tenantId, served)");
     expect(body).toContain("surveyTenantManifest(served, report,");
     // Exactly one onSurvey: the boot literal must not survey (it would report the boot pack twice).
@@ -1126,6 +1127,22 @@ describe("the job producers enqueue only what this binary handles", () => {
     const literal = src.slice(at, src.indexOf("});", at));
     expect(literal).toContain("coverage: unionErpJobCoverage(servableManifests.map(erpJobCoverageOf))");
     expect(literal).toContain("tenantJobs.admits(tenantId, jobId)");
+  });
+
+  it("governs each run by its company's own declaration, and tells every surface which jobs a design runs (ADR-0548)", () => {
+    const call = src.indexOf("const jobHandlers = buildJobHandlerRegistry({");
+    const registry = src.slice(call, src.indexOf("});", call));
+    expect(registry).toContain("tenantJobs.declarationFor(tenantId, jobId)");
+    const source = src.indexOf("tenantJobs = buildTenantJobSource({");
+    expect(src.slice(source, source + 400)).toContain("knownJobIds: ERP_KNOWN_JOB_IDS");
+    // The designer's parent carries the jobs this binary runs under it, in both spellings of the parent.
+    expect(src).toContain("    runnableJobsOf,\n  });");
+    expect(src).toContain("jobs: runnableJobsOf(manifest),");
+    // The per-tenant survey and the design routes read one report.
+    const survey = src.indexOf("onSurvey: (report): void => {");
+    expect(src.slice(survey, survey + 2400)).toContain("designJobs: designJobReportFor(");
+    const routes = src.indexOf("...buildAiDesignRoutes({");
+    expect(src.slice(routes, src.indexOf("summarize: manifestSummary", routes))).toContain("return designJobReportFor(resolved, parent,");
   });
 
   it("tells the survey which producers were narrowed, so it does not say runs accumulate for the declined", () => {

@@ -10,6 +10,7 @@ import {
   JobHandlerRegistry,
   type JobHandler,
   type JobHandlerRegistration,
+  type JobRunGovernance,
 } from "./job-engine.js";
 
 /**
@@ -115,6 +116,19 @@ export interface BuildJobHandlerRegistryInput {
    * none.
    */
   readonly jitterRng?: () => number;
+  /**
+   * The declaration a run's **company** holds for a job, when companies may declare one job
+   * differently (ADR-0548): a company's own activated design can redeclare a served job with its own
+   * schedule, retry ceiling or failure strategy, and a registration is shared by every company. Each
+   * registration then reads its governance per run from this declaration — `null` from it means the
+   * company declares the job as registered, or does not run it at all (its handler refuses that).
+   *
+   * **Required, and `null` is the claim** that one declaration per job id governs every company:
+   * true of a deployment with no per-company manifests, and the answer before ADR-0548. Optional with
+   * that as the silent default would be ADR-0386's dropped field — a deployment that forgot it would
+   * run a company's redeclared job under the registered policy with nothing saying so.
+   */
+  readonly governanceFor: ((tenantId: string, jobId: string) => Promise<JobDeclaration | null>) | null;
 }
 
 export interface JobHandlerRegistryBuild {
@@ -218,7 +232,20 @@ export function buildJobHandlerRegistry(
   for (const [jobId, declaration] of byId) {
     const handler = fromJob.get(jobId) ?? fromKind.get(jobId);
     if (handler === undefined) continue;
-    registry.register(jobId, registrationFor(declaration, handler, jitterRng));
+    const registration = registrationFor(declaration, handler, jitterRng);
+    const perCompany = input.governanceFor;
+    registry.register(
+      jobId,
+      perCompany === null
+        ? registration
+        : {
+            ...registration,
+            governanceFor: async (tenantId) => {
+              const declared = await perCompany(tenantId, jobId);
+              return declared === null ? null : governanceOf(declared, jitterRng);
+            },
+          },
+    );
     handled.push(jobId);
   }
 
@@ -249,9 +276,13 @@ function registrationFor(
   handler: JobHandler,
   jitterRng: () => number,
 ): JobHandlerRegistration {
+  return { handler, ...governanceOf(declaration, jitterRng) };
+}
+
+/** The governance one declaration carries — the same reading for the registered and a company's. */
+export function governanceOf(declaration: JobDeclaration, jitterRng: () => number): JobRunGovernance {
   const wantsJitter = declaration.retry?.backoff?.jitter === true;
   return {
-    handler,
     ...(declaration.retry !== undefined ? { retry: declaration.retry } : { maxAttempts: 1 }),
     ...(wantsJitter ? { jitterRng } : {}),
     onFailure: declaration.onFailure,

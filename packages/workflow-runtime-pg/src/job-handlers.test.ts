@@ -62,8 +62,9 @@ const onPayment = job("on-payment", EVENT);
 function buildWith(
   input: Omit<
     Parameters<typeof buildJobHandlerRegistry>[0],
-    "producibleEventNames" | "mountedProducers" | "servedOnlyProducers"
+    "producibleEventNames" | "mountedProducers" | "servedOnlyProducers" | "governanceFor"
   > & {
+    readonly governanceFor?: Parameters<typeof buildJobHandlerRegistry>[0]["governanceFor"];
     readonly producibleEventNames?: Iterable<string>;
     readonly mountedProducers?: Iterable<JobProducer>;
     readonly servedOnlyProducers?: Iterable<JobProducer>;
@@ -73,6 +74,7 @@ function buildWith(
     producibleEventNames: [],
     mountedProducers: JOB_PRODUCERS,
     servedOnlyProducers: [],
+    governanceFor: null,
     ...input,
   });
 }
@@ -430,5 +432,28 @@ describe("buildJobHandlerRegistry", () => {
     const build = buildWith({ jobs: [onPayment], providers });
     expect(build.servedJobIds).toEqual([]);
     expect(build.survey.findings.map((f) => f.verdict)).toEqual(["event_unproducible"]);
+  });
+});
+
+describe("buildJobHandlerRegistry — per-company governance (ADR-0548)", () => {
+  it("attaches no per-company reader when governanceFor is null", () => {
+    const build = buildWith({ jobs: [sweep], providers: [{ serves: "job", jobId: sweep.id, handler }], governanceFor: null });
+    expect(build.registry.resolve(sweep.id, "scheduled")?.governanceFor).toBeUndefined();
+  });
+
+  it("reads each run's governance from the company's own declaration of the job", async () => {
+    const seen: string[] = [];
+    const build = buildWith({
+      jobs: [sweep],
+      providers: [{ serves: "job", jobId: sweep.id, handler }],
+      governanceFor: async (tenantId, jobId) => {
+        seen.push(`${tenantId}:${jobId}`);
+        return tenantId === "t-own" ? { ...sweep, retry: { maxAttempts: 9 }, onFailure: { strategy: "dead-letter" } } : null;
+      },
+    });
+    const reg = build.registry.resolve(sweep.id, "scheduled");
+    expect(await reg?.governanceFor?.("t-own")).toEqual({ retry: { maxAttempts: 9 }, onFailure: { strategy: "dead-letter" } });
+    expect(await reg?.governanceFor?.("t-other")).toBeNull();
+    expect(seen).toEqual([`t-own:${sweep.id}`, `t-other:${sweep.id}`]);
   });
 });

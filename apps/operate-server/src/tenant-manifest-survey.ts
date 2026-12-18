@@ -12,6 +12,7 @@ import {
 } from "./cursor-encryption.js";
 import { formatListSurfaceReport, surveyListSurfaces, type ListSurfaceReport, type ListSurfaceVerdict } from "./list-surface-survey.js";
 import { formatManifestSectionSurvey, surveyManifestSections, type ManifestSectionSurvey } from "./manifest-section-survey.js";
+import { designJobReportHasFinding, formatDesignJobReport, type DesignJobReport } from "./tenant-jobs.js";
 import { formatReportSurfaceSurvey, surveyReportSurfaces, type ReportSurfaceSurvey } from "./report-surface-survey.js";
 import {
   formatSensitiveFieldSurvey,
@@ -181,6 +182,15 @@ export interface TenantSurveyContext {
    * members.
    */
   readonly documentUniqueIndexes: readonly Pick<DocumentUniqueIndex, "name" | "entity" | "field" | "scope">[];
+  /**
+   * What the tenant's manifest does to its jobs, judged as the job source will judge it
+   * (`reportDesignJobs`, ADR-0548). Computed by the caller because the judgement reads this binary's
+   * handlers and coverage, which a pure survey has no business importing. Required: the survey's old
+   * job gap compared the tenant's declarations with the deployment's by text and said two things
+   * that stopped being true with ADR-0541 — that every producer reads the deployment's manifest, and
+   * that the deployment's declaration "is the one that runs".
+   */
+  readonly designJobs: DesignJobReport;
 }
 
 /**
@@ -205,14 +215,6 @@ export interface DocumentStoreGap {
   readonly overEnforced: readonly string[];
 }
 
-/** The tenant's jobs no producer of this deployment reads. */
-export interface TenantJobGap {
-  /** Declared by the tenant and absent from the deployment's manifest: never enqueued, never run. */
-  readonly unserved: readonly string[];
-  /** Declared by both, differently: the deployment's declaration is the one that runs. */
-  readonly divergent: readonly string[];
-}
-
 export interface TenantManifestSurveyReport extends TenantSurveyBase {
   readonly servedFrom: TenantServedFrom;
   readonly listSurfaces: ListSurfaceReport;
@@ -223,7 +225,7 @@ export interface TenantManifestSurveyReport extends TenantSurveyBase {
   readonly reports: ReportSurfaceSurvey;
   /** The tenant's approve-class transitions, and whether they differ from the deployment's. */
   readonly sod: { readonly differs: boolean; readonly line: string };
-  readonly jobs: TenantJobGap;
+  readonly jobs: DesignJobReport;
   readonly atRest: PhiStorageDecision;
   readonly segregationEnabled: boolean;
   /**
@@ -279,17 +281,6 @@ function contributes(r: TenantManifestSurveyReport, kind: InheritedKind): boolea
   return SIGNATURES[kind](r).some((sig) => !theirs.has(sig));
 }
 
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
-}
-
 /**
  * What `manifest` declares about `entity.field`: `"absent"` (no such field, so its rows hold no value
  * an index could refuse), `"not_unique"`, or the unique scope as JSON — the planner's spelling, which
@@ -319,18 +310,6 @@ function documentStoreGap(
       })
       .map((i) => `${i.entity}.${i.field}`),
   };
-}
-
-function tenantJobGap(tenant: Manifest, deployment: Manifest): TenantJobGap {
-  const deployed = new Map(Object.values(deployment.jobs ?? {}).map((j) => [j.id, canonical(j)] as const));
-  const unserved: string[] = [];
-  const divergent: string[] = [];
-  for (const job of Object.values(tenant.jobs ?? {})) {
-    const theirs = deployed.get(job.id);
-    if (theirs === undefined) unserved.push(job.id);
-    else if (theirs !== canonical(job)) divergent.push(job.id);
-  }
-  return { unserved: unserved.sort(), divergent: divergent.sort() };
 }
 
 function sameSet(a: readonly string[], b: readonly string[]): boolean {
@@ -379,7 +358,7 @@ export function surveyTenantManifest(
       differs: !sameSet(tenantGated, approveClassTransitions(ctx.deploymentManifest)),
       line: formatSegregationOfDuties(manifest, ctx.segregationOfDuties.enabled, ctx.segregationOfDuties.removalsRead),
     },
-    jobs: tenantJobGap(manifest, ctx.deploymentManifest),
+    jobs: ctx.designJobs,
     atRest: decidePhiStorage({
       store,
       phiFields: surveyPhiFields(manifest),
@@ -428,7 +407,7 @@ const FINDING_HOLDS: Readonly<Record<TenantSurveyFindingKind, (r: TenantManifest
   view_permissions: (r) => contributes(r, "view_permissions"),
   report_surfaces: (r) => contributes(r, "report_surfaces"),
   segregation_of_duties: (r) => r.sod.differs,
-  jobs: (r) => r.jobs.unserved.length > 0 || r.jobs.divergent.length > 0,
+  jobs: (r) => designJobReportHasFinding(r.jobs),
   at_rest: (r) => AT_REST_IS_FINDING[r.atRest.verdict],
 };
 
@@ -557,24 +536,11 @@ export function formatTenantManifestSurvey(
             (report.segregationEnabled ? "; the rule reads them per manifest, so these are the ones gated" : ""),
         );
         break;
-      case "jobs": {
-        const parts: string[] = [];
-        if (report.jobs.unserved.length > 0) {
-          parts.push(
-            `${report.jobs.unserved.length.toString()} job declaration(s) are NOT served by this deployment —` +
-              ` ${names(report.jobs.unserved)}: the scheduler, the event emitter and the invoke route all read` +
-              " the deployment's manifest, so nothing enqueues these and no handler runs them",
-          );
-        }
-        if (report.jobs.divergent.length > 0) {
-          parts.push(
-            `${report.jobs.divergent.length.toString()} job declaration(s) differ from the deployment's —` +
-              ` ${names(report.jobs.divergent)}: the deployment's declaration is the one that runs`,
-          );
-        }
-        blocks.push(`[jobs] ${parts.join("; ")}`);
+      case "jobs":
+        // One line per job, from the same sentences the activate route returns, so an operator and
+        // the person who activated the design read one account of it.
+        blocks.push(formatDesignJobReport(report.jobs).map((line) => `[jobs] ${line}`).join("\n"));
         break;
-      }
       case "at_rest":
         blocks.push(atRestSentence(report));
         break;
