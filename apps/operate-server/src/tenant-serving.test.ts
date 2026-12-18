@@ -61,6 +61,11 @@ describe("buildTenantServingResolver — one answer to what a company is served"
     expect((await r.parentPackFor(B))?.slug).toBe("operate-erp/core");
     // The parent's runnable jobs travel with it, for the designer's spec (ADR-0548).
     expect((await r.parentPackFor(B))?.jobs.map((j) => j.id)).toContain("erp-core-overdue-invoice-reminder");
+    // And its labels, so a design over the pack it is sold is held to that pack's bundle (ADR-0558):
+    // retail's own Arabic for its entities, which core's bundle does not carry.
+    const retailAr = (await r.parentPackFor(A))?.labels.translations["ar"] ?? {};
+    expect(retailAr["entity.Product"]).toMatch(/[\u0621-\u064A]/);
+    expect((await r.parentPackFor(B))?.labels.translations["ar"]?.["entity.Product"]).toBeUndefined();
     expect((await r.lineageFor(A)).permittedParentSlug).toBe("operate-erp/retail");
     expect((await r.lineageFor(B)).permittedParentSlug).toBe("operate-erp/core");
   });

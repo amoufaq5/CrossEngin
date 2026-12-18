@@ -1,4 +1,8 @@
-import { ESTIMATED_CHARS_PER_TOKEN } from "@crossengin/ai-architect-runtime";
+import {
+  ESTIMATED_CHARS_PER_TOKEN,
+  estimateTokensFromChars,
+  estimateTokensFromScript,
+} from "@crossengin/ai-architect-runtime";
 import { resolvedFieldNames } from "@crossengin/kernel/ddl";
 import { ManifestSchema, type Manifest } from "@crossengin/kernel/manifest";
 
@@ -98,6 +102,16 @@ export function revisionBaseLimitChars(maxOutputTokens: number, maxResponseChars
   return Math.min(maxResponseChars, Math.floor(maxOutputTokens * ESTIMATED_CHARS_PER_TOKEN));
 }
 
+/**
+ * The base's JSON in tokens, by the worse of the character reading and the script-aware one — the
+ * composition the cost ceiling uses (`estimateInputTokens`). The character bound alone admits a base
+ * whose Arabic labels (ADR-0558) tokenise at about two characters a token, which then cannot come back
+ * within the output budget and costs a paid `truncated_json` per attempt.
+ */
+export function revisionBaseTokens(previousJson: string): number {
+  return Math.max(estimateTokensFromChars(previousJson.length), estimateTokensFromScript([previousJson]));
+}
+
 export function buildRevisionUserPrompt(input: {
   readonly instruction: string;
   readonly previousJson: string;
@@ -114,6 +128,9 @@ export function buildRevisionUserPrompt(input: {
     "",
     "Respond with the COMPLETE revised manifest as one JSON object — every entity, field, role, permission, workflow and view, not only what changed.",
     "Keep meta.slug and meta.extends as they are, and keep everything the change does not concern exactly as it is.",
+    // ADR-0558: the labels travel with what they label. A revision keeps every label of what it keeps
+    // and adds one for what it adds — and a base designed before labels were required gains them here.
+    "Keep i18n.translations: every label of what you keep stays, and everything the manifest declares without an Arabic label — including what you add — gets one.",
     input.allowRemovals
       ? "The change may remove or rename entities, fields, roles, workflows or views where it asks for that; remove nothing else."
       : "Do NOT remove or rename any entity, field, role, workflow or view: this change only adds or alters. A rename is a removal.",

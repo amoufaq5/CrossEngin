@@ -241,6 +241,9 @@ export interface ManifestViewLike {
   readonly entities: readonly {
     readonly name: string;
     readonly label: string;
+    /** The design's own Arabic labels (ADR-0558); optional so an injected projector may omit them. */
+    readonly arabicLabel?: string | null;
+    readonly arabicSingular?: string | null;
     readonly traits: readonly string[];
     readonly auditable: boolean;
     readonly fields: readonly {
@@ -251,6 +254,8 @@ export interface ManifestViewLike {
       readonly classification: string | null;
       readonly sensitive: boolean;
       readonly referenceTarget: string | null;
+      readonly arabicLabel?: string | null;
+      readonly arabicValues?: readonly { readonly value: string; readonly label: string }[];
     }[];
     readonly permissions: readonly { readonly operation: string; readonly roles: readonly string[] }[];
     readonly lifecycle: {
@@ -265,6 +270,7 @@ export interface ManifestViewLike {
         readonly name: string;
         readonly from: readonly string[];
         readonly to: string;
+        readonly arabicLabel?: string | null;
       }[];
     } | null;
   }[];
@@ -279,6 +285,8 @@ export interface ManifestViewLike {
     readonly name: string;
     readonly label: string;
     readonly description: string | null;
+    readonly arabicLabel?: string | null;
+    readonly arabicDescription?: string | null;
     readonly grantCount: number;
   }[];
   readonly counts: {
@@ -288,6 +296,7 @@ export interface ManifestViewLike {
     readonly relations: number;
     readonly sensitiveFields: number;
     readonly lifecycles: number;
+    readonly arabicLabels?: number;
   };
 }
 

@@ -452,3 +452,65 @@ describe("framing", () => {
     }
   });
 });
+
+describe("the Arabic labels a design adds (ADR-0558)", () => {
+  /** `rentals()` with Arabic for two of its three record types and for Rental's fields. */
+  function labelledRentals(extra: Record<string, unknown> = {}): Manifest {
+    const m = rentals();
+    return {
+      ...m,
+      i18n: {
+        translations: {
+          en: {},
+          ar: {
+            "entity.Rental": "الإيجارات",
+            "entity.Rental.singular": "إيجار",
+            "entity.Rental.field.customer_name": "اسم العميل",
+            "entity.Rental.field.deposit": "التأمين",
+            "entity.Rental.field.contact_email": "البريد الإلكتروني",
+            "entity.Rental.field.notes": "ملاحظات",
+            "entity.Rental.field.state": "الحالة",
+            "entity.Asset": "الأصول المؤجرة",
+            "entity.Asset.singular": "أصل مؤجر",
+          },
+        },
+        ...extra,
+      },
+    } as unknown as Manifest;
+  }
+
+  it("names each new record type's Arabic name and counts the labels still missing", async () => {
+    const next = labelledRentals();
+    const diff = await diffOf(null, next);
+    const summary = reviewerChangeSummary(diff, doc(next));
+    const labels = summary.changes.find((f) => f.kind === "labels_changed");
+    expect(labels?.sentence).toContain("Rental: الإيجارات");
+    expect(labels?.sentence).toContain("Asset: الأصول المؤجرة");
+    // Asset.tag, MaintenanceVisit itself and MaintenanceVisit.summary have no Arabic.
+    expect(labels?.sentence).toContain("3 of their labels have no Arabic");
+    expect(labels?.sections).toEqual(["i18n"]);
+    // The translations are described, so the i18n section is not listed as undescribed.
+    expect(summary.notCovered.map((n) => n.section)).not.toContain("i18n");
+    expectTraceable(summary, {
+      diff,
+      risk: assessManifestRisk(doc(next)),
+      schema: projectManifestView(doc(next)),
+      classified: Object.fromEntries(classifiedFieldsOf(doc(next)) ?? []),
+    });
+  });
+
+  it("still lists an i18n change that is not a label, which the labels sentence does not cover", async () => {
+    const next = labelledRentals({ timezone: "Asia/Dubai" });
+    const diff = await diffOf(null, next);
+    const summary = reviewerChangeSummary(diff, doc(next));
+    const i18n = summary.notCovered.find((n) => n.section === "i18n");
+    expect(i18n?.sentence).toContain("changes timezone");
+    expect(i18n?.sentence).not.toContain("translations");
+  });
+
+  it("says nothing about labels for a design that carries none", async () => {
+    const next = rentals();
+    const summary = reviewerChangeSummary(await diffOf(null, next), doc(next));
+    expect(kinds(summary.changes)).not.toContain("labels_changed");
+  });
+});

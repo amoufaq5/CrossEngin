@@ -985,6 +985,23 @@ export const ENTITY_FIELD_APERTURE: readonly ApertureDeclaration[] = Object.free
   },
   /* ------------------------------------------------------------- incomplete */
   {
+    pkg: "apps/operate-server",
+    file: "apps/operate-server/src/design-labels.ts",
+    symbol: "designLabelIssues",
+    direction: "incomplete",
+    consequence:
+      "An AI design is not asked for an Arabic label on a trait-contributed field of its own entities " +
+      "(`created_at` and its three siblings on every `auditable` entity), so that field would read in " +
+      "derived English in an Arabic console — if the console showed it, which it does not: " +
+      "`buildUiSchema` is narrow too, so no trait field reaches the web client at all.",
+    note:
+      "Deliberate, and the same set `manifestLabelKeys` asks for (ADR-0532): requiring labels for " +
+      "fields no screen shows would cost every design four labels per entity in output tokens for " +
+      "nothing a person reads. The stray-key check does read `resolvedFieldNames`, so a design that " +
+      "labels a trait field anyway is not refused for it. Widen both together the day `buildUiSchema` " +
+      "is.",
+  },
+  {
     pkg: "packages/kernel",
     file: "packages/kernel/src/manifest/validate.ts",
     symbol: "manifestClassifiedFields",
