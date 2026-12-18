@@ -63,8 +63,15 @@ export const config = {
   //   excluded too; nothing is served there, and the `/api` proxy refuses a request with no cookie
   //   on its own, so the overreach admits nothing.
   //
-  // `/login` is handled above rather than excluded here. There is no `public/` directory in this
-  // app today; a static asset added there would need its path adding to this list, or the
-  // browser's request for it would be answered with a redirect to the login form.
-  matcher: ["/((?!api/auth/|api/request-access|request-access|_next/|favicon.ico|robots.txt).*)"],
+  // - `manifest.webmanifest`, `sw.js`, `offline.html` and `icons/` — what a browser fetches to
+  //   install the console as an app, before anybody has signed in (ADR-0552). All are the same for
+  //   every visitor. `PUBLIC_APP_PATHS` in `lib/pwa/app-manifest.ts` lists them and its test
+  //   checks this matcher excludes each one.
+  //
+  // `/login` is handled above rather than excluded here. Any other file added under `public/` needs
+  // its path adding to this list, or the browser's request for it is answered with a redirect to
+  // the login form.
+  matcher: [
+    "/((?!api/auth/|api/request-access|request-access|_next/|favicon.ico|robots.txt|manifest.webmanifest|sw.js|offline.html|icons/).*)",
+  ],
 };

@@ -1,10 +1,10 @@
 # ADR index
 
-545 records. Generated from the ADR files themselves — regenerate rather than
+546 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 466  **Proposed:** 79
+- **Accepted:** 467  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -557,3 +557,4 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0549](0549-pharma-cases-and-pallets-and-batch-balance-checks.md) | Pharma distribution follow-ups — one over-issue code, a nightly batch-balance check, and cases and pallets | — | Accepted | 2026-12-18 |
 | [0550](0550-a-uae-debit-note-is-refused-when-written-and-an-eta-cancellation-can-be-asked-again.md) | A UAE debit note is refused when it is written, and an ETA cancellation can be asked again | — | Accepted | 2026-12-18 |
 | [0551](0551-arabic-labels-for-every-industry-pack.md) | Every industry pack carries Arabic labels for what it declares, and one fence covers all eight | — | Accepted | 2026-12-18 |
+| [0552](0552-the-console-can-be-installed-as-an-app.md) | The console can be installed as an app | — | Accepted | 2026-12-18 |

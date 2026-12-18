@@ -8607,6 +8607,12 @@ shape — `entities` / `relations` / `roles` / `permissions` / `workflows` / `jo
   below are now rendered per request, and a CSP nonce would be available. Adding a string means
   adding it to both catalogs; `lib/i18n/messages.test.ts` fails otherwise, and its source scan fails
   on an English literal or a bare arrow left in JSX.
+  **It can be installed as an app since ADR-0552**: `/manifest.webmanifest` (from `app/manifest.ts`,
+  in the reader's language), icons under `public/icons/` rendered from the brand mark, and
+  `public/sw.js`, which keeps only the offline page and two icons and answers only a page navigation
+  that cannot reach the network. Nothing served behind a session is cached. The middleware matcher
+  excludes those four paths, and `lib/pwa/app-manifest.test.ts` compares them; a new file under
+  `public/` needs its path added there too.
   **It authenticates people since ADR-0358, and until then it authenticated nobody** — one fixed
   `OPERATE_API_KEY` as `x-api-key` on every request, defaulting to the literal `"devkey"` when
   unset, so every browser that could reach the domain was that principal. What is there now:
@@ -17225,7 +17231,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 545 records; 466 Accepted, 79 Proposed (the
+title or status change cannot drift. 546 records; 467 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

@@ -850,6 +850,25 @@ Three limits of that panel are worth knowing before you use it:
 who can already run `docker compose exec`, and it means creating the first user does not wait on DNS
 or on Caddy holding a certificate. The same API is at `https://api.$DOMAIN` from anywhere else.
 
+### Installing the console on a phone or computer (ADR-0552)
+
+The console can be installed as an app, from the browser, with nothing to download from a store.
+It needs the deployment to be served over HTTPS (Caddy does this) and nothing else: no flag, no
+variable.
+
+- **Android (Chrome):** open `https://$DOMAIN`, then the menu, then **Install app** (some versions
+  say **Add to Home screen**).
+- **iPhone and iPad (Safari):** open `https://$DOMAIN`, tap **Share**, then **Add to Home Screen**.
+  Apple offers no install prompt; this is the only route.
+- **Windows, macOS, Linux (Chrome or Edge):** the install icon at the end of the address bar.
+
+It opens in its own window with the CrossEngin icon, signs in exactly as the website does, and
+shows the same pages. It is not an offline app: every page still comes from the server, and the
+only thing kept on the device is a small offline page and the icons, so a person who loses the
+connection sees "You are offline" rather than the browser's error, and nothing they looked at is
+stored on the phone. The app's name and description follow the language chosen in the console
+when it is installed. Push notifications to the phone are not part of it yet.
+
 ### Loading existing records
 
 The console's import (`--record-import`, above) and a script are the same thing to the server: one

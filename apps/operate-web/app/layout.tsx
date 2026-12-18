@@ -1,10 +1,11 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Sans_Arabic, Inter } from "next/font/google";
 import { cookies, headers } from "next/headers";
 
 import "./globals.css";
 import { AppChrome } from "@/components/AppChrome";
 import { LocaleGate } from "@/components/LocaleGate";
+import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistration";
 import { translate } from "@/lib/i18n";
 import {
   DIGITS_COOKIE,
@@ -15,6 +16,7 @@ import {
   type DigitSystem,
   type Locale,
 } from "@/lib/i18n/locale";
+import { APP_THEME_COLOR } from "@/lib/pwa/app-manifest";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -50,7 +52,22 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: translate(locale, "layout.crossenginOperate"),
     description: translate(locale, "layout.enterpriseErpConsoleCrossengin"),
+    // The installable-app pieces (ADR-0552). `app/manifest.ts` serves the manifest itself.
+    manifest: "/manifest.webmanifest",
+    icons: {
+      icon: [
+        { url: "/icons/mark.svg", type: "image/svg+xml" },
+        { url: "/icons/favicon-32.png", sizes: "32x32", type: "image/png" },
+      ],
+      apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
+    },
+    // i18n-exempt: the product name, identical in English and Arabic
+    appleWebApp: { capable: true, title: "CrossEngin", statusBarStyle: "default" },
   };
+}
+
+export function generateViewport(): Viewport {
+  return { themeColor: APP_THEME_COLOR };
 }
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
@@ -58,6 +75,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang={locale} dir={LOCALE_INFO[locale].dir} data-digits={digits} className={`${inter.variable} ${arabic.variable}`}>
       <body className="font-sans">
+        <ServiceWorkerRegistration />
         <LocaleGate>
           <AppChrome>{children}</AppChrome>
         </LocaleGate>
