@@ -2,6 +2,7 @@ import { ERP_CORE_PACK_SLUG } from "@crossengin/pack-erp-core";
 import type { Manifest } from "@crossengin/kernel/manifest";
 
 import { ERP_HEALTHCARE_ENTITIES } from "./entities.js";
+import { buildErpHealthcareI18n } from "./i18n.js";
 import { ERP_HEALTHCARE_JOBS } from "./jobs.js";
 import { ERP_HEALTHCARE_PERMISSIONS } from "./permissions.js";
 import { ERP_HEALTHCARE_RELATIONS } from "./relations.js";
@@ -47,5 +48,6 @@ export function buildErpHealthcarePack(
     workflows: { ...ERP_HEALTHCARE_WORKFLOWS },
     jobs: { ...ERP_HEALTHCARE_JOBS },
     views: { ...ERP_HEALTHCARE_VIEWS },
+    i18n: buildErpHealthcareI18n(),
   };
 }

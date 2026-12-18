@@ -2,6 +2,7 @@ import { ERP_CORE_PACK_SLUG } from "@crossengin/pack-erp-core";
 import type { Manifest } from "@crossengin/kernel/manifest";
 
 import { ERP_EDUCATION_ENTITIES } from "./entities.js";
+import { buildErpEducationI18n } from "./i18n.js";
 import { ERP_EDUCATION_JOBS } from "./jobs.js";
 import { ERP_EDUCATION_PERMISSIONS } from "./permissions.js";
 import { ERP_EDUCATION_RELATIONS } from "./relations.js";
@@ -49,5 +50,6 @@ export function buildErpEducationPack(
     workflows: { ...ERP_EDUCATION_WORKFLOWS },
     jobs: { ...ERP_EDUCATION_JOBS },
     views: { ...ERP_EDUCATION_VIEWS },
+    i18n: buildErpEducationI18n(),
   };
 }

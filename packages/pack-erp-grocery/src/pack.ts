@@ -2,6 +2,7 @@ import { ERP_RETAIL_PACK_SLUG } from "@crossengin/pack-erp-retail";
 import type { Manifest } from "@crossengin/kernel/manifest";
 
 import { ERP_GROCERY_ENTITIES } from "./entities.js";
+import { buildErpGroceryI18n } from "./i18n.js";
 import { ERP_GROCERY_JOBS } from "./jobs.js";
 import { ERP_GROCERY_PERMISSIONS } from "./permissions.js";
 import { ERP_GROCERY_RELATIONS } from "./relations.js";
@@ -46,5 +47,6 @@ export function buildErpGroceryPack(opts: BuildErpGroceryPackOptions = {}): Mani
     workflows: { ...ERP_GROCERY_WORKFLOWS },
     jobs: { ...ERP_GROCERY_JOBS },
     views: { ...ERP_GROCERY_VIEWS },
+    i18n: buildErpGroceryI18n(),
   };
 }
