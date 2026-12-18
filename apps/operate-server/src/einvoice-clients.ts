@@ -137,6 +137,22 @@ export class ZatcaClient {
     return this.csid(res.status, await res.text());
   }
 
+  /**
+   * `PATCH /production/csids`: a **renewed** production CSID for a new CSR (ADR-0539), authorised by
+   * the unit's current production CSID and a fresh one-time password from the portal. Built from the
+   * flow ZATCA's portal manual describes and the shape other integrations use (the current PCSID as
+   * Basic auth, `OTP` as a header, `{csr}` as the body); **not exercised against ZATCA**. The answer
+   * has the production CSID's shape, so it is read by the same parser.
+   */
+  async renewProductionCsid(current: ZatcaCsidCredentials, csrBase64: string, otp: string): Promise<CsidIssued> {
+    const res = await this.fetch(joinUrl(this.baseUrl, "/production/csids"), {
+      method: "PATCH",
+      headers: this.headers({ Authorization: basic(current), OTP: otp }),
+      body: JSON.stringify({ csr: csrBase64 }),
+    });
+    return this.csid(res.status, await res.text());
+  }
+
   private csid(status: number, text: string): CsidIssued {
     const body = parseJson(text);
     if (status !== 200 || body === null) throw new ZatcaApiRefused(status, zatcaMessages(body));

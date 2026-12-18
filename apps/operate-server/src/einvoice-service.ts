@@ -38,8 +38,11 @@ import {
 } from "./einvoice-clients.js";
 import { EinvoiceRefused, mapEinvoiceDocument, type EinvoiceSourceRecords } from "./einvoice-mapping.js";
 import {
+  EINVOICE_CERTIFICATE_WARN_DAYS,
+  einvoiceCertificateStanding,
   openEinvoiceSecret,
   sealEinvoiceSecret,
+  type EinvoiceCertificateStanding,
   type AspCredentials,
   type EinvoiceDocument,
   type EinvoiceDocumentStatus,
@@ -400,6 +403,110 @@ export class EinvoiceService {
     });
     if (active === null) throw new Error(`unit ${input.unitId} disappeared during onboarding`);
     return { unit: active, checks };
+  }
+
+  /** Where the tenant's active unit's certificate stands (ADR-0539); null with no unit or no certificate. */
+  async certificateStanding(
+    tenantId: string,
+    warnDays: number = EINVOICE_CERTIFICATE_WARN_DAYS,
+  ): Promise<{ readonly unit: EinvoiceUnit; readonly standing: EinvoiceCertificateStanding } | null> {
+    const unit = await this.deps.store.activeUnit(tenantId);
+    if (unit === null) return null;
+    const standing = einvoiceCertificateStanding(unit.certificate, this.now(), warnDays);
+    return standing === null ? null : { unit, standing };
+  }
+
+  /**
+   * Renews an active Saudi unit's production CSID (ADR-0539): a fresh key and CSR, the renewal call
+   * authorised by the current production CSID and the portal's one-time password, and the new
+   * certificate, key and CSID stored together — all under the unit's chain lock, so no document is
+   * signed with one half of the old identity and one half of the new. The chain head is not touched:
+   * the first document after the renewal takes the next ICV and chains from the last document issued
+   * under the old certificate.
+   *
+   * Refused while documents signed under the current certificate are still pending and that
+   * certificate is still valid: submitting them is the operator's next step (`submit-pending`), and
+   * renewing first would leave documents signed by a certificate the renewal just retired. Once the
+   * certificate has expired that order is no longer available — nothing can be submitted with it — so
+   * the renewal proceeds and says how many are left to submit under the new CSID.
+   */
+  async renewZatcaUnit(input: {
+    readonly tenantId: string;
+    readonly otp: string;
+    readonly settings: TenantSettings;
+    readonly csr: Omit<ZatcaCsrInput, "environment" | "vatNumber" | "organizationName" | "country" | "serialNumber"> & {
+      readonly serialNumber?: string;
+    };
+  }): Promise<{ readonly unit: EinvoiceUnit; readonly previous: EinvoiceCertificateStanding | null; readonly current: EinvoiceCertificateStanding | null; readonly pendingUnderOldCertificate: number }> {
+    const active = await this.deps.store.activeUnit(input.tenantId);
+    if (active === null) {
+      throw new EinvoiceRefused(409, "einvoice_unit_absent", "this workspace has no active e-invoicing unit to renew");
+    }
+    if (active.jurisdiction !== "SA") {
+      throw new EinvoiceRefused(409, "einvoice_unit_jurisdiction", `unit ${active.unitId} is not a Saudi unit; a UAE unit holds no CSID to renew`);
+    }
+    if (active.productionTokenSealed === null || active.certificate === null) {
+      throw new EinvoiceRefused(409, "einvoice_unit_not_ready", `unit ${active.unitId} holds no production CSID; finish onboarding it`);
+    }
+    const serial = input.csr.serialNumber ?? active.egsSerial;
+    if (serial === null) throw new EinvoiceRefused(422, "einvoice_csr_invalid", `unit ${active.unitId} records no EGS serial; pass --serial`);
+    if (active.egsSerial !== null && serial !== active.egsSerial) {
+      throw new EinvoiceRefused(
+        422,
+        "einvoice_csr_invalid",
+        `unit ${active.unitId} was onboarded as EGS ${active.egsSerial}; a renewal names the same device`,
+      );
+    }
+    const s = input.settings.einvoicing ?? {};
+    const orgName = s.sellerName ?? input.settings.company?.legalName ?? input.settings.company?.name;
+    if (s.vatNumber === undefined || orgName === undefined) {
+      throw new EinvoiceRefused(422, "einvoice_seller_incomplete", "set the seller's e-invoicing VAT number and name before renewing");
+    }
+    const previous = einvoiceCertificateStanding(active.certificate, this.now());
+    // Asked twice: once here so a refusal costs no lock, and again under the unit's lock, because
+    // issuance takes the same lock to sign — so a document signed between this read and the renewal
+    // is seen by the second read rather than left pending under a certificate about to be replaced.
+    const pendingUnder = async (unitId: string): Promise<number> =>
+      (await this.deps.store.pendingDocuments(input.tenantId, EINVOICE_SUBMIT_BATCH)).filter((d) => d.unitId === unitId).length;
+    const refusePending = (count: number, unitId: string): void => {
+      if (count > 0 && previous?.state !== "expired") {
+        throw new EinvoiceRefused(
+          409,
+          "einvoice_renewal_documents_pending",
+          `${count.toString()} document(s) signed under unit ${unitId}'s current certificate are still pending; ` +
+            "submit them first ('operate-server einvoice submit-pending'), then renew",
+        );
+      }
+    };
+    let pending = await pendingUnder(active.unitId);
+    refusePending(pending, active.unitId);
+    const client = new ZatcaClient(active.endpoint, this.deps.fetch);
+    const unit = await this.deps.store.renewUnitCredentials(input.tenantId, active.unitId, async (locked) => {
+      if (locked.status !== "active" || locked.productionTokenSealed === null) {
+        throw new EinvoiceRefused(409, "einvoice_unit_not_ready", `unit ${locked.unitId} is no longer active`);
+      }
+      pending = await pendingUnder(locked.unitId);
+      refusePending(pending, locked.unitId);
+      const current = this.csid(locked, "production");
+      const keys = generateZatcaKeyPair();
+      let csrPem: string;
+      try {
+        csrPem = buildZatcaCsr(
+          { ...input.csr, serialNumber: serial, environment: locked.environment, vatNumber: s.vatNumber!, organizationName: orgName, country: "SA" },
+          loadEcPrivateKey(keys.privateKeyPem),
+        );
+      } catch (err) {
+        if (err instanceof ZatcaCsrRefused) throw new EinvoiceRefused(422, "einvoice_csr_invalid", err.message);
+        throw err;
+      }
+      const renewed = await this.csidCall(() => client.renewProductionCsid(current, csrForZatcaApi(csrPem), input.otp));
+      return {
+        certificate: renewed.certificate,
+        privateKeySealed: sealEinvoiceSecret(this.deps.secret, locked.tenantId, locked.unitId, "private_key", keys.privateKeyPem),
+        productionTokenSealed: sealEinvoiceSecret(this.deps.secret, locked.tenantId, locked.unitId, "production_token", JSON.stringify(renewed.credentials)),
+      };
+    });
+    return { unit, previous, current: einvoiceCertificateStanding(unit.certificate, this.now()), pendingUnderOldCertificate: pending };
   }
 
   private async csidCall<T>(fn: () => Promise<T>): Promise<T> {

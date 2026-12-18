@@ -126,12 +126,16 @@ export const INVOICE_ENTITY: Entity = {
     },
     {
       name: "document_type",
-      type: { kind: "enum", values: ["invoice", "credit_note"] },
+      // `debit_note` (ADR-0539): an additional charge against an invoice already issued — a ZATCA
+      // tax document of its own (type 383) that must name the invoice it adjusts. It posts as a sale,
+      // which is what it is; only the e-invoice states it differently.
+      type: { kind: "enum", values: ["invoice", "credit_note", "debit_note"] },
       required: true,
       default: { kind: "literal", value: "invoice" },
       indexed: true,
     },
     { name: "credit_note_of", type: { kind: "reference", target: "Invoice" }, indexed: true },
+    { name: "debit_note_of", type: { kind: "reference", target: "Invoice" }, indexed: true },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
     // Foreign→functional rate captured at issue; period-close revaluation compares the
     // period-end rate against this (absent → treated as 1).

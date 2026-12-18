@@ -40,6 +40,9 @@ describe("constants", () => {
     expect(RETENTION_OBLIGATIONS).toContain("tax_records_7y");
     expect(RETENTION_OBLIGATIONS).toContain("medical_records_10y");
     expect(RETENTION_OBLIGATIONS).toContain("none");
+    // ADR-0538: the two e-invoice retentions are named per jurisdiction, never as one Gulf period.
+    expect(RETENTION_OBLIGATIONS).toContain("ksa_vat_einvoices_6y");
+    expect(RETENTION_OBLIGATIONS).toContain("uae_tax_records_5y");
   });
 
   it("DELETION_REQUEST_STATUSES has 6 entries", () => {

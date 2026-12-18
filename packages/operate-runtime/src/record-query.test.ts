@@ -93,7 +93,16 @@ describe("recordQueryCatalog", () => {
     expect(invoice.path).toBe("/v1/invoices");
     expect(invoice.slug).toBe("invoices");
     expect([...invoice.fields.keys()].sort()).toEqual(
-      ["account_id", "credit_note_of", "currency", "due_date", "invoice_number", "state", "total"].sort(),
+      [
+        "account_id",
+        "credit_note_of",
+        "currency",
+        "debit_note_of",
+        "due_date",
+        "invoice_number",
+        "state",
+        "total",
+      ].sort(),
     );
     expect(invoice.fields.get("state")!.enumValues).toEqual(["draft", "sent", "paid", "overdue", "void"]);
     expect(invoice.fields.get("account_id")!.target).toBe("Account");

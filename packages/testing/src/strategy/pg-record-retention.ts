@@ -152,12 +152,14 @@ export const EXPECTED_PLATFORM_RECORD_TABLES: readonly string[] = Object.freeze(
  * The statutory half, spelled here for the same reason — so that a change to *either* retention set
  * has to be acknowledged in a diff rather than silently widening or narrowing the fence's predicate.
  *
- * Two entries, both under one obligation, and the pair is load-bearing rather than incidental:
+ * The two billing entries share one obligation, and the pair is load-bearing rather than incidental:
  * retaining `invoices` while `tenant_credits` goes leaves a retained record that **overstates** the
  * tax charged, which that set's own comment calls a worse outcome than keeping neither. So a diff
- * removing one of these two is the shape to look at hardest.
+ * removing one of those two is the shape to look at hardest. `einvoice_documents` (ADR-0538) is the
+ * tenant's issued e-invoices, kept under the Saudi and UAE tax-record rules per row.
  */
 export const EXPECTED_STATUTORY_RETENTION_TABLES: readonly string[] = Object.freeze([
+  "einvoice_documents",
   "invoices",
   "tenant_credits",
 ]);

@@ -37,6 +37,13 @@ export interface FakeZatcaState {
   readonly received: { readonly path: string; readonly icv: string | null; readonly pih: string | null; readonly hash: string; readonly uuid: string; readonly status: number }[];
   /** Chain problems seen: a reused ICV, or a PIH that is not the hash of the document generated before it. */
   readonly chainProblems: string[];
+  /**
+   * The `notAfter` every certificate issued from now on carries (ISO instant); null is the fake CA's
+   * default. Lets a test issue a certificate close to expiry (ADR-0539).
+   */
+  certificateNotAfter: string | null;
+  /** Production CSIDs renewed (`PATCH /production/csids`), in order. */
+  readonly renewals: { readonly unit: string; readonly previousCertificate: string; readonly certificate: string }[];
 }
 
 export interface RunningFake<S> {
@@ -67,6 +74,12 @@ function listen(server: Server, port: number): Promise<string> {
 
 interface Credential {
   readonly kind: "compliance" | "production";
+  /**
+   * The EGS unit the credential belongs to: set when its compliance CSID is issued and inherited by
+   * its production CSID and every renewal of it. The chain is the unit's, not one certificate's, so a
+   * renewal must not restart it (ADR-0539).
+   */
+  readonly unit: string;
   readonly csrPem: string;
   readonly certificate: string;
   readonly secret: string;
@@ -77,22 +90,32 @@ const genesis = "NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI
 export async function startFakeZatca(opts: { readonly otp?: string; readonly port?: number } = {}): Promise<RunningFake<FakeZatcaState>> {
   const ca: FakeCa = createFakeCa();
   const tokens = new Map<string, Credential>();
-  // Per certificate: ICV → the hash and PIH of the document that carried it.
+  // Per EGS unit: ICV → the hash and PIH of the document that carried it.
   const chains = new Map<string, Map<number, { hash: string; pih: string | null }>>();
+  // Per EGS unit: every certificate it has held, so a document signed before a renewal still verifies
+  // as the unit's. Whether ZATCA itself accepts such a document after the renewal is not known here.
+  const unitCertificates = new Map<string, Set<string>>();
   let serial = 1000;
   const state: FakeZatcaState = {
     otp: opts.otp ?? "123345",
     mode: { compliance: "ok", reporting: "ok", clearance: "ok", clearanceDeactivated: false },
     received: [],
     chainProblems: [],
+    certificateNotAfter: null,
+    renewals: [],
   };
 
-  const issue = (kind: Credential["kind"], csrPem: string): Record<string, unknown> => {
+  const issue = (kind: Credential["kind"], csrPem: string, unit?: string): Record<string, unknown> => {
     serial += 1;
-    const certificate = ca.issue(csrPem, serial);
+    const notAfter = state.certificateNotAfter === null ? undefined : new Date(state.certificateNotAfter);
+    const certificate = ca.issue(csrPem, serial, notAfter === undefined ? undefined : new Date(Date.UTC(2026, 0, 1)), notAfter);
     const token = Buffer.from(certificate, "utf8").toString("base64");
     const secret = randomBytes(18).toString("base64");
-    tokens.set(token, { kind, csrPem, certificate, secret });
+    const owner = unit ?? `egs-${serial.toString()}`;
+    tokens.set(token, { kind, unit: owner, csrPem, certificate, secret });
+    const held = unitCertificates.get(owner) ?? new Set<string>();
+    held.add(certificate);
+    unitCertificates.set(owner, held);
     return { requestID: serial, dispositionMessage: "ISSUED", binarySecurityToken: token, secret, errors: [] };
   };
 
@@ -120,7 +143,7 @@ export async function startFakeZatca(opts: { readonly otp?: string; readonly por
     const stamp = verifyZatcaStamp(doc);
     if (!stamp.ok) for (const p of stamp.problems) errors.push({ code: "SIGNATURE_INVALID", message: p, category: "SIGNATURE" });
     const signer = textOf(descendants(doc).find((n) => n.name === "ds:X509Certificate") ?? null);
-    if (signer !== null && signer !== cred.certificate) {
+    if (signer !== null && signer !== cred.certificate && !(unitCertificates.get(cred.unit)?.has(signer) ?? false)) {
       errors.push({ code: "CERTIFICATE_MISMATCH", message: "the document is signed by a certificate other than the caller's", category: "SIGNATURE" });
     }
     for (const f of validateZatcaInvoice(doc, { today: new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10), requireStamp: true })) {
@@ -147,8 +170,8 @@ export async function startFakeZatca(opts: { readonly otp?: string; readonly por
       state.chainProblems.push(`a document with no usable ICV (${icv ?? "none"})`);
       return;
     }
-    const seen = chains.get(cred.certificate) ?? new Map<number, { hash: string; pih: string | null }>();
-    chains.set(cred.certificate, seen);
+    const seen = chains.get(cred.unit) ?? new Map<number, { hash: string; pih: string | null }>();
+    chains.set(cred.unit, seen);
     const same = seen.get(n);
     if (same !== undefined && same.hash !== hash) state.chainProblems.push(`ICV ${icv ?? ""} used twice`);
     const before = seen.get(n - 1);
@@ -171,10 +194,14 @@ export async function startFakeZatca(opts: { readonly otp?: string; readonly por
       })();
       const path = (req.url ?? "/").split("?")[0] ?? "/";
       if (path === "/__control") {
-        Object.assign(state.mode, raw);
+        const { certificateNotAfter, ...mode } = raw;
+        if (typeof certificateNotAfter === "string" || certificateNotAfter === null) state.certificateNotAfter = certificateNotAfter;
+        Object.assign(state.mode, mode);
         return send(res, 200, state.mode);
       }
-      if (path === "/__state") return send(res, 200, { received: state.received, chainProblems: state.chainProblems, mode: state.mode });
+      if (path === "/__state") {
+        return send(res, 200, { received: state.received, chainProblems: state.chainProblems, mode: state.mode, renewals: state.renewals });
+      }
       if (req.headers["accept-version"] !== "V2") return send(res, 400, { errors: [{ code: "Invalid-Request", message: "Accept-Version V2 is required" }] });
       if (path === "/compliance") {
         if (req.headers["otp"] !== state.otp) return send(res, 400, { errors: [{ code: "Invalid-OTP", message: "the OTP is not valid" }] });
@@ -185,10 +212,31 @@ export async function startFakeZatca(opts: { readonly otp?: string; readonly por
           return send(res, 400, { errors: [{ code: "Invalid-CSR", message: err instanceof Error ? err.message : "the CSR is not valid" }] });
         }
       }
+      if (path === "/production/csids" && req.method === "PATCH") {
+        // Renewal (ADR-0539), as this platform understood it: authorised by the unit's current
+        // production CSID and a fresh OTP, a new CSR in the body, and the old production CSID revoked.
+        const cred = auth(req, "production");
+        if (cred === null) return send(res, 401, { errors: [{ code: "Unauthorized", message: "production CSID required" }] });
+        if (req.headers["otp"] !== state.otp) return send(res, 400, { errors: [{ code: "Invalid-OTP", message: "the OTP is not valid" }] });
+        const csrPem = Buffer.from(scalarText(raw["csr"]), "base64").toString("utf8");
+        let issued: Record<string, unknown>;
+        try {
+          issued = issue("production", csrPem, cred.unit);
+        } catch (err) {
+          return send(res, 400, { errors: [{ code: "Invalid-CSR", message: err instanceof Error ? err.message : "the CSR is not valid" }] });
+        }
+        for (const [token, c] of tokens) if (c === cred) tokens.delete(token);
+        state.renewals.push({
+          unit: cred.unit,
+          previousCertificate: cred.certificate,
+          certificate: Buffer.from(scalarText(issued["binarySecurityToken"]), "base64").toString("utf8"),
+        });
+        return send(res, 200, issued);
+      }
       if (path === "/production/csids") {
         const cred = auth(req, "compliance");
         if (cred === null) return send(res, 401, { errors: [{ code: "Unauthorized", message: "compliance CSID required" }] });
-        return send(res, 200, issue("production", cred.csrPem));
+        return send(res, 200, issue("production", cred.csrPem, cred.unit));
       }
       const family = path === "/compliance/invoices" ? "compliance" : path === "/invoices/reporting/single" ? "reporting" : path === "/invoices/clearance/single" ? "clearance" : null;
       if (family === null) return send(res, 404, { errors: [{ code: "Not-Found", message: path }] });

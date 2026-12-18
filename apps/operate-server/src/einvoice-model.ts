@@ -1,3 +1,5 @@
+import { X509Certificate } from "node:crypto";
+
 import { aeadOpen, aeadSeal, ColumnSecretRefused, deriveEinvoiceSealingKey, parseEinvoiceSecret } from "@crossengin/crypto";
 
 /**
@@ -25,7 +27,8 @@ export type EinvoiceUnitStatus = (typeof EINVOICE_UNIT_STATUSES)[number];
 export const EINVOICE_DOCUMENT_KINDS = ["zatca_standard", "zatca_simplified", "pint_ae"] as const;
 export type EinvoiceDocumentKind = (typeof EINVOICE_DOCUMENT_KINDS)[number];
 
-export const EINVOICE_DOCUMENT_TYPES = ["invoice", "credit_note"] as const;
+/** `debit_note` since ADR-0539: ZATCA type 383, a further charge against an invoice already issued. */
+export const EINVOICE_DOCUMENT_TYPES = ["invoice", "credit_note", "debit_note"] as const;
 export type EinvoiceDocumentType = (typeof EINVOICE_DOCUMENT_TYPES)[number];
 
 /**
@@ -115,6 +118,46 @@ export interface ZatcaCsidCredentials {
 /** An ASP's API credential (ADR-0531): a bearer token, as the reference adapter presents it. */
 export interface AspCredentials {
   readonly token: string;
+}
+
+// ── Certificate expiry (ADR-0539) ────────────────────────────────────────────────────────────────
+
+/** How many days before a unit's certificate expires the platform starts saying so. */
+export const EINVOICE_CERTIFICATE_WARN_DAYS = 30;
+
+export type EinvoiceCertificateState = "valid" | "expiring" | "expired";
+
+export interface EinvoiceCertificateStanding {
+  /** The certificate's `notAfter`, as an ISO instant. */
+  readonly notAfter: string;
+  /** Whole days from `now` to `notAfter`, rounded down; negative once it has passed. */
+  readonly daysLeft: number;
+  readonly state: EinvoiceCertificateState;
+}
+
+/**
+ * When a unit's certificate stops being usable, read from the certificate itself — never from a
+ * column, because the one fact that decides it is inside the document ZATCA issued. `null` for a unit
+ * with no certificate (a UAE unit, or one still onboarding) and for one that cannot be parsed: an
+ * unreadable certificate has no expiry to report, and the stamp that needs it refuses on its own.
+ */
+export function einvoiceCertificateStanding(
+  certificate: string | null,
+  now: Date,
+  warnDays: number = EINVOICE_CERTIFICATE_WARN_DAYS,
+): EinvoiceCertificateStanding | null {
+  if (certificate === null) return null;
+  let notAfterMs: number;
+  try {
+    const body = certificate.replace(/-----(BEGIN|END) CERTIFICATE-----/g, "").replace(/\s+/g, "");
+    notAfterMs = Date.parse(new X509Certificate(Buffer.from(body, "base64")).validTo);
+  } catch {
+    return null;
+  }
+  if (!Number.isFinite(notAfterMs)) return null;
+  const daysLeft = Math.floor((notAfterMs - now.getTime()) / 86_400_000);
+  const state: EinvoiceCertificateState = notAfterMs <= now.getTime() ? "expired" : daysLeft < warnDays ? "expiring" : "valid";
+  return { notAfter: new Date(notAfterMs).toISOString(), daysLeft, state };
 }
 
 // ── Sealing ─────────────────────────────────────────────────────────────────────────────────────

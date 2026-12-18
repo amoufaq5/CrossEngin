@@ -143,6 +143,37 @@ export interface StatutoryRetention {
 }
 
 /**
+ * Which obligation keeps **each row** of a statutory table, where one table holds rows kept under
+ * different laws (ADR-0538).
+ *
+ * `meta.einvoice_documents` holds a Saudi tenant's ZATCA documents and a UAE tenant's PINT AE ones,
+ * and the two laws keep them for different periods. A table-wide obligation would make the proof of a
+ * UAE tenant's deletion name the Saudi rule, or the reverse — a signed sentence about why a row is
+ * still there that is false of that row. So the obligation is read off a column the catalog
+ * constrains (`document_kind`, under a value-set CHECK), and the proof names only the obligations of
+ * the rows this tenant actually still holds.
+ *
+ * `byValue` must answer every value the column's CHECK admits; `shared-table-erasure.test.ts` compares
+ * the two both ways, so a kind added to the catalog without an obligation fails there rather than at a
+ * tenant's deletion. At run time a value the map does not answer **throws**, which rolls the deletion
+ * back: naming another jurisdiction's rule, or none, would be the false sentence this exists to avoid.
+ */
+export interface StatutoryObligationByColumn {
+  readonly column: string;
+  readonly byValue: Readonly<Record<string, RetentionObligation>>;
+}
+
+/**
+ * One entry of `STATUTORY_RETENTION_TABLES`. `obligation` is the table's headline obligation — the
+ * longest of `obligationBy`'s when that is present — and is what is named wherever the table is spoken
+ * of as a whole; `obligationBy`, when present, decides what a deletion's proof names from the rows it
+ * leaves.
+ */
+export interface StatutoryRetentionRule extends StatutoryRetention {
+  readonly obligationBy?: StatutoryObligationByColumn;
+}
+
+/**
  * The tables a deletion leaves because they hold **the tenant's own data under a statutory
  * obligation**.
  *
@@ -155,9 +186,9 @@ export interface StatutoryRetention {
  * Each entry has to carry its own obligation, and the rule for admitting one is narrow: **the
  * narrowest set of rows the obligation actually requires.** A seven-year tax retention is not a
  * licence to keep everything adjacent to an invoice, so the operational logs and the metered inputs
- * around these two are erased and the reasons are written down below.
+ * around the two billing entries are erased and the reasons are written down below.
  */
-export const STATUTORY_RETENTION_TABLES: readonly StatutoryRetention[] = Object.freeze([
+export const STATUTORY_RETENTION_TABLES: readonly StatutoryRetentionRule[] = Object.freeze([
   // A tax invoice the platform *issued*. The issuer is obliged to keep it and its VAT/sales-tax
   // breakdown for the statutory period, which is longer than any erasure request; `number`,
   // `issued_at`, the `*_cents` columns and `line_items` are the record. Unambiguously the tenant's
@@ -174,12 +205,40 @@ export const STATUTORY_RETENTION_TABLES: readonly StatutoryRetention[] = Object.
   // defect exactly. `retained_table_blocks_erasure` cannot see it, because it only reaches
   // tenant-scoped tables.
   Object.freeze({ table: "tenant_credits", obligation: "tax_records_7y" as const }),
+  // The tenant's issued e-invoices (ADR-0530, ADR-0531, ADR-0538): what was signed and submitted, and
+  // what the authority cleared. Saudi Arabia keeps a tax invoice for six years in the structured form
+  // the e-invoicing regulations prescribe — a PDF of it does not satisfy the rule — and the UAE keeps
+  // tax records for five, so the document itself is the record and nothing else could stand in for it.
+  //
+  // The whole table, rejected documents included, and that is the narrowest set that survives the
+  // chain: a rejected Saudi document keeps its ICV and its hash is the next document's previous-invoice
+  // hash, so dropping it would leave a retained chain with a gap no auditor could verify.
+  //
+  // `meta.einvoice_units` is deliberately **erased**. It holds the unit's sealed private key and CSID
+  // tokens, and a retained signing key is a liability the law does not ask for: the law keeps
+  // invoices, not the device that signed them. Its public facts are already in what is kept — a ZATCA
+  // document's stamp carries its certificate (`ds:X509Certificate`) and its ICV and hash are the chain
+  // head — and keeping the row with the key columns nulled would need an `UPDATE` the deletion role
+  // holds on no table (ADR-0458). The documents carry no foreign key to the unit, so erasing it cannot
+  // block them (`retained_table_blocks_erasure`).
+  Object.freeze({
+    table: "einvoice_documents",
+    obligation: "ksa_vat_einvoices_6y" as const,
+    obligationBy: Object.freeze({
+      column: "document_kind",
+      byValue: Object.freeze({
+        zatca_standard: "ksa_vat_einvoices_6y" as const,
+        zatca_simplified: "ksa_vat_einvoices_6y" as const,
+        pint_ae: "uae_tax_records_5y" as const,
+      }),
+    }),
+  }),
 ]);
 
 /**
  * Deliberately erased, with the reason, so nobody "completes the table" later (ADR-0329's rule for
  * the voice transients it named rather than omitted). Not read by anything — a comment would do —
- * except that a reader of the statutory set's two entries will immediately ask about these six:
+ * except that a reader of the statutory set's two billing entries will immediately ask about these six:
  *
  *   - `billing_events` — the billing engine's operational log (`kind`, `actor`, and an unbounded
  *     `payload` holding whatever a provider sent). The accounting record is the invoice and the
@@ -215,6 +274,12 @@ export const DELIBERATELY_ERASED_BILLING_TABLES: readonly string[] = Object.free
 export const RETAINED_SHARED_TABLES: readonly string[] = Object.freeze(
   [...PLATFORM_RECORD_TABLES, ...STATUTORY_RETENTION_TABLES.map((r) => r.table)].sort(),
 );
+
+/** A statutory table with its schema resolved, carrying its rule. */
+export type StatutoryTarget = SharedTableTarget & {
+  readonly obligation: RetentionObligation;
+  readonly obligationBy?: StatutoryObligationByColumn;
+};
 
 /** One table a deletion will empty, with the schema it lives in resolved. */
 export interface SharedTableTarget {
@@ -255,7 +320,7 @@ export interface SharedTablePartition {
   /** Left because it is the platform's record of the deletion. Silent in the proof. */
   readonly platformRecord: readonly SharedTableTarget[];
   /** Left because the law requires it. A named obligation **in** the proof. */
-  readonly statutory: readonly (SharedTableTarget & { readonly obligation: RetentionObligation })[];
+  readonly statutory: readonly StatutoryTarget[];
   /** Tenant-scoped and in neither set. Empty by construction; see the interface note. */
   readonly unclassified: readonly string[];
   /**
@@ -310,11 +375,12 @@ export function partitionSharedTables(
   const retainedNames = new Set(RETAINED_SHARED_TABLES);
   const platformRecordNames = new Set(PLATFORM_RECORD_TABLES);
   const obligations = new Map(STATUTORY_RETENTION_TABLES.map((r) => [r.table, r.obligation]));
+  const rules = new Map(STATUTORY_RETENTION_TABLES.map((r) => [r.table, r]));
   const tenantScoped: SharedTableTarget[] = [];
   const erasable: SharedTableTarget[] = [];
   const retained: SharedTableTarget[] = [];
   const platformRecord: SharedTableTarget[] = [];
-  const statutory: (SharedTableTarget & { readonly obligation: RetentionObligation })[] = [];
+  const statutory: StatutoryTarget[] = [];
   const unassignedRetention: string[] = [];
   const definitions = new Map<string, TableDefinition>();
   const seen = new Set<string>();
@@ -332,7 +398,10 @@ export function partitionSharedTables(
     retained.push(target);
     const obligation = obligations.get(table.name);
     if (platformRecordNames.has(table.name)) platformRecord.push(target);
-    if (obligation !== undefined) statutory.push({ ...target, obligation });
+    if (obligation !== undefined) {
+      const by = rules.get(table.name)?.obligationBy;
+      statutory.push({ ...target, obligation, ...(by !== undefined ? { obligationBy: by } : {}) });
+    }
     // A retention with no reason: neither set claims it, so the attestation would have no basis for
     // either claim. Unreachable while `retained` is the union of the two.
     if (obligation === undefined && !platformRecordNames.has(table.name)) {
@@ -950,6 +1019,15 @@ function deleteStatement(target: SharedTableTarget): string {
   );
 }
 
+/** The distinct values of a statutory table's obligation column among one tenant's rows. */
+function obligationColumnStatement(target: SharedTableTarget, by: StatutoryObligationByColumn): string {
+  const relation = `${quoteIdent(target.schema)}.${quoteIdent(target.table)}`;
+  return (
+    `SELECT DISTINCT ${quoteIdent(by.column)} AS v FROM ${relation}` +
+    ` WHERE ${quoteIdent(TENANT_SCOPE_COLUMN)} = $1::uuid`
+  );
+}
+
 function confirmStatement(target: SharedTableTarget): string {
   const relation = `${quoteIdent(target.schema)}.${quoteIdent(target.table)}`;
   return `SELECT count(*) AS n FROM ${relation} WHERE ${quoteIdent(TENANT_SCOPE_COLUMN)} = $1::uuid`;
@@ -1281,6 +1359,30 @@ export async function eraseSharedTablesWithin(
   // read and thrown away: the retained side of an attestation has no numeric field, by design.
   const statutoryRetained: StatutoryRetention[] = [];
   for (const target of partition.statutory) {
+    if (target.obligationBy !== undefined) {
+      // One entry per obligation the tenant's rows are actually under (ADR-0538): a UAE tenant's
+      // proof names the UAE rule and never the Saudi one, and a tenant holding both names both.
+      const result = await tx.query<{ readonly v: unknown }>(obligationColumnStatement(target, target.obligationBy), [tenantId]);
+      const found = new Set<RetentionObligation>();
+      // Read as text first and decided afterwards: a value the rule does not answer refuses the whole
+      // deletion, and that is a decision about the set of kinds the tenant holds, not about a row.
+      const values = result.rows.map((row) => (typeof row.v === "string" ? row.v : String(row.v)));
+      for (const value of values) {
+        const obligation = Object.prototype.hasOwnProperty.call(target.obligationBy.byValue, value)
+          ? target.obligationBy.byValue[value]
+          : undefined;
+        if (obligation === undefined) {
+          throw new Error(
+            `${target.qualified} holds a row whose ${target.obligationBy.column} names no retention obligation;` +
+              " the deletion is rolled back rather than naming another rule for it — add the value to that" +
+              " table's obligationBy in STATUTORY_RETENTION_TABLES",
+          );
+        }
+        found.add(obligation);
+      }
+      for (const obligation of [...found].sort()) statutoryRetained.push({ table: target.qualified, obligation });
+      continue;
+    }
     const result = await tx.query<{ readonly n: unknown }>(confirmStatement(target), [tenantId]);
     if (toInt(result.rows[0]?.n) > 0) {
       statutoryRetained.push({ table: target.qualified, obligation: target.obligation });
@@ -1348,7 +1450,8 @@ export function sharedTableRetention(erasure: SharedTableErasure): {
   const obligations = [...new Set(erasure.statutoryRetained.map((r) => r.obligation))].sort();
   return {
     obligations,
-    dataReference: [...erasure.statutoryRetained.map((r) => r.table)].sort().join(", "),
+    // Deduplicated: one table kept under two obligations (ADR-0538) is still one place to look.
+    dataReference: [...new Set(erasure.statutoryRetained.map((r) => r.table))].sort().join(", "),
   };
 }
 
@@ -1376,9 +1479,11 @@ export function sharedTableRetention(erasure: SharedTableErasure): {
  * `retained` attestation — the second obligation is not rejected, it was never written down. So the
  * proof would name one lawful basis for data held under two, with every digest verifying over it.
  * Quietly dropping a reason from a proof is the defect this whole module exists to prevent, so the
- * one shape that could do it throws instead. Unreachable with the current set, where both entries
- * are `tax_records_7y`; reachable the day a second obligation joins, which is exactly when nobody
- * will be looking.
+ * one shape that could do it throws instead. Reachable since ADR-0538 joined a second and third
+ * obligation (`meta.einvoice_documents`): a tenant holding platform invoices *and* e-invoices whose
+ * erasure destroyed nothing at all would be refused here. Every tenant the shipped stack provisions
+ * holds erasable rows (its settings at least), so the arm is not met in practice; closing it needs a
+ * plural `retained` in the signed contract, i.e. a new proof version (ADR-0538's open question 2).
  */
 export function sharedTableErasureAttestation(
   erasure: SharedTableErasure,

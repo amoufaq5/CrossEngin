@@ -196,6 +196,17 @@ export interface EinvoiceUnitCredentialUpdate {
   readonly productionTokenSealed: string | null;
 }
 
+/**
+ * What a renewal writes (ADR-0539): the new certificate, the key it was requested for and the new
+ * production CSID. Never the status and never the chain head — a renewal changes the unit's identity
+ * document, not its place in its own chain.
+ */
+export interface EinvoiceUnitRenewal {
+  readonly certificate: string;
+  readonly privateKeySealed: string;
+  readonly productionTokenSealed: string;
+}
+
 /** What issuing one document writes. The status starts `pending`; counters and stamps are the store's. */
 export interface EinvoiceDocumentInsert {
   readonly tenantId: string;
@@ -243,6 +254,7 @@ export type EinvoiceStorePort = Pick<
   | "getUnit"
   | "activeUnit"
   | "updateUnitCredentials"
+  | "renewUnitCredentials"
   | "issueOnChain"
   | "liveDocument"
   | "documentsForSource"
@@ -339,6 +351,38 @@ export class PostgresEinvoiceStore {
       );
       const row = result.rows[0];
       return row === undefined ? null : rowToUnit(row);
+    });
+  }
+
+  /**
+   * Renews a unit's production credentials under the same row lock issuing takes (ADR-0539), so no
+   * document is signed with the outgoing key while the renewal is in flight and none is signed with
+   * the incoming one before its certificate is stored. `renew` runs inside the lock and may call the
+   * authority; what it answers is written together with nothing else. `last_icv` and
+   * `last_invoice_hash` are not touched, so the next document chains from the last one issued under
+   * the previous certificate.
+   */
+  async renewUnitCredentials(
+    tenantId: string,
+    unitId: string,
+    renew: (unit: EinvoiceUnit) => Promise<EinvoiceUnitRenewal>,
+  ): Promise<EinvoiceUnit> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const locked = await tx.query<EinvoiceUnitRow>(
+        `SELECT ${UNIT_COLUMNS} FROM ${this.units} WHERE tenant_id = $1 AND unit_id = $2 FOR UPDATE`,
+        [tenantId, unitId],
+      );
+      const lockedRow = locked.rows[0];
+      if (lockedRow === undefined) throw new Error(`e-invoicing unit ${unitId} does not exist`);
+      const next = await renew(rowToUnit(lockedRow));
+      const result = await tx.query<EinvoiceUnitRow>(
+        `UPDATE ${this.units} SET certificate = $3, private_key_sealed = $4, production_token_sealed = $5,` +
+          ` updated_at = now() WHERE tenant_id = $1 AND unit_id = $2 RETURNING ${UNIT_COLUMNS}`,
+        [tenantId, unitId, next.certificate, next.privateKeySealed, next.productionTokenSealed],
+      );
+      const row = result.rows[0];
+      if (row === undefined) throw new Error("the renewal update returned no row");
+      return rowToUnit(row);
     });
   }
 

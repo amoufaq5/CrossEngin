@@ -3,7 +3,13 @@ import { PostgresSettingsStore } from "@crossengin/operate-runtime-pg";
 
 import type { FetchLike } from "./einvoice-clients.js";
 import { EinvoiceRefused } from "./einvoice-mapping.js";
-import { EINVOICE_ENVIRONMENTS, resolveEinvoiceSecret, type EinvoiceEnvironment } from "./einvoice-model.js";
+import {
+  EINVOICE_CERTIFICATE_WARN_DAYS,
+  EINVOICE_ENVIRONMENTS,
+  einvoiceCertificateStanding,
+  resolveEinvoiceSecret,
+  type EinvoiceEnvironment,
+} from "./einvoice-model.js";
 import { EinvoiceService } from "./einvoice-service.js";
 import { PostgresEinvoiceStore } from "./einvoice-store.js";
 
@@ -12,7 +18,8 @@ import { PostgresEinvoiceStore } from "./einvoice-store.js";
  *
  *   onboard-zatca   key, CSR, compliance CSID (OTP from ZATCA_OTP), compliance checks, production CSID
  *   register-asp    a UAE unit: the ASP's endpoint, with its token from EINVOICE_ASP_TOKEN
- *   status          the tenant's active unit and its chain head
+ *   renew-zatca     a renewed production CSID for the active Saudi unit (OTP from ZATCA_OTP), ADR-0539
+ *   status          the tenant's active unit, its chain head and when its certificate expires
  *   submit-pending  submit the tenant's pending documents now, as the scheduled job would
  *
  * Every secret comes from the environment and never from argv (ADR-0301): `EINVOICE_SECRET` seals what
@@ -29,7 +36,12 @@ actions:
                   (ZATCA_OTP: the one-time password from the FATOORA portal)
   register-asp    --unit <id> --environment sandbox|simulation|production --endpoint <url>
                   (EINVOICE_ASP_TOKEN: the accredited service provider's API token)
-  status
+  renew-zatca     --common-name <cn> --branch <name or TIN> --invoice-types 1100|1000|0100
+                  --location <national short address> --industry <business category>
+                  [--serial <the unit's EGS serial>]
+                  renews the active Saudi unit's production CSID with a new key; the chain continues
+                  (ZATCA_OTP: a fresh one-time password from the FATOORA portal)
+  status          [--warn-days <n>]  exits 1 when the certificate expires within n days (default 30)
   submit-pending
 
 common: --schema <meta schema> --format human|json
@@ -39,7 +51,7 @@ env:    EINVOICE_SECRET (required), PG* connection variables
 export class EinvoiceCommandUsage extends Error {}
 
 export interface EinvoiceCommandOptions {
-  readonly action: "onboard-zatca" | "register-asp" | "status" | "submit-pending";
+  readonly action: "onboard-zatca" | "register-asp" | "renew-zatca" | "status" | "submit-pending";
   readonly tenantId: string;
   readonly unitId: string | null;
   readonly environment: EinvoiceEnvironment | null;
@@ -52,6 +64,7 @@ export interface EinvoiceCommandOptions {
   readonly industry: string | null;
   readonly schema: string | null;
   readonly format: "human" | "json";
+  readonly warnDays: number;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -69,7 +82,7 @@ export function isAcceptableEinvoiceEndpoint(url: string): boolean {
 
 export function parseEinvoiceArgs(argv: readonly string[]): EinvoiceCommandOptions {
   const action = argv[0];
-  if (action !== "onboard-zatca" && action !== "register-asp" && action !== "status" && action !== "submit-pending") {
+  if (action !== "onboard-zatca" && action !== "register-asp" && action !== "renew-zatca" && action !== "status" && action !== "submit-pending") {
     throw new EinvoiceCommandUsage(`unknown einvoice action ${JSON.stringify(action ?? "")}`);
   }
   const values = new Map<string, string>();
@@ -77,7 +90,7 @@ export function parseEinvoiceArgs(argv: readonly string[]): EinvoiceCommandOptio
     const flag = argv[i] ?? "";
     const value = argv[i + 1];
     if (!flag.startsWith("--") || value === undefined) throw new EinvoiceCommandUsage(`expected --flag value, got ${JSON.stringify(flag)}`);
-    const known = ["--tenant", "--unit", "--environment", "--endpoint", "--common-name", "--serial", "--branch", "--invoice-types", "--location", "--industry", "--schema", "--format"];
+    const known = ["--tenant", "--unit", "--environment", "--endpoint", "--common-name", "--serial", "--branch", "--invoice-types", "--location", "--industry", "--schema", "--format", "--warn-days"];
     if (!known.includes(flag)) throw new EinvoiceCommandUsage(`unknown argument: ${flag}`);
     values.set(flag, value);
   }
@@ -89,6 +102,9 @@ export function parseEinvoiceArgs(argv: readonly string[]): EinvoiceCommandOptio
   }
   const format = values.get("--format") ?? "human";
   if (format !== "human" && format !== "json") throw new EinvoiceCommandUsage("--format must be human or json");
+  const warnRaw = values.get("--warn-days");
+  const warnDays = warnRaw === undefined ? EINVOICE_CERTIFICATE_WARN_DAYS : Number(warnRaw);
+  if (!Number.isInteger(warnDays) || warnDays < 1 || warnDays > 3650) throw new EinvoiceCommandUsage("--warn-days must be a whole number of days, 1 to 3650");
   const opts: EinvoiceCommandOptions = {
     action,
     tenantId: tenantId.toLowerCase(),
@@ -103,6 +119,7 @@ export function parseEinvoiceArgs(argv: readonly string[]): EinvoiceCommandOptio
     industry: values.get("--industry") ?? null,
     schema: values.get("--schema") ?? null,
     format,
+    warnDays,
   };
   if (action === "onboard-zatca" || action === "register-asp") {
     const required: [string, string | null][] = [
@@ -117,6 +134,21 @@ export function parseEinvoiceArgs(argv: readonly string[]): EinvoiceCommandOptio
     if (missing.length > 0) throw new EinvoiceCommandUsage(`${action} needs ${missing.join(", ")}`);
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(opts.unitId!)) throw new EinvoiceCommandUsage("--unit must be lowercase letters, digits and hyphens");
     if (!isAcceptableEinvoiceEndpoint(opts.endpoint!)) throw new EinvoiceCommandUsage("--endpoint must be an https URL (http only to a loopback host)");
+  }
+  if (action === "renew-zatca") {
+    // The unit, its environment and its endpoint are the active unit's own: a renewal names the same
+    // device on the same portal, so those flags would only be a way to get them wrong.
+    for (const flag of ["--unit", "--environment", "--endpoint"]) {
+      if (values.has(flag)) throw new EinvoiceCommandUsage(`renew-zatca renews the active unit; ${flag} is not taken`);
+    }
+    const required: [string, string | null][] = [
+      ["--common-name", opts.commonName],
+      ["--branch", opts.branch],
+      ["--location", opts.location],
+      ["--industry", opts.industry],
+    ];
+    const missing = required.filter(([, v]) => v === null).map(([f]) => f);
+    if (missing.length > 0) throw new EinvoiceCommandUsage(`renew-zatca needs ${missing.join(", ")}`);
   }
   return opts;
 }
@@ -159,11 +191,28 @@ export async function einvoiceCommand(argv: readonly string[], io: EinvoiceComma
     const service = new EinvoiceService({ store, secret: secret.secret, fetch: io.fetch ?? ((url, init) => fetch(url, init)) });
     if (opts.action === "status") {
       const unit = await store.activeUnit(opts.tenantId);
+      const standing = unit === null ? null : einvoiceCertificateStanding(unit.certificate, new Date(), opts.warnDays);
+      const certificateLine =
+        standing === null
+          ? ""
+          : standing.state === "valid"
+            ? `\n  certificate valid until ${standing.notAfter} (${standing.daysLeft.toString()} days)`
+            : standing.state === "expiring"
+              ? `\n  WARNING: the certificate expires ${standing.notAfter}, in ${standing.daysLeft.toString()} day(s); renew it with 'operate-server einvoice renew-zatca' before then`
+              : `\n  WARNING: the certificate expired ${standing.notAfter}; nothing can be signed or submitted until it is renewed ('operate-server einvoice renew-zatca')`;
       out(
-        unit === null ? { unit: null } : { unit: { unitId: unit.unitId, jurisdiction: unit.jurisdiction, environment: unit.environment, status: unit.status, lastIcv: unit.lastIcv } },
-        unit === null ? "no active e-invoicing unit" : `unit ${unit.unitId}: ${unit.jurisdiction} ${unit.environment}, ${unit.status}, last ICV ${unit.lastIcv.toString()}`,
+        unit === null
+          ? { unit: null }
+          : {
+              unit: { unitId: unit.unitId, jurisdiction: unit.jurisdiction, environment: unit.environment, status: unit.status, lastIcv: unit.lastIcv },
+              certificate: standing,
+            },
+        unit === null
+          ? "no active e-invoicing unit"
+          : `unit ${unit.unitId}: ${unit.jurisdiction} ${unit.environment}, ${unit.status}, last ICV ${unit.lastIcv.toString()}${certificateLine}`,
       );
-      return 0;
+      // Non-zero when the certificate needs attention, so a cron job running `status` is an alarm.
+      return standing !== null && standing.state !== "valid" ? 1 : 0;
     }
     if (opts.action === "submit-pending") {
       const r = await service.submitPending(opts.tenantId);
@@ -193,6 +242,37 @@ export async function einvoiceCommand(argv: readonly string[], io: EinvoiceComma
       return 2;
     }
     const settings = await new PostgresSettingsStore(conn, opts.schema ?? undefined).get(opts.tenantId);
+    if (opts.action === "renew-zatca") {
+      const renewed = await service.renewZatcaUnit({
+        tenantId: opts.tenantId,
+        otp,
+        settings,
+        csr: {
+          commonName: opts.commonName!,
+          ...(opts.serial !== null ? { serialNumber: opts.serial } : {}),
+          organizationUnit: opts.branch!,
+          invoiceTypes: opts.invoiceTypes,
+          location: opts.location!,
+          industry: opts.industry!,
+        },
+      });
+      out(
+        {
+          unit: { unitId: renewed.unit.unitId, status: renewed.unit.status, lastIcv: renewed.unit.lastIcv },
+          previous: renewed.previous,
+          current: renewed.current,
+          pendingUnderOldCertificate: renewed.pendingUnderOldCertificate,
+        },
+        [
+          `unit ${renewed.unit.unitId}: production CSID renewed; certificate valid until ${renewed.current?.notAfter ?? "(unreadable)"}`,
+          `  the chain continues from ICV ${renewed.unit.lastIcv.toString()}`,
+          ...(renewed.pendingUnderOldCertificate > 0
+            ? [`  ${renewed.pendingUnderOldCertificate.toString()} pending document(s) signed under the expired certificate will be submitted with the renewed CSID`]
+            : []),
+        ].join("\n"),
+      );
+      return 0;
+    }
     const result = await service.onboardZatcaUnit({
       tenantId: opts.tenantId,
       unitId: opts.unitId!,

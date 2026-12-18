@@ -4,10 +4,11 @@ import type { SettingsStore, WriteGuard } from "@crossengin/operate-runtime";
 import type { AmbientTransactions } from "./ambient-transaction.js";
 import { buildEinvoiceRejectionDispatch, type NoticeRecorder } from "./automation-notices.js";
 import { einvoiceGuard } from "./einvoice-guard.js";
-import { resolveEinvoiceSecret } from "./einvoice-model.js";
+import { EINVOICE_CERTIFICATE_WARN_DAYS, einvoiceCertificateStanding, resolveEinvoiceSecret } from "./einvoice-model.js";
 import type { EinvoiceRoutesWiring } from "./einvoice-routes.js";
 import { EinvoiceService } from "./einvoice-service.js";
-import { PostgresEinvoiceStore } from "./einvoice-store.js";
+import { PostgresEinvoiceStore, type EinvoiceStorePort } from "./einvoice-store.js";
+import { PostgresTenantSource } from "./scheduler.js";
 
 /**
  * What `--einvoicing` builds (ADR-0530, ADR-0531), kept out of `node.ts` so the serving binary's
@@ -40,6 +41,8 @@ export function buildEinvoicing(input: {
   readonly ambient: AmbientTransactions | undefined;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly log?: { info(msg: string): void; warn(msg: string): void; error(msg: string): void };
+  /** Whether to survey every tenant's unit certificate at boot (ADR-0539); default true. */
+  readonly surveyCertificates?: boolean;
 }): EinvoicingWiring {
   const log = input.log ?? console;
   if (input.conn === undefined) throw new EinvoicingRefused("a Postgres store is required");
@@ -62,6 +65,23 @@ export function buildEinvoicing(input: {
       });
     },
   });
+  // Said at boot rather than discovered as a refused submission (ADR-0539): a certificate's expiry is
+  // known months ahead, and the one thing that cures it needs a fresh OTP from the portal. In the
+  // background, so a deployment with many tenants does not wait for it to listen.
+  if (input.surveyCertificates !== false) {
+    void surveyEinvoiceCertificates({
+      // Every tenant not retired: a suspended or archived tenant's unit still expires, and a renewal is
+      // easier before a reinstatement than after it.
+      tenantIds: () =>
+        new PostgresTenantSource(input.conn!, {
+          ...input.schemaOpt,
+          statuses: ["active", "suspended", "archived", "pending_deletion"],
+        }).activeTenantIds(),
+      store,
+      now: new Date(),
+      log,
+    });
+  }
   log.info(
     "[einvoicing] on: invoices of a tenant with an active unit are sent only once their e-invoice allows it; " +
       "onboard a unit with 'operate-server einvoice onboard-zatca' (Saudi Arabia) or 'register-asp' (UAE)",
@@ -72,4 +92,79 @@ export function buildEinvoicing(input: {
     guard: einvoiceGuard(store, () => input.ambient?.current()),
     routes: { store, service, settings: input.settings },
   };
+}
+
+/** Most tenants the boot survey reads; a deployment past it is told the survey stopped there. */
+export const EINVOICE_CERTIFICATE_SURVEY_CEILING = 5000;
+
+export interface EinvoiceCertificateSurvey {
+  readonly examined: number;
+  readonly units: number;
+  readonly expiring: number;
+  readonly expired: number;
+  readonly unreadable: number;
+  readonly truncated: boolean;
+}
+
+/**
+ * Reads each tenant's active unit and names every certificate that has expired or expires within
+ * {@link EINVOICE_CERTIFICATE_WARN_DAYS} days (ADR-0539). Reports and never refuses: an expiring
+ * certificate still signs today, and refusing to boot would take e-invoicing away from every other
+ * tenant for one tenant's renewal. A read that fails is counted and named, never read as "no unit".
+ */
+export async function surveyEinvoiceCertificates(input: {
+  readonly tenantIds: () => Promise<readonly string[]>;
+  readonly store: Pick<EinvoiceStorePort, "activeUnit">;
+  readonly now: Date;
+  readonly warnDays?: number;
+  readonly log: { info(msg: string): void; warn(msg: string): void; error(msg: string): void };
+}): Promise<EinvoiceCertificateSurvey | null> {
+  const warnDays = input.warnDays ?? EINVOICE_CERTIFICATE_WARN_DAYS;
+  let ids: readonly string[];
+  try {
+    ids = await input.tenantIds();
+  } catch (err) {
+    input.log.error(`[einvoicing] the certificate survey could not list tenants: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+  const truncated = ids.length > EINVOICE_CERTIFICATE_SURVEY_CEILING;
+  const examined = ids.slice(0, EINVOICE_CERTIFICATE_SURVEY_CEILING);
+  let units = 0;
+  let expiring = 0;
+  let expired = 0;
+  let unreadable = 0;
+  for (const tenantId of examined) {
+    let unit;
+    try {
+      unit = await input.store.activeUnit(tenantId);
+    } catch (err) {
+      unreadable += 1;
+      input.log.error(`[einvoicing] tenant ${tenantId}: the e-invoicing unit could not be read: ${err instanceof Error ? err.message : String(err)}`);
+      continue;
+    }
+    if (unit === null) continue;
+    const standing = einvoiceCertificateStanding(unit.certificate, input.now, warnDays);
+    if (standing === null) continue;
+    units += 1;
+    if (standing.state === "expired") {
+      expired += 1;
+      input.log.warn(
+        `[einvoicing] tenant ${tenantId}: unit ${unit.unitId}'s certificate expired ${standing.notAfter}; nothing it signs can be submitted. ` +
+          "Renew it: 'operate-server einvoice renew-zatca' with a new OTP from the FATOORA portal",
+      );
+    } else if (standing.state === "expiring") {
+      expiring += 1;
+      input.log.warn(
+        `[einvoicing] tenant ${tenantId}: unit ${unit.unitId}'s certificate expires ${standing.notAfter}, in ${standing.daysLeft.toString()} day(s). ` +
+          "Renew it before then: 'operate-server einvoice renew-zatca' with a new OTP from the FATOORA portal",
+      );
+    }
+  }
+  input.log.info(
+    `[einvoicing] certificates: ${units.toString()} unit certificate(s) across ${examined.length.toString()} tenant(s); ` +
+      `${expired.toString()} expired, ${expiring.toString()} expiring within ${warnDays.toString()} days` +
+      (unreadable > 0 ? `, ${unreadable.toString()} tenant(s) unreadable` : "") +
+      (truncated ? `; stopped at ${EINVOICE_CERTIFICATE_SURVEY_CEILING.toString()} tenants — run 'operate-server einvoice status' per tenant for the rest` : ""),
+  );
+  return { examined: examined.length, units, expiring, expired, unreadable, truncated };
 }
