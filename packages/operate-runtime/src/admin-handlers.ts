@@ -2,6 +2,8 @@ import type { RoleName } from "@crossengin/auth";
 import { getHeader, type ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 
+import type { OpenApiRouteRefusal } from "./openapi.js";
+
 import { TenantSettingsSchema, settingsRevision, type SettingsStore } from "./settings.js";
 import type { EntityStore } from "./store.js";
 import { resolveTaxJurisdiction } from "./tax-determination.js";
@@ -32,10 +34,10 @@ export function settingsEtag(revision: string): string {
 }
 
 /**
- * What a `PUT`'s `If-Match` asks for (RFC 9110 §13.1.1): `null` with no header (an unconditional
- * replacement, which is what `PUT` has always been here and what a script written against it sends),
- * `"any"` for `*`, the revisions it names, or `"malformed"`. A weak tag (`W/"…"`) never matches,
- * because `If-Match` uses the strong comparison and this server issues no weak tags.
+ * What a `PUT`'s `If-Match` asks for (RFC 9110 §13.1.1): `null` with no header (refused 428 since
+ * ADR-0553 — see {@link buildAdminSettingsUpdateHandler}), `"any"` for `*`, the revisions it names, or
+ * `"malformed"`. A weak tag (`W/"…"`) never matches, because `If-Match` uses the strong comparison and
+ * this server issues no weak tags.
  */
 export function parseIfMatch(header: string | null): null | "any" | "malformed" | readonly string[] {
   if (header === null) return null;
@@ -75,6 +77,31 @@ export function buildAdminSettingsUpdateHandler(ctx: AdminContext): Handler {
     const tenantId = authorize(ctx, principal);
     if (tenantId === null) return json(401, { error: "tenant_required" });
     if (tenantId === "") return json(403, { error: "forbidden", detail: "admin role required" });
+    // `PUT` replaces the whole document, so a save from a page loaded before someone else's change —
+    // another administrator's, or the starter chart filling the finance account codes (ADR-0465) —
+    // would erase that change without anyone being told. The caller says which document its body
+    // replaces, in `If-Match`, and is told instead (412) when that is not the document stored now
+    // (ADR-0546). Since ADR-0553 saying it is required: a `PUT` with no `If-Match` is 428 and writes
+    // nothing, because a body built from no read at all is the blind overwrite this exists to stop —
+    // the caller that genuinely means "replace whatever is there" says so with `If-Match: *`. Checked
+    // before the body, so a script missing the header learns that first rather than after fixing a
+    // body the server would still not write.
+    const precondition = parseIfMatch(getHeader(request, "if-match"));
+    if (precondition === null) {
+      return json(428, {
+        error: "if_match_required",
+        detail:
+          "PUT /v1/admin/settings replaces the whole settings document, so it must say which document it " +
+          'replaces: send If-Match with the ETag GET /v1/admin/settings served, or If-Match: "*" to replace ' +
+          "whatever is stored now; nothing was saved",
+      });
+    }
+    if (precondition === "malformed") {
+      return json(400, {
+        error: "invalid_if_match",
+        detail: 'If-Match must be "*" or one or more quoted revisions as GET /v1/admin/settings served them in ETag',
+      });
+    }
     const parsed = TenantSettingsSchema.safeParse(parsedBody ?? {});
     if (!parsed.success) {
       return json(400, { error: "invalid_settings", detail: parsed.error.issues });
@@ -95,19 +122,7 @@ export function buildAdminSettingsUpdateHandler(ctx: AdminContext): Handler {
       }
     }
     const updatedBy = principal?.principalId ?? null;
-    // `PUT` replaces the whole document, so a save from a page loaded before someone else's change —
-    // another administrator's, or the starter chart filling the finance account codes (ADR-0465) —
-    // would erase that change without anyone being told. A caller that sends the revision it read in
-    // `If-Match` is told instead (412) and nothing is written (ADR-0546). The console always sends
-    // it; a caller that sends none keeps the unconditional replacement `PUT` has always been.
-    const precondition = parseIfMatch(getHeader(request, "if-match"));
-    if (precondition === "malformed") {
-      return json(400, {
-        error: "invalid_if_match",
-        detail: 'If-Match must be "*" or one or more quoted revisions as GET /v1/admin/settings served them in ETag',
-      });
-    }
-    if (precondition === null || precondition === "any") {
+    if (precondition === "any") {
       const written = await ctx.settingsStore.put(tenantId, parsed.data, updatedBy);
       return json(200, written, { etag: settingsEtag(settingsRevision(written)) });
     }
@@ -129,4 +144,56 @@ export function buildAdminSettingsUpdateHandler(ctx: AdminContext): Handler {
     }
     return json(200, outcome.settings, { etag: settingsEtag(outcome.revision) });
   };
+}
+
+/** The settings write's operation id, which the API description keys its refusals by. */
+export const ADMIN_SETTINGS_UPDATE_OPERATION_ID = "admin.settings.update";
+
+/**
+ * The refusals `PUT /v1/admin/settings` answers beyond the 401 and 403 every operation declares, for
+ * the API description (ADR-0553). Declared here, beside the handler that writes each code, so the
+ * document names what the route answers rather than describing it by its denials alone. The 422 is
+ * declared only where the handler can produce it — where the manifest has jurisdictions to check.
+ */
+export function adminSettingsUpdateRefusals(input: {
+  readonly jurisdictionsChecked: boolean;
+}): readonly OpenApiRouteRefusal[] {
+  return [
+    {
+      status: "428",
+      code: "if_match_required",
+      sentence:
+        "The request carried no `If-Match`. A save replaces the whole document, so it must name the " +
+        "revision it replaces — the `ETag` GET served — or `*` to replace whatever is stored; nothing was saved.",
+    },
+    {
+      status: "400",
+      code: "invalid_if_match",
+      sentence: "`If-Match` is neither `*` nor quoted revisions as GET served them; nothing was saved.",
+    },
+    {
+      status: "400",
+      code: "invalid_settings",
+      sentence: "The body is not a valid settings document; `detail` lists the issues and nothing was saved.",
+      properties: { detail: { type: "array", items: { type: "object" } } },
+    },
+    {
+      status: "412",
+      code: "settings_changed",
+      sentence:
+        "The settings changed after the revision `If-Match` names was read; nothing was saved. Reload, " +
+        "re-apply the change and save with the new `ETag`.",
+      properties: { currentRevision: { type: "string" } },
+    },
+    ...(input.jurisdictionsChecked
+      ? [
+          {
+            status: "422",
+            code: "tax_jurisdiction_unresolved",
+            sentence:
+              "`finance.defaultTaxJurisdiction` names no single active tax jurisdiction in this tenant; nothing was saved.",
+          } satisfies OpenApiRouteRefusal,
+        ]
+      : []),
+  ];
 }

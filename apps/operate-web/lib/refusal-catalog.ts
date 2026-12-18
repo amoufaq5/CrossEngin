@@ -538,6 +538,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Reload the page, make your changes again and save.",
   ),
   "invalid_if_match": badInput("The save named the settings version it was based on in a form the server does not accept."),
+  "if_match_required": e(
+    "The save did not say which version of the settings it replaces, so nothing was saved — saving the whole document blindly could erase a change someone else made.",
+    "Load the settings first and send the ETag you were given in If-Match, or send If-Match: * to replace whatever is stored now.",
+  ),
   "invalid_request": badInput("The request was not in the expected form."),
   "billing_portal_unavailable": unavailable("The billing provider"),
   "no_billing_customer": e("This workspace has no billing account yet.", `Ask ${OPERATOR} to set up billing.`),

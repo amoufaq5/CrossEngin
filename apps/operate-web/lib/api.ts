@@ -190,8 +190,10 @@ export async function getSettings(): Promise<LoadedSettings> {
 }
 
 /**
- * Replaces the settings document, conditionally on `etag` when one was read: a 412
- * `settings_changed` means the document changed since and nothing was written.
+ * Replaces the settings document, conditionally on `etag`: a 412 `settings_changed` means the
+ * document changed since and nothing was written. The server requires the condition (ADR-0553), so
+ * a `null` tag — a load whose response carried none — is answered 428 `if_match_required` rather
+ * than replacing blindly; the page always saves from a load, so it always has one to send.
  */
 export async function putSettings(settings: Record<string, unknown>, etag: string | null): Promise<LoadedSettings> {
   const res = await fetch("/api/v1/admin/settings", {

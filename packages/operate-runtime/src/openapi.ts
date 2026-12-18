@@ -146,12 +146,17 @@ export interface OpenApiEmitInput {
 }
 
 /**
- * The statuses a declared route refusal may carry. Each composes into an entry this emitter already
- * builds — the 403 beside the role refusal, the 503 beside the route's own and the gateway's — so a
- * declared refusal names its code without replacing a producer the entry already admits. A further
- * status is a member here and a branch in the emitter, which is the point of the union.
+ * The statuses a declared route refusal may carry. The 403 and 503 compose into an entry this
+ * emitter already builds — beside the role refusal, and beside the route's own and the gateway's —
+ * so a declared refusal names its code without replacing a producer the entry already admits. The
+ * 400, 412, 422 and 428 (ADR-0553) are entries only a declaration builds: the 400 beside the
+ * gateway's own (a weak-TLS or missing-idempotency-key problem), the other three alone, since only
+ * the route's handler answers them. A declaration on a status the route's `RouteSpec` already
+ * describes (a list route's 400, an entity write's 422) is refused as `declared_refusal_conflict`,
+ * because one entry would then need two descriptions. A further status is a member here and a
+ * branch in the emitter, which is the point of the union.
  */
-export const OPENAPI_ROUTE_REFUSAL_STATUSES = ["403", "503"] as const;
+export const OPENAPI_ROUTE_REFUSAL_STATUSES = ["400", "403", "412", "422", "428", "503"] as const;
 export type OpenApiRouteRefusalStatus = (typeof OPENAPI_ROUTE_REFUSAL_STATUSES)[number];
 
 /**
@@ -219,7 +224,9 @@ const routeRefusalSchema = (refusal: OpenApiRouteRefusal): JsonSchema => {
       detail: { type: "string" },
       ...extra,
     },
-    required: ["error", "detail", ...Object.keys(extra)],
+    // De-duplicated: a declaration may restate `detail` (an `invalid_settings` body carries the
+    // validation issues there, not a sentence), and `required` must list each name once.
+    required: [...new Set(["error", "detail", ...Object.keys(extra)])],
   };
 };
 
@@ -729,6 +736,26 @@ const GATEWAY_UNAVAILABLE_ARM: ResponseArm = {
  * `503 application/json` while its entry admitted only the tenant gate's `application/problem+json`.
  * The residency arm already admits this shape, so it is added only where that arm is absent.
  */
+/**
+ * The gateway answers a 400 of its own on any route — a TLS version it refuses, a mutating request
+ * missing a required `Idempotency-Key` — as an RFC 9457 problem, so a declared 400 entry admits it.
+ */
+const GATEWAY_BAD_REQUEST_ARM: ResponseArm = {
+  key: "",
+  sentence:
+    "The gateway pipeline can also answer a 400 of its own as an RFC 9457 problem; `type` says which.",
+  problem: ["Problem"],
+  json: [],
+};
+
+/** The response-component prefix for each status only a declaration builds. */
+const DECLARED_STATUS_RESPONSE_PREFIX = {
+  "400": "BadRequest",
+  "412": "PreconditionFailed",
+  "422": "Unprocessable",
+  "428": "PreconditionRequired",
+} as const satisfies Readonly<Record<Exclude<OpenApiRouteRefusalStatus, "403" | "503">, string>>;
+
 const ROUTE_OWN_UNAVAILABLE_ARM: ResponseArm = {
   key: "OrRouteOwn",
   sentence:
@@ -1063,6 +1090,31 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
   const traits: readonly Trait[] = input.manifest.traits ?? [];
   const entities: readonly Entity[] = input.manifest.entities ?? [];
   const specByOperation = new Map(input.routeSpecs.map((s) => [s.operationId, s]));
+  // A declared refusal on a status the route's own spec already describes would need one entry to
+  // carry two descriptions — refused, as a conflicting declaration is above.
+  for (const [operationId, refusals] of input.routeRefusals) {
+    const spec = specByOperation.get(operationId);
+    if (spec === undefined) continue;
+    const taken = new Set<string>([
+      ...(spec.action === "list" ? ["400"] : []),
+      ...(ACTION_HANDLER_REFUSALS[spec.action].unprocessable.length > 0 || ACTION_HANDLER_REFUSALS[spec.action].checked
+        ? ["422"]
+        : []),
+    ]);
+    const clash = refusals.find((r) => taken.has(r.status));
+    if (clash !== undefined) {
+      return {
+        document: null,
+        refused: {
+          kind: "declared_refusal_conflict",
+          detail:
+            `the route declares the refusal \`${clash.code}\` at ${clash.status}, a status its route spec ` +
+            `already describes, and one entry carries one description`,
+          operationIds: [operationId],
+        },
+      };
+    }
+  }
   const schemas: Record<string, JsonSchema> = {
     Problem: problemSchema,
     HandlerError: handlerErrorSchema,
@@ -1211,6 +1263,18 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
           actionRefusalArm("422", spec.action, refusals.unprocessable, checks),
         ]);
       }
+    }
+
+    // The statuses only a declaration builds (ADR-0553). Named after their codes, so two routes
+    // declaring the same set share one component.
+    for (const status of ["400", "412", "422", "428"] as const) {
+      const arms = declaredArms(status);
+      if (arms.length === 0) continue;
+      const withGateway = status === "400" ? [...arms, GATEWAY_BAD_REQUEST_ARM] : arms;
+      responses[status] = useResponse(
+        `${DECLARED_STATUS_RESPONSE_PREFIX[status]}${arms.map((a) => a.key).join("")}`,
+        withGateway,
+      );
     }
 
     if (input.residency !== null) responses["421"] = responseRef(RESIDENCY_MISDIRECTED_RESPONSE);

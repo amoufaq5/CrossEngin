@@ -515,6 +515,10 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
     "أعد تحميل الصفحة وأدخل تغييراتك مجددًا ثم احفظ.",
   ),
   "invalid_if_match": badInput("حدّد الحفظ نسخة الإعدادات التي بُني عليها بصيغة لا يقبلها الخادم."),
+  "if_match_required": e(
+    "لم يحدّد الحفظ نسخة الإعدادات التي يستبدلها، فلم يُحفظ شيء؛ فحفظ المستند كاملًا دون ذلك قد يمحو تغييرًا أجراه شخص آخر.",
+    "حمّل الإعدادات أولًا وأرسل قيمة ETag التي تلقيتها في الترويسة If-Match، أو أرسل If-Match: * لاستبدال ما هو محفوظ الآن.",
+  ),
   "invalid_request": badInput("لم يكن الطلب بالشكل المتوقع."),
   "billing_portal_unavailable": unavailable("مزوّد الفوترة"),
   "no_billing_customer": e("ليس لمساحة العمل هذه حساب فوترة بعد.", `اطلب من ${OPERATOR} إعداد الفوترة.`),

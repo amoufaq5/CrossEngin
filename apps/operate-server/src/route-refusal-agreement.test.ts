@@ -4,6 +4,7 @@ import {
   SHARED_AI_ROUTE_REFUSALS,
   UNUSUAL_ENTRIES_NARRATIVE_REFUSALS,
   UNUSUAL_ENTRIES_REFUSALS,
+  adminSettingsUpdateRefusals,
   type OpenApiRouteRefusal,
 } from "@crossengin/operate-runtime";
 import { describe, expect, it } from "vitest";
@@ -28,6 +29,8 @@ const DECLARATIONS: Readonly<Record<string, readonly OpenApiRouteRefusal[]>> = {
   unusualEntriesNarrative: UNUSUAL_ENTRIES_NARRATIVE_REFUSALS,
   billExtraction: BILL_EXTRACTION_REFUSALS,
   designNarrative: DESIGN_NARRATIVE_REFUSALS,
+  // The 422 is the wider of the two declarations, so it is the one read (ADR-0553).
+  settingsUpdate: adminSettingsUpdateRefusals({ jurisdictionsChecked: true }),
 };
 
 describe("route-level refusal declarations agree", () => {

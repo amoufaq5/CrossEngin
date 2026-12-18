@@ -1196,7 +1196,8 @@ with a credit note (Document type *Credit note*, *Credit note of* the original, 
 kept pending and retried every 15 minutes by the `erp-core-einvoice-submission` job (on with
 `--workflow-workers --schedule-ms … --schedule-all-tenants`, as in the shipped compose).
 
-Before the first invoice, fill **Settings → E-invoicing** (`einvoicing` in `PUT /v1/admin/settings`):
+Before the first invoice, fill **Settings → E-invoicing** (`einvoicing` in `PUT /v1/admin/settings`,
+which needs `If-Match` — see the ADR-0553 upgrade note):
 the legal name (`company.legalName`), VAT number, and the address ZATCA or the FTA requires — for
 Saudi Arabia the CRN (or other registration), street, 4-digit building number, district, city and
 5-digit postal code; for the UAE the trade licence and its issuing authority, emirate and IBAN.
@@ -1717,8 +1718,8 @@ posted remittance always has its undo; the `[tax-remittance]` boot line says whi
   an index on `remittance_entry_number`). `--store pg` needs nothing.
 - **Nothing changes for an existing tenant until its admin sets the mode.** The setting is
   `finance.taxRemittancePosting` (Settings → Finance & tax → Tax return remittance, or
-  `PUT /v1/admin/settings`): absent or `manual_journal` posts nothing, which is how every return
-  behaved before; `on_mark_paid` posts. Only a **new** workspace, created by approving an access
+  `PUT /v1/admin/settings` with `If-Match`): absent or `manual_journal` posts nothing, which is how
+  every return behaved before; `on_mark_paid` posts. Only a **new** workspace, created by approving an access
   request, can get `on_mark_paid` without its admin: the approval's starter chart sets it when the
   workspace declares a default currency and holds no filed or amended return and no paid return
   without a recorded remittance. The console's *Create starter chart of accounts* on an existing
@@ -1935,20 +1936,42 @@ yen for JPY. The 53 money fields of the packs widen from `decimal(p, 2)` to `dec
   narrow a column, and narrowing it by hand is lossy once a fils is stored, so take a dump before
   upgrading.
 
-### Upgrading to corrected collection paths and conditional settings saves (ADR-0546)
+### Upgrading to corrected collection paths and conditional settings saves (ADR-0546, ADR-0553)
 
-Nothing to run. Five collections are now served under their correct English plural and still
-answer at the old spelling, as a deprecated alias of the same operation (same handler, grants and
-audit), with a `Deprecation` header on every success: `/v1/currencies` (was `/v1/currencys`),
+Nothing to run on the server; a script that writes settings must change (below). Five collections
+are now served under their correct English plural and still answer at the old spelling, as a
+deprecated alias of the same operation (same handler, grants and audit), with a `Deprecation` header
+on every success: `/v1/currencies` (was `/v1/currencys`),
 `/v1/journal-entries` (`journal-entrys`), `/v1/opportunities` (`opportunitys`),
 `/v1/bills-of-materials` (`bill-of-materialss`) and, on a pharma company, `/v1/track-trace-parties`
 (`track-trace-partys`). Move integrations to the new paths; `/v1/meta/openapi` lists the old ones as
 `deprecated`.
 
-`GET /v1/admin/settings` now answers an `ETag`. A `PUT` that sends it back in `If-Match` is refused
+`GET /v1/admin/settings` answers an `ETag`. A `PUT` that sends it back in `If-Match` is refused
 with **412 `settings_changed`** — nothing written — when the settings changed since that read, which
-is what the console sends. A `PUT` with no `If-Match` still replaces the whole document as before,
-so a script that reads, edits and writes should send the tag it read.
+is what the console sends.
+
+**A `PUT` must now send `If-Match` (ADR-0553).** One with no `If-Match` is refused with **428
+`if_match_required`** and writes nothing, because a whole-document replacement built from no read is
+exactly the save that erases another administrator's change or the starter chart's account codes.
+A script that writes settings sends one of two things:
+
+- **the `ETag` it read** — the safe form: read, edit, write back conditionally, and on a 412 read
+  again and redo the edit:
+
+  ```bash
+  ETAG=$(curl -sS -D - -o settings.json -H "authorization: Bearer $TOKEN" \
+    https://api.$DOMAIN/v1/admin/settings | awk 'tolower($1)=="etag:"{print $2}' | tr -d '\r')
+  # … edit settings.json …
+  curl -sS -X PUT https://api.$DOMAIN/v1/admin/settings -H "authorization: Bearer $TOKEN" \
+    -H 'content-type: application/json' -H "if-match: $ETAG" --data-binary @settings.json
+  ```
+
+- **`If-Match: *`** — an explicit unconditional replacement, for a script that really does own the
+  whole document (it then erases whatever another administrator changed, as a bare `PUT` used to).
+
+A malformed `If-Match` is **400 `invalid_if_match`**. `/v1/meta/openapi` declares the 400s, the 412
+and the 428 on `admin.settings.update`. The console sends its tag already and needs nothing.
 
 ### Before an upgrade that changes the schema
 

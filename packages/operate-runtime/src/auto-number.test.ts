@@ -46,7 +46,12 @@ function build(now = new Date("2026-03-07T10:00:00Z")): {
 async function invoke(
   server: CompiledOperateServer,
   opId: string,
-  opts: { role: string | null; params?: Record<string, string>; body?: Record<string, unknown> },
+  opts: {
+    role: string | null;
+    params?: Record<string, string>;
+    body?: Record<string, unknown>;
+    headers?: Record<string, string>;
+  },
 ): Promise<HandlerOutput> {
   const spec = server.routeSpecs.find((s) => s.operationId === opId);
   const route = spec !== undefined ? routeFromSpec(spec) : { method: "POST" as const };
@@ -57,7 +62,7 @@ async function invoke(
     receivedAt: "2026-06-03T12:00:00.000Z",
     method: (route as { method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" }).method,
     path: "/v1/x",
-    headers: {},
+    headers: opts.headers ?? {},
     host: "api.example.com",
     scheme: "https",
     bodyBytes: null,
@@ -125,9 +130,17 @@ describe("admin settings endpoints", () => {
   it("reads and writes settings for an admin", async () => {
     const { server } = build();
     expect(bodyOf(await invoke(server, "admin.settings.read", { role: "erp_admin" }))).toEqual({});
+    // A save must say which document it replaces (ADR-0553): none is a 428 and writes nothing.
+    const blind = await invoke(server, "admin.settings.update", {
+      role: "erp_admin",
+      body: { company: { name: "Acme Corp" } },
+    });
+    expect([blind.status, bodyOf(blind)["error"]]).toEqual([428, "if_match_required"]);
+    expect(bodyOf(await invoke(server, "admin.settings.read", { role: "erp_admin" }))).toEqual({});
     const put = await invoke(server, "admin.settings.update", {
       role: "erp_admin",
       body: { company: { name: "Acme Corp" } },
+      headers: { "if-match": "*" },
     });
     expect(put.status).toBe(200);
     expect(bodyOf(await invoke(server, "admin.settings.read", { role: "erp_admin" })).company).toEqual({ name: "Acme Corp" });
@@ -146,7 +159,11 @@ describe("admin settings endpoints", () => {
 
   it("rejects an invalid settings document", async () => {
     const { server } = build();
-    const out = await invoke(server, "admin.settings.update", { role: "erp_admin", body: { bogus: true } });
+    const out = await invoke(server, "admin.settings.update", {
+      role: "erp_admin",
+      body: { bogus: true },
+      headers: { "if-match": "*" },
+    });
     expect(out.status).toBe(400);
   });
 });
