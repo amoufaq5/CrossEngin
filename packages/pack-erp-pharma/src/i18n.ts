@@ -53,6 +53,9 @@ export const ERP_PHARMA_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "entity.TemperatureExcursion.singular": "انحراف حراري",
   "entity.ExcursionLot": "التشغيلات المتأثرة بالانحراف الحراري",
   "entity.ExcursionLot.singular": "تشغيلة متأثرة بانحراف حراري",
+  "entity.PharmaLotBalance": "أرصدة التشغيلات",
+  "entity.PharmaLotBalance.singular": "رصيد تشغيلة",
+  "field.quantity_allocated": "الكمية المخصصة",
 
   // ---- department ---------------------------------------------------------------------------
   "module.pharma-distribution": "توزيع الأدوية",

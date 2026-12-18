@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { EXPIRY_BUCKETS, expiryBucket, expiryDashboard, monthsToExpiry, summariseRecallImpacts } from "./pharma";
+import {
+  EXPIRY_BUCKETS,
+  expiryBucket,
+  expiryDashboard,
+  lotsByRecall,
+  monthsToExpiry,
+  onHandByLot,
+  summariseRecallImpacts,
+  unitsHeld,
+} from "./pharma";
 
 describe("monthsToExpiry", () => {
   // The same cases `pharma-distribution.test.ts` pins on the server's copy.
@@ -30,7 +39,7 @@ describe("expiryDashboard", () => {
     );
     expect(rows.map((r) => r.bucket)).toEqual([...EXPIRY_BUCKETS]);
     expect(rows.find((r) => r.bucket === "expired")?.lots).toBe(1);
-    expect(rows.find((r) => r.bucket === "0-3")).toEqual({ bucket: "0-3", lots: 1, quarantine: 1, released: 0 });
+    expect(rows.find((r) => r.bucket === "0-3")).toEqual({ bucket: "0-3", lots: 1, quarantine: 1, released: 0, units: null });
     expect(rows.find((r) => r.bucket === "3-6")?.released).toBe(1);
     expect(rows.find((r) => r.bucket === "24+")?.lots).toBe(1);
     expect(rows.find((r) => r.bucket === "12-24")?.lots).toBe(0);
@@ -51,5 +60,43 @@ describe("summariseRecallImpacts", () => {
         { account_id: "b", status: "open", quantity: 4 },
       ]),
     ).toEqual({ customers: 2, open: 2, quantity: "14.75" });
+  });
+});
+
+describe("stored batch balances (ADR-0542)", () => {
+  it("sums a batch's units across warehouses and adds them to its expiry bucket", () => {
+    const onHand = onHandByLot([
+      { pharma_lot_id: "L1", quantity_on_hand: "5.000" },
+      { pharma_lot_id: "L1", quantity_on_hand: "2.5" },
+      { pharma_lot_id: "L2", quantity_on_hand: "10" },
+      { pharma_lot_id: "L3", quantity_on_hand: "not a number" },
+    ]);
+    expect(onHand.get("L1")).toBe(75000n);
+    expect(onHand.has("L3")).toBe(false);
+    const { rows } = expiryDashboard(
+      [
+        { id: "L1", qa_status: "released", expires_on: "2027-01-10" },
+        { id: "L2", qa_status: "recalled", expires_on: "2027-01-10" },
+      ],
+      "2026-12-17",
+      onHand,
+    );
+    expect(rows.find((r) => r.bucket === "0-3")?.units).toBe("7.5");
+    expect(rows.find((r) => r.bucket === "24+")?.units).toBe("0");
+  });
+
+  it("leaves the units column out when no balance was read", () => {
+    const { rows } = expiryDashboard([], "2026-12-17");
+    expect(rows.every((r) => r.units === null)).toBe(true);
+  });
+
+  it("names the units of a recall's batches still held, each batch once", () => {
+    const onHand = onHandByLot([{ pharma_lot_id: "L1", quantity_on_hand: "4" }]);
+    const byRecall = lotsByRecall([
+      { recall_id: "R1", pharma_lot_id: "L1" },
+      { recall_id: "R1", pharma_lot_id: "L1" },
+      { recall_id: "R1", pharma_lot_id: "L9" },
+    ]);
+    expect(unitsHeld(byRecall.get("R1") ?? [], onHand)).toBe("4");
   });
 });

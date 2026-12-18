@@ -26,6 +26,7 @@ import {
   ERP_JOB_HANDLER_IDS,
   ERP_JOB_SOURCE_ABSENCES,
   erpJobCoverage,
+  unionErpJobCoverage,
   renderUnits,
   straightLineCharge,
   units,
@@ -40,6 +41,9 @@ import {
   type FxRatesSource,
 } from "./fx-rates.js";
 import { loadBuiltinPack } from "./manifest-source.js";
+
+/** Every company is served every job: the per-company admission has its own tests (ADR-0541). */
+const SERVED_EVERYWHERE = async (): Promise<{ readonly kind: "served" }> => ({ kind: "served" });
 
 const TENANT = "11111111-1111-4111-8111-111111111111";
 const FIRE = "2026-03-01T01:00:00.000Z";
@@ -77,6 +81,7 @@ function harness(
   });
   const resolveAccess: JobAccessResolver = async () => ({ kind: "access", access: compiled.systemEntityAccess });
   const providers = buildErpJobProviders({
+    admits: SERVED_EVERYWHERE,
     coverage,
     resolveAccess,
     tenantStanding: opts.tenantStanding ?? NO_TENANT_REGISTRY_STANDING,
@@ -689,10 +694,79 @@ describe("work order completion handler", () => {
   });
 });
 
+describe("per-company admission (ADR-0541)", () => {
+  const ctx = (jobId: string) => ({
+    runId: "r",
+    tenantId: TENANT,
+    jobDefinitionId: jobId,
+    jobKind: "scheduled" as const,
+    attempts: 1,
+    trigger: null,
+    input: null,
+    signal: new AbortController().signal,
+  });
+
+  it("does nothing for a company the job does not run for, before resolving its gateway", async () => {
+    const h = harness();
+    let resolved = 0;
+    const providers = buildErpJobProviders({
+      admits: async () => ({ kind: "not_served", reason: "erp-core-overdue-invoice-reminder does not run for this company: lapsed", retryable: false }),
+      coverage: h.coverage,
+      resolveAccess: async () => {
+        resolved += 1;
+        return { kind: "unavailable", reason: "never asked", retryable: false };
+      },
+      settings: h.settings,
+      tenantStanding: NO_TENANT_REGISTRY_STANDING,
+      fxRates: null,
+    });
+    const p = providers.find((x) => x.serves === "job" && x.jobId === "erp-core-overdue-invoice-reminder") as Extract<JobHandlerProvider, { serves: "job" }>;
+    expect(await p.handler(ctx("erp-core-overdue-invoice-reminder"))).toMatchObject({
+      status: "failed",
+      retryable: false,
+      error: { code: "job_not_served_for_tenant" },
+    });
+    expect(resolved).toBe(0);
+  });
+
+  it("retries when the company's jobs cannot be read", async () => {
+    const h = harness();
+    const p = buildErpJobProviders({
+      admits: async () => {
+        throw new Error("down");
+      },
+      coverage: h.coverage,
+      resolveAccess: async () => ({ kind: "unavailable", reason: "x", retryable: false }),
+      settings: h.settings,
+      tenantStanding: NO_TENANT_REGISTRY_STANDING,
+      fxRates: null,
+    }).find((x) => x.serves === "job" && x.jobId === "erp-core-overdue-invoice-reminder") as Extract<JobHandlerProvider, { serves: "job" }>;
+    expect(await p.handler(ctx("erp-core-overdue-invoice-reminder"))).toMatchObject({
+      status: "failed",
+      retryable: true,
+      error: { code: "tenant_jobs_unresolved" },
+    });
+  });
+
+  it("unions coverage: a job some manifest serves is provided, and declined only where none serves it", async () => {
+    const core = await loadBuiltinPack("erp-core");
+    const pharma = await loadBuiltinPack("erp-pharma");
+    const opts = { segregationOfDuties: false, fxRatesSources: [], einvoicing: false } as const;
+    const u = unionErpJobCoverage([erpJobCoverage(core, ["erp_admin"], opts), erpJobCoverage(pharma, ["erp_admin"], opts)]);
+    expect(u.handled).toContain("erp-pharma-lot-expiry-alert");
+    expect(u.handled).toContain("erp-core-overdue-invoice-reminder");
+    expect(u.declined.map((d) => d.jobId)).toContain("erp-pharma-rsd-reporting");
+    expect(u.declined.map((d) => d.jobId)).not.toContain("erp-pharma-lot-expiry-alert");
+    expect(u.partial.find((p) => p.jobId === "erp-pharma-lot-expiry-alert")?.reason).toContain("runs for each company holding the pack");
+    expect(() => unionErpJobCoverage([])).toThrow();
+  });
+});
+
 describe("access resolution", () => {
   it("fails, carrying the resolver's retryability, when the tenant's gateway cannot be resolved", async () => {
     const h = harness();
     const providers = buildErpJobProviders({
+      admits: SERVED_EVERYWHERE,
       coverage: h.coverage,
       resolveAccess: async () => ({ kind: "unavailable", reason: "tenant gateway refused: lineage_cycle", retryable: false }),
       settings: h.settings,
@@ -712,6 +786,7 @@ describe("access resolution", () => {
     });
     expect(r).toMatchObject({ status: "failed", retryable: false, error: { code: "tenant_gateway_unavailable" } });
     const transient = buildErpJobProviders({
+      admits: SERVED_EVERYWHERE,
       coverage: h.coverage,
       resolveAccess: async () => ({ kind: "unavailable", reason: "tenant gateway refused: unknown", retryable: true }),
       settings: h.settings,
@@ -974,6 +1049,7 @@ describe("erp-core-fx-rate-refresh across sources and pegs (ADR-0529)", () => {
     // The same store, now read with a market source quoting AED on the ECB's own date.
     const withMarket = { sources: [staticSource(), sameDayOxr("3.6729")], pegs };
     const providers = buildErpJobProviders({
+      admits: SERVED_EVERYWHERE,
       coverage: pegOnly.coverage,
       resolveAccess: async () => ({ kind: "access", access: pegOnly.compiled.systemEntityAccess }),
       tenantStanding: NO_TENANT_REGISTRY_STANDING,

@@ -39,4 +39,7 @@ export const pharma: TranslationOf<typeof en> = {
   "pharma.shipment": "الشحنة",
   "pharma.quantity": "الكمية",
   "pharma.status": "الحالة",
+  "pharma.unitsOnHand": "الوحدات المتوفرة",
+  "pharma.recallHeld": "وحدات الدفعات المسحوبة التي ما زالت في مستودعاتنا: {quantity}.",
+  "pharma.balancesUnread": "لا تُعرض الوحدات المتوفرة: تعذّرت قراءة أرصدة الدفعات المخزّنة.",
 };

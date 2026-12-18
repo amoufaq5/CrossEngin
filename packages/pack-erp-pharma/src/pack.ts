@@ -4,6 +4,7 @@ import type { Manifest } from "@crossengin/kernel/manifest";
 import { ERP_PHARMA_ENTITIES } from "./entities.js";
 import { buildErpPharmaI18n } from "./i18n.js";
 import { ERP_PHARMA_JOBS } from "./jobs.js";
+import { PHARMA_LOT_BALANCE_ENTITY, PHARMA_LOT_BALANCE_PERMISSIONS } from "./lot-balances.js";
 import { ERP_PHARMA_PERMISSIONS } from "./permissions.js";
 import { ERP_PHARMA_RELATIONS } from "./relations.js";
 import { ERP_PHARMA_ROLES } from "./roles.js";
@@ -44,10 +45,10 @@ export function buildErpPharmaPack(opts: BuildErpPharmaPackOptions = {}): Manife
       extends: [ERP_CORE_PACK_SLUG],
       compliancePacks: [...(opts.compliancePacks ?? [])],
     },
-    entities: [...ERP_PHARMA_ENTITIES],
+    entities: [...ERP_PHARMA_ENTITIES, PHARMA_LOT_BALANCE_ENTITY],
     relations: [...ERP_PHARMA_RELATIONS],
     roles: { ...ERP_PHARMA_ROLES },
-    permissions: { ...ERP_PHARMA_PERMISSIONS },
+    permissions: { ...ERP_PHARMA_PERMISSIONS, ...PHARMA_LOT_BALANCE_PERMISSIONS },
     workflows: { ...ERP_PHARMA_WORKFLOWS },
     jobs: { ...ERP_PHARMA_JOBS },
     views: { ...ERP_PHARMA_VIEWS },

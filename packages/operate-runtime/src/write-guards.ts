@@ -805,7 +805,11 @@ function cents(d: ExactDecimal): string {
 }
 
 /** Fields whose change is always allowed (audit/lifecycle), so they don't count as an "edit". */
-const IMMUTABILITY_IGNORED_FIELDS = new Set(["updated_at", "created_at"]);
+// `updated_by` is the server's stamp of who made this very write (ADR-0421 refuses it from a client as
+// server-owned), so it changes on every update by a different person and is no edit of the document:
+// without it here, cancelling a posted goods receipt was refused `goods_receipt_locked` whenever the
+// canceller was not the last person to have written it (found by ADR-0542's receipt test).
+const IMMUTABILITY_IGNORED_FIELDS = new Set(["updated_at", "created_at", "updated_by"]);
 
 function onlyChange(
   before: Record<string, unknown>,

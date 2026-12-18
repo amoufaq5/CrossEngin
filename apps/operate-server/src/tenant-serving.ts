@@ -30,6 +30,11 @@ export interface TenantServingResolver extends TenantServingSource {
    * resolved — the gateway will refuse it, and no set of entities or roles describes the company.
    */
   effectiveManifestFor(tenantId: string): Promise<Manifest | null>;
+  /**
+   * The serving and the resolved manifest together, from one read of the assignment and the design,
+   * so a caller deciding from both (the company's jobs, ADR-0541) cannot read them at two moments.
+   */
+  servedManifestFor(tenantId: string): Promise<{ readonly serving: TenantServing; readonly manifest: Manifest | null }>;
   /** The parent a design for this company extends: its pack, else the deployment's manifest. */
   parentPackFor(tenantId: string): Promise<DesignParentPack | null>;
 }
@@ -49,6 +54,20 @@ function parentOf(manifest: Manifest): DesignParentPack {
 }
 
 export function buildTenantServingResolver(input: TenantServingResolverInput): TenantServingResolver {
+  const manifestOf = async (serving: TenantServing): Promise<Manifest | null> => {
+    if (serving.stored === null) return input.deploymentManifest;
+    // A pack served as it is (no design over it) is the catalog's manifest, already resolved: parsing
+    // and resolving it again per call would only re-derive the object in hand.
+    const pack = serving.pack === null ? undefined : input.catalog?.packs.get(serving.pack.alias);
+    if (pack !== undefined && serving.stored === pack.manifest) return pack.manifest;
+    const parsed = ManifestSchema.safeParse(serving.stored);
+    if (!parsed.success) return null;
+    try {
+      return await resolveManifest(parsed.data, { registry: serving.lineage.registry });
+    } catch {
+      return null;
+    }
+  };
   const servingFor = async (tenantId: string): Promise<TenantServing> => {
     const [assignment, design] = await Promise.all([
       input.assignments === null || input.catalog === null ? Promise.resolve(null) : input.assignments.get(tenantId),
@@ -68,15 +87,11 @@ export function buildTenantServingResolver(input: TenantServingResolverInput): T
       return (await servingFor(tenantId)).lineage;
     },
     async effectiveManifestFor(tenantId) {
+      return manifestOf(await servingFor(tenantId));
+    },
+    async servedManifestFor(tenantId) {
       const serving = await servingFor(tenantId);
-      if (serving.stored === null) return input.deploymentManifest;
-      const parsed = ManifestSchema.safeParse(serving.stored);
-      if (!parsed.success) return null;
-      try {
-        return await resolveManifest(parsed.data, { registry: serving.lineage.registry });
-      } catch {
-        return null;
-      }
+      return { serving, manifest: await manifestOf(serving) };
     },
     async parentPackFor(tenantId) {
       const serving = await servingFor(tenantId);

@@ -118,7 +118,7 @@ function sourceConfigured(jobId: string, options: ErpJobCoverageOptions): boolea
 
 /** What a handler in this module actually performs, where its declaration promises more. */
 const PHARMA_ALERT_NOTE =
-  "counts what it finds into the run's output in meta.job_runs; it raises no in-app notice (ADR-0500's notices cover failed runs and the unusual-entries scan, and no pharma notice template exists), and on a deployment selling the pack per company the scheduler does not enqueue it for that company (ADR-0523 open question 1)";
+  "counts what it finds into the run's output in meta.job_runs; it raises no in-app notice (ADR-0500's notices cover failed runs and the unusual-entries scan, and no pharma notice template exists); on a deployment selling the pack per company it runs for each company holding the pack, and stops while the pack is lapsed (ADR-0541)";
 
 const PARTIAL_COVERAGE: Readonly<Record<string, string>> = Object.freeze({
   "erp-pharma-lot-expiry-alert": PHARMA_ALERT_NOTE,
@@ -318,6 +318,30 @@ export function erpJobCoverage(
   return { handled, declined, partial, actorRoles };
 }
 
+/**
+ * The coverage of several manifests at once — the deployment's and every pack it sells per company
+ * (ADR-0541) — as the set the handler providers are built from: a job is provided when **some**
+ * manifest a company can be served has it handled. Whether it runs for a given company is then the
+ * company's own question ({@link ErpJobProvidersInput.admits}), asked of its own manifest, so the
+ * union never lets a job run under a manifest that declined it.
+ *
+ * `declined` lists what no manifest serves and `partial` the notes of what some manifest serves; the
+ * actor roles are the deployment's one `--job-actor-role` set, the same under every manifest.
+ */
+export function unionErpJobCoverage(coverages: readonly ErpJobCoverage[]): ErpJobCoverage {
+  if (coverages.length === 0) throw new Error("unionErpJobCoverage needs at least one coverage");
+  const handled = [...new Set(coverages.flatMap((c) => c.handled))].sort();
+  const handledSet = new Set(handled);
+  const declined = new Map<string, JobHandlerAbsence>();
+  const partial = new Map<string, JobHandlerAbsence>();
+  for (const c of coverages) {
+    for (const d of c.declined) if (!handledSet.has(d.jobId) && !declined.has(d.jobId)) declined.set(d.jobId, d);
+    for (const p of c.partial) if (!partial.has(p.jobId)) partial.set(p.jobId, p);
+  }
+  const sorted = <T extends { jobId: string }>(m: Map<string, T>): T[] => [...m.values()].sort((a, b) => a.jobId.localeCompare(b.jobId));
+  return { handled, declined: sorted(declined), partial: sorted(partial), actorRoles: coverages[0]!.actorRoles };
+}
+
 function missingRequirements(manifest: Manifest, req: HandlerRequirements): string[] {
   const missing: string[] = [];
   const byName = new Map((manifest.entities ?? []).map((e) => [e.name, e]));
@@ -346,8 +370,21 @@ export type JobAccessResolution =
 
 export type JobAccessResolver = (tenantId: string) => Promise<JobAccessResolution>;
 
+/** Whether one job runs for one company, the handler's first question (ADR-0541). */
+export type JobTenantAdmission =
+  | { readonly kind: "served" }
+  | { readonly kind: "not_served"; readonly reason: string; readonly retryable: boolean };
+
 export interface ErpJobProvidersInput {
   readonly coverage: ErpJobCoverage;
+  /**
+   * Whether the run's company is served this job, asked **before anything else**, so a run enqueued
+   * before the company's pack lapsed, or for a company whose own manifest does not declare the job,
+   * does nothing. Required, because the providers are built from the union of every manifest this
+   * deployment can serve a company (`unionErpJobCoverage`), and a run's job being in that union says
+   * nothing about the run's company.
+   */
+  readonly admits: (tenantId: string, jobId: string) => Promise<JobTenantAdmission>;
   /**
    * Asked per run, because a tenant serving its own activated manifest is served by its own
    * compiled gateway (ADR-0314): a job writing through the deployment's would write that tenant's
@@ -426,6 +463,16 @@ export function buildErpJobProviders(input: ErpJobProvidersInput): readonly JobH
       serves: "job",
       jobId,
       handler: async (ctx) => {
+        let admission: JobTenantAdmission;
+        try {
+          admission = await input.admits(ctx.tenantId, jobId);
+        } catch {
+          return failed("tenant_jobs_unresolved", "which jobs this company is served could not be read", true);
+        }
+        if (admission.kind === "not_served") {
+          // Nothing read, nothing written: the reason names the job and the rule, never a record.
+          return failed("job_not_served_for_tenant", admission.reason, admission.retryable);
+        }
         let resolved: JobAccessResolution;
         try {
           resolved = await input.resolveAccess(ctx.tenantId);

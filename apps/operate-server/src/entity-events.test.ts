@@ -129,4 +129,23 @@ describe("PostgresEntityEventSink", () => {
     expect(errors).toHaveLength(1);
     expect((errors[0] as Error).message).toBe("db down");
   });
+
+  it("asks for the event's own tenant's jobs when given a function (ADR-0541)", async () => {
+    const calls: Call[] = [];
+    const asked: string[] = [];
+    const sink = new PostgresEntityEventSink(
+      mockConn(calls),
+      async (tenantId) => {
+        asked.push(tenantId);
+        return [];
+      },
+      { now: NOW },
+    );
+    await sink.emit(event("salesorder.placed"));
+    expect(asked).toEqual([TENANT]);
+    expect(calls).toHaveLength(0);
+    const served = new PostgresEntityEventSink(mockConn(calls), async () => [orderPlacedJob], { now: NOW });
+    await served.emit(event("salesorder.placed"));
+    expect(inserts(calls)).toHaveLength(1);
+  });
 });

@@ -271,4 +271,32 @@ describe("JobScheduler", () => {
     s.start();
     expect(setCount).toBe(1);
   });
+
+  it("asks for each tenant's own jobs when given a function, and issues nothing for a tenant with none (ADR-0541)", async () => {
+    const calls: Call[] = [];
+    const asked: string[] = [];
+    const results: Array<{ tenantId: string; count: number }> = [];
+    const s = new JobScheduler({
+      conn: mockConn(calls),
+      jobs: async (tenantId) => {
+        asked.push(tenantId);
+        return tenantId === T1 ? [scheduledJob("pharma-lot-expiry", "0 9 * * *")] : [];
+      },
+      tenants: new StaticTenantSource([T1, T2]),
+      intervalMs: 60_000,
+      now: NOW,
+      runOnStart: false,
+      onTick: (r) => results.push({ tenantId: r.tenantId, count: r.enqueued.length }),
+    });
+    await s.tick();
+    expect(asked).toEqual([T1, T2]);
+    expect(inserts(calls)).toHaveLength(1);
+    expect(inserts(calls)[0]!.params?.[0]).toBe(T1);
+    // T2 opened no transaction and set no context: nothing to enqueue is not a statement.
+    expect(contexts(calls).every((c) => c.params?.[0] === T1)).toBe(true);
+    expect(results).toEqual([
+      { tenantId: T1, count: 1 },
+      { tenantId: T2, count: 0 },
+    ]);
+  });
 });

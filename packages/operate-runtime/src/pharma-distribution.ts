@@ -160,6 +160,12 @@ export function pharmaDistributionWired(manifest: Manifest): boolean {
 export interface PharmaDistributionConfig {
   /** The clock "today" is read from; a licence or a batch is judged on the server's date. */
   readonly clock?: { now(): Date };
+  /**
+   * Whether the manifest declares the stored batch balance (`PharmaLotBalance`, ADR-0542). When it
+   * does, a balance is read from its row and derived only for a (batch, warehouse) no row exists for
+   * yet; when it does not, every balance is derived as ADR-0533 shipped.
+   */
+  readonly storedLotBalances?: boolean;
 }
 
 // ---- small readers ------------------------------------------------------------------------------
@@ -210,6 +216,8 @@ class Facts {
   constructor(
     readonly store: EntityStore,
     readonly tenantId: string,
+    /** Read a batch's balance from its stored row where one exists (ADR-0542). */
+    readonly storedBalances: boolean = false,
   ) {}
 
   get(entity: string, id: string | null): Promise<EntityRecord | null> {
@@ -311,11 +319,45 @@ const SHIPPED_STATES = new Set(["shipped", "delivered"]);
 const OPEN_SHIPMENT_STATES = new Set(["pending", "picked", "packed"]);
 
 /**
- * Derived, never stored: the lot-naming movements written directly, plus the receipt lots of posted
- * receipts into the warehouse, less the shipment lots of shipped shipments from it. `allocated` is
- * the shipment lots of open shipments from it — stock already promised to a customer.
+ * A batch's balance in one warehouse: its stored row (ADR-0542) where the manifest keeps one and a row
+ * exists, else derived. `excludeShipmentLotId` leaves one pick out of `allocated` — the pick being
+ * written, so it is not counted against itself.
  */
 export async function lotBalance(
+  facts: Facts,
+  lot: EntityRecord,
+  warehouseId: string,
+  excludeShipmentLotId: string | null = null,
+): Promise<LotBalance> {
+  if (!facts.storedBalances) return derivedLotBalance(facts, lot, warehouseId, excludeShipmentLotId);
+  const lotId = String(lot["id"]);
+  const rows = await all(facts.store, facts.tenantId, "PharmaLotBalance", [eq("pharma_lot_id", lotId), eq("warehouse_id", warehouseId)]);
+  const row = rows.length === 1 ? rows[0]! : null;
+  if (row === null) return derivedLotBalance(facts, lot, warehouseId, excludeShipmentLotId);
+  const onHand = units(row["quantity_on_hand"]) ?? 0n;
+  let allocated = units(row["quantity_allocated"]) ?? 0n;
+  if (excludeShipmentLotId !== null) {
+    const self = await facts.get(PHARMA_ENTITY.shipmentLot, excludeShipmentLotId);
+    const shipment = self === null ? null : await facts.get("Shipment", text(self, "shipment_id"));
+    if (
+      self !== null &&
+      text(self, "pharma_lot_id") === lotId &&
+      text(shipment, "warehouse_id") === warehouseId &&
+      OPEN_SHIPMENT_STATES.has(text(shipment, "state") ?? "pending")
+    ) {
+      allocated -= units(self["quantity"]) ?? 0n;
+    }
+  }
+  return { onHand, allocated };
+}
+
+/**
+ * Derived from the sources (ADR-0533): the lot-naming movements written directly, plus the receipt
+ * lots of posted receipts into the warehouse, less the shipment lots of shipped shipments from it.
+ * `allocated` is the shipment lots of open shipments from it — stock already promised to a customer.
+ * The stored balance is checked against this ({@link reconcilePharmaLotBalances}).
+ */
+export async function derivedLotBalance(
   facts: Facts,
   lot: EntityRecord,
   warehouseId: string,
@@ -672,7 +714,7 @@ function movementGuard(config: PharmaDistributionConfig): WriteGuard {
   return async (input) => {
     if (input.entity !== "StockMovement" || input.operation !== "create") return null;
     const m = input.after;
-    const facts = new Facts(input.store, input.tenantId);
+    const facts = new Facts(input.store, input.tenantId, config.storedLotBalances === true);
     const product = await facts.productForItem(text(m, "item_id"));
     if (product === null) return null;
     const type = text(m, "movement_type") ?? "";
@@ -764,7 +806,7 @@ function remainderOf(line: EntityRecord): bigint {
 function shipmentLotGuard(config: PharmaDistributionConfig): WriteGuard {
   return async (input) => {
     if (input.entity !== PHARMA_ENTITY.shipmentLot) return null;
-    const facts = new Facts(input.store, input.tenantId);
+    const facts = new Facts(input.store, input.tenantId, config.storedLotBalances === true);
     const rec = input.operation === "delete" ? (input.before ?? input.after) : input.after;
     const shipment = await facts.get("Shipment", text(rec, "shipment_id"));
     if (shipment === null) return null;
@@ -845,6 +887,20 @@ function shipmentLotGuard(config: PharmaDistributionConfig): WriteGuard {
 function shipmentGuard(config: PharmaDistributionConfig): WriteGuard {
   return async (input) => {
     if (input.entity !== "Shipment" || input.operation === "delete" || input.operation === "create") return null;
+    // A stored batch balance counts a pick against the warehouse its shipment ships from (ADR-0542), so
+    // that warehouse is fixed once batches are picked: moving it would leave the picks counted where
+    // the stock is not. Unpick, change the warehouse, pick again.
+    if (
+      config.storedLotBalances === true &&
+      input.id !== null &&
+      text(input.before, "warehouse_id") !== text(input.after, "warehouse_id") &&
+      (await all(input.store, input.tenantId, PHARMA_ENTITY.shipmentLot, [eq("shipment_id", input.id)])).length > 0
+    ) {
+      return refuse(
+        "pharma_allocation_locked",
+        "batches are picked onto this shipment from its warehouse; remove the picks before changing the warehouse",
+      );
+    }
     if (text(input.after, "state") !== "shipped" || text(input.before, "state") === "shipped") return null;
     const facts = new Facts(input.store, input.tenantId);
     const shipmentId = input.id;

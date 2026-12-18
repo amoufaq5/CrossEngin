@@ -954,8 +954,13 @@ function parseEntities(
       if (name !== null) nameByConst.set(m[1] ?? "", name[1] ?? "");
     }
   }
-  const root = /\bentities:\s*\[\s*\.\.\.\s*([A-Z][A-Z0-9_]*)\b/.exec(packFile.text);
-  if (root === null) {
+  // Every identifier in the pack's `entities: [...]` literal is a root, not only the first spread:
+  // a pack appending a companion module's entity (`[...ERP_PHARMA_ENTITIES, PHARMA_LOT_BALANCE_ENTITY]`,
+  // ADR-0542) would otherwise read that entity as unreachable while the manifest serves it.
+  const rootAt = /\bentities:\s*\[/.exec(packFile.text);
+  const rootBody = rootAt === null ? null : span(packFile.text, rootAt.index + rootAt[0].length - 1);
+  const roots = rootBody === null ? [] : [...rootBody.matchAll(/\b([A-Z][A-Z0-9_]*)\b/g)].map((m) => m[1] ?? "");
+  if (roots.length === 0) {
     defects.push({
       kind: "pack_unresolved",
       pack: slug,
@@ -966,7 +971,7 @@ function parseEntities(
   const all = list.map((f) => f.text).join("\n");
   const reached = new Set<string>();
   const seen = new Set<string>();
-  const queue = [root[1] ?? ""];
+  const queue = [...roots];
   while (queue.length > 0) {
     const identifier = queue.pop() ?? "";
     if (seen.has(identifier)) continue;

@@ -10,6 +10,9 @@ import { tr, type MessageKey } from "@/lib/i18n";
 export const PHARMA_LOT_SLUG = "pharma-lots";
 export const RECALL_SLUG = "recalls";
 export const RECALL_IMPACT_SLUG = "recall-impacts";
+export const RECALL_LOT_SLUG = "recall-lots";
+/** The materialised per-batch balance (ADR-0542), one row per (batch, warehouse). */
+export const PHARMA_LOT_BALANCE_SLUG = "pharma-lot-balances";
 
 /** The most records a page reads; past it the page says it stopped (ADR-0367's `declares` arm). */
 export const PHARMA_PAGE_READ_CEILING = 2000;
@@ -83,6 +86,60 @@ export interface ExpiryRow {
   readonly lots: number;
   readonly quarantine: number;
   readonly released: number;
+  /** Units on hand in the bucket from the stored balances, or null when none were read (ADR-0542). */
+  readonly units: string | null;
+}
+
+/** A quantity as ten-thousandths, or null when the value is not a plain decimal. */
+function tenThousandths(value: unknown): bigint | null {
+  const q = typeof value === "string" || typeof value === "number" ? String(value) : "";
+  const m = /^(-?)(\d+)(?:\.(\d{1,4}))?$/.exec(q);
+  if (m === null) return null;
+  const v = BigInt(m[2] ?? "0") * 10000n + BigInt((m[3] ?? "").padEnd(4, "0") || "0");
+  return m[1] === "-" ? -v : v;
+}
+
+function renderTenThousandths(v: bigint): string {
+  const neg = v < 0n;
+  const abs = neg ? -v : v;
+  const frac = (abs % 10000n).toString().padStart(4, "0").replace(/0+$/, "");
+  return `${neg ? "-" : ""}${(abs / 10000n).toString()}${frac === "" ? "" : `.${frac}`}`;
+}
+
+/**
+ * Units on hand per batch, summed over its warehouses, from the stored per-batch balances
+ * (ADR-0542) — the page reads them rather than re-deriving a balance from movements.
+ */
+export function onHandByLot(balances: ReadonlyArray<Record<string, unknown>>): ReadonlyMap<string, bigint> {
+  const out = new Map<string, bigint>();
+  for (const b of balances) {
+    const lot = b["pharma_lot_id"];
+    const q = tenThousandths(b["quantity_on_hand"]);
+    if (typeof lot !== "string" || q === null) continue;
+    out.set(lot, (out.get(lot) ?? 0n) + q);
+  }
+  return out;
+}
+
+/** Each recall's batch ids, from its `RecallLot` links. */
+export function lotsByRecall(links: ReadonlyArray<Record<string, unknown>>): ReadonlyMap<string, readonly string[]> {
+  const out = new Map<string, string[]>();
+  for (const l of links) {
+    const recall = l["recall_id"];
+    const lot = l["pharma_lot_id"];
+    if (typeof recall !== "string" || typeof lot !== "string") continue;
+    const list = out.get(recall) ?? [];
+    list.push(lot);
+    out.set(recall, list);
+  }
+  return out;
+}
+
+/** Units of the given batches still held in this company's warehouses, as a decimal string. */
+export function unitsHeld(lotIds: Iterable<string>, onHand: ReadonlyMap<string, bigint>): string {
+  let total = 0n;
+  for (const id of new Set(lotIds)) total += onHand.get(id) ?? 0n;
+  return renderTenThousandths(total);
 }
 
 /**
@@ -92,9 +149,10 @@ export interface ExpiryRow {
 export function expiryDashboard(
   lots: ReadonlyArray<Record<string, unknown>>,
   today: string,
+  onHand: ReadonlyMap<string, bigint> | null = null,
 ): { readonly rows: readonly ExpiryRow[]; readonly unreadable: number } {
-  const counts = new Map<ExpiryBucket, { lots: number; quarantine: number; released: number }>(
-    EXPIRY_BUCKETS.map((b) => [b, { lots: 0, quarantine: 0, released: 0 }]),
+  const counts = new Map<ExpiryBucket, { lots: number; quarantine: number; released: number; units: bigint }>(
+    EXPIRY_BUCKETS.map((b) => [b, { lots: 0, quarantine: 0, released: 0, units: 0n }]),
   );
   let unreadable = 0;
   for (const lot of lots) {
@@ -110,8 +168,13 @@ export function expiryDashboard(
     c.lots += 1;
     if (status === "quarantine") c.quarantine += 1;
     else c.released += 1;
+    if (onHand !== null && typeof lot["id"] === "string") c.units += onHand.get(lot["id"]) ?? 0n;
   }
-  return { rows: EXPIRY_BUCKETS.map((bucket) => ({ bucket, ...(counts.get(bucket) ?? { lots: 0, quarantine: 0, released: 0 }) })), unreadable };
+  const rows = EXPIRY_BUCKETS.map((bucket) => {
+    const c = counts.get(bucket) ?? { lots: 0, quarantine: 0, released: 0, units: 0n };
+    return { bucket, lots: c.lots, quarantine: c.quarantine, released: c.released, units: onHand === null ? null : renderTenThousandths(c.units) };
+  });
+  return { rows, unreadable };
 }
 
 export interface RecallSummary {
@@ -128,16 +191,7 @@ export function summariseRecallImpacts(impacts: ReadonlyArray<Record<string, unk
   for (const i of impacts) {
     if (typeof i["account_id"] === "string") customers.add(i["account_id"]);
     if (i["status"] === "open") open += 1;
-    const q = typeof i["quantity"] === "string" || typeof i["quantity"] === "number" ? String(i["quantity"]) : "0";
-    const m = /^(-?)(\d+)(?:\.(\d{1,4}))?$/.exec(q);
-    if (m !== null) {
-      const v = BigInt(m[2] ?? "0") * 10000n + BigInt((m[3] ?? "").padEnd(4, "0") || "0");
-      cents += m[1] === "-" ? -v : v;
-    }
+    cents += tenThousandths(i["quantity"] ?? "0") ?? 0n;
   }
-  const neg = cents < 0n;
-  const abs = neg ? -cents : cents;
-  const whole = abs / 10000n;
-  const frac = (abs % 10000n).toString().padStart(4, "0").replace(/0+$/, "");
-  return { customers: customers.size, open, quantity: `${neg ? "-" : ""}${whole.toString()}${frac === "" ? "" : `.${frac}`}` };
+  return { customers: customers.size, open, quantity: renderTenThousandths(cents) };
 }
