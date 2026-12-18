@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   derivedEnglishLabel,
   entityPluralWords,
+  pluralEnglishWord,
   fieldLabelKeys,
   manifestLabel,
   manifestLabelKeys,
@@ -45,6 +46,19 @@ describe("label keys", () => {
     expect(derivedEnglishLabel("entity.Invoice.transition.mark_paid")).toBe("Mark Paid");
     expect(derivedEnglishLabel("module.sales-crm")).toBeNull();
     expect(moduleLabelKey("Sales & CRM")).toBe("module.sales-crm");
+  });
+
+  it("pluralise an entity the way its route slug is pluralised (ADR-0546)", () => {
+    expect(entityPluralWords("PurchaseOrder")).toBe("Purchase Orders");
+    expect(entityPluralWords("Currency")).toBe("Currencies");
+    expect(entityPluralWords("JournalEntry")).toBe("Journal Entries");
+    expect(entityPluralWords("Opportunity")).toBe("Opportunities");
+    expect(entityPluralWords("BillOfMaterials")).toBe("Bills Of Materials");
+    expect(entityPluralWords("TrackTraceParty")).toBe("Track Trace Parties");
+    expect(entityPluralWords("TaxCode")).toBe("Tax Codes");
+    expect(entityPluralWords("Payday")).toBe("Paydays");
+    expect(pluralEnglishWord("tax")).toBe("taxes");
+    expect(pluralEnglishWord("Batch")).toBe("Batches");
   });
 });
 

@@ -1,3 +1,5 @@
+import { pluralEnglishPhrase } from "@crossengin/kernel/manifest";
+
 export type CrudOperation = "list" | "read" | "create" | "update" | "delete";
 
 /** `Product` → `product`, `SalesOrder` → `salesOrder` (operationId-safe, no hyphens). */
@@ -12,12 +14,6 @@ function kebabOf(entityName: string): string {
   return entityName.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
 }
 
-/** One English word made plural by the regular rules: `party` → `parties`, `tax` → `taxes`. */
-function pluralWord(word: string): string {
-  if (/[^aeiou]y$/.test(word)) return `${word.slice(0, -1)}ies`;
-  if (/(s|x|z|ch|sh)$/.test(word)) return `${word}es`;
-  return `${word}s`;
-}
 
 /**
  * The collection path segment an entity is served at, pluralised by the regular English rules
@@ -36,11 +32,9 @@ function pluralWord(word: string): string {
  * operation — see {@link legacyResourceSlug} — so no client that works today breaks.
  */
 export function resourceSlug(entityName: string): string {
-  const kebab = kebabOf(entityName);
-  const of = kebab.indexOf("-of-");
-  if (of > 0) return `${pluralWord(kebab.slice(0, of))}${kebab.slice(of)}`;
-  const cut = kebab.lastIndexOf("-");
-  return cut < 0 ? pluralWord(kebab) : `${kebab.slice(0, cut + 1)}${pluralWord(kebab.slice(cut + 1))}`;
+  // The kernel's rule, shared with the English labels (`entityPluralWords`), so a collection's path
+  // and its page title are pluralised the same way.
+  return pluralEnglishPhrase(kebabOf(entityName).split("-")).join("-");
 }
 
 /**

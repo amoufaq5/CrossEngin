@@ -63,9 +63,32 @@ export function entityWords(name: string): string {
   return titleCaseIdentifier(name.replace(/([a-z0-9])([A-Z])/g, "$1 $2"));
 }
 
-/** `PurchaseOrder` → `Purchase Orders`. */
+/**
+ * One English word made plural by the regular rules: `party` → `parties`, `tax` → `taxes`,
+ * `order` → `orders`. Case is preserved (`Entry` → `Entries`). This is the one rule the route slugs
+ * (`operate-runtime`'s `resourceSlug`, ADR-0546) and the English labels below share, so a collection
+ * is spelled the same in its path and on the page. Irregular plurals are deliberately not attempted.
+ */
+export function pluralEnglishWord(word: string): string {
+  if (/[^aeiouAEIOU][yY]$/.test(word)) return `${word.slice(0, -1)}${word.endsWith("Y") ? "IES" : "ies"}`;
+  if (/(s|x|z|ch|sh)$/i.test(word)) return `${word}es`;
+  return `${word}s`;
+}
+
+/**
+ * The plural of a phrase of words joined by `separator`: an `of` phrase pluralises its head noun
+ * (`Bill Of Materials` → `Bills Of Materials`), otherwise the last word is pluralised
+ * (`Journal Entry` → `Journal Entries`).
+ */
+export function pluralEnglishPhrase(words: readonly string[]): string[] {
+  const of = words.findIndex((w, i) => i > 0 && w.toLowerCase() === "of");
+  const head = of > 0 ? of - 1 : words.length - 1;
+  return words.map((w, i) => (i === head ? pluralEnglishWord(w) : w));
+}
+
+/** `PurchaseOrder` → `Purchase Orders`, `Currency` → `Currencies`, `BillOfMaterials` → `Bills Of Materials`. */
 export function entityPluralWords(name: string): string {
-  return `${entityWords(name)}s`;
+  return pluralEnglishPhrase(entityWords(name).split(" ")).join(" ");
 }
 
 /**
