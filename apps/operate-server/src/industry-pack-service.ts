@@ -128,8 +128,8 @@ function residenceOf(catalog: IndustryPackCatalog, current: IndustryPackAssignme
 
 /**
  * A refusal for a privilege the database withheld, or `null` for any other failure (ADR-0547). Every
- * step of a change can meet one — the counts read before deciding, the schema prepared outside the
- * write, the relocation and the assignment row inside it — and each answered an unclassified 500
+ * step of a change can meet one — the counts read before deciding, the schema created inside the
+ * write (ADR-0557), the relocation and the assignment row beside it — and each answered an unclassified 500
  * before, so it is classified once, around the whole change, rather than at each step. The cause is
  * redacted by shape (`describeFaultError`, ADR-0474) and travels on the refusal for the route to log
  * under its request id; the body names the remedy and no table.
@@ -188,6 +188,8 @@ export function buildIndustryPackService(deps: IndustryPackServiceDeps): Industr
     readonly actor: IndustryPackActor;
     readonly from: Residence | null;
     readonly to: Residence | null;
+    /** The residence to create inside this transaction, before the rows move into it, or `null`. */
+    readonly provision: Residence | null;
   }): Promise<{ assignment: IndustryPackAssignment; relocated: RelocationReport | null }> {
     return deps.conn.transaction(async (tx) => {
       await setTenantContextWithin(tx, input.tenantId);
@@ -195,6 +197,12 @@ export function buildIndustryPackService(deps: IndustryPackServiceDeps): Industr
       // both act on the state they each read.
       const locked = await deps.store.getWithin(tx, input.tenantId, true);
       if ((locked?.revision ?? null) !== (input.expected?.revision ?? null)) throw new ChangeRaced();
+      // The company's own schema is created here, by the transaction that records the assignment,
+      // and not before it in one of its own (ADR-0557): every refusal from here to the commit — a
+      // row that cannot move, a privilege withheld on the assignment row, a raced revision below —
+      // then rolls the schema back with the rest, so a refused assignment leaves the database as it
+      // found it. Created before the relocation reads its target's shape, which it must exist for.
+      if (input.provision !== null) await deps.storage.provisionWithin(tx, input.tenantId, input.provision);
       const relocated =
         input.from !== null && input.to !== null
           ? await deps.storage.relocateWithin(tx, input.tenantId, input.from, input.to)
@@ -313,6 +321,7 @@ export function buildIndustryPackService(deps: IndustryPackServiceDeps): Industr
       if (refusedToRecord !== null) return refusedToRecord;
       const own: Residence = { kind: "own", manifest: decision.pack.manifest };
       const result = await guarded(async () => {
+        // Outside the transaction, and creating nothing: the plan and the database-wide extensions.
         if (decision.kind === "assign") await deps.storage.prepare(tenantId, own);
         return commit({
           tenantId,
@@ -322,6 +331,7 @@ export function buildIndustryPackService(deps: IndustryPackServiceDeps): Industr
           actor,
           from: decision.kind === "assign" ? { kind: "shared" } : null,
           to: decision.kind === "assign" ? own : null,
+          provision: decision.kind === "assign" ? own : null,
         });
       });
       if ("kind" in result) return result;
@@ -372,6 +382,7 @@ export function buildIndustryPackService(deps: IndustryPackServiceDeps): Industr
           actor,
           from: detach ? { kind: "own", manifest: decision.pack.manifest } : null,
           to: detach ? { kind: "shared" } : null,
+          provision: null,
         }),
       );
       if ("kind" in result) return result;

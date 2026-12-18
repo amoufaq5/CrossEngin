@@ -269,6 +269,38 @@ describe("TenantColumnStoreRegistry", () => {
 });
 
 /** What V1 left in the tenant's schema: `sku` is TEXT, as V1 declared it. */
+// ADR-0557: the caller-held entry points an industry-pack assignment provisions through. They must
+// remember nothing, because the caller's transaction may yet roll back.
+describe("TenantColumnStoreRegistry — prepare and applyWithin remember nothing (ADR-0557)", () => {
+  it("prepare creates nothing in the schema and memoises nothing", async () => {
+    const cap = capturePg();
+    const registry = new TenantColumnStoreRegistry(cap.conn, { schemaOwnerRole: "crossengin_tenant_schemas" });
+    expect(await registry.prepare(TENANT, V1)).toBeNull();
+    expect(cap.sqls.some((s) => s.includes(tenantSchemaName(TENANT)))).toBe(false);
+    expect(registry.applicationFor(TENANT)).toBeNull();
+    expect(registry.storeFor(TENANT)).toBeNull();
+  });
+
+  it("applyWithin applies into the registry's schema as its owner, on the given transaction, and memoises nothing", async () => {
+    const cap = capturePg();
+    const registry = new TenantColumnStoreRegistry(cap.conn, { schemaOwnerRole: "crossengin_tenant_schemas" });
+    const tx = capturePg();
+    const application = await registry.applyWithin(tx.conn, TENANT, V1);
+    expect(application.applied).toBe(true);
+    expect(application.schema).toBe(registry.schemaFor(TENANT));
+    expect(tx.sqls[0]).toBe('SET LOCAL ROLE "crossengin_tenant_schemas"');
+    expect(tx.sqls.at(-1)).toBe("SET LOCAL ROLE NONE");
+    // Nothing went through the registry's own connection, and nothing was remembered: a store bound
+    // to tables a rolled-back transaction never committed would fail every request.
+    expect(cap.sqls).toEqual([]);
+    expect(registry.applicationFor(TENANT)).toBeNull();
+    expect(registry.storeFor(TENANT)).toBeNull();
+    // The next ensure applies for itself rather than reading a memo.
+    await registry.ensure(TENANT, V1);
+    expect(cap.sqls.some((s) => s.startsWith("CREATE SCHEMA"))).toBe(true);
+  });
+});
+
 function appliedV1Live(): readonly Record<string, unknown>[] {
   return [
     { table_name: "widget", column_name: "tenant_id", formatted_type: "uuid", not_null: true },

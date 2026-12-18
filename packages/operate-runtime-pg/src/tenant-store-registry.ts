@@ -18,7 +18,13 @@ import {
 
 import { ColumnMappedEntityStore, type ColumnEncryptionKeySource } from "./column-store.js";
 import { tenantSchemaName, DEFAULT_TENANT_SCHEMA_PREFIX } from "./tenant-schema.js";
-import { applyTenantManifestSchema, type TenantSchemaApplication } from "./tenant-schema-apply.js";
+import {
+  applyTenantManifestSchema,
+  applyTenantManifestSchemaWithin,
+  prepareTenantManifestSchema,
+  type TenantSchemaApplication,
+  type TenantSchemaOptions,
+} from "./tenant-schema-apply.js";
 
 const DEFAULT_REFUSAL_RETRY_MS = 60_000;
 
@@ -302,13 +308,42 @@ export class TenantColumnStoreRegistry {
     };
   }
 
-  private async apply(tenantId: string, manifest: Manifest, hash: string): Promise<TenantSchemaApplication> {
+  /**
+   * The options an application of this tenant's schema runs with — the schema this registry serves
+   * them from and the role it creates it as — so the two caller-held entry points below and `apply`
+   * cannot come to address different schemas.
+   */
+  private async optionsFor(tenantId: string): Promise<TenantSchemaOptions> {
     const schema = this.resolveSchema === null ? undefined : await this.resolveSchema(tenantId);
-    const application = await applyTenantManifestSchema(this.conn, tenantId, manifest, {
+    return {
       prefix: this.prefix,
       ...(schema !== undefined ? { schema } : {}),
       ...(this.schemaOwnerRole !== null ? { ownerRole: this.schemaOwnerRole } : {}),
-    });
+    };
+  }
+
+  /**
+   * The outside-a-transaction half of provisioning this tenant's schema for `manifest` (ADR-0557):
+   * the plan and the extensions, creating nothing in the tenant's schema. `null` when ready; a
+   * returned application is the refusal. Remembers nothing.
+   */
+  async prepare(tenantId: string, manifest: Manifest): Promise<TenantSchemaApplication | null> {
+    return prepareTenantManifestSchema(this.conn, tenantId, manifest, await this.optionsFor(tenantId));
+  }
+
+  /**
+   * Applies `manifest` to this tenant's schema inside the caller's transaction (ADR-0557), so the
+   * schema exists exactly when that transaction commits. **Remembers nothing**: the transaction may
+   * yet roll back, and a memo of an application that did not commit would hand out a store bound to
+   * tables that do not exist. The caller drops the memo after its commit (`forgetApplication`), and
+   * the next `ensure` re-applies — a no-op against the tables this one created.
+   */
+  async applyWithin(tx: PgConnection, tenantId: string, manifest: Manifest): Promise<TenantSchemaApplication> {
+    return applyTenantManifestSchemaWithin(tx, tenantId, manifest, await this.optionsFor(tenantId));
+  }
+
+  private async apply(tenantId: string, manifest: Manifest, hash: string): Promise<TenantSchemaApplication> {
+    const application = await applyTenantManifestSchema(this.conn, tenantId, manifest, await this.optionsFor(tenantId));
     const store = application.applied
       ? new ColumnMappedEntityStore(this.conn, manifest, {
           schema: application.schema,

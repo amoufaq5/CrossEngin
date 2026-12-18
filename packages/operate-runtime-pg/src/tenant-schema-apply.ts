@@ -229,6 +229,81 @@ export async function applyTenantManifestSchema(
   manifest: Manifest,
   opts: TenantSchemaOptions = {},
 ): Promise<TenantSchemaApplication> {
+  const planned = planTenantManifestSchema(tenantId, manifest, opts);
+  if (planned.kind === "refused") return planned.application;
+  // Outside the transaction: an extension is database-wide shared ground, and one
+  // tenant's refusal must not roll back an install another tenant now depends on.
+  await ensureColumnStoreExtensions(conn, plansRequirePgcrypto(planned.plans));
+  return conn.transaction((tx) => runPlannedApplication(tx, planned, { restoreRole: false }));
+}
+
+/**
+ * The half of an application that runs **outside** any transaction (ADR-0557): it derives the plans
+ * — answering a refusal for a manifest the column store cannot plan, exactly as
+ * `applyTenantManifestSchema` does — and installs the extensions the DDL needs, which are
+ * database-wide shared ground and so not part of any one tenant's transaction. It creates nothing in
+ * the tenant's schema. `null` means the manifest is ready to apply with
+ * `applyTenantManifestSchemaWithin`; a returned application is the refusal, with nothing executed.
+ */
+export async function prepareTenantManifestSchema(
+  conn: PgConnection,
+  tenantId: string,
+  manifest: Manifest,
+  opts: TenantSchemaOptions = {},
+): Promise<TenantSchemaApplication | null> {
+  const planned = planTenantManifestSchema(tenantId, manifest, opts);
+  if (planned.kind === "refused") return planned.application;
+  await ensureColumnStoreExtensions(conn, plansRequirePgcrypto(planned.plans));
+  return null;
+}
+
+/**
+ * `applyTenantManifestSchema`'s DDL inside a transaction the **caller** holds, so the tenant's schema
+ * is created by the same transaction as whatever it is created for, and a refusal anywhere in that
+ * transaction leaves no schema behind (ADR-0557). Before this, an industry-pack assignment committed
+ * the company's schema in a transaction of its own and then refused in the next one — a concurrent
+ * change, a privilege withheld on the assignment row, rows that could not move — leaving a `t_<hex>`
+ * schema holding the pack's empty tables that nothing would ever remove, and which later made the
+ * tenant's own design read as *stranded* rather than *refused* (`TenantColumnStoreRegistry`).
+ *
+ * Does **not** install extensions: call `prepareTenantManifestSchema` first, outside the transaction.
+ * With an owner role it `SET LOCAL ROLE`s to it for the DDL and **returns to the session role** after
+ * (`SET LOCAL ROLE NONE`), because the caller's own statements that follow — moving the tenant's rows,
+ * writing the assignment — are the serving role's and must not run as the owner. A refusal (a
+ * blocking change, or a plan the store cannot serve) is answered, not thrown, so the caller decides
+ * whether to roll back; every `throw` here aborts the caller's transaction, which is the point.
+ */
+export async function applyTenantManifestSchemaWithin(
+  tx: PgConnection,
+  tenantId: string,
+  manifest: Manifest,
+  opts: TenantSchemaOptions = {},
+): Promise<TenantSchemaApplication> {
+  const planned = planTenantManifestSchema(tenantId, manifest, opts);
+  if (planned.kind === "refused") return planned.application;
+  return runPlannedApplication(tx, planned, { restoreRole: true });
+}
+
+/** A manifest's plans for one tenant's schema, or the refusal the column store answers for it. */
+type PlannedApplication =
+  | { readonly kind: "refused"; readonly application: TenantSchemaApplication }
+  | {
+      readonly kind: "planned";
+      readonly tenantId: string;
+      readonly schema: string;
+      readonly hash: string;
+      readonly plans: ReadonlyMap<string, EntityTablePlan>;
+      readonly joinPlans: ReturnType<typeof joinTablePlansForManifest>;
+      readonly deletePolicies: ReturnType<typeof relationDeleteIndex>;
+      /** The owner role, already quoted, or `null`. */
+      readonly ownerRole: string | null;
+    };
+
+function planTenantManifestSchema(
+  tenantId: string,
+  manifest: Manifest,
+  opts: TenantSchemaOptions,
+): PlannedApplication {
   const schema = resolveTenantSchema(tenantId, opts);
   // A field type with no wire form is a refusal here rather than an exception: this is the path
   // `TenantColumnStoreRegistry` degrades to the JSONB fallback (ADR-0314), and it cannot degrade a
@@ -254,7 +329,7 @@ export async function applyTenantManifestSchema(
     } else {
       throw error;
     }
-    return {
+    const application: TenantSchemaApplication = {
       tenantId,
       schema,
       manifestHash: manifestHash(manifest),
@@ -272,100 +347,111 @@ export async function applyTenantManifestSchema(
         },
       ],
     };
+    return { kind: "refused", application };
   }
   const joinPlans = joinTablePlansForManifest(manifest, { schema });
   const deletePolicies = relationDeleteIndex(manifest);
   const hash = manifestHash(manifest);
   // Quoted once here, before the extensions are touched, so an unsafe name throws having issued nothing.
   const ownerRole = opts.ownerRole === undefined ? null : quoteIdent(opts.ownerRole);
+  return { kind: "planned", tenantId, schema, hash, plans, joinPlans, deletePolicies, ownerRole };
+}
 
-  // Outside the transaction: an extension is database-wide shared ground, and one
-  // tenant's refusal must not roll back an install another tenant now depends on.
-  await ensureColumnStoreExtensions(conn, plansRequirePgcrypto(plans));
+async function runPlannedApplication(
+  tx: PgConnection,
+  planned: Extract<PlannedApplication, { kind: "planned" }>,
+  opts: { readonly restoreRole: boolean },
+): Promise<TenantSchemaApplication> {
+  const { tenantId, schema, hash, plans, joinPlans, deletePolicies, ownerRole } = planned;
+  // Back to the session role before the caller's next statement, when the caller holds the
+  // transaction (ADR-0557); a transaction this module opened ends the role with its own commit.
+  const restore = async (): Promise<void> => {
+    if (opts.restoreRole && ownerRole !== null) await tx.query("SET LOCAL ROLE NONE");
+  };
 
-  return conn.transaction(async (tx) => {
-    // First, so the schema and every object below are created as — and owned by — that role.
-    // `SET LOCAL`, so the role ends with this transaction and cannot leak onto a pooled connection.
-    if (ownerRole !== null) await tx.query(`SET LOCAL ROLE ${ownerRole}`);
-    await tx.query(TENANT_SCHEMA_LOCK_SQL, [schema]);
-    // Before introspecting: on a first activation the schema does not exist, and
-    // an absent schema introspects as "no tables", which is what it is.
-    await tx.query(`CREATE SCHEMA IF NOT EXISTS ${quoteIdent(schema)};`);
-    const live = await introspectTenantSchema(tx, schema);
-    const changes = diffTenantSchema(plans, joinPlans, live);
-    if (blockingChanges(changes).length > 0) {
-      return {
-        tenantId,
-        schema,
-        manifestHash: hash,
-        applied: false,
-        statements: [],
-        changes,
-        uniqueIndexRefusals: [],
-      };
-    }
-    const executed: string[] = [];
-    // First: a money column at a coarser scale would round a three-decimal amount on write (ADR-0528),
-    // and widening it cannot fail on any row, so it is applied with the rest rather than reported.
-    for (const change of changes) {
-      if (change.kind !== "numeric_widening" || change.sql === null) continue;
-      await tx.query(change.sql);
-      executed.push(change.sql);
-    }
-    for (const stmt of emitManifestSchemaDdl(plans, joinPlans, deletePolicies)) {
-      await tx.query(stmt);
-      executed.push(stmt);
-    }
-    const uniqueIndexRefusals: TenantUniqueIndexRefusal[] = [];
-    for (const plan of plans.values()) {
-      // Zipped by position, as `ensureSchema` zips them: both read `enforceableUniqueColumns`.
-      const fields = [...uniqueIndexFields(plan).values()];
-      for (const [i, stmt] of emitUniqueIndexDdl(plan).entries()) {
-        await tx.query(`SAVEPOINT ${UNIQUE_INDEX_SAVEPOINT}`);
-        try {
-          await tx.query(stmt);
-          await tx.query(`RELEASE SAVEPOINT ${UNIQUE_INDEX_SAVEPOINT}`);
-          executed.push(stmt);
-        } catch (error) {
-          // Rolled back *and* released, where `check-admission.ts` only rolls back: this runs in a
-          // loop, and `ROLLBACK TO SAVEPOINT` leaves the savepoint established, so re-issuing the
-          // name would shadow rather than replace it and a tenant with many unique fields would
-          // grow a subtransaction per index inside one transaction.
-          await tx.query(`ROLLBACK TO SAVEPOINT ${UNIQUE_INDEX_SAVEPOINT}`);
-          await tx.query(`RELEASE SAVEPOINT ${UNIQUE_INDEX_SAVEPOINT}`);
-          uniqueIndexRefusals.push({
-            entity: plan.entity,
-            field: fields[i]!,
-            sql: stmt,
-            detail: error instanceof Error ? error.message : String(error),
-            cause: uniqueIndexRefusalCause(error),
-          });
-        }
-      }
-    }
-    // The serving role no longer owns what it serves, so it is granted what it issues: the four
-    // statements the store runs, on every table in the schema, re-granted on every application so a
-    // table a later manifest added is covered. `SESSION_USER` because `CURRENT_USER` is the owner role
-    // here, and granting the owner its own tables is a no-op.
-    if (ownerRole !== null) {
-      for (const stmt of tenantSchemaServingGrants(schema)) {
-        await tx.query(stmt);
-        executed.push(stmt);
-      }
-    }
-    // `statements` is what *ran*, which its own contract says, so a refused index is in
-    // `uniqueIndexRefusals` and not here. The alternative — listing every statement attempted —
-    // would make the field an operator pastes include one that is known to raise, and would lose
-    // the only thing distinguishing the two: a reader could no longer tell a uniqueness this
-    // application established from one it tried and the data refused.
+  // First, so the schema and every object below are created as — and owned by — that role.
+  // `SET LOCAL`, so the role ends with this transaction and cannot leak onto a pooled connection.
+  if (ownerRole !== null) await tx.query(`SET LOCAL ROLE ${ownerRole}`);
+  await tx.query(TENANT_SCHEMA_LOCK_SQL, [schema]);
+  // Before introspecting: on a first activation the schema does not exist, and
+  // an absent schema introspects as "no tables", which is what it is.
+  await tx.query(`CREATE SCHEMA IF NOT EXISTS ${quoteIdent(schema)};`);
+  const live = await introspectTenantSchema(tx, schema);
+  const changes = diffTenantSchema(plans, joinPlans, live);
+  if (blockingChanges(changes).length > 0) {
+    await restore();
     return {
       tenantId,
       schema,
       manifestHash: hash,
-      applied: true,
-      statements: executed,
+      applied: false,
+      statements: [],
       changes,
-      uniqueIndexRefusals,
+      uniqueIndexRefusals: [],
     };
-  });
+  }
+  const executed: string[] = [];
+  // First: a money column at a coarser scale would round a three-decimal amount on write (ADR-0528),
+  // and widening it cannot fail on any row, so it is applied with the rest rather than reported.
+  for (const change of changes) {
+    if (change.kind !== "numeric_widening" || change.sql === null) continue;
+    await tx.query(change.sql);
+    executed.push(change.sql);
+  }
+  for (const stmt of emitManifestSchemaDdl(plans, joinPlans, deletePolicies)) {
+    await tx.query(stmt);
+    executed.push(stmt);
+  }
+  const uniqueIndexRefusals: TenantUniqueIndexRefusal[] = [];
+  for (const plan of plans.values()) {
+    // Zipped by position, as `ensureSchema` zips them: both read `enforceableUniqueColumns`.
+    const fields = [...uniqueIndexFields(plan).values()];
+    for (const [i, stmt] of emitUniqueIndexDdl(plan).entries()) {
+      await tx.query(`SAVEPOINT ${UNIQUE_INDEX_SAVEPOINT}`);
+      try {
+        await tx.query(stmt);
+        await tx.query(`RELEASE SAVEPOINT ${UNIQUE_INDEX_SAVEPOINT}`);
+        executed.push(stmt);
+      } catch (error) {
+        // Rolled back *and* released, where `check-admission.ts` only rolls back: this runs in a
+        // loop, and `ROLLBACK TO SAVEPOINT` leaves the savepoint established, so re-issuing the
+        // name would shadow rather than replace it and a tenant with many unique fields would
+        // grow a subtransaction per index inside one transaction.
+        await tx.query(`ROLLBACK TO SAVEPOINT ${UNIQUE_INDEX_SAVEPOINT}`);
+        await tx.query(`RELEASE SAVEPOINT ${UNIQUE_INDEX_SAVEPOINT}`);
+        uniqueIndexRefusals.push({
+          entity: plan.entity,
+          field: fields[i]!,
+          sql: stmt,
+          detail: error instanceof Error ? error.message : String(error),
+          cause: uniqueIndexRefusalCause(error),
+        });
+      }
+    }
+  }
+  // The serving role no longer owns what it serves, so it is granted what it issues: the four
+  // statements the store runs, on every table in the schema, re-granted on every application so a
+  // table a later manifest added is covered. `SESSION_USER` because `CURRENT_USER` is the owner role
+  // here, and granting the owner its own tables is a no-op.
+  if (ownerRole !== null) {
+    for (const stmt of tenantSchemaServingGrants(schema)) {
+      await tx.query(stmt);
+      executed.push(stmt);
+    }
+  }
+  await restore();
+  // `statements` is what *ran*, which its own contract says, so a refused index is in
+  // `uniqueIndexRefusals` and not here. The alternative — listing every statement attempted —
+  // would make the field an operator pastes include one that is known to raise, and would lose
+  // the only thing distinguishing the two: a reader could no longer tell a uniqueness this
+  // application established from one it tried and the data refused.
+  return {
+    tenantId,
+    schema,
+    manifestHash: hash,
+    applied: true,
+    statements: executed,
+    changes,
+    uniqueIndexRefusals,
+  };
 }

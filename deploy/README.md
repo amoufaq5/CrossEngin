@@ -292,6 +292,19 @@ RLS-bypassing role is one of its refusals above.
   role had when it owned the schemas itself. Unsetting the variable on `--store pg` later leaves the
   role and its schemas as they are; on Postgres before 16 a membership always carries `SET`, so the
   app role is made `NOINHERIT` instead.
+  **A refused pack assignment leaves no schema behind** (ADR-0557). The company's schema is created
+  by the same transaction that records the assignment and moves its rows, so a refusal raised in that
+  transaction — `concurrent_change`, `industry_pack_records_not_relocatable`,
+  `industry_pack_storage_not_permitted` on a row or the assignment, `industry_pack_storage_unavailable`
+  — rolls the schema back with everything else, and *"nothing was changed"* in its detail is true.
+  Before it, the schema was created in a transaction of its own first, and each of those refusals
+  left a `t_<hex>` schema of empty tables (or a losing concurrent assignment's tables inside the
+  winner's schema). An upgraded deployment may hold such leftovers: a `t_<hex>` schema for a company
+  with no row in `meta.tenant_industry_packs` and no activated design, whose tables hold no rows. They
+  are harmless to serving but make that company's later design read as *stranded* if it redefines an
+  entity the leftover tables already carry; drop one as the database owner with
+  `DROP SCHEMA "t_<hex>" CASCADE;` after checking its tables are empty. Detaching a pack is not a
+  refusal and still leaves the company's emptied schema in place; a later re-assignment applies over it.
 - **The Article 17 deletion pipeline** (run by `--tenant-deletion-routes` and `--deletion-runner-ms`)
   refuses every deletion on a confined session with `rls_would_confine_this_session`, by design: the
   shared-table erasure asks Postgres before it deletes anything, because a `DELETE` the policies
@@ -1080,9 +1093,11 @@ quotes the pair. A posting on a date with several rates takes them in that order
 source cannot be read, the whole run fails `rates_unavailable` and writes nothing. When a market
 source also quotes a pegged currency, the run's output lists any peg more than 1% away as `pegDrift`.
 
-On `--store pg-columns`, an upgraded deployment needs the new `basis` column added once, as the
-database owner, with the `column-schema` command shown under the ADR-0466 upgrade notes below;
-otherwise the boot refuses, naming the column. `--store pg` needs nothing.
+On `--store pg-columns`, an upgraded deployment needs the new `basis` column added as the database
+owner, which the compose's `column-schema` step does on the next `docker compose up` (ADR-0547);
+the boot refuses, naming the column, only if that step did not run — for instance on a deployment
+that still sets the store by editing `--store` in the command (see the ADR-0466 notes below).
+`--store pg` needs nothing.
 
 ### Rates for past dates (ADR-0537)
 
@@ -1177,8 +1192,10 @@ only what is missing; or set `bankChargesAccountCode` under Settings → Finance
 
 **Upgrading on `--store pg-columns`:** the two new tables and the new `Payment` columns
 (`bank_statement_line_id`, and `fee_amount` from ADR-0505) are created by the `column-schema` step,
-which `docker compose up` runs as the owner when `OPERATE_STORE=pg-columns` (ADR-0547; before it, by
-hand, as for ADR-0466 below); otherwise the boot refuses, naming what is missing. `--store pg` needs nothing: the
+which `docker compose up` runs as the owner, before the API, whenever `OPERATE_STORE=pg-columns`
+(ADR-0547) — nothing to run by hand. A deployment that still sets the store by editing `--store` in
+the command runs it by hand as shown in the ADR-0466 notes below; until then the boot refuses, naming
+what is missing. `--store pg` needs nothing: the
 `document-indexes` step builds the unique index on statement lines on the next `up`. ADR-0508's
 `PaymentBankLine` table is a third new table and is created the same way, by the same
 `column-schema` run; on `--store pg` its one-share-per-line-per-payment index is built by
@@ -1669,7 +1686,7 @@ paying the supplier the net settles it.
 
 - **On `--store pg-columns`, add the columns before the API boots as `crossengin_app`.** Since
   ADR-0547 the compose's `column-schema` step does it on every `up` when `OPERATE_STORE=pg-columns`,
-  so this and every later "run `column-schema` once" note below is what `docker compose up` already
+  so every later note that mentions `column-schema` describes what `docker compose up` already
   runs. A deployment that switched store by editing `--store` in the `api` command instead must move
   to the variable first (*The database roles*), or run the step by hand as below, then re-run
   `eraser-role` so the deletion role is granted the new tables; otherwise the boot refuses, naming the
@@ -1731,9 +1748,10 @@ transition from `paid` back to `filed`. Marking a return paid can now post its r
 `TaxReturn` declares those fields and a `reverse_payment` transition from `paid` to `filed`, so a
 posted remittance always has its undo; the `[tax-remittance]` boot line says which it is.
 
-- **On `--store pg-columns`, add the columns before the API boots as `crossengin_app`**: run
-  `column-schema` once as the database owner, exactly as for ADR-0466 above (four new columns and
-  an index on `remittance_entry_number`). `--store pg` needs nothing.
+- **On `--store pg-columns`, the columns are added before the API boots as `crossengin_app`** by the
+  compose's `column-schema` step on the next `docker compose up` (ADR-0547; four new columns and an
+  index on `remittance_entry_number`). Only a deployment that edited `--store` in the command runs it
+  by hand, as for ADR-0466 above. `--store pg` needs nothing.
 - **Nothing changes for an existing tenant until its admin sets the mode.** The setting is
   `finance.taxRemittancePosting` (Settings → Finance & tax → Tax return remittance, or
   `PUT /v1/admin/settings`): absent or `manual_journal` posts nothing, which is how every return
@@ -1904,9 +1922,11 @@ mounted. `--allow-uncovered-settlement` does not waive it.
 `witness_employee_id`, and two movement types, `sample_disbursement` and `destruction`. `Item` gains
 `expiry_tracked`, and `Warehouse` gains the `field_custody` type and `custodian_employee_id`.
 
-- **On `--store pg-columns`, run `column-schema` once as the database owner before the upgraded API
-  boots**, exactly as for ADR-0466 above: ten new columns, one of them `NOT NULL DEFAULT false`, which
-  existing items are filled with. Until then the boot refuses, naming each missing column.
+- **On `--store pg-columns`, the compose's `column-schema` step adds the columns as the database owner
+  on the next `docker compose up`, before the upgraded API boots** (ADR-0547): ten new columns, one of
+  them `NOT NULL DEFAULT false`, which existing items are filled with. Only a deployment that edited
+  `--store` in the command runs it by hand, as for ADR-0466 above; until it has run the boot refuses,
+  naming each missing column.
   `--store pg` needs nothing, and neither store needs anything for the new movement and warehouse
   types (entity tables carry no enum CHECK).
 - **A movement of a lot- or serial-tracked item must now name its lot or serials**, and an
@@ -1928,11 +1948,13 @@ Every money amount is now stored to three decimals and rounded to its **own** cu
 minor unit: a fils for KWD, BHD, OMR, JOD, IQD, LYD and TND, a cent for USD, EUR, AED or SAR, a whole
 yen for JPY. The 53 money fields of the packs widen from `decimal(p, 2)` to `decimal(p + 1, 3)`.
 
-- **On `--store pg-columns`, run `column-schema` once as the database owner before the upgraded API
-  boots.** It widens every money column with `ALTER COLUMN … TYPE NUMERIC(p + 1, 3)`, which keeps every
-  value and cannot fail on any row, but rewrites each money table under an `ACCESS EXCLUSIVE` lock for
-  as long as that takes, so run it in a quiet window. Until it has run, the boot refuses, naming each
-  column (`NumericColumnsNarrowerThanPlanned`): serving a `NUMERIC(p, 2)` column would round a fils to
+- **On `--store pg-columns`, the compose's `column-schema` step widens the money columns as the
+  database owner on the upgrade's `docker compose up`, before the upgraded API boots** (ADR-0547). It
+  runs `ALTER COLUMN … TYPE NUMERIC(p + 1, 3)`, which keeps every value and cannot fail on any row, but
+  rewrites each money table under an `ACCESS EXCLUSIVE` lock for as long as that takes, so run that
+  `up` in a quiet window. A deployment that edited `--store` in the command runs the step by hand, as
+  for ADR-0466 above. Until it has run, the boot refuses, naming each column
+  (`NumericColumnsNarrowerThanPlanned`): serving a `NUMERIC(p, 2)` column would round a fils to
   a cent on every write, silently. A tenant serving its own activated manifest has its own schema
   widened by the per-tenant applier on its next activation or boot. `--store pg` needs nothing.
 - **Every money field in an API response gains a third decimal**: `"100.50"` reads `"100.500"`. The
