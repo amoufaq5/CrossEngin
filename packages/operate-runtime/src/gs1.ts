@@ -2,7 +2,8 @@
  * GS1 element strings as a pharmaceutical pack carries them in its DataMatrix (ADR-0533).
  *
  * Four Application Identifiers matter to a distributor and every Gulf and Egyptian track-and-trace
- * scheme names the same four: (01) GTIN, (21) serial, (10) batch and (17) expiry. A scanner
+ * scheme names the same four: (01) GTIN, (21) serial, (10) batch and (17) expiry — and a fifth on a
+ * case or pallet label: (00) SSCC, the shipping container code (ADR-0549). A scanner
  * delivers the symbol one of two ways, and both are read here:
  *
  * - **raw**: the AIs run together, a variable-length element ends at an FNC1, which a scanner
@@ -24,15 +25,17 @@
 export const GS1_GROUP_SEPARATOR = "\u001d";
 
 interface AiSpec {
-  readonly field: "gtin" | "serial" | "batch" | "expiry";
+  readonly field: "gtin" | "serial" | "batch" | "expiry" | "sscc";
   /** Fixed length of the data, or null for variable. */
   readonly fixed: number | null;
   readonly max: number;
   readonly pattern: RegExp;
 }
 
-/** The four AIs read. A total map, so a fifth is a compile error until it says its length. */
-export const GS1_AIS: Readonly<Record<"01" | "10" | "17" | "21", AiSpec>> = Object.freeze({
+/** The five AIs read. A total map, so a sixth is a compile error until it says its length. */
+export const GS1_AIS: Readonly<Record<"00" | "01" | "10" | "17" | "21", AiSpec>> = Object.freeze({
+  // A logistic unit's label: 18 digits, the last a mod-10 check digit (ADR-0549).
+  "00": { field: "sscc", fixed: 18, max: 18, pattern: /^\d{18}$/ },
   "01": { field: "gtin", fixed: 14, max: 14, pattern: /^\d{14}$/ },
   "17": { field: "expiry", fixed: 6, max: 6, pattern: /^\d{6}$/ },
   // GS1 character set 82: printable ASCII less a few; a batch or serial is up to 20 of them.
@@ -48,6 +51,8 @@ export interface Gs1Element {
   readonly expiry: string | null;
   /** The printed day was `00`, read as the month's last day. */
   readonly expiryDayDefaulted: boolean;
+  /** A case or pallet label's SSCC (AI 00), 18 digits. */
+  readonly sscc: string | null;
 }
 
 export const GS1_REFUSALS = [
@@ -56,6 +61,7 @@ export const GS1_REFUSALS = [
   "gs1_ai_repeated",
   "gs1_value_malformed",
   "gs1_gtin_check_digit",
+  "gs1_sscc_check_digit",
   "gs1_expiry_invalid",
 ] as const;
 export type Gs1Refusal = (typeof GS1_REFUSALS)[number];
@@ -71,6 +77,16 @@ export function gtinCheckDigitValid(gtin: string): boolean {
   const check = digits.pop() as number;
   let sum = 0;
   // From the right, the digit next to the check digit is weighted 3.
+  for (let i = digits.length - 1, w = 3; i >= 0; i--, w = w === 3 ? 1 : 3) sum += (digits[i] as number) * w;
+  return (10 - (sum % 10)) % 10 === check;
+}
+
+/** True when an 18-digit SSCC's last digit is the GS1 mod-10 check digit of the others. */
+export function ssccCheckDigitValid(sscc: string): boolean {
+  if (!/^\d{18}$/.test(sscc)) return false;
+  const digits = sscc.split("").map(Number);
+  const check = digits.pop() as number;
+  let sum = 0;
   for (let i = digits.length - 1, w = 3; i >= 0; i--, w = w === 3 ? 1 : 3) sum += (digits[i] as number) * w;
   return (10 - (sum % 10)) % 10 === check;
 }
@@ -159,6 +175,9 @@ export function parseGs1(input: string): Gs1Parse {
   if (found.gtin !== undefined && !gtinCheckDigitValid(found.gtin)) {
     return fail("gs1_gtin_check_digit", "the GTIN's check digit is wrong, so the code was misread or is not genuine; scan it again");
   }
+  if (found.sscc !== undefined && !ssccCheckDigitValid(found.sscc)) {
+    return fail("gs1_sscc_check_digit", "the SSCC's check digit is wrong, so the label was misread or is not genuine; scan it again");
+  }
   let expiry: { iso: string; defaulted: boolean } | null = null;
   if (found.expiry !== undefined) {
     expiry = expiryOf(found.expiry);
@@ -172,6 +191,7 @@ export function parseGs1(input: string): Gs1Parse {
       batch: found.batch ?? null,
       expiry: expiry?.iso ?? null,
       expiryDayDefaulted: expiry?.defaulted ?? false,
+      sscc: found.sscc ?? null,
     },
   };
 }

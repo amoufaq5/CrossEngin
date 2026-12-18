@@ -254,18 +254,19 @@ describe("scanPackEventFacts — the walk", () => {
       "operate-erp/healthcare": 256,
       // ADR-0533: core's 243 + 16 entities x 3 verbs + 16 transition targets; ADR-0542 adds one entity
       // and ADR-0543 three lifecycle-less ones (PackSerial, TrackTraceLocation, TrackTraceParty), x 3;
-      // ADR-0544 pharmacovigilance's 3 entities x 3 verbs + 8 transition targets.
-      "operate-erp/pharma": 336,
+      // ADR-0544 pharmacovigilance's 3 entities x 3 verbs + 8 transition targets; ADR-0549's
+      // lifecycle-less LogisticUnit x 3.
+      "operate-erp/pharma": 339,
       "operate-erp/retail": 251,
     });
   });
 
-  it("unions to 400 names across the eight packs", () => {
+  it("unions to 403 names across the eight packs", () => {
     const union = new Set(scan.packs.flatMap((p) => p.producibleEventNames));
-    // 307 across the seven; pharma's 93 names (23 entities x 3 + 24 targets) are its own — ADR-0542's
-    // PharmaLotBalance, ADR-0543's three serialisation entities and ADR-0544's three
-    // pharmacovigilance entities among them.
-    expect(union.size).toBe(400);
+    // 307 across the seven; pharma's 96 names (24 entities x 3 + 24 targets) are its own — ADR-0542's
+    // PharmaLotBalance, ADR-0543's three serialisation entities, ADR-0544's three pharmacovigilance
+    // entities and ADR-0549's LogisticUnit among them.
+    expect(union.size).toBe(403);
   });
 
   it("merges workflows by key, so an overlay that re-keys a lifecycle takes its targets away", () => {

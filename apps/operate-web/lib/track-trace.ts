@@ -3,6 +3,7 @@
 // dead report again. The server decides every rule; this module holds the vocabulary and the
 // sentences that say what each status means to the person reading it.
 
+import { listAll, type BoundedList } from "@/lib/pharma";
 import { ApiError } from "@/lib/request-failure";
 import { handleUnauthorized } from "@/lib/unauthorized";
 import { tr } from "@/lib/i18n";
@@ -127,4 +128,61 @@ export function trackTraceEvents(status: TrackTraceStatus | null): Promise<{ rea
 
 export function requeueTrackTraceEvent(eventId: string): Promise<TrackTraceEventView> {
   return call("POST", `/api/v1/pharma/track-trace/events/${encodeURIComponent(eventId)}/requeue`);
+}
+
+// ── Cases and pallets (SSCC, ADR-0549) ──────────────────────────────────────────────────────────
+
+/** The labelled cases and pallets: `pack-erp-pharma`'s `LogisticUnit`, read through its entity routes. */
+export const LOGISTIC_UNIT_SLUG = "logistic-units";
+
+/** Where a unit stands: being filled, loaded on a shipment that has not left, or shipped (a record). */
+export type LogisticUnitState = "open" | "loaded" | "shipped";
+
+export function logisticUnitState(u: Readonly<Record<string, unknown>>): LogisticUnitState {
+  if (u["status"] === "shipped") return "shipped";
+  return typeof u["shipment_id"] === "string" && u["shipment_id"] !== "" ? "loaded" : "open";
+}
+
+export function logisticUnitStateLabel(s: LogisticUnitState): string {
+  switch (s) {
+    case "open":
+      return tr("trackTrace.unitOpen");
+    case "loaded":
+      return tr("trackTrace.unitLoaded");
+    case "shipped":
+      return tr("trackTrace.unitShipped");
+  }
+}
+
+export function logisticUnitLevelLabel(level: unknown): string {
+  return level === "pallet" ? tr("trackTrace.unitPallet") : tr("trackTrace.unitCase");
+}
+
+/** Every unit not yet shipped, then the most recently shipped, up to the page's read ceiling. */
+export function logisticUnits(): Promise<BoundedList> {
+  return listAll(LOGISTIC_UNIT_SLUG, "");
+}
+
+/**
+ * The units the page lists: those still open or loaded first (they need a person), then shipped ones,
+ * each group by SSCC. A case sits under its pallet by `parentSscc`.
+ */
+export function orderLogisticUnits(records: ReadonlyArray<Record<string, unknown>>): ReadonlyArray<{
+  readonly id: string;
+  readonly sscc: string;
+  readonly level: unknown;
+  readonly state: LogisticUnitState;
+  readonly parentSscc: string | null;
+}> {
+  const ssccOf = new Map(records.map((r) => [String(r["id"]), String(r["sscc"] ?? "")]));
+  const rank: Record<LogisticUnitState, number> = { loaded: 0, open: 1, shipped: 2 };
+  return records
+    .map((r) => ({
+      id: String(r["id"]),
+      sscc: String(r["sscc"] ?? ""),
+      level: r["level"],
+      state: logisticUnitState(r),
+      parentSscc: typeof r["parent_unit_id"] === "string" ? (ssccOf.get(r["parent_unit_id"]) ?? null) : null,
+    }))
+    .sort((a, b) => rank[a.state] - rank[b.state] || a.sscc.localeCompare(b.sscc));
 }

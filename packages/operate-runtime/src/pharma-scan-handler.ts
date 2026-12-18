@@ -32,6 +32,11 @@ export interface PharmaScanHandlerContext {
    * when it is on record, so a scanner can pick or return it by id.
    */
   readonly serials?: boolean;
+  /**
+   * Whether the manifest has logistic units (ADR-0549): a scanned SSCC (AI 00) is then answered with
+   * the case or pallet on record and what it holds, so a scanner at the dock loads it by id.
+   */
+  readonly aggregation?: boolean;
 }
 
 function json(status: number, body: unknown): HandlerOutput {
@@ -46,6 +51,19 @@ async function first(store: EntityStore, tenantId: string, entity: string, filte
     filters: filters.map((f) => ({ field: f.field, op: "eq" as const, value: f.value })),
   });
   return page.records[0] ?? null;
+}
+
+/** How many rows name one value, paged to the end (a pallet's count is a fact, not a prefix). */
+async function count(store: EntityStore, tenantId: string, entity: string, field: string, value: string): Promise<number> {
+  let n = 0;
+  let cursor: string | null = null;
+  for (let pages = 0; pages < 200; pages++) {
+    const page = await store.listPage(tenantId, entity, { limit: 200, cursor, sort: [], filters: [{ field, op: "eq", value }] });
+    n += page.records.length;
+    if (page.nextCursor === null || page.nextCursor === cursor) return n;
+    cursor = page.nextCursor;
+  }
+  return n;
 }
 
 export function buildPharmaScanHandler(ctx: PharmaScanHandlerContext): Handler {
@@ -80,6 +98,15 @@ export function buildPharmaScanHandler(ctx: PharmaScanHandlerContext): Handler {
             { field: "serial_number", value: e.serial },
           ])
         : null;
+    const unit =
+      ctx.aggregation === true && e.sscc !== null ? await first(ctx.store, tenantId, "LogisticUnit", [{ field: "sscc", value: e.sscc }]) : null;
+    const contents =
+      unit === null
+        ? null
+        : {
+            packs: await count(ctx.store, tenantId, "PackSerial", "logistic_unit_id", String(unit["id"])),
+            cases: await count(ctx.store, tenantId, "LogisticUnit", "parent_unit_id", String(unit["id"])),
+          };
     const rawExpiry = lot?.["expires_on"];
     const lotExpiry = typeof rawExpiry === "string" && rawExpiry.length >= 10 ? rawExpiry.slice(0, 10) : null;
     return json(200, {
@@ -89,10 +116,30 @@ export function buildPharmaScanHandler(ctx: PharmaScanHandlerContext): Handler {
       ...(ctx.serials === true
         ? { pack: pack === null ? null : { id: pack["id"], status: pack["status"], pharmaLotId: pack["pharma_lot_id"], warehouseId: pack["warehouse_id"] ?? null } }
         : {}),
+      // A case or pallet label: the unit on record and how many packs and cases it directly holds.
+      ...(ctx.aggregation === true
+        ? {
+            unit:
+              unit === null || contents === null
+                ? null
+                : {
+                    id: unit["id"],
+                    sscc: unit["sscc"],
+                    level: unit["level"],
+                    status: unit["status"],
+                    warehouseId: unit["warehouse_id"] ?? null,
+                    shipmentId: unit["shipment_id"] ?? null,
+                    parentUnitId: unit["parent_unit_id"] ?? null,
+                    packs: contents.packs,
+                    cases: contents.cases,
+                  },
+          }
+        : {}),
       // What the scan disagrees with, said rather than silently resolved: the printed expiry is the
       // pack's, the registered one is what every movement is held to.
       warnings: [
         ...(e.expiryDayDefaulted ? ["expiry_day_unspecified"] : []),
+        ...(ctx.aggregation === true && e.sscc !== null && unit === null ? ["unit_unknown"] : []),
         ...(e.gtin !== null && product === null ? ["product_unknown"] : []),
         ...(product !== null && e.batch !== null && lot === null ? ["lot_unregistered"] : []),
         ...(lotExpiry !== null && e.expiry !== null && lotExpiry !== e.expiry ? ["expiry_differs_from_registered_lot"] : []),

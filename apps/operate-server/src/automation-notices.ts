@@ -29,6 +29,7 @@ export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
   billingBand: "automation.billing_band",
   einvoiceRejected: "automation.einvoice_rejected",
   pvDeadline: "automation.pv_deadline",
+  lotBalanceDrift: "automation.lot_balance_drift",
 } as const);
 
 export type AutomationNoticeTemplate =
@@ -305,6 +306,47 @@ export function buildPvDeadlineDispatches(tenantId: string, notice: PvDeadlineNo
   ];
 }
 
+/**
+ * A batch's stored stock disagreeing with the balance its movements derive (ADR-0549). The scheduled
+ * reconciliation (`erp-pharma-lot-balance-reconciliation`) finds it and never repairs it, because which
+ * figure is right is a judgement: a direct database edit, a lost write, or a path that moved stock with
+ * no batch. Told to the people who handle stock and quality; the correlation id is the number of
+ * disagreeing (batch, warehouse) pairs and a fingerprint of them — ids, never a quantity or a lot number.
+ */
+export const LOT_BALANCE_DRIFT_NOTICE_ROLES = ["qualified_person", "inventory_manager"] as const;
+
+export interface LotBalanceDrift {
+  readonly lotId: string;
+  readonly warehouseId: string;
+  readonly stored: { readonly onHand: string; readonly allocated: string } | null;
+  readonly derived: { readonly onHand: string; readonly allocated: string };
+}
+
+/** Which pairs disagree and by what, independent of order: the same drift on the next run is the same set. */
+export function lotBalanceDriftFingerprint(drift: readonly LotBalanceDrift[]): string {
+  const lines = drift
+    .map((d) => `${d.lotId}|${d.warehouseId}|${d.stored?.onHand ?? "-"}/${d.stored?.allocated ?? "-"}|${d.derived.onHand}/${d.derived.allocated}`)
+    .sort();
+  return sha256(lines.join("\n")).slice(0, FINGERPRINT_HEX);
+}
+
+/** One notice per role per set of disagreements: a drift that persists is told once, a change in it again. */
+export function buildLotBalanceDriftDispatches(tenantId: string, drift: readonly LotBalanceDrift[], now: string): readonly DispatchInput[] {
+  if (drift.length === 0) return [];
+  const fingerprint = lotBalanceDriftFingerprint(drift);
+  return LOT_BALANCE_DRIFT_NOTICE_ROLES.map((roleSlug) =>
+    baseDispatch({
+      tenantId,
+      templateId: AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift,
+      idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift}:${roleSlug}:${fingerprint}`,
+      correlationId: `${drift.length.toString()}:${fingerprint}`,
+      audience: { kind: "role_in_tenant", tenantId, roleSlug },
+      priority: "high",
+      queuedAt: now,
+    }),
+  );
+}
+
 const MODULE_NAMES: Readonly<Record<string, string>> = Object.freeze({
   erp_core: "ERP Core",
   erp_industry_pack: "Industry pack",
@@ -465,6 +507,20 @@ export function automationNoticeContent(
           detail: `A planned safety report submission is due by ${dueOn}. A second person must review the case before it is submitted.`,
           href,
         };
+  }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift) {
+    if (parts.length !== 2) return null;
+    const [count, fingerprint] = parts as [string, string];
+    if (!COUNT.test(count) || !FINGERPRINT.test(fingerprint)) return null;
+    const n = Number(count);
+    const pairs = `${n.toString()} batch ${n === 1 ? "balance" : "balances"}`;
+    return {
+      title: `Batch stock disagrees with its movements: ${pairs}`,
+      detail:
+        `The daily reconciliation found ${pairs} (a batch in one warehouse) whose stored stock is not what its movements, receipts and shipments add up to.` +
+        " Nothing was changed. Read GET /v1/pharma/lot-balances/reconciliation for both figures, find why they differ, then rebuild the batch (POST /v1/pharma/lot-balances/rebuild) once the movements are right.",
+      href: "/pharma",
+    };
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.unusualEntries) {
     if (parts.length !== 2) return null;

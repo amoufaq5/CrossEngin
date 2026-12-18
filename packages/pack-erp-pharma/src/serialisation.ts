@@ -82,8 +82,49 @@ export const PACK_SERIAL_ENTITY: Entity = {
     { name: "decommission_reason", type: { kind: "enum", values: [...PACK_SERIAL_DECOMMISSION_REASONS] } },
     // `Entity:id` of the document that last moved it.
     { name: "last_event_ref", type: { kind: "text", maxLength: 200 } },
+    // The case or pallet (SSCC) the pack is packed in (ADR-0549). Set to pack it, cleared to unpack
+    // it; one field, so a pack is in at most one unit by construction.
+    { name: "logistic_unit_id", type: { kind: "reference", target: "LogisticUnit" }, indexed: true },
   ],
   indexes: [{ fields: ["pharma_lot_id", "status"] }],
+};
+
+/** What a logistic unit is: a case of packs, or a pallet of cases (and loose packs). */
+export const LOGISTIC_UNIT_LEVELS = ["case", "pallet"] as const;
+
+/** A unit is open until the shipment it is on ships; a shipped unit is a record and never changes. */
+export const LOGISTIC_UNIT_STATUSES = ["open", "shipped"] as const;
+
+/**
+ * A logistic unit identified by its SSCC (GS1 AI 00, ADR-0549): a case the packs are packed into, or
+ * a pallet the cases are stacked on. A pack names the unit it is in (`PackSerial.logistic_unit_id`),
+ * a case names the pallet it is on (`parent_unit_id`), and a top-level unit names the shipment it is
+ * loaded onto (`shipment_id`) — which picks every pack in it onto that shipment in one write. Its
+ * `status` and `last_event_ref` are the server's.
+ */
+export const LOGISTIC_UNIT_ENTITY: Entity = {
+  name: "LogisticUnit",
+  traits: [...AUDITABLE],
+  fields: [
+    // GS1 SSCC: 18 digits — extension digit, company prefix, serial reference, mod-10 check digit.
+    { name: "sscc", type: { kind: "text", maxLength: 18 }, required: true, unique: true },
+    { name: "level", type: { kind: "enum", values: [...LOGISTIC_UNIT_LEVELS] }, required: true },
+    // The SSCC's company prefix length, which its EPC URN splits the number on.
+    prefixField(),
+    { name: "warehouse_id", type: { kind: "reference", target: "Warehouse" }, required: true, indexed: true },
+    // The pallet a case is on. Only a case is ever on a pallet; a pallet is on nothing.
+    { name: "parent_unit_id", type: { kind: "reference", target: "LogisticUnit" }, indexed: true },
+    // The shipment a top-level unit is loaded onto; set while the shipment is open, fixed once it ships.
+    { name: "shipment_id", type: { kind: "reference", target: "Shipment" }, indexed: true },
+    {
+      name: "status",
+      type: { kind: "enum", values: [...LOGISTIC_UNIT_STATUSES] },
+      required: true,
+      default: { kind: "literal", value: "open" },
+      indexed: true,
+    },
+    { name: "last_event_ref", type: { kind: "text", maxLength: 200 } },
+  ],
 };
 
 export const TRACK_TRACE_LOCATION_ENTITY: Entity = {
@@ -117,6 +158,7 @@ export const ERP_PHARMA_SERIALISATION_ENTITIES: readonly Entity[] = [
   PACK_SERIAL_ENTITY,
   TRACK_TRACE_LOCATION_ENTITY,
   TRACK_TRACE_PARTY_ENTITY,
+  LOGISTIC_UNIT_ENTITY,
 ].map((e) => ({ ...e, module: MODULE }));
 
 const ADMIN = "erp_admin";
@@ -131,4 +173,6 @@ export const ERP_PHARMA_SERIALISATION_PERMISSIONS: Readonly<Record<string, Entit
   PackSerial: { ...read, create: roles(...WAREHOUSE, QP, ADMIN), update: roles(...WAREHOUSE, QP, ADMIN), delete: roles(...WAREHOUSE, ADMIN) },
   TrackTraceLocation: { ...read, create: roles(RA, "inventory_manager", ADMIN), update: roles(RA, "inventory_manager", ADMIN), delete: roles(ADMIN) },
   TrackTraceParty: { ...read, create: roles(RA, "sales_manager", ADMIN), update: roles(RA, "sales_manager", ADMIN), delete: roles(ADMIN) },
+  // A case or pallet is built, loaded and broken down by the warehouse (ADR-0549).
+  LogisticUnit: { ...read, create: roles(...WAREHOUSE, ADMIN), update: roles(...WAREHOUSE, ADMIN), delete: roles(...WAREHOUSE, ADMIN) },
 };

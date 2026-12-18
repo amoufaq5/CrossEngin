@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { eventKindLabel, needsAttention, statusSentence, type TrackTraceEventView } from "./track-trace";
+import { eventKindLabel, logisticUnitState, needsAttention, orderLogisticUnits, statusSentence, type TrackTraceEventView } from "./track-trace";
 
 const ev = (status: TrackTraceEventView["status"], requeueable = false): TrackTraceEventView => ({
   eventId: `tte_${status}`,
@@ -33,5 +33,26 @@ describe("track-and-trace page vocabulary (ADR-0543)", () => {
   it("shows an unknown event kind as the server sent it", () => {
     expect(eventKindLabel("commission")).toBe("commission");
     expect(eventKindLabel("dispatch")).not.toBe("dispatch");
+  });
+});
+
+describe("cases and pallets (ADR-0549)", () => {
+  it("reads a unit's state from its status and its shipment", () => {
+    expect(logisticUnitState({ status: "open" })).toBe("open");
+    expect(logisticUnitState({ status: "open", shipment_id: "shp_1" })).toBe("loaded");
+    expect(logisticUnitState({ status: "shipped", shipment_id: "shp_1" })).toBe("shipped");
+  });
+
+  it("lists loaded units first, then open, then shipped, and names a case's pallet", () => {
+    const rows = orderLogisticUnits([
+      { id: "p", sscc: "2", level: "pallet", status: "shipped" },
+      { id: "c", sscc: "3", level: "case", status: "open", parent_unit_id: "q" },
+      { id: "q", sscc: "1", level: "pallet", status: "open", shipment_id: "shp" },
+    ]);
+    expect(rows.map((r) => [r.id, r.state, r.parentSscc])).toEqual([
+      ["q", "loaded", null],
+      ["c", "open", "1"],
+      ["p", "shipped", null],
+    ]);
   });
 });

@@ -748,6 +748,7 @@ import {
   automationNoticeContent,
   notifiedRolesWithoutInbox,
   PV_NOTICE_ROLE,
+  LOT_BALANCE_DRIFT_NOTICE_ROLES,
   PostgresFailedJobRunSource,
   type UnusualEntriesScanPlan,
 } from "./automation-notices.js";
@@ -7337,11 +7338,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       const servesPvDeadlines = [manifest, ...[...(industryPackCatalog?.packs.values() ?? [])].map((p) => p.manifest)].some(
         (m) => m.jobs?.["erp-pharma-pv-deadlines"] !== undefined && m.roles?.[PV_NOTICE_ROLE] !== undefined,
       );
+      // The batch-balance reconciliation (ADR-0549) notifies the qualified persons and inventory
+      // managers of a company holding the pharma pack, the same way.
+      const servesLotDrift = [manifest, ...[...(industryPackCatalog?.packs.values() ?? [])].map((p) => p.manifest)].some(
+        (m) => m.jobs?.["erp-pharma-lot-balance-reconciliation"] !== undefined,
+      );
       const unreadable = notifiedRolesWithoutInbox(
         [
           ...(scanPlan !== null ? options.unusualEntriesRoles : []),
           ...(wantsFailures ? options.notificationAdminRoles.filter((r) => declaredRoles.has(r)) : []),
           ...(wantsFailures && servesPvDeadlines ? [PV_NOTICE_ROLE] : []),
+          ...(wantsFailures && servesLotDrift ? LOT_BALANCE_DRIFT_NOTICE_ROLES : []),
         ],
         inboxRoles,
       );

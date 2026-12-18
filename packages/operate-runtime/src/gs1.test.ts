@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { GS1_GROUP_SEPARATOR, gtinCheckDigitValid, normaliseGtin, parseGs1 } from "./gs1.js";
+import { GS1_GROUP_SEPARATOR, gtinCheckDigitValid, normaliseGtin, parseGs1, ssccCheckDigitValid } from "./gs1.js";
 
 const GS = GS1_GROUP_SEPARATOR;
 const GTIN = "06291100012343";
@@ -19,18 +19,34 @@ describe("gtinCheckDigitValid", () => {
   });
 });
 
+describe("ssccCheckDigitValid (AI 00, ADR-0549)", () => {
+  it("accepts an 18-digit SSCC with its mod-10 check digit and refuses any other", () => {
+    expect(ssccCheckDigitValid("106141411234567897")).toBe(true);
+    expect(ssccCheckDigitValid("106141411234567898")).toBe(false);
+    expect(ssccCheckDigitValid("10614141123456789")).toBe(false);
+  });
+});
+
 describe("parseGs1", () => {
+  it("reads an SSCC on its own (a case or pallet label), and refuses one with a bad check digit", () => {
+    const out = parseGs1("(00)106141411234567897");
+    expect(out.ok && out.element.sscc).toBe("106141411234567897");
+    expect(out.ok && out.element.gtin).toBeNull();
+    const bad = parseGs1("(00)106141411234567898");
+    expect(bad.ok ? null : bad.refusal).toBe("gs1_sscc_check_digit");
+  });
+
   it("reads a raw DataMatrix string, with the symbology identifier and a group separator", () => {
     const out = parseGs1(`]d201${GTIN}17270630` + `10B-123${GS}21SN0001`);
     expect(out).toEqual({
       ok: true,
-      element: { gtin: GTIN, serial: "SN0001", batch: "B-123", expiry: "2027-06-30", expiryDayDefaulted: false },
+      element: { gtin: GTIN, serial: "SN0001", batch: "B-123", expiry: "2027-06-30", expiryDayDefaulted: false, sscc: null },
     });
   });
 
   it("reads the elements in any order, a serial before the batch", () => {
     const out = parseGs1(`01${GTIN}21SN9${GS}17280229` + `10L7`);
-    expect(out.ok && out.element).toEqual({ gtin: GTIN, serial: "SN9", batch: "L7", expiry: "2028-02-29", expiryDayDefaulted: false });
+    expect(out.ok && out.element).toEqual({ gtin: GTIN, serial: "SN9", batch: "L7", expiry: "2028-02-29", expiryDayDefaulted: false, sscc: null });
   });
 
   it("reads the human-readable form printed under the symbol", () => {

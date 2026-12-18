@@ -1,5 +1,12 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
-import { manifestScopedEffect, pharmaSerialisationWired, pharmaSupplyChainEvents, type WriteEffect } from "@crossengin/operate-runtime";
+import {
+  manifestScopedEffect,
+  pharmaAggregationWired,
+  pharmaSerialisationWired,
+  pharmaSupplyChainEvents,
+  withShipmentAggregation,
+  type WriteEffect,
+} from "@crossengin/operate-runtime";
 
 import type { TrackTraceService } from "./track-trace-service.js";
 
@@ -23,11 +30,14 @@ export function trackTraceEffect(
   service: TrackTraceService,
   currentTransaction: () => PgConnection | undefined,
 ): WriteEffect {
-  const effect: WriteEffect = async (input) => {
+  const effect = (aggregation: boolean): WriteEffect => async (input) => {
     if (input.id === null) return;
-    const events = await pharmaSupplyChainEvents(input);
-    if (events.length === 0) return;
+    const read = await pharmaSupplyChainEvents(input);
+    if (read.length === 0) return;
+    // A shipment's dispatch carries the cases and pallets it was loaded in (ADR-0549), read in the same
+    // transaction, after the runtime's effects marked them shipped.
+    const events = aggregation ? await withShipmentAggregation(input.store, input.tenantId, read) : read;
     await service.queue(input.tenantId, events, currentTransaction());
   };
-  return manifestScopedEffect((manifest) => (pharmaSerialisationWired(manifest) ? effect : null));
+  return manifestScopedEffect((manifest) => (pharmaSerialisationWired(manifest) ? effect(pharmaAggregationWired(manifest)) : null));
 }
