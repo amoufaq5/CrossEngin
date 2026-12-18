@@ -2,6 +2,7 @@ import { ERP_CORE_PACK_SLUG } from "@crossengin/pack-erp-core";
 import type { Manifest } from "@crossengin/kernel/manifest";
 
 import { ERP_CONSTRUCTION_ENTITIES } from "./entities.js";
+import { buildErpConstructionI18n } from "./i18n.js";
 import { ERP_CONSTRUCTION_JOBS } from "./jobs.js";
 import { ERP_CONSTRUCTION_PERMISSIONS } from "./permissions.js";
 import { ERP_CONSTRUCTION_RELATIONS } from "./relations.js";
@@ -49,5 +50,6 @@ export function buildErpConstructionPack(
     workflows: { ...ERP_CONSTRUCTION_WORKFLOWS },
     jobs: { ...ERP_CONSTRUCTION_JOBS },
     views: { ...ERP_CONSTRUCTION_VIEWS },
+    i18n: buildErpConstructionI18n(),
   };
 }

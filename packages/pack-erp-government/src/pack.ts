@@ -2,6 +2,7 @@ import { ERP_CORE_PACK_SLUG } from "@crossengin/pack-erp-core";
 import type { Manifest } from "@crossengin/kernel/manifest";
 
 import { ERP_GOVERNMENT_ENTITIES } from "./entities.js";
+import { buildErpGovernmentI18n } from "./i18n.js";
 import { ERP_GOVERNMENT_JOBS } from "./jobs.js";
 import { ERP_GOVERNMENT_PERMISSIONS } from "./permissions.js";
 import { ERP_GOVERNMENT_RELATIONS } from "./relations.js";
@@ -49,5 +50,6 @@ export function buildErpGovernmentPack(
     workflows: { ...ERP_GOVERNMENT_WORKFLOWS },
     jobs: { ...ERP_GOVERNMENT_JOBS },
     views: { ...ERP_GOVERNMENT_VIEWS },
+    i18n: buildErpGovernmentI18n(),
   };
 }

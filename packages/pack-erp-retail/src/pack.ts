@@ -2,6 +2,7 @@ import { ERP_CORE_PACK_SLUG } from "@crossengin/pack-erp-core";
 import type { Manifest } from "@crossengin/kernel/manifest";
 
 import { ERP_RETAIL_ENTITIES } from "./entities.js";
+import { buildErpRetailI18n } from "./i18n.js";
 import { ERP_RETAIL_JOBS } from "./jobs.js";
 import { ERP_RETAIL_PERMISSIONS } from "./permissions.js";
 import { ERP_RETAIL_RELATIONS } from "./relations.js";
@@ -45,5 +46,6 @@ export function buildErpRetailPack(opts: BuildErpRetailPackOptions = {}): Manife
     workflows: { ...ERP_RETAIL_WORKFLOWS },
     jobs: { ...ERP_RETAIL_JOBS },
     views: { ...ERP_RETAIL_VIEWS },
+    i18n: buildErpRetailI18n(),
   };
 }

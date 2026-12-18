@@ -2,26 +2,26 @@ import type { RoleDefinition } from "@crossengin/auth";
 
 export const ROLE_EDU_ADMIN: RoleDefinition = {
   name: "edu_admin",
-  label: { en: "Education Administrator" },
+  label: { en: "Education Administrator", ar: "مسؤول الشؤون التعليمية" },
   description: "Full CRUD on students, courses, and enrollments, including grades.",
 };
 
 export const ROLE_REGISTRAR: RoleDefinition = {
   name: "registrar",
-  label: { en: "Registrar" },
+  label: { en: "Registrar", ar: "مسؤول القبول والتسجيل" },
   description: "Manages student records, course catalog, and enrollments; records grades.",
 };
 
 export const ROLE_INSTRUCTOR: RoleDefinition = {
   name: "instructor",
-  label: { en: "Instructor" },
+  label: { en: "Instructor", ar: "عضو هيئة التدريس" },
   description:
     "Manages enrollments for their courses and posts grades; reads student directory info.",
 };
 
 export const ROLE_FERPA_AUDITOR: RoleDefinition = {
   name: "ferpa_auditor",
-  label: { en: "FERPA Auditor" },
+  label: { en: "FERPA Auditor", ar: "مدقق الامتثال لقانون FERPA" },
   description: "Read-only access to students, courses, and enrollments for compliance review.",
 };
 
