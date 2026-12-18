@@ -20,6 +20,17 @@ export const RETENTION_OBLIGATIONS = [
   "audit_logs_3y",
   "financial_transactions_7y",
   "anti_money_laundering_5y",
+  // ADR-0538: a jurisdiction's own e-invoice retention, named per jurisdiction because the periods
+  // differ and a proof must not state one country's rule for another's documents. Each names the
+  // **general** period; the longer ones a jurisdiction imposes for particular supplies (real estate,
+  // capital assets) are not decidable from a document and are recorded in ADR-0538, and nothing in
+  // this platform purges a retained row on any schedule, so the name is the reason a row stays and
+  // never a date it goes.
+  // Saudi Arabia: the VAT Implementing Regulations (Art. 66) keep tax invoices and records for six
+  // years from the end of the tax period, in the structured form the e-invoicing regulations prescribe.
+  "ksa_vat_einvoices_6y",
+  // UAE: the Tax Procedures Law and its Executive Regulation keep tax records for five years.
+  "uae_tax_records_5y",
   "none",
 ] as const;
 export type RetentionObligation = (typeof RETENTION_OBLIGATIONS)[number];

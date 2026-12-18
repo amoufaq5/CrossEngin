@@ -1091,6 +1091,27 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Set 'credit note of' to the original invoice.",
   ),
   "einvoice_credit_reason_required": e("A credit note must state why it is issued.", "Write the reason in the credit note's notes."),
+  "einvoice_debit_reference_required": e(
+    "A debit note must name the invoice it adds a charge to.",
+    "Choose that invoice in the debit note's Debit note of field, then issue it again.",
+  ),
+  "einvoice_debit_reason_required": e("A debit note must state why it is issued.", "Write the reason in the debit note's notes."),
+  "einvoice_debit_note_unsupported": e(
+    "A debit note cannot be e-invoiced in the UAE: the UAE format states invoices and credit notes only.",
+    "Issue the further charge as an ordinary invoice instead.",
+  ),
+  "debit_note_reference_required": e(
+    "A debit note must name the invoice it adds a charge to.",
+    "Choose that invoice in the Debit note of field.",
+  ),
+  "debit_note_reference_unexpected": e(
+    "Only a debit note names an invoice in the Debit note of field.",
+    "Clear the field, or set the document type to debit note.",
+  ),
+  "debit_note_reference_invalid": e(
+    "The invoice this debit note names cannot be adjusted by it: the response says why.",
+    "Name an issued invoice (not a draft, void, credit note or debit note) of the same customer and currency.",
+  ),
   "einvoice_seller_incomplete": e(
     "Your company's e-invoicing details are incomplete: the response names the missing fields.",
     "Fill them in under Settings (VAT number, registration and national address).",

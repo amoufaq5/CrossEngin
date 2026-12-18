@@ -99,6 +99,8 @@ function harness(
      * is the retention being claimed).
      */
     readonly remaining?: Readonly<Record<string, number>>;
+    /** Qualified table → the distinct obligation-column values the tenant still holds (ADR-0538). */
+    readonly kinds?: Readonly<Record<string, readonly string[]>>;
     /**
      * What `meta.tenants.status` holds, for the lifecycle event's `fromState`. `null` means the row
      * is absent, which is the refusal rather than a substituted state.
@@ -152,6 +154,10 @@ function harness(
       }
       if (sql.startsWith("SELECT count(*) AS n FROM")) {
         return { rows: [{ n: opts.remaining?.[relationOf(sql)] ?? 0 }], rowCount: 1 };
+      }
+      if (sql.startsWith("SELECT DISTINCT")) {
+        const kinds = opts.kinds?.[relationOf(sql)] ?? [];
+        return { rows: kinds.map((v) => ({ v })), rowCount: kinds.length };
       }
       return { rows: [], rowCount: 0 };
     }) as PgConnection["query"],
@@ -704,7 +710,9 @@ describe("deleteTenantAtomically", () => {
     // since ADR-0523's `meta.tenant_industry_packs` (the assignment is the company's own row). 105
     // since ADR-0530's `meta.einvoice_units` (sealed keys and credentials, shredded with the tenant)
     // and `meta.einvoice_documents` (the issued e-invoices, erased like the tenant's own invoices).
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(105);
+    // 104 since ADR-0538, which retains the documents under the Saudi and UAE tax-record rules: the
+    // law keeps the invoice, so the erasure examines the unit (and its sealed key) and not them.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(104);
     expect(out.erasedSharedTables.retainedTables).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 
@@ -741,6 +749,28 @@ describe("deleteTenantAtomically", () => {
       contentManifestOk: true,
       proofOk: true,
     });
+  });
+
+  /**
+   * ADR-0538 end to end through the pipeline: a Saudi tenant's issued e-invoices stay, and the stored,
+   * hashed proof names the Saudi rule — not the UAE one, and not the platform's billing rule.
+   */
+  it("keeps a Saudi tenant's e-invoices and names the Saudi rule in the stored proof", async () => {
+    const h = harness({}, { sharedRows: SHARED_ROWS, kinds: { "meta.einvoice_documents": ["zatca_standard"] } });
+    const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf());
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    const shared = out.stored.attestations.find((a) => a.subsystem === "shared_tables");
+    expect(shared?.outcome).toBe("erased_and_retained");
+    expect(shared?.retainedObligations).toEqual(["ksa_vat_einvoices_6y"]);
+    expect(shared?.retainedDataReference).toBe("meta.einvoice_documents");
+    expect(out.stored.record.retainedReason).toBe(
+      "retained under legal obligation — shared_tables: ksa_vat_einvoices_6y",
+    );
+    // The unit, which holds the sealed signing key, is erased with the tenant; the documents are not.
+    expect(out.erasedSharedTables.examinedTables).toContain("meta.einvoice_units");
+    expect(out.erasedSharedTables.examinedTables).not.toContain("meta.einvoice_documents");
+    expect(verifyTombstoneHashes(out.stored.record)).toEqual({ contentManifestOk: true, proofOk: true });
   });
 
   it("derives the record's retention prose from that attestation rather than a caller", async () => {
@@ -1160,9 +1190,9 @@ describe("the boot-schema target seam", () => {
     );
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    // 105 catalogued plus the two handed over, in deletion order — the only list in which a boot
-    // target this tenant had no rows in is visible at all.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(107);
+    // 104 catalogued (ADR-0538) plus the two handed over, in deletion order — the only list in which
+    // a boot target this tenant had no rows in is visible at all.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(106);
     expect(out.erasedSharedTables.examinedTables.slice(0, 2)).toEqual([
       "public.encounter",
       "public.patient",
@@ -1302,7 +1332,7 @@ describe("the boot-schema target seam", () => {
     if (!out.ok) return;
     // Identical to what a deployment with no entity tables of its own always got: 97 catalogued
     // tables examined and a scope naming only the catalogued rows and the dropped schema's.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(105);
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(104);
     expect(out.stored.record.scope.tables).toEqual([
       "meta.operate_entity_records",
       "meta.operate_sequences",

@@ -100,13 +100,13 @@ const TENANT_ISOLATION_USING =
  * The exposure is not a decision anybody made: `CREATE POLICY` defaults to `FOR ALL`, so a catalog
  * that writes one expression and says nothing about commands gets every command. All 115 RLS-enabled
  * `meta` tables are in that shape, and the set this fences is **exactly the set the Article 17
- * erasure retains** — `RETAINED_SHARED_TABLES`, the erasure's own derived union, currently 18. For
+ * erasure retains** — `RETAINED_SHARED_TABLES`, the erasure's own derived union, currently 19 (ADR-0538 added `meta.einvoice_documents`). For
  * the rest a tenant's own row is its own business.
  *
  * The union has **two** halves and they are retained for opposite reasons, which is why the
  * predicate is the union rather than either half (ADR-0401). `PLATFORM_RECORD_TABLES` (16) is the
  * platform's record of what happened to a tenant: not the tenant's data, not an Article 17 subject,
- * silent in the proof. `STATUTORY_RETENTION_TABLES` (2) is the opposite on every axis — those rows
+ * silent in the proof. `STATUTORY_RETENTION_TABLES` (3 since ADR-0538) is the opposite on every axis — those rows
  * *are* the data subject's, Article 17 *does* reach them, Article 17(3)(b) is why they stay, and the
  * proof **names** them with their obligation. ADR-0400 fenced the first half and left the second,
  * which is the one shape where the exposure is worse than a missing record: `meta.tenant_credits`'
@@ -13961,7 +13961,14 @@ export const META_EINVOICE_DOCUMENTS: TableDefinition = {
       notNull: true,
       check: "document_kind IN ('zatca_standard', 'zatca_simplified', 'pint_ae')",
     },
-    { name: "document_type", type: "TEXT", notNull: true, check: "document_type IN ('invoice', 'credit_note')" },
+    {
+      name: "document_type",
+      type: "TEXT",
+      notNull: true,
+      // `debit_note` since ADR-0539. A widening, so the reconciler plans it on a populated table
+      // (ADR-0363) and an existing deployment needs no manual SQL.
+      check: "document_type IN ('invoice', 'credit_note', 'debit_note')",
+    },
     { name: "icv", type: "BIGINT", check: "icv >= 1" },
     { name: "document_uuid", type: "UUID", notNull: true },
     { name: "previous_invoice_hash", type: "TEXT", check: "previous_invoice_hash ~ '^[A-Za-z0-9+/=]{1,200}$'" },
@@ -14008,7 +14015,14 @@ export const META_EINVOICE_DOCUMENTS: TableDefinition = {
   ],
   rls: {
     enabled: true,
-    policies: [{ name: "einvoice_documents_tenant_isolation", using: TENANT_ISOLATION_USING }],
+    policies: [
+      { name: "einvoice_documents_tenant_isolation", using: TENANT_ISOLATION_USING },
+      // Statutorily retained (ADR-0538): a tenant's issued e-invoices outlive an Article 17 erasure
+      // under the Saudi and UAE tax-record rules, so a tenant may not delete them either — the same
+      // fence `meta.invoices` carries, for the same reason. Nothing in the workspace deletes from this
+      // table; a rejected document keeps its row because its ICV and hash are spent.
+      retainedRecordNoTenantDelete("einvoice_documents"),
+    ],
   },
 };
 

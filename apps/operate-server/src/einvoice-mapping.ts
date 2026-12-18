@@ -203,7 +203,9 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
       `an e-invoice is issued in ${JURISDICTION_CURRENCY[jurisdiction]} here; this invoice is in ${currency ?? "no currency"}`,
     );
   }
-  const type: EinvoiceDocumentType = str(inv, "document_type") === "credit_note" ? "credit_note" : "invoice";
+  const declaredType = str(inv, "document_type");
+  const type: EinvoiceDocumentType =
+    declaredType === "credit_note" ? "credit_note" : declaredType === "debit_note" ? "debit_note" : "invoice";
   const lines = sortedLines(records.lines);
   if (lines.length === 0) throw new EinvoiceRefused(422, "einvoice_no_lines", "the invoice has no lines");
   const reason = str(inv, "notes");
@@ -213,6 +215,23 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
     }
     if (reason === null) {
       throw new EinvoiceRefused(422, "einvoice_credit_reason_required", "a credit note must state its reason in notes (BR-KSA-17, ibr-158-ae)");
+    }
+  }
+  if (type === "debit_note") {
+    // ADR-0539. A UAE debit note is not a document PINT AE's two types (invoice, credit note) can
+    // state, so it is refused by name rather than issued as an invoice that would read as a new sale.
+    if (jurisdiction !== "SA") {
+      throw new EinvoiceRefused(
+        422,
+        "einvoice_debit_note_unsupported",
+        "a debit note cannot be e-invoiced in the UAE here: PINT AE states invoices and credit notes only; issue the further charge as an invoice",
+      );
+    }
+    if (records.original === null) {
+      throw new EinvoiceRefused(422, "einvoice_debit_reference_required", "a debit note must name the invoice it adjusts (debit_note_of)");
+    }
+    if (reason === null) {
+      throw new EinvoiceRefused(422, "einvoice_debit_reason_required", "a debit note must state its reason in notes (BR-KSA-17)");
     }
   }
   const s = records.settings.einvoicing ?? {};
@@ -310,7 +329,7 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
         issueTime: time,
         ...(kind === "zatca_standard" ? { supplyDate: issueDate } : {}),
         currency: "SAR",
-        ...(type === "credit_note"
+        ...(type === "credit_note" || type === "debit_note"
           ? { billingReference: str(records.original, "invoice_number") ?? "", reason: reason! }
           : {}),
         seller: {
@@ -331,6 +350,8 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
       },
     };
   }
+  // Refused above for the UAE; narrowed here for PINT AE's two document types.
+  const aeType = type === "credit_note" ? "credit_note" : "invoice";
 
   requireAll("the seller's e-invoicing settings", "einvoice_seller_incomplete", {
     sellerName: sellerName(records.settings),
@@ -385,9 +406,9 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
   return {
     jurisdiction: "AE",
     kind: "pint_ae",
-    type,
+    type: aeType,
     input: {
-      type,
+      type: aeType,
       id: number,
       issueDate,
       issueTime: `${time}+04:00`,

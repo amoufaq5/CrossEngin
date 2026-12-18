@@ -9,6 +9,7 @@ import type {
   EinvoiceStorePort,
   EinvoiceUnitCredentialUpdate,
   EinvoiceUnitInsert,
+  EinvoiceUnitRenewal,
 } from "./einvoice-store.js";
 
 const GENESIS = "NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjcyOWQ3M2EyN2ZiNTdlOQ==";
@@ -66,6 +67,24 @@ export class InMemoryEinvoiceStore implements EinvoiceStorePort {
     const next = { ...u, ...update, updatedAt: this.stamp() };
     this.units.set(k, next);
     return next;
+  }
+
+  async renewUnitCredentials(tenantId: string, unitId: string, renew: (unit: EinvoiceUnit) => Promise<EinvoiceUnitRenewal>): Promise<EinvoiceUnit> {
+    const previous = this.lock;
+    let release!: () => void;
+    this.lock = new Promise((r) => (release = r));
+    await previous;
+    try {
+      const k = this.key(tenantId, unitId);
+      const unit = this.units.get(k);
+      if (unit === undefined) throw new Error(`no unit ${unitId}`);
+      const next = await renew(unit);
+      const renewed = { ...this.units.get(k)!, ...next, updatedAt: this.stamp() };
+      this.units.set(k, renewed);
+      return renewed;
+    } finally {
+      release();
+    }
   }
 
   async issueOnChain(tenantId: string, unitId: string, build: (unit: EinvoiceUnit, tx: PgConnection) => Promise<ChainedIssue>): Promise<EinvoiceDocument> {

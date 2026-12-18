@@ -25,8 +25,8 @@
 --     the retained set, so "unfenced" alone missed six targets and every deletion was refused
 --     `table_privilege_missing` (measured live, ADR-0458). SELECT because each DELETE returns the
 --     row's size and the confirm pass counts what is left.
---   * SELECT on the two statutory tables the erasure reads for its retention claim and never deletes
---     from (`STATUTORY_RETENTION_TABLES`).
+--   * SELECT on the three statutory tables the erasure reads for its retention claim and never deletes
+--     from (`STATUTORY_RETENTION_TABLES`; `meta.einvoice_documents` since ADR-0538).
 --   * SELECT on `meta.tenants` (the tenant's state before the transition) and on
 --     `meta.forensic_chain_entries` (the chain's tail the tombstone's entry links to).
 --   * INSERT on the three tables the pipeline appends to: the tombstone, its chain entry and the
@@ -293,7 +293,8 @@ SELECT format('GRANT SELECT, DELETE ON %s TO %I', t, :'eraser_user')
 -- and the chain's tail. Kept in step with `STATUTORY_RETENTION_TABLES` and
 -- `DELETION_PIPELINE_PRIVILEGES` by deployment-defaults.test.ts, in both directions.
 SELECT format('GRANT SELECT ON %s TO %I', t, :'eraser_user')
-  FROM unnest(ARRAY['meta.invoices', 'meta.tenant_credits', 'meta.tenants', 'meta.forensic_chain_entries']) AS t
+  FROM unnest(ARRAY['meta.einvoice_documents', 'meta.invoices', 'meta.tenant_credits', 'meta.tenants',
+                    'meta.forensic_chain_entries']) AS t
  WHERE to_regclass(t) IS NOT NULL
 \gexec
 

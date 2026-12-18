@@ -60,6 +60,7 @@ import {
   manifestAssociationWriteRoutes,
 } from "./association.js";
 import { literalDefaultPlans, type LiteralDefaultPlan } from "./defaults.js";
+import { debitNoteReferenceGuard } from "./debit-notes.js";
 import { buildValidationPlans } from "./validation.js";
 import { sequenceFieldPlans, type SequenceAllocator, type SequenceFieldPlan } from "./sequences.js";
 import { planHasSettingsDefaults, settingsDefaultPlan, type SettingsDefaultPlan } from "./settings-defaults.js";
@@ -586,6 +587,10 @@ function defaultWriteGuards(
     );
   }
   if (names.has("Currency")) guards.push(currencyPrecisionGuard());
+  // A debit note names the invoice it adjusts (ADR-0539), wherever the manifest declares one.
+  if (declaresField(manifest, "Invoice", "debit_note_of") && declaresField(manifest, "Invoice", "document_type")) {
+    guards.push(debitNoteReferenceGuard());
+  }
   // Every money amount a client writes is a whole minor unit of its own currency (ADR-0528), now
   // that the column holds three decimals and no longer refuses a USD 10.005 by itself.
   const moneyIndex = moneyFieldIndexFromManifest(manifest);

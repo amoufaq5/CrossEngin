@@ -2075,10 +2075,12 @@ describe("the Article 17 pipeline connects as a dedicated eraser role, not the s
       expect(start, constant).toBeGreaterThan(0);
       return lifecycle.slice(start, lifecycle.indexOf("]);", start));
     };
-    const statutory = [...body("STATUTORY_RETENTION_TABLES").matchAll(/\{ table: "([a-z_]+)", obligation:/g)].map(
+    // `table: "x",` then `obligation:` across any whitespace: an entry carrying a per-row rule
+    // (ADR-0538's `einvoice_documents`) is written across lines.
+    const statutory = [...body("STATUTORY_RETENTION_TABLES").matchAll(/\btable:\s*"([a-z_]+)",\s*obligation:/g)].map(
       (m) => m[1] ?? "",
     );
-    expect(statutory.length).toBeGreaterThanOrEqual(2);
+    expect(statutory.length).toBeGreaterThanOrEqual(3);
     const pipeline = [
       ...body("DELETION_PIPELINE_PRIVILEGES").matchAll(/\{ table: "([a-z_]+)", privilege: "(SELECT|INSERT)"/g),
     ];

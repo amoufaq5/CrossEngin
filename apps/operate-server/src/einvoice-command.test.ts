@@ -83,6 +83,40 @@ describe("operate-server einvoice — argument parsing (ADR-0530, ADR-0531)", ()
   });
 });
 
+describe("operate-server einvoice renew-zatca and status (ADR-0539)", () => {
+  const renew = ["renew-zatca", "--tenant", TENANT, "--common-name", "EGS-1", "--branch", "Riyadh Branch", "--location", "RRRD2929", "--industry", "Supply activities"];
+
+  it("parses a renewal of the active unit, taking no unit, environment or endpoint", () => {
+    expect(parseEinvoiceArgs(renew)).toMatchObject({ action: "renew-zatca", tenantId: TENANT, unitId: null, serial: null, invoiceTypes: "1100" });
+    for (const [flag, value] of [["--unit", "egs-1"], ["--environment", "sandbox"], ["--endpoint", "https://example.test"]] as const) {
+      expect(() => parseEinvoiceArgs([...renew, flag, value])).toThrow(new RegExp(`${flag} is not taken`));
+    }
+  });
+
+  it("names every missing renewal flag at once", () => {
+    expect(() => parseEinvoiceArgs(["renew-zatca", "--tenant", TENANT])).toThrow(/--common-name, --branch, --location, --industry/);
+  });
+
+  it("takes the OTP from the environment only, and exits 2 without it", async () => {
+    const r = await run(renew, { EINVOICE_SECRET: SECRET });
+    expect(r.code).toBe(2);
+    expect(r.err).toMatch(/ZATCA_OTP/);
+  });
+
+  it("reads --warn-days for status, defaulting to 30 and refusing a non-number", () => {
+    expect(parseEinvoiceArgs(["status", "--tenant", TENANT]).warnDays).toBe(30);
+    expect(parseEinvoiceArgs(["status", "--tenant", TENANT, "--warn-days", "60"]).warnDays).toBe(60);
+    expect(() => parseEinvoiceArgs(["status", "--tenant", TENANT, "--warn-days", "soon"])).toThrow(/--warn-days/);
+    expect(() => parseEinvoiceArgs(["status", "--tenant", TENANT, "--warn-days", "0"])).toThrow(/--warn-days/);
+  });
+
+  it("documents the renewal in the help text", async () => {
+    const r = await run([], {});
+    expect(r.out).toMatch(/renew-zatca/);
+    expect(r.out).toMatch(/--warn-days/);
+  });
+});
+
 describe("operate-server einvoice — refusals before any database work", () => {
   it("exits 2 naming EINVOICE_SECRET when it is unset", async () => {
     const r = await run(["status", "--tenant", TENANT], {});

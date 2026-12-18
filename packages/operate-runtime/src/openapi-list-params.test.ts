@@ -107,8 +107,9 @@ describe("listQueryParameters — every emitted parameter is one the parser serv
     // 1,783 until `FiscalPeriod` gained a lifecycle, whose state field is filterable, adding nine more,
     // and 1,792 until ADR-0504's BankAccount and BankStatementLine and Payment's line reference, and
     // 1,895 until ADR-0522 gave StockMovement a list view and the movement and Warehouse new references,
-    // and 2,005 until ADR-0529's `ExchangeRate.basis` made that entity searchable, adding its `q`.
-    expect(examined).toBe(2006);
+    // and 2,005 until ADR-0529's `ExchangeRate.basis` made that entity searchable, adding its `q`,
+    // and 2,006 until ADR-0539's `Invoice.debit_note_of` (indexed, so filterable) added nine.
+    expect(examined).toBe(2015);
     expect(CONFIGS.length).toBe(54);
   });
 
@@ -132,8 +133,9 @@ describe("listQueryParameters — every emitted parameter is one the parser serv
     }
     expect(offenders).toEqual([]);
     // Measured: 48 of core's 54 entities declare a filterable field, giving 1,647 filter
-    // parameters at nine apiece (1,557 before ADR-0504, 1,647 before ADR-0522's StockMovement view).
-    expect(examined).toBe(1755);
+    // parameters at nine apiece (1,557 before ADR-0504, 1,647 before ADR-0522's StockMovement view,
+    // 1,755 before ADR-0539's `Invoice.debit_note_of`).
+    expect(examined).toBe(1764);
   });
 
   it("emits only field names `FILTER_KEY_RE` can parse, so no listed filter is inert", () => {
@@ -387,7 +389,7 @@ describe("a filter parameter's schema is a string and never the field's declared
         expect(p.schema, `${entity}.${p.name}`).toEqual({ type: "string" });
       }
     }
-    expect(examined).toBe(1755);
+    expect(examined).toBe(1764);
   });
 
   it("gives a numeric field's filter a string schema, with the type in the description only", () => {

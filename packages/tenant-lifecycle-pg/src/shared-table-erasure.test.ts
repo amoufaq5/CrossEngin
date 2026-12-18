@@ -108,6 +108,13 @@ const BLOCKING_CATALOG: readonly TableDefinition[] = CATALOG.map((t) =>
 
 /** The statutory set in the order the census reads it, taken from the partition rather than guessed. */
 const STATUTORY_FIXTURES = partitionSharedTables(CATALOG).statutory.map((t) => t.qualified);
+/**
+ * The statutory tables the census counts. A table naming its obligation per row (ADR-0538) is asked
+ * for the distinct values of that column instead, so it is not in the `count(*)` pass.
+ */
+const STATUTORY_COUNT_FIXTURES = partitionSharedTables(CATALOG)
+  .statutory.filter((t) => t.obligationBy === undefined)
+  .map((t) => t.qualified);
 
 interface Call {
   readonly sql: string;
@@ -155,6 +162,11 @@ interface FakeOptions {
   readonly pipelineUngranted?: readonly string[];
   /** Qualified tables the pipeline-privilege probe should report absent. */
   readonly pipelineMissing?: readonly string[];
+  /**
+   * Qualified table → the distinct values of its obligation column among the tenant's rows, for a
+   * statutory table that names its obligation per row (ADR-0538). Absent is no rows at all.
+   */
+  readonly obligationValues?: Readonly<Record<string, readonly string[]>>;
 }
 
 const RELATION_RE = /"([a-z_]+)"\."([a-z_]+)"/;
@@ -224,6 +236,10 @@ function fake(opts: FakeOptions = {}): { readonly conn: PgConnection; readonly c
       if (sql.startsWith("WITH deleted AS (DELETE FROM")) {
         const n = opts.rows?.[relationOf(sql)] ?? 0;
         return { rows: [{ n, bytes: n * 100 }], rowCount: 1 };
+      }
+      if (sql.startsWith("SELECT DISTINCT")) {
+        const values = opts.obligationValues?.[relationOf(sql)] ?? [];
+        return { rows: values.map((v) => ({ v })), rowCount: values.length };
       }
       if (sql.startsWith("SELECT count(*) AS n FROM")) {
         return { rows: [{ n: opts.survivors?.[relationOf(sql)] ?? 0 }], rowCount: 1 };
@@ -312,7 +328,9 @@ describe("the erasable set is derived, the retention set is named", () => {
     // ADR-0501/ADR-0502's three agent tables. 121 since ADR-0523's `meta.tenant_industry_packs`:
     // which industry pack a company holds is that company's own row, and the record of who
     // changed it lives in `meta.audit_log`, which is retained. 123 since ADR-0530's two e-invoicing
-    // tables, both the tenant's own (the cleared XML is the taxpayer's record, not the platform's).
+    // tables, both the tenant's own (the cleared XML is the taxpayer's record, not the platform's);
+    // since ADR-0538 the documents one of them is statutorily retained, so the erasable count is
+    // the derived one below and not a second figure.
     expect(tenantScoped).toHaveLength(123);
     expect(partition.erasable).toHaveLength(123 - RETAINED_SHARED_TABLES.length);
     expect(partition.retained).toHaveLength(RETAINED_SHARED_TABLES.length);
@@ -334,6 +352,7 @@ describe("the erasable set is derived, the retention set is named", () => {
       "certification_reports",
       "compliance_attestations",
       "crypto_keys",
+      "einvoice_documents",
       "forensic_chain_checkpoints",
       "forensic_chain_entries",
       "gdpr_deletion_requests",
@@ -522,7 +541,7 @@ describe("eraseSharedTablesWithin", () => {
     // The claim is that no row of this tenant remains in any *erasable* shared table, so that is
     // what is checked — followed by the statutory census, which asks the opposite question of the
     // tables whose rows are supposed to remain.
-    expect(confirmed).toEqual([...ERASABLE_FIXTURES, ...STATUTORY_FIXTURES]);
+    expect(confirmed).toEqual([...ERASABLE_FIXTURES, ...STATUTORY_COUNT_FIXTURES]);
   });
 
   it("confirms absence after the last delete, never before", async () => {
@@ -801,7 +820,7 @@ describe("the boot manifest's own entity tables", () => {
       "public.patient_tag",
       "public.patient",
       ...ERASABLE_FIXTURES,
-      ...STATUTORY_FIXTURES,
+      ...STATUTORY_COUNT_FIXTURES,
     ]);
     const lastDelete = calls.reduce(
       (acc, c, i) => (c.sql.startsWith("WITH deleted AS") ? i : acc),
@@ -1470,7 +1489,46 @@ describe("the two retention sets", () => {
     expect([...STATUTORY_RETENTION_TABLES]).toEqual([
       { table: "invoices", obligation: "tax_records_7y" },
       { table: "tenant_credits", obligation: "tax_records_7y" },
+      {
+        table: "einvoice_documents",
+        obligation: "ksa_vat_einvoices_6y",
+        obligationBy: {
+          column: "document_kind",
+          byValue: {
+            zatca_standard: "ksa_vat_einvoices_6y",
+            zatca_simplified: "ksa_vat_einvoices_6y",
+            pint_ae: "uae_tax_records_5y",
+          },
+        },
+      },
     ]);
+  });
+
+  /**
+   * ADR-0538: a per-row obligation must answer every value the column's CHECK admits, or a tenant
+   * holding a document of an unanswered kind has its deletion refused. Compared both ways against the
+   * catalog's own CHECK text, so a kind added to the catalog (Egypt's, say) without an obligation is
+   * a failure here rather than at a tenant's deletion, and an obligation for a kind the catalog no
+   * longer admits is dead.
+   */
+  it("answers every value a per-row obligation column admits, and nothing else", () => {
+    for (const entry of STATUTORY_RETENTION_TABLES) {
+      if (entry.obligationBy === undefined) continue;
+      const table = META_TABLES.find((t) => t.name === entry.table);
+      const column = table?.columns.find((c) => c.name === entry.obligationBy?.column);
+      expect(column?.check, `${entry.table}.${entry.obligationBy.column} has no value-set CHECK`).toBeDefined();
+      const admitted = [...(column?.check ?? "").matchAll(/'([^']+)'/g)].map((m) => m[1] ?? "").sort();
+      expect(admitted.length).toBeGreaterThan(0);
+      expect(Object.keys(entry.obligationBy.byValue).sort()).toEqual(admitted);
+      // The headline obligation is one the rows can actually be under.
+      expect(Object.values(entry.obligationBy.byValue)).toContain(entry.obligation);
+    }
+  });
+
+  it("erases the e-invoicing unit, which holds the sealed signing key, and keeps its documents", () => {
+    const partition = partitionSharedTables();
+    expect(partition.erasable.map((t) => t.table)).toContain("einvoice_units");
+    expect(partition.statutory.map((t) => t.table)).toContain("einvoice_documents");
   });
 
   it("never names 'none' as an obligation", () => {
@@ -1485,7 +1543,7 @@ describe("the two retention sets", () => {
       [...PLATFORM_RECORD_TABLES, ...STATUTORY_RETENTION_TABLES.map((r) => r.table)].sort(),
     );
     expect(PLATFORM_RECORD_TABLES).toHaveLength(16);
-    expect(STATUTORY_RETENTION_TABLES).toHaveLength(2);
+    expect(STATUTORY_RETENTION_TABLES).toHaveLength(3);
   });
 
   it("keeps the two sets disjoint in the live catalog", () => {
@@ -1514,8 +1572,13 @@ describe("the two retention sets", () => {
       expect(tenantScoped.has(entry.table), entry.table).toBe(true);
     }
     const statutory = partitionSharedTables().statutory;
-    expect(statutory.map((t) => t.qualified)).toEqual(["meta.invoices", "meta.tenant_credits"]);
-    expect(statutory.every((t) => t.obligation === "tax_records_7y")).toBe(true);
+    expect(statutory.map((t) => t.qualified)).toEqual([
+      "meta.invoices",
+      "meta.tenant_credits",
+      "meta.einvoice_documents",
+    ]);
+    expect(statutory.filter((t) => t.table !== "einvoice_documents").every((t) => t.obligation === "tax_records_7y")).toBe(true);
+    expect(statutory.find((t) => t.table === "einvoice_documents")?.obligationBy?.column).toBe("document_kind");
   });
 
   it("leaves the billing tables it decided against erasable", () => {
@@ -1624,6 +1687,74 @@ describe("the statutory census", () => {
     // `meta.tenant_credits` is in the statutory *set* and held nothing, so it is coverage and not a
     // claim — exactly how `examinedTables` relates to `erasedTables`.
     expect(out.statutoryTables).toEqual([...STATUTORY_FIXTURES]);
+  });
+
+  /**
+   * ADR-0538: `meta.einvoice_documents` holds Saudi and UAE documents under different laws, so the
+   * proof names the obligation of the rows this tenant actually leaves and never the other country's.
+   */
+  it("names the Saudi rule for a tenant whose e-invoices are ZATCA documents", async () => {
+    const { out } = await erase({
+      rows: { "meta.operate_entity_records": 7 },
+      obligationValues: { "meta.einvoice_documents": ["zatca_standard", "zatca_simplified"] },
+    });
+    expect(out.statutoryRetained).toEqual([
+      { table: "meta.einvoice_documents", obligation: "ksa_vat_einvoices_6y" },
+    ]);
+    expect(sharedTableRetention(out)).toEqual({
+      obligations: ["ksa_vat_einvoices_6y"],
+      dataReference: "meta.einvoice_documents",
+    });
+  });
+
+  it("names the UAE rule, and only that, for a tenant whose e-invoices are PINT AE documents", async () => {
+    const { out } = await erase({
+      rows: { "meta.operate_entity_records": 7 },
+      obligationValues: { "meta.einvoice_documents": ["pint_ae"] },
+    });
+    expect(out.statutoryRetained).toEqual([
+      { table: "meta.einvoice_documents", obligation: "uae_tax_records_5y" },
+    ]);
+  });
+
+  it("names both rules, and the table once, for a tenant holding documents of both", async () => {
+    const { out } = await erase({
+      rows: { "meta.operate_entity_records": 7 },
+      survivors: { "meta.invoices": 2 },
+      obligationValues: { "meta.einvoice_documents": ["pint_ae", "zatca_simplified"] },
+    });
+    expect(sharedTableRetention(out)).toEqual({
+      obligations: ["ksa_vat_einvoices_6y", "tax_records_7y", "uae_tax_records_5y"],
+      dataReference: "meta.einvoice_documents, meta.invoices",
+    });
+    const attestation = sharedTableErasureAttestation(out, ALICE);
+    expect(attestation.outcome).toBe("erased_and_retained");
+    expect(attestation.retainedObligations).toEqual(["ksa_vat_einvoices_6y", "tax_records_7y", "uae_tax_records_5y"]);
+  });
+
+  it("asks the e-invoice table for its kinds, scoped to the tenant, after the last delete", async () => {
+    const { calls } = await erase({
+      rows: { "meta.operate_entity_records": 7 },
+      obligationValues: { "meta.einvoice_documents": ["pint_ae"] },
+    });
+    const lastDelete = calls.reduce((acc, c, i) => (c.sql.startsWith("WITH deleted AS") ? i : acc), -1);
+    const asked = calls.findIndex((c) => c.sql.startsWith("SELECT DISTINCT"));
+    expect(asked).toBeGreaterThan(lastDelete);
+    expect(calls[asked]?.sql).toBe(
+      'SELECT DISTINCT "document_kind" AS v FROM "meta"."einvoice_documents" WHERE "tenant_id" = $1::uuid',
+    );
+    expect(calls[asked]?.params).toEqual([TENANT]);
+    // Never deleted from, never counted: it is read once, for what it is kept under.
+    expect(calls.some((c) => c.sql.startsWith("WITH deleted AS") && relationOf(c.sql) === "meta.einvoice_documents")).toBe(false);
+  });
+
+  it("rolls the deletion back rather than naming another rule for a kind it cannot answer", async () => {
+    await expect(
+      erase({
+        rows: { "meta.operate_entity_records": 7 },
+        obligationValues: { "meta.einvoice_documents": ["eta_eg"] },
+      }),
+    ).rejects.toThrow(/names no retention obligation/);
   });
 
   it("claims nothing when the statutory tables are empty for this tenant", async () => {

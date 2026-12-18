@@ -34,6 +34,9 @@ export const EINVOICE_REFUSAL_CODES = [
   "einvoice_too_many_lines",
   "einvoice_credit_reference_required",
   "einvoice_credit_reason_required",
+  "einvoice_debit_reference_required",
+  "einvoice_debit_reason_required",
+  "einvoice_debit_note_unsupported",
   "einvoice_seller_incomplete",
   "einvoice_buyer_incomplete",
   "einvoice_amount_unreadable",
@@ -174,7 +177,9 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
       const t = l["tax_code_id"];
       if (typeof t === "string" && t.length > 0 && !taxCodes.has(t)) taxCodes.set(t, await read(c, "taxCode", t));
     }
-    const ofId = invoice["credit_note_of"];
+    // The invoice a credit note credits or a debit note adjusts (ADR-0539): one field per kind, read
+    // only for its kind, so a stray value in the other field names nothing.
+    const ofId = invoice[invoice["document_type"] === "debit_note" ? "debit_note_of" : "credit_note_of"];
     const original = typeof ofId === "string" && ofId.length > 0 ? await read(c, "invoice", ofId) : null;
     let settings;
     try {
