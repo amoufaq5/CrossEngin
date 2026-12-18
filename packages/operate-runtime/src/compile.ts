@@ -39,6 +39,8 @@ import {
 import {
   buildAdminSettingsReadHandler,
   buildAdminSettingsUpdateHandler,
+  ADMIN_SETTINGS_UPDATE_OPERATION_ID,
+  adminSettingsUpdateRefusals,
   type AdminContext,
 } from "./admin-handlers.js";
 import { authPrincipal, buildSpecHandler, type HandlerContext } from "./handlers.js";
@@ -1794,6 +1796,9 @@ export function compileOperateServer(
   // POSITION irrelevant. `extraRoutes` are registered forty lines below, and on the shipped compose
   // those are 38 of the 375 routes a request reaches; a snapshot taken here would omit every one of
   // them with no refusal and no note, which is the falsely-complete direction (ADR-0337).
+  // Whether the settings write checks `finance.defaultTaxJurisdiction` (ADR-0480): read by the
+  // handler's context and by the API description's 422, so the two cannot disagree (ADR-0553).
+  const settingsChecksJurisdictions = manifest.entities?.some((e) => e.name === "TaxJurisdiction") === true;
   routes.register(literalRoute(OPENAPI_OPERATION_ID, "GET", [...OPENAPI_PATH_SEGMENTS]));
   handlers.register(
     OPENAPI_OPERATION_ID,
@@ -1843,6 +1848,16 @@ export function compileOperateServer(
               )
             : []),
           ...(billExtractionMounted ? [[BILL_EXTRACTION_OPERATION_ID, BILL_EXTRACTION_REFUSALS] as const] : []),
+          // The settings write's own refusals (ADR-0553), declared exactly when the route is mounted,
+          // and its 422 exactly when the handler checks jurisdictions — the same predicate below.
+          ...(options.settingsStore !== undefined
+            ? [
+                [
+                  ADMIN_SETTINGS_UPDATE_OPERATION_ID,
+                  adminSettingsUpdateRefusals({ jurisdictionsChecked: settingsChecksJurisdictions }),
+                ] as const,
+              ]
+            : []),
         ]),
         writeRefusals: {
           checks:
@@ -1861,14 +1876,12 @@ export function compileOperateServer(
       principalRoles: options.principalRoles,
       adminRoles: new Set(options.adminRoles ?? DEFAULT_ADMIN_ROLES),
       // Checked on save only where the manifest has jurisdictions to name (ADR-0480).
-      ...(manifest.entities?.some((e) => e.name === "TaxJurisdiction") === true
-        ? { taxJurisdictions: { store, entity: "TaxJurisdiction" } }
-        : {}),
+      ...(settingsChecksJurisdictions ? { taxJurisdictions: { store, entity: "TaxJurisdiction" } } : {}),
     };
     routes.register(literalRoute("admin.settings.read", "GET", ["v1", "admin", "settings"]));
-    routes.register(literalRoute("admin.settings.update", "PUT", ["v1", "admin", "settings"]));
+    routes.register(literalRoute(ADMIN_SETTINGS_UPDATE_OPERATION_ID, "PUT", ["v1", "admin", "settings"]));
     handlers.register("admin.settings.read", buildAdminSettingsReadHandler(adminCtx));
-    handlers.register("admin.settings.update", buildAdminSettingsUpdateHandler(adminCtx));
+    handlers.register(ADMIN_SETTINGS_UPDATE_OPERATION_ID, buildAdminSettingsUpdateHandler(adminCtx));
   }
 
   // File storage (ADR-0487). Here rather than injected as `extraRoutes`, because a file is

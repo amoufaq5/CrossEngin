@@ -39,6 +39,7 @@ import {
   type OpenApiTenantStatusDeclaration,
 } from "./openapi.js";
 import { routeFromSpec, type RouteAction } from "./operations.js";
+import { InMemorySettingsStore } from "./settings.js";
 import { InMemoryEntityStore } from "./store.js";
 
 // ---------------------------------------------------------------------------
@@ -1752,6 +1753,76 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
       ]),
     });
     expect(same.refused).toBeNull();
+  });
+
+  // ADR-0553: the statuses only a declaration builds.
+  const MISSING: OpenApiRouteRefusal = { status: "428", code: "fixture_precondition_missing", sentence: "No If-Match." };
+  const STALE: OpenApiRouteRefusal = {
+    status: "412",
+    code: "fixture_stale",
+    sentence: "Changed since read.",
+    properties: { currentRevision: { type: "string" } },
+  };
+  const MALFORMED: OpenApiRouteRefusal = { status: "400", code: "fixture_malformed", sentence: "Malformed header." };
+
+  it("builds a 400, 412 and 428 entry from declarations alone, the 400 beside the gateway's own", async () => {
+    const doc = await servedDocument(compileWith([MISSING, STALE, MALFORMED]));
+    const declared = responsesOf(doc, "fixture.declared");
+    expect(jsonSchemas(resolveResponse(doc, declared["428"]))).toEqual([routeRefusalComponent("fixture_precondition_missing")]);
+    expect(jsonSchemas(resolveResponse(doc, declared["412"]))).toEqual([routeRefusalComponent("fixture_stale")]);
+    const badRequest = resolveResponse(doc, declared["400"]);
+    expect(jsonSchemas(badRequest)).toEqual([routeRefusalComponent("fixture_malformed")]);
+    const content = badRequest?.["content"] as Record<string, { schema: { $ref?: string } }>;
+    expect(content["application/problem+json"]?.schema.$ref).toBe("#/components/schemas/Problem");
+    // The sibling declares none and gains none.
+    const other = responsesOf(doc, "fixture.other");
+    expect([other["400"], other["412"], other["428"]]).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("refuses a declaration on a status the route's own spec already describes", () => {
+    const server = compileWith(undefined);
+    const out = buildOpenApiDocument({
+      manifest: CORE,
+      routes: server.routes.list(),
+      routeSpecs: server.routeSpecs,
+      title: "CrossEngin",
+      version: "manifest-hash",
+      coverage: [],
+      writeSurfaces: server.writeSurfaces,
+      residency: null,
+      ...UNGATED,
+      routeRefusals: new Map([["payment.list", [MALFORMED]]]),
+    });
+    expect(out.refused?.kind).toBe("declared_refusal_conflict");
+    expect(out.refused?.operationIds).toEqual(["payment.list"]);
+  });
+
+  it("declares the settings write's 400s, 412 and 428 on that operation and on no other", async () => {
+    const server = compileOperateServer(CORE, {
+      store: new InMemoryEntityStore(),
+      principalRoles: () => ({ primaryRole: "erp_admin" }),
+      settingsStore: new InMemorySettingsStore(),
+    });
+    const doc = await servedDocument(server);
+    const update = responsesOf(doc, "admin.settings.update");
+    expect(jsonSchemas(resolveResponse(doc, update["428"]))).toEqual([routeRefusalComponent("if_match_required")]);
+    expect(jsonSchemas(resolveResponse(doc, update["412"]))).toEqual([routeRefusalComponent("settings_changed")]);
+    expect(jsonSchemas(resolveResponse(doc, update["400"]))).toEqual([
+      routeRefusalComponent("invalid_if_match"),
+      routeRefusalComponent("invalid_settings"),
+    ]);
+    const hasJurisdictions = (CORE.entities ?? []).some((e) => e.name === "TaxJurisdiction");
+    expect(update["422"] !== undefined).toBe(hasJurisdictions);
+    const schemas = (doc["components"] as { schemas: Record<string, { required: string[]; properties: Record<string, unknown> }> }).schemas;
+    expect(schemas[routeRefusalComponent("settings_changed")]!.required).toEqual(["error", "detail", "currentRevision"]);
+    // `invalid_settings` restates `detail` as the issue list, named once in `required`.
+    expect(schemas[routeRefusalComponent("invalid_settings")]!.required).toEqual(["error", "detail"]);
+    expect(schemas[routeRefusalComponent("invalid_settings")]!.properties["detail"]).toEqual({
+      type: "array",
+      items: { type: "object" },
+    });
+    const read = responsesOf(doc, "admin.settings.read");
+    expect([read["400"], read["412"], read["428"]]).toEqual([undefined, undefined, undefined]);
   });
 });
 
