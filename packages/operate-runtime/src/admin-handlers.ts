@@ -1,8 +1,8 @@
 import type { RoleName } from "@crossengin/auth";
-import type { ResolvedPrincipal } from "@crossengin/api-gateway";
+import { getHeader, type ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 
-import { TenantSettingsSchema, type SettingsStore } from "./settings.js";
+import { TenantSettingsSchema, settingsRevision, type SettingsStore } from "./settings.js";
 import type { EntityStore } from "./store.js";
 import { resolveTaxJurisdiction } from "./tax-determination.js";
 
@@ -22,8 +22,34 @@ export interface AdminContext {
   };
 }
 
-function json(status: number, body: unknown): HandlerOutput {
-  return { kind: "json", status, body };
+function json(status: number, body: unknown, headers?: Record<string, string>): HandlerOutput {
+  return headers === undefined ? { kind: "json", status, body } : { kind: "json", status, headers, body };
+}
+
+/** The strong entity tag a settings document is served under: its revision, quoted (RFC 9110 §8.8.3). */
+export function settingsEtag(revision: string): string {
+  return `"${revision}"`;
+}
+
+/**
+ * What a `PUT`'s `If-Match` asks for (RFC 9110 §13.1.1): `null` with no header (an unconditional
+ * replacement, which is what `PUT` has always been here and what a script written against it sends),
+ * `"any"` for `*`, the revisions it names, or `"malformed"`. A weak tag (`W/"…"`) never matches,
+ * because `If-Match` uses the strong comparison and this server issues no weak tags.
+ */
+export function parseIfMatch(header: string | null): null | "any" | "malformed" | readonly string[] {
+  if (header === null) return null;
+  const trimmed = header.trim();
+  if (trimmed === "*") return "any";
+  const tags = trimmed.split(",").map((t) => t.trim());
+  const out: string[] = [];
+  for (const tag of tags) {
+    if (/^W\/"[^"]*"$/.test(tag)) continue;
+    const m = /^"([0-9a-f]{1,64})"$/.exec(tag);
+    if (m === null) return "malformed";
+    out.push(m[1]!);
+  }
+  return out;
 }
 
 function authorize(ctx: AdminContext, principal: ResolvedPrincipal | null): string | null {
@@ -39,12 +65,13 @@ export function buildAdminSettingsReadHandler(ctx: AdminContext): Handler {
     const tenantId = authorize(ctx, principal);
     if (tenantId === null) return json(401, { error: "tenant_required" });
     if (tenantId === "") return json(403, { error: "forbidden", detail: "admin role required" });
-    return json(200, await ctx.settingsStore.get(tenantId));
+    const settings = await ctx.settingsStore.get(tenantId);
+    return json(200, settings, { etag: settingsEtag(settingsRevision(settings)) });
   };
 }
 
 export function buildAdminSettingsUpdateHandler(ctx: AdminContext): Handler {
-  return async ({ principal, parsedBody }) => {
+  return async ({ principal, parsedBody, request }) => {
     const tenantId = authorize(ctx, principal);
     if (tenantId === null) return json(401, { error: "tenant_required" });
     if (tenantId === "") return json(403, { error: "forbidden", detail: "admin role required" });
@@ -68,6 +95,38 @@ export function buildAdminSettingsUpdateHandler(ctx: AdminContext): Handler {
       }
     }
     const updatedBy = principal?.principalId ?? null;
-    return json(200, await ctx.settingsStore.put(tenantId, parsed.data, updatedBy));
+    // `PUT` replaces the whole document, so a save from a page loaded before someone else's change —
+    // another administrator's, or the starter chart filling the finance account codes (ADR-0465) —
+    // would erase that change without anyone being told. A caller that sends the revision it read in
+    // `If-Match` is told instead (412) and nothing is written (ADR-0546). The console always sends
+    // it; a caller that sends none keeps the unconditional replacement `PUT` has always been.
+    const precondition = parseIfMatch(getHeader(request, "if-match"));
+    if (precondition === "malformed") {
+      return json(400, {
+        error: "invalid_if_match",
+        detail: 'If-Match must be "*" or one or more quoted revisions as GET /v1/admin/settings served them in ETag',
+      });
+    }
+    if (precondition === null || precondition === "any") {
+      const written = await ctx.settingsStore.put(tenantId, parsed.data, updatedBy);
+      return json(200, written, { etag: settingsEtag(settingsRevision(written)) });
+    }
+    let outcome: Awaited<ReturnType<SettingsStore["replaceIfRevision"]>> | null = null;
+    for (const expected of precondition) {
+      outcome = await ctx.settingsStore.replaceIfRevision(tenantId, parsed.data, expected, updatedBy);
+      if (outcome.written) break;
+    }
+    if (outcome === null || !outcome.written) {
+      const currentRevision =
+        outcome !== null && !outcome.written ? outcome.currentRevision : settingsRevision(await ctx.settingsStore.get(tenantId));
+      return json(412, {
+        error: "settings_changed",
+        detail:
+          "the settings were changed after you loaded them (by another administrator, or by the starter chart " +
+          "filling account codes); nothing was saved — reload, re-apply your changes and save again",
+        currentRevision,
+      });
+    }
+    return json(200, outcome.settings, { etag: settingsEtag(outcome.revision) });
   };
 }

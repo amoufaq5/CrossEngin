@@ -3,9 +3,11 @@ import {
   EMPTY_TENANT_SETTINGS,
   TenantSettingsSchema,
   mergeUnsetFinanceAccountCodes,
+  settingsRevision,
   type FinanceAccountCodeFiller,
   type FinanceAccountCodeFill,
   type FinanceAccountCodeKey,
+  type SettingsReplaceOutcome,
   type SettingsStore,
   type TenantSettings,
 } from "@crossengin/operate-runtime";
@@ -51,6 +53,54 @@ export class PostgresSettingsStore implements SettingsStore, FinanceAccountCodeF
     return withTenantContext(this.conn, tenantId, (tx) =>
       this.putWithin(tx, tenantId, parsed, updatedBy),
     );
+  }
+
+  /**
+   * Replaces the document only if it is still the revision the caller read (ADR-0546), under a row
+   * lock so a writer between the comparison and the write cannot be overwritten. The current document
+   * is read exactly as `get` reads it — an unreadable row is `{}` there and here — so the revision a
+   * caller was served and the one compared are one function of one value.
+   *
+   * A tenant with no row has nothing to lock, so the empty document's revision is compared and the
+   * row inserted with `DO NOTHING`; losing that race to another writer means the row now exists, and
+   * the second pass locks it and compares against what that writer saved rather than overwriting it.
+   */
+  async replaceIfRevision(
+    tenantId: string,
+    settings: TenantSettings,
+    expectedRevision: string,
+    updatedBy: string | null = null,
+  ): Promise<SettingsReplaceOutcome> {
+    const parsed = TenantSettingsSchema.parse(settings);
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const res = await tx.query<{ settings: unknown }>(
+          `SELECT settings FROM ${this.schema}.operate_tenant_settings WHERE tenant_id = $1::uuid FOR UPDATE`,
+          [tenantId],
+        );
+        const row = res.rows[0];
+        let current: TenantSettings = EMPTY_TENANT_SETTINGS;
+        if (row !== undefined && row.settings !== null) {
+          const read = TenantSettingsSchema.safeParse(storedDocument(row.settings));
+          if (read.success) current = read.data;
+        }
+        const currentRevision = settingsRevision(current);
+        if (currentRevision !== expectedRevision) return { written: false, currentRevision };
+        if (row !== undefined) {
+          await this.putWithin(tx, tenantId, parsed, updatedBy);
+          return { written: true, settings: parsed, revision: settingsRevision(parsed) };
+        }
+        const inserted = await tx.query<{ tenant_id: string }>(
+          `INSERT INTO ${this.schema}.operate_tenant_settings (tenant_id, settings, updated_at, updated_by)
+           VALUES ($1::uuid, $2::jsonb, now(), $3)
+           ON CONFLICT (tenant_id) DO NOTHING
+           RETURNING tenant_id`,
+          [tenantId, JSON.stringify(parsed), updatedBy],
+        );
+        if (inserted.rows.length > 0) return { written: true, settings: parsed, revision: settingsRevision(parsed) };
+      }
+      throw new Error(`tenant ${tenantId}'s settings row appeared and disappeared during one conditional save`);
+    });
   }
 
   /**

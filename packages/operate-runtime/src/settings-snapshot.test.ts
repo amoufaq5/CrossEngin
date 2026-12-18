@@ -12,6 +12,9 @@ function countingStore(by: Record<string, TenantSettings>): SettingsStore & { re
       return by[tenantId] ?? {};
     },
     put: async (_tenantId, settings) => settings,
+    replaceIfRevision: async () => {
+      throw new Error("not used by these tests");
+    },
   };
 }
 

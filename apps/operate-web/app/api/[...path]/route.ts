@@ -67,6 +67,10 @@ async function proxy(req: NextRequest, path: string[]): Promise<Response> {
   // scopes a key to the credential and validates its shape; nothing else here reads it.
   const idempotencyKey = req.headers.get("idempotency-key");
   if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
+  // The revision a settings save was read at (ADR-0546), which the API compares before replacing the
+  // document; dropping it here would turn the console's conditional save back into a blind overwrite.
+  const ifMatch = req.headers.get("if-match");
+  if (ifMatch) headers["if-match"] = ifMatch;
 
   const method = req.method.toUpperCase();
   let body: Uint8Array<ArrayBuffer> | undefined;

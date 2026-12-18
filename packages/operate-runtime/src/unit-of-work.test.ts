@@ -119,6 +119,7 @@ describe("transactionSettingsScope inside a unit (ADR-0511)", () => {
         return inner.get(t);
       },
       put: inner.put.bind(inner),
+      replaceIfRevision: inner.replaceIfRevision.bind(inner),
     };
     const scope = transactionSettingsScope(counting);
     await scope.run(T, () => scope.run(T, () => scope.run(T, async () => undefined)));

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sha256 } from "@crossengin/crypto";
 import { SEQUENCE_RESET_PERIODS, type SequenceDefault } from "@crossengin/types/meta-schema";
 
 /** A per-sequence override an admin can set without redeploying the manifest. */
@@ -418,10 +419,51 @@ export interface FinanceAccountCodeFill {
   readonly inEffect: Readonly<Partial<Record<FinanceAccountCodeKey, string>>>;
 }
 
+/**
+ * The revision of a settings document (ADR-0546): a digest of the document itself, as `get` answers
+ * it, over its keys in sorted order. A content digest rather than a counter or `updated_at`, so it
+ * needs no column and two stores cannot disagree about it — and because what a conditional save has
+ * to know is exactly "is the document still the one you read". The one case a digest cannot tell
+ * apart (the document changed and changed back) is harmless for that question: replacing a document
+ * identical to the one the caller read loses nothing.
+ */
+export function settingsRevision(settings: TenantSettings): string {
+  return sha256(JSON.stringify(sortedKeys(settings))).slice(0, 32);
+}
+
+function sortedKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortedKeys);
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      out[key] = sortedKeys((value as Record<string, unknown>)[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+/** What a conditional replacement did: wrote the document, or found it changed and wrote nothing. */
+export type SettingsReplaceOutcome =
+  | { readonly written: true; readonly settings: TenantSettings; readonly revision: string }
+  | { readonly written: false; readonly currentRevision: string };
+
 /** Persists per-tenant operational settings (singleton document per tenant). */
 export interface SettingsStore {
   get(tenantId: string): Promise<TenantSettings>;
   put(tenantId: string, settings: TenantSettings, updatedBy?: string | null): Promise<TenantSettings>;
+  /**
+   * Replaces the document only if its current revision ({@link settingsRevision} of what `get` would
+   * answer) is `expectedRevision`, deciding and writing in one step the store makes atomic. Required,
+   * not optional: a store that ignored the condition would turn a save an administrator was told is
+   * safe into the silent last-writer-wins this exists to end (ADR-0546).
+   */
+  replaceIfRevision(
+    tenantId: string,
+    settings: TenantSettings,
+    expectedRevision: string,
+    updatedBy?: string | null,
+  ): Promise<SettingsReplaceOutcome>;
 }
 
 /**
@@ -449,6 +491,14 @@ export class InMemorySettingsStore implements SettingsStore, FinanceAccountCodeF
     const parsed = TenantSettingsSchema.parse(settings);
     this.byTenant.set(tenantId, parsed);
     return Promise.resolve(parsed);
+  }
+
+  replaceIfRevision(tenantId: string, settings: TenantSettings, expectedRevision: string): Promise<SettingsReplaceOutcome> {
+    const parsed = TenantSettingsSchema.parse(settings);
+    const currentRevision = settingsRevision(this.byTenant.get(tenantId) ?? EMPTY_TENANT_SETTINGS);
+    if (currentRevision !== expectedRevision) return Promise.resolve({ written: false, currentRevision });
+    this.byTenant.set(tenantId, parsed);
+    return Promise.resolve({ written: true, settings: parsed, revision: settingsRevision(parsed) });
   }
 
   fillUnsetFinanceAccountCodes(tenantId: string, codes: FinanceSettingsFillRequest): Promise<FinanceAccountCodeFill> {

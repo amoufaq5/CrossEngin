@@ -1542,7 +1542,7 @@ export const ENTRY_NUMBER_RESERVED_DETAIL =
 
 /**
  * Refuses a journal entry a **caller** numbers inside the remittance namespace (ADR-0480, ADR-0467's
- * open question). Before this, `POST /v1/journal-entrys {entry_number: "TAX-1-REMIT-1"}` succeeded,
+ * open question). Before this, `POST /v1/journal-entries {entry_number: "TAX-1-REMIT-1"}` succeeded,
  * and the return's own `mark_paid` then refused `tax_remittance_number_taken` — a refusal at the
  * wrong act, naming a number the caller never meant to take from the return.
  *

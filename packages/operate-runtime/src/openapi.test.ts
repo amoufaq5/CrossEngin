@@ -104,6 +104,14 @@ const COMPONENTS = DOC["components"] as {
 };
 
 /** Every `(template, field, operation)` triple the document holds, flattened. */
+/**
+ * The operation a document entry serves: its own id, or for a deprecated slug alias (ADR-0546) the
+ * canonical operation it names — an alias is described under its own id because OpenAPI requires
+ * them unique, while the registry serves both paths as one operation.
+ */
+const servedOperationId = (operation: Record<string, unknown>): string =>
+  String(operation["x-crossengin-alias-of"] ?? operation["operationId"]);
+
 const documentOperations = (
   paths: Record<string, Record<string, unknown>>,
 ): readonly { template: string; field: string; operation: Record<string, unknown> }[] => {
@@ -215,7 +223,7 @@ describe("buildOpenApiDocument — the document describes the registry's surface
     expect(describable.length).toBeGreaterThan(300);
 
     const inDocument = new Set(
-      documentOperations(PATHS).map((o) => String(o.operation["operationId"])),
+      documentOperations(PATHS).map((o) => servedOperationId(o.operation)),
     );
     const missing = describable
       .map((r) => r.operationId)
@@ -229,7 +237,7 @@ describe("buildOpenApiDocument — the document describes the registry's surface
     const ops = documentOperations(PATHS);
     expect(ops.length).toBeGreaterThan(300);
     const phantom = ops
-      .map((o) => String(o.operation["operationId"]))
+      .map((o) => servedOperationId(o.operation))
       .filter((id) => !registered.has(id))
       .sort();
     expect(phantom).toEqual([]);
@@ -239,15 +247,19 @@ describe("buildOpenApiDocument — the document describes the registry's surface
     // The two directions above compare *membership*. This compares *position*: an operation listed
     // under the wrong path item, or under `get` when its route is a POST, is in the document and
     // describes a request the server does not serve — which a set comparison cannot see.
-    const byId = new Map(CORE_EMIT.routes.map((r) => [r.operationId, r]));
+    // An operation served at a deprecated slug alias too (ADR-0546) has two routes, so a placement is
+    // right when *some* route of the operation it serves renders there.
     const misplaced: string[] = [];
     for (const { template, field, operation } of documentOperations(PATHS)) {
-      const route = byId.get(String(operation["operationId"]));
-      if (route === undefined) continue; // the phantom test owns this case.
-      const expected = renderPathTemplate(route.pathSegments, "openapi").template;
-      if (expected !== template || OPENAPI_PATH_ITEM_FIELD[route.method] !== field) {
-        misplaced.push(`${route.operationId} at ${field} ${template}`);
-      }
+      const id = servedOperationId(operation);
+      const routes = CORE_EMIT.routes.filter((r) => r.operationId === id);
+      if (routes.length === 0) continue; // the phantom test owns this case.
+      const placed = routes.some(
+        (route) =>
+          renderPathTemplate(route.pathSegments, "openapi").template === template &&
+          OPENAPI_PATH_ITEM_FIELD[route.method] === field,
+      );
+      if (!placed) misplaced.push(`${id} at ${field} ${template}`);
     }
     expect(misplaced).toEqual([]);
   });
@@ -663,7 +675,7 @@ describe("buildOpenApiDocument — what each action takes", () => {
     expect(listIds.size).toBeGreaterThan(40);
     const wrong: string[] = [];
     for (const o of documentOperations(PATHS)) {
-      const id = String(o.operation["operationId"]);
+      const id = servedOperationId(o.operation);
       const has = (o.operation["responses"] as Record<string, unknown>)["400"] !== undefined;
       if (has !== listIds.has(id)) wrong.push(`${id}:${has ? "declared" : "absent"}`);
     }
@@ -922,7 +934,7 @@ describe("buildOpenApiDocument — the residency gate's responses", () => {
     expect(ops).toHaveLength(opsOf(ungatedDoc).length);
     let with503 = 0;
     for (const { operation } of ops) {
-      const id = operation["operationId"] as string;
+      const id = servedOperationId(operation);
       const r = responsesOf(operation);
       expect(r["421"], id).toEqual({ $ref: "#/components/responses/ResidencyMisdirected" });
       if (gated.has(id)) {
@@ -1138,7 +1150,7 @@ describe("buildOpenApiDocument — the tenant-status gate's responses (ADR-0471)
     expect(ops.length).toBeGreaterThan(300);
     let gatedSeen = 0;
     for (const { operation } of ops) {
-      const id = operation["operationId"] as string;
+      const id = servedOperationId(operation);
       const r = responsesOf(operation);
       if (gated.has(id)) {
         gatedSeen += 1;
@@ -1282,7 +1294,7 @@ describe("buildOpenApiDocument — the write audit's 503 (ADR-0471)", () => {
     const d = emit({ associationWriteOperationIds: new Set([LINK.operationId]) });
     const counts = { audited: 0, other: 0 };
     for (const { operation } of documentOperations(d["paths"] as Record<string, Record<string, unknown>>)) {
-      const id = operation["operationId"] as string;
+      const id = servedOperationId(operation);
       const r = operation["responses"] as Record<string, unknown>;
       const action = actionOf.get(id);
       if ((action !== undefined && AUDITED.includes(action)) || id === LINK.operationId) {
@@ -1740,5 +1752,26 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
       ]),
     });
     expect(same.refused).toBeNull();
+  });
+});
+
+describe("buildOpenApiDocument — deprecated slug aliases (ADR-0546)", () => {
+  it("describes the old spelling as a deprecated operation naming the one it serves, with unique ids", () => {
+    const ops = documentOperations(PATHS);
+    const ids = ops.map((o) => String(o.operation["operationId"]));
+    expect(new Set(ids).size).toBe(ids.length);
+    const alias = ops.find((o) => o.template === "/v1/currencys" && o.field === "get")!;
+    expect(alias.operation["deprecated"]).toBe(true);
+    expect(alias.operation["x-crossengin-alias-of"]).toBe("currency.list");
+    expect(alias.operation["operationId"]).toBe("currency.list.alias.currencys");
+    const canonical = ops.find((o) => o.template === "/v1/currencies" && o.field === "get")!;
+    expect(canonical.operation["operationId"]).toBe("currency.list");
+    expect(canonical.operation["deprecated"]).toBeUndefined();
+    // The alias answers what the canonical path answers, so a client still on it is told the same.
+    expect(alias.operation["responses"]).toEqual(canonical.operation["responses"]);
+    const deprecated = ops.filter((o) => o.operation["deprecated"] === true).map((o) => o.template);
+    expect(new Set(deprecated.map((t) => t.split("/")[2]))).toEqual(
+      new Set(["currencys", "journal-entrys", "opportunitys", "bill-of-materialss"]),
+    );
   });
 });

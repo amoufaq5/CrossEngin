@@ -44,6 +44,8 @@ export function transactionSettingsScope(inner: SettingsStore): TransactionSetti
       // Writes go straight through: no effect writes settings, and a snapshot that absorbed one would
       // be a write that reached nobody.
       put: (tenantId, settings, updatedBy) => inner.put(tenantId, settings, updatedBy),
+      replaceIfRevision: (tenantId, settings, expectedRevision, updatedBy) =>
+        inner.replaceIfRevision(tenantId, settings, expectedRevision, updatedBy),
     },
     async run(tenantId, fn, prefetched) {
       // A scope already held for this tenant is reused rather than read again: a unit of work

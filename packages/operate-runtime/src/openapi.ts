@@ -20,7 +20,7 @@ import type { Entity, Trait } from "@crossengin/types/meta-schema";
 import { listQueryParameters, LIST_PARAMETER_COMPLEMENT_NOTE } from "./openapi-list-params.js";
 import { entityLifecycleShape, entitySchemas, type JsonSchema } from "./openapi-schema.js";
 import { entityCamel } from "./slugs.js";
-import type { RouteAction, RouteSpec } from "./operations.js";
+import { isPathAliasRoute, slugAliasMap, type RouteAction, type RouteSpec } from "./operations.js";
 import type { WriteSurface } from "./write-surface.js";
 import {
   SUBJECT_ACCESS_EXPORT_FORMAT,
@@ -1132,6 +1132,7 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
 
   const paths: Record<string, Record<string, unknown>> = {};
   const missingSuccessResponse: string[] = [];
+  const legacySlugs = new Set(slugAliasMap(entities.map((e) => e.name)).values());
   for (const route of input.routes) {
     const rendered = renderPathTemplate(route.pathSegments, "openapi");
     const template = rendered.template;
@@ -1236,8 +1237,24 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
       responses["503"] = useResponse(`Unavailable${unavailableArms.map((a) => a.key).join("")}`, unavailableArms);
     }
 
+    // A deprecated slug alias (ADR-0546) is the same operation at an old spelling of its path. OpenAPI
+    // requires operationIds to be unique, so the alias is described under its own id naming the one it
+    // serves, flagged `deprecated`, and with every response the canonical path declares — a generated
+    // client still on the old path is told what it gets and that it should move.
+    const alias = isPathAliasRoute(route);
+    const aliasSlugs = alias
+      ? route.pathSegments.flatMap((seg, i) =>
+          seg.kind === "literal" && (i === 1 || i === 3) && legacySlugs.has(seg.value) ? [seg.value] : [],
+        )
+      : [];
     const operation: Record<string, unknown> = {
-      operationId: route.operationId,
+      operationId: alias ? `${route.operationId}.alias.${aliasSlugs.join(".")}` : route.operationId,
+      ...(alias
+        ? {
+            deprecated: true,
+            "x-crossengin-alias-of": route.operationId,
+          }
+        : {}),
       ...(pathParams.length + queryParams.length > 0
         ? { parameters: [...pathParams, ...queryParams] }
         : {}),

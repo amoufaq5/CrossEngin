@@ -510,6 +510,11 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
     "امسح التاريخ لعرض تقرير اليوم.",
   ),
   "invalid_settings": badInput("بعض الإعدادات غير صالحة، فلم يُحفظ أي منها."),
+  "settings_changed": e(
+    "تغيّرت هذه الإعدادات بعد أن فتحت هذه الصفحة (من مسؤول آخر، أو من دليل الحسابات المبدئي عند تعبئة رموز الحسابات)، فلم يُحفظ شيء.",
+    "أعد تحميل الصفحة وأدخل تغييراتك مجددًا ثم احفظ.",
+  ),
+  "invalid_if_match": badInput("حدّد الحفظ نسخة الإعدادات التي بُني عليها بصيغة لا يقبلها الخادم."),
   "invalid_request": badInput("لم يكن الطلب بالشكل المتوقع."),
   "billing_portal_unavailable": unavailable("مزوّد الفوترة"),
   "no_billing_customer": e("ليس لمساحة العمل هذه حساب فوترة بعد.", `اطلب من ${OPERATOR} إعداد الفوترة.`),
