@@ -81,6 +81,36 @@ export interface DocumentIntegrityPlan {
   readonly referencesTo: ReadonlyMap<string, readonly DocumentReferenceEdge[]>;
   /** False only under `--allow-dangling-references`; the unique indexes are unaffected by it. */
   readonly enforceReferences: boolean;
+  /**
+   * The declared unique fields this store enforces itself, by lock-and-check inside the write's own
+   * transaction (ADR-0540), because no index on the shared table does. Empty unless the store was
+   * built with `uniqueByLock` — the deployment's boot store relies on the owner's indexes alone.
+   */
+  readonly lockedUnique: readonly DocumentUniqueIndex[];
+}
+
+/** How a store enforces the declared unique fields no index on the shared table covers (ADR-0540). */
+export interface UniqueByLockOptions {
+  /**
+   * The names of the unique indexes present and valid on the shared document table, as the boot
+   * read them back. A declaration whose derived index name is here is the database's to enforce; every
+   * other declaration is enforced by `enforceLockedUnique`.
+   */
+  readonly indexed: ReadonlySet<string>;
+}
+
+export interface DocumentIntegrityOptions {
+  readonly enforceReferences?: boolean;
+  /** Enforce every declared unique field no index covers by lock-and-check (ADR-0540). */
+  readonly uniqueByLock?: UniqueByLockOptions;
+  /**
+   * Other unique indexes on the shared table a `23505` from this store may name — the deployment's
+   * and the sellable packs', which cover every company's rows of their entity. A tenant whose own
+   * manifest drops a uniqueness the deployment indexes is still refused by that index; attributing
+   * it keeps the answer a 409 naming the field rather than a 500 naming nothing. This store's own
+   * declarations win where both name one index.
+   */
+  readonly attributeIndexes?: ReadonlyMap<string, { readonly entity: string; readonly field: string }>;
 }
 
 function scopeOf(unique: boolean | { readonly scope: readonly string[] } | undefined): readonly string[] | null {
@@ -114,7 +144,7 @@ function jsonText(field: string): string {
 export function planDocumentIntegrity(
   manifest: Manifest,
   table: string,
-  opts: { readonly enforceReferences?: boolean } = {},
+  opts: DocumentIntegrityOptions = {},
 ): DocumentIntegrityPlan {
   const traits = manifest.traits ?? [];
   const entities = manifest.entities ?? [];
@@ -155,12 +185,17 @@ export function planDocumentIntegrity(
       }
     }
   }
+  const byLock = opts.uniqueByLock;
   return {
     uniqueIndexes,
-    uniqueByIndex: new Map(uniqueIndexes.map((i) => [i.name, { entity: i.entity, field: i.field }] as const)),
+    uniqueByIndex: new Map([
+      ...(opts.attributeIndexes ?? new Map()),
+      ...uniqueIndexes.map((i) => [i.name, { entity: i.entity, field: i.field }] as const),
+    ]),
     referencesFrom: from,
     referencesTo: to,
     enforceReferences: opts.enforceReferences ?? true,
+    lockedUnique: byLock === undefined ? [] : uniqueIndexes.filter((i) => !byLock.indexed.has(i.name)),
   };
 }
 
@@ -353,6 +388,91 @@ export function rethrowDocumentUniqueViolation(plan: DocumentIntegrityPlan | nul
     if (owner !== undefined) throw new UniqueViolation(owner.entity, owner.field);
   }
   throw err;
+}
+
+/**
+ * The advisory-lock statement that serialises writers of one unique key (ADR-0540). The two-`int4`
+ * form, namespaced by `hashtext('operate_entity_unique')`, as `tenant-schema-apply.ts` and
+ * `data-key-store.ts` spell theirs: the two-key space does not overlap the one-`bigint` space the
+ * forensic chain's appends use, so a collision can only serialise two unique writers more than
+ * needed, never one of them against a chain append. Exported so a test pins the spelling.
+ */
+export const UNIQUE_KEY_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext('operate_entity_unique'), hashtext($1))";
+
+/** Canonical JSON for "did this write change the key": a different JSON value is checked again. */
+function sameKeyValue(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+/**
+ * Enforces the plan's `lockedUnique` declarations for one written row, inside the write's own
+ * transaction and **after** the row is written (ADR-0540).
+ *
+ * The question is the unique index's, asked by hand: does another row of this tenant's entity
+ * carry the same `(…scope, field)` key, compared as `document ->> 'f'` text — the very expression
+ * the index would cover, so a JSON string `"5"` and a number `5` collide here exactly as they would
+ * there. A key in which any part is NULL is not checked, which is the index's own `NULLS DISTINCT`.
+ *
+ * **Soundness under READ COMMITTED rests on the lock and on statement order.** A bare
+ * check-then-insert is racy: two transactions each see no other row and both commit. Here each
+ * writer first takes a transaction-scoped advisory lock on the key and only then runs the check as
+ * a *separate statement*, so the check's snapshot is taken after the lock is granted. The lock's
+ * previous holder released it at commit, after its row became visible (Postgres makes a commit
+ * visible before releasing its locks), so the check sees that row and refuses. And the winner of a
+ * simultaneous pair checks while the loser's row is uncommitted, so the loser — who waits on the
+ * lock — is the one refused. Locks are taken in a sorted order within one write, so two writes over
+ * the same two keys cannot deadlock each other.
+ *
+ * An update re-checks only a declaration whose key it changed (a JSON-level comparison, which can
+ * only over-check): a record holding a duplicate written before the declaration existed can still
+ * be edited, which is `checkReferences`' rule for a pre-existing dangling id.
+ *
+ * Throws `UniqueViolation(entity, field)` — the error a `23505` from an index becomes — so the
+ * handler's 409 and ADR-0360's caller-supplied-key rule apply to both paths identically.
+ */
+export async function enforceLockedUnique(
+  tx: PgConnection,
+  table: string,
+  plan: DocumentIntegrityPlan | null,
+  tenantId: string,
+  entity: string,
+  id: string,
+  next: EntityRecord,
+  previous: EntityRecord | null,
+): Promise<void> {
+  if (plan === null) return;
+  const declared = plan.lockedUnique.filter(
+    (d) =>
+      d.entity === entity &&
+      (previous === null || [...d.scope, d.field].some((f) => !sameKeyValue(previous[f], next[f]))),
+  );
+  if (declared.length === 0) return;
+  const fields = [...new Set(declared.flatMap((d) => [...d.scope, d.field]))];
+  const read = await tx.query<Record<string, string | null>>(
+    `SELECT ${fields.map((f, i) => `${jsonText(f)} AS k${i.toString()}`).join(", ")}
+       FROM ${table} WHERE tenant_id = $1 AND entity = $2 AND record_id = $3`,
+    [tenantId, entity, id],
+  );
+  const row = read.rows[0];
+  if (row === undefined) return;
+  const text = new Map(fields.map((f, i) => [f, row[`k${i.toString()}`] ?? null] as const));
+  const keys = declared
+    .map((d) => ({ d, values: [...d.scope, d.field].map((f) => text.get(f) ?? null) }))
+    .filter((k) => k.values.every((v) => v !== null))
+    .map((k) => ({ ...k, lockKey: JSON.stringify([tenantId, entity, k.d.field, k.d.scope, k.values]) }))
+    .sort((a, b) => (a.lockKey < b.lockKey ? -1 : a.lockKey > b.lockKey ? 1 : 0));
+  for (const k of keys) await tx.query(UNIQUE_KEY_LOCK_SQL, [k.lockKey]);
+  for (const k of keys) {
+    const cols = [...k.d.scope, k.d.field];
+    const conditions = cols.map((f, i) => `${jsonText(f)} = $${(i + 4).toString()}`).join(" AND ");
+    const clash = await tx.query(
+      `SELECT 1 FROM ${table}
+        WHERE tenant_id = $1 AND entity = $2 AND record_id <> $3 AND ${conditions}
+        LIMIT 1`,
+      [tenantId, entity, id, ...k.values],
+    );
+    if (clash.rows.length > 0) throw new UniqueViolation(entity, k.d.field);
+  }
 }
 
 /** The id a reference value names, or `null` for a value no record id can equal. */

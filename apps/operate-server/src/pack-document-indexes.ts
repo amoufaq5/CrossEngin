@@ -25,6 +25,12 @@ import { planDocumentIntegrity, type DocumentUniqueIndex } from "@crossengin/ope
  * would be a 500 their store cannot attribute. So such a pack index is **withheld** and named, never
  * built — over-enforcement is a wrong answer, and an unenforced pack field is the state ADR-0360
  * already reports.
+ *
+ * Since ADR-0540 a withheld or not-yet-built pack index no longer leaves the field unenforced for the
+ * pack's companies: their gateway's document store is built from the manifest it serves and holds
+ * every declaration no live index covers by lock-and-check, per company. The index remains the
+ * cheaper and the stronger answer (it also refuses a duplicate already in the table), which is why
+ * it is still planned and built where it can be.
  */
 
 /** One sellable pack, as the industry-pack catalog derives it (alias and resolved manifest). */
@@ -141,13 +147,15 @@ export function formatPackUniqueIndexes(
   ];
   if (missing.length > 0) {
     lines.push(
-      `NOT enforced: ${missing.map((i) => `${i.pack}:${i.entity}.${i.field}`).join(", ")} — ${remedy}`,
+      `NOT indexed: ${missing.map((i) => `${i.pack}:${i.entity}.${i.field}`).join(", ")} — a company served the` +
+        ` pack is held to them by the store's lock-and-check meanwhile (ADR-0540), one scan per write; ${remedy}`,
     );
   }
   for (const w of plan.withheld) {
     lines.push(
       `withheld ${w.pack}:${w.entity}.${w.field} — '${w.conflictsWith}' carries that field without the same` +
-        " uniqueness, and an index over the shared table would refuse its companies a duplicate their manifest permits",
+        " uniqueness, and an index over the shared table would refuse its companies a duplicate their manifest permits;" +
+        " a company served the pack is held to it by the store's lock-and-check instead (ADR-0540)",
     );
   }
   return lines;

@@ -1,5 +1,6 @@
 import type { Manifest } from "@crossengin/kernel/manifest";
 import type { ReportSurface } from "@crossengin/operate-runtime";
+import { documentUniqueIndexName } from "@crossengin/operate-runtime-pg";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -74,6 +75,7 @@ function ctx(over: Partial<TenantSurveyContext> = {}): TenantSurveyContext {
     segregationOfDuties: { enabled: true, removalsRead: true },
     phi: { keyConfigured: true, allowPlaintextPhi: false },
     allowDanglingReferences: false,
+    documentUniqueIndexes: [],
     ...over,
   };
 }
@@ -194,61 +196,57 @@ describe("tenantSurveyHasFinding", () => {
     expect(tenantSurveyFindings(reportOf(m, {}, { storeKind: "memory" }))).toContain("unique_enforcement");
   });
 
-  it("reports a tenant-only unique or reference the shared document store enforces nothing of", () => {
-    // The document store builds its indexes and checks its references from the DEPLOYMENT's
-    // manifest, so the pure survey's "enforced" would be a falsely-true control here.
+  it("is silent for a tenant-only unique field, which the document store now holds by lock-and-check", () => {
+    // ADR-0540: a tenant's design is served from a document store built from its own manifest, which
+    // enforces every declaration no shared index covers — so the gap this finding used to name has no
+    // member, and the declaration is recorded as held by the lock rather than reported.
     const m = tenant({
       entities: [
         { name: "Vendor", fields: [{ name: "name", type: { kind: "text" }, unique: true }] },
-        {
-          name: "Bill",
-          fields: [{ name: "vendor_id", type: { kind: "reference", target: "Vendor" } }],
-        },
+        { name: "Bill", fields: [{ name: "vendor_id", type: { kind: "reference", target: "Vendor" } }] },
       ],
     });
     const r = reportOf(m);
     expect(r.uniqueEnforcement).toBeNull();
-    expect(r.documentStoreGap).toEqual({
-      unindexedUnique: ["Vendor.name"],
-      uncheckedReferences: ["Bill.vendor_id"],
-      referencesCheckedBy: "deployment_plan",
-    });
-    expect(tenantSurveyFindings(r)).toEqual(["document_store_gap"]);
-    // A declaration the deployment shares is enforced, so it is not a gap.
-    expect(reportOf(m, {}, { deploymentManifest: m }).documentStoreGap).toEqual({
-      unindexedUnique: [],
-      uncheckedReferences: [],
-      referencesCheckedBy: "deployment_plan",
-    });
-  });
-
-  it("counts even an inherited reference unchecked on the fallback, whose store is built with no manifest", () => {
-    // `node.ts` builds the pg-columns fallback as `new PostgresEntityStore(conn, schemaOpt)` — no
-    // manifest — so it checks no reference at all. Comparing against the deployment's plan there
-    // would call the shared `Bill.vendor_id` checked while nothing checks it.
-    const m = tenant({
-      entities: [VENDOR, { name: "Bill", fields: [{ name: "vendor_id", type: { kind: "reference", target: "Vendor" } }] }],
-    });
-    const r = reportOf(m, {}, { deploymentManifest: m, storeKind: "pg-columns", servedFrom: "fallback" });
-    expect(r.documentStoreGap).toEqual({
-      unindexedUnique: [],
-      uncheckedReferences: ["Bill.vendor_id"],
-      referencesCheckedBy: "nothing",
-    });
-    const text = formatTenantManifestSurvey(TENANT, r).lines.join("\n");
-    expect(text).toContain("built with no manifest and checks no reference");
-    expect(text).not.toContain("checks the references of the deployment's manifest");
-  });
-
-  it("raises no reference finding where --allow-dangling-references turned the check off deployment-wide", () => {
-    const m = tenant({
-      entities: [VENDOR, { name: "Bill", fields: [{ name: "vendor_id", type: { kind: "reference", target: "Vendor" } }] }],
-    });
-    const r = reportOf(m, {}, { allowDanglingReferences: true });
-    expect(r.documentStoreGap).toEqual({ unindexedUnique: [], uncheckedReferences: [], referencesCheckedBy: "off_by_flag" });
+    expect(r.documentStoreGap).toEqual({ uniqueByLock: ["Vendor.name"], overEnforced: [] });
     expect(tenantSurveyFindings(r)).not.toContain("document_store_gap");
-    // The control: the same manifest with the check on is a finding.
-    expect(tenantSurveyFindings(reportOf(m))).toContain("document_store_gap");
+    // A declaration an index on the shared table covers is the database's, not the lock's.
+    const live = [{ name: documentUniqueIndexName("Vendor", "name", []), entity: "Vendor", field: "name", scope: [] }];
+    expect(reportOf(m, {}, { documentUniqueIndexes: live }).documentStoreGap).toEqual({
+      uniqueByLock: [],
+      overEnforced: [],
+    });
+  });
+
+  it("reports a shared index that refuses this tenant a duplicate its own manifest permits", () => {
+    const plain = tenant({ entities: [{ name: "Vendor", fields: [{ name: "name", type: { kind: "text" } }] }] });
+    const live = [{ name: documentUniqueIndexName("Vendor", "name", []), entity: "Vendor", field: "name", scope: [] }];
+    const r = reportOf(plain, {}, { documentUniqueIndexes: live });
+    expect(r.documentStoreGap).toEqual({ uniqueByLock: [], overEnforced: ["Vendor.name"] });
+    expect(tenantSurveyFindings(r)).toEqual(["document_store_gap"]);
+    expect(formatTenantManifestSurvey(TENANT, r).lines.join("\n")).toContain("answered 409 for a value its own manifest permits");
+    // Another scope is another constraint, and over-enforces too.
+    const scoped = tenant({
+      entities: [
+        {
+          name: "Vendor",
+          fields: [
+            { name: "region", type: { kind: "text" } },
+            { name: "name", type: { kind: "text" }, unique: { scope: ["region"] } },
+          ],
+        },
+      ],
+    });
+    expect(reportOf(scoped, {}, { documentUniqueIndexes: live }).documentStoreGap?.overEnforced).toEqual(["Vendor.name"]);
+    // An entity or a field the tenant does not carry holds no value the index could refuse.
+    expect(reportOf(tenant({ entities: [] }), {}, { documentUniqueIndexes: live }).documentStoreGap?.overEnforced).toEqual(
+      [],
+    );
+  });
+
+  it("asks nothing of the document store for a tenant served from its own schema", () => {
+    const m = tenant({ entities: [{ name: "Vendor", fields: [{ name: "name", type: { kind: "text" }, unique: true }] }] });
+    expect(reportOf(m, {}, { storeKind: "pg-columns", servedFrom: "own_schema" }).documentStoreGap).toBeNull();
   });
 
   it("reports a declared member in a section no request path reads", () => {
@@ -373,7 +371,11 @@ describe("tenantSurveyHasFinding", () => {
         {},
         { storeKind: "memory" },
       ),
-      reportOf(tenant({ entities: [{ name: "Vendor", fields: [{ name: "name", type: { kind: "text" }, unique: true }] }] })),
+      reportOf(tenant({ entities: [{ name: "Vendor", fields: [{ name: "name", type: { kind: "text" } }] }] }), {}, {
+        documentUniqueIndexes: [
+          { name: documentUniqueIndexName("Vendor", "name", []), entity: "Vendor", field: "name", scope: [] },
+        ],
+      }),
       reportOf(tenant({ theme: { brandColor: "#123456" } })),
       reportOf(
         tenant({
@@ -463,9 +465,9 @@ describe("formatTenantManifestSurvey", () => {
     expect(fallback).not.toContain("stored in the CLEAR");
   });
 
-  it("says which store holds no index for a tenant-only unique field", () => {
+  it("says nothing of a tenant-only unique field, which the document store holds by lock-and-check", () => {
     const m = tenant({ entities: [{ name: "Vendor", fields: [{ name: "name", type: { kind: "text" }, unique: true }] }] });
-    const text = formatTenantManifestSurvey(TENANT, reportOf(m)).lines.join("\n");
-    expect(text).toContain("NO index on the shared document store: Vendor.name");
+    const reading = formatTenantManifestSurvey(TENANT, reportOf(m));
+    expect(reading.lines.join("\n")).not.toContain("Vendor.name");
   });
 });

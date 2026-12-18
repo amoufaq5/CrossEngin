@@ -29,6 +29,7 @@ import { guardedTimestamptzCast } from "./temporal-sql.js";
 import { documentRecord, mergeRecord, resolveRecordId, type DocumentRow } from "./records.js";
 import {
   checkReferences,
+  enforceLockedUnique,
   removeWithReferences,
   rethrowDocumentUniqueViolation,
   type DocumentIntegrityPlan,
@@ -207,6 +208,7 @@ export async function createOp(
     if (isDocumentRecordKeyViolation(err)) throw new RecordIdConflict(entity, id);
     rethrowDocumentUniqueViolation(integrity, err);
   }
+  await enforceLockedUnique(tx, table, integrity, tenantId, entity, id, stored, null);
   return stored;
 }
 
@@ -295,6 +297,7 @@ async function writeMerged(
   } catch (err) {
     rethrowDocumentUniqueViolation(integrity, err);
   }
+  await enforceLockedUnique(tx, table, integrity, tenantId, entity, id, merged, current);
   return merged;
 }
 
