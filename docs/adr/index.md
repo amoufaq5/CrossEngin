@@ -1,10 +1,10 @@
 # ADR index
 
-528 records. Generated from the ADR files themselves — regenerate rather than
+539 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 449  **Proposed:** 79
+- **Accepted:** 460  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -540,3 +540,14 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0532](0532-the-console-speaks-arabic-right-to-left.md) | The console speaks Arabic, right to left | — | Accepted | 2026-12-17 |
 | [0533](0533-a-pharmaceutical-distributor-sells-only-a-released-batch-to-a-licensed-customer.md) | A pharmaceutical distributor sells only a released batch to a licensed customer | — | Accepted | 2026-12-17 |
 | [0534](0534-the-document-store-enforces-a-sellable-packs-unique-fields.md) | The document store enforces a sellable pack's unique fields | — | Accepted | 2026-12-17 |
+| [0535](0535-the-ai-designer-marks-money.md) | The AI designer marks money | — | Accepted | 2026-12-17 |
+| [0536](0536-a-catalog-coupon-can-be-limited-to-one-product.md) | A catalog coupon can be limited to one product | — | Accepted | 2026-12-17 |
+| [0537](0537-past-exchange-rates-are-backfilled-from-the-ecbs-history.md) | Past exchange rates are backfilled from the ECB's history | — | Accepted | 2026-12-17 |
+| [0538](0538-issued-e-invoices-survive-an-article-17-erasure.md) | Issued e-invoices survive an Article 17 erasure, and the signing key does not | — | Accepted | 2026-12-17 |
+| [0539](0539-a-zatca-unit-renews-its-csid-without-breaking-its-chain-and-issues-debit-notes.md) | A ZATCA unit renews its CSID without breaking its chain, and issues debit notes | — | Accepted | 2026-12-18 |
+| [0540](0540-a-tenants-own-design-is-held-to-its-unique-fields-on-the-document-store.md) | A tenant's own design is held to its unique fields on the document store | — | Accepted | 2026-12-17 |
+| [0541](0541-a-company-runs-the-jobs-its-own-pack-declares.md) | A company runs the jobs its own pack declares | — | Accepted | 2026-12-18 |
+| [0542](0542-a-pharmaceutical-batch-keeps-its-stock-per-warehouse.md) | A pharmaceutical batch keeps its stock per warehouse | — | Accepted | 2026-12-18 |
+| [0543](0543-drug-track-and-trace-reporting.md) | A serialised pack is recorded, and reported to the market's track-and-trace authority | — | Accepted | 2026-12-18 |
+| [0544](0544-a-safety-report-reaches-the-authority-on-time-or-says-why-it-did-not.md) | A safety report reaches the authority on time, or says why it did not | — | Accepted | 2026-12-18 |
+| [0545](0545-an-egyptian-invoice-is-signed-submitted-to-eta-and-sent-only-once-valid.md) | An Egyptian invoice is signed, submitted to ETA, and sent only once ETA reports it valid | — | Accepted | 2026-12-18 |

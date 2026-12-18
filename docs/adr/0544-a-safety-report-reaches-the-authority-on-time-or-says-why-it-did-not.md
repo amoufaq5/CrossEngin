@@ -223,3 +223,11 @@ deadline; `GET /v1/pharma/safety-submissions/{id}/icsr` exports ICH E2B(R3) XML 
 quality complaint marked `recall_required` raises a draft `Recall`. Console page `/pharmacovigilance`
 in English and Arabic. Open: the job is not enqueued for a per-company pack, officers are not granted
 the inbox on the shipped compose, and the export has not been validated against an XSD or an authority.
+
+## Addendum: both open items closed at the merge
+
+The deadline job now runs for each company holding the pharma pack through ADR-0541's per-company job
+source (live: `erp-pharma-pv-deadlines` queued and completed for the pharma company alone), and the
+shipped compose grants `pharmacovigilance_officer` read state, with a deployment test pairing the grant
+with the notified role and an `[automation]` boot line naming the role when a deployment that serves the
+job does not grant it.

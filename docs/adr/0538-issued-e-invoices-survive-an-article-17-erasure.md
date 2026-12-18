@@ -212,3 +212,15 @@ rolls the deletion back. `meta.einvoice_units` (sealed private key and CSID toke
 documents carry their certificate and need nothing from it, and nulling key columns would need an
 `UPDATE` the deletion role holds nowhere. The documents get the `DELETE` fence (19 retained, 25
 fences), the eraser script grants `SELECT` on them, and an erasure examines 104 tables.
+
+## Addendum: the Egyptian kind (merge with ADR-0545)
+
+ADR-0545 added `eta` to `meta.einvoice_documents.document_kind`, so the both-ways test against the
+CHECK failed until `byValue` answered it — exactly the case this ADR built the test for. The answer is a
+new member of `RETENTION_OBLIGATIONS`, **`egy_tax_records_5y`**: Egypt's Unified Tax Procedures Law
+No. 206 of 2020, Article 38, keeps records, books and documents, invoice copies included, for five years
+following the tax period the return covers, and Article 37 keeps a cancelled invoice and its copies, so a
+`cancelled` ETA document is retained like the rest. With ADR-0543's two erasable tables beside it, an
+erasure now examines 106 catalogued tables. Verified live on both stores: one tenant holding two ZATCA
+documents and one ETA document was erased, its tombstone naming `egy_tax_records_5y` and
+`ksa_vat_einvoices_6y`, and all three documents retained.

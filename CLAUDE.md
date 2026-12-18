@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**90 packages + 3 apps, 156 meta-schema tables, 29,831 tests**, all green, no
+**90 packages + 3 apps, 158 meta-schema tables, 30,375 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (all 93 members
@@ -4088,7 +4088,7 @@ packages exist at only one layer, noted below where that is true.
 ### Substrate (the kernel itself)
 
 - **`kernel`** — the meta-schema and manifest compiler. Four areas: `bootstrap/`
-  (`META_TABLES`, the catalog of **156** platform Postgres tables, plus deterministic DDL
+  (`META_TABLES`, the catalog of **158** platform Postgres tables, plus deterministic DDL
   emit), `ddl/` (the DDL *vocabulary* — `resolvedFields`, field→Postgres types, built-in
   traits, column naming, default rendering, identifier quoting, structural entity diff;
   it does **not** emit entity tables, `operate-runtime-pg` does — ADR-0284),
@@ -8773,12 +8773,12 @@ Recurring patterns enforced by zod `superRefine`:
 
 ## Meta-schema
 
-`packages/kernel/src/bootstrap/meta-schema.ts` is the central catalog of **156**
+`packages/kernel/src/bootstrap/meta-schema.ts` is the central catalog of **158**
 platform-level Postgres tables. Each new package adds tables there and updates
 `meta-schema.test.ts` (count, sorted expected-names list, column assertions).
 
 **A fresh database holds one more table than the catalog does**, and it is not a stale count:
-`information_schema` reports 157 `meta` base tables against `META_TABLES`' 156, because
+`information_schema` reports 159 `meta` base tables against `META_TABLES`' 158, because
 `_meta_migrations` is created by `kernel-pg`'s applier for its own per-statement hash bookkeeping and
 is deliberately not emitted from the catalog. Verified. Count the catalog, not the database.
 
@@ -16468,7 +16468,7 @@ by name, and ADR-0500's notice tells the administrators. Without the flag the jo
 1.0820000000 and GBP→USD 1.2957307946 recorded, AED reported, a second run wrote nothing, and a EUR
 invoice of 100.00 posted at 108.20 USD where it was refused `exchange_rate_unresolved` before. Open: a
 second source for unquoted currencies and the posting lookup preferring manual rows (both closed by
-ADR-0529; `spot` is still not preferred), and no backfill of earlier dates.
+ADR-0529; `spot` is still not preferred), and no backfill of earlier dates (closed by ADR-0537).
 
 **Bank statements are imported from the bank's own export and matched exactly (ADR-0504).** Step 4's
 second source. There is no live feed: `erp-core` gains `BankAccount` and `BankStatementLine` (signed
@@ -16825,7 +16825,7 @@ a part payment, a one-fils-short payment, a settling payment and its refund age 
 0 / 100.100, and a USD-functional tenant's KWD invoice books 487.97 and revalues by 5.00, every entry
 balancing in both currencies; a populated narrowed database is refused, widened and keeps `100.50` as
 `100.500`. The console's bank split editor counted hundredths and read a three-decimal line as zero;
-it counts thousandths now. Open: the Architect is not taught the `money` marker, the form does not
+it counts thousandths now. Open: the Architect is not taught the `money` marker (closed by ADR-0535), the form does not
 step at a currency's places, the ECB quotes no Gulf dinar, stored fractional-yen documents are not
 found, and bank-module identifiers named `*Cents` now hold thousandths.
 
@@ -16875,7 +16875,8 @@ registration and address fields, InvoiceLine `item_type`/`classification_code`, 
 issues with consecutive ICVs); live XML cross-checked with lxml C14N and the official PINT AE
 schematron. Not verified: ZATCA's SDK validator, ZATCA's real sandbox, any real ASP. Open (ADRs):
 CSID renewal, a debit-note document, B2C in the UAE, receiving supplier e-invoices, retention of
-cleared XML after a tenant's erasure, and Egypt's ETA (not built).
+cleared XML after a tenant's erasure, and Egypt's ETA (not built). Renewal and the Saudi debit note
+are closed by ADR-0539, retention by ADR-0538, and Egypt by ADR-0545.
 <!-- E-invoicing — end -->
 
 **The console speaks Arabic, right to left (ADR-0532).** Every string `apps/operate-web` shows comes
@@ -16928,7 +16929,8 @@ live on PG 16 as `crossengin_app` on both stores, 77 checks each. **Found live**
 per-company pack's `unique` declarations are not enforced (a duplicate GTIN is 201 there and 409 on
 `pg-columns`), because `document-indexes` builds only the `--pack` manifest's indexes — true of every
 pack ADR-0523 sells (closed by ADR-0534). Open: track-and-trace clients, pharmacovigilance, pharma
-notices, jobs per company, per-lot `StockLevel`.
+notices, jobs per company, per-lot `StockLevel` — all but the last closed in the next batch (ADR-0541 –
+ADR-0544; the per-batch balance is ADR-0542's `PharmaLotBalance`, and `StockLevel` stays per item).
 
 **The document store enforces a sellable pack's unique fields (ADR-0534).** `document-indexes` and
 the `[unique]` boot line plan the unique indexes of every industry pack sellable on the deployment
@@ -16941,7 +16943,134 @@ company's rows of that entity on the shared table; on `erp-core` it is 25 planne
 boot line names each pack index that is not built, and the per-tenant survey counts the pack indexes
 as built. Verified live as `crossengin_app`: with the GTIN index dropped the boot line named it and a
 duplicate was 201, 201; after rerunning the one-shot, 201 then 409. Open: a tenant's own activated
-design's unique fields are still unenforced on `--store pg`.
+design's unique fields are still unenforced on `--store pg` (closed by ADR-0540).
+
+**The ERP gap batch: seven slices merged (ADR-0535 – ADR-0545).** Built in parallel worktrees from one
+base and merged by an orchestrator; the merge reconciled five overlaps, and the full tree was then
+swept and verified live on PG 16 as `crossengin_app` on both stores (below).
+
+**The AI designer marks money (ADR-0535).** `DESIGN_SPEC` teaches ADR-0528's
+`money: "transaction" | "functional"` marker (scale 3, precision one more), and the worked example's
+`ServiceVisit.quoted_price` is `decimal(13,3, money: transaction)` beside a `currency` field.
+`moneyMarkerIssues` is the one rule: an entity marking a field `"transaction"` with no own `currency`
+field and no referenced parent carrying one is a corrective retry (`cross_validation_failed`). Nothing
+guesses money from a field's name. `manifest-view.ts` renders the marker for the reviewer.
+
+**A catalog coupon can be limited to one product (ADR-0536).** `ModuleCatalog.coupons` is the
+non-profit coupon plus the document's `coupons`, each with a duration (`once`/`repeating`/`forever`),
+optional `appliesToModules` mapped to the catalog's product ids, and metadata. The accepted catalog adds
+`crossengin_crm_pharma_first_month_free` (100% off, once, the CRM product only), because an
+unrestricted coupon on the shared ERP+CRM subscription would also zero the ERP lines. `stripe-catalog`
+compares an existing coupon and reports a difference; it never changes one.
+
+**Past exchange rates are backfilled from the ECB's history (ADR-0537).**
+`operate-server fx-backfill --store pg|pg-columns --tenant <uuid>|--all-tenants --from --to [--plan]`
+reads the ECB's history document (ninety-day within 80 days, full history otherwise; refused whole on
+one unreadable line, and `history_does_not_reach` rather than shortened) and writes, per ECB date,
+exactly the daily job's rows through the create handler as `--job-actor-role`, with an audit row
+`maintenance:fx_rate_backfill run:<id>`; manual > market > peg precedence makes it idempotent. A tenant
+with its own manifest, or a pack company on `pg-columns`, is refused by name.
+
+**Issued e-invoices outlive an Article 17 erasure; the signing key does not (ADR-0538).**
+`meta.einvoice_documents` is in `STATUTORY_RETENTION_TABLES` with a per-row rule
+(`obligationBy: {column: "document_kind", byValue}`): ZATCA documents under `ksa_vat_einvoices_6y`
+(VAT IR Art. 66), PINT AE under `uae_tax_records_5y`, and — added at the merge for ADR-0545's kind —
+ETA documents under **`egy_tax_records_5y`** (Unified Tax Procedures Law No. 206 of 2020, Art. 38: five
+years following the tax period; Art. 37 keeps a cancelled invoice, so `cancelled` rows stay too). The
+proof names only the obligations of the kinds the tenant holds. The map must answer every value the
+column's CHECK admits — tested both ways — and an unanswered value rolls the deletion back.
+`meta.einvoice_units` (sealed key and tokens) is erased. The documents carry the `DELETE` fence
+(19 retained, 25 fences), and an erasure examines **106** catalogued tables after the merge (104 by
+this ADR's own count, plus ADR-0543's two).
+
+**A ZATCA unit renews its production CSID in place, and a debit note is an e-invoice (ADR-0539).**
+`operate-server einvoice renew-zatca` (OTP from `ZATCA_OTP` only) calls `PATCH /production/csids`
+under the unit's `FOR UPDATE` lock, replacing only the certificate, key and token; the ICV and PIH chain
+continues, and it refuses `einvoice_renewal_documents_pending` while documents signed under a still-valid
+certificate are pending. `einvoice status` warns within `--warn-days` (default 30) and exits 1; boot
+surveys every unit. The renewal call has **not** been sent to ZATCA. `Invoice.document_type` gains
+`debit_note` with `debit_note_of` (`debitNoteReferenceGuard`: the adjusted invoice must be issued); the
+mapping issues ZATCA type 383 with a required reason (`notes`, BR-KSA-17) and refuses a UAE debit note.
+ETA type D comes from the same field (ADR-0545); the issue route reads `debit_note_of` only for a debit
+note and `credit_note_of` only for a credit note.
+
+**A tenant's own design is held to its unique fields on `--store pg` (ADR-0540).** A per-tenant
+gateway's document store is built from the manifest it serves, and every declared unique field no live
+index on the shared table covers is enforced by `pg_advisory_xact_lock` on the key plus a
+separate-statement check in the write's transaction, so READ COMMITTED cannot admit both of a concurrent
+pair. No DDL; works as the confined role from activation; a scan of the tenant's rows per changed key
+(26 ms at 100k); duplicates present at activation are not detected. The per-tenant survey's
+document-store finding is now a shared index over-enforcing the design (`overEnforced`).
+
+**A company runs the jobs its own served manifest declares (ADR-0541).** `tenant-jobs.ts`
+(`decideTenantJobs` / `buildTenantJobSource`, cached 30 s) answers per company which declarations run:
+the served manifest declares it, this binary serves it under that manifest, and a lapsed pack withholds
+every job the deployment's manifest does not declare identically. The scheduler, entity-event sink and
+invoker take a per-company `jobs` function; the handler re-asks through `admits`. One handler registry
+covers the deployment's manifest plus every sellable pack's, and a `[jobs]` line per sold pack names
+what it adds — after the merge, `erp-pharma` adds 8 and 5 run per company (the four batch alerts and
+ADR-0544's deadlines).
+
+**A pharmaceutical batch keeps its stock per warehouse (ADR-0542).** `PharmaLotBalance` (one row per
+batch and warehouse: on hand, allocated, lot number, expiry) is kept by `pharmaLotBalanceEffect` in the
+transaction of every write that moves pharma stock, under `PharmaLot` `FOR NO KEY UPDATE`, with the floor
+checked under the lock (409 `pharma_lot_insufficient`); a hand `StockLevel` edit of a pharma item is 422
+`pharma_lot_required`. FEFO and free-stock checks read the stored row;
+`GET /v1/pharma/lot-balances/reconciliation` and `POST …/rebuild` compare it with the derivation. In a
+concurrent race the core `StockLevel` floor (422 `stock_insufficient`) may refuse first; either way the
+balance never goes negative. Also fixed: cancelling a posted goods receipt by someone other than its
+last writer was refused.
+
+**Serialised packs are recorded and reported to the market's track-and-trace authority (ADR-0543).**
+`PackSerial` (a row per pack, server-stamped status `expected → in_stock → picked → shipped →
+returned / decommissioned`), `TrackTraceLocation` and `TrackTraceParty` (GLNs); guards in
+`pharma-serialisation.ts` refuse posting, shipping or deciding a return of a serial-tracked product until
+every pack is scanned. Under `--track-trace` (off by default; `TRACK_TRACE_SECRET` required) a
+manifest-scoped write effect queues RSD / Tatmeen / EDA events into `meta.track_trace_events` **in the
+document's own transaction**, for each authority the tenant is connected to
+(`meta.track_trace_connections`, `operate-server track-trace connect`); a per-process drain sends them
+with a claim token and retries, `dead` after 8 attempts. **None of the three transports has been
+verified against the real authority.** `/pharma/track-trace` in English and Arabic. Two catalog tables
+(158 in all).
+
+**A safety report reaches the authority on time, or says why it did not (ADR-0544).** `SafetyCase`,
+`SafetyCaseFollowUp`, `SafetyCaseSubmission` (own module, role `pharmacovigilance_officer`; rules in
+`operate-runtime/src/pharmacovigilance.ts`). A case names no patient — sex and age group only — and its
+health facts are `pii`, so the pack declares no `phi` and stays sellable on `--store pg`. A
+submission's `due_on` is stamped by the server from day zero, seriousness and recipient (SFDA quality 1
+day, serious 15, non-serious expected 90; EDE serious 5; EDA serious 15), and a client value is
+`field_server_owned`; approval is four-eyes; a late submission needs a reason and is stamped
+`submitted_late`. `erp-pharma-pv-deadlines` raises `automation.pv_deadline` notices; an ICH E2B(R3)
+export (unvalidated). The two open items this ADR recorded were closed at the merge: the job runs per
+company through ADR-0541, and the shipped compose grants `pharmacovigilance_officer` the inbox
+(`--read-state-role`, with the paired-lists deployment test and an `[automation]` boot line).
+
+**An Egyptian invoice is signed, submitted to ETA, and sent only once ETA reports it valid
+(ADR-0545).** `EG` is a third jurisdiction on ADR-0530's layer, off unless `--einvoicing`.
+`@crossengin/einvoicing` gains ETA's canonical JSON serialisation (reproducing ETA's published sample
+byte for byte), the v1.0 document and CAdES-BES sign/verify; ERP Core gains `Account.governorate`,
+`InvoiceLine.item_code_type`/`item_code`/`unit_type` and `TaxCode.eta_tax_type`/`eta_tax_subtype`. No
+chain; documents go `pending → submitted → valid | rejected | cancelled` (three statuses and the
+`eta` kind added to the CHECKs), the invoice is sendable only at `valid`, a retry searches ETA before
+submitting again, and `POST /v1/einvoicing/invoices/{id}/cancel` cancels at ETA then voids.
+`operate-server einvoice onboard-eta` takes `ETA_CLIENT_SECRET` and `ETA_SIGNING_KEY` or a signing
+service. **Never sent to ETA itself.**
+
+**Verified live after the merge** on PG 16 in compose order (migrate 1040 statements, app role, eraser
+role, `document-indexes` 68 of 68 including 33 from sellable packs; for `pg-columns`, `column-schema`
+then the eraser grants re-run, and `TENANT_SCHEMA_OWNER` set so a pack company's schema can be
+created), the API as `crossengin_app`, on **both** stores: a tenant design's duplicate key 1 × 201 and
+5 × 409; an `fx-backfill --plan` (6 to record on `pg`; named refusal for a pack company on
+`pg-columns`); a Saudi invoice cleared and a **debit note cleared as ICV 2** against the fake ZATCA; an
+Egyptian invoice to `valid` and sent against the fake ETA, a plain send refused
+`einvoice_issue_required`; an erasure of that tenant whose tombstone names **both
+`egy_tax_records_5y` and `ksa_vat_einvoices_6y`**, its three documents retained and its units and
+records gone (`verify-chain` clean); the pharma company's four alerts and `erp-pharma-pv-deadlines`
+queued and run for it alone; eight concurrent issues of 1 from 4 → 4 × 201, 4 refused, balance 0,
+reconciliation agreeing; a safety submission's `due_on` server-set to day zero + 15; a serialised
+receipt refused with one pack unscanned and then queuing one RSD `receive` event. The second Saudi unit
+was retired by hand so the same tenant could onboard ETA (one active unit per tenant). Not verified:
+ZATCA renewal, ETA cancel, the track-and-trace drain, and any real authority.
 
 ### Demoted, with the measurement that demoted them
 
@@ -16966,7 +17095,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 528 records; 449 Accepted, 79 Proposed (the
+title or status change cannot drift. 539 records; 460 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 
