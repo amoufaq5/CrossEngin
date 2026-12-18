@@ -1,3 +1,4 @@
+import type { JobDeclaration } from "@crossengin/jobs";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import type { ReportSurface } from "@crossengin/operate-runtime";
 import { documentUniqueIndexName } from "@crossengin/operate-runtime-pg";
@@ -8,6 +9,7 @@ import {
   type CursorDisclosureDecision,
 } from "./cursor-encryption.js";
 import type { SensitiveFieldFinding, SensitiveFieldSurvey } from "./sensitive-field-policy.js";
+import { reportDesignJobs, type DesignJobReport } from "./tenant-jobs.js";
 import {
   formatTenantManifestSurvey,
   servedFromOf,
@@ -76,8 +78,26 @@ function ctx(over: Partial<TenantSurveyContext> = {}): TenantSurveyContext {
     phi: { keyConfigured: true, allowPlaintextPhi: false },
     allowDanglingReferences: false,
     documentUniqueIndexes: [],
+    designJobs: { runs: [], withheld: [] },
     ...over,
   };
+}
+
+/**
+ * The job report a binary with no handler at all would give: every job the tenant contributes is an
+ * id nothing here knows. A case about a served job passes its own `designJobs`.
+ */
+function noHandlerJobs(manifest: Manifest, parent: Manifest): DesignJobReport {
+  return reportDesignJobs({
+    manifest,
+    parent,
+    deploymentManifest: parent,
+    lapsed: false,
+    handledFor: () => new Set(),
+    registered: new Map(),
+    knownJobIds: new Set(),
+    declinedFor: () => null,
+  });
 }
 
 function reportOf(
@@ -85,7 +105,8 @@ function reportOf(
   b: Partial<TenantSurveyBase> = {},
   c: Partial<TenantSurveyContext> = {},
 ): TenantManifestSurveyReport {
-  return surveyTenantManifest(manifest, base(b), ctx(c));
+  const parent = c.deploymentManifest ?? deployment();
+  return surveyTenantManifest(manifest, base(b), ctx({ designJobs: noHandlerJobs(manifest, parent), ...c }));
 }
 
 const PHI_ENTITY = {
@@ -316,17 +337,28 @@ describe("tenantSurveyHasFinding", () => {
     expect(tenantSurveyHasFinding(reportOf(tenant({ workflows: lifecycle("finish") })))).toBe(false);
   });
 
-  it("reports a job no producer of this deployment reads, and one the deployment declares differently", () => {
+  it("reports a job the tenant invents, and is silent for one it reschedules that this binary serves (ADR-0548)", () => {
     const m = tenant({ jobs: { [SCHEDULED_JOB.id]: SCHEDULED_JOB } });
     const r = reportOf(m);
-    expect(r.jobs).toEqual({ unserved: [SCHEDULED_JOB.id], divergent: [] });
+    expect(r.jobs.withheld.map((w) => [w.jobId, w.reason])).toEqual([[SCHEDULED_JOB.id, "unknown_job"]]);
     expect(tenantSurveyFindings(r)).toEqual(["jobs"]);
-    const theirs = deployment({
-      jobs: { [SCHEDULED_JOB.id]: { ...SCHEDULED_JOB, trigger: { kind: "scheduled", cron: "0 7 * * *", timezone: "UTC" } } },
+    // The deployment serves the job at 07:00; the tenant runs it at 06:00 on its own schedule.
+    const registered = { ...SCHEDULED_JOB, trigger: { kind: "scheduled", cron: "0 7 * * *", timezone: "UTC" } } as JobDeclaration;
+    const theirs = deployment({ jobs: { [SCHEDULED_JOB.id]: registered } });
+    const served = reportDesignJobs({
+      manifest: m,
+      parent: theirs,
+      deploymentManifest: theirs,
+      lapsed: false,
+      handledFor: () => new Set([SCHEDULED_JOB.id]),
+      registered: new Map([[SCHEDULED_JOB.id, registered]]),
+      knownJobIds: new Set([SCHEDULED_JOB.id]),
+      declinedFor: () => null,
     });
-    expect(reportOf(m, {}, { deploymentManifest: theirs }).jobs).toEqual({ unserved: [], divergent: [SCHEDULED_JOB.id] });
-    // Declared identically is served by the deployment's own producers, so it is silent.
-    expect(reportOf(m, {}, { deploymentManifest: m }).jobs).toEqual({ unserved: [], divergent: [] });
+    expect(served).toEqual({ runs: [{ jobId: SCHEDULED_JOB.id, adapted: ["trigger.cron"], inert: [] }], withheld: [] });
+    expect(tenantSurveyFindings(reportOf(m, {}, { deploymentManifest: theirs, designJobs: served }))).toEqual([]);
+    // Declared identically is not the tenant's contribution at all.
+    expect(reportOf(m, {}, { deploymentManifest: m }).jobs).toEqual({ runs: [], withheld: [] });
   });
 
   it("reports PHI the tenant's store would hold in the clear, and is silent where it is encrypted", () => {
@@ -447,12 +479,13 @@ describe("formatTenantManifestSurvey", () => {
     expect(text).toMatch(/DEPLOYMENT/);
   });
 
-  it("says a tenant's own job is NOT served, naming the producers that read the deployment's manifest", () => {
+  it("says a job the tenant invented will not run, and why", () => {
     const text = formatTenantManifestSurvey(TENANT, reportOf(tenant({ jobs: { [SCHEDULED_JOB.id]: SCHEDULED_JOB } })))
       .lines.join("\n");
-    expect(text).toContain("NOT served by this deployment");
-    expect(text).toContain(SCHEDULED_JOB.id);
-    expect(text).toMatch(/scheduler, the event emitter and the invoke route/);
+    expect(text).toContain(`[jobs] ${SCHEDULED_JOB.id} will not run (unknown_job)`);
+    expect(text).toContain("names its work by id alone");
+    // The sentence the deployment-only producers made false (ADR-0541) is gone.
+    expect(text).not.toMatch(/read\s+the deployment's manifest/);
   });
 
   it("says plaintext PHI on the shared store is stored in the clear, and on the fallback that it is refused", () => {

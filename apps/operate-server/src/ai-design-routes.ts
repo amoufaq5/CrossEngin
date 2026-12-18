@@ -10,6 +10,7 @@ import { SHARED_AI_ROUTE_REFUSALS, type ExtraGatewayRoute, type OpenApiRouteRefu
 import { z } from "zod";
 
 import type { ActivationCheck } from "./activation-check.js";
+import { formatDesignJobReport, type DesignJobReport } from "./tenant-jobs.js";
 import {
   changeSummaryFragment,
   diffFragment,
@@ -167,6 +168,19 @@ export interface AiDesignContext {
    * unservable manifest is activated with a 200 and its tenant gets a 503 on every request after.
    */
   readonly activationCheck: ActivationCheck;
+  /**
+   * What a proposal does to its company's jobs once active (ADR-0548): which of the jobs it declares
+   * run on its own schedule and retry policy, and which will not run and why. Returned on the proposal
+   * detail and on the activation's 200, so the person activating a design is told before and after.
+   *
+   * **Required, and `null` is the claim** that this deployment runs no job for a design to redeclare —
+   * an optional report would let a deployment wire the routes and say nothing about a design whose
+   * invented job never runs, which is the silence this exists to end. It reports and never refuses:
+   * whether a job runs is a property of this binary's handlers, not of the manifest (ADR-0348's split),
+   * and refusing would take the rest of the design from the company over a declaration that changes
+   * nothing (ADR-0338's rule read the other way: the design's other content works).
+   */
+  readonly designJobs: ((tenantId: string, manifest: Record<string, unknown>) => Promise<DesignJobReport | null>) | null;
   /** The tenant's residency profile against this deployment's AI provider; absent admits all. */
   readonly providerAdmission?: (tenantId: string) => Promise<AiProviderAdmission>;
   readonly summarize: (manifest: Record<string, unknown>) => unknown;
@@ -564,8 +578,28 @@ function buildGetHandler(ctx: AiDesignContext): Handler {
       ...diff,
       ...(await revisionFragment(ctx.store, tenant, proposal)),
       ...changeSummaryFragment(ctx.summarizeChanges, diff, proposal.manifest),
+      ...(await jobsFragment(ctx, tenant, proposal.manifest)),
     });
   };
+}
+
+/**
+ * The proposal's job report as a response fragment (ADR-0548): absent when nothing reports it, and
+ * absent when the report could not be made — a design that does not resolve says so through the
+ * activation check, and a report failure must not cost the proposal's detail page.
+ */
+async function jobsFragment(
+  ctx: AiDesignContext,
+  tenant: string,
+  manifest: Record<string, unknown>,
+): Promise<{ jobs?: DesignJobReport & { readonly lines: readonly string[] } }> {
+  if (ctx.designJobs === null) return {};
+  try {
+    const report = await ctx.designJobs(tenant, manifest);
+    return report === null ? {} : { jobs: { ...report, lines: formatDesignJobReport(report) } };
+  } catch {
+    return {};
+  }
 }
 
 function buildActivateHandler(ctx: AiDesignContext): Handler {
@@ -622,7 +656,7 @@ function buildActivateHandler(ctx: AiDesignContext): Handler {
     const proposal = await ctx.store.activate(tenant, id);
     if (proposal === null) return json(404, { error: "proposal_not_found", detail: id });
     ctx.onActivated?.(tenant);
-    return json(200, { proposal });
+    return json(200, { proposal, ...(await jobsFragment(ctx, tenant, proposal.manifest)) });
   };
 }
 

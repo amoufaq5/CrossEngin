@@ -68,7 +68,20 @@ export interface JobHandlerRegistration {
    * *stated* rather than inferred from a missing field.
    */
   readonly onFailure?: OnFailure;
+  /**
+   * The governance this run's **company** declared for the job, when it may differ per company
+   * (ADR-0548). A company's own activated design can redeclare a job this binary serves — another
+   * cron, another retry ceiling, another failure strategy — while one registration is shared by
+   * every company. Asked once per run, before the handler; `null` means *this company declares the
+   * job's governance as registered*, and the fields above apply. A throw is a retryable failure
+   * under the registered ceiling (`job_governance_unresolved`) and the handler is not run, because
+   * running it under a policy the company did not declare is the defect this field exists to end.
+   */
+  readonly governanceFor?: (tenantId: string) => Promise<JobRunGovernance | null>;
 }
+
+/** The part of a registration a company's own declaration decides (ADR-0548). */
+export type JobRunGovernance = Pick<JobHandlerRegistration, "maxAttempts" | "retry" | "jitterRng" | "onFailure">;
 
 /**
  * Resolves a job run to a handler: an exact `job_id` (definition) match wins, else a per-`job_kind`
@@ -321,38 +334,66 @@ export class PostgresJobRunEngine {
       }, { jobDefinitionId, attempts, input: row.input_redacted });
     }
 
-    let settlement: { readonly outcome: "completed" | "failed"; readonly result: JobHandlerResult };
-    try {
-      const handled = await registration.handler({
-        runId,
-        tenantId,
-        jobDefinitionId,
-        jobKind,
-        attempts,
-        trigger: parseJson(row.trigger),
-        input: parseJson(row.input_redacted),
-        signal,
-      });
-      settlement = { outcome: handled.status === "completed" ? "completed" : "failed", result: handled };
-    } catch (err) {
-      // An aborted throw is a cancellation, and it is terminal: re-claiming it would restart the
-      // work someone stopped. An *unaborted* throw used to propagate and leave the run `pending`
-      // with no attempt consumed — "transient infra trouble" — and the batch released it and the
-      // loop re-claimed it at once, so a handler with a deterministic bug ran for ever at poll speed
-      // with nothing recorded on the row. It is a retryable failure now, under the declared ceiling
-      // and backoff, so a transient fault is retried and a permanent one is dead-lettered.
-      if (signal.aborted) {
-        return this.finalizeCancellation(runId, tenantId, claimedBy, "cooperative_abort", execStart, attempts);
+    // The company's own governance, when the registration varies it per company (ADR-0548). Asked
+    // before the handler so the handler never runs under a ceiling or strategy the company did not
+    // declare; the handler and every field the company did not redeclare stay the registration's.
+    let governed: JobHandlerRegistration = registration;
+    let governanceUnresolved = false;
+    if (registration.governanceFor !== undefined) {
+      try {
+        const g = await registration.governanceFor(tenantId);
+        if (g !== null) governed = { handler: registration.handler, ...g };
+      } catch {
+        governanceUnresolved = true;
       }
-      const message = err instanceof Error ? err.message : String(err);
+    }
+
+    let settlement: { readonly outcome: "completed" | "failed"; readonly result: JobHandlerResult };
+    if (governanceUnresolved) {
       settlement = {
         outcome: "failed",
         result: {
           status: "failed",
           retryable: true,
-          error: { code: "handler_threw", message: message.slice(0, THROWN_MESSAGE_BUDGET) },
+          error: {
+            code: "job_governance_unresolved",
+            message: "the retry policy this company declares for the job could not be read; the handler was not run",
+          },
         },
       };
+    } else {
+      try {
+        const handled = await governed.handler({
+          runId,
+          tenantId,
+          jobDefinitionId,
+          jobKind,
+          attempts,
+          trigger: parseJson(row.trigger),
+          input: parseJson(row.input_redacted),
+          signal,
+        });
+        settlement = { outcome: handled.status === "completed" ? "completed" : "failed", result: handled };
+      } catch (err) {
+        // An aborted throw is a cancellation, and it is terminal: re-claiming it would restart the
+        // work someone stopped. An *unaborted* throw used to propagate and leave the run `pending`
+        // with no attempt consumed — "transient infra trouble" — and the batch released it and the
+        // loop re-claimed it at once, so a handler with a deterministic bug ran for ever at poll speed
+        // with nothing recorded on the row. It is a retryable failure now, under the declared ceiling
+        // and backoff, so a transient fault is retried and a permanent one is dead-lettered.
+        if (signal.aborted) {
+          return this.finalizeCancellation(runId, tenantId, claimedBy, "cooperative_abort", execStart, attempts);
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        settlement = {
+          outcome: "failed",
+          result: {
+            status: "failed",
+            retryable: true,
+            error: { code: "handler_threw", message: message.slice(0, THROWN_MESSAGE_BUDGET) },
+          },
+        };
+      }
     }
 
     if (
@@ -392,13 +433,13 @@ export class PostgresJobRunEngine {
     }
 
     const ceiling =
-      registration.retry?.maxAttempts ?? (registration.maxAttempts !== undefined ? registration.maxAttempts : 1);
+      governed.retry?.maxAttempts ?? (governed.maxAttempts !== undefined ? governed.maxAttempts : 1);
     const maxAttempts = ceiling >= 1 ? Math.floor(ceiling) : 1;
     const willRetry = result.retryable === true && attempts < maxAttempts;
 
     if (willRetry) {
       // Defer the re-claim by the policy's backoff: started_at = now + delay (>= now = immediate).
-      const startedAt = nextRetryAt(registration.retry, attempts, this.now().toISOString(), registration.jitterRng);
+      const startedAt = nextRetryAt(governed.retry, attempts, this.now().toISOString(), governed.jitterRng);
       const updated = await withTenantContext(this.conn, tenantId, async (tx) =>
         tx.query(
           `UPDATE ${this.schema}.job_runs
@@ -417,7 +458,7 @@ export class PostgresJobRunEngine {
       jobDefinitionId,
       attempts,
       input: row.input_redacted,
-      ...(registration.onFailure !== undefined ? { onFailure: registration.onFailure } : {}),
+      ...(governed.onFailure !== undefined ? { onFailure: governed.onFailure } : {}),
     });
   }
 

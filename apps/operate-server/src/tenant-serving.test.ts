@@ -42,6 +42,8 @@ async function resolver(opts: { design?: Record<string, unknown> | null; status?
     catalog,
     assignments: { get: async (t) => rows.get(t) ?? null },
     designs: { activeManifestFor: async (t) => (t === A ? (opts.design ?? null) : null) },
+    // Stands in for `erpJobCoverage`: the parent's scheduled jobs, so the parent pack carries a list.
+    runnableJobsOf: (m) => Object.values(m.jobs ?? {}).filter((j) => j.trigger.kind === "scheduled"),
   });
 }
 
@@ -57,6 +59,8 @@ describe("buildTenantServingResolver — one answer to what a company is served"
     expect(b?.entities?.some((e) => e.name === "Product")).toBe(false);
     expect((await r.parentPackFor(A))?.slug).toBe("operate-erp/retail");
     expect((await r.parentPackFor(B))?.slug).toBe("operate-erp/core");
+    // The parent's runnable jobs travel with it, for the designer's spec (ADR-0548).
+    expect((await r.parentPackFor(B))?.jobs.map((j) => j.id)).toContain("erp-core-overdue-invoice-reminder");
     expect((await r.lineageFor(A)).permittedParentSlug).toBe("operate-erp/retail");
     expect((await r.lineageFor(B)).permittedParentSlug).toBe("operate-erp/core");
   });

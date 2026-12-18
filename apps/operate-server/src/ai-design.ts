@@ -40,6 +40,7 @@ import {
   tryValidateManifest,
   type Manifest,
 } from "@crossengin/kernel/manifest";
+import type { JobDeclaration } from "@crossengin/jobs";
 import { MONEY_CURRENCY_FIELD, moneyFieldIndexFromManifest } from "@crossengin/operate-runtime";
 import {
   buildRevisionUserPrompt,
@@ -50,6 +51,7 @@ import {
   revisionRemovals,
   type DesignRevision,
 } from "./design-revision.js";
+import { compareJobDeclaration } from "./tenant-jobs.js";
 
 export interface DesignCompletionProvider {
   complete(req: CompletionRequest): AsyncIterable<CompletionChunk>;
@@ -410,6 +412,14 @@ export interface DesignParentPack {
   readonly slug: string;
   /** Every entity name the parent resolves to; the set a design may not reuse. */
   readonly entityNames: readonly string[];
+  /**
+   * The parent's job declarations this deployment **runs** for a company served the parent — the only
+   * ids a design may declare (ADR-0548). A `JobDeclaration` names its work by id and carries none of
+   * it, so a design can change when one of these runs and how it is retried and nothing about what it
+   * does; an id outside this list has nothing to run. `[]` is the claim that the parent runs none, and
+   * the prompt then says to declare no jobs.
+   */
+  readonly jobs: readonly JobDeclaration[];
 }
 
 /**
@@ -470,6 +480,7 @@ export function buildDesignSystemPrompt(opts: {
     "- A view's columns are what the list screen shows, in order: name 3 to 6 of that entity's own declared fields. Only a column can be sorted on, and sort must name a column.",
     "- A classified field may be a column but must carry sortable: false and filterable: false and never appear in sort, so its value is not exposed through sorting or filtering.",
     "- Every reference target, relation endpoint, permission entity, workflow entity, view entity, and granted role must resolve to something declared in the same manifest.",
+    ...designJobSpecLines(parent),
     "",
     parent !== null
       ? `Example of a complete valid manifest extending "${parent.slug}". Its entity names are outside the parent's list; yours must be too:`
@@ -527,6 +538,73 @@ export function parentLineageIssues(
     if (inherited.has(entity.name) && entity.overrides !== true) {
       issues.push(
         `entity ${entity.name} is already declared by ${parent.slug}: rename it, or set overrides: true to replace the inherited definition deliberately`,
+      );
+    }
+  }
+  return issues;
+}
+
+/**
+ * What the prompt says about `jobs` (ADR-0548). Before this it said nothing, and a model asked for a
+ * "nightly export" or a "weekly reminder" could invent a job id: a declaration that validates, is
+ * approved, and never runs, because a job names its work by id and this binary has a handler only
+ * for the ids it ships. So the spec names the jobs this deployment runs for a company served the
+ * parent and the two things a design may change about one — when it runs and how it is retried.
+ */
+export function designJobSpecLines(parent: DesignParentPack | null): readonly string[] {
+  if (parent === null) return [];
+  if (parent.jobs.length === 0) {
+    return ["- Declare no jobs: a job names its work by id only, and this deployment runs none a design could redeclare."];
+  }
+  const listed = parent.jobs.map((j) => `${j.id} (${describeTrigger(j.trigger)})`).join("; ");
+  return [
+    `- jobs: optional. A job names its work by id only, so you cannot create one: an id this deployment does not run does nothing. You may redeclare one it runs (jobs.<id>, every key copied) to change only its schedule (trigger.cron / trigger.timezone, or a delayed trigger's delay) or its retry / onFailure; keep its trigger kind, event, action and data classes. It runs: ${listed}.`,
+  ];
+}
+
+function describeTrigger(trigger: JobDeclaration["trigger"]): string {
+  switch (trigger.kind) {
+    case "scheduled":
+      return `cron "${trigger.cron}"${trigger.timezone !== undefined ? ` ${trigger.timezone}` : ""}`;
+    case "event":
+      return `on event ${trigger.eventName}`;
+    case "delayed":
+      return `${trigger.delay} after ${trigger.afterEvent}`;
+    case "userInvoked":
+      return `invoked as ${trigger.action}`;
+    case "workflow":
+      return `workflow ${trigger.workflow}.${trigger.step}`;
+    case "cdc":
+      return `on ${trigger.operation} of ${trigger.table}`;
+  }
+}
+
+/**
+ * Why a design's own `jobs` cannot run as declared, or `[]` (ADR-0548): an id the parent does not run,
+ * or a redeclaration that changes what triggers the job or lowers its data class. Each is a fact about
+ * this attempt the model can correct by removing or restoring the declaration, so it is a corrective
+ * retry like `parentLineageIssues`. Read over the design's own (unresolved) `jobs`, because an
+ * inherited job is the parent's and runs as it runs.
+ */
+export function designJobIssues(manifest: Manifest, parent: DesignParentPack | null): readonly string[] {
+  if (parent === null) return [];
+  const runs = new Map(parent.jobs.map((j) => [j.id, j] as const));
+  const issues: string[] = [];
+  for (const job of Object.values(manifest.jobs ?? {})) {
+    const registered = runs.get(job.id);
+    if (registered === undefined) {
+      issues.push(
+        `jobs.${job.id}: this deployment runs no job by that id, and a job declaration names its work by id alone, so it would never run — remove it` +
+          (runs.size > 0 ? ` (jobs it runs: ${[...runs.keys()].join(", ")})` : ""),
+      );
+      continue;
+    }
+    const comparison = compareJobDeclaration(registered, job);
+    if (comparison.kind === "withheld") {
+      issues.push(
+        `jobs.${job.id}: ${comparison.fields.join(", ")} must stay as this deployment declares it (${
+          comparison.reason === "trigger_differs" ? "the handler is written for that trigger's input" : "a data class may be raised, never lowered"
+        }); change only the schedule or the retry policy, or remove the declaration`,
       );
     }
   }
@@ -1259,7 +1337,7 @@ export async function designManifest(opts: {
     }
 
     const manifest: Manifest = parsed.data;
-    const lineageIssues = parentLineageIssues(manifest, opts.parentPack);
+    const lineageIssues = [...parentLineageIssues(manifest, opts.parentPack), ...designJobIssues(manifest, opts.parentPack)];
     if (lineageIssues.length > 0) {
       record("cross_validation_failed", lineageIssues, text.length, classified.shape, classified.wrapper);
       messages.push({ role: "assistant", content: truncate(text, MAX_ASSISTANT_ECHO_CHARS) });

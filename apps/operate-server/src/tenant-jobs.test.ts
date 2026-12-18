@@ -2,14 +2,17 @@ import type { JobDeclaration } from "@crossengin/jobs";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import { describe, expect, it } from "vitest";
 
-import { erpJobCoverage, unionErpJobCoverage } from "./erp-job-handlers.js";
+import { ERP_KNOWN_JOB_IDS, erpJobCoverage, unionErpJobCoverage } from "./erp-job-handlers.js";
 import { buildIndustryPackCatalog, type IndustryPackAssignment, type IndustryPackCatalog } from "./industry-packs.js";
 import { BUILTIN_PACK_NAMES, builtinPackAncestry, builtinPackSlug, loadBuiltinPack } from "./manifest-source.js";
 import { buildTenantManifestLineage } from "./tenant-manifest-lineage.js";
 import { buildTenantServingResolver } from "./tenant-serving.js";
 import {
   buildTenantJobSource,
+  compareJobDeclaration,
+  formatDesignJobReport,
   formatPackJobCoverage,
+  reportDesignJobs,
   surveySellablePackJobs,
   TENANT_JOB_WITHHELD_DETAIL,
   TENANT_JOB_WITHHELD_REASONS,
@@ -88,6 +91,7 @@ async function source(opts: {
       },
     },
     designs: { activeManifestFor: async (t) => (t === DESIGNED ? (opts.design ?? null) : null) },
+    runnableJobsOf: () => [],
   });
   const registered = registeredFor([core, ...[...catalog.packs.values()].map((p) => p.manifest)]);
   const withheldSeen: string[] = [];
@@ -97,6 +101,7 @@ async function source(opts: {
     catalog,
     handledFor: (m) => new Set(erpJobCoverage(m, ["erp_admin"], COVERAGE_OPTIONS).handled),
     registered: () => registered,
+    knownJobIds: ERP_KNOWN_JOB_IDS,
     ...(opts.ttlMs !== undefined ? { ttlMs: opts.ttlMs } : {}),
     ...(opts.now !== undefined ? { now: opts.now } : {}),
     onWithheld: (a) => withheldSeen.push(a.tenantId),
@@ -169,24 +174,51 @@ describe("buildTenantJobSource — a job runs for a company iff its served manif
     expect(await src.servedIdsFor(PHARMA)).toEqual(a.jobs.map((j) => j.id));
   });
 
-  it("withholds a design's job declared differently from the registered declaration", async () => {
+  it("runs a design's job on the design's own schedule and retry policy (ADR-0548)", async () => {
     const { core } = await deployment();
-    const jobs = { ...(core.jobs ?? {}) };
-    const original = jobs["erp-core-overdue-invoice-reminder"]!;
-    jobs["erp-core-overdue-invoice-reminder"] = { ...original, description: `${original.description} (renamed)` };
-    const design = {
-      ...core,
-      meta: { ...core.meta, slug: "acme/erp", name: "Acme", extends: [core.meta.slug] },
-      entities: [],
-      jobs: { "erp-core-overdue-invoice-reminder": jobs["erp-core-overdue-invoice-reminder"] },
-    } as unknown as Record<string, unknown>;
+    const original = core.jobs!["erp-core-overdue-invoice-reminder"]!;
+    const own = {
+      ...original,
+      description: `${original.description} (ours)`,
+      trigger: { kind: "scheduled", cron: "*/5 * * * *", timezone: "Asia/Dubai" },
+      retry: { maxAttempts: 7 },
+    };
+    const design = designOver(core, { "erp-core-overdue-invoice-reminder": own });
     const { src } = await source({ design });
     const a = await src.jobsFor(DESIGNED);
-    expect(a.kind).toBe("served");
-    if (a.kind !== "served") return;
+    if (a.kind !== "served") throw new Error("expected served");
     expect(a.source).toBe("design");
-    expect(a.withheld).toContainEqual({ jobId: "erp-core-overdue-invoice-reminder", reason: "declaration_differs" });
-    expect(a.jobs.map((j) => j.id)).not.toContain("erp-core-overdue-invoice-reminder");
+    expect(a.withheld.map((w) => w.jobId)).not.toContain("erp-core-overdue-invoice-reminder");
+    expect(a.adapted).toContainEqual({
+      jobId: "erp-core-overdue-invoice-reminder",
+      adapted: ["description", "retry", "trigger.cron", "trigger.timezone"].sort(),
+      inert: [],
+    });
+    const ran = a.jobs.find((j) => j.id === "erp-core-overdue-invoice-reminder");
+    expect(ran?.trigger).toEqual({ kind: "scheduled", cron: "*/5 * * * *", timezone: "Asia/Dubai" });
+    // What each run is governed by is the design's declaration, and another company keeps the registered one.
+    expect((await src.declarationFor(DESIGNED, "erp-core-overdue-invoice-reminder"))?.retry).toEqual({ maxAttempts: 7 });
+    expect((await src.declarationFor(CORE, "erp-core-overdue-invoice-reminder"))?.retry).toEqual(original.retry);
+    expect(await src.declarationFor(CORE, "erp-pharma-lot-expiry-alert")).toBeNull();
+  });
+
+  it("withholds a design's job that changes its trigger, a lowered data class, and an invented id", async () => {
+    const { core } = await deployment();
+    const overdue = core.jobs!["erp-core-overdue-invoice-reminder"]!;
+    const s2i = core.jobs!["erp-core-sales-order-to-invoice"]!;
+    const design = designOver(core, {
+      "erp-core-overdue-invoice-reminder": { ...overdue, trigger: { kind: "event", eventName: "invoice.sent" } },
+      "erp-core-sales-order-to-invoice": { ...s2i, inputDataClass: "public" },
+      "acme-nightly-export": { ...overdue, id: "acme-nightly-export", name: "Nightly export" },
+    });
+    const { src } = await source({ design });
+    const a = await src.jobsFor(DESIGNED);
+    if (a.kind !== "served") throw new Error("expected served");
+    expect(a.withheld).toContainEqual({ jobId: "erp-core-overdue-invoice-reminder", reason: "trigger_differs" });
+    expect(a.withheld).toContainEqual({ jobId: "erp-core-sales-order-to-invoice", reason: "data_class_lowered" });
+    expect(a.withheld).toContainEqual({ jobId: "acme-nightly-export", reason: "unknown_job" });
+    const admission = await src.admits(DESIGNED, "acme-nightly-export");
+    expect(admission.kind === "not_served" && admission.reason).toContain("names its work by id alone");
   });
 
   it("answers unservable for a design that cannot resolve, and runs nothing for it", async () => {
@@ -229,6 +261,7 @@ describe("buildTenantJobSource — a job runs for a company iff its served manif
       catalog,
       assignments: { get: async () => null },
       designs: null,
+      runnableJobsOf: () => [],
     });
     const src = buildTenantJobSource({
       served: (t) => resolver.servedManifestFor(t),
@@ -236,12 +269,116 @@ describe("buildTenantJobSource — a job runs for a company iff its served manif
       catalog,
       handledFor: (m) => new Set(erpJobCoverage(m, ["erp_admin"], COVERAGE_OPTIONS).handled),
       registered: () => new Map(),
+      knownJobIds: ERP_KNOWN_JOB_IDS,
     });
     expect(await src.declarationsFor(CORE)).toEqual([]);
   });
 
   it("explains every withheld reason", () => {
     for (const r of TENANT_JOB_WITHHELD_REASONS) expect(TENANT_JOB_WITHHELD_DETAIL[r].length).toBeGreaterThan(20);
+  });
+});
+
+function designOver(core: Manifest, jobs: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...core,
+    meta: { ...core.meta, slug: "acme/erp", name: "Acme", extends: [core.meta.slug] },
+    entities: [],
+    jobs,
+  } as unknown as Record<string, unknown>;
+}
+
+describe("compareJobDeclaration — what a company may change about a job (ADR-0548)", () => {
+  const base: JobDeclaration = {
+    id: "x-sweep",
+    name: "Sweep",
+    trigger: { kind: "scheduled", cron: "0 6 * * *", timezone: "UTC" },
+    onFailure: { strategy: "dead-letter" },
+    idempotent: true,
+    inputDataClass: "internal",
+    outputDataClass: "internal",
+  };
+
+  it("runs an identical declaration with nothing adapted", () => {
+    expect(compareJobDeclaration(base, { ...base })).toEqual({ kind: "runs", adapted: [], inert: [] });
+  });
+
+  it("honours schedule, governance and a raised data class; names the fields nothing reads", () => {
+    const c = compareJobDeclaration(base, {
+      ...base,
+      trigger: { kind: "scheduled", cron: "0 7 * * *" },
+      onFailure: { strategy: "swallow-and-log" },
+      concurrency: { limit: 2, key: "event.data.tenant_id" },
+      invokeRoles: ["boss"],
+      outputDataClass: "pii",
+    });
+    expect(c).toEqual({
+      kind: "runs",
+      adapted: ["onFailure", "outputDataClass", "trigger.cron", "trigger.timezone"].sort(),
+      inert: ["concurrency", "invokeRoles"],
+    });
+  });
+
+  it("withholds a changed event, action or trigger kind, and names the field", () => {
+    const ev: JobDeclaration = { ...base, trigger: { kind: "event", eventName: "invoice.sent" } };
+    expect(compareJobDeclaration(ev, { ...ev, trigger: { kind: "event", eventName: "invoice.paid" } })).toEqual({
+      kind: "withheld",
+      reason: "trigger_differs",
+      fields: ["trigger.eventName"],
+    });
+    const inv: JobDeclaration = { ...base, trigger: { kind: "userInvoked", action: "run" } };
+    expect(compareJobDeclaration(inv, { ...inv, trigger: { kind: "userInvoked", action: "go" } })).toMatchObject({
+      reason: "trigger_differs",
+      fields: ["trigger.action"],
+    });
+    expect(compareJobDeclaration(base, ev)).toMatchObject({ reason: "trigger_differs", fields: ["trigger.kind"] });
+    const delayed: JobDeclaration = { ...base, trigger: { kind: "delayed", afterEvent: "a.b", delay: "PT5M" } };
+    expect(compareJobDeclaration(delayed, { ...delayed, trigger: { kind: "delayed", afterEvent: "a.b", delay: "PT1H" } })).toEqual({
+      kind: "runs",
+      adapted: ["trigger.delay"],
+      inert: [],
+    });
+  });
+
+  it("withholds a lowered data class", () => {
+    expect(compareJobDeclaration({ ...base, inputDataClass: "pii" }, base)).toEqual({
+      kind: "withheld",
+      reason: "data_class_lowered",
+      fields: ["inputDataClass"],
+    });
+  });
+});
+
+describe("reportDesignJobs — what a design does to its company's jobs (ADR-0548)", () => {
+  it("reports only what the design contributes, with a sentence per job", async () => {
+    const { core, catalog } = await deployment();
+    const registered = registeredFor([core, ...[...catalog.packs.values()].map((p) => p.manifest)]);
+    const overdue = core.jobs!["erp-core-overdue-invoice-reminder"]!;
+    const resolved = {
+      ...core,
+      jobs: {
+        ...core.jobs,
+        "erp-core-overdue-invoice-reminder": { ...overdue, trigger: { kind: "scheduled", cron: "0 4 * * *", timezone: "UTC" } },
+        "acme-nightly-export": { ...overdue, id: "acme-nightly-export" },
+      },
+    } as Manifest;
+    const report = reportDesignJobs({
+      manifest: resolved,
+      parent: core,
+      deploymentManifest: core,
+      lapsed: false,
+      handledFor: (m) => new Set(erpJobCoverage(m, ["erp_admin"], COVERAGE_OPTIONS).handled),
+      registered,
+      knownJobIds: ERP_KNOWN_JOB_IDS,
+      declinedFor: () => null,
+    });
+    expect(report.runs).toEqual([{ jobId: "erp-core-overdue-invoice-reminder", adapted: ["trigger.cron"], inert: [] }]);
+    expect(report.withheld.map((w) => [w.jobId, w.reason])).toEqual([["acme-nightly-export", "unknown_job"]]);
+    const lines = formatDesignJobReport(report);
+    expect(lines).toContain("erp-core-overdue-invoice-reminder runs on its own trigger.cron");
+    expect(lines.find((l) => l.startsWith("acme-nightly-export will not run (unknown_job)"))).toBeDefined();
+    // The inherited jobs the design does not touch — including ones this binary declines — are not its to report.
+    expect(report.withheld.map((w) => w.jobId)).not.toContain("erp-core-payment-gateway-sync");
   });
 });
 

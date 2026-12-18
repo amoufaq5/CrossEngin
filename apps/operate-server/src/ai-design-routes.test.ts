@@ -20,6 +20,7 @@ import type { ActivationCheck, ActivationRefusal } from "./activation-check.js";
 import { DESIGN_EXAMPLE_MANIFEST } from "./ai-design.js";
 import type { DesignRunnerInput } from "./design-runner.js";
 import type { ManifestProposalStatus } from "./tenant-manifests.js";
+import type { DesignJobReport } from "./tenant-jobs.js";
 import type {
   ActiveManifestSourceLike,
   ManifestDiffViewLike,
@@ -233,6 +234,7 @@ interface CtxOverrides {
   readonly designer?: ManifestDesignerLike | null;
   readonly onActivated?: (tenantId: string) => void;
   readonly activationCheck?: ActivationCheck;
+  readonly designJobs?: AiDesignContext["designJobs"];
 }
 
 /** Admits every activation: the route tests below are about the route, not the check (ADR-0470). */
@@ -255,6 +257,7 @@ function makeCtx(overrides: CtxOverrides = {}): AiDesignContext & { store: FakeS
     allowedRoles: new Set(["tenant_admin"]),
     onActivated: overrides.onActivated,
     activationCheck: overrides.activationCheck ?? admitAll,
+    designJobs: overrides.designJobs ?? null,
     summarize: (manifest: Record<string, unknown>) => ({ keys: Object.keys(manifest).sort() }),
   };
 }
@@ -727,6 +730,54 @@ describe("ai-design-routes — activation is refused when it cannot be served (A
     expect(out.headers?.["retry-after"]).toBe("5");
     expect(ctx.store.records.get(id)?.status).toBe("draft");
     expect(activated).toEqual([]);
+  });
+});
+
+describe("ai-design-routes — a design's jobs are reported, never refused (ADR-0548)", () => {
+  const report: DesignJobReport = {
+    runs: [{ jobId: "erp-core-overdue-invoice-reminder", adapted: ["trigger.cron"], inert: [] }],
+    withheld: [{ jobId: "acme-nightly-export", reason: "unknown_job", detail: "names its work by id alone" }],
+  };
+
+  it("says on the activation's 200 which of the design's jobs run and which will not", async () => {
+    const asked: string[] = [];
+    const ctx = makeCtx({
+      designJobs: async (tenantId) => {
+        asked.push(tenantId);
+        return report;
+      },
+    });
+    const id = await draftId(ctx);
+    const out = (await findHandler(ctx, "ai.manifests.activate")(input("tenant_admin", { params: { id } }))) as JsonOut;
+    expect(out.status).toBe(200);
+    expect(ctx.store.records.get(id)?.status).toBe("active");
+    const jobs = out.body["jobs"] as DesignJobReport & { lines: string[] };
+    expect(jobs.withheld[0]?.reason).toBe("unknown_job");
+    expect(jobs.lines).toEqual([
+      "acme-nightly-export will not run (unknown_job): names its work by id alone",
+      "erp-core-overdue-invoice-reminder runs on its own trigger.cron",
+    ]);
+    expect(asked).toEqual([TENANT]);
+  });
+
+  it("says it on the proposal's detail before activation, and omits it when nothing reports or the report fails", async () => {
+    const withReport = makeCtx({ designJobs: async () => report });
+    const id = await draftId(withReport);
+    const got = (await findHandler(withReport, "ai.manifests.get")(input("tenant_admin", { params: { id } }))) as JsonOut;
+    expect((got.body["jobs"] as DesignJobReport).runs).toEqual(report.runs);
+    const none = makeCtx();
+    const id2 = await draftId(none);
+    const bare = (await findHandler(none, "ai.manifests.get")(input("tenant_admin", { params: { id: id2 } }))) as JsonOut;
+    expect(bare.body["jobs"]).toBeUndefined();
+    const failing = makeCtx({
+      designJobs: async () => {
+        throw new Error("boom");
+      },
+    });
+    const id3 = await draftId(failing);
+    const act = (await findHandler(failing, "ai.manifests.activate")(input("tenant_admin", { params: { id: id3 } }))) as JsonOut;
+    expect(act.status).toBe(200);
+    expect(act.body["jobs"]).toBeUndefined();
   });
 });
 

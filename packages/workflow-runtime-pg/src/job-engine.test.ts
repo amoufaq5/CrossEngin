@@ -1089,3 +1089,77 @@ describe("PostgresJobRunEngine — tenant context per statement", () => {
     expect(calls).toHaveLength(4);
   });
 });
+
+describe("PostgresJobRunEngine — a company's own governance (ADR-0548)", () => {
+  const failing: JobHandler = async () => ({ status: "failed", error: { code: "smtp_down" }, retryable: true });
+
+  it("retries under the company's ceiling where the registered one would dead-letter", async () => {
+    const calls: Call[] = [];
+    const asked: string[] = [];
+    const registry = new JobHandlerRegistry().register("overdue-invoice-reminder", {
+      handler: failing,
+      retry: { maxAttempts: 2 },
+      governanceFor: async (tenantId) => {
+        asked.push(tenantId);
+        return { retry: { maxAttempts: 5 } };
+      },
+    });
+    const engine = new PostgresJobRunEngine(mockConnection({ readRows: [runRow({ attempts: 2 })], calls }), registry, {
+      now: FIXED_NOW,
+    });
+    const result = await engine.executeJobRun(RUN, TENANT, UNFENCED);
+    expect(asked).toEqual([TENANT]);
+    expect(result).toEqual({ runId: RUN, executed: true, disposition: "retry_scheduled", attempts: 3 });
+  });
+
+  it("dead-letters under the company's lower ceiling, and applies its failure strategy", async () => {
+    const calls: Call[] = [];
+    const registry = new JobHandlerRegistry().register("overdue-invoice-reminder", {
+      handler: failing,
+      retry: { maxAttempts: 5 },
+      onFailure: { strategy: "dead-letter" },
+      governanceFor: async () => ({ maxAttempts: 1, onFailure: { strategy: "swallow-and-log" } }),
+    });
+    const engine = new PostgresJobRunEngine(mockConnection({ readRows: [runRow({ attempts: 1 })], calls }), registry, {
+      now: FIXED_NOW,
+    });
+    const result = await engine.executeJobRun(RUN, TENANT, UNFENCED);
+    expect(result.disposition).toBe("dead-lettered");
+    expect(result.deadLetter).toBe("suppressed");
+  });
+
+  it("keeps the registered policy when the company declares none of its own", async () => {
+    const calls: Call[] = [];
+    const registry = new JobHandlerRegistry().register("overdue-invoice-reminder", {
+      handler: failing,
+      retry: { maxAttempts: 2 },
+      governanceFor: async () => null,
+    });
+    const engine = new PostgresJobRunEngine(mockConnection({ readRows: [runRow({ attempts: 2 })], calls }), registry, {
+      now: FIXED_NOW,
+    });
+    expect((await engine.executeJobRun(RUN, TENANT, UNFENCED)).disposition).toBe("dead-lettered");
+  });
+
+  it("does not run the handler when the company's governance cannot be read, and retries", async () => {
+    const calls: Call[] = [];
+    let ran = 0;
+    const registry = new JobHandlerRegistry().register("overdue-invoice-reminder", {
+      handler: async () => {
+        ran += 1;
+        return { status: "completed" };
+      },
+      retry: { maxAttempts: 3 },
+      governanceFor: async () => {
+        throw new Error("connection reset");
+      },
+    });
+    const engine = new PostgresJobRunEngine(mockConnection({ readRows: [runRow({ attempts: 1 })], calls }), registry, {
+      now: FIXED_NOW,
+    });
+    const result = await engine.executeJobRun(RUN, TENANT, UNFENCED);
+    expect(ran).toBe(0);
+    expect(result.disposition).toBe("retry_scheduled");
+    expect(String(statements(calls)[1]!.params?.[2])).toContain("job_governance_unresolved");
+  });
+});

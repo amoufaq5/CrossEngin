@@ -479,6 +479,18 @@ const IMPLEMENTATIONS: Readonly<Record<string, Impl>> = Object.freeze({
 /** The job ids this module has an implementation for — the domain `erpJobCoverage` decides over. */
 export const ERP_JOB_HANDLER_IDS: readonly string[] = Object.freeze(Object.keys(IMPLEMENTATIONS).sort());
 
+/**
+ * Every job id this binary knows: one it implements, or one it declines by name with a reason
+ * (ADR-0548). A design declaring an id outside this set has invented a job — a declaration names its
+ * work by id and carries none of it — so nothing can make it run, where a known id declined under one
+ * manifest has a remedy (the fields it needs, a source flag, a role).
+ */
+export const ERP_KNOWN_JOB_IDS: ReadonlySet<string> = new Set([
+  ...ERP_JOB_HANDLER_IDS,
+  ...Object.keys(ERP_JOB_ABSENCES),
+  ...Object.keys(ERP_JOB_SOURCE_ABSENCES),
+]);
+
 export function buildErpJobProviders(input: ErpJobProvidersInput): readonly JobHandlerProvider[] {
   const now = input.now ?? (() => new Date());
   return input.coverage.handled.map((jobId): JobHandlerProvider => {

@@ -23,6 +23,8 @@ import { stripComments } from "@crossengin/testing/strategy";
 
 import {
   DESIGN_EXAMPLE_MANIFEST,
+  designJobIssues,
+  designJobSpecLines,
   moneyMarkerIssues,
   parentLineageIssues,
   DESIGN_FAILURE_FAULT,
@@ -143,7 +145,7 @@ describe("DESIGN_EXAMPLE_MANIFEST fixture", () => {
   it("is embedded verbatim in the standalone prompt, and as a child in the with-parent one", () => {
     const json = JSON.stringify(DESIGN_EXAMPLE_MANIFEST, null, 2);
     expect(buildDesignSystemPrompt({ parentPack: null })).toContain(json);
-    const parent = { slug: "operate-erp/core", entityNames: ["Invoice"] };
+    const parent = { slug: "operate-erp/core", entityNames: ["Invoice"], jobs: [] };
     const withParent = buildDesignSystemPrompt({ parentPack: parent });
     // The with-parent prompt shows the example extending its parent rather than the standalone
     // one with a sentence beside it saying the reply must differ (ADR-0470).
@@ -164,7 +166,7 @@ describe("DESIGN_EXAMPLE_MANIFEST fixture", () => {
   // real parent. Before ADR-0470 the example the model was shown failed `parentLineageIssues`.
   it("shows an example that extends the real parent and passes the lineage check", async () => {
     const core = buildErpCorePack();
-    const parent = { slug: core.meta.slug, entityNames: (core.entities ?? []).map((e) => e.name) };
+    const parent = { slug: core.meta.slug, entityNames: (core.entities ?? []).map((e) => e.name), jobs: [] };
     const shown = ManifestSchema.parse(designExampleManifestFor(parent));
     expect(shown.meta.extends).toEqual([core.meta.slug]);
     expect(parentLineageIssues(shown, parent)).toEqual([]);
@@ -278,7 +280,7 @@ describe("DESIGN_EXAMPLE_MANIFEST fixture", () => {
 
 describe("buildDesignSystemPrompt", () => {
   const CORE_SLUG = "operate-erp/core";
-  const parentPack = { slug: CORE_SLUG, entityNames: ["Invoice", "Payment", "WorkOrder"] };
+  const parentPack = { slug: CORE_SLUG, entityNames: ["Invoice", "Payment", "WorkOrder"], jobs: [] };
 
   it("names no parent and no extends instruction when parentPack is null", () => {
     const prompt = buildDesignSystemPrompt({ parentPack: null });
@@ -320,7 +322,7 @@ describe("buildDesignSystemPrompt", () => {
   });
 
   it("reports an empty parent entity list as the claim it is", () => {
-    const prompt = buildDesignSystemPrompt({ parentPack: { slug: CORE_SLUG, entityNames: [] } });
+    const prompt = buildDesignSystemPrompt({ parentPack: { slug: CORE_SLUG, entityNames: [], jobs: [] } });
     expect(prompt).toContain(`meta MUST carry extends: ["${CORE_SLUG}"]`);
     expect(prompt).toContain("Do NOT reuse one of the parent's 0 entity names");
   });
@@ -346,7 +348,7 @@ describe("buildDesignSystemPrompt", () => {
 
   it("stays inside the size budget for the model's context", () => {
     const withParent = buildDesignSystemPrompt({
-      parentPack: { slug: CORE_SLUG, entityNames: Array.from({ length: 51 }, (_, i) => `Entity${i}`) },
+      parentPack: { slug: CORE_SLUG, entityNames: Array.from({ length: 51 }, (_, i) => `Entity${i}`), jobs: [] },
     });
     // 9668 was twice the 4,834-character spec ADR-0368 measured. P2.2's field-grant syntax and its
     // worked instance in the example cost 1,223 more (8,749 → 9,972 with a 51-name parent), about
@@ -357,9 +359,22 @@ describe("buildDesignSystemPrompt", () => {
     // columns it chose rather than a name heuristic's. ADR-0535's money marker — one spec line and a
     // `currency` field plus the marked `quoted_price` in the example — cost 708 more (11,587 →
     // 12,295 with a 51-name parent, measured on the built prompt), about 200 tokens per attempt: the
-    // price of a design whose amounts hold a fils.
-    expect(buildDesignSystemPrompt({ parentPack: null }).length).toBeLessThan(12_500);
-    expect(withParent.length).toBeLessThan(12_500);
+    // price of a design whose amounts hold a fils. ADR-0548's jobs line — what a design may redeclare,
+    // and the jobs this deployment runs — cost 108 more with an empty list (12,295 → 12,403) and 655
+    // with erp-core's five runnable jobs (12,950, measured on the built prompt), about 190 tokens per
+    // attempt: the price of a design that stops inventing jobs nothing here can run.
+    const core = buildErpCorePack();
+    const runnable = ["erp-core-overdue-invoice-reminder", "erp-core-inventory-reorder", "erp-core-sales-order-to-invoice", "erp-core-work-order-completion", "erp-core-depreciation-run"];
+    const withJobs = buildDesignSystemPrompt({
+      parentPack: {
+        slug: CORE_SLUG,
+        entityNames: Array.from({ length: 51 }, (_, i) => `Entity${i}`),
+        jobs: runnable.map((id) => core.jobs![id]!),
+      },
+    });
+    expect(buildDesignSystemPrompt({ parentPack: null }).length).toBeLessThan(13_250);
+    expect(withParent.length).toBeLessThan(13_250);
+    expect(withJobs.length).toBeLessThan(13_250);
     expect(withParent.length).toBeGreaterThan(buildDesignSystemPrompt({ parentPack: null }).length);
   });
 });
@@ -1857,7 +1872,7 @@ describe("the design spec teaches the field-grant syntax its classification rule
   it("states the shape and the coherence rules, with and without a parent", () => {
     for (const prompt of [
       buildDesignSystemPrompt({ parentPack: null }),
-      buildDesignSystemPrompt({ parentPack: { slug: "operate-erp/core", entityNames: ["Invoice"] } }),
+      buildDesignSystemPrompt({ parentPack: { slug: "operate-erp/core", entityNames: ["Invoice"], jobs: [] } }),
     ]) {
       expect(prompt).toContain(
         "permissions.<Entity>.fields = { <field_name>: { read: { roles: [...] }, update: { roles: [...] }, create?: { roles: [...] } } }",
@@ -1904,7 +1919,7 @@ describe("the design spec teaches the field-grant syntax its classification rule
 });
 
 describe("a design on a deployment that serves a pack must extend that pack", () => {
-  const CORE = { slug: "operate-erp/core", entityNames: ["Invoice", "Account"] } as const;
+  const CORE = { slug: "operate-erp/core", entityNames: ["Invoice", "Account"], jobs: [] } as const;
   const standalone = ManifestSchema.parse(DESIGN_EXAMPLE_MANIFEST);
 
   it("refuses a design that forgot meta.extends, naming the parent and the consequence", () => {
@@ -2139,7 +2154,7 @@ describe("designManifest — revising an existing proposal (ADR-0493)", () => {
       provider,
       description: "add a due date",
       tenantId: DESIGN_TENANT,
-      parentPack: { slug: "operate-erp/core", entityNames: ["Account"] },
+      parentPack: { slug: "operate-erp/core", entityNames: ["Account"], jobs: [] },
       revision: { previous: child, allowRemovals: false },
       maxAttempts: 1,
     });
@@ -2226,5 +2241,56 @@ describe("the money marker in a design (ADR-0535)", () => {
     expect(result.attempts).toBe(2);
     expect(result.diagnosis[0]?.failure).toBe("cross_validation_failed");
     expect(requests[1]?.messages.at(-1)?.content ?? "").toContain("has no field named currency");
+  });
+});
+
+describe("the designer is told which jobs it may declare, and held to it (ADR-0548)", () => {
+  const core = buildErpCorePack();
+  const overdue = core.jobs!["erp-core-overdue-invoice-reminder"]!;
+  const PARENT = { slug: core.meta.slug, entityNames: (core.entities ?? []).map((e) => e.name), jobs: [overdue] };
+  const withJobs = (jobs: Record<string, unknown>): Manifest =>
+    ManifestSchema.parse({ ...exampleExtending(PARENT.slug), jobs });
+
+  it("lists the jobs this deployment runs, and says a new id does nothing", () => {
+    const lines = designJobSpecLines(PARENT).join("\n");
+    expect(lines).toContain(`erp-core-overdue-invoice-reminder (cron "${overdue.trigger.kind === "scheduled" ? overdue.trigger.cron : ""}"`);
+    expect(lines).toContain("you cannot create one");
+    expect(buildDesignSystemPrompt({ parentPack: PARENT })).toContain(lines);
+    // A parent that runs none: declare none. No parent: no rule, as for the lineage check.
+    expect(designJobSpecLines({ ...PARENT, jobs: [] }).join("\n")).toContain("Declare no jobs");
+    expect(designJobSpecLines(null)).toEqual([]);
+  });
+
+  it("accepts a rescheduled or re-retried job the parent runs", () => {
+    const own = { ...overdue, trigger: { kind: "scheduled", cron: "0 4 * * *", timezone: "UTC" }, retry: { maxAttempts: 9 } };
+    expect(designJobIssues(withJobs({ [overdue.id]: own }), PARENT)).toEqual([]);
+    expect(designJobIssues(withJobs({ [overdue.id]: own }), null)).toEqual([]);
+  });
+
+  it("refuses an invented id and a changed trigger, as corrective feedback naming the remedy", () => {
+    const invented = designJobIssues(withJobs({ "acme-nightly-export": { ...overdue, id: "acme-nightly-export" } }), PARENT);
+    expect(invented).toHaveLength(1);
+    expect(invented[0]).toContain("jobs.acme-nightly-export");
+    expect(invented[0]).toContain("remove it");
+    expect(invented[0]).toContain(overdue.id);
+    const retriggered = designJobIssues(
+      withJobs({ [overdue.id]: { ...overdue, trigger: { kind: "event", eventName: "invoice.sent" } } }),
+      PARENT,
+    );
+    expect(retriggered).toHaveLength(1);
+    expect(retriggered[0]).toContain("trigger.kind");
+  });
+
+  it("retries a design that invents a job, then accepts it once the job is gone", async () => {
+    const inventing = { ...exampleExtending(PARENT.slug), jobs: { "acme-nightly-export": { ...overdue, id: "acme-nightly-export" } } };
+    const { provider, requests } = scriptedProvider([
+      textTurn(JSON.stringify(inventing)),
+      textTurn(JSON.stringify(exampleExtending(PARENT.slug))),
+    ]);
+    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: PARENT, description: "desc" });
+    expect(r.ok).toBe(true);
+    expect(r.attempts).toBe(2);
+    const feedback = requests[1]?.messages.map((m) => m.content).join("\n") ?? "";
+    expect(feedback).toContain("jobs.acme-nightly-export");
   });
 });

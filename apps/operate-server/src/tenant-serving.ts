@@ -1,3 +1,4 @@
+import type { JobDeclaration } from "@crossengin/jobs";
 import { ManifestSchema, resolveManifest, type Manifest } from "@crossengin/kernel/manifest";
 
 import type { DesignParentPack } from "./ai-design.js";
@@ -47,13 +48,20 @@ export interface TenantServingResolverInput {
   readonly assignments: { get(tenantId: string): Promise<IndustryPackAssignment | null> } | null;
   /** The company's active design, or `null` when per-tenant manifests are off. */
   readonly designs: { activeManifestFor(tenantId: string): Promise<Record<string, unknown> | null> } | null;
-}
-
-function parentOf(manifest: Manifest): DesignParentPack {
-  return { slug: manifest.meta.slug, entityNames: (manifest.entities ?? []).map((e) => e.name) };
+  /**
+   * The declarations of one manifest this binary runs for a company served it — the jobs a design
+   * over it may redeclare (ADR-0548). Required: the designer's prompt and its corrective check are
+   * built from it, and an omitted answer would read as *the parent runs no job*.
+   */
+  readonly runnableJobsOf: (manifest: Manifest) => readonly JobDeclaration[];
 }
 
 export function buildTenantServingResolver(input: TenantServingResolverInput): TenantServingResolver {
+  const parentOf = (manifest: Manifest): DesignParentPack => ({
+    slug: manifest.meta.slug,
+    entityNames: (manifest.entities ?? []).map((e) => e.name),
+    jobs: input.runnableJobsOf(manifest),
+  });
   const manifestOf = async (serving: TenantServing): Promise<Manifest | null> => {
     if (serving.stored === null) return input.deploymentManifest;
     // A pack served as it is (no design over it) is the catalog's manifest, already resolved: parsing

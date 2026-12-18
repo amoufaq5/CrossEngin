@@ -33,7 +33,13 @@ import {
   type CheckAdmissionSurvey,
 } from "@crossengin/kernel-pg";
 import { META_TABLES } from "@crossengin/kernel/bootstrap";
-import { dataSubjectIdentifiers, producibleEntityEventNames, type Manifest } from "@crossengin/kernel/manifest";
+import {
+  dataSubjectIdentifiers,
+  ManifestSchema,
+  producibleEntityEventNames,
+  resolveManifest,
+  type Manifest,
+} from "@crossengin/kernel/manifest";
 import {
   InMemoryEntityStore,
   InMemorySequenceAllocator,
@@ -895,6 +901,7 @@ import {
 import { PostgresJobInvoker, buildActionRoleMap, mergeActionRoleMaps } from "./job-invoke.js";
 import {
   buildErpJobProviders,
+  ERP_KNOWN_JOB_IDS,
   erpJobCoverage,
   unionErpJobCoverage,
   type ErpJobCoverage,
@@ -903,8 +910,10 @@ import {
 import {
   buildTenantJobSource,
   formatPackJobCoverage,
+  reportDesignJobs,
   surveySellablePackJobs,
   TENANT_JOB_WITHHELD_DETAIL,
+  type DesignJobReport,
   type TenantJobSource,
 } from "./tenant-jobs.js";
 import { buildEinvoicing } from "./einvoice-wiring.js"; // E-invoicing (ADR-0530, ADR-0531)
@@ -2560,6 +2569,26 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // (far below). Until then nothing is registered, so the per-company source serves nothing — the
   // fail-closed answer for a producer asked before the listener opens.
   let registeredJobDeclarations: ReadonlyMap<string, JobDeclaration> = new Map();
+  // The declarations of one manifest this binary runs for a company served it — what a design over
+  // that manifest may redeclare, for the designer's prompt and its corrective check (ADR-0548).
+  const runnableJobsOf = (m: Manifest): readonly JobDeclaration[] => {
+    const handled = new Set(erpJobCoverageOf(m).handled);
+    return Object.values(m.jobs ?? {}).filter((j) => handled.has(j.id) && j.deprecated !== true);
+  };
+  // What a design does to its company's jobs, judged as the job source will judge it once active
+  // (ADR-0548): read by the per-tenant survey and by the design routes, so an operator and the
+  // person activating the design are told one account of which of its jobs run.
+  const designJobReportFor = (designed: Manifest, parent: Manifest, lapsed: boolean): DesignJobReport =>
+    reportDesignJobs({
+      manifest: designed,
+      parent,
+      deploymentManifest: manifest,
+      lapsed,
+      handledFor: (m) => new Set(erpJobCoverageOf(m).handled),
+      registered: registeredJobDeclarations,
+      knownJobIds: ERP_KNOWN_JOB_IDS,
+      declinedFor: (m, jobId) => erpJobCoverageOf(m).declined.find((d) => d.jobId === jobId)?.reason ?? null,
+    });
   // Built once the serving resolver exists; the producers below read it through these closures, and
   // are asked only once the listener opens.
   let tenantJobs: TenantJobSource | null = null;
@@ -3314,6 +3343,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     catalog: industryPackCatalog,
     assignments: industryPackStore,
     designs: options.perTenantManifests ? manifestStore : null,
+    runnableJobsOf,
   });
   // The jobs each company runs (ADR-0541), read by the three producers and by every handler before
   // it does any work. One answer per company per 30 s; a pack change on this process forgets it at
@@ -3324,10 +3354,20 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     catalog: industryPackCatalog,
     handledFor: (m) => new Set(erpJobCoverageOf(m).handled),
     registered: () => registeredJobDeclarations,
+    knownJobIds: ERP_KNOWN_JOB_IDS,
     onWithheld: (answer) => {
       if (answer.kind === "unservable") {
         console.warn(`[jobs] tenant ${answer.tenantId}: no job runs for it — ${answer.reason}`);
         return;
+      }
+      // A job the company redeclared runs on its own schedule and retry policy (ADR-0548), said once
+      // per fresh answer so an operator reading a run at an unexpected hour can find why.
+      for (const a of answer.adapted) {
+        console.info(
+          `[jobs] tenant ${answer.tenantId}: ${a.jobId} runs on the company's own declaration` +
+            (a.adapted.length > 0 ? ` (${a.adapted.join(", ")})` : "") +
+            (a.inert.length > 0 ? `; its ${a.inert.join(", ")} is declared and read by nothing here` : ""),
+        );
       }
       for (const w of answer.withheld) {
         if (w.reason === "not_handled") continue;
@@ -5538,6 +5578,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                     // and `[]` is the honest claim here — a parent declaring no entity forbids the
                     // model nothing, which is exactly what a design against an empty pack should be told.
                     entityNames: (manifest.entities ?? []).map((e) => e.name),
+                    jobs: runnableJobsOf(manifest),
                   },
           })
         : null;
@@ -5760,6 +5801,27 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               : { answerableKeys: abac.answerableKeys, recordBearingKeys: abac.recordBearingKeys },
           cursorSealing: cursorSealing.mode,
         }),
+        // What the proposal does to its company's jobs, on its detail and on the activation's 200
+        // (ADR-0548): resolved over the company's own lineage and judged against what it is served
+        // without the design. `null` for a proposal that does not resolve — the activation check
+        // says why — and the report is the one the per-tenant survey prints after activation.
+        designJobs: async (tenantId, raw) => {
+          const parsed = ManifestSchema.safeParse(raw);
+          if (!parsed.success) return null;
+          const [lineage, serving] = await Promise.all([
+            tenantServing.lineageFor(tenantId),
+            tenantServing.servingFor(tenantId),
+          ]);
+          let resolved: Manifest;
+          try {
+            resolved = await resolveManifest(parsed.data, { registry: lineage.registry });
+          } catch {
+            return null;
+          }
+          const parent =
+            (serving.pack === null ? undefined : industryPackCatalog?.packs.get(serving.pack.alias)?.manifest) ?? manifest;
+          return designJobReportFor(resolved, parent, serving.pack?.status === "lapsed");
+        },
         summarize: manifestSummary,
         projectSchema: projectManifestView,
         diffManifests,
@@ -6973,6 +7035,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   const jobHandlers = buildJobHandlerRegistry({
     jobs: [...servableJobs.values()],
     providers: JOB_HANDLER_PROVIDERS,
+    // Each run's retry ceiling and failure strategy are its company's (ADR-0548): a design may
+    // redeclare a served job's governance, and one registration is shared by every company.
+    governanceFor: (tenantId, jobId) =>
+      tenantJobs === null ? Promise.resolve(null) : tenantJobs.declarationFor(tenantId, jobId),
     producibleEventNames,
     mountedProducers,
     // The scheduler and the event sink are handed each company's served jobs, so neither enqueues a
@@ -8278,6 +8344,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 phi: { keyConfigured: columnKey !== undefined, allowPlaintextPhi: options.allowPlaintextPhi },
                 allowDanglingReferences: options.allowDanglingReferences,
                 documentUniqueIndexes,
+                // Judged against what the company is served without its design — its pack, else
+                // the deployment's manifest — so only what the design contributes is reported.
+                designJobs: designJobReportFor(
+                  served,
+                  (serving.pack === null ? undefined : industryPackCatalog?.packs.get(serving.pack.alias)?.manifest) ?? manifest,
+                  serving.pack?.status === "lapsed",
+                ),
               }),
             );
             for (const line of reading.lines) {
