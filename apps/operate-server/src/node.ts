@@ -2604,6 +2604,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // (far below). Until then nothing is registered, so the per-company source serves nothing — the
   // fail-closed answer for a producer asked before the listener opens.
   let registeredJobDeclarations: ReadonlyMap<string, JobDeclaration> = new Map();
+  // Every job id this binary knows (ADR-0548): the ids it implements or declines by name, plus every id
+  // a shipped manifest declares — the deployment's own and each industry pack sold per company, added
+  // once `servableJobs` is built below. A built-in pack's own declaration is not a job a design
+  // invented: on a retail company it read `unknown_job` ("a new id in a design has nothing to run")
+  // while the boot survey named the same job `handler_missing`, two accounts of one job in one process.
+  // `not_handled` is the true per-company reason for such a job, and the boot line carries its remedy.
+  const knownJobIds = new Set<string>(ERP_KNOWN_JOB_IDS);
   // The declarations of one manifest this binary runs for a company served it — what a design over
   // that manifest may redeclare, for the designer's prompt and its corrective check (ADR-0548).
   const runnableJobsOf = (m: Manifest): readonly JobDeclaration[] => {
@@ -2621,7 +2628,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       lapsed,
       handledFor: (m) => new Set(erpJobCoverageOf(m).handled),
       registered: registeredJobDeclarations,
-      knownJobIds: ERP_KNOWN_JOB_IDS,
+      knownJobIds,
       declinedFor: (m, jobId) => erpJobCoverageOf(m).declined.find((d) => d.jobId === jobId)?.reason ?? null,
     });
   // Built once the serving resolver exists; the producers below read it through these closures, and
@@ -3389,7 +3396,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     catalog: industryPackCatalog,
     handledFor: (m) => new Set(erpJobCoverageOf(m).handled),
     registered: () => registeredJobDeclarations,
-    knownJobIds: ERP_KNOWN_JOB_IDS,
+    knownJobIds,
     onWithheld: (answer) => {
       if (answer.kind === "unservable") {
         console.warn(`[jobs] tenant ${answer.tenantId}: no job runs for it — ${answer.reason}`);
@@ -7092,6 +7099,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     mountedProducers,
     servedOnlyProducers: mountedProducers.filter((p) => p !== "invoke_route"),
   });
+  for (const id of servableJobs.keys()) knownJobIds.add(id);
   registeredJobDeclarations = new Map(
     [...servableJobs.values()]
       .filter((j) => jobHandlers.registry.resolve(j.id, j.trigger.kind) !== undefined)

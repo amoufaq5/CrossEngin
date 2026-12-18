@@ -155,4 +155,12 @@ describe("abortWhile", () => {
     ).rejects.toThrow("handler blew up");
     expect(probes).toBeLessThanOrEqual(1);
   });
+
+  it("returns as soon as the task settles, without waiting out the probe interval", async () => {
+    // A sleep that never resolves stands in for a long interval: before, the wrapper awaited it in
+    // `finally`, so every run took at least `intervalMs` after its work was done.
+    const never = (): Promise<void> => new Promise<void>(() => undefined);
+    const value = await abortWhile(async () => "done", { shouldAbort: async () => false, intervalMs: 10_000, sleep: never });
+    expect(value).toBe("done");
+  });
 });

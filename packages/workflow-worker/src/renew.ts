@@ -94,9 +94,16 @@ export async function renewWhile<T>(
   const controller = typeof task === "function" ? new AbortController() : null;
   const running = typeof task === "function" ? task((controller as AbortController).signal) : task;
   let done = false;
+  // The task's settling ends the wait, not only the next probe: awaiting the full interval here made
+  // every run take at least `intervalMs` (10 s per job at the default lease) after its work had
+  // finished, so a batch of 20 quick jobs took 200 s. The sleep's own timer is left to lapse.
+  let markSettled: () => void = () => undefined;
+  const settled = new Promise<void>((resolve) => {
+    markSettled = resolve;
+  });
   const heartbeat = (async () => {
     while (!done) {
-      await opts.sleep(opts.intervalMs);
+      await Promise.race([opts.sleep(opts.intervalMs), settled]);
       if (done) break;
       let ok = false;
       let threw = false;
@@ -121,6 +128,7 @@ export async function renewWhile<T>(
     return await running;
   } finally {
     done = true;
+    markSettled();
     await heartbeat;
   }
 }

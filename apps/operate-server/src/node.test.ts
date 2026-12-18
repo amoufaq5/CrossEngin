@@ -1134,7 +1134,11 @@ describe("the job producers enqueue only what this binary handles", () => {
     const registry = src.slice(call, src.indexOf("});", call));
     expect(registry).toContain("tenantJobs.declarationFor(tenantId, jobId)");
     const source = src.indexOf("tenantJobs = buildTenantJobSource({");
-    expect(src.slice(source, source + 400)).toContain("knownJobIds: ERP_KNOWN_JOB_IDS");
+    expect(src.slice(source, source + 400)).toContain("    knownJobIds,\n");
+    // Known ids are the binary's own plus every shipped manifest's declarations, so a built-in pack's
+    // job is never reported to its company as one a design invented.
+    expect(src).toContain("const knownJobIds = new Set<string>(ERP_KNOWN_JOB_IDS);");
+    expect(src).toContain("for (const id of servableJobs.keys()) knownJobIds.add(id);");
     // The designer's parent carries the jobs this binary runs under it, in both spellings of the parent.
     expect(src).toContain("    runnableJobsOf,\n  });");
     expect(src).toContain("jobs: runnableJobsOf(manifest),");
