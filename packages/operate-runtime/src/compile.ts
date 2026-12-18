@@ -45,6 +45,7 @@ import { authPrincipal, buildSpecHandler, type HandlerContext } from "./handlers
 import { FILE_OPERATION_IDS, buildFileHandlers, type FileService } from "./files.js";
 import { handlerFaultReporterFrom } from "./handler-fault.js";
 import { approvalContentFromManifest } from "./maker-checker.js";
+import { resolveManifestScopedEffects } from "./manifest-scoped-effect.js";
 import { buildSystemEntityAccess, type SystemEntityAccess } from "./system-writer.js";
 import type { CursorSealer } from "./cursor-seal.js";
 import { manifestRouteSpecs, routeFromSpec, type RouteAction, type RouteSpec } from "./operations.js";
@@ -133,6 +134,7 @@ import {
 import { custodyLocationGuard, stockMovementTraceGuard, stockTraceShape } from "./stock-trace.js";
 import { pharmaDistributionEffects, pharmaDistributionGuards, pharmaDistributionWired } from "./pharma-distribution.js";
 import { buildPharmaScanHandler, PHARMA_SCAN_OPERATION_ID, PHARMA_SCAN_PATH_SEGMENTS } from "./pharma-scan-handler.js";
+import { pharmaSerialisationEffects, pharmaSerialisationGuards, pharmaSerialisationStamps, pharmaSerialisationWired } from "./pharma-serialisation.js";
 import {
   buildOpenApiHandler,
   OPENAPI_OPERATION_ID,
@@ -736,6 +738,8 @@ function defaultWriteGuards(
   // ── pack-erp-pharma (ADR-0533) ── Good Distribution Practice over the pack's companions: last, so
   // a write the core rules refuse (a locked document, a movement with no lot) answers that first.
   if (pharmaDistributionWired(manifest)) guards.push(...pharmaDistributionGuards(clock !== undefined ? { clock } : {}));
+  // Pack serialisation (ADR-0543): which packs, after ADR-0533 has decided which batch.
+  if (pharmaSerialisationWired(manifest)) guards.push(...pharmaSerialisationGuards(clock !== undefined ? { clock } : {}));
   // ── end pack-erp-pharma ──
   return guards;
 }
@@ -1380,6 +1384,12 @@ function defaultWriteEffectsWithStamps(
   // ── pack-erp-pharma (ADR-0533) ── a recall marks its batches and lists who received them; an
   // assessed excursion moves its batches' QA status.
   if (pharmaDistributionWired(manifest)) effects.push(...pharmaDistributionEffects(clockOpt));
+  // Pack serialisation (ADR-0543): a document's state change moves the packs it names; their state
+  // fields are stamps a client cannot write.
+  if (pharmaSerialisationWired(manifest)) {
+    effects.push(...pharmaSerialisationEffects(clockOpt));
+    stamps.push(...pharmaSerialisationStamps(manifest));
+  }
   // ── end pack-erp-pharma ──
   return { effects, stamps };
 }
@@ -1631,7 +1641,7 @@ export function compileOperateServer(
         defaultWriteGuards(manifest, options.allowUncoveredSettlement ?? false, effectWiring.stamps, settingsScope?.store, options.clock)),
       ...(options.additionalWriteGuards ?? []),
     ],
-    writeEffects: [...effectWiring.effects, ...(options.additionalWriteEffects ?? [])],
+    writeEffects: [...effectWiring.effects, ...resolveManifestScopedEffects(options.additionalWriteEffects ?? [], manifest)],
     writeSurfaces,
     lifecycleStateFields: lifecycleStateFieldIndex(manifest),
     ...(options.segregationOfDuties === true
@@ -1977,7 +1987,7 @@ export function compileOperateServer(
     routes.register(literalRoute(PHARMA_SCAN_OPERATION_ID, "POST", [...PHARMA_SCAN_PATH_SEGMENTS]));
     handlers.register(
       PHARMA_SCAN_OPERATION_ID,
-      gate(buildPharmaScanHandler({ store, permissions: ctx.permissions, roles, principalRoles: options.principalRoles }), "read"),
+      gate(buildPharmaScanHandler({ store, permissions: ctx.permissions, roles, principalRoles: options.principalRoles, serials: pharmaSerialisationWired(manifest) }), "read"),
     );
   }
   // ── end pack-erp-pharma ──

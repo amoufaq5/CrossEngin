@@ -954,7 +954,12 @@ function parseEntities(
       if (name !== null) nameByConst.set(m[1] ?? "", name[1] ?? "");
     }
   }
-  const root = /\bentities:\s*\[\s*\.\.\.\s*([A-Z][A-Z0-9_]*)\b/.exec(packFile.text);
+  // Every list the pack spreads into `entities: [...]`, not only the first: a pack that composes its
+  // entities from several modules (ADR-0543's serialisation entities beside ADR-0533's) reaches all.
+  const rootAt = /\bentities:\s*\[/.exec(packFile.text);
+  const rootBody = rootAt === null ? null : span(packFile.text, rootAt.index + rootAt[0].length - 1);
+  const roots = rootBody === null ? [] : [...rootBody.matchAll(/\.\.\.\s*([A-Z][A-Z0-9_]*)\b/g)].map((m) => m[1] ?? "");
+  const root = roots.length === 0 ? null : roots;
   if (root === null) {
     defects.push({
       kind: "pack_unresolved",
@@ -966,7 +971,7 @@ function parseEntities(
   const all = list.map((f) => f.text).join("\n");
   const reached = new Set<string>();
   const seen = new Set<string>();
-  const queue = [root[1] ?? ""];
+  const queue = [...root];
   while (queue.length > 0) {
     const identifier = queue.pop() ?? "";
     if (seen.has(identifier)) continue;

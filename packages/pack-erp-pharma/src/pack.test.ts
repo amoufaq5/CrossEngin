@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 
 import { ERP_PHARMA_ENTITIES } from "./entities.js";
 import { ERP_PHARMA_PACK_SLUG, ERP_PHARMA_PACK_VERSION, buildErpPharmaPack } from "./pack.js";
+import { ERP_PHARMA_SERIALISATION_ENTITIES } from "./serialisation.js";
 
 function coreRegistry(): ManifestRegistry {
   const core = buildErpCorePack();
@@ -52,7 +53,7 @@ describe("buildErpPharmaPack — resolved against core", () => {
     expect(result.ok).toBe(true);
   });
 
-  it("adds sixteen entities and redefines no core entity, so it can be sold to a company holding core records", async () => {
+  it("adds nineteen entities (sixteen of ADR-0533, three of ADR-0543) and redefines no core entity, so it can be sold to a company holding core records", async () => {
     const core = buildErpCorePack();
     const coreByName = new Map((core.entities ?? []).map((e) => [e.name, JSON.stringify(e)]));
     const m = await resolved();
@@ -62,8 +63,8 @@ describe("buildErpPharmaPack — resolved against core", () => {
       if (base === undefined) added.push(e.name);
       else expect(JSON.stringify(e)).toBe(base);
     }
-    expect(added.sort()).toEqual(ERP_PHARMA_ENTITIES.map((e) => e.name).sort());
-    expect(added).toHaveLength(16);
+    expect(added.sort()).toEqual([...ERP_PHARMA_ENTITIES, ...ERP_PHARMA_SERIALISATION_ENTITIES].map((e) => e.name).sort());
+    expect(added).toHaveLength(19);
   });
 
   it("keeps every core role and adds the qualified person and regulatory affairs", async () => {
@@ -75,14 +76,14 @@ describe("buildErpPharmaPack — resolved against core", () => {
 
   it("classifies no field it adds, so it is sellable on the shipped --store pg without an at-rest key", async () => {
     const m = await resolved();
-    const own = new Set(ERP_PHARMA_ENTITIES.map((e) => e.name));
+    const own = new Set([...ERP_PHARMA_ENTITIES, ...ERP_PHARMA_SERIALISATION_ENTITIES].map((e) => e.name));
     const classified = manifestClassifiedFields(m).filter((f) => own.has(f.entity));
     expect(classified).toEqual([]);
   });
 
   it("gives every entity it adds a permission set, and every lifecycle transition a grant", async () => {
     const m = await resolved();
-    for (const e of ERP_PHARMA_ENTITIES) expect(m.permissions?.[e.name]).toBeDefined();
+    for (const e of [...ERP_PHARMA_ENTITIES, ...ERP_PHARMA_SERIALISATION_ENTITIES]) expect(m.permissions?.[e.name]).toBeDefined();
     for (const wf of Object.values(m.workflows ?? {})) {
       if (wf.kind !== "entityLifecycle" || !ERP_PHARMA_ENTITIES.some((e) => e.name === wf.entity)) continue;
       const granted = m.permissions?.[wf.entity]?.transitions ?? {};

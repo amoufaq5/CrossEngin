@@ -704,7 +704,9 @@ describe("deleteTenantAtomically", () => {
     // since ADR-0523's `meta.tenant_industry_packs` (the assignment is the company's own row). 105
     // since ADR-0530's `meta.einvoice_units` (sealed keys and credentials, shredded with the tenant)
     // and `meta.einvoice_documents` (the issued e-invoices, erased like the tenant's own invoices).
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(105);
+    // 107 since ADR-0543's track-and-trace connection (sealed credentials, shredded with the
+    // tenant) and its reporting outbox (the authority holds the official copy of what was reported).
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(107);
     expect(out.erasedSharedTables.retainedTables).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 
@@ -1160,9 +1162,9 @@ describe("the boot-schema target seam", () => {
     );
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    // 105 catalogued plus the two handed over, in deletion order — the only list in which a boot
+    // 107 catalogued plus the two handed over, in deletion order — the only list in which a boot
     // target this tenant had no rows in is visible at all.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(107);
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(109);
     expect(out.erasedSharedTables.examinedTables.slice(0, 2)).toEqual([
       "public.encounter",
       "public.patient",
@@ -1302,7 +1304,7 @@ describe("the boot-schema target seam", () => {
     if (!out.ok) return;
     // Identical to what a deployment with no entity tables of its own always got: 97 catalogued
     // tables examined and a scope naming only the catalogued rows and the dropped schema's.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(105);
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(107);
     expect(out.stored.record.scope.tables).toEqual([
       "meta.operate_entity_records",
       "meta.operate_sequences",

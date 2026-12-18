@@ -87,6 +87,10 @@ export const PHARMA_PRODUCT_ENTITY: Entity = {
       required: true,
       default: { kind: "literal", value: "lot" },
     },
+    // The length of the GS1 company prefix inside the GTIN (6–12 digits), which an SGTIN — the pack's
+    // identity in a track-and-trace message — splits the GTIN on. Not derivable from the GTIN itself
+    // (ADR-0543); required once a registration mandates serialisation.
+    { name: "gs1_company_prefix_length", type: { kind: "integer", min: 6, max: 12 } },
     {
       name: "status",
       type: { kind: "enum", values: ["active", "suspended", "discontinued"] },
@@ -122,6 +126,15 @@ export const PRODUCT_REGISTRATION_ENTITY: Entity = {
     { name: "public_price", type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 } },
     { name: "wholesale_price", type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 } },
     { name: "currency", type: { kind: "text", maxLength: 3 } },
+    // The market mandates pack-level serialisation for this product (Saudi RSD, UAE Tatmeen, Egypt's
+    // track-and-trace): the product must then be serial-tracked, and every pack received, shipped,
+    // returned or decommissioned names its serials and is reported (ADR-0543).
+    {
+      name: "serialisation_required",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
     {
       name: "status",
       type: { kind: "enum", values: ["active", "suspended", "cancelled"] },

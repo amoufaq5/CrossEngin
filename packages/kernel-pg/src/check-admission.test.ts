@@ -379,8 +379,23 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.einvoice_units.egs_serial",
       "meta.einvoice_units.endpoint",
     ]);
+    // ADR-0543's track-and-trace tables: text-length bounds and the messages array shape, named for
+    // the same reason.
+    const trackTraceChecks = unclassified.filter((d) => d.table.startsWith("meta.track_trace_"));
+    expect(trackTraceChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
+      "meta.track_trace_connections.created_by",
+      "meta.track_trace_connections.endpoint",
+      "meta.track_trace_events.authority_reference",
+      "meta.track_trace_events.content_type",
+      "meta.track_trace_events.dedupe_key",
+      "meta.track_trace_events.messages",
+      "meta.track_trace_events.payload",
+      "meta.track_trace_events.source_entity",
+      "meta.track_trace_events.source_id",
+    ]);
     expect(
       unclassified.length -
+        trackTraceChecks.length -
         einvoiceChecks.length -
         instantRanges.length -
         fileOwnerLengths.length -

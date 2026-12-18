@@ -80,6 +80,8 @@ export const ROLE_OPTION_IS_PLATFORM_AUTHORITY: Readonly<Record<RoleListOption, 
     // ADR-0501: manages agents in the caller's own tenant, and an agent may hold only roles its
     // creator holds, so this grant confers nothing the tenant's own roles do not.
     agentAdminRoles: false,
+    // ADR-0543: the reporting outbox is read and requeued in the caller's own tenant only.
+    trackTraceRoles: false,
   });
 
 /** The roles this deployment's flags hand a platform authority. */

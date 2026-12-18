@@ -6,6 +6,7 @@ import { ERP_PHARMA_JOBS } from "./jobs.js";
 import { ERP_PHARMA_PERMISSIONS } from "./permissions.js";
 import { ERP_PHARMA_RELATIONS } from "./relations.js";
 import { ERP_PHARMA_ROLES } from "./roles.js";
+import { ERP_PHARMA_SERIALISATION_ENTITIES, ERP_PHARMA_SERIALISATION_PERMISSIONS } from "./serialisation.js";
 import { ERP_PHARMA_VIEWS } from "./views.js";
 import { ERP_PHARMA_WORKFLOWS } from "./workflows.js";
 
@@ -43,10 +44,10 @@ export function buildErpPharmaPack(opts: BuildErpPharmaPackOptions = {}): Manife
       extends: [ERP_CORE_PACK_SLUG],
       compliancePacks: [...(opts.compliancePacks ?? [])],
     },
-    entities: [...ERP_PHARMA_ENTITIES],
+    entities: [...ERP_PHARMA_ENTITIES, ...ERP_PHARMA_SERIALISATION_ENTITIES],
     relations: [...ERP_PHARMA_RELATIONS],
     roles: { ...ERP_PHARMA_ROLES },
-    permissions: { ...ERP_PHARMA_PERMISSIONS },
+    permissions: { ...ERP_PHARMA_PERMISSIONS, ...ERP_PHARMA_SERIALISATION_PERMISSIONS },
     workflows: { ...ERP_PHARMA_WORKFLOWS },
     jobs: { ...ERP_PHARMA_JOBS },
     views: { ...ERP_PHARMA_VIEWS },

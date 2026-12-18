@@ -601,6 +601,8 @@ import {
 } from "./platform-users.js";
 import { formatUserFkReadiness, surveyUserFkReadiness } from "./user-fk-readiness.js";
 import { buildIncidentRoutes } from "./incident-routes.js";
+import { buildTrackTrace, formatTrackTrace } from "./track-trace-wiring.js"; // Drug track-and-trace (ADR-0543)
+import { buildTrackTraceRoutes, TRACK_TRACE_REQUEUED_OPERATION } from "./track-trace-routes.js"; // Drug track-and-trace (ADR-0543)
 import {
   PREFERENCE_ADMIN_OPERATION,
   PREFERENCE_CLEARED_OPERATION,
@@ -2505,6 +2507,16 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       })
     : null;
   // ── E-invoicing ── end
+  // ── Drug track-and-trace reporting (ADR-0543) ── begin
+  // Queued in the document's own transaction (ambient), so a shipment and its report commit together.
+  const trackTrace = options.trackTrace
+    ? buildTrackTrace({ conn, schemaOpt, ambient, env: process.env, drainMs: options.trackTraceDrainMs })
+    : null;
+  if (trackTrace !== null) {
+    additionalWriteEffects.push(trackTrace.effect);
+    console.info(formatTrackTrace(options.trackTraceDrainMs, options.trackTraceRoles));
+  }
+  // ── Drug track-and-trace reporting ── end
   const erpJobs = erpJobCoverage(manifest, options.jobActorRoles, {
     segregationOfDuties: options.segregationOfDuties,
     fxRatesSources: options.fxRatesSources,
@@ -4755,6 +4767,33 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     );
     console.info(
       `[incident] lifecycle routes mounted under /v1/platform/incidents for roles: ${options.incidentRoles.join(", ")}`,
+    );
+  }
+  // Drug track-and-trace reporting (ADR-0543): the console's view of the outbox. A requeue is
+  // recorded in the tenant's own audit scope before it lands.
+  if (trackTrace !== null) {
+    const emitter = requireEmitter("--track-trace");
+    extraRouteList.push(
+      ...buildTrackTraceRoutes({
+        store: trackTrace.store,
+        transports: trackTrace.transports,
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        roles: new Set(options.trackTraceRoles),
+        audit: async (event): Promise<void> => {
+          await emitter.emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: event.tenantId,
+              occurredAt: event.at,
+              operation: TRACK_TRACE_REQUEUED_OPERATION,
+              entity: "TrackTraceEvent",
+              entityId: event.eventId,
+              actor: auditActor({ userId: event.principalId }),
+              after: event.detail,
+            }),
+          );
+        },
+      }),
     );
   }
   // Setting a password over HTTP, which until now only a shell could do.
@@ -8597,6 +8636,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   pruneScheduler?.start();
   automationNotices?.start();
   agentRunScheduler?.start();
+  trackTrace?.scheduler.start(); // Drug track-and-trace (ADR-0543)
   idempotencyPrune?.start();
   operationalRetention?.start();
   deletionScheduler?.start();
@@ -8649,6 +8689,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         pruneScheduler?.stop();
         automationNotices?.stop();
         agentRunScheduler?.stop();
+        trackTrace?.scheduler.stop(); // Drug track-and-trace (ADR-0543)
         idempotencyPrune?.stop();
         operationalRetention?.stop();
         // The aggregate, once, at the one moment it is actionable. Every swallowed write is already

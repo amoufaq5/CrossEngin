@@ -27,6 +27,11 @@ export interface PharmaScanHandlerContext {
   readonly permissions: PermissionMap;
   readonly roles: ReadonlyMap<RoleName, RoleDefinition>;
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
+  /**
+   * Whether the manifest has pack serialisation (ADR-0543): the answer then names the scanned pack
+   * when it is on record, so a scanner can pick or return it by id.
+   */
+  readonly serials?: boolean;
 }
 
 function json(status: number, body: unknown): HandlerOutput {
@@ -68,12 +73,22 @@ export function buildPharmaScanHandler(ctx: PharmaScanHandlerContext): Handler {
             { field: "pharma_product_id", value: String(product["id"]) },
             { field: "lot_number", value: e.batch },
           ]);
+    const pack =
+      ctx.serials === true && product !== null && e.serial !== null
+        ? await first(ctx.store, tenantId, "PackSerial", [
+            { field: "pharma_product_id", value: String(product["id"]) },
+            { field: "serial_number", value: e.serial },
+          ])
+        : null;
     const rawExpiry = lot?.["expires_on"];
     const lotExpiry = typeof rawExpiry === "string" && rawExpiry.length >= 10 ? rawExpiry.slice(0, 10) : null;
     return json(200, {
       parsed: e,
       product: product === null ? null : { id: product["id"], itemId: product["item_id"], trackingLevel: product["tracking_level"] },
       lot: lot === null ? null : { id: lot["id"], lotNumber: lot["lot_number"], expiresOn: lotExpiry, qaStatus: lot["qa_status"] },
+      ...(ctx.serials === true
+        ? { pack: pack === null ? null : { id: pack["id"], status: pack["status"], pharmaLotId: pack["pharma_lot_id"], warehouseId: pack["warehouse_id"] ?? null } }
+        : {}),
       // What the scan disagrees with, said rather than silently resolved: the printed expiry is the
       // pack's, the registered one is what every movement is held to.
       warnings: [

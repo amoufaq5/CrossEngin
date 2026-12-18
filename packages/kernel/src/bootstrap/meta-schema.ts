@@ -14014,6 +14014,112 @@ export const META_EINVOICE_DOCUMENTS: TableDefinition = {
 
 // ── E-invoicing ── end ───────────────────────────────────────────────────────────────────────────
 
+// ── Drug track-and-trace reporting (ADR-0543) ── begin ──────────────────────────────────────────────
+
+/**
+ * A tenant's connection to one national drug track-and-trace system (ADR-0543): Saudi Arabia's RSD
+ * (SFDA's Drug Track and Trace System), the UAE's Tatmeen, or Egypt's track-and-trace (EDA). One row
+ * per tenant and authority. `sender_gln` is the GLN the authority registered the distributor under.
+ *
+ * **The credentials are sealed**, never stored in the clear: a JSON of whatever the authority issues
+ * (a username and password, a bearer token, an API key), AES-256-GCM under a key derived per tenant
+ * from `TRACK_TRACE_SECRET`, with the tenant, the authority and the field as associated data — the
+ * construction ADR-0530 uses for e-invoicing credentials.
+ */
+export const META_TRACK_TRACE_CONNECTIONS: TableDefinition = {
+  schema: "meta",
+  name: "track_trace_connections",
+  columns: [
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "authority", type: "TEXT", notNull: true, check: "authority IN ('rsd', 'tatmeen', 'eda')" },
+    { name: "environment", type: "TEXT", notNull: true, check: "environment IN ('test', 'production')" },
+    { name: "endpoint", type: "TEXT", notNull: true, check: "char_length(endpoint) BETWEEN 1 AND 500" },
+    { name: "sender_gln", type: "TEXT", notNull: true, check: "sender_gln ~ '^[0-9]{13}$'" },
+    { name: "credentials_sealed", type: "TEXT", notNull: true, check: "credentials_sealed ~ '^[A-Za-z0-9_-]+$'" },
+    { name: "status", type: "TEXT", notNull: true, check: "status IN ('active', 'disabled')" },
+    { name: "created_by", type: "TEXT", check: "char_length(created_by) BETWEEN 1 AND 200" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["tenant_id", "authority"],
+  rls: {
+    enabled: true,
+    policies: [{ name: "track_trace_connections_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * The reporting outbox (ADR-0543): one row per supply-chain event a tenant owes an authority — packs
+ * received, dispatched, returned or decommissioned — written **in the transaction of the document
+ * that moved them**, so a posted receipt or a shipped shipment and its report commit or roll back
+ * together, and drained afterwards with retries.
+ *
+ * `payload` is the message as built at the moment of the event (an EPCIS document, or the scheme's
+ * own envelope) and is never rewritten: a retry resends it. `dedupe_key` names the document and the
+ * kind, so a write replayed cannot queue the same event twice. `claim_token` / `claimed_until` let one
+ * drainer at a time submit a row without holding a lock across the HTTP call; `status` ends at
+ * `accepted`, at `rejected` (the authority refused the content) or at `dead` (retries exhausted), and
+ * a person may queue a rejected or dead row again.
+ */
+export const META_TRACK_TRACE_EVENTS: TableDefinition = {
+  schema: "meta",
+  name: "track_trace_events",
+  columns: [
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "event_id", type: "TEXT", notNull: true, check: "event_id ~ '^tte_[0-9a-f]{32}$'" },
+    { name: "authority", type: "TEXT", notNull: true, check: "authority IN ('rsd', 'tatmeen', 'eda')" },
+    {
+      name: "event_kind",
+      type: "TEXT",
+      notNull: true,
+      check: "event_kind IN ('receive', 'dispatch', 'return_receive', 'return_dispatch', 'decommission')",
+    },
+    { name: "dedupe_key", type: "TEXT", notNull: true, check: "char_length(dedupe_key) BETWEEN 1 AND 300" },
+    { name: "source_entity", type: "TEXT", notNull: true, check: "char_length(source_entity) BETWEEN 1 AND 100" },
+    { name: "source_id", type: "TEXT", notNull: true, check: "char_length(source_id) BETWEEN 1 AND 200" },
+    { name: "occurred_at", type: "TIMESTAMPTZ", notNull: true },
+    { name: "pack_count", type: "INTEGER", notNull: true, check: "pack_count >= 1" },
+    { name: "payload", type: "TEXT", notNull: true, check: "char_length(payload) >= 1" },
+    { name: "content_type", type: "TEXT", notNull: true, check: "char_length(content_type) BETWEEN 1 AND 100" },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      check: "status IN ('pending', 'accepted', 'rejected', 'dead')",
+    },
+    { name: "attempts", type: "INTEGER", notNull: true, default: "0", check: "attempts >= 0" },
+    { name: "next_attempt_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "claim_token", type: "TEXT", check: "claim_token ~ '^[0-9a-f]{32}$'" },
+    { name: "claimed_until", type: "TIMESTAMPTZ" },
+    { name: "last_attempt_at", type: "TIMESTAMPTZ" },
+    { name: "authority_reference", type: "TEXT", check: "char_length(authority_reference) BETWEEN 1 AND 200" },
+    {
+      name: "messages",
+      type: "JSONB",
+      notNull: true,
+      default: "'[]'::jsonb",
+      check: "jsonb_typeof(messages) = 'array'",
+    },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["tenant_id", "event_id"],
+  indexes: [
+    {
+      name: "uq_track_trace_events_dedupe",
+      columns: ["tenant_id", "authority", "dedupe_key"],
+      unique: true,
+    },
+    { name: "idx_track_trace_events_due", columns: ["tenant_id", "next_attempt_at"], where: "status = 'pending'" },
+    { name: "idx_track_trace_events_status", columns: ["tenant_id", "status", "created_at"] },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "track_trace_events_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+// ── Drug track-and-trace reporting ── end ───────────────────────────────────────────────────────────
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -14171,6 +14277,8 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_BILLING_TRIAL_STARTS,
   META_EINVOICE_UNITS,
   META_EINVOICE_DOCUMENTS,
+  META_TRACK_TRACE_CONNECTIONS,
+  META_TRACK_TRACE_EVENTS,
 ];
 
 /**
