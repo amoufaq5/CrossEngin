@@ -4,10 +4,12 @@ import type { SupplyChainEvent } from "@crossengin/operate-runtime";
 import { EpcUnencodable, PAYLOAD_FOR_AUTHORITY } from "./track-trace-epcis.js";
 import {
   AUTHORITY_FOR_MARKET,
+  AUTHORITY_REPORTS_KIND,
   openTrackTraceCredentials,
   TRACK_TRACE_MAX_ATTEMPTS,
   trackTraceBackoffMs,
   TrackTraceCredentialsUnopenable,
+  trackTraceSubmissionOrder,
   type TrackTraceAuthority,
   type TrackTraceCredentials,
   type TrackTraceEvent,
@@ -61,13 +63,14 @@ export class TrackTraceService {
   /**
    * Turns the runtime's events into outbox rows for the authorities this tenant is connected to. An
    * event whose location's market has no authority, or whose authority this tenant has not
-   * connected, owes nothing and is not queued.
+   * connected, or that this authority is not told (packing, to RSD — ADR-0555), owes nothing and is not
+   * queued.
    */
   async queue(tenantId: string, events: readonly SupplyChainEvent[], tx: PgConnection | undefined): Promise<number> {
     if (events.length === 0) return 0;
     const owed = events.flatMap((e) => {
       const authority = e.location === null ? undefined : AUTHORITY_FOR_MARKET[e.location.market];
-      return authority === undefined ? [] : [{ event: e, authority }];
+      return authority === undefined || !AUTHORITY_REPORTS_KIND[authority][e.kind] ? [] : [{ event: e, authority }];
     });
     if (owed.length === 0) return 0;
     const active = await this.deps.store.activeConnections(tenantId, tx);
@@ -110,7 +113,9 @@ export class TrackTraceService {
 
   /** One pass over one tenant: claim what is due, submit each, record each answer. */
   async drainTenant(tenantId: string): Promise<DrainReport> {
-    const claims = await this.deps.store.claimDue(tenantId, this.batchSize, this.leaseMs);
+    // A claim answers its rows in no particular order; an authority reading a packing before the receipt
+    // that brought the packs in, or a shipping before the packing, reads them out of order (ADR-0555).
+    const claims = [...(await this.deps.store.claimDue(tenantId, this.batchSize, this.leaseMs))].sort((x, y) => trackTraceSubmissionOrder(x.event, y.event));
     const report = { tenantId, claimed: claims.length, accepted: 0, rejected: 0, retried: 0, dead: 0, lost: 0 };
     const credentials = new Map<TrackTraceAuthority, TrackTraceCredentials | { readonly unavailable: readonly TrackTraceMessage[] }>();
     for (const { event, claimToken } of claims) {

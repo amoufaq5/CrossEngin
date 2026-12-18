@@ -36,9 +36,49 @@ export type TrackTraceConnectionStatus = (typeof TRACK_TRACE_CONNECTION_STATUSES
 export const TRACK_TRACE_EVENT_STATUSES = ["pending", "accepted", "rejected", "dead"] as const;
 export type TrackTraceEventStatus = (typeof TRACK_TRACE_EVENT_STATUSES)[number];
 
-/** The supply-chain events a distributor reports; the runtime's `SUPPLY_CHAIN_EVENT_KINDS`. */
-export const TRACK_TRACE_EVENT_KINDS = ["receive", "dispatch", "return_receive", "return_dispatch", "decommission"] as const;
+/**
+ * The supply-chain events a distributor reports; the runtime's `SUPPLY_CHAIN_EVENT_KINDS`.
+ * `aggregate` / `disaggregate` are a case or pallet closed and reopened (ADR-0555).
+ */
+export const TRACK_TRACE_EVENT_KINDS = ["receive", "dispatch", "return_receive", "return_dispatch", "decommission", "aggregate", "disaggregate"] as const;
 export type TrackTraceEventKind = (typeof TRACK_TRACE_EVENT_KINDS)[number];
+
+/**
+ * Which events each authority is told (ADR-0555): a total map, so a new event kind is a compile error
+ * until each authority says whether it takes it. RSD's services (as read for ADR-0543: Accept, Dispatch,
+ * Return, Deactivate, Import, Export) carry packs and no case or pallet, so packing and unpacking owe it
+ * nothing; the EDA's and Tatmeen's EPCIS carry an `AggregationEvent`.
+ */
+/**
+ * The order a drain submits one write's events in (ADR-0555), a total map: what came in first, then an
+ * unpacking, then a packing, then what left, then what was taken out of circulation. Events of separate
+ * writes go in the order they were queued; these ranks break the tie between events one write queued
+ * at the same instant (a return decided is received, then returned to its supplier or destroyed).
+ */
+export const TRACK_TRACE_SUBMISSION_RANK: Readonly<Record<TrackTraceEventKind, number>> = Object.freeze({
+  receive: 0,
+  return_receive: 0,
+  disaggregate: 1,
+  aggregate: 2,
+  dispatch: 3,
+  return_dispatch: 3,
+  decommission: 4,
+});
+
+/** Claimed events in the order they are submitted: queued first goes first, then by kind, then by id. */
+export function trackTraceSubmissionOrder(a: TrackTraceEvent, b: TrackTraceEvent): number {
+  return (
+    Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
+    TRACK_TRACE_SUBMISSION_RANK[a.eventKind] - TRACK_TRACE_SUBMISSION_RANK[b.eventKind] ||
+    a.eventId.localeCompare(b.eventId)
+  );
+}
+
+export const AUTHORITY_REPORTS_KIND: Readonly<Record<TrackTraceAuthority, Readonly<Record<TrackTraceEventKind, boolean>>>> = Object.freeze({
+  rsd: { receive: true, dispatch: true, return_receive: true, return_dispatch: true, decommission: true, aggregate: false, disaggregate: false },
+  tatmeen: { receive: true, dispatch: true, return_receive: true, return_dispatch: true, decommission: true, aggregate: true, disaggregate: true },
+  eda: { receive: true, dispatch: true, return_receive: true, return_dispatch: true, decommission: true, aggregate: true, disaggregate: true },
+});
 
 export interface TrackTraceMessage {
   readonly level: "error" | "warning" | "info";

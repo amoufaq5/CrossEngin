@@ -96,11 +96,22 @@ export const LOGISTIC_UNIT_LEVELS = ["case", "pallet"] as const;
 export const LOGISTIC_UNIT_STATUSES = ["open", "shipped"] as const;
 
 /**
+ * Where a unit came from (ADR-0555): labelled and packed in this warehouse, or received from a
+ * supplier already labelled, on a goods receipt.
+ */
+export const LOGISTIC_UNIT_ORIGINS = ["packed_here", "received"] as const;
+
+/**
  * A logistic unit identified by its SSCC (GS1 AI 00, ADR-0549): a case the packs are packed into, or
  * a pallet the cases are stacked on. A pack names the unit it is in (`PackSerial.logistic_unit_id`),
  * a case names the pallet it is on (`parent_unit_id`), and a top-level unit names the shipment it is
  * loaded onto (`shipment_id`) — which picks every pack in it onto that shipment in one write. Its
  * `status` and `last_event_ref` are the server's.
+ *
+ * A unit is **closed** once its contents are final (ADR-0555): closing it is what reports its packing
+ * (an EPCIS `AggregationEvent`) to the authority, reopening it reports the unpacking, and only a closed
+ * unit is loaded. A unit **received** from a supplier names the goods receipt it arrived on; its
+ * contents are scanned into it while that receipt is a draft, and posting the receipt closes it.
  */
 export const LOGISTIC_UNIT_ENTITY: Entity = {
   name: "LogisticUnit",
@@ -124,6 +135,17 @@ export const LOGISTIC_UNIT_ENTITY: Entity = {
       indexed: true,
     },
     { name: "last_event_ref", type: { kind: "text", maxLength: 200 } },
+    // Packed here, or received already labelled from a supplier (ADR-0555). Fixed once labelled.
+    {
+      name: "origin",
+      type: { kind: "enum", values: [...LOGISTIC_UNIT_ORIGINS] },
+      required: true,
+      default: { kind: "literal", value: "packed_here" },
+    },
+    // The goods receipt a received unit arrived on; set for a received unit only, fixed once labelled.
+    { name: "goods_receipt_id", type: { kind: "reference", target: "GoodsReceipt" }, indexed: true },
+    // Whether the unit's contents are final. Closing reports its packing, reopening its unpacking.
+    { name: "closed", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
   ],
 };
 

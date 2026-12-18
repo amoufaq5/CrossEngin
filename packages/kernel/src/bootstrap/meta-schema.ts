@@ -14101,7 +14101,7 @@ export const META_TRACK_TRACE_EVENTS: TableDefinition = {
       name: "event_kind",
       type: "TEXT",
       notNull: true,
-      check: "event_kind IN ('receive', 'dispatch', 'return_receive', 'return_dispatch', 'decommission')",
+      check: "event_kind IN ('receive', 'dispatch', 'return_receive', 'return_dispatch', 'decommission', 'aggregate', 'disaggregate')",
     },
     { name: "dedupe_key", type: "TEXT", notNull: true, check: "char_length(dedupe_key) BETWEEN 1 AND 300" },
     { name: "source_entity", type: "TEXT", notNull: true, check: "char_length(source_entity) BETWEEN 1 AND 100" },

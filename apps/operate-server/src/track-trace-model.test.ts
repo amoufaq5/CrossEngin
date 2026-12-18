@@ -2,13 +2,17 @@ import { randomBytes } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
+import { SUPPLY_CHAIN_EVENT_KINDS } from "@crossengin/operate-runtime";
+
 import {
   AUTHORITY_FOR_MARKET,
+  AUTHORITY_REPORTS_KIND,
   isAcceptableTrackTraceEndpoint,
   openTrackTraceCredentials,
   resolveTrackTraceSecret,
   sealTrackTraceCredentials,
   TRACK_TRACE_AUTHORITIES,
+  TRACK_TRACE_EVENT_KINDS,
   TRACK_TRACE_MAX_ATTEMPTS,
   trackTraceBackoffMs,
   TrackTraceCredentialsUnopenable,
@@ -21,6 +25,17 @@ describe("authority by market", () => {
   it("maps Saudi Arabia, the UAE and Egypt to their systems and nothing else", () => {
     expect(AUTHORITY_FOR_MARKET).toEqual({ SA: "rsd", AE: "tatmeen", EG: "eda" });
     expect(new Set(Object.values(AUTHORITY_FOR_MARKET))).toEqual(new Set(TRACK_TRACE_AUTHORITIES));
+  });
+});
+
+describe("event kinds", () => {
+  it("are the runtime's, and every authority says of each whether it is told (ADR-0555)", () => {
+    expect([...TRACK_TRACE_EVENT_KINDS].sort()).toEqual([...SUPPLY_CHAIN_EVENT_KINDS].sort());
+    for (const authority of TRACK_TRACE_AUTHORITIES) {
+      expect(Object.keys(AUTHORITY_REPORTS_KIND[authority]).sort()).toEqual([...TRACK_TRACE_EVENT_KINDS].sort());
+    }
+    // Packing and unpacking go to the EPCIS authorities, not to RSD.
+    expect([AUTHORITY_REPORTS_KIND.rsd.aggregate, AUTHORITY_REPORTS_KIND.eda.aggregate, AUTHORITY_REPORTS_KIND.tatmeen.disaggregate]).toEqual([false, true, true]);
   });
 });
 

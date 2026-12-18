@@ -1569,13 +1569,20 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "pharma_logistic_unit_shipped": e("That case or pallet has shipped, or its shipment is no longer open, so what it holds is a record and does not change.", "Work with a case or pallet that has not shipped."),
   "pharma_logistic_unit_loaded": e("That case or pallet is loaded on a shipment, so its contents do not change.", "Unload it from the shipment first, then change it."),
   "pharma_logistic_unit_not_empty": e("That case or pallet still holds packs or cases.", "Unpack it first."),
-  "pharma_logistic_unit_empty": e("That case or pallet holds no packs, so there is nothing to load.", "Pack it before loading it onto the shipment."),
+  "pharma_logistic_unit_empty": e("That case or pallet holds no packs, so there is nothing to close, load or receive.", "Pack it (or, on a receipt, scan the packs it holds) first, or delete a label that holds nothing."),
   "pharma_logistic_unit_nesting": e("Only a case goes on a pallet, and a case on a pallet ships with its pallet.", "Stack cases on a pallet, and load the pallet rather than the case."),
   "pharma_logistic_unit_warehouse_mismatch": e("The pack, case, pallet or shipment are in different warehouses.", "Pack, stack and load within one warehouse."),
   "pharma_logistic_unit_contents_unavailable": e("A pack in that case or pallet is no longer in stock here, so it cannot be loaded.", "Unpack that pack, then load the case or pallet again."),
   "pharma_logistic_unit_exceeds_allocation": e("The shipment has not picked enough of a batch for every pack in that case or pallet.", "Pick the batch onto the shipment for at least that many packs first."),
   "pharma_pack_not_packable": e("Only a pack in stock is packed into a case or pallet.", "Receive the pack first, or choose a pack that is in stock."),
   "pharma_pack_aggregated": e("That pack is packed in a case or pallet, so it moves with it.", "Load the case or pallet onto the shipment, or unpack the pack first."),
+  // ADR-0555: closing a case or pallet, and units received on a goods receipt.
+  "pharma_logistic_unit_open": e("A case or pallet in this is still open, so its packing has not been reported.", "Close every case, then the pallet, before closing the pallet or loading it."),
+  "pharma_logistic_unit_closed": e("That case or pallet is closed: what it holds, and the pallet it is on, are fixed.", "Reopen it (and its pallet first, if it is on one) before changing what it holds."),
+  "pharma_logistic_unit_origin_invalid": e("A unit received from a supplier names the goods receipt it arrived on, and a unit packed here names none.", "Set the origin to received with its goods receipt, or leave both unset for a unit packed here."),
+  "pharma_logistic_unit_receipt_locked": e("That goods receipt is no longer a draft, so a received case or pallet cannot be added to it.", "Record a supplier's units on a receipt that is still being received."),
+  "pharma_logistic_unit_receipt_mismatch": e("A case or pallet arriving on a goods receipt holds only that receipt's packs and cases until the receipt is posted.", "Scan packs and cases into units of their own receipt, or post the receipt first."),
+  "pharma_logistic_unit_inbound_pending": e("That case or pallet is still arriving on a goods receipt that is not posted.", "Post the goods receipt: posting it closes the units it received."),
   // ── end pack-erp-pharma ──
   // ── pack-erp-pharma pharmacovigilance (ADR-0544) ──
   "pv_actor_unattributed": e(

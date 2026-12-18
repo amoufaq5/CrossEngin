@@ -44,6 +44,10 @@ describe("pack serialisation (ADR-0543)", () => {
     expect(field(LOGISTIC_UNIT_ENTITY, "sscc")).toMatchObject({ required: true, unique: true, type: { kind: "text", maxLength: 18 } });
     expect(field(LOGISTIC_UNIT_ENTITY, "status")).toMatchObject({ default: { kind: "literal", value: "open" } });
     expect(field(LOGISTIC_UNIT_ENTITY, "parent_unit_id")).toMatchObject({ type: { kind: "reference", target: "LogisticUnit" } });
+    // ADR-0555: a unit is packed here unless it was received, and is open until it is closed.
+    expect(field(LOGISTIC_UNIT_ENTITY, "origin")).toMatchObject({ required: true, default: { kind: "literal", value: "packed_here" } });
+    expect(field(LOGISTIC_UNIT_ENTITY, "goods_receipt_id")).toMatchObject({ type: { kind: "reference", target: "GoodsReceipt" } });
+    expect(field(LOGISTIC_UNIT_ENTITY, "closed")).toMatchObject({ required: true, type: { kind: "boolean" }, default: { kind: "literal", value: false } });
     // One reference field, so a pack names one unit and no more.
     expect(field(PACK_SERIAL_ENTITY, "logistic_unit_id")).toMatchObject({ type: { kind: "reference", target: "LogisticUnit" } });
     expect(ERP_PHARMA_SERIALISATION_PERMISSIONS["LogisticUnit"]?.update?.roles).toContain("warehouse_clerk");

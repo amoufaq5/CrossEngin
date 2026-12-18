@@ -80,6 +80,10 @@ export function eventKindLabel(kind: string): string {
       return tr("trackTrace.kind_return_dispatch");
     case "decommission":
       return tr("trackTrace.kind_decommission");
+    case "aggregate":
+      return tr("trackTrace.kind_aggregate");
+    case "disaggregate":
+      return tr("trackTrace.kind_disaggregate");
     default:
       return kind;
   }
@@ -135,18 +139,24 @@ export function requeueTrackTraceEvent(eventId: string): Promise<TrackTraceEvent
 /** The labelled cases and pallets: `pack-erp-pharma`'s `LogisticUnit`, read through its entity routes. */
 export const LOGISTIC_UNIT_SLUG = "logistic-units";
 
-/** Where a unit stands: being filled, loaded on a shipment that has not left, or shipped (a record). */
-export type LogisticUnitState = "open" | "loaded" | "shipped";
+/**
+ * Where a unit stands: being filled (open), closed and ready to load (ADR-0555), loaded on a shipment
+ * that has not left, or shipped (a record).
+ */
+export type LogisticUnitState = "open" | "closed" | "loaded" | "shipped";
 
 export function logisticUnitState(u: Readonly<Record<string, unknown>>): LogisticUnitState {
   if (u["status"] === "shipped") return "shipped";
-  return typeof u["shipment_id"] === "string" && u["shipment_id"] !== "" ? "loaded" : "open";
+  if (typeof u["shipment_id"] === "string" && u["shipment_id"] !== "") return "loaded";
+  return u["closed"] === true ? "closed" : "open";
 }
 
 export function logisticUnitStateLabel(s: LogisticUnitState): string {
   switch (s) {
     case "open":
       return tr("trackTrace.unitOpen");
+    case "closed":
+      return tr("trackTrace.unitClosed");
     case "loaded":
       return tr("trackTrace.unitLoaded");
     case "shipped":
@@ -156,6 +166,11 @@ export function logisticUnitStateLabel(s: LogisticUnitState): string {
 
 export function logisticUnitLevelLabel(level: unknown): string {
   return level === "pallet" ? tr("trackTrace.unitPallet") : tr("trackTrace.unitCase");
+}
+
+/** Where a unit came from (ADR-0555): received from a supplier on a goods receipt, or packed here. */
+export function logisticUnitOriginLabel(origin: unknown): string {
+  return origin === "received" ? tr("trackTrace.unitReceived") : tr("trackTrace.unitPackedHere");
 }
 
 /** Every unit not yet shipped, then the most recently shipped, up to the page's read ceiling. */
@@ -172,16 +187,18 @@ export function orderLogisticUnits(records: ReadonlyArray<Record<string, unknown
   readonly sscc: string;
   readonly level: unknown;
   readonly state: LogisticUnitState;
+  readonly origin: unknown;
   readonly parentSscc: string | null;
 }> {
   const ssccOf = new Map(records.map((r) => [String(r["id"]), String(r["sscc"] ?? "")]));
-  const rank: Record<LogisticUnitState, number> = { loaded: 0, open: 1, shipped: 2 };
+  const rank: Record<LogisticUnitState, number> = { loaded: 0, open: 1, closed: 2, shipped: 3 };
   return records
     .map((r) => ({
       id: String(r["id"]),
       sscc: String(r["sscc"] ?? ""),
       level: r["level"],
       state: logisticUnitState(r),
+      origin: r["origin"] ?? "packed_here",
       parentSscc: typeof r["parent_unit_id"] === "string" ? (ssccOf.get(r["parent_unit_id"]) ?? null) : null,
     }))
     .sort((a, b) => rank[a.state] - rank[b.state] || a.sscc.localeCompare(b.sscc));

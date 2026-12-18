@@ -177,6 +177,46 @@ describe("queueing", () => {
     ]);
   });
 
+  it("queues a unit's packing for the EDA and Tatmeen and not for RSD, whose services carry no case (ADR-0555)", async () => {
+    const packing = (market: string): SupplyChainEvent =>
+      event(market, {
+        kind: "aggregate",
+        dedupeKey: `aggregate:LogisticUnit:lu_${market}:t1`,
+        sourceEntity: "LogisticUnit",
+        sourceId: `lu_${market}`,
+        partner: null,
+        aggregations: [
+          { sscc: "062911000000000207", companyPrefixLength: 7, level: "case", parentSscc: null, packKeys: ["06291100012343|SN1"], childSsccs: [] },
+        ],
+      });
+    expect(await service.queue(TENANT, [packing("SA"), packing("AE"), packing("EG")], undefined)).toBe(2);
+    expect([...store.rows.values()].map((r) => [r.authority, r.eventKind, r.status]).sort()).toEqual([
+      ["eda", "aggregate", "pending"],
+      ["tatmeen", "aggregate", "pending"],
+    ]);
+    // Drained like any other event: each fake authority accepts the document it reads.
+    const report = await service.drainTenant(TENANT);
+    expect([report.claimed, report.accepted]).toEqual([2, 2]);
+  });
+
+  it("submits a claimed batch in the order it was queued, whatever order the claim answers in (ADR-0555)", async () => {
+    const kinds: Array<SupplyChainEvent["kind"]> = ["receive", "aggregate", "dispatch"];
+    for (const [i, kind] of kinds.entries()) {
+      store.now += 1000;
+      await service.queue(
+        TENANT,
+        [event("EG", { kind, dedupeKey: `${kind}:x:${String(i)}`, ...(kind === "dispatch" ? {} : { partner: null }), ...(kind === "aggregate" ? { aggregations: [{ sscc: "062911000000000207", companyPrefixLength: 7, level: "case", parentSscc: null, packKeys: ["06291100012343|SN1"], childSsccs: [] }] } : {}) })],
+        undefined,
+      );
+    }
+    // A database answers an UPDATE … RETURNING in heap order, not in the subquery's: model that by reversing.
+    const claimDue = store.claimDue.bind(store);
+    store.claimDue = async (t: string, limit: number) => [...(await claimDue(t, limit))].reverse();
+    await service.drainTenant(TENANT);
+    const sent = fakes.eda.requests.map((r) => (r.body.includes("bizstep:receiving") ? "receive" : r.body.includes("bizstep:packing") ? "aggregate" : "dispatch"));
+    expect(sent).toEqual(["receive", "aggregate", "dispatch"]);
+  });
+
   it("queues nothing for an authority the tenant has not connected or has disabled", async () => {
     await store.setConnectionStatus(TENANT, "eda", "disabled");
     expect(await service.queue(TENANT, [event("EG")], undefined)).toBe(0);

@@ -130,6 +130,10 @@ export function buildPharmaScanHandler(ctx: PharmaScanHandlerContext): Handler {
                     warehouseId: unit["warehouse_id"] ?? null,
                     shipmentId: unit["shipment_id"] ?? null,
                     parentUnitId: unit["parent_unit_id"] ?? null,
+                    // ADR-0555: received from a supplier on a receipt, or packed here; and whether it is closed.
+                    origin: unit["origin"] ?? "packed_here",
+                    goodsReceiptId: unit["goods_receipt_id"] ?? null,
+                    closed: unit["closed"] === true,
                     packs: contents.packs,
                     cases: contents.cases,
                   },
