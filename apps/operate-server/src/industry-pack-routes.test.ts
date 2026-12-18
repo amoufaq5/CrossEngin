@@ -53,7 +53,14 @@ async function routes(opts: { current?: IndustryPackAssignment | null } = {}) {
             relocated: null,
             held: {},
           }
-        : { kind: "refused", error: "industry_pack_replaces_held_records", detail: "held", held: { SalesOrder: 2 } };
+        : pack === "erp-pharma"
+          ? {
+              kind: "refused",
+              error: "tenant_schema_owner_unset",
+              detail: "set TENANT_SCHEMA_OWNER=crossengin_tenant_schemas; nothing was changed",
+              cause: "Error sqlstate=42501 (permission denied for database crossengin)",
+            }
+          : { kind: "refused", error: "industry_pack_replaces_held_records", detail: "held", held: { SalesOrder: 2 } };
     },
     remove: async (tenantId, actor) => {
       calls.push({ op: "remove", tenantId, args: [actor] });
@@ -70,7 +77,13 @@ async function routes(opts: { current?: IndustryPackAssignment | null } = {}) {
   const call = async (op: string, input: Partial<HandlerInput>): Promise<HandlerOutput> => {
     const r = byOp.get(op);
     if (r === undefined) throw new Error(`no route ${op}`);
-    return r.handler({ params: {}, parsedBody: null, principal: null, ...input } as HandlerInput);
+    return r.handler({
+      request: { id: "req_test0547" },
+      params: {},
+      parsedBody: null,
+      principal: null,
+      ...input,
+    } as HandlerInput);
   };
   return { built, call, calls };
 }
@@ -131,6 +144,40 @@ describe("industry-pack routes", () => {
       parsedBody: { pack: "erp-construction", reason: "sold" },
     });
     expect(refused).toMatchObject({ status: 409, body: { error: "industry_pack_replaces_held_records", held: { SalesOrder: 2 } } });
+  });
+
+  // ADR-0547: a refusal carrying a cause (a withheld privilege) logs it under the request id the caller
+  // holds and keeps it out of the body, which names the remedy only.
+  it("logs a refusal's cause under the request id and answers the remedy without it", async () => {
+    const { call } = await routes();
+    const logged: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => void logged.push(args.map(String).join(" "));
+    try {
+      const refused = await call("platform.tenants.industry_pack.assign", {
+        principal: principal("platform_admin"),
+        params: { id: TENANT },
+        parsedBody: { pack: "erp-pharma", reason: "sold" },
+      });
+      expect(refused).toMatchObject({ status: 503, body: { error: "tenant_schema_owner_unset" } });
+      expect(JSON.stringify(refused)).not.toContain("permission denied");
+      expect(logged).toEqual([
+        "[industry-pack] req_test0547 tenant_schema_owner_unset: Error sqlstate=42501 (permission denied for database crossengin)",
+      ]);
+    } finally {
+      console.error = original;
+    }
+  });
+
+  it("declares both privilege refusals on the two routes that write", async () => {
+    const { built } = await routes();
+    for (const r of built.filter((x) => x.refusals !== undefined)) {
+      expect(r.refusals?.map((x) => `${x.status} ${x.code}`)).toEqual([
+        "503 industry_pack_storage_unavailable",
+        "503 tenant_schema_owner_unset",
+        "503 industry_pack_storage_not_permitted",
+      ]);
+    }
   });
 
   it("refuses a malformed body, a non-uuid id and a credential naming no person", async () => {

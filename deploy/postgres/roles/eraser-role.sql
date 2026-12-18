@@ -87,6 +87,18 @@
 \else
   \set owner_password ''
 \endif
+-- The same default app-role.sql applies (ADR-0547): on --store pg-columns an unset TENANT_SCHEMA_OWNER
+-- means the shipped owner, which that step provisioned — except when the API connects as the owner,
+-- where that step provisions nothing and naming the role here would refuse below as unprovisioned.
+\getenv store CROSSENGIN_STORE
+\if :{?store}
+\else
+  \set store ''
+\endif
+SELECT (:'tenant_owner' = '' AND :'store' = 'pg-columns' AND :'app_user' <> current_user) AS tenant_owner_defaulted \gset
+\if :tenant_owner_defaulted
+  \set tenant_owner 'crossengin_tenant_schemas'
+\endif
 \set marker 'crossengin:eraser-role'
 -- The one membership this role may hold (ADR-0491): in the per-tenant schema owner the app-role step
 -- provisions under TENANT_SCHEMA_OWNER, and only while that role is still what the step made it —

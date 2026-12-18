@@ -120,7 +120,7 @@ export function packBillingChanged(report: PackBillingReport): boolean {
 }
 
 function describeResult(r: IndustryPackChangeResult): string {
-  if (r.kind === "refused") return `refused ${r.error} (${r.detail})`;
+  if (r.kind === "refused") return `refused ${r.error} (${r.detail})${r.cause !== undefined ? ` [cause: ${r.cause}]` : ""}`;
   if (r.kind === "unchanged") return r.outcome;
   const pack = r.assignment.pack;
   const held = Object.entries(r.held)

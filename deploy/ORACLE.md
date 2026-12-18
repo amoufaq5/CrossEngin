@@ -277,8 +277,12 @@ field, so nothing would use it. `erp-healthcare` and `erp-government` do declare
 switching `OPERATE_PACK` to either is **refused at boot on the shipped `--store pg` whether or not
 this secret is set**, because the JSONB store cannot encrypt a column and would hold those fields in
 the clear. Setting the secret alone does not get you there: serving one of those packs means
-`--store pg-columns` on the `api` command *and* this secret, and `deploy/docker-compose.yml`'s
-comment above the `--pack` flag says what else that switch brings with it.
+`OPERATE_STORE=pg-columns` in `.env` *and* this secret, and `deploy/docker-compose.yml`'s comment
+above the `--pack` flag says what else that switch brings with it. Set the store in `.env` rather
+than editing `--store` in the command: the `column-schema`, `app-role` and `eraser-role` steps read
+the same variable, so `docker compose up` creates the per-entity tables as the owner, grants them to
+the app and deletion roles in that order, and provisions the per-company schema owner an industry
+pack needs on that store (ADR-0547) — with no step to run by hand.
 
 ---
 

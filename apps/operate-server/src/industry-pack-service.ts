@@ -6,8 +6,18 @@ import {
   type RelocationReport,
 } from "@crossengin/operate-runtime-pg";
 
+import { describeFaultError } from "@crossengin/operate-runtime";
+
 import type { PostgresIndustryPackStore } from "./industry-pack-store.js";
-import { IndustryPackStorageUnavailable, type IndustryPackStorage, type Residence } from "./industry-pack-storage.js";
+import {
+  INSUFFICIENT_PRIVILEGE,
+  IndustryPackStoragePrivilegeRefused,
+  IndustryPackStorageUnavailable,
+  sqlstateOf,
+  type IndustryPackStorage,
+  type Residence,
+} from "./industry-pack-storage.js";
+import { SHIPPED_TENANT_SCHEMA_OWNER, TENANT_SCHEMA_OWNER_VAR } from "./tenant-schema-owner.js";
 import {
   INDUSTRY_PACK_STATUS_SERVES_PACK,
   contributedEntities,
@@ -116,6 +126,50 @@ function residenceOf(catalog: IndustryPackCatalog, current: IndustryPackAssignme
   return { kind: "shared" };
 }
 
+/**
+ * A refusal for a privilege the database withheld, or `null` for any other failure (ADR-0547). Every
+ * step of a change can meet one — the counts read before deciding, the schema prepared outside the
+ * write, the relocation and the assignment row inside it — and each answered an unclassified 500
+ * before, so it is classified once, around the whole change, rather than at each step. The cause is
+ * redacted by shape (`describeFaultError`, ADR-0474) and travels on the refusal for the route to log
+ * under its request id; the body names the remedy and no table.
+ */
+export function privilegeRefusal(err: unknown): IndustryPackRefusal | null {
+  if (err instanceof IndustryPackStoragePrivilegeRefused && err.reason === "tenant_schema_owner_unset") {
+    return {
+      kind: "refused",
+      error: "tenant_schema_owner_unset",
+      detail:
+        "a company is served from its own schema once it has a pack, and this deployment has no role that may " +
+        `create one: set ${TENANT_SCHEMA_OWNER_VAR}=${SHIPPED_TENANT_SCHEMA_OWNER} in deploy/.env (OPERATE_STORE=pg-columns ` +
+        "defaults it) and re-run docker compose up; nothing was changed",
+      cause: privilegeCause(err.error),
+    };
+  }
+  if (err instanceof IndustryPackStoragePrivilegeRefused || sqlstateOf(err) === INSUFFICIENT_PRIVILEGE) {
+    return {
+      kind: "refused",
+      error: "industry_pack_storage_not_permitted",
+      detail:
+        "the database refused a privilege this change needs, so nothing was changed; the server log names the table " +
+        "under this request's id, and re-running docker compose up re-applies the shipped grants",
+      cause: privilegeCause(err instanceof IndustryPackStoragePrivilegeRefused ? err.error : err),
+    };
+  }
+  return null;
+}
+
+/**
+ * The redacted cause, plus the message of a `42501`: a privilege refusal's message is `permission
+ * denied for <kind> <name>`, which names an object and never a value, and is the half an operator
+ * needs (`describeFaultError` prints no message for an SQLSTATE error, because the data-exception
+ * class carries values there).
+ */
+function privilegeCause(err: unknown): string {
+  const message = sqlstateOf(err) === INSUFFICIENT_PRIVILEGE && err instanceof Error ? err.message : "";
+  return message.length > 0 ? `${describeFaultError(err)} (${message.slice(0, 200)})` : describeFaultError(err);
+}
+
 class ChangeRaced extends Error {
   constructor() {
     super("the assignment changed while this request ran");
@@ -201,7 +255,18 @@ export function buildIndustryPackService(deps: IndustryPackServiceDeps): Industr
     }
   }
 
-  return {
+  /** Answers a withheld privilege as a named refusal instead of letting it escape as a 500. */
+  async function classified(run: () => Promise<IndustryPackChangeResult>): Promise<IndustryPackChangeResult> {
+    try {
+      return await run();
+    } catch (err) {
+      const refused = privilegeRefusal(err);
+      if (refused !== null) return refused;
+      throw err;
+    }
+  }
+
+  const service: IndustryPackService = {
     catalog: deps.catalog,
 
     current(tenantId) {
@@ -313,5 +378,10 @@ export function buildIndustryPackService(deps: IndustryPackServiceDeps): Industr
       deps.onChanged(tenantId);
       return { kind: "changed", outcome, assignment: result.assignment, relocated: result.relocated, held };
     },
+  };
+  return {
+    ...service,
+    assign: (tenantId, packAlias, actor) => classified(() => service.assign(tenantId, packAlias, actor)),
+    remove: (tenantId, actor) => classified(() => service.remove(tenantId, actor)),
   };
 }

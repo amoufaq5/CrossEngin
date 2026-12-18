@@ -3,8 +3,13 @@ import { RelocationRefused } from "@crossengin/operate-runtime-pg";
 import { assertBindArity } from "@crossengin/testing";
 import { describe, expect, it } from "vitest";
 
-import { buildIndustryPackService, type IndustryPackChangeEvent } from "./industry-pack-service.js";
-import type { IndustryPackStorage, Residence } from "./industry-pack-storage.js";
+import { buildIndustryPackService, privilegeRefusal, type IndustryPackChangeEvent } from "./industry-pack-service.js";
+import {
+  IndustryPackStoragePrivilegeRefused,
+  columnIndustryPackStorage,
+  type IndustryPackStorage,
+  type Residence,
+} from "./industry-pack-storage.js";
 import type { IndustryPackWrite } from "./industry-pack-store.js";
 import { buildIndustryPackCatalog, type IndustryPackAssignment, type IndustryPackCatalog } from "./industry-packs.js";
 import { BUILTIN_PACK_NAMES, builtinPackAncestry, builtinPackSlug, loadBuiltinPack } from "./manifest-source.js";
@@ -58,6 +63,10 @@ async function harness(opts: {
   recordFails?: boolean;
   relocateRefuses?: boolean;
   raceOnLock?: boolean;
+  /** Thrown by `prepare` (ADR-0547): the schema could not be created. */
+  prepareThrows?: unknown;
+  /** Thrown by `heldRecords`: a read the serving role was refused. */
+  heldThrows?: unknown;
 } = {}) {
   const h: Harness = { rows: new Map(), events: [], relocations: [], changed: [], statements: [] };
   if (opts.current != null) h.rows.set(TENANT, opts.current);
@@ -81,9 +90,12 @@ async function harness(opts: {
   const storage: IndustryPackStorage = {
     kind: "column",
     async heldRecords(_t, _r, entities) {
+      if (opts.heldThrows !== undefined) throw opts.heldThrows;
       return new Map(entities.map((e) => [e, opts.held?.[e] ?? 0] as const));
     },
-    async prepare() {},
+    async prepare() {
+      if (opts.prepareThrows !== undefined) throw opts.prepareThrows;
+    },
     async relocateWithin(_tx, _t, from, to) {
       if (opts.relocateRefuses === true) throw new RelocationRefused("shape_differs_and_holds_rows", [{ table: "sales_order", rows: 2 }]);
       h.relocations.push({ from, to });
@@ -233,5 +245,97 @@ describe("IndustryPackService.remove", () => {
   it("answers not_assigned when there is nothing to remove", async () => {
     const { service } = await harness();
     expect(await service.remove(TENANT, BILLING)).toMatchObject({ kind: "unchanged", outcome: "not_assigned" });
+  });
+});
+
+/** A Postgres privilege refusal as node-postgres raises it: an Error carrying the SQLSTATE. */
+function pgError(message: string, code: string): Error {
+  return Object.assign(new Error(message), { code });
+}
+
+// ADR-0547. Measured live on `--store pg-columns` as the confined serving role with no per-tenant
+// schema owner: `CREATE SCHEMA` raised `42501 permission denied for database` out of `prepare`, and
+// the route answered an unclassified 500. Every step that can meet a withheld privilege now answers a
+// named 503 whose body names the remedy and whose cause travels separately, for the log.
+describe("a withheld privilege is a named refusal, never a 500 (ADR-0547)", () => {
+  it("answers tenant_schema_owner_unset, naming the variable, when no role may create the company's schema", async () => {
+    const denied = pgError("permission denied for database crossengin", "42501");
+    const { h, service } = await harness({
+      prepareThrows: new IndustryPackStoragePrivilegeRefused("tenant_schema_owner_unset", denied),
+    });
+    const result = await service.assign(TENANT, "erp-pharma", OPERATOR);
+    expect(result).toMatchObject({ kind: "refused", error: "tenant_schema_owner_unset" });
+    if (result.kind !== "refused") throw new Error("unreachable");
+    expect(result.detail).toContain("TENANT_SCHEMA_OWNER=crossengin_tenant_schemas");
+    expect(result.detail).toContain("nothing was changed");
+    // The cause names the refused object and the SQLSTATE, and stays out of the detail.
+    expect(result.cause).toBe("Error sqlstate=42501 (permission denied for database crossengin)");
+    expect(result.detail).not.toContain("permission denied");
+    expect(h.rows.size).toBe(0);
+    expect(h.relocations).toEqual([]);
+  });
+
+  it("answers industry_pack_storage_not_permitted for a privilege withheld at any other step", async () => {
+    const denied = pgError("permission denied for table sales_order", "42501");
+    const held = await (await harness({ heldThrows: denied })).service.assign(TENANT, "erp-retail", OPERATOR);
+    expect(held).toMatchObject({ kind: "refused", error: "industry_pack_storage_not_permitted" });
+    expect(held.kind === "refused" ? held.cause : null).toContain("permission denied for table sales_order");
+    const prepared = await (
+      await harness({ prepareThrows: new IndustryPackStoragePrivilegeRefused("privilege_missing", denied) })
+    ).service.assign(TENANT, "erp-pharma", OPERATOR);
+    expect(prepared).toMatchObject({ kind: "refused", error: "industry_pack_storage_not_permitted" });
+    const removed = await (await harness({ current: row(), heldThrows: denied })).service.remove(TENANT, BILLING);
+    expect(removed).toMatchObject({ kind: "refused", error: "industry_pack_storage_not_permitted" });
+  });
+
+  it("still throws a failure that is not a withheld privilege", async () => {
+    const { service } = await harness({ heldThrows: pgError("canceling statement due to statement timeout", "57014") });
+    await expect(service.assign(TENANT, "erp-retail", OPERATOR)).rejects.toThrow(/statement timeout/);
+    expect(privilegeRefusal(new Error("boom"))).toBeNull();
+  });
+
+  it("columnIndustryPackStorage.prepare names a withheld CREATE by whether a schema owner is configured", async () => {
+    const denied = pgError("permission denied for database crossengin", "42501");
+    const registry = (owner: string | null) =>
+      ({
+        schemaOwnerRole: owner,
+        schemaFor: () => "t_x",
+        ensureServing: async () => {
+          throw denied;
+        },
+      }) as unknown as Parameters<typeof columnIndustryPackStorage>[0]["registry"];
+    const manifest = await loadBuiltinPack("erp-pharma");
+    const own: Residence = { kind: "own", manifest };
+    for (const [owner, reason] of [
+      [null, "tenant_schema_owner_unset"],
+      ["crossengin_tenant_schemas", "privilege_missing"],
+    ] as const) {
+      const storage = columnIndustryPackStorage({
+        conn: {} as PgConnection,
+        bootSchema: "public",
+        deploymentManifest: manifest,
+        registry: registry(owner),
+      });
+      const thrown = await storage.prepare(TENANT, own).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(thrown).toBeInstanceOf(IndustryPackStoragePrivilegeRefused);
+      expect((thrown as IndustryPackStoragePrivilegeRefused).reason).toBe(reason);
+    }
+    // Any other failure passes through unchanged.
+    const other = columnIndustryPackStorage({
+      conn: {} as PgConnection,
+      bootSchema: "public",
+      deploymentManifest: manifest,
+      registry: {
+        schemaOwnerRole: null,
+        schemaFor: () => "t_x",
+        ensureServing: async () => {
+          throw new Error("connection reset");
+        },
+      } as unknown as Parameters<typeof columnIndustryPackStorage>[0]["registry"],
+    });
+    await expect(other.prepare(TENANT, own)).rejects.toThrow("connection reset");
   });
 });

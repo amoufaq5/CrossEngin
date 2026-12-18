@@ -251,6 +251,13 @@ export const INDUSTRY_PACK_REFUSALS = {
   concurrent_change: 409,
   audit_unavailable: 503,
   industry_pack_storage_unavailable: 503,
+  // ADR-0547: the database refused a privilege the change needs. Measured on `--store pg-columns` as
+  // the confined serving role with no per-tenant schema owner: `CREATE SCHEMA` raised `42501
+  // permission denied for database` and the route answered an unclassified 500. 503 rather than 409:
+  // nothing about the company's state conflicts — the deployment cannot do this until it is
+  // reconfigured, and the sentence names how.
+  tenant_schema_owner_unset: 503,
+  industry_pack_storage_not_permitted: 503,
 } as const;
 export type IndustryPackRefusalCode = keyof typeof INDUSTRY_PACK_REFUSALS;
 
@@ -259,6 +266,12 @@ export interface IndustryPackRefusal {
   readonly error: IndustryPackRefusalCode;
   readonly detail: string;
   readonly held?: Readonly<Record<string, number>>;
+  /**
+   * The redacted cause of a refusal whose body deliberately names none (ADR-0474's line: SQLSTATE and
+   * the names a schema chose, never a value). For the server log only: the route writes it under the
+   * request id and leaves it out of the response.
+   */
+  readonly cause?: string;
 }
 
 function refused(
