@@ -69,8 +69,11 @@ export function einvoiceGuard(
         status: 409,
         error: "einvoice_void_refused",
         detail:
-          "an e-invoiced invoice cannot be voided: the tax authority already holds it. Issue a credit note " +
-          "(an invoice with document_type credit_note naming it in credit_note_of) and e-invoice that",
+          (facts.live.documentKind === "eta"
+            ? "an e-invoiced Egyptian invoice is voided by cancelling its e-document at ETA first: " +
+              `POST /v1/einvoicing/invoices/${input.id}/cancel (inside ETA's cancellation window), or issue a credit note`
+            : "an e-invoiced invoice cannot be voided: the tax authority already holds it. Issue a credit note " +
+              "(an invoice with document_type credit_note naming it in credit_note_of) and e-invoice that"),
         facts: { invoiceId: input.id, documentId: facts.live.documentId },
       };
     }
@@ -89,8 +92,10 @@ export function einvoiceGuard(
           status: 409,
           error: "einvoice_clearance_pending",
           detail:
-            "a Saudi standard tax invoice is sent only once ZATCA has cleared it, and this one is not cleared yet; " +
-            `ask POST /v1/einvoicing/invoices/${input.id}/issue again to retry the clearance`,
+            (facts.live.documentKind === "eta"
+              ? "an Egyptian invoice is sent only once ETA has validated its e-document, and this one is not valid yet; "
+              : "a Saudi standard tax invoice is sent only once ZATCA has cleared it, and this one is not cleared yet; ") +
+            `ask POST /v1/einvoicing/invoices/${input.id}/issue again to retry`,
           facts: { invoiceId: input.id, documentId: facts.live.documentId, status: facts.live.status },
         };
       }

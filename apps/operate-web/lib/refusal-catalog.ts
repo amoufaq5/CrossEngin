@@ -1149,7 +1149,7 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Use 'Issue e-invoice and send' on the invoice instead of the send action.",
   ),
   "einvoice_clearance_pending": e(
-    "A Saudi standard invoice is sent only once ZATCA has cleared it, and this one is not cleared yet.",
+    "This invoice is sent only once the tax authority has accepted its e-invoice (ZATCA clearance for a Saudi standard invoice, ETA validation for an Egyptian document), and it has not yet.",
     "Use 'Retry' on the invoice's e-invoice panel.",
   ),
   "einvoice_void_refused": e(
@@ -1161,6 +1161,41 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Correct it with a credit note instead of editing it.",
   ),
   // ── E-invoicing ── end
+  // ── E-invoicing, Egypt (ADR-0545) ──
+  "einvoice_eta_tax_type_required": e(
+    "A line's tax code does not say which ETA tax type and subtype it is, so the Egyptian e-invoice cannot state the tax.",
+    "Set 'ETA tax type' and 'ETA tax subtype' on the tax code (T1 with a V subtype for VAT, T4 with a W subtype for withholding), then issue again.",
+  ),
+  "einvoice_eta_tax_type_unsupported": e(
+    "This workspace computes only ETA's VAT (T1) and withholding (T4) taxes, and a line's tax code names another.",
+    "Use a tax code mapped to T1 or T4 for this invoice; the other ETA taxes are not computed yet.",
+  ),
+  "einvoice_line_item_code_required": e(
+    "Every line of an Egyptian e-invoice must carry its registered item code (GS1 or EGS), code type and unit type.",
+    "Fill in the item code type, item code and unit type on each line, then issue again.",
+  ),
+  "einvoice_issue_date_in_future": e(
+    "ETA refuses a document dated in the future, and this invoice's issue date is after today in Cairo.",
+    "Correct the issue date, or issue it on that day.",
+  ),
+  "einvoice_reference_not_valid": e(
+    "A credit or debit note must reference an invoice ETA has validated, and the original invoice's e-invoice is not valid yet.",
+    "Wait until the original invoice's e-invoice is valid at ETA, then issue the note.",
+  ),
+  "einvoice_signature_invalid": e(
+    "The document's signature did not verify, or it was made with another taxpayer's certificate, so it was not issued.",
+    "Check the e-invoicing unit's signing certificate and signing service; an administrator can re-run onboarding.",
+  ),
+  "einvoice_signer_unreachable": e("The signing service holding the e-invoice seal could not be reached.", RETRY),
+  "einvoice_cancel_refused": e(
+    "ETA refused to cancel the document; the response names ETA's reason (for example the cancellation window has passed, or a note still references it).",
+    "If a credit note references it, cancel that first; past the window, correct it with a credit note instead.",
+  ),
+  "einvoice_authority_unreachable": e("ETA could not be reached to cancel the document, so nothing was cancelled.", RETRY),
+  "einvoice_cancel_reason_required": e(
+    "ETA needs a reason to cancel a document.",
+    "Write the reason for cancelling, then cancel again.",
+  ),
   "bank_combine_invalid": e(
     "Those payments cannot be recorded together on this line as given.",
     "Name each payment once, each in the line's currency and direction (received payments for money in, sent ones for money out).",

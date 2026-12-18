@@ -13874,6 +13874,12 @@ export const META_BILLING_TRIAL_STARTS: TableDefinition = {
  * as issued. `last_icv` / `last_invoice_hash` are the chain head, advanced only under a row lock in the
  * transaction that stores the document they chain to, so one unit has exactly one chain however many
  * invoices are issued at once. At most one active unit per tenant.
+ *
+ * An Egyptian unit (jurisdiction `EG`, ADR-0545) is the taxpayer's ERP system registered with ETA: its
+ * OAuth client id and secret (and, when the signing key is on a token, the signing service's address
+ * and credential) are sealed in `production_token_sealed` — the credential the unit uses in production,
+ * as a ZATCA unit's production CSID is — a software signing key in `private_key_sealed`, and the
+ * signing certificate in `certificate`. ETA keeps no hash chain, so the chain head never moves.
  */
 export const META_EINVOICE_UNITS: TableDefinition = {
   schema: "meta",
@@ -13881,7 +13887,7 @@ export const META_EINVOICE_UNITS: TableDefinition = {
   columns: [
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
     { name: "unit_id", type: "TEXT", notNull: true, check: "unit_id ~ '^[a-z0-9][a-z0-9-]{0,62}$'" },
-    { name: "jurisdiction", type: "TEXT", notNull: true, check: "jurisdiction IN ('SA', 'AE')" },
+    { name: "jurisdiction", type: "TEXT", notNull: true, check: "jurisdiction IN ('SA', 'AE', 'EG')" },
     {
       name: "environment",
       type: "TEXT",
@@ -13959,13 +13965,14 @@ export const META_EINVOICE_DOCUMENTS: TableDefinition = {
       name: "document_kind",
       type: "TEXT",
       notNull: true,
-      check: "document_kind IN ('zatca_standard', 'zatca_simplified', 'pint_ae')",
+      check: "document_kind IN ('zatca_standard', 'zatca_simplified', 'pint_ae', 'eta')",
     },
     {
       name: "document_type",
       type: "TEXT",
       notNull: true,
-      // `debit_note` since ADR-0539. A widening, so the reconciler plans it on a populated table
+      // `debit_note` since ADR-0539 (ZATCA type 383) and ADR-0545 (ETA type D), both from
+      // `Invoice.document_type`. A widening, so the reconciler plans it on a populated table
       // (ADR-0363) and an existing deployment needs no manual SQL.
       check: "document_type IN ('invoice', 'credit_note', 'debit_note')",
     },
@@ -13980,7 +13987,7 @@ export const META_EINVOICE_DOCUMENTS: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check: "status IN ('pending', 'cleared', 'reported', 'accepted', 'rejected')",
+      check: "status IN ('pending', 'cleared', 'reported', 'accepted', 'rejected', 'submitted', 'valid', 'cancelled')",
     },
     {
       name: "messages",
@@ -13996,6 +14003,12 @@ export const META_EINVOICE_DOCUMENTS: TableDefinition = {
     { name: "decided_at", type: "TIMESTAMPTZ" },
     { name: "created_by", type: "TEXT", check: "char_length(created_by) BETWEEN 1 AND 200" },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    // What ETA assigned an Egyptian document when it accepted it for validation (ADR-0545): its UUID
+    // (26 characters), the long ID a printout and the public share link carry, and the submission it
+    // arrived in. Null until ETA has accepted the document, and for every other jurisdiction.
+    { name: "authority_uuid", type: "TEXT", check: "authority_uuid ~ '^[A-Za-z0-9]{1,64}$'" },
+    { name: "authority_long_id", type: "TEXT", check: "authority_long_id ~ '^[A-Za-z0-9]{1,100}$'" },
+    { name: "submission_id", type: "TEXT", check: "submission_id ~ '^[A-Za-z0-9]{1,64}$'" },
   ],
   primaryKey: ["tenant_id", "document_id"],
   indexes: [
@@ -14009,7 +14022,9 @@ export const META_EINVOICE_DOCUMENTS: TableDefinition = {
       name: "uq_einvoice_documents_live_source",
       columns: ["tenant_id", "source_id"],
       unique: true,
-      where: "status <> 'rejected'",
+      // A cancelled Egyptian document frees its invoice as a rejected one does (ADR-0545): ETA's
+      // remedy for wrong buyer or invoice details is to cancel, correct and issue again.
+      where: "status NOT IN ('rejected', 'cancelled')",
     },
     { name: "idx_einvoice_documents_pending", columns: ["tenant_id", "created_at"], where: "status = 'pending'" },
   ],

@@ -30,7 +30,8 @@ const UNIT_COLUMNS =
 const DOCUMENT_COLUMNS =
   "tenant_id, document_id, unit_id, source_id, source_number, document_kind, document_type, icv, document_uuid," +
   " previous_invoice_hash, invoice_hash, document_xml, authority_xml, qr, status, messages, attempts," +
-  " last_attempt_at, last_failure, report_deadline_at, decided_at, created_by, created_at";
+  " last_attempt_at, last_failure, report_deadline_at, decided_at, created_by, created_at, authority_uuid," +
+  " authority_long_id, submission_id";
 
 interface EinvoiceUnitRow {
   readonly tenant_id: unknown;
@@ -76,6 +77,9 @@ interface EinvoiceDocumentRow {
   readonly decided_at: unknown;
   readonly created_by: unknown;
   readonly created_at: unknown;
+  readonly authority_uuid: unknown;
+  readonly authority_long_id: unknown;
+  readonly submission_id: unknown;
 }
 
 /** A stored row this binary cannot read, named by the field and never by a value. */
@@ -171,8 +175,19 @@ function rowToDocument(row: EinvoiceDocumentRow): EinvoiceDocument {
     decidedAt: optionalInstant("decided_at", row.decided_at),
     createdBy: optionalText(row.created_by),
     createdAt: requireIsoInstant(row.created_at, "created_at"),
+    authorityUuid: optionalText(row.authority_uuid),
+    authorityLongId: optionalText(row.authority_long_id),
+    submissionId: optionalText(row.submission_id),
   };
 }
+
+/**
+ * The statuses in which a document is no longer the invoice's e-invoice: an authority's refusal, and an
+ * Egyptian document its issuer cancelled (ADR-0545). The partial unique index on (tenant, source) is
+ * declared over the same set, so the store and the catalog cannot disagree about which row is live.
+ */
+export const EINVOICE_DEAD_STATUSES: readonly EinvoiceDocumentStatus[] = ["rejected", "cancelled"];
+const LIVE = `status NOT IN (${EINVOICE_DEAD_STATUSES.map((s) => `'${s}'`).join(", ")})`;
 
 /** What creating a unit writes. The chain starts at its genesis head, which the catalog defaults. */
 export interface EinvoiceUnitInsert {
@@ -248,6 +263,13 @@ export interface EinvoiceGuardFacts {
 }
 
 /** What the service needs of a store, so its tests can hold the rows in memory. */
+/** What ETA answered when it accepted a document for validation (ADR-0545). */
+export interface EtaAcceptance {
+  readonly authorityUuid: string;
+  readonly authorityLongId: string | null;
+  readonly submissionId: string | null;
+}
+
 export type EinvoiceStorePort = Pick<
   PostgresEinvoiceStore,
   | "createUnit"
@@ -261,6 +283,8 @@ export type EinvoiceStorePort = Pick<
   | "documentById"
   | "pendingDocuments"
   | "recordOutcome"
+  | "recordEtaAcceptance"
+  | "documentsAwaitingValidation"
 >;
 
 /**
@@ -450,7 +474,7 @@ export class PostgresEinvoiceStore {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const result = await tx.query<EinvoiceDocumentRow>(
         `SELECT ${DOCUMENT_COLUMNS} FROM ${this.documents}` +
-          ` WHERE tenant_id = $1 AND source_id = $2 AND status <> 'rejected'`,
+          ` WHERE tenant_id = $1 AND source_id = $2 AND ${LIVE}`,
         [tenantId, sourceId],
       );
       const row = result.rows[0];
@@ -498,13 +522,21 @@ export class PostgresEinvoiceStore {
    * document cannot both decide it, and a decided document is never re-decided; `null` means it was no
    * longer pending.
    */
-  async recordOutcome(tenantId: string, documentId: string, outcome: EinvoiceOutcome): Promise<EinvoiceDocument | null> {
+  async recordOutcome(
+    tenantId: string,
+    documentId: string,
+    outcome: EinvoiceOutcome,
+    from: EinvoiceDocumentStatus = "pending",
+  ): Promise<EinvoiceDocument | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
+      // `from` is the status the caller read: `pending` for a submission, `submitted` for an Egyptian
+      // document's validation result, `valid` for its cancellation (ADR-0545). A document that moved
+      // since is not re-decided. A status that is still undecided keeps `decided_at` empty.
       const result = await tx.query<EinvoiceDocumentRow>(
         `UPDATE ${this.documents} SET status = $3, messages = $4::jsonb, authority_xml = COALESCE($5, authority_xml),` +
           ` qr = COALESCE($6, qr), last_failure = $7, attempts = attempts + 1, last_attempt_at = now(),` +
-          ` decided_at = CASE WHEN $3 = 'pending' THEN NULL ELSE now() END` +
-          ` WHERE tenant_id = $1 AND document_id = $2 AND status = 'pending' RETURNING ${DOCUMENT_COLUMNS}`,
+          ` decided_at = CASE WHEN $3 IN ('pending', 'submitted') THEN NULL ELSE now() END` +
+          ` WHERE tenant_id = $1 AND document_id = $2 AND status = $8 RETURNING ${DOCUMENT_COLUMNS}`,
         [
           tenantId,
           documentId,
@@ -513,11 +545,45 @@ export class PostgresEinvoiceStore {
           outcome.authorityXml,
           outcome.qr,
           outcome.lastFailure,
+          from,
         ],
       );
       const row = result.rows[0];
       return row === undefined ? null : rowToDocument(row);
     });
+  }
+
+  /**
+   * Records that ETA accepted a pending Egyptian document for validation (ADR-0545): its UUID, long ID
+   * and submission ID, and the status `submitted`. Guarded on `pending` as {@link recordOutcome} is.
+   */
+  async recordEtaAcceptance(
+    tenantId: string,
+    documentId: string,
+    accepted: EtaAcceptance,
+  ): Promise<EinvoiceDocument | null> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const result = await tx.query<EinvoiceDocumentRow>(
+        `UPDATE ${this.documents} SET status = 'submitted', authority_uuid = $3, authority_long_id = $4,` +
+          ` submission_id = $5, last_failure = NULL, attempts = attempts + 1, last_attempt_at = now()` +
+          ` WHERE tenant_id = $1 AND document_id = $2 AND status = 'pending' RETURNING ${DOCUMENT_COLUMNS}`,
+        [tenantId, documentId, accepted.authorityUuid, accepted.authorityLongId, accepted.submissionId],
+      );
+      const row = result.rows[0];
+      return row === undefined ? null : rowToDocument(row);
+    });
+  }
+
+  /** The tenant's Egyptian documents ETA is still validating, oldest first (ADR-0545). */
+  async documentsAwaitingValidation(tenantId: string, limit: number): Promise<readonly EinvoiceDocument[]> {
+    const result = await withTenantContext(this.conn, tenantId, (tx) =>
+      tx.query<EinvoiceDocumentRow>(
+        `SELECT ${DOCUMENT_COLUMNS} FROM ${this.documents} WHERE tenant_id = $1 AND status = 'submitted'` +
+          ` ORDER BY created_at ASC, document_id ASC LIMIT $2`,
+        [tenantId, limit],
+      ),
+    );
+    return readRows(result.rows, rowToDocument, (r) => textIdentity(r, "document_id"), this.onUnreadable);
   }
 
   /**
@@ -536,7 +602,7 @@ export class PostgresEinvoiceStore {
       if (sourceId === null) return { activeUnit: unit.rows.length > 0, live: null };
       const doc = await c.query<{ readonly document_id: unknown; readonly document_kind: unknown; readonly status: unknown }>(
         `SELECT document_id, document_kind, status FROM ${this.documents}` +
-          ` WHERE tenant_id = $1 AND source_id = $2 AND status <> 'rejected'`,
+          ` WHERE tenant_id = $1 AND source_id = $2 AND ${LIVE}`,
         [tenantId, sourceId],
       );
       const row = doc.rows[0];

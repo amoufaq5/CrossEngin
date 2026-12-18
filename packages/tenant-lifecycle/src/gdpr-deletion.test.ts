@@ -43,6 +43,8 @@ describe("constants", () => {
     // ADR-0538: the two e-invoice retentions are named per jurisdiction, never as one Gulf period.
     expect(RETENTION_OBLIGATIONS).toContain("ksa_vat_einvoices_6y");
     expect(RETENTION_OBLIGATIONS).toContain("uae_tax_records_5y");
+    // ADR-0545: Egypt's, under Law 206 of 2020 Art. 38.
+    expect(RETENTION_OBLIGATIONS).toContain("egy_tax_records_5y");
   });
 
   it("DELETION_REQUEST_STATUSES has 6 entries", () => {

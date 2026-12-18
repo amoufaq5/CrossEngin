@@ -36,6 +36,7 @@ import {
   type FetchLike,
   type SubmissionAnswer,
 } from "./einvoice-clients.js";
+import { EtaFlow, type EtaSigner } from "./einvoice-eta.js";
 import { EinvoiceRefused, mapEinvoiceDocument, type EinvoiceSourceRecords } from "./einvoice-mapping.js";
 import {
   EINVOICE_CERTIFICATE_WARN_DAYS,
@@ -75,6 +76,10 @@ export interface EinvoiceServiceDeps {
   readonly aspTransport?: (unit: EinvoiceUnit) => AspTransport;
   /** Told once per document the authority rejected, so the tenant's administrators can be notified. */
   readonly onRejected?: (doc: EinvoiceDocument) => void;
+  /** Egypt (ADR-0545): a signer override (tests) and how long an issue waits for ETA's validation. */
+  readonly etaSignerFor?: (unit: EinvoiceUnit) => EtaSigner;
+  readonly etaValidationPolls?: number;
+  readonly etaValidationPollDelayMs?: number;
 }
 
 export interface IssueRequest {
@@ -126,9 +131,21 @@ export function qrModuleRows(qr: string): readonly string[] {
 
 export class EinvoiceService {
   private readonly now: () => Date;
+  /** Egypt's issue, submission, validation and cancellation (ADR-0545). */
+  readonly eta: EtaFlow;
 
   constructor(private readonly deps: EinvoiceServiceDeps) {
     this.now = deps.now ?? (() => new Date());
+    this.eta = new EtaFlow({
+      store: deps.store,
+      secret: deps.secret,
+      fetch: deps.fetch,
+      now: this.now,
+      ...(deps.onRejected !== undefined ? { onRejected: deps.onRejected } : {}),
+      ...(deps.etaSignerFor !== undefined ? { signerFor: deps.etaSignerFor } : {}),
+      ...(deps.etaValidationPolls !== undefined ? { validationPolls: deps.etaValidationPolls } : {}),
+      ...(deps.etaValidationPollDelayMs !== undefined ? { validationPollDelayMs: deps.etaValidationPollDelayMs } : {}),
+    });
   }
 
   private open(unit: EinvoiceUnit, field: "private_key" | "compliance_token" | "production_token" | "asp_credentials", sealed: string | null): string {
@@ -152,6 +169,7 @@ export class EinvoiceService {
     if (unit === null) {
       throw new EinvoiceRefused(409, "einvoice_unit_absent", "this workspace has no active e-invoicing unit; onboard one first");
     }
+    if (unit.jurisdiction === "EG") return this.eta.issue({ ...req, unit });
     const mapped = mapEinvoiceDocument(unit.jurisdiction, req.records);
     const number = String(req.records.invoice["invoice_number"]);
     const at = req.records.at;
@@ -250,7 +268,14 @@ export class EinvoiceService {
   }
 
   /** Submits one pending document to its authority and records what came back. */
-  async submit(doc: EinvoiceDocument): Promise<EinvoiceDocument> {
+  async submit(doc: EinvoiceDocument, opts: { readonly awaitValidation?: boolean } = {}): Promise<EinvoiceDocument> {
+    if (doc.documentKind === "eta") {
+      if (doc.status !== "pending" && doc.status !== "submitted") return doc;
+      const etaUnit = await this.deps.store.getUnit(doc.tenantId, doc.unitId);
+      if (etaUnit === null) throw new Error(`the unit ${doc.unitId} of document ${doc.documentId} does not exist`);
+      if (opts.awaitValidation === true) return doc.status === "pending" ? this.eta.submitAndSettle(etaUnit, doc) : this.eta.refresh(etaUnit, doc);
+      return doc.status === "pending" ? this.eta.submit(etaUnit, doc) : this.eta.refresh(etaUnit, doc);
+    }
     if (doc.status !== "pending") return doc;
     const unit = await this.deps.store.getUnit(doc.tenantId, doc.unitId);
     if (unit === null) throw new Error(`the unit ${doc.unitId} of document ${doc.documentId} does not exist`);
@@ -312,7 +337,14 @@ export class EinvoiceService {
       byStatus[after.status] = (byStatus[after.status] ?? 0) + 1;
       if (after.status === "pending" && after.reportDeadlineAt !== null && Date.parse(after.reportDeadlineAt) < nowMs) overdue += 1;
     }
-    return { examined: pending.length, byStatus, overdue };
+    // Egyptian documents ETA is still validating (ADR-0545): one status read each, so a document whose
+    // issue answered 202 is decided by the next run even if nobody asks again.
+    const awaiting = await this.deps.store.documentsAwaitingValidation(tenantId, EINVOICE_SUBMIT_BATCH);
+    for (const doc of awaiting) {
+      const after = await this.submit(doc);
+      byStatus[after.status] = (byStatus[after.status] ?? 0) + 1;
+    }
+    return { examined: pending.length + awaiting.length, byStatus, overdue };
   }
 
   // ── Onboarding ───────────────────────────────────────────────────────────────────────────────────

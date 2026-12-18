@@ -248,6 +248,30 @@ export type InventorySettings = z.infer<typeof InventorySettingsSchema>;
  * e-invoicing on; the jurisdiction comes from that unit, never from here, so a setting cannot claim
  * a registration the tenant does not hold.
  */
+/**
+ * An Egyptian issuer (ADR-0545): the nine-digit tax registration number (RIN) ETA knows the taxpayer
+ * by, the activity code its documents are issued under, and the branch and address of the issuing
+ * branch as registered with ETA. Kept apart from the Saudi/UAE fields because none of them fits: a RIN
+ * is nine digits where `vatNumber` is fifteen, and an Egyptian address has a governorate, not a district
+ * or an emirate.
+ */
+export const EtaIssuerSettingsSchema = z
+  .object({
+    registrationNumber: z.string().regex(/^[0-9]{9}$/),
+    activityCode: z.string().regex(/^[0-9]{4}$/),
+    branchId: z.string().min(1).max(20),
+    governorate: z.string().min(1).max(100),
+    regionCity: z.string().min(1).max(100),
+    street: z.string().min(1).max(200),
+    buildingNumber: z.string().min(1).max(100),
+    postalCode: z.string().min(1).max(30).optional(),
+    floor: z.string().min(1).max(100).optional(),
+    room: z.string().min(1).max(100).optional(),
+  })
+  .strict();
+
+export type EtaIssuerSettings = z.infer<typeof EtaIssuerSettingsSchema>;
+
 export const EinvoicingSettingsSchema = z
   .object({
     /** The registered name (IBT-027). Defaults to `company.legalName`, then `company.name`. */
@@ -268,6 +292,8 @@ export const EinvoicingSettingsSchema = z
     emirate: z.enum(["AUH", "DXB", "SHJ", "AJM", "UAQ", "RAK", "FUJ"]).optional(),
     /** The seller's IBAN, stated on a UAE invoice paid by credit transfer (IBT-084). */
     iban: z.string().regex(/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/).optional(),
+    /** The issuer an Egyptian e-document states (ADR-0545). */
+    eta: EtaIssuerSettingsSchema.optional(),
   })
   .strict();
 

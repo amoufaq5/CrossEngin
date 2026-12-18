@@ -31,6 +31,10 @@ export const RETENTION_OBLIGATIONS = [
   "ksa_vat_einvoices_6y",
   // UAE: the Tax Procedures Law and its Executive Regulation keep tax records for five years.
   "uae_tax_records_5y",
+  // Egypt (ADR-0545): the Unified Tax Procedures Law No. 206 of 2020, Article 38, keeps records,
+  // books and documents, invoice copies included, for five years following the tax period the return
+  // covers; Article 37 keeps a cancelled invoice and its copies too, so a cancelled ETA document stays.
+  "egy_tax_records_5y",
   "none",
 ] as const;
 export type RetentionObligation = (typeof RETENTION_OBLIGATIONS)[number];

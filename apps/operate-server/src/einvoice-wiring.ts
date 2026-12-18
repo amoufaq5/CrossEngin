@@ -84,7 +84,7 @@ export function buildEinvoicing(input: {
   }
   log.info(
     "[einvoicing] on: invoices of a tenant with an active unit are sent only once their e-invoice allows it; " +
-      "onboard a unit with 'operate-server einvoice onboard-zatca' (Saudi Arabia) or 'register-asp' (UAE)",
+      "onboard a unit with 'operate-server einvoice onboard-zatca' (Saudi Arabia), 'register-asp' (UAE) or 'onboard-eta' (Egypt)",
   );
   return {
     service,

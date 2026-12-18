@@ -2,6 +2,7 @@ import { createNodePgConnection, parsePgEnvConfig, type PgConnection } from "@cr
 import { PostgresSettingsStore } from "@crossengin/operate-runtime-pg";
 
 import type { FetchLike } from "./einvoice-clients.js";
+import { etaOnboardCommand, etaOnboardHelpText } from "./einvoice-eta-command.js";
 import { EinvoiceRefused } from "./einvoice-mapping.js";
 import {
   EINVOICE_CERTIFICATE_WARN_DAYS,
@@ -19,6 +20,7 @@ import { PostgresEinvoiceStore } from "./einvoice-store.js";
  *   onboard-zatca   key, CSR, compliance CSID (OTP from ZATCA_OTP), compliance checks, production CSID
  *   register-asp    a UAE unit: the ASP's endpoint, with its token from EINVOICE_ASP_TOKEN
  *   renew-zatca     a renewed production CSID for the active Saudi unit (OTP from ZATCA_OTP), ADR-0539
+ *   onboard-eta     an Egyptian unit: ETA client credentials and a signer, checked (einvoice-eta-command.ts)
  *   status          the tenant's active unit, its chain head and when its certificate expires
  *   submit-pending  submit the tenant's pending documents now, as the scheduled job would
  *
@@ -163,9 +165,11 @@ export interface EinvoiceCommandIo {
 
 export async function einvoiceCommand(argv: readonly string[], io: EinvoiceCommandIo): Promise<number> {
   if (argv[0] === undefined || argv[0] === "--help" || argv[0] === "help") {
-    io.stdout(einvoiceHelpText);
+    io.stdout(`${einvoiceHelpText}\n${etaOnboardHelpText}`);
     return 0;
   }
+  // Egypt (ADR-0545): its own parser, because ETA's onboarding takes other facts than ZATCA's.
+  if (argv[0] === "onboard-eta") return etaOnboardCommand(argv, io);
   let opts: EinvoiceCommandOptions;
   try {
     opts = parseEinvoiceArgs(argv);

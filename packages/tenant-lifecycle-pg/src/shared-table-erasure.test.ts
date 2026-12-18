@@ -1498,6 +1498,7 @@ describe("the two retention sets", () => {
             zatca_standard: "ksa_vat_einvoices_6y",
             zatca_simplified: "ksa_vat_einvoices_6y",
             pint_ae: "uae_tax_records_5y",
+            eta: "egy_tax_records_5y",
           },
         },
       },
@@ -1715,6 +1716,27 @@ describe("the statutory census", () => {
     expect(out.statutoryRetained).toEqual([
       { table: "meta.einvoice_documents", obligation: "uae_tax_records_5y" },
     ]);
+  });
+
+  it("names the Egyptian rule for a tenant whose e-invoices are ETA documents, cancelled ones included (ADR-0545)", async () => {
+    const { out } = await erase({
+      rows: { "meta.operate_entity_records": 7 },
+      obligationValues: { "meta.einvoice_documents": ["eta"] },
+    });
+    expect(out.statutoryRetained).toEqual([
+      { table: "meta.einvoice_documents", obligation: "egy_tax_records_5y" },
+    ]);
+  });
+
+  it("names the Saudi and the Egyptian rule together for a tenant holding both kinds", async () => {
+    const { out } = await erase({
+      rows: { "meta.operate_entity_records": 7 },
+      obligationValues: { "meta.einvoice_documents": ["eta", "zatca_standard"] },
+    });
+    expect(sharedTableRetention(out)).toEqual({
+      obligations: ["egy_tax_records_5y", "ksa_vat_einvoices_6y"],
+      dataReference: "meta.einvoice_documents",
+    });
   });
 
   it("names both rules, and the table once, for a tenant holding documents of both", async () => {

@@ -79,8 +79,9 @@ export type MappedDocument =
       readonly input: Omit<PintAeInput, "uuid">;
     };
 
-const JURISDICTION_CURRENCY: Readonly<Record<EinvoiceJurisdiction, string>> = { SA: "SAR", AE: "AED" };
-const JURISDICTION_OFFSET_HOURS: Readonly<Record<EinvoiceJurisdiction, number>> = { SA: 3, AE: 4 };
+const JURISDICTION_CURRENCY: Readonly<Record<EinvoiceJurisdiction, string>> = { SA: "SAR", AE: "AED", EG: "EGP" };
+// Egypt observes daylight saving, so its documents are timed in UTC by `einvoice-eta-mapping.ts`.
+const JURISDICTION_OFFSET_HOURS: Readonly<Record<EinvoiceJurisdiction, number>> = { SA: 3, AE: 4, EG: 2 };
 
 function str(r: Rec | null | undefined, field: string): string | null {
   const v = r?.[field];
@@ -189,6 +190,7 @@ function decToCents(d: Dec): bigint {
 }
 
 export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records: EinvoiceSourceRecords): MappedDocument {
+  if (jurisdiction === "EG") throw new Error("an Egyptian document is mapped by einvoice-eta-mapping.ts (ADR-0545)");
   const inv = records.invoice;
   const number = str(inv, "invoice_number");
   const issueDate = str(inv, "issue_date");

@@ -208,7 +208,7 @@ export const STATUTORY_RETENTION_TABLES: readonly StatutoryRetentionRule[] = Obj
   // The tenant's issued e-invoices (ADR-0530, ADR-0531, ADR-0538): what was signed and submitted, and
   // what the authority cleared. Saudi Arabia keeps a tax invoice for six years in the structured form
   // the e-invoicing regulations prescribe — a PDF of it does not satisfy the rule — and the UAE keeps
-  // tax records for five, so the document itself is the record and nothing else could stand in for it.
+  // tax records for five, and Egypt for five after the tax period (ADR-0545), so the document itself is the record and nothing else could stand in for it.
   //
   // The whole table, rejected documents included, and that is the narrowest set that survives the
   // chain: a rejected Saudi document keeps its ICV and its hash is the next document's previous-invoice
@@ -230,6 +230,9 @@ export const STATUTORY_RETENTION_TABLES: readonly StatutoryRetentionRule[] = Obj
         zatca_standard: "ksa_vat_einvoices_6y" as const,
         zatca_simplified: "ksa_vat_einvoices_6y" as const,
         pint_ae: "uae_tax_records_5y" as const,
+        // Egypt (ADR-0545): Law 206 of 2020 Art. 38, five years after the tax period; Art. 37 keeps
+        // a cancelled document, so `cancelled` rows are retained like the rest.
+        eta: "egy_tax_records_5y" as const,
       }),
     }),
   }),

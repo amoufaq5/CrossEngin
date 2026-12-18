@@ -25,6 +25,17 @@ export const TAX_CODE_ENTITY: Entity = {
     // authority's exemption reason code (e.g. VATEX-SA-32).
     { name: "vat_category", type: { kind: "enum", values: ["S", "Z", "E", "O", "AE"] } },
     { name: "exemption_code", type: { kind: "text", maxLength: 40 } },
+    // The tax type and subtype an Egyptian e-document states for this code (ADR-0545): T1 VAT with
+    // V001..V010, T4 withholding with W001..W016. Absent on a positive-rate VAT code reads T1/V009
+    // (general sales); a withholding or zero-rate code must name its subtype.
+    {
+      name: "eta_tax_type",
+      type: {
+        kind: "enum",
+        values: ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12", "T13", "T14", "T15", "T16", "T17", "T18", "T19", "T20"],
+      },
+    },
+    { name: "eta_tax_subtype", type: { kind: "text", maxLength: 10 } },
     { name: "is_active", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: true } },
   ],
   indexes: [{ fields: ["kind", "is_active"] }],

@@ -236,9 +236,10 @@ describe("entitySchemas over the real erp-core pack", () => {
     // 452 and 668 until ADR-0522 added ten inventory fields; 462 and 678 until ADR-0529's
     // `ExchangeRate.basis`; 476 and 692 since ADR-0530 added the thirteen e-invoicing fields (nine on
     // Account, two on InvoiceLine, two on TaxCode); 477 and 693 since ADR-0539's
-    // `Invoice.debit_note_of`.
-    expect(own).toBe(477);
-    expect(resolved).toBe(693);
+    // `Invoice.debit_note_of`; 483 and 699 since ADR-0545 added the six ETA fields
+    // (one on Account, three on InvoiceLine, two on TaxCode).
+    expect(own).toBe(483);
+    expect(resolved).toBe(699);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });

@@ -53,6 +53,8 @@ export const ACCOUNT_ENTITY: Entity = {
     { name: "city", type: { kind: "text", maxLength: 127 } },
     { name: "postal_code", type: { kind: "text", maxLength: 10 } },
     { name: "emirate", type: { kind: "enum", values: ["AUH", "DXB", "SHJ", "AJM", "UAQ", "RAK", "FUJ"] } },
+    // An Egyptian e-document states the receiver's governorate beside the region/city (ADR-0545).
+    { name: "governorate", type: { kind: "text", maxLength: 100 } },
   ],
   indexes: [{ fields: ["status"] }, { fields: ["name"] }],
 };
@@ -213,6 +215,11 @@ export const INVOICE_LINE_ENTITY: Entity = {
     // accounting code (PINT AE ibr-184-ae / ibr-185-ae).
     { name: "item_type", type: { kind: "enum", values: ["goods", "services"] } },
     { name: "classification_code", type: { kind: "text", maxLength: 20 } },
+    // An Egyptian e-document codes every line (ADR-0545): GS1 (a GTIN/GPC brick) or EGS (the
+    // taxpayer's own code registered with ETA, `EG-<RIN>-<code>`), and ETA's unit-of-measure code.
+    { name: "item_code_type", type: { kind: "enum", values: ["GS1", "EGS"] } },
+    { name: "item_code", type: { kind: "text", maxLength: 100 } },
+    { name: "unit_type", type: { kind: "text", maxLength: 10 } },
     {
       name: "line_total",
       type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 },
