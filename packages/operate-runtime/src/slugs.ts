@@ -21,10 +21,11 @@ function kebabOf(entityName: string): string {
  * `JournalEntry` → `journal-entries`, `BillOfMaterials` → `bills-of-materials` (an `-of-` phrase
  * pluralises its head noun, so a name that is already plural after `of` is not pluralised twice).
  *
- * Irregular plurals (`person` → `people`) are deliberately not attempted: a table of them would be a
- * guess about which English the next entity name is in, while the regular rules are what every one of
- * the 92 entity names across the seven packs needs. A name they render oddly still gets one stable
- * slug, which is the property a route needs.
+ * Irregular plurals follow the kernel's table since ADR-0560 (`ContactPerson` → `contact-people`,
+ * `Equipment` → `equipment`). The table holds only words the regular rules would have pluralised by
+ * appending `s`, so the one path such an entity was ever served at is its name plus `s`, and
+ * {@link resourceSlugAlias} keeps serving that as a deprecated alias. No built-in pack's entity is
+ * named by one of those words, so no shipped path moved.
  *
  * It used to append `s` and nothing else, which served five collections under a misspelled path
  * (`/v1/currencys`, `/v1/journal-entrys`, `/v1/opportunitys`, `/v1/bill-of-materialss`,
@@ -48,7 +49,8 @@ export function legacyResourceSlug(entityName: string): string {
 
 /**
  * The alias slug an entity is also served at, or `null` when its legacy spelling is its canonical
- * one (which is the case for all but five of the 92 pack entities).
+ * one (which is the case for all but five of the pack entities). An irregular plural (ADR-0560) has
+ * exactly one legacy spelling, its name plus `s`, which is why one alias is enough for it too.
  */
 export function resourceSlugAlias(entityName: string): string | null {
   const legacy = legacyResourceSlug(entityName);

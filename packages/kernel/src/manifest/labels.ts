@@ -64,15 +64,76 @@ export function entityWords(name: string): string {
 }
 
 /**
- * One English word made plural by the regular rules: `party` → `parties`, `tax` → `taxes`,
- * `order` → `orders`. Case is preserved (`Entry` → `Entries`). This is the one rule the route slugs
- * (`operate-runtime`'s `resourceSlug`, ADR-0546) and the English labels below share, so a collection
- * is spelled the same in its path and on the page. Irregular plurals are deliberately not attempted.
+ * One English word made plural by the regular rules alone: `party` → `parties`, `tax` → `taxes`,
+ * `order` → `orders`. Case is preserved (`Entry` → `Entries`).
  */
-export function pluralEnglishWord(word: string): string {
+export function regularEnglishPlural(word: string): string {
   if (/[^aeiouAEIOU][yY]$/.test(word)) return `${word.slice(0, -1)}${word.endsWith("Y") ? "IES" : "ies"}`;
   if (/(s|x|z|ch|sh)$/i.test(word)) return `${word}es`;
   return `${word}s`;
+}
+
+/**
+ * English words whose plural the regular rules get wrong, keyed by the lower-case singular (ADR-0560).
+ * An uncountable noun is its own plural.
+ *
+ * Every entry is a word the regular rules would have pluralised by appending `s` — never one ending
+ * in `y`, `s`, `x`, `z`, `ch` or `sh` — and that is a rule, not a taste: a collection's path comes
+ * from this table too, and the one spelling an entity named by such a word was ever served at before
+ * this table existed is then its name plus `s`, which `operate-runtime`'s `resourceSlugAlias` already
+ * serves as a deprecated alias of the new path (ADR-0546's mechanism). A word like `analysis` has
+ * been served at two earlier spellings (`analysiss` before ADR-0546, `analysises` since), and one
+ * alias cannot keep both working, so such words are deliberately left to the regular rules. No entity
+ * in any built-in pack is named by any of these words, so no shipped path moves.
+ */
+export const IRREGULAR_ENGLISH_PLURALS: Readonly<Record<string, string>> = Object.freeze({
+  person: "people",
+  child: "children",
+  man: "men",
+  woman: "women",
+  foot: "feet",
+  tooth: "teeth",
+  mouse: "mice",
+  goose: "geese",
+  datum: "data",
+  criterion: "criteria",
+  phenomenon: "phenomena",
+  leaf: "leaves",
+  half: "halves",
+  knife: "knives",
+  life: "lives",
+  shelf: "shelves",
+  wolf: "wolves",
+  sheep: "sheep",
+  deer: "deer",
+  aircraft: "aircraft",
+  equipment: "equipment",
+  information: "information",
+  staff: "staff",
+  personnel: "personnel",
+  software: "software",
+  hardware: "hardware",
+  feedback: "feedback",
+  furniture: "furniture",
+});
+
+/** `irregular` spelled in `word`'s case: `People` for `Person`, `PEOPLE` for `PERSON`. */
+function inCaseOf(word: string, irregular: string): string {
+  if (word.length > 1 && word === word.toUpperCase()) return irregular.toUpperCase();
+  const first = word[0];
+  return first !== undefined && first !== first.toLowerCase() ? irregular[0]!.toUpperCase() + irregular.slice(1) : irregular;
+}
+
+/**
+ * One English word made plural: an irregular word by {@link IRREGULAR_ENGLISH_PLURALS}
+ * (`person` → `people`), every other by the regular rules. This is the one rule the route slugs
+ * (`operate-runtime`'s `resourceSlug`, ADR-0546) and the English labels below share, so a collection
+ * is spelled the same in its path and on the page.
+ */
+export function pluralEnglishWord(word: string): string {
+  const lower = word.toLowerCase();
+  if (Object.hasOwn(IRREGULAR_ENGLISH_PLURALS, lower)) return inCaseOf(word, IRREGULAR_ENGLISH_PLURALS[lower]!);
+  return regularEnglishPlural(word);
 }
 
 /**

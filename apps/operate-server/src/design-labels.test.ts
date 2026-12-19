@@ -10,6 +10,7 @@ import {
   designLabelSpecLines,
   designParentLabelsOf,
   normalizeDesignI18n,
+  designLabelCollisions,
   type DesignParentLabels,
 } from "./design-labels.js";
 import { BUILTIN_PACK_NAMES, loadBuiltinPack } from "./manifest-source.js";
@@ -176,11 +177,13 @@ describe("normalizeDesignI18n", () => {
     return copy;
   }
 
-  it("completes English so the stored row still parses in JSONB's key order", () => {
-    // Found live: the example's one-key `en` beside an 18-key `ar` validated in the designer and was
-    // refused by every read of the stored row, because JSONB puts `ar` first and the schema checks
-    // every bundle against the first one.
-    expect(ManifestSchema.safeParse(asStored(DESIGN_EXAMPLE_MANIFEST)).success).toBe(false);
+  it("completes English, and the stored row parses in JSONB's key order with or without it", () => {
+    // Found live (ADR-0558): the example's one-key `en` beside an 18-key `ar` validated in the designer
+    // and was refused by every read of the stored row, because JSONB puts `ar` first and the schema
+    // checked every bundle against the first one. ADR-0560 made the schema compare against the declared
+    // default locale, so the un-normalized row reads back too: storage order decides nothing.
+    expect(ManifestSchema.safeParse(DESIGN_EXAMPLE_MANIFEST).success).toBe(true);
+    expect(ManifestSchema.safeParse(asStored(DESIGN_EXAMPLE_MANIFEST)).success).toBe(true);
     const normalized = normalizeDesignI18n(DESIGN_EXAMPLE_MANIFEST) as Raw;
     expect(ManifestSchema.safeParse(asStored(normalized)).success).toBe(true);
     const en = normalized.i18n.translations["en"]!;
@@ -248,5 +251,43 @@ describe("the spec and the letter test", () => {
     expect(ARABIC_LETTER.test("١٢٣")).toBe(false);
     expect(ARABIC_LETTER.test("،؟")).toBe(false);
     expect(ARABIC_LETTER.test("Status")).toBe(false);
+  });
+});
+
+describe("designLabelCollisions (ADR-0560)", () => {
+  const manifest = (translations: Record<string, Record<string, string>>): Record<string, unknown> => ({
+    entities: [
+      { name: "Visit", fields: [{ name: "start_at" }, { name: "end_at" }, { name: "note" }] },
+      { name: "Job", fields: [{ name: "start_at" }] },
+    ],
+    i18n: { translations },
+  });
+
+  it("names fields of one entity sharing a label, reading the entity-scoped key before the generic one", () => {
+    const found = designLabelCollisions(
+      manifest({
+        en: { "field.start_at": "Start", "entity.Visit.field.end_at": "start" },
+        ar: { "field.start_at": "البداية", "field.end_at": "النهاية", "entity.Visit.field.end_at": "البداية" },
+      }),
+    );
+    expect(found).toEqual([
+      { entity: "Visit", locale: "ar", label: "البداية", fields: ["end_at", "start_at"] },
+      { entity: "Visit", locale: "en", label: "Start", fields: ["end_at", "start_at"] },
+    ]);
+  });
+
+  it("counts no field the design does not label, and no pair across two entities", () => {
+    expect(designLabelCollisions(manifest({ ar: { "entity.Visit.field.start_at": "س", "entity.Job.field.start_at": "س" } }))).toEqual([]);
+    expect(designLabelCollisions(manifest({ en: {} }))).toEqual([]);
+  });
+
+  it("never throws on a manifest that is not shaped like one", () => {
+    expect(designLabelCollisions({})).toEqual([]);
+    expect(designLabelCollisions({ entities: "x", i18n: { translations: [] } })).toEqual([]);
+    expect(designLabelCollisions({ entities: [null, { name: 1 }], i18n: { translations: { ar: "x" } } })).toEqual([]);
+  });
+
+  it("finds none in the platform's own worked example", () => {
+    expect(designLabelCollisions(normalizeDesignI18n(DESIGN_EXAMPLE_MANIFEST))).toEqual([]);
   });
 });

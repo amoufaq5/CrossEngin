@@ -446,6 +446,29 @@ describe("design-review-routes — get", () => {
     expect((out.body["risk"] as RiskReportLike).counts.entities).toBe(2);
   });
 
+  it("names the fields a design labels identically, and says none with an empty list (ADR-0560)", async () => {
+    const { ctx, store } = makeCtx();
+    const plain = store.seed();
+    const clean = await call(ctx, "platform.designReviews.get", { params: { id: plain.id } });
+    expect(clean.body["labelCollisions"]).toEqual([]);
+    const colliding = store.seed({
+      manifest: {
+        entities: [{ name: "Visit", fields: [{ name: "start_at" }, { name: "end_at" }, { name: "notes" }] }],
+        i18n: {
+          translations: {
+            en: { "entity.Visit.field.start_at": "Start", "entity.Visit.field.end_at": "End" },
+            ar: { "entity.Visit.field.start_at": "الوقت", "field.end_at": "الوقت ", "field.notes": "ملاحظات" },
+          },
+        },
+      },
+    });
+    const out = await call(ctx, "platform.designReviews.get", { params: { id: colliding.id } });
+    expect(out.status).toBe(200);
+    expect(out.body["labelCollisions"]).toEqual([
+      { entity: "Visit", locale: "ar", label: "الوقت", fields: ["end_at", "start_at"] },
+    ]);
+  });
+
   it("404s a missing review", async () => {
     const { ctx } = makeCtx();
     const out = await call(ctx, "platform.designReviews.get", { params: { id: "aim_9999" } });
@@ -757,7 +780,7 @@ describe("design-review-routes — schema projection", () => {
     expect(review.id).toBe(seeded.id);
     expect(review.manifest).toEqual(MANIFEST);
     expect((out.body["risk"] as RiskReportLike).counts.entities).toBe(2);
-    expect(Object.keys(out.body).sort()).toEqual(["review", "risk", "schema"]);
+    expect(Object.keys(out.body).sort()).toEqual(["labelCollisions", "review", "risk", "schema"]);
   });
 
   it("shows the reviewer what a revision dropped from the proposal it revises (ADR-0493)", async () => {
@@ -788,7 +811,7 @@ describe("design-review-routes — schema projection", () => {
     const out = await call(ctx, "platform.designReviews.get", { params: { id: seeded.id } });
     expect(out.status).toBe(200);
     expect("schema" in out.body).toBe(false);
-    expect(Object.keys(out.body).sort()).toEqual(["review", "risk"]);
+    expect(Object.keys(out.body).sort()).toEqual(["labelCollisions", "review", "risk"]);
   });
 
   it("leaves the list untouched — no manifest, no schema, projector never called", async () => {
@@ -1017,7 +1040,7 @@ describe("design-review-routes — activation diff", () => {
     const out = await call(withDiff, "platform.designReviews.get", { params: { id: seeded.id } });
     expect(out.status).toBe(200);
     expect(out.body["diff"]).toBe(STUB_DIFF);
-    expect(Object.keys(out.body).sort()).toEqual(["diff", "review", "risk"]);
+    expect(Object.keys(out.body).sort()).toEqual(["diff", "labelCollisions", "review", "risk"]);
   });
 
   it("serves the real differ's section census in the response body", async () => {
@@ -1145,7 +1168,7 @@ describe("design-review-routes — activation diff", () => {
     const out = await call(withDiff, "platform.designReviews.get", { params: { id: seeded.id } });
     expect(out.status).toBe(200);
     expect("diff" in out.body).toBe(false);
-    expect(Object.keys(out.body).sort()).toEqual(["review", "risk"]);
+    expect(Object.keys(out.body).sort()).toEqual(["labelCollisions", "review", "risk"]);
     expect(differ.calls).toHaveLength(0);
   });
 
@@ -1223,7 +1246,7 @@ describe("design-review-routes — activation diff", () => {
     const seeded = store.seed();
     const out = await call(full, "platform.designReviews.get", { params: { id: seeded.id } });
     expect(out.status).toBe(200);
-    expect(Object.keys(out.body).sort()).toEqual(["diff", "review", "risk", "schema"]);
+    expect(Object.keys(out.body).sort()).toEqual(["diff", "labelCollisions", "review", "risk", "schema"]);
     expect(out.body["schema"]).toBe(STUB_VIEW);
     expect(out.body["diff"]).toBe(STUB_DIFF);
   });

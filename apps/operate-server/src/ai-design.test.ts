@@ -41,6 +41,7 @@ import {
   designManifest,
   designParentPackOf,
   ensureRolesInManifest,
+  graftedRoleLabel,
   extractJsonObject,
   normalizeGeneratedManifest,
   type DesignCompletionProvider,
@@ -2381,17 +2382,29 @@ describe("a design labels what it declares in Arabic (ADR-0558)", () => {
     // Roles merge by key with the overlay winning, so a bare graft replaced core's labelled role.
     expect(roles["erp_admin"]?.label).toEqual(core.roles?.["erp_admin"]?.label);
     expect(roles["erp_admin"]?.label["ar"]).toMatch(/[\u0621-\u064A]/);
-    // A role the parent does not declare is grafted bare, and the label rule excuses it.
-    expect(roles["platform_admin"]?.label).toEqual({ en: "platform_admin" });
+    // A role the parent does not declare is grafted with a server-written label (ADR-0560), and the
+    // label rule excuses it because the model did not write it.
+    expect(roles["platform_admin"]?.label).toEqual({ en: "Platform Administrator", ar: "مسؤول المنصة" });
+    const translations = (r.manifest?.["i18n"] as { translations: Record<string, Record<string, string>> }).translations;
+    expect(translations["ar"]?.["role.platform_admin.description"]).toMatch(/[\u0621-\u064A]/);
+    expect(translations["en"]?.["role.platform_admin.description"]).toBe("Deployment operator role (auto-granted).");
+    // The parent's labelled role is taken whole; no description is added for it.
+    expect(translations["ar"]?.["role.erp_admin.description"]).toBeUndefined();
   });
 
   it("keeps the bare graft when no parent roles are given", () => {
     const grafted = ensureRolesInManifest({ entities: [] }, ["erp_admin"]) as { roles: Record<string, unknown> };
     expect(grafted.roles["erp_admin"]).toEqual({
       name: "erp_admin",
-      label: { en: "erp_admin" },
+      label: { en: "ERP Administrator", ar: "مدير نظام تخطيط الموارد" },
       description: "Deployment operator role (auto-granted).",
     });
+    // A design with no i18n section gains none.
+    expect((grafted as Record<string, unknown>)["i18n"]).toBeUndefined();
+  });
+
+  it("labels an unfamiliar grafted role in Arabic with its identifier (ADR-0560)", () => {
+    expect(graftedRoleLabel("ops_lead")).toEqual({ en: "Ops Lead", ar: "مشغّل النشر (ops_lead)" });
   });
 
   it("tells a revision to keep and extend the labels", async () => {

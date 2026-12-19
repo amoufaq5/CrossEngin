@@ -4,6 +4,8 @@ import {
   derivedEnglishLabel,
   entityPluralWords,
   pluralEnglishWord,
+  IRREGULAR_ENGLISH_PLURALS,
+  regularEnglishPlural,
   fieldLabelKeys,
   manifestLabel,
   manifestLabelKeys,
@@ -59,6 +61,28 @@ describe("label keys", () => {
     expect(entityPluralWords("Payday")).toBe("Paydays");
     expect(pluralEnglishWord("tax")).toBe("taxes");
     expect(pluralEnglishWord("Batch")).toBe("Batches");
+  });
+});
+
+describe("irregular plurals (ADR-0560)", () => {
+  it("pluralise an irregular word in its own case, and leave every other word to the regular rules", () => {
+    expect(pluralEnglishWord("person")).toBe("people");
+    expect(pluralEnglishWord("Person")).toBe("People");
+    expect(pluralEnglishWord("PERSON")).toBe("PEOPLE");
+    expect(pluralEnglishWord("Equipment")).toBe("Equipment");
+    expect(entityPluralWords("ContactPerson")).toBe("Contact People");
+    expect(entityPluralWords("ShelfLife")).toBe("Shelf Lives");
+    expect(entityPluralWords("Personnel")).toBe("Personnel");
+    expect(pluralEnglishWord("Salesperson")).toBe("Salespersons");
+    expect(pluralEnglishWord("constructor")).toBe("constructors");
+  });
+
+  it("hold only words whose one earlier spelling is the name plus `s`, which the deprecated alias serves", () => {
+    for (const [singular, plural] of Object.entries(IRREGULAR_ENGLISH_PLURALS)) {
+      expect(singular, singular).toMatch(/^[a-z]+$/);
+      expect(plural, singular).toMatch(/^[a-z]+$/);
+      expect(regularEnglishPlural(singular), singular).toBe(`${singular}s`);
+    }
   });
 });
 

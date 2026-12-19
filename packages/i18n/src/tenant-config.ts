@@ -8,7 +8,7 @@ import {
   type Direction,
 } from "./locales.js";
 import { CalendarConfigSchema, NumberingSystemSchema } from "./calendar.js";
-import { TranslationBundleSchema } from "./bundle.js";
+import { TranslationBundleShapeSchema, translationKeyGapMessage, translationKeyGaps } from "./bundle.js";
 
 export const TenantI18nConfigSchema = z
   .object({
@@ -22,7 +22,9 @@ export const TenantI18nConfigSchema = z
     weekendDays: z.array(z.number().int().min(0).max(6)).default([0, 6]),
     numberingSystem: NumberingSystemSchema.optional(),
     calendar: CalendarConfigSchema.optional(),
-    translations: TranslationBundleSchema,
+    // The shape only: the rule across locales is applied below against the declared default locale,
+    // not against whichever locale is stored first (ADR-0560).
+    translations: TranslationBundleShapeSchema,
   })
   .superRefine((v, ctx) => {
     const declaredLocales = new Set(v.supportedLocales);
@@ -40,6 +42,15 @@ export const TenantI18nConfigSchema = z
         path: ["translations"],
         message: `translations must include the default locale '${v.defaultLocale}'`,
       });
+    }
+    if (translationLocales.has(v.defaultLocale)) {
+      for (const gap of translationKeyGaps(v.translations, v.defaultLocale)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["translations", gap.locale, gap.key],
+          message: translationKeyGapMessage(gap),
+        });
+      }
     }
     if (v.supportedLocales.length > 0) {
       for (const locale of v.supportedLocales) {

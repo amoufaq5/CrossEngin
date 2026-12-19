@@ -264,19 +264,18 @@ function derivedEnglishFor(key: string, manifest: Record<string, unknown>): stri
 }
 
 /**
- * The `i18n` section as the schema reads it, in any key order (ADR-0558).
+ * The `i18n` section with an English bundle holding every key any bundle carries (ADR-0558, ADR-0560).
  *
- * `TranslationBundleSchema` holds every bundle to the **first** bundle's keys, and the first bundle
- * is whichever key comes first — which is not the order the model wrote, because a proposal is
- * stored as JSONB and JSONB orders keys itself (`ar` before `en`). So a design whose `en` carried
- * fewer keys than its `ar` validated in the designer and was refused by every later read of the
- * stored row — found live, as a diff `lineage_unresolved` on the reviewer's page. Every bundle must
- * therefore hold the same keys: `en` is completed here with the English each missing key is derived
- * as (what the console would show for it anyway, so the stored twin changes no label), and is put
- * first because `TenantI18nConfigSchema` requires a bundle for the default locale. With `en` first and
- * holding every key any bundle carries, the schema itself then refuses any other bundle that lacks one
- * — naming the Arabic gap when a label exists in some language but not in Arabic — so the stored row
- * parses whatever order JSONB gives its keys. Nothing the model wrote is changed.
+ * This began as the workaround for a schema that held every bundle to the **first** bundle's keys:
+ * a proposal is stored as JSONB, JSONB orders keys itself (`ar` before `en`), and a design whose `en`
+ * carried fewer keys than its `ar` validated in the designer and was refused by every later read of
+ * the stored row. ADR-0560 removed the cause — the schema compares every bundle against the declared
+ * default locale now, so storage order decides nothing — and what is left here is a rule of its own.
+ * `en` is completed with the English each missing key is derived as (what the console would show for
+ * it anyway, so the stored twin changes no label), which makes the schema refuse any other bundle
+ * lacking a key some bundle carries — naming the Arabic gap when a label exists in some language but
+ * not in Arabic — and gives the default locale a bundle, which `TenantI18nConfigSchema` requires.
+ * `en` is still put first, which no longer matters to any reader. Nothing the model wrote is changed.
  */
 export function normalizeDesignI18n(manifest: Record<string, unknown>): Record<string, unknown> {
   const i18n = manifest["i18n"];
@@ -298,4 +297,64 @@ export function normalizeDesignI18n(manifest: Record<string, unknown>): Record<s
   const ordered: Record<string, unknown> = { en };
   for (const [locale, bundle] of Object.entries(bundles)) if (locale !== "en") ordered[locale] = bundle;
   return { ...manifest, i18n: { ...(i18n as Record<string, unknown>), translations: ordered } };
+}
+
+/** Two or more fields of one entity that a design labels identically in one language (ADR-0560). */
+export interface DesignLabelCollision {
+  readonly entity: string;
+  readonly locale: string;
+  /** The label as the design wrote it (the first field's spelling). */
+  readonly label: string;
+  /** The fields carrying it, sorted. Always two or more. */
+  readonly fields: readonly string[];
+}
+
+/**
+ * The fields of one entity a design gives the same label in one language, for the reviewer.
+ *
+ * Only what the design's bundles state: a field's label in a locale is its entity-scoped key
+ * (`entity.<E>.field.<f>`), else its generic key (`field.<f>`), exactly as the console reads it. A
+ * field with neither in a locale is shown in derived English there and is not counted — two field
+ * names do not derive to the same words. Compared after trimming and folding case and Unicode form,
+ * so `"Name"` and `"name "` collide. A collision is not a refusal: two fields may legitimately share
+ * a word in one language, but a person reading the form cannot tell them apart, which a reviewer
+ * should see before approving. Read over the raw stored manifest, so it never throws: anything not
+ * shaped like a manifest contributes nothing.
+ */
+export function designLabelCollisions(manifest: Record<string, unknown>): readonly DesignLabelCollision[] {
+  const i18n = manifest["i18n"];
+  const translations =
+    typeof i18n === "object" && i18n !== null && !Array.isArray(i18n)
+      ? (i18n as Record<string, unknown>)["translations"]
+      : undefined;
+  if (typeof translations !== "object" || translations === null || Array.isArray(translations)) return [];
+  const entities = Array.isArray(manifest["entities"]) ? (manifest["entities"] as unknown[]) : [];
+  const out: DesignLabelCollision[] = [];
+  for (const [locale, rawBundle] of Object.entries(translations as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (typeof rawBundle !== "object" || rawBundle === null || Array.isArray(rawBundle)) continue;
+    const bundle = rawBundle as Record<string, unknown>;
+    for (const entity of entities) {
+      if (typeof entity !== "object" || entity === null) continue;
+      const name = (entity as Record<string, unknown>)["name"];
+      const fields = (entity as Record<string, unknown>)["fields"];
+      if (typeof name !== "string" || !Array.isArray(fields)) continue;
+      const byLabel = new Map<string, { label: string; fields: string[] }>();
+      for (const field of fields) {
+        const fieldName = typeof field === "object" && field !== null ? (field as Record<string, unknown>)["name"] : undefined;
+        if (typeof fieldName !== "string") continue;
+        const text = fieldLabelKeys(name, fieldName)
+          .map((k) => bundle[k])
+          .find((v): v is string => typeof v === "string" && v.trim() !== "");
+        if (text === undefined) continue;
+        const folded = text.trim().normalize("NFKC").toLocaleLowerCase();
+        const seen = byLabel.get(folded);
+        if (seen === undefined) byLabel.set(folded, { label: text.trim(), fields: [fieldName] });
+        else if (!seen.fields.includes(fieldName)) seen.fields.push(fieldName);
+      }
+      for (const { label, fields: same } of byLabel.values()) {
+        if (same.length > 1) out.push({ entity: name, locale, label, fields: [...same].sort() });
+      }
+    }
+  }
+  return out;
 }

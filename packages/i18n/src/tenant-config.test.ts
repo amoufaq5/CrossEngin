@@ -56,6 +56,24 @@ describe("TenantI18nConfigSchema", () => {
     ).toThrow(/must appear in supportedLocales/);
   });
 
+  // ADR-0560: compared against the declared default locale, whatever order the bundles are stored in.
+  it("compares every bundle against the declared default locale, not the first one stored", () => {
+    const jsonbOrder = {
+      defaultLocale: "en",
+      translations: { ar: { hello: "مرحبا", extra: "إضافي" }, en: { hello: "Hello" } },
+    };
+    expect(TenantI18nConfigSchema.safeParse(jsonbOrder).success).toBe(true);
+    const arDefault = TenantI18nConfigSchema.safeParse({
+      defaultLocale: "ar",
+      translations: { en: { hello: "Hello" }, ar: { hello: "مرحبا", extra: "إضافي" } },
+    });
+    expect(arDefault.success).toBe(false);
+    if (!arDefault.success) {
+      expect(arDefault.error.issues.map((i) => i.path)).toEqual([["translations", "en", "extra"]]);
+      expect(arDefault.error.issues[0]?.message).toMatch(/present in 'ar'/);
+    }
+  });
+
   it("rejects translations missing the default locale", () => {
     expect(() =>
       TenantI18nConfigSchema.parse({

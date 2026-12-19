@@ -100,6 +100,19 @@ export interface ReviewDetail {
   readonly revision?: RevisionFragment;
   /** The diff in plain language (ADR-0494); absent with the diff, or from an older server. */
   readonly changeSummary?: ChangeSummary;
+  /**
+   * Fields of one entity the design labels identically in one language (ADR-0560). `[]` is the
+   * server's claim that there are none; absent from a server older than that.
+   */
+  readonly labelCollisions?: readonly LabelCollision[];
+}
+
+/** Two or more fields of one entity sharing a label in one language (ADR-0560). */
+export interface LabelCollision {
+  readonly entity: string;
+  readonly locale: string;
+  readonly label: string;
+  readonly fields: readonly string[];
 }
 
 export interface ReviewCounts {

@@ -6,6 +6,7 @@ import {
   lookupTranslation,
   mergeBundles,
   TranslationBundleSchema,
+  translationKeyGaps,
 } from "./bundle.js";
 
 describe("TranslationBundleSchema", () => {
@@ -25,6 +26,48 @@ describe("TranslationBundleSchema", () => {
         ar: { hello: "مرحبا" },
       }),
     ).toThrow(/missing key 'bye'/);
+  });
+
+  // ADR-0560: the reference is `en`, never whichever locale is stored first. A manifest read back from
+  // JSONB has its keys in JSONB's order (`ar` before `en`), so the answer must not depend on it.
+  it("answers the same for a bundle whatever order its locales are stored in", () => {
+    const enFirst = { en: { hello: "Hello" }, ar: { hello: "مرحبا", extra: "إضافي" } };
+    const arFirst = { ar: { hello: "مرحبا", extra: "إضافي" }, en: { hello: "Hello" } };
+    expect(TranslationBundleSchema.safeParse(enFirst).success).toBe(true);
+    expect(TranslationBundleSchema.safeParse(arFirst).success).toBe(true);
+    const short = (order: "en" | "ar") =>
+      TranslationBundleSchema.safeParse(
+        order === "en"
+          ? { en: { hello: "Hello", bye: "Goodbye" }, ar: { hello: "مرحبا" } }
+          : { ar: { hello: "مرحبا" }, en: { hello: "Hello", bye: "Goodbye" } },
+      );
+    for (const order of ["en", "ar"] as const) {
+      const r = short(order);
+      expect(r.success, order).toBe(false);
+      if (!r.success) expect(r.error.issues.map((i) => i.path)).toEqual([["ar", "bye"]]);
+    }
+  });
+
+  it("holds a bundle with no `en` locale to one key set, in either order", () => {
+    for (const bundle of [
+      { fr: { a: "A", b: "B" }, de: { a: "A" } },
+      { de: { a: "A" }, fr: { a: "A", b: "B" } },
+    ]) {
+      const r = TranslationBundleSchema.safeParse(bundle);
+      expect(r.success).toBe(false);
+      if (!r.success) {
+        expect(r.error.issues.map((i) => i.path)).toEqual([["de", "b"]]);
+        expect(r.error.issues[0]?.message).toMatch(/no 'en' locale/);
+      }
+    }
+    expect(TranslationBundleSchema.safeParse({ fr: { a: "A" }, de: { a: "A" } }).success).toBe(true);
+  });
+
+  it("names no gap for a locale holding more keys than the reference", () => {
+    expect(translationKeyGaps({ ar: { a: "أ", b: "ب" }, en: { a: "A" } }, "en")).toEqual([]);
+    expect(translationKeyGaps({ ar: { a: "أ", b: "ب" }, en: { a: "A" } }, "ar")).toEqual([
+      { locale: "en", key: "b", reference: "ar" },
+    ]);
   });
 
   it("rejects an invalid ICU message", () => {

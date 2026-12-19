@@ -45,33 +45,11 @@ describe("the pharma pack's Arabic labels", () => {
     expect(shadowing).toEqual([]);
   });
 
-  it("are Arabic, and name nothing the pack does not declare", () => {
+  // Whether this bundle names anything the pack does not declare is fenced for every built-in pack in
+  // `apps/operate-server/src/builtin-pack-labels.test.ts` (ADR-0551), with the same rule, so this file
+  // no longer carries its own copy of it (ADR-0560).
+  it("are Arabic", () => {
     for (const [key, text] of Object.entries(ERP_PHARMA_ARABIC_LABELS)) expect(text, key).toMatch(ARABIC_LETTER);
-    const declared = new Set(keys);
-    const byEntity = new Map((pack.entities ?? []).map((e) => [e.name, e]));
-    const transitionsByEntity = new Map<string, Set<string>>();
-    for (const wf of Object.values(pack.workflows ?? {})) {
-      if (wf.kind !== "entityLifecycle") continue;
-      transitionsByEntity.set(wf.entity, new Set(wf.transitions.map((t) => t.name)));
-    }
-    const stray: string[] = [];
-    for (const key of Object.keys(ERP_PHARMA_ARABIC_LABELS)) {
-      if (declared.has(key)) continue;
-      const scoped = /^entity\.([A-Z][A-Za-z0-9]*)\.(field|transition)\.([a-z0-9_]+)(?:\.value\.([a-z0-9_]+))?$/.exec(key);
-      const entity = scoped === null ? undefined : byEntity.get(scoped[1]!);
-      if (scoped === null || entity === undefined) {
-        stray.push(key);
-        continue;
-      }
-      if (scoped[2] === "transition") {
-        if (scoped[4] !== undefined || !transitionsByEntity.get(entity.name)?.has(scoped[3]!)) stray.push(key);
-        continue;
-      }
-      const field = entity.fields.find((f) => f.name === scoped[3]);
-      if (field === undefined) stray.push(key);
-      else if (scoped[4] !== undefined && !(field.type.kind === "enum" && field.type.values.includes(scoped[4]))) stray.push(key);
-    }
-    expect(stray).toEqual([]);
   });
 
   it("ride on the pack's i18n section, with the English bundle holding the same keys", () => {

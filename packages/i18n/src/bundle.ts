@@ -11,30 +11,74 @@ export const TranslationKeySchema = z.string().regex(TRANSLATION_KEY_REGEX, {
 export const LocaleMessagesSchema = z.record(TranslationKeySchema, IcuMessageSchema);
 export type LocaleMessages = z.infer<typeof LocaleMessagesSchema>;
 
-export const TranslationBundleSchema = z
-  .record(BCP47Schema, LocaleMessagesSchema)
-  .superRefine((bundle, ctx) => {
-    const locales = Object.keys(bundle) as readonly Bcp47Locale[];
-    if (locales.length === 0) return;
-    const referenceLocale = locales[0];
-    if (referenceLocale === undefined) return;
-    const referenceKeys = Object.keys(bundle[referenceLocale] ?? {});
-    for (let i = 1; i < locales.length; i++) {
-      const locale = locales[i];
-      if (locale === undefined) continue;
-      const messages = bundle[locale] ?? {};
-      const messageKeys = new Set(Object.keys(messages));
-      for (const key of referenceKeys) {
-        if (!messageKeys.has(key)) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: [locale, key],
-            message: `locale '${locale}' is missing key '${key}' present in '${referenceLocale}'`,
-          });
-        }
-      }
+/**
+ * The locale a bundle is compared against when nothing declares one: the platform's default, which is
+ * also `TenantI18nConfigSchema.defaultLocale`'s default and `DEFAULT_RENDERER_MISSING_STRATEGY`'s.
+ */
+export const DEFAULT_REFERENCE_LOCALE: Bcp47Locale = "en";
+
+/** A translation bundle's shape, with no rule across its locales. */
+export const TranslationBundleShapeSchema = z.record(BCP47Schema, LocaleMessagesSchema);
+
+export interface TranslationKeyGap {
+  readonly locale: Bcp47Locale;
+  readonly key: string;
+  /** The locale holding the key, or `null` when the bundle has no reference and the key is held elsewhere. */
+  readonly reference: Bcp47Locale | null;
+}
+
+/**
+ * The keys a bundle's locales lack (ADR-0560).
+ *
+ * With a reference locale, every other locale must hold every key the reference holds; a locale may
+ * hold more. With none (`null`, or a reference the bundle has no messages for), every locale must
+ * hold every key any locale holds. Neither rule reads the order the locales are stored in, which is
+ * the point: this used to take the **first** locale as the reference, and a manifest stored as JSONB
+ * comes back with its keys in JSONB's order (`ar` before `en`), so whether a manifest read back
+ * depended on how a database happened to order two keys.
+ */
+export function translationKeyGaps(
+  bundle: Readonly<Record<string, Readonly<Record<string, string>>>>,
+  referenceLocale: Bcp47Locale | null,
+): readonly TranslationKeyGap[] {
+  const locales = Object.keys(bundle).sort();
+  const gaps: TranslationKeyGap[] = [];
+  const reference = referenceLocale !== null && bundle[referenceLocale] !== undefined ? referenceLocale : null;
+  if (reference !== null) {
+    const referenceKeys = Object.keys(bundle[reference] ?? {});
+    for (const locale of locales) {
+      if (locale === reference) continue;
+      const held = bundle[locale] ?? {};
+      for (const key of referenceKeys) if (!Object.hasOwn(held, key)) gaps.push({ locale, key, reference });
     }
-  });
+    return gaps;
+  }
+  const union = new Set<string>();
+  for (const locale of locales) for (const key of Object.keys(bundle[locale] ?? {})) union.add(key);
+  for (const locale of locales) {
+    const held = bundle[locale] ?? {};
+    for (const key of [...union].sort()) if (!Object.hasOwn(held, key)) gaps.push({ locale, key, reference: null });
+  }
+  return gaps;
+}
+
+/** The sentence a gap is reported in, shared by the two schemas that report one. */
+export function translationKeyGapMessage(gap: TranslationKeyGap): string {
+  return gap.reference !== null
+    ? `locale '${gap.locale}' is missing key '${gap.key}' present in '${gap.reference}'`
+    : `locale '${gap.locale}' is missing key '${gap.key}' present in another locale of a bundle with no '${DEFAULT_REFERENCE_LOCALE}' locale`;
+}
+
+/**
+ * A bundle with no declared default locale: compared against `en` when it has one, and otherwise
+ * held to one key set across every locale. A bundle that sits under a declared default is read by
+ * `TenantI18nConfigSchema`, which compares it against that default instead.
+ */
+export const TranslationBundleSchema = TranslationBundleShapeSchema.superRefine((bundle, ctx) => {
+  for (const gap of translationKeyGaps(bundle, DEFAULT_REFERENCE_LOCALE)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: [gap.locale, gap.key], message: translationKeyGapMessage(gap) });
+  }
+});
 export type TranslationBundle = z.infer<typeof TranslationBundleSchema>;
 
 export const MISSING_KEY_STRATEGIES = [
