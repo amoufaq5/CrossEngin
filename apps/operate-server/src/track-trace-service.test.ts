@@ -9,6 +9,7 @@ import {
   TRACK_TRACE_MAX_ATTEMPTS,
   type TrackTraceAuthority,
   type TrackTraceConnection,
+  trackTraceSubmissionOrder,
   type TrackTraceEvent,
 } from "./track-trace-model.js";
 import { buildTrackTraceRoutes, TRACK_TRACE_OPERATIONS } from "./track-trace-routes.js";
@@ -79,11 +80,28 @@ class MemoryStore implements TrackTraceStorePort {
     }
     return n;
   }
+  /** The store's rule (ADR-0562): per authority, only the run from the oldest pending event, in order. */
   async claimDue(_t: string, limit: number) {
     const token = randomBytes(16).toString("hex");
-    const due = [...this.rows.values()].filter((r) => r.status === "pending" && Date.parse(r.nextAttemptAt) <= this.now && r.claimToken === null).slice(0, limit);
+    const claimable = (r: TrackTraceEvent & { claimToken: string | null }) => Date.parse(r.nextAttemptAt) <= this.now && r.claimToken === null;
+    const pending = [...this.rows.values()].filter((r) => r.status === "pending").sort(trackTraceSubmissionOrder);
+    const due = pending
+      .filter((e) => claimable(e) && !pending.some((p) => p.authority === e.authority && trackTraceSubmissionOrder(p, e) < 0 && !claimable(p)))
+      .slice(0, limit);
     for (const r of due) r.claimToken = token;
     return due.map((event) => ({ event, claimToken: token }));
+  }
+  readonly released: string[] = [];
+  async releaseClaims(_t: string, ids: readonly string[], token: string) {
+    let n = 0;
+    for (const id of ids) {
+      const r = this.rows.get(id);
+      if (r === undefined || r.claimToken !== token) continue;
+      r.claimToken = null;
+      this.released.push(id);
+      n += 1;
+    }
+    return n;
   }
   async recordOutcome(_t: string, id: string, token: string, o: TrackTraceOutcome) {
     const r = this.rows.get(id);
@@ -291,6 +309,53 @@ describe("draining against local fake authorities", () => {
     expect(await service.drainTenant(TENANT)).toMatchObject({ retried: 1 });
     expect([...store.rows.values()][0]!.messages[0]!.code).toBe("credentials_unopenable");
     expect(fakes.eda.requests).toHaveLength(0);
+  });
+
+  it("never submits a later event of an authority while an earlier one waits on its backoff (ADR-0562)", async () => {
+    fakes.eda.mode = "unavailable";
+    await service.queue(TENANT, [event("EG", { kind: "receive", dedupeKey: "receive:x:1", partner: null })], undefined);
+    expect(await service.drainTenant(TENANT)).toMatchObject({ retried: 1 });
+    // A later event, queued while the first waits, and the authority answering again.
+    store.now += 1000;
+    fakes.eda.mode = "accept";
+    await service.queue(TENANT, [event("EG", { kind: "dispatch", dedupeKey: "dispatch:x:2" })], undefined);
+    await service.queue(TENANT, [event("AE", { kind: "dispatch", dedupeKey: "dispatch:y:3" })], undefined);
+    // Another authority carries on; this one's later event waits behind the earlier one.
+    expect(await service.drainTenant(TENANT)).toMatchObject({ claimed: 1, accepted: 1 });
+    expect(fakes.eda.requests).toHaveLength(1);
+    store.now += 61_000;
+    expect(await service.drainTenant(TENANT)).toMatchObject({ claimed: 2, accepted: 2 });
+    const sent = fakes.eda.requests.map((r) => (r.body.includes("bizstep:receiving") ? "receive" : "dispatch"));
+    expect(sent).toEqual(["receive", "receive", "dispatch"]);
+  });
+
+  it("gives back the rest of an authority's run when an earlier event in it goes back to waiting", async () => {
+    await service.queue(TENANT, [event("EG", { kind: "receive", dedupeKey: "receive:x:1", partner: null })], undefined);
+    store.now += 1000;
+    await service.queue(TENANT, [event("EG", { kind: "dispatch", dedupeKey: "dispatch:x:2" })], undefined);
+    fakes.eda.mode = "unavailable";
+    const r = await service.drainTenant(TENANT);
+    expect(r).toMatchObject({ claimed: 2, retried: 1, held: 1 });
+    expect(fakes.eda.requests).toHaveLength(1);
+    const later = [...store.rows.values()].find((x) => x.eventKind === "dispatch")!;
+    expect([later.status, later.attempts, later.claimToken]).toEqual(["pending", 0, null]);
+    expect(store.released).toEqual([later.eventId]);
+  });
+
+  it("lets an authority's later events go once an earlier one is dead, which waits for a person", async () => {
+    fakes.eda.mode = "unavailable";
+    await service.queue(TENANT, [event("EG", { kind: "receive", dedupeKey: "receive:x:1", partner: null })], undefined);
+    for (let i = 0; i < TRACK_TRACE_MAX_ATTEMPTS; i += 1) {
+      await service.drainTenant(TENANT);
+      store.now += 7 * 60 * 60_000;
+    }
+    fakes.eda.mode = "accept";
+    await service.queue(TENANT, [event("EG", { kind: "dispatch", dedupeKey: "dispatch:x:2" })], undefined);
+    expect(await service.drainTenant(TENANT)).toMatchObject({ claimed: 1, accepted: 1 });
+    expect([...store.rows.values()].map((x) => [x.eventKind, x.status]).sort()).toEqual([
+      ["dispatch", "accepted"],
+      ["receive", "dead"],
+    ]);
   });
 
   it("does not overwrite a row whose claim it lost", async () => {

@@ -9,6 +9,7 @@ import {
   TRACK_TRACE_ENVIRONMENTS,
   TRACK_TRACE_EVENT_KINDS,
   TRACK_TRACE_EVENT_STATUSES,
+  TRACK_TRACE_SUBMISSION_RANK,
   type TrackTraceAuthority,
   type TrackTraceConnection,
   type TrackTraceConnectionStatus,
@@ -214,12 +215,32 @@ export type TrackTraceStorePort = Pick<
   | "enqueue"
   | "claimDue"
   | "recordOutcome"
+  | "releaseClaims"
   | "events"
   | "event"
   | "counts"
   | "requeue"
   | "tenantIds"
 >;
+
+/**
+ * The submission rank as SQL, built from {@link TRACK_TRACE_SUBMISSION_RANK} so the claim's order and
+ * the drain's order cannot come to disagree (ADR-0562). Over an alias, so it reads the outer row or the
+ * blocking one.
+ */
+export function submissionRankSql(alias: string): string {
+  if (!/^[a-z]$/.test(alias)) throw new Error(`invalid alias: ${alias}`);
+  const arms = Object.entries(TRACK_TRACE_SUBMISSION_RANK).map(([kind, rank]) => `WHEN '${kind}' THEN ${rank.toString()}`);
+  return `(CASE ${alias}.event_kind ${arms.join(" ")} ELSE 9 END)`;
+}
+
+/**
+ * The per-tenant lock every write that changes which events are claimable takes first (ADR-0562): a
+ * claim, and an outcome being recorded. Without it a claim reading a row another drainer is mid-way
+ * through recording could take a later event of that authority while the earlier one goes back to
+ * waiting — the out-of-order submission this exists to prevent. Transaction-scoped, so a crash frees it.
+ */
+const CLAIM_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtextextended('crossengin.track_trace.claim:' || $1::text, 0))";
 
 export function newTrackTraceEventId(): string {
   return `tte_${randomBytes(16).toString("hex")}`;
@@ -352,8 +373,9 @@ export class PostgresTrackTraceStore {
         const r = await c.query(
           `INSERT INTO ${this.eventsTable}
              (tenant_id, event_id, authority, event_kind, dedupe_key, source_entity, source_id, occurred_at,
-              pack_count, payload, content_type, status, messages)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9, $10, $11, $12, $13::jsonb)
+              pack_count, payload, content_type, status, messages, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9, $10, $11, $12, $13::jsonb,
+                   date_trunc('milliseconds', clock_timestamp()))
            ON CONFLICT (tenant_id, authority, dedupe_key) DO NOTHING`,
           [
             e.tenantId,
@@ -379,28 +401,63 @@ export class PostgresTrackTraceStore {
   }
 
   /**
-   * Claims up to `limit` due events for one tenant: a fresh claim token and a lease, so two drainers
-   * never submit one row at once, with `SKIP LOCKED` so they do not wait on each other. A lease that
-   * lapses (a drainer that died mid-submission) makes the row claimable again.
+   * Claims up to `limit` due events for one tenant, **in submission order and never past a waiting one**
+   * (ADR-0562): a tenant's events reach each authority in the order they were queued — when queued, then
+   * by kind ({@link TRACK_TRACE_SUBMISSION_RANK}), then by id, the drain's own order — so an event is
+   * claimable only while every earlier `pending` event of the same tenant and authority is claimable
+   * too, and is claimed with them. One waiting on its backoff, or held by another drainer, holds back
+   * every later event of that authority, and of that authority only. An `accepted`, `rejected` or `dead`
+   * event holds back nothing: it is final until a person queues it again, and a requeued one waits its
+   * turn among what is still pending.
+   *
+   * A fresh claim token and a lease, so two drainers never submit one row at once; a lease that lapses
+   * (a drainer that died mid-submission) makes the row claimable again. The per-tenant lock makes two
+   * claims, and a claim and an outcome being recorded, take turns, so the blocking rule always reads
+   * what the other committed.
    */
   async claimDue(tenantId: string, limit: number, leaseMs: number): Promise<readonly TrackTraceClaim[]> {
     const claimToken = randomBytes(16).toString("hex");
-    const result = await withTenantContext(this.conn, tenantId, (tx) =>
-      tx.query<TrackTraceEventRow>(
-        `UPDATE ${this.eventsTable} SET claim_token = $2, claimed_until = now() + ($3::int * interval '1 millisecond')
-         WHERE tenant_id = $1 AND event_id IN (
-           SELECT event_id FROM ${this.eventsTable}
-           WHERE tenant_id = $1 AND status = 'pending' AND next_attempt_at <= now()
-             AND (claimed_until IS NULL OR claimed_until < now())
-           ORDER BY next_attempt_at, event_id
-           LIMIT $4
-           FOR UPDATE SKIP LOCKED)
-         RETURNING ${EVENT_COLUMNS}`,
+    const result = await withTenantContext(this.conn, tenantId, async (tx) => {
+      await tx.query(CLAIM_LOCK_SQL, [tenantId]);
+      return tx.query<TrackTraceEventRow>(
+        `WITH claimed AS (
+           UPDATE ${this.eventsTable} SET claim_token = $2, claimed_until = now() + ($3::int * interval '1 millisecond')
+           WHERE tenant_id = $1 AND event_id IN (
+             SELECT e.event_id FROM ${this.eventsTable} e
+             WHERE e.tenant_id = $1 AND e.status = 'pending' AND e.next_attempt_at <= now()
+               AND (e.claimed_until IS NULL OR e.claimed_until < now())
+               AND NOT EXISTS (
+                 SELECT 1 FROM ${this.eventsTable} p
+                 WHERE p.tenant_id = e.tenant_id AND p.authority = e.authority AND p.status = 'pending'
+                   AND (p.created_at, ${submissionRankSql("p")}, p.event_id) < (e.created_at, ${submissionRankSql("e")}, e.event_id)
+                   AND (p.next_attempt_at > now() OR (p.claimed_until IS NOT NULL AND p.claimed_until >= now())))
+             ORDER BY e.created_at, ${submissionRankSql("e")}, e.event_id
+             LIMIT $4
+             FOR UPDATE SKIP LOCKED)
+           RETURNING ${EVENT_COLUMNS})
+         SELECT * FROM claimed c ORDER BY c.created_at, ${submissionRankSql("c")}, c.event_id`,
         [tenantId, claimToken, leaseMs, limit],
-      ),
-    );
+      );
+    });
     const events = readRows(result.rows, rowToEvent, (r) => textIdentity(r, "event_id"), this.onUnreadable);
     return events.map((event) => ({ event, claimToken }));
+  }
+
+  /**
+   * Gives back claimed rows unattempted (ADR-0562): the drain claimed a run of one authority's events
+   * and an earlier one went back to waiting, so the later ones are not submitted this pass. No attempt
+   * is counted. Guarded by the claim token, so a row another drainer has since taken is not touched.
+   */
+  async releaseClaims(tenantId: string, eventIds: readonly string[], claimToken: string): Promise<number> {
+    if (eventIds.length === 0) return 0;
+    const r = await withTenantContext(this.conn, tenantId, (tx) =>
+      tx.query(
+        `UPDATE ${this.eventsTable} SET claim_token = NULL, claimed_until = NULL
+         WHERE tenant_id = $1 AND claim_token = $2 AND event_id = ANY($3::text[])`,
+        [tenantId, claimToken, [...eventIds]],
+      ),
+    );
+    return r.rowCount ?? 0;
   }
 
   /**
@@ -409,6 +466,7 @@ export class PostgresTrackTraceStore {
    */
   async recordOutcome(tenantId: string, eventId: string, claimToken: string, outcome: TrackTraceOutcome): Promise<TrackTraceEvent | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
+      await tx.query(CLAIM_LOCK_SQL, [tenantId]);
       const r = await tx.query<TrackTraceEventRow>(
         `UPDATE ${this.eventsTable}
          SET status = $4, attempts = $5, last_attempt_at = now(),

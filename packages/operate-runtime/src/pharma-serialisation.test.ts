@@ -321,6 +321,86 @@ describe("shipping packs", () => {
   });
 });
 
+describe("a cancelled document (ADR-0562)", () => {
+  it("puts packs picked by hand back in stock when their shipment is cancelled, so they can be picked again", async () => {
+    const h = harness();
+    const c = await stocked(h, 2);
+    const account = await pharmacy(h);
+    const s = await shipmentOf(h, c, account, "2");
+    for (const serial of ["SN1", "SN2"]) await h.ok("packSerial.update", { as: "clerk", params: { id: c.packs.get(serial) ?? "" }, body: { shipment_lot_id: s.sl } });
+    await h.ok("shipment.cancel", { params: { id: s.sh } });
+    const packs = (await h.ok("packSerial.list", { as: "clerk" }))["data"] as EntityRecord[];
+    expect(packs.filter((p) => ["SN1", "SN2"].includes(String(p["serial_number"]))).map((p) => [p["status"], p["shipment_lot_id"] ?? null, p["last_event_ref"]])).toEqual([
+      ["in_stock", null, `Shipment:${s.sh}`],
+      ["in_stock", null, `Shipment:${s.sh}`],
+    ]);
+    // The batch's stock is free again, and the packs go on the next shipment.
+    const balance = (await h.store.listPage(TENANT, "PharmaLotBalance", { limit: 10, cursor: null, sort: [], filters: [] })).records;
+    expect(balance.map((b) => [b["quantity_on_hand"], b["quantity_allocated"]])).toEqual([["2.000", "0.000"]]);
+    const s2 = await shipmentOf(h, c, account, "1");
+    await h.ok("packSerial.update", { as: "clerk", params: { id: c.packs.get("SN1") ?? "" }, body: { shipment_lot_id: s2.sl } });
+    // Nothing left, so nothing is reported.
+    expect(h.events.filter((e) => e.sourceEntity === "Shipment")).toEqual([]);
+  });
+
+  it("takes a cancelled goods receipt's packs back out of stock, keeping them on record", async () => {
+    const h = harness();
+    const c = await stocked(h, 2);
+    const grId = String(((await h.ok("goodsReceipt.list"))["data"] as EntityRecord[])[0]?.["id"]);
+    await h.ok("goodsReceipt.update", { params: { id: grId }, body: { status: "cancelled" } });
+    const packs = (await h.ok("packSerial.list", { as: "clerk" }))["data"] as EntityRecord[];
+    expect(packs.map((p) => [p["serial_number"], p["status"], p["warehouse_id"] ?? null, p["last_event_ref"]]).sort()).toEqual([
+      ["SN1", "expected", null, `GoodsReceipt:${grId}`],
+      ["SN2", "expected", null, `GoodsReceipt:${grId}`],
+    ]);
+    // Out of stock, they are not picked, moved or removed; the cancelled receipt's scans are a record.
+    const account = await pharmacy(h);
+    const s = await shipmentOf(h, c, account, "1").catch(() => null);
+    expect(s).toBeNull();
+    expect((await h.refused("packSerial.delete", { as: "admin", params: { id: c.packs.get("SN1") ?? "" } })).body["detail"]).toMatch(/is cancelled/);
+    expect(h.events.filter((e) => e.sourceEntity === "GoodsReceipt").map((e) => e.kind)).toEqual(["receive"]);
+  });
+
+  it("receives a cancelled receipt's packs again by scanning them onto a new receipt", async () => {
+    const h = harness();
+    // Not released: a released batch is not received again (ADR-0533), so redoing a receipt is done before release.
+    const c0 = await serialPack(h);
+    const first = await goodsReceipt(h, c0, "2");
+    for (const serial of ["SN1", "SN2"]) await scan(h, c0, first.rl, serial);
+    await h.ok("goodsReceipt.update", { params: { id: first.gr }, body: { status: "posted" } });
+    const c = { ...c0, packs: new Map(((await h.ok("packSerial.list", { as: "clerk" }))["data"] as EntityRecord[]).map((p) => [String(p["serial_number"]), id(p)])) };
+    const grId = first.gr;
+    // A pack on a receipt that stands does not change receipt.
+    const again = await goodsReceipt(h, c, "2");
+    expect((await h.refused("packSerial.update", { as: "clerk", params: { id: c.packs.get("SN1") ?? "" }, body: { receipt_lot_id: again.rl } })).error).toBe("pharma_serial_identity_fixed");
+    await h.ok("goodsReceipt.update", { params: { id: grId }, body: { status: "cancelled" } });
+    for (const serial of ["SN1", "SN2"]) await h.ok("packSerial.update", { as: "clerk", params: { id: c.packs.get(serial) ?? "" }, body: { receipt_lot_id: again.rl } });
+    await h.ok("goodsReceipt.update", { params: { id: again.gr }, body: { status: "posted" } });
+    const packs = (await h.ok("packSerial.list", { as: "clerk" }))["data"] as EntityRecord[];
+    expect(packs.map((p) => [p["serial_number"], p["status"], p["receipt_lot_id"]]).sort()).toEqual([
+      ["SN1", "in_stock", again.rl],
+      ["SN2", "in_stock", again.rl],
+    ]);
+    expect(h.events.filter((e) => e.kind === "receive").map((e) => e.sourceId)).toEqual([grId, again.gr]);
+  });
+
+  it("refuses cancelling a goods receipt whose packs have since moved, and changes nothing", async () => {
+    const h = harness();
+    const c = await stocked(h, 2);
+    const grId = String(((await h.ok("goodsReceipt.list"))["data"] as EntityRecord[])[0]?.["id"]);
+    const account = await pharmacy(h);
+    const s = await shipmentOf(h, c, account, "1");
+    await h.ok("packSerial.update", { as: "clerk", params: { id: c.packs.get("SN1") ?? "" }, body: { shipment_lot_id: s.sl } });
+    const picked = await h.refused("goodsReceipt.update", { params: { id: grId }, body: { status: "cancelled" } });
+    expect([picked.status, picked.error, picked.body["serialNumber"], picked.body["status"]]).toEqual([409, "pharma_receipt_not_reversible", "SN1", "picked"]);
+    await h.ok("shipment.ship", { params: { id: s.sh } });
+    const shipped = await h.refused("goodsReceipt.update", { params: { id: grId }, body: { status: "cancelled" } });
+    expect([shipped.error, shipped.body["status"]]).toEqual(["pharma_receipt_not_reversible", "shipped"]);
+    expect((await h.ok("goodsReceipt.read", { params: { id: grId } }))["status"]).toBe("posted");
+    expect((await h.ok("packSerial.read", { as: "clerk", params: { id: c.packs.get("SN2") ?? "" } }))["status"]).toBe("in_stock");
+  });
+});
+
 describe("returns, decommissioning and recalls", () => {
   it("takes a shipped pack back on a return only from its customer, and reports the return and the destruction", async () => {
     const h = harness();

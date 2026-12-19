@@ -1321,6 +1321,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "A track-and-trace party names either a customer or a supplier, never both and never neither.",
     "Check what you entered against the message below and submit it again.",
   ),
+  "pharma_receipt_not_reversible": e(
+    "Something this goods receipt received has moved since — a pack picked, shipped, returned, destroyed or transferred, or a case or pallet loaded or repacked — so the receipt cannot be cancelled.",
+    "Undo the move the message names first (unpick, unload, unpack or transfer back), then cancel the receipt.",
+  ),
   "track_trace_event_unknown": e(
     "There is no such track-and-trace report in this workspace.",
     "Reload the list.",
@@ -1622,6 +1626,7 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "pharma_logistic_unit_receipt_locked": e("That goods receipt is no longer a draft, so a received case or pallet cannot be added to it.", "Record a supplier's units on a receipt that is still being received."),
   "pharma_logistic_unit_receipt_mismatch": e("A case or pallet arriving on a goods receipt holds only that receipt's packs and cases until the receipt is posted.", "Scan packs and cases into units of their own receipt, or post the receipt first."),
   "pharma_logistic_unit_inbound_pending": e("That case or pallet is still arriving on a goods receipt that is not posted.", "Post the goods receipt: posting it closes the units it received."),
+  "pharma_logistic_unit_receipt_cancelled": e("That case or pallet arrived on a goods receipt that has since been cancelled; it stays a record of what arrived and does not change.", "Receive the goods again on a new goods receipt."),
   // ── end pack-erp-pharma ──
   // ── pack-erp-pharma pharmacovigilance (ADR-0544) ──
   "pv_actor_unattributed": e(

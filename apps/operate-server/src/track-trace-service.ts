@@ -34,6 +34,11 @@ export interface DrainReport {
   readonly retried: number;
   readonly dead: number;
   readonly lost: number;
+  /**
+   * Claimed and given back unattempted, because an earlier event of the same authority went back to
+   * waiting in this pass (ADR-0562): it is not submitted ahead of that one.
+   */
+  readonly held: number;
 }
 
 export interface TrackTraceServiceDeps {
@@ -111,26 +116,48 @@ export class TrackTraceService {
     }
   }
 
-  /** One pass over one tenant: claim what is due, submit each, record each answer. */
+  /**
+   * One pass over one tenant: claim what is due, submit each in order, record each answer.
+   *
+   * A tenant's events reach each authority strictly in the order they were queued (ADR-0562; the claim
+   * takes, per authority, only the run from the oldest pending event). Within the pass the same rule
+   * holds: once an event of an authority goes back to waiting — retried on its backoff, or its claim
+   * lost to another drainer — the later events of that authority claimed with it are given back
+   * unattempted, so none overtakes it. Other authorities carry on. An event recorded `dead` does not
+   * stop the rest: it is final until a person queues it again, and the authorities' clocks run for
+   * every later event too.
+   */
   async drainTenant(tenantId: string): Promise<DrainReport> {
-    // A claim answers its rows in no particular order; an authority reading a packing before the receipt
-    // that brought the packs in, or a shipping before the packing, reads them out of order (ADR-0555).
+    // The store answers in submission order; the sort is kept so a store that does not (a test's, or a
+    // future one) still submits in the order the claim decided by.
     const claims = [...(await this.deps.store.claimDue(tenantId, this.batchSize, this.leaseMs))].sort((x, y) => trackTraceSubmissionOrder(x.event, y.event));
-    const report = { tenantId, claimed: claims.length, accepted: 0, rejected: 0, retried: 0, dead: 0, lost: 0 };
+    const report = { tenantId, claimed: claims.length, accepted: 0, rejected: 0, retried: 0, dead: 0, lost: 0, held: 0 };
     const credentials = new Map<TrackTraceAuthority, TrackTraceCredentials | { readonly unavailable: readonly TrackTraceMessage[] }>();
+    const waiting = new Set<TrackTraceAuthority>();
+    const giveBack = new Map<string, string[]>();
     for (const { event, claimToken } of claims) {
+      if (waiting.has(event.authority)) {
+        giveBack.set(claimToken, [...(giveBack.get(claimToken) ?? []), event.eventId]);
+        report.held += 1;
+        continue;
+      }
       const submission = await this.submit(tenantId, event, credentials);
       const outcome = this.outcomeOf(event, submission);
       const stored = await this.deps.store.recordOutcome(tenantId, event.eventId, claimToken, outcome);
       if (stored === null) {
         report.lost += 1;
+        waiting.add(event.authority);
         continue;
       }
       if (stored.status === "accepted") report.accepted += 1;
       else if (stored.status === "rejected") report.rejected += 1;
       else if (stored.status === "dead") report.dead += 1;
-      else report.retried += 1;
+      else {
+        report.retried += 1;
+        waiting.add(event.authority);
+      }
     }
+    for (const [claimToken, eventIds] of giveBack) await this.deps.store.releaseClaims(tenantId, eventIds, claimToken);
     return report;
   }
 
