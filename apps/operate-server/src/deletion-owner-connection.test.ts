@@ -4,6 +4,7 @@ import { RETAINED_SHARED_TABLES, SCHEMA_ERASER_REFUSAL_REASONS } from "@crosseng
 import { describe, expect, it } from "vitest";
 
 import {
+  createsTenantSchemasAfterBoot,
   DELETION_APPLICATION_NAME,
   DELETION_PGPASSWORD_VAR,
   DELETION_PGUSER_VAR,
@@ -658,5 +659,25 @@ describe("buildDeletionPreflight (ADR-0477)", () => {
     const refusals = await buildDeletionPreflight("T-")(t.tx, TENANT);
     expect(refusals.map((r) => r.reason)).toEqual(["schema_name_refused"]);
     expect(t.sql).toEqual([]);
+  });
+});
+
+// ADR-0561: the structural question about the per-tenant schemas' future owner is asked exactly where
+// they are created. Measured: on `--store pg` it named schemas that deployment never creates.
+describe("createsTenantSchemasAfterBoot", () => {
+  it("is true only on --store pg-columns with a design or an industry pack", () => {
+    expect(createsTenantSchemasAfterBoot({ store: "pg-columns", perTenantManifests: true, industryPacks: false })).toBe(true);
+    expect(createsTenantSchemasAfterBoot({ store: "pg-columns", perTenantManifests: false, industryPacks: true })).toBe(true);
+    expect(createsTenantSchemasAfterBoot({ store: "pg-columns", perTenantManifests: false, industryPacks: false })).toBe(false);
+    for (const store of ["pg", "memory"]) {
+      expect(createsTenantSchemasAfterBoot({ store, perTenantManifests: true, industryPacks: true })).toBe(false);
+    }
+  });
+
+  it("is what node.ts asks before passing the serving connection as the future schema creator", async () => {
+    const { readFileSync } = await import("node:fs");
+    const node = readFileSync(new URL("./node.ts", import.meta.url), "utf8");
+    expect(node).toContain("...(createsTenantSchemasAfterBoot(options) ? { futureSchemaCreator: conn } : {}),");
+    expect(node).not.toMatch(/options\.perTenantManifests \|\| options\.tenantErasureRoutes\s*\?\s*\{ futureSchemaCreator/);
   });
 });

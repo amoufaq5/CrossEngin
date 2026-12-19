@@ -283,7 +283,14 @@ RLS-bypassing role is one of its refusals above.
   and owned by …` asks Postgres whether the API can `SET ROLE` to it and whether it holds `CREATE`,
   rather than trusting the variable; with no owner and a confined role it warns that assigning a pack
   is refused, and the assignment answers **`503 tenant_schema_owner_unset`** naming the variable
-  instead of the unclassified 500 it used to be. The step refuses a name equal to the app role or the
+  instead of the unclassified 500 it used to be. A tenant's **activated design** in the same
+  configuration — or with an owner the API may not `SET ROLE` to, one that holds no `CREATE`, or one
+  that does not exist — answers **`503 tenant_schema_privilege_refused`** on every request, with the
+  cause and the remedy in the `[tenant-gateway]` log line (ADR-0561). It is **not** served from the
+  JSONB fallback, which earlier versions of the boot line said; that fallback is only for a design
+  whose schema change the API declines to make. The refusal is remembered for a minute, so a grant
+  fixed by re-running `docker compose up` is picked up without restarting the API; a change to
+  `TENANT_SCHEMA_OWNER` itself needs the restart that `up` gives it. The step refuses a name equal to the app role or the
   owner, a role it did not create, and one that has since gained a membership or a table in
   `meta`/`public`. It needs the app-role split: with `POSTGRES_APP_USER` naming the owner the step
   provisions nothing, and the API (a superuser then) creates and owns its schemas as before. A
@@ -300,10 +307,12 @@ RLS-bypassing role is one of its refusals above.
   Before it, the schema was created in a transaction of its own first, and each of those refusals
   left a `t_<hex>` schema of empty tables (or a losing concurrent assignment's tables inside the
   winner's schema). An upgraded deployment may hold such leftovers: a `t_<hex>` schema for a company
-  with no row in `meta.tenant_industry_packs` and no activated design, whose tables hold no rows. They
-  are harmless to serving but make that company's later design read as *stranded* if it redefines an
-  entity the leftover tables already carry; drop one as the database owner with
-  `DROP SCHEMA "t_<hex>" CASCADE;` after checking its tables are empty. Detaching a pack is not a
+  with no active or lapsed industry pack and no activated design, whose tables hold no rows. The API
+  names them at boot (`[tenant-schema] N of M per-tenant schema(s) are leftovers — …`, or `none a
+  leftover`; ADR-0561), reading only and dropping nothing, and a detached company's emptied schema is
+  named with them. They are harmless to serving but make that company's later design read as
+  *stranded* if it redefines an entity the leftover tables already carry; drop one as the database
+  owner with `DROP SCHEMA "t_<hex>" CASCADE;` after checking its tables are empty. Detaching a pack is not a
   refusal and still leaves the company's emptied schema in place; a later re-assignment applies over it.
 - **The Article 17 deletion pipeline** (run by `--tenant-deletion-routes` and `--deletion-runner-ms`)
   refuses every deletion on a confined session with `rls_would_confine_this_session`, by design: the

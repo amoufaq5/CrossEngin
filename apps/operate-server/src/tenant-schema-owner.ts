@@ -5,8 +5,9 @@ import type { PgConnection } from "@crossengin/kernel-pg";
  *
  * Measured on PG 16 as the shipped confined app role: it holds no `CREATE` on the database, so
  * `--store pg-columns --per-tenant-manifests` could create no tenant schema at all and every activated
- * manifest was refused to the JSONB fallback (ADR-0440's open item, `42501 permission denied for
- * database`). Granting the app `CREATE` by hand made the app own each schema it created, and then the
+ * manifest was refused (ADR-0440's open item, `42501 permission denied for database`) — as a 503, not
+ * the JSONB fallback this comment used to say: the `42501` throws out of the gateway build, which
+ * ADR-0561 names `tenant_schema_privilege_refused`. Granting the app `CREATE` by hand made the app own each schema it created, and then the
  * Article 17 deletion role could `DROP SCHEMA` one only as a member of the app role — inheriting
  * `UPDATE` on every `meta` table beside `BYPASSRLS` (ADR-0477's open question). A NOLOGIN role owning
  * the per-tenant schemas and nothing else is what both can be granted without being granted more:
@@ -168,18 +169,37 @@ export function formatTenantSchemaOwner(
       line:
         `${TENANT_SCHEMA_OWNER_VAR} is unset, no ${SHIPPED_TENANT_SCHEMA_OWNER} role was provisioned, and this session ` +
         "holds no CREATE on the database, so no company's own schema can be created: assigning an industry pack " +
-        "is refused tenant_schema_owner_unset and a tenant's activated design cannot be applied to its own schema — " +
+        "is refused tenant_schema_owner_unset and a tenant's activated design answers 503 " +
+        "tenant_schema_privilege_refused — " +
         `set ${TENANT_SCHEMA_OWNER_VAR}=${SHIPPED_TENANT_SCHEMA_OWNER} (or OPERATE_STORE=pg-columns, which defaults it) ` +
         'and re-run docker compose up (deploy/README.md, "The database roles")',
     };
   }
-  if (owner === null || standing === null) {
+  if ((owner === null || standing === null) && context.servingCreates === true) {
+    // A session holding CREATE on the database — in practice one connected as the owner — creates
+    // each tenant's schema itself and so owns the tables it serves. Said as what it is: this line
+    // used to describe a *confined* role's refusal here, to the one session it could not apply to.
     return {
       level: "info",
       line:
-        `per-tenant schemas are created and owned by the serving role (${TENANT_SCHEMA_OWNER_VAR} unset); ` +
-        "a confined serving role holds no CREATE on the database, so a tenant's activated manifest is " +
-        `refused to the JSONB fallback — set ${TENANT_SCHEMA_OWNER_VAR}=${SHIPPED_TENANT_SCHEMA_OWNER} ` +
+        `per-tenant schemas are created and owned by the serving role (${TENANT_SCHEMA_OWNER_VAR} unset), which ` +
+        "holds CREATE on the database; as their owner it is not confined by row-level security on a tenant's " +
+        `own tables — set ${TENANT_SCHEMA_OWNER_VAR}=${SHIPPED_TENANT_SCHEMA_OWNER} for a narrow owner ` +
+        '(deploy/README.md, "The database roles")',
+    };
+  }
+  if (owner === null || standing === null) {
+    // Neither an owner nor an answer: what happens depends on a privilege nobody could read. Both
+    // outcomes are named, and neither is the JSONB fallback — measured (ADR-0561), a refused
+    // `CREATE SCHEMA` throws out of the tenant's gateway build and answers a named 503, it is not one
+    // of the registry's refused-application arms that degrade to the fallback.
+    return {
+      level: "warn",
+      line:
+        `per-tenant schemas would be created by the serving role (${TENANT_SCHEMA_OWNER_VAR} unset), and whether ` +
+        "it holds CREATE on the database could not be checked at boot; if it does not, a tenant's activated " +
+        "design answers 503 tenant_schema_privilege_refused and assigning an industry pack is refused " +
+        `tenant_schema_owner_unset — set ${TENANT_SCHEMA_OWNER_VAR}=${SHIPPED_TENANT_SCHEMA_OWNER} ` +
         '(deploy/README.md, "The database roles")',
     };
   }
@@ -215,9 +235,10 @@ export function formatTenantSchemaOwner(
       return {
         level: "warn",
         line:
-          `${TENANT_SCHEMA_OWNER_VAR}=${owner}, but ${missing.join(" and ")}, so applying a tenant's ` +
-          "manifest will be refused and that tenant served from the JSONB fallback; the app-role step " +
-          "provisions all of it — re-run docker compose up",
+          `${TENANT_SCHEMA_OWNER_VAR}=${owner}, but ${missing.join(" and ")}, so a tenant's own schema ` +
+          "cannot be created: its activated design answers 503 tenant_schema_privilege_refused (measured, " +
+          "not the JSONB fallback this line used to name) and assigning an industry pack is refused; the " +
+          "app-role step provisions all of it — re-run docker compose up",
       };
     }
     case "unreachable":

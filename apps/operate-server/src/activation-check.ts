@@ -27,11 +27,12 @@ import { permittedParentSentence, type TenantManifestLineage } from "./tenant-ma
  * it was reached and throws, and the cache files that throw as `unknown` — read here as *passed*,
  * because the flag says the checks before it ran clean.
  *
- * What it does **not** cover, and must not claim to: the two refusals a real build can raise from the
+ * What it does **not** cover, and must not claim to: the three refusals a real build can raise from the
  * *store* rather than the manifest. `ColumnEncryptionUnavailable` (ADR-0338) is thrown by
- * `ColumnMappedEntityStore`'s constructor from the column plan, and `TenantSchemaStranded` by the
- * per-tenant schema registry on `--store pg-columns` — both need the provisioning a check must not do.
- * A manifest refused for either still activates and answers 503 afterwards, as before.
+ * `ColumnMappedEntityStore`'s constructor from the column plan, and `TenantSchemaStranded` and
+ * `TenantSchemaPrivilegeRefused` (ADR-0561) by the per-tenant schema provisioning on
+ * `--store pg-columns` — all three need the provisioning a check must not do. A manifest refused for
+ * any of them still activates and answers 503 afterwards, as before.
  */
 
 /** Why an activation is refused: one of the gateway's own build refusals, or a manifest that does not validate. */
@@ -81,7 +82,7 @@ const MAX_ISSUES = 10;
 
 /**
  * One sentence per kind — a total map, so a new refusal kind in the cache is a compile error here
- * rather than a refusal with no remedy. Two of the seven cannot arise from this check (see the module
+ * rather than a refusal with no remedy. Three of the ten cannot arise from this check (see the module
  * comment) and still carry a true sentence, because a total map with a hole is what it exists to
  * prevent.
  */
@@ -101,6 +102,8 @@ function sentenceFor(kind: ActivationRefusalKind, permittedParent: string | null
       "this manifest classifies a field this deployment cannot encrypt at rest",
     industry_pack_unservable:
       "this company is assigned an industry pack this deployment no longer serves; ask the operator to reassign it",
+    tenant_schema_privilege_refused:
+      "this deployment cannot create or migrate this tenant's own schema; ask the operator to grant it",
     tenant_schema_stranded: "this tenant's schema cannot be served by this manifest",
     unknown: "this manifest could not be checked against this deployment; try again",
     manifest_invalid: "this manifest does not validate; fix the issues listed, then activate again",
@@ -127,6 +130,7 @@ const REFUSAL_DETAIL_IS_TENANTS: Record<ActivationRefusalKind, boolean> = {
   abac_obligation_unevaluable: false,
   column_encryption_unavailable: false,
   industry_pack_unservable: false,
+  tenant_schema_privilege_refused: false,
   tenant_schema_stranded: false,
   unknown: false,
   manifest_invalid: true,

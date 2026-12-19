@@ -85,8 +85,11 @@ describe("probeTenantSchemaOwner + formatTenantSchemaOwner", () => {
   it("answers unreachable rather than throwing, and says the unset case either way", async () => {
     const down = await probeTenantSchemaOwner(conn(new Error("connect ECONNREFUSED")).conn, "o");
     expect(down).toMatchObject({ kind: "unreachable", detail: "connect ECONNREFUSED" });
+    // Unset with nothing asked of the session: what happens turns on a privilege nobody read, so it
+    // warns and names both outcomes (ADR-0561).
     const unset = formatTenantSchemaOwner(null, null);
-    expect(unset.level).toBe("info");
+    expect(unset.level).toBe("warn");
+    expect(unset.line).toContain("could not be checked");
     expect(unset.line).toContain(`${TENANT_SCHEMA_OWNER_VAR}=${SHIPPED_TENANT_SCHEMA_OWNER}`);
   });
 });
@@ -121,9 +124,31 @@ describe("adoptProvisionedTenantSchemaOwner + the unset case on a confined role"
     expect(said.level).toBe("warn");
     expect(said.line).toContain("tenant_schema_owner_unset");
     expect(said.line).toContain(`${TENANT_SCHEMA_OWNER_VAR}=${SHIPPED_TENANT_SCHEMA_OWNER}`);
-    // An owner-run session creates its own schemas: the unset case stays informational there.
-    expect(formatTenantSchemaOwner(null, null, { servingCreates: true }).level).toBe("info");
-    expect(formatTenantSchemaOwner(null, null, { servingCreates: null }).level).toBe("info");
+    expect(said.line).toContain("503 tenant_schema_privilege_refused");
+    // An owner-run session creates its own schemas: the unset case stays informational there, and
+    // says what holding CREATE costs rather than describing a confined role's refusal.
+    const owned = formatTenantSchemaOwner(null, null, { servingCreates: true });
+    expect(owned.level).toBe("info");
+    expect(owned.line).toContain("holds CREATE on the database");
+    // An unanswered question is not a clean bill: it warns, naming what each answer would mean.
+    expect(formatTenantSchemaOwner(null, null, { servingCreates: null }).level).toBe("warn");
+  });
+
+  // ADR-0561, measured live as the confined app role: in none of these configurations is a tenant's
+  // activated design served from the JSONB fallback — the refused privilege throws out of the gateway
+  // build and answers a named 503. Three lines said otherwise; none may again.
+  it("names the 503 and never the JSONB fallback for a schema nobody may create", () => {
+    const said = [
+      formatTenantSchemaOwner(null, null),
+      formatTenantSchemaOwner(null, null, { servingCreates: false }),
+      formatTenantSchemaOwner(null, null, { servingCreates: null }),
+      formatTenantSchemaOwner("o", { kind: "unready", role: "o", absent: true, settable: false, creates: false }),
+      formatTenantSchemaOwner("o", { kind: "unready", role: "o", absent: false, settable: true, creates: false }),
+    ];
+    for (const s of said) {
+      expect(s.line).not.toMatch(/served from the JSONB fallback|refused to the JSONB fallback/);
+      expect(s.line).toContain("tenant_schema_privilege_refused");
+    }
   });
 
   it("says when the owner was adopted rather than declared", () => {
