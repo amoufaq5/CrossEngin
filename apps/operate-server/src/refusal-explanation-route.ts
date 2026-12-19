@@ -1,7 +1,12 @@
 import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengin/api-gateway";
 import { principalUserId } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput } from "@crossengin/api-gateway-runtime";
-import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
+import {
+  SHARED_AI_ROUTE_REFUSALS,
+  SHARED_ROUTE_REFUSALS,
+  type ExtraGatewayRoute,
+  type OpenApiRouteRefusal,
+} from "@crossengin/operate-runtime";
 import { z } from "zod";
 
 import { aiAssistRefusalOutput, type AiActionRecorder, type AiAssist } from "./ai-assist.js";
@@ -195,16 +200,31 @@ function route(operationId: string, segments: readonly string[]): RouteDefinitio
   };
 }
 
+/**
+ * The refusals this route declares on the API description (ADR-0559). The shared codes come from the
+ * one shared declaration, because two routes declaring one code with two sentences is a document the
+ * API description refuses to build. Its own `explanation_unusable` and the assist guard's 402 and 502s
+ * are statuses no declaration carries yet.
+ */
+export const REFUSAL_EXPLANATION_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  SHARED_AI_ROUTE_REFUSALS.principalNamesNoPerson,
+  SHARED_ROUTE_REFUSALS.invalidRequest,
+  SHARED_AI_ROUTE_REFUSALS.requestCostCeiling,
+  SHARED_AI_ROUTE_REFUSALS.aiUnavailable,
+  SHARED_AI_ROUTE_REFUSALS.providerUnpriced,
+  {
+    status: "503",
+    code: "unrecordable",
+    sentence: "An AI call on this workspace's behalf must be recorded and it could not be, so nothing is answered.",
+  },
+];
+
 export function buildRefusalExplanationRoutes(ctx: RefusalExplanationContext): readonly ExtraGatewayRoute[] {
   return [
     {
       route: route(REFUSAL_EXPLANATION_OPERATION, REFUSAL_EXPLANATION_PATH),
       handler: buildHandler(ctx),
-      // No `refusals`: a route may declare only its 403 and 503 codes (`OPENAPI_ROUTE_REFUSAL_STATUSES`),
-      // and this route's own code, `explanation_unusable`, is a 502. Its shared 403/503 codes
-      // (`principal_names_no_person`, `ai_unavailable`, `unrecordable`, the AI-assist refusals) are
-      // left to one shared declaration, because two routes declaring one code with two sentences
-      // is a document the API description refuses to build.
+      refusals: REFUSAL_EXPLANATION_REFUSALS,
     },
   ];
 }

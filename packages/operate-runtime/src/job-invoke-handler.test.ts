@@ -284,10 +284,36 @@ describe("the invoke route's refusals in the API description (ADR-0554)", () => 
   };
 
   it("declares job_invoke_role_required on the invoke route exactly when it is mounted", async () => {
-    expect(JOB_INVOKE_REFUSALS.map((r) => r.code)).toEqual(["job_invoke_role_required"]);
+    expect(JOB_INVOKE_REFUSALS.map((r) => r.code)).toEqual([
+      "invalid_request",
+      "no_job_for_action",
+      "job_not_served",
+      "job_queue_unavailable",
+      "job_invoke_role_required",
+    ]);
     const mounted = compile(true);
     expect(mounted.routes.list().some((r) => r.operationId === JOB_INVOKE_OPERATION_ID)).toBe(true);
     expect(await documentOf(mounted)).toContain(routeRefusalComponent("job_invoke_role_required"));
     expect(await documentOf(compile(false))).not.toContain(routeRefusalComponent("job_invoke_role_required"));
+  });
+
+  it("declares every code the handler answers, each at the status it answers it with (ADR-0559)", async () => {
+    // Read off the handler itself rather than restated: drive each outcome and compare the status and
+    // the code it answered with what the declaration says.
+    const outcomes: readonly [JobInvocationOutcome | null, unknown][] = [
+      [null, {}],
+      [{ kind: "no_listener" }, { action: "a" }],
+      [{ kind: "not_served", jobIds: ["j"] }, { action: "a" }],
+      [{ kind: "queue_unavailable" }, { action: "a" }],
+      [{ kind: "role_required", jobIds: ["j"], requiredRoles: ["r"] }, { action: "a" }],
+    ];
+    const declared = new Map(JOB_INVOKE_REFUSALS.map((r) => [r.code, r.status]));
+    const bodyOf = body;
+    for (const [outcome, requestBody] of outcomes) {
+      const handler = buildJobInvokeHandler({ invoke: () => Promise.resolve(outcome ?? { kind: "no_listener" }) });
+      const out = await handler(input({ parsedBody: requestBody as HandlerInput["parsedBody"] }));
+      const code = (bodyOf(out) as { error: string }).error;
+      expect(declared.get(code), code).toBe(String(out.status));
+    }
   });
 });

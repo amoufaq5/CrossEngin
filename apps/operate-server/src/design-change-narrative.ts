@@ -5,7 +5,12 @@ import {
   type RouteDefinition,
 } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
-import { SHARED_AI_ROUTE_REFUSALS, type ExtraGatewayRoute, type OpenApiRouteRefusal } from "@crossengin/operate-runtime";
+import {
+  SHARED_AI_ROUTE_REFUSALS,
+  SHARED_ROUTE_REFUSALS,
+  type ExtraGatewayRoute,
+  type OpenApiRouteRefusal,
+} from "@crossengin/operate-runtime";
 
 import {
   AI_ASSIST_DEFAULT_MAX_REQUEST_DOLLARS,
@@ -13,6 +18,7 @@ import {
   type AiActionRecorder,
   type AiAssist,
 } from "./ai-assist.js";
+import { AI_DESIGN_REFUSALS } from "./ai-design-routes.js";
 import type { DesignChangeSummary } from "./design-change-summary.js";
 
 /**
@@ -130,12 +136,13 @@ export interface DesignNarrativeContext {
 }
 
 /**
- * The refusals these routes declare on the API description, of those the emitter can compose (its
- * 403 and 503 arms, ADR-0485). The 401, 404, and the assist refusals at 402, 422 and 502 are not
- * declarable there yet; the handler answers them all the same.
+ * The refusals both narrative routes declare on the API description (ADR-0485, ADR-0559). The assist
+ * guard's 402 (the month) and 502s are statuses no declaration carries yet; the handler answers them
+ * all the same, at `AI_ASSIST_REFUSAL_STATUS`.
  */
 export const DESIGN_NARRATIVE_REFUSALS: readonly OpenApiRouteRefusal[] = [
   SHARED_AI_ROUTE_REFUSALS.principalNamesNoPerson,
+  SHARED_AI_ROUTE_REFUSALS.requestCostCeiling,
   SHARED_AI_ROUTE_REFUSALS.aiUnavailable,
   {
     status: "503",
@@ -143,11 +150,24 @@ export const DESIGN_NARRATIVE_REFUSALS: readonly OpenApiRouteRefusal[] = [
     sentence: "This deployment has no audit trail to record the call in, so the call is not made.",
   },
   SHARED_AI_ROUTE_REFUSALS.aiActionUnrecorded,
+  SHARED_AI_ROUTE_REFUSALS.providerUnpriced,
+];
+
+/** The reviewer's route: a proposal of any tenant, so a missing one is a missing review. */
+export const REVIEWER_NARRATIVE_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  ...DESIGN_NARRATIVE_REFUSALS,
   {
-    status: "503",
-    code: "provider_unpriced",
-    sentence: "The AI provider publishes no price, so no request ceiling can be enforced and nothing was sent.",
+    status: "404",
+    code: "review_not_found",
+    sentence: "No design review has that proposal id; `detail` echoes it.",
   },
+];
+
+/** The tenant's route: its own proposal, read within its tenant. */
+export const TENANT_NARRATIVE_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  ...DESIGN_NARRATIVE_REFUSALS,
+  SHARED_ROUTE_REFUSALS.tenantRequired,
+  AI_DESIGN_REFUSALS.proposalNotFound,
 ];
 
 function json(status: number, body: unknown): HandlerOutput {
@@ -282,14 +302,14 @@ export function buildDesignNarrativeRoutes(ctx: DesignNarrativeContext): readonl
     routes.push({
       route: route("platform.designReviews.narrative", "POST", ["v1", "platform", "design-reviews", { param: "id" }, "narrative"]),
       handler: buildReviewerHandler(ctx, ctx.reviewer),
-      refusals: DESIGN_NARRATIVE_REFUSALS,
+      refusals: REVIEWER_NARRATIVE_REFUSALS,
     });
   }
   if (ctx.tenant !== undefined) {
     routes.push({
       route: route("ai.manifests.narrative", "POST", ["v1", "ai", "manifests", { param: "id" }, "narrative"]),
       handler: buildTenantHandler(ctx, ctx.tenant),
-      refusals: DESIGN_NARRATIVE_REFUSALS,
+      refusals: TENANT_NARRATIVE_REFUSALS,
     });
   }
   return routes;

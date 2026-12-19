@@ -751,6 +751,8 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
   "openapi_declared_refusal_conflict": operatorOnly(CONFIG_FAULT),
   "openapi_method_not_describable": operatorOnly(CONFIG_FAULT),
   "openapi_path_collision": operatorOnly(CONFIG_FAULT),
+  "openapi_route_description_conflict": operatorOnly(CONFIG_FAULT),
+  "openapi_route_description_invalid": operatorOnly(CONFIG_FAULT),
   "openapi_wildcard_path": operatorOnly(CONFIG_FAULT),
   "openapi_write_surface_absent": operatorOnly(CONFIG_FAULT),
 

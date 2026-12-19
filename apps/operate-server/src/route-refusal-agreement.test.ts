@@ -1,17 +1,32 @@
 import {
   BILL_EXTRACTION_REFUSALS,
+  JOB_INVOKE_REFUSALS,
   RECORD_IMPORT_REFUSALS,
   SHARED_AI_ROUTE_REFUSALS,
+  SHARED_ROUTE_REFUSALS,
   UNUSUAL_ENTRIES_NARRATIVE_REFUSALS,
   UNUSUAL_ENTRIES_REFUSALS,
   adminSettingsUpdateRefusals,
+  OPENAPI_ROUTE_REFUSAL_STATUSES,
   type OpenApiRouteRefusal,
 } from "@crossengin/operate-runtime";
 import { describe, expect, it } from "vitest";
-import { REVISE_ROUTE_REFUSALS } from "./ai-design-routes.js";
+import {
+  DESIGN_JOB_CREATE_ROUTE_REFUSALS,
+  DESIGN_JOB_GET_ROUTE_REFUSALS,
+  DESIGN_ROUTE_REFUSALS,
+  MANIFEST_ACTIVATE_ROUTE_REFUSALS,
+  MANIFEST_ARCHIVE_ROUTE_REFUSALS,
+  MANIFEST_GET_ROUTE_REFUSALS,
+  MANIFEST_LIST_ROUTE_REFUSALS,
+  REVISE_ROUTE_REFUSALS,
+} from "./ai-design-routes.js";
 import { OPERATOR_CREDENTIAL_TAKEOVER_REFUSALS } from "./credential-routes.js";
-import { DESIGN_NARRATIVE_REFUSALS } from "./design-change-narrative.js";
+import { REVIEWER_NARRATIVE_REFUSALS, TENANT_NARRATIVE_REFUSALS } from "./design-change-narrative.js";
+import { INDUSTRY_PACK_ROUTE_REFUSALS } from "./industry-pack-routes.js";
+import { BILLING_SUMMARY_REFUSALS } from "./module-billing.js";
 import { RECORD_QUERY_ROUTE_REFUSALS } from "./record-query-routes.js";
+import { REFUSAL_EXPLANATION_REFUSALS } from "./refusal-explanation-route.js";
 
 // The API description has one component per refusal code, so two routes declaring one code with two
 // bodies make `buildOpenApiDocument` refuse the whole document (`declared_refusal_conflict`) — and
@@ -19,7 +34,18 @@ import { RECORD_QUERY_ROUTE_REFUSALS } from "./record-query-routes.js";
 // routes did exactly that with `ai_unavailable` when they were merged (ADR-0492's batch). This reads
 // every route-level declaration together and asserts each code has one body.
 const DECLARATIONS: Readonly<Record<string, readonly OpenApiRouteRefusal[]>> = {
+  design: DESIGN_ROUTE_REFUSALS,
+  designJobCreate: DESIGN_JOB_CREATE_ROUTE_REFUSALS,
+  designJobGet: DESIGN_JOB_GET_ROUTE_REFUSALS,
+  manifestList: MANIFEST_LIST_ROUTE_REFUSALS,
+  manifestGet: MANIFEST_GET_ROUTE_REFUSALS,
+  manifestActivate: MANIFEST_ACTIVATE_ROUTE_REFUSALS,
+  manifestArchive: MANIFEST_ARCHIVE_ROUTE_REFUSALS,
   revise: REVISE_ROUTE_REFUSALS,
+  refusalExplanation: REFUSAL_EXPLANATION_REFUSALS,
+  jobInvoke: JOB_INVOKE_REFUSALS,
+  industryPack: INDUSTRY_PACK_ROUTE_REFUSALS,
+  billingSummary: BILLING_SUMMARY_REFUSALS,
   operatorCredential: OPERATOR_CREDENTIAL_TAKEOVER_REFUSALS,
   recordQuery: RECORD_QUERY_ROUTE_REFUSALS,
   importAnalyze: RECORD_IMPORT_REFUSALS.analyze,
@@ -28,7 +54,8 @@ const DECLARATIONS: Readonly<Record<string, readonly OpenApiRouteRefusal[]>> = {
   unusualEntries: UNUSUAL_ENTRIES_REFUSALS,
   unusualEntriesNarrative: UNUSUAL_ENTRIES_NARRATIVE_REFUSALS,
   billExtraction: BILL_EXTRACTION_REFUSALS,
-  designNarrative: DESIGN_NARRATIVE_REFUSALS,
+  reviewerNarrative: REVIEWER_NARRATIVE_REFUSALS,
+  tenantNarrative: TENANT_NARRATIVE_REFUSALS,
   // The 422 is the wider of the two declarations, so it is the one read (ADR-0553).
   settingsUpdate: adminSettingsUpdateRefusals({ jurisdictionsChecked: true }),
 };
@@ -39,7 +66,12 @@ describe("route-level refusal declarations agree", () => {
     const conflicts: string[] = [];
     for (const [route, refusals] of Object.entries(DECLARATIONS)) {
       for (const refusal of refusals) {
-        const body = JSON.stringify([refusal.status, refusal.sentence, refusal.properties ?? null]);
+        const body = JSON.stringify([
+          refusal.status,
+          refusal.sentence,
+          refusal.properties ?? null,
+          refusal.withoutDetail ?? null,
+        ]);
         const prior = seen.get(refusal.code);
         if (prior !== undefined && prior.body !== body) conflicts.push(`${refusal.code}: ${prior.route} vs ${route}`);
         if (prior === undefined) seen.set(refusal.code, { route, body });
@@ -54,5 +86,18 @@ describe("route-level refusal declarations agree", () => {
     expect(declaring(SHARED_AI_ROUTE_REFUSALS.aiUnavailable.code)).toBeGreaterThanOrEqual(3);
     expect(declaring(SHARED_AI_ROUTE_REFUSALS.principalNamesNoPerson.code)).toBeGreaterThanOrEqual(3);
     expect(declaring(SHARED_AI_ROUTE_REFUSALS.aiActionUnrecorded.code)).toBeGreaterThanOrEqual(2);
+    // ADR-0559's shared declarations, each answered by more than one route.
+    expect(declaring(SHARED_AI_ROUTE_REFUSALS.requestCostCeiling.code)).toBeGreaterThanOrEqual(5);
+    expect(declaring(SHARED_AI_ROUTE_REFUSALS.providerUnpriced.code)).toBeGreaterThanOrEqual(5);
+    expect(declaring(SHARED_ROUTE_REFUSALS.invalidRequest.code)).toBeGreaterThanOrEqual(4);
+    expect(declaring(SHARED_ROUTE_REFUSALS.tenantRequired.code)).toBeGreaterThanOrEqual(5);
+  });
+
+  it("declares every refusal at a status a declaration may carry", () => {
+    for (const [route, refusals] of Object.entries(DECLARATIONS)) {
+      for (const r of refusals) {
+        expect((OPENAPI_ROUTE_REFUSAL_STATUSES as readonly string[]).includes(r.status), `${route} ${r.code}`).toBe(true);
+      }
+    }
   });
 });

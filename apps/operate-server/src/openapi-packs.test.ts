@@ -71,6 +71,7 @@ async function emitFor(pack: string): Promise<PackEmit> {
     writeAudit: null,
     writeRefusals: { checks: false, stateConditionedEntities: new Set() },
     routeRefusals: new Map(),
+    routeDescriptions: new Map(),
   });
   const doc = emit.document;
   return {
@@ -204,6 +205,7 @@ describe("the collision refusal is empty today and reachable from a manifest", (
       writeAudit: null,
       writeRefusals: { checks: false, stateConditionedEntities: new Set() },
       routeRefusals: new Map(),
+    routeDescriptions: new Map(),
     });
     expect(emit.document).toBeNull();
     expect(emit.refused?.kind).toBe("path_collision");

@@ -34,6 +34,7 @@ import {
   buildOpenApiDocument,
   type OpenApiCoverageGap,
   type OpenApiEmitInput,
+  type OpenApiRouteDescription,
   type OpenApiRouteRefusal,
   routeRefusalComponent,
   type OpenApiTenantStatusDeclaration,
@@ -66,7 +67,11 @@ const UNGATED = {
   writeAudit: null,
   writeRefusals: { checks: false, stateConditionedEntities: new Set<string>() },
   routeRefusals: new Map<string, readonly OpenApiRouteRefusal[]>(),
-} as const satisfies Pick<OpenApiEmitInput, "tenantStatus" | "writeAudit" | "writeRefusals" | "routeRefusals">;
+  routeDescriptions: new Map<string, OpenApiRouteDescription>(),
+} as const satisfies Pick<
+  OpenApiEmitInput,
+  "tenantStatus" | "writeAudit" | "writeRefusals" | "routeRefusals" | "routeDescriptions"
+>;
 
 const emitFor = (manifest: Manifest, role: string, coverage: readonly OpenApiCoverageGap[] = []) => {
   const compiled = compileOperateServer(manifest, {
@@ -1071,6 +1076,7 @@ describe("buildOpenApiDocument — every refusal declared resolves, and every co
     tenantStatus: tenantStatusFixture(everyId),
     writeAudit: { associationWriteOperationIds: new Set() },
     writeRefusals: { checks: true, stateConditionedEntities: lifecycleEntities(CORE) },
+    routeDescriptions: new Map(),
     // A declared route refusal of each status, so the components it adds are inside the checks below.
     routeRefusals: new Map<string, readonly OpenApiRouteRefusal[]>([
       [
@@ -1824,6 +1830,120 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
     const read = responsesOf(doc, "admin.settings.read");
     expect([read["400"], read["412"], read["428"]]).toEqual([undefined, undefined, undefined]);
   });
+
+  // ADR-0559: the settings pair describes its success and its headers, not only its denials.
+  it("describes both settings operations' 200 with the ETag the handler sends, and the PUT's required If-Match", async () => {
+    const settingsStore = new InMemorySettingsStore();
+    const server = compileOperateServer(CORE, {
+      store: new InMemoryEntityStore(),
+      principalRoles: () => ({ primaryRole: "erp_admin" }),
+      settingsStore,
+    });
+    const doc = await servedDocument(server);
+    const ops = documentOperations(doc["paths"] as Record<string, Record<string, unknown>>);
+    const read = ops.find((o) => o.operation["operationId"] === "admin.settings.read")!.operation;
+    const update = ops.find((o) => o.operation["operationId"] === "admin.settings.update")!.operation;
+    for (const op of [read, update]) {
+      const ok = (op["responses"] as Record<string, Record<string, unknown>>)["200"]!;
+      const etag = (ok["headers"] as Record<string, { required: boolean; schema: { pattern: string } }>)["ETag"]!;
+      expect(etag.required).toBe(true);
+      const schema = (ok["content"] as Record<string, { schema: { properties: Record<string, unknown> } }>)["application/json"]!
+        .schema;
+      expect(Object.keys(schema.properties)).toContain("finance");
+      // The pattern the document publishes admits the tag the handler really sends.
+      const served = await server.handlers.resolve("admin.settings.read")!({
+        request: {} as never,
+        route: {} as never,
+        principal: { tenantId: "11111111-1111-4111-8111-111111111111" } as never,
+        params: {},
+        parsedBody: null,
+      });
+      const sent = served.kind === "json" ? served.headers?.["etag"] : undefined;
+      expect(sent).toMatch(new RegExp(etag.schema.pattern));
+    }
+    expect(read["parameters"]).toBeUndefined();
+    expect(read["requestBody"]).toBeUndefined();
+    const ifMatch = (update["parameters"] as { name: string; in: string; required: boolean }[]).find(
+      (p) => p.name === "If-Match",
+    );
+    expect(ifMatch).toMatchObject({ in: "header", required: true });
+    expect((update["requestBody"] as { required: boolean }).required).toBe(true);
+    // Neither is named as described by its denials alone any more.
+    const gap = (doc["x-crossengin-coverage"] as { kind: string; detail: string }[]).find(
+      (g) => g.kind === "undeclared_success_response",
+    );
+    expect(gap?.detail ?? "").not.toContain("/v1/admin/settings");
+  });
+
+  it("builds a 404 and a 409 entry from declarations alone on a route with no spec (ADR-0559)", async () => {
+    const GONE: OpenApiRouteRefusal = { status: "404", code: "fixture_gone", sentence: "Not there." };
+    const CLASH: OpenApiRouteRefusal = { status: "409", code: "fixture_clash", sentence: "Clashes." };
+    const doc = await servedDocument(compileWith([GONE, CLASH]));
+    const declared = responsesOf(doc, "fixture.declared");
+    expect(jsonSchemas(resolveResponse(doc, declared["404"]))).toEqual([routeRefusalComponent("fixture_gone")]);
+    expect(jsonSchemas(resolveResponse(doc, declared["409"]))).toEqual([routeRefusalComponent("fixture_clash")]);
+    const other = responsesOf(doc, "fixture.other");
+    expect([other["404"], other["409"]]).toEqual([undefined, undefined]);
+  });
+
+  it("refuses a declared 404 on a read route, whose spec already describes one", () => {
+    const server = compileWith(undefined);
+    const out = buildOpenApiDocument({
+      manifest: CORE,
+      routes: server.routes.list(),
+      routeSpecs: server.routeSpecs,
+      title: "CrossEngin",
+      version: "manifest-hash",
+      coverage: [],
+      writeSurfaces: server.writeSurfaces,
+      residency: null,
+      ...UNGATED,
+      routeRefusals: new Map([["payment.read", [{ status: "404", code: "fixture_gone", sentence: "Not there." }]]]),
+    });
+    expect(out.refused?.kind).toBe("declared_refusal_conflict");
+  });
+
+  it("describes a declared body with no detail without requiring one", async () => {
+    const BARE: OpenApiRouteRefusal = { status: "400", code: "fixture_bare", sentence: "Bare.", withoutDetail: true };
+    const doc = await servedDocument(compileWith([BARE]));
+    const schema = (doc["components"] as { schemas: Record<string, { required: string[]; properties: Record<string, unknown> }> })
+      .schemas[routeRefusalComponent("fixture_bare")]!;
+    expect(schema.required).toEqual(["error"]);
+    expect(schema.properties["detail"]).toBeUndefined();
+  });
+
+  it("refuses a description OpenAPI cannot carry, or one on a route it already describes", () => {
+    const server = compileWith(undefined);
+    const emit = (routeDescriptions: OpenApiEmitInput["routeDescriptions"]) =>
+      buildOpenApiDocument({
+        manifest: CORE,
+        routes: server.routes.list(),
+        routeSpecs: server.routeSpecs,
+        title: "CrossEngin",
+        version: "manifest-hash",
+        coverage: [],
+        writeSurfaces: server.writeSurfaces,
+        residency: null,
+        ...UNGATED,
+        routeDescriptions,
+      });
+    const ok = { status: "200", description: "ok", content: { mediaType: "application/json", schema: { type: "object" } } } as const;
+    const header = (name: string) => ({ name, description: "h", required: false, schema: { type: "string" as const } });
+    expect(emit(new Map([["fixture.declared", { success: ok }]])).refused).toBeNull();
+    expect(emit(new Map([["payment.read", { success: ok }]])).refused?.kind).toBe("route_description_conflict");
+    for (const description of [
+      { success: { ...ok, status: "204" as const } },
+      { success: { status: "200" as const, description: "no body" } },
+      { success: ok, requestHeaders: [header("Content-Type")] },
+      { success: ok, requestHeaders: [header("If-Match"), header("if-match")] },
+      { success: { ...ok, headers: [header("Content-Type")] } },
+      { success: ok, requestHeaders: [header("Bad Header")] },
+    ]) {
+      expect(emit(new Map([["fixture.declared", description]])).refused?.kind, JSON.stringify(description)).toBe(
+        "route_description_invalid",
+      );
+    }
+  });
 });
 
 describe("buildOpenApiDocument — deprecated slug aliases (ADR-0546)", () => {
@@ -1838,8 +1958,20 @@ describe("buildOpenApiDocument — deprecated slug aliases (ADR-0546)", () => {
     const canonical = ops.find((o) => o.template === "/v1/currencies" && o.field === "get")!;
     expect(canonical.operation["operationId"]).toBe("currency.list");
     expect(canonical.operation["deprecated"]).toBeUndefined();
-    // The alias answers what the canonical path answers, so a client still on it is told the same.
-    expect(alias.operation["responses"]).toEqual(canonical.operation["responses"]);
+    // The alias answers what the canonical path answers, so a client still on it is told the same —
+    // plus the `Deprecation` header on its success (ADR-0559), which the canonical path never sends.
+    const aliasResponses = alias.operation["responses"] as Record<string, Record<string, unknown>>;
+    const canonicalResponses = canonical.operation["responses"] as Record<string, Record<string, unknown>>;
+    expect(Object.keys(aliasResponses)).toEqual(Object.keys(canonicalResponses));
+    const { headers: aliasHeaders, ...aliasSuccess } = aliasResponses["200"]!;
+    expect(aliasSuccess).toEqual(canonicalResponses["200"]);
+    expect(canonicalResponses["200"]!["headers"]).toBeUndefined();
+    expect(aliasHeaders).toEqual({
+      Deprecation: expect.objectContaining({ required: true, schema: expect.objectContaining({ examples: ["@1797552000"] }) }),
+    });
+    for (const status of Object.keys(canonicalResponses).filter((s) => s !== "200")) {
+      expect(aliasResponses[status]).toEqual(canonicalResponses[status]);
+    }
     const deprecated = ops.filter((o) => o.operation["deprecated"] === true).map((o) => o.template);
     expect(new Set(deprecated.map((t) => t.split("/")[2]))).toEqual(
       new Set(["currencys", "journal-entrys", "opportunitys", "bill-of-materialss"]),

@@ -15,7 +15,7 @@ import type { DataClassification } from "@crossengin/types/meta-schema";
 
 import { reportHandlerFault } from "./handler-fault.js";
 import type { HandlerContext } from "./handlers.js";
-import type { OpenApiRouteRefusal } from "./openapi.js";
+import { SHARED_AI_ROUTE_REFUSALS, type OpenApiRouteRefusal } from "./openapi.js";
 import { authPrincipal } from "./handlers.js";
 import { drainList } from "./list-drain.js";
 import { moneyUnits, renderMoney } from "./money.js";
@@ -1119,12 +1119,20 @@ export const UNUSUAL_ENTRIES_REFUSALS: readonly OpenApiRouteRefusal[] = [
 ];
 
 /**
- * The narrative route's: the read route's, and the two that are its own. A refused model call
- * (a ceiling, the monthly budget, residency, a provider failure) is answered with the guarded call's
- * own refusal and status, which this list cannot carry: only 403 and 503 are declarable here.
+ * The narrative route's: the read route's, its own, and the guarded model call's that a declaration
+ * can carry — the per-request ceiling (422) and an unpriced provider (503), answered through
+ * `aiAssistRefusalOutput` (ADR-0559). The month (402) and a provider failure (502) are statuses no
+ * declaration carries yet; the handler answers them all the same.
  */
 export const UNUSUAL_ENTRIES_NARRATIVE_REFUSALS: readonly OpenApiRouteRefusal[] = [
   ...UNUSUAL_ENTRIES_REFUSALS,
+  {
+    status: "400",
+    code: "unusual_entries_request_invalid",
+    sentence: "This route takes no body fields; `detail` names the unknown ones. Nothing was sent to a model.",
+  },
+  SHARED_AI_ROUTE_REFUSALS.requestCostCeiling,
+  SHARED_AI_ROUTE_REFUSALS.providerUnpriced,
   {
     status: "503",
     code: UNUSUAL_ENTRIES_AI_UNAVAILABLE,

@@ -803,3 +803,56 @@ describe("withDeprecationHeader (ADR-0546)", () => {
     expect(withDeprecationHeader(resp, null)).toBe(resp);
   });
 });
+
+describe("GatewayRuntime — a refusal at a deprecated path carries Deprecation too (ADR-0559)", () => {
+  const run = async (isDeprecated: boolean, status: number) => {
+    const kp = generateEd25519Keypair();
+    const kid = ed25519PublicKeyFingerprint(kp.publicKeyBase64).slice(0, 16);
+    const jwks = new InMemoryJwksProvider({ keys: [{ kid, publicKeyBase64: kp.publicKeyBase64 }] });
+    const routes = new InMemoryRouteRegistry().register(
+      fixtureRoute(isDeprecated ? { isDeprecated: true, deprecatedSince: "2026-12-18T00:00:00.000Z" } : {}),
+    );
+    const handlers = new HandlerRegistry().register("tenants.create", () => ({
+      kind: "json",
+      status,
+      body: status < 400 ? { ok: true } : { error: "fixture_refused", detail: "no" },
+    }));
+    const { runtime } = buildRuntime({ jwks, routes, handlers });
+    const token = buildJwt({
+      privateKeyBase64: kp.privateKeyBase64,
+      publicKeyBase64: kp.publicKeyBase64,
+      kid,
+      sub: USER,
+      exp: Math.floor(Date.parse("2026-05-16T12:00:00.000Z") / 1000) + 3_600,
+      tenantId: TENANT,
+      scope: "tenants:write",
+    });
+    return runtime.handleRequest(fixtureRequest({ headers: { authorization: `Bearer ${token}` } }));
+  };
+  const at = `@${String(Date.parse("2026-12-18T00:00:00.000Z") / 1000)}`;
+
+  it("stamps a handler's 403 and 422 at a deprecated path, as it already stamped the 201", async () => {
+    for (const status of [201, 403, 422]) {
+      const { response } = await run(true, status);
+      expect(response.status).toBe(status);
+      expect(response.headers["deprecation"], String(status)).toBe(at);
+    }
+  });
+
+  it("leaves a refusal at a live path unstamped, and records the same stages either way", async () => {
+    const live = await run(false, 403);
+    expect(live.response.headers["deprecation"]).toBeUndefined();
+    const deprecated = await run(true, 403);
+    const shape = (e: typeof live.execution) => e.stages.map((s) => [s.stage, s.outcome, s.reason]);
+    expect(shape(deprecated.execution)).toEqual(shape(live.execution));
+  });
+
+  it("stamps nothing on a refusal before the route matched", async () => {
+    const routes = new InMemoryRouteRegistry().register(
+      fixtureRoute({ isDeprecated: true, deprecatedSince: "2026-12-18T00:00:00.000Z" }),
+    );
+    const { runtime } = buildRuntime({ routes });
+    const { response } = await runtime.handleRequest(fixtureRequest({ path: "/v1/nowhere" }));
+    expect(response.headers["deprecation"]).toBeUndefined();
+  });
+});

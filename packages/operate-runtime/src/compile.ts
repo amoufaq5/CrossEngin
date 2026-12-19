@@ -39,6 +39,8 @@ import {
 import {
   buildAdminSettingsReadHandler,
   buildAdminSettingsUpdateHandler,
+  ADMIN_SETTINGS_READ_OPERATION_ID,
+  ADMIN_SETTINGS_ROUTE_DESCRIPTIONS,
   ADMIN_SETTINGS_UPDATE_OPERATION_ID,
   adminSettingsUpdateRefusals,
   type AdminContext,
@@ -164,6 +166,7 @@ import {
 import type {
   OpenApiCoverageGap,
   OpenApiResidencyDeclaration,
+  OpenApiRouteDescription,
   OpenApiRouteRefusal,
   OpenApiTenantStatusDeclaration,
 } from "./openapi.js";
@@ -492,6 +495,12 @@ export interface ExtraGatewayRoute {
    * field: the document then names none of the route's own codes, only the gates' and the generic body.
    */
   readonly refusals?: readonly OpenApiRouteRefusal[];
+  /**
+   * What this route answers on success and the headers it reads and sets, for the API description
+   * (ADR-0559). Optional for `refusals`' reason; absent, the document names the route in
+   * `undeclared_success_response`.
+   */
+  readonly description?: OpenApiRouteDescription;
 }
 
 export interface BillingPortalWiring {
@@ -1873,6 +1882,18 @@ export function compileOperateServer(
           // The invoke route holds each job to its declared `invokeRoles` (ADR-0554).
           ...(options.jobInvoker !== undefined ? [[JOB_INVOKE_OPERATION_ID, JOB_INVOKE_REFUSALS] as const] : []),
         ]),
+        routeDescriptions: new Map([
+          ...(options.extraRoutes ?? []).flatMap((extra) =>
+            extra.description !== undefined ? [[extra.route.operationId, extra.description] as const] : [],
+          ),
+          // The settings pair, declared exactly when the routes are mounted (ADR-0559).
+          ...(options.settingsStore !== undefined
+            ? ([
+                [ADMIN_SETTINGS_READ_OPERATION_ID, ADMIN_SETTINGS_ROUTE_DESCRIPTIONS.read],
+                [ADMIN_SETTINGS_UPDATE_OPERATION_ID, ADMIN_SETTINGS_ROUTE_DESCRIPTIONS.update],
+              ] as const)
+            : []),
+        ]),
         writeRefusals: {
           checks:
             (ctx.writeGuards?.length ?? 0) > 0 ||
@@ -1892,9 +1913,9 @@ export function compileOperateServer(
       // Checked on save only where the manifest has jurisdictions to name (ADR-0480).
       ...(settingsChecksJurisdictions ? { taxJurisdictions: { store, entity: "TaxJurisdiction" } } : {}),
     };
-    routes.register(literalRoute("admin.settings.read", "GET", ["v1", "admin", "settings"]));
+    routes.register(literalRoute(ADMIN_SETTINGS_READ_OPERATION_ID, "GET", ["v1", "admin", "settings"]));
     routes.register(literalRoute(ADMIN_SETTINGS_UPDATE_OPERATION_ID, "PUT", ["v1", "admin", "settings"]));
-    handlers.register("admin.settings.read", buildAdminSettingsReadHandler(adminCtx));
+    handlers.register(ADMIN_SETTINGS_READ_OPERATION_ID, buildAdminSettingsReadHandler(adminCtx));
     handlers.register(ADMIN_SETTINGS_UPDATE_OPERATION_ID, buildAdminSettingsUpdateHandler(adminCtx));
   }
 

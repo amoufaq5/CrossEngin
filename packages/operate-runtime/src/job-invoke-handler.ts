@@ -1,7 +1,7 @@
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 
-import type { OpenApiRouteRefusal } from "./openapi.js";
+import { SHARED_ROUTE_REFUSALS, type OpenApiRouteRefusal } from "./openapi.js";
 
 /** One job run enqueued by an invocation (deterministic id; `inserted:false` = a duplicate no-op). */
 export interface InvokedJobRun {
@@ -70,8 +70,31 @@ export const JOB_QUEUE_RETRY_AFTER_SECONDS = 30;
 /** The invoke route's operation id. */
 export const JOB_INVOKE_OPERATION_ID = "meta.jobs.invoke";
 
-/** The refusals the invoke route declares in the API description, beside the route (ADR-0485's rule). */
+/**
+ * The refusals the invoke route declares in the API description, beside the route (ADR-0485's rule) —
+ * every code `buildJobInvokeHandler` answers but the generic role refusal, which every operation's
+ * 403 already describes (ADR-0554, ADR-0559).
+ */
 export const JOB_INVOKE_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  SHARED_ROUTE_REFUSALS.invalidRequest,
+  {
+    status: "404",
+    code: "no_job_for_action",
+    sentence: "No `userInvoked` job listens for this action, so nothing was enqueued.",
+  },
+  {
+    status: "409",
+    code: "job_not_served",
+    sentence:
+      "Every job listening for this action is declared and no handler in this deployment serves it, so nothing " +
+      "would ever run it; nothing was enqueued. `jobIds` names them.",
+    properties: { jobIds: { type: "array", items: { type: "string" } } },
+  },
+  {
+    status: "503",
+    code: "job_queue_unavailable",
+    sentence: `The job queue could not accept the invocation; nothing was enqueued. Retry after ${String(JOB_QUEUE_RETRY_AFTER_SECONDS)} seconds.`,
+  },
   {
     status: "403",
     code: "job_invoke_role_required",
