@@ -20,6 +20,7 @@ import {
   type ReviewCounts,
   type ReviewDecision,
   type ReviewDetail,
+  type LabelCollision,
   type ReviewListItem,
   type RiskFinding,
   type RiskLevel,
@@ -431,6 +432,10 @@ function DetailPanel({
         </div>
       )}
 
+      {detail.labelCollisions !== undefined && detail.labelCollisions.length > 0 && (
+        <LabelCollisions collisions={detail.labelCollisions} />
+      )}
+
       {diff !== undefined && (
         <div>
           <div className="label">{tr("common.changesActivation")}</div>
@@ -551,6 +556,39 @@ function Stat({ label, value, accent }: { label: string; value: number | null; a
         {value === null ? "—" : value.toLocaleString(uiIntlTag())}
       </div>
       <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{label}</div>
+    </div>
+  );
+}
+
+/**
+ * The fields a design labels identically in one language (ADR-0560). Not a refusal: a person filling
+ * in the form cannot tell such fields apart, which a reviewer should see before approving.
+ */
+function LabelCollisions({ collisions }: { collisions: readonly LabelCollision[] }) {
+  return (
+    <div>
+      <div className="label">{tr("diffView.labelCollisions")}</div>
+      <p className="mb-2 text-sm text-ink-muted">{tr("diffView.labelCollisionsExplain")}</p>
+      <ul className="divide-y divide-line rounded-xl border border-amber-200 bg-amber-50">
+        {collisions.map((c) => (
+          <li key={`${c.entity}-${c.locale}-${c.fields.join("-")}`} className="px-3 py-2 text-sm text-ink">
+            {trn("diffView.labelCollisionRow", {
+              entity: <code className="font-mono text-xs">{c.entity}</code>,
+              locale: <code className="font-mono text-xs">{c.locale}</code>,
+              label: <bdi className="font-semibold">{c.label}</bdi>,
+              fields: (
+                <span className="inline-flex flex-wrap gap-1">
+                  {c.fields.map((f) => (
+                    <code key={f} className="rounded bg-surface-soft px-1 font-mono text-xs">
+                      {f}
+                    </code>
+                  ))}
+                </span>
+              ),
+            })}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

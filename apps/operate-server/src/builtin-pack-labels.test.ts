@@ -1,4 +1,4 @@
-import { manifestLabelKeys, type Manifest } from "@crossengin/kernel/manifest";
+import { IRREGULAR_ENGLISH_PLURALS, entityWords, manifestLabelKeys, type Manifest } from "@crossengin/kernel/manifest";
 import { buildUiSchema, localizeUiSchema } from "@crossengin/operate-runtime";
 import { buildErpConstructionPack } from "@crossengin/pack-erp-construction";
 import { buildErpCorePack } from "@crossengin/pack-erp-core";
@@ -87,6 +87,21 @@ describe("every built-in pack's Arabic labels (ADR-0532, ADR-0551)", () => {
   it("names every built-in pack, so the fence below covers all of them", () => {
     expect([...BUILTIN_PACK_NAMES].sort()).toEqual(Object.keys(OWN_PACK).sort());
     expect(BUILTIN_PACK_NAMES.length).toBe(8);
+  });
+
+  // ADR-0560: an irregular plural would move a collection's path. The table is built so that only one
+  // earlier spelling exists to alias, but a built-in pack's paths are what clients already call, so
+  // none of its entities may be named by a word the table holds.
+  it("names no built-in entity by a word the irregular-plural table holds, so no shipped path moves", async () => {
+    const hits: string[] = [];
+    for (const alias of BUILTIN_PACK_NAMES) {
+      for (const entity of (await loadBuiltinPack(alias)).entities ?? []) {
+        for (const word of entityWords(entity.name).toLowerCase().split(" ")) {
+          if (Object.hasOwn(IRREGULAR_ENGLISH_PLURALS, word)) hits.push(`${alias}: ${entity.name}`);
+        }
+      }
+    }
+    expect(hits).toEqual([]);
   });
 
   for (const alias of BUILTIN_PACK_NAMES) {

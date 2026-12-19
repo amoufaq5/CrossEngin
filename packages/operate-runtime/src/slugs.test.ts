@@ -36,6 +36,15 @@ describe("slug + operationId conventions", () => {
     expect(resourceSlugAlias("SalesOrder")).toBeNull();
   });
 
+  it("pluralises an irregular word by the kernel's table, keeping the one earlier spelling as an alias (ADR-0560)", () => {
+    expect(resourceSlug("ContactPerson")).toBe("contact-people");
+    expect(resourceSlugAlias("ContactPerson")).toBe("contact-persons");
+    expect(resourceSlug("Equipment")).toBe("equipment");
+    expect(resourceSlugAlias("Equipment")).toBe("equipments");
+    expect(resourceSlug("ShelfLife")).toBe("shelf-lives");
+    expect(resourceSlugAlias("ShelfLife")).toBe("shelf-lifes");
+  });
+
   it("builds operationIds the gateway accepts (no hyphens)", () => {
     expect(operationId("SalesOrder", "list")).toBe("salesOrder.list");
     expect(operationId("SalesOrder", "mark_returned")).toBe("salesOrder.mark_returned");

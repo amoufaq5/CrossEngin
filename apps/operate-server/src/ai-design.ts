@@ -855,6 +855,58 @@ function graftFieldCreateArms(
 }
 
 /**
+ * The names of the operator roles a deployment grants by default, for a graft the parent does not
+ * declare (ADR-0560). Any other role is title-cased in English and given a generic Arabic label
+ * carrying its identifier. `erp_admin` matches core's own label, for a standalone design.
+ */
+const GRAFTED_ROLE_LABELS: Readonly<Record<string, { readonly en: string; readonly ar: string }>> = Object.freeze({
+  platform_admin: { en: "Platform Administrator", ar: "مسؤول المنصة" },
+  erp_admin: { en: "ERP Administrator", ar: "مدير نظام تخطيط الموارد" },
+  tenant_admin: { en: "Tenant Administrator", ar: "مسؤول المستأجر" },
+});
+
+const GRAFTED_ROLE_DESCRIPTION = Object.freeze({
+  en: "Deployment operator role (auto-granted).",
+  ar: "دور مشغّل النشر (يُمنح تلقائيًا).",
+});
+
+/**
+ * The label of an operator role grafted into a design whose parent does not declare it (ADR-0560).
+ * It read by its identifier (`platform_admin`) in English and Arabic alike; the model is never asked
+ * to label a role it did not write, so the server gives it one.
+ */
+export function graftedRoleLabel(role: string): { readonly en: string; readonly ar: string } {
+  if (Object.hasOwn(GRAFTED_ROLE_LABELS, role)) return { ...GRAFTED_ROLE_LABELS[role]! };
+  return { en: role.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()), ar: `مشغّل النشر (${role})` };
+}
+
+/**
+ * Adds a bare graft's description to every bundle of a design's `i18n` section that lacks it, so the
+ * console's Arabic page does not show an English description under an Arabic label. Every bundle
+ * and not only `en`/`ar`, because the schema holds every bundle to the default locale's keys: an
+ * Arabic-script locale gets the Arabic sentence and any other the English one. A design with no
+ * `translations` is left as it is.
+ */
+function withGraftedRoleDescriptions(i18n: unknown, roles: readonly string[]): unknown {
+  if (!isRecord(i18n) || !isRecord(i18n["translations"])) return i18n;
+  const translations: Record<string, unknown> = {};
+  for (const [locale, bundle] of Object.entries(i18n["translations"])) {
+    if (!isRecord(bundle)) {
+      translations[locale] = bundle;
+      continue;
+    }
+    const next: Record<string, unknown> = { ...bundle };
+    const text = locale === "ar" || locale.startsWith("ar-") ? GRAFTED_ROLE_DESCRIPTION.ar : GRAFTED_ROLE_DESCRIPTION.en;
+    for (const role of roles) {
+      const key = `role.${role}.description`;
+      if (!(key in next)) next[key] = text;
+    }
+    translations[locale] = next;
+  }
+  return { ...i18n, translations };
+}
+
+/**
  * Grafts the deployment's operator roles (the roles allowed to design/activate) into a
  * generated manifest: without this, activating a system whose AI-invented roles don't
  * include the operator's own role would sever the operator from the very API they created.
@@ -874,15 +926,24 @@ export function ensureRolesInManifest(
   if (ensureRoles.length === 0) return manifest;
   const out: Record<string, unknown> = { ...manifest };
   const roles: Record<string, unknown> = isRecord(out["roles"]) ? { ...(out["roles"] as Record<string, unknown>) } : {};
+  const bareGrafts: string[] = [];
   for (const role of ensureRoles) {
     if (!isRecord(roles[role])) {
       const inherited = inheritedRoles[role];
-      roles[role] = isRecord(inherited)
-        ? { ...inherited }
-        : { name: role, label: { en: role }, description: "Deployment operator role (auto-granted)." };
+      if (isRecord(inherited)) {
+        roles[role] = { ...inherited };
+      } else {
+        roles[role] = {
+          name: role,
+          label: graftedRoleLabel(role),
+          description: GRAFTED_ROLE_DESCRIPTION.en,
+        };
+        bareGrafts.push(role);
+      }
     }
   }
   out["roles"] = roles;
+  if (bareGrafts.length > 0) out["i18n"] = withGraftedRoleDescriptions(out["i18n"], bareGrafts);
   const permissions: Record<string, unknown> = isRecord(out["permissions"])
     ? { ...(out["permissions"] as Record<string, unknown>) }
     : {};

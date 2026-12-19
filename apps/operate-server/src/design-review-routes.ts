@@ -8,6 +8,7 @@ import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gat
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 import { z } from "zod";
 
+import { designLabelCollisions } from "./design-labels.js";
 import { revisionFragmentFor, type RevisionFragment } from "./design-revision.js";
 import {
   LINEAGE_UNRESOLVED_WARNING_CODE,
@@ -705,6 +706,8 @@ function buildGetHandler(ctx: DesignReviewContext): Handler {
       ...diff,
       ...(await reviewRevisionFragment(ctx, review)),
       ...changeSummaryFragment(ctx.summarizeChanges, diff, review.manifest),
+      // Always present: `[]` is the claim that no two fields of one entity share a label (ADR-0560).
+      labelCollisions: designLabelCollisions(review.manifest),
     });
   };
 }
