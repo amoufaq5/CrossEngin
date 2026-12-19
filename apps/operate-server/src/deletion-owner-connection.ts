@@ -37,6 +37,27 @@ export const DELETION_PGPASSWORD_VAR = "DELETION_PGPASSWORD";
 /** Named so `pg_stat_activity` tells the deletion connection from the serving pool at a glance. */
 export const DELETION_APPLICATION_NAME = "crossengin-deletion";
 
+/**
+ * Whether this process creates per-tenant schemas after boot, so the deletion probe must ask the
+ * structural question about their future owner rather than only the snapshot of the ones that exist
+ * (ADR-0458, ADR-0561).
+ *
+ * Only `--store pg-columns` creates one: a tenant's activated design (`--per-tenant-manifests`, which
+ * `--ai-design` sets) and a company's industry pack (`--industry-packs`, which sets it too — named here
+ * rather than left implied, because the condition used to read as if packs were not considered).
+ * `--store pg` serves both from `meta.operate_entity_records` and creates no schema, and erasing one
+ * (`--tenant-erasure-routes`) creates none either. Measured (ADR-0561): passing the serving connection
+ * on `--store pg` made the `[deletion]` line say *"it can drop no per-tenant schema: they are created by
+ * crossengin_app"* about schemas that deployment never creates.
+ */
+export function createsTenantSchemasAfterBoot(options: {
+  readonly store: string;
+  readonly perTenantManifests: boolean;
+  readonly industryPacks: boolean;
+}): boolean {
+  return options.store === "pg-columns" && (options.perTenantManifests || options.industryPacks);
+}
+
 export type DeletionOwnerSource =
   | { readonly kind: "absent" }
   | { readonly kind: "configured"; readonly config: PgConfig };
@@ -213,7 +234,7 @@ export async function probeDeletionConnection(
     readonly tenantSchemaPrefix?: string;
     /**
      * The connection that will create per-tenant schemas after boot — the serving one — when this
-     * deployment can create or erase one (`--per-tenant-manifests`, `--tenant-erasure-routes`). Its
+     * deployment creates one (`createsTenantSchemasAfterBoot`). Its
      * role is asked inside this probe, so an unreachable database is the `unreachable` answer rather
      * than a throw at boot. Absent means none is created, and the structural question is not asked.
      */

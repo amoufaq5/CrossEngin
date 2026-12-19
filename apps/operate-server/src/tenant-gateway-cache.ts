@@ -177,6 +177,7 @@ export const GATEWAY_BUILD_REFUSAL_KINDS = [
   "lineage_cycle",
   "lineage_override_undeclared",
   "lineage_parent_unknown",
+  "tenant_schema_privilege_refused",
   "tenant_schema_stranded",
   "unknown",
 ] as const;
@@ -222,6 +223,11 @@ export const GATEWAY_BUILD_REFUSALS: Record<
   // Permanent for the two build refusals' reason: it clears only when an operator runs the SQL the
   // schema refusal reported or re-activates the manifest that built the tables, and the activation
   // poller invalidates the entry on either.
+  // A refused privilege on the tenant's own schema (ADR-0561): identified by SQLSTATE, a fact about
+  // the deployment, and cleared only by an operator changing a grant or `TENANT_SCHEMA_OWNER` — so
+  // memoised for the refusal window, which is what picks the fix up, rather than re-running a failing
+  // DDL transaction on every request as `unknown` did.
+  tenant_schema_privilege_refused: { permanent: true },
   tenant_schema_stranded: { permanent: true },
   unknown: { permanent: false },
 };
@@ -234,6 +240,7 @@ const REFUSAL_BY_ERROR_NAME: Readonly<Record<string, GatewayBuildRefusalKind>> =
   ExtendsCycleError: "lineage_cycle",
   UndeclaredEntityOverrideError: "lineage_override_undeclared",
   UnknownParentManifestError: "lineage_parent_unknown",
+  TenantSchemaPrivilegeRefused: "tenant_schema_privilege_refused",
   TenantSchemaStranded: "tenant_schema_stranded",
 };
 
@@ -253,6 +260,7 @@ const REFUSAL_NAMES_PERMITTED_PARENT: Record<GatewayBuildRefusalKind, boolean> =
   lineage_cycle: true,
   lineage_override_undeclared: true,
   lineage_parent_unknown: true,
+  tenant_schema_privilege_refused: false,
   tenant_schema_stranded: false,
   unknown: false,
 };

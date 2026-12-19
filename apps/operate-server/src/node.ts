@@ -549,10 +549,13 @@ import {
 import {
   formatDeletionConnectionLine,
   buildDeletionPreflight,
+  createsTenantSchemasAfterBoot,
   probeDeletionConnection,
   resolveDeletionOwnerConfig,
   tenantSchemaDroppable,
 } from "./deletion-owner-connection.js";
+import { ensureTenantServing } from "./tenant-schema-privilege.js";
+import { formatLeftoverTenantSchemas, surveyLeftoverTenantSchemas } from "./tenant-schema-leftovers.js";
 import {
   adoptProvisionedTenantSchemaOwner,
   formatTenantSchemaOwner,
@@ -2251,10 +2254,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       await probeDeletionConnection(deletionPipelineConn ?? conn, {
         bootTargets: deletionBootSchema.targets,
         // Per-tenant schemas are created after boot by the serving role, so whether the deletion
-        // role can drop one is a structural question about that role, not a snapshot (ADR-0458).
-        ...(options.perTenantManifests || options.tenantErasureRoutes
-          ? { futureSchemaCreator: conn }
-          : {}),
+        // role can drop one is a structural question about that role, not a snapshot (ADR-0458) —
+        // asked only where they are created: `--store pg-columns` with a design or a pack (ADR-0561).
+        ...(createsTenantSchemasAfterBoot(options) ? { futureSchemaCreator: conn } : {}),
         ...(tenantSchemaOwner !== null ? { tenantSchemaOwner } : {}),
       }),
     );
@@ -8090,6 +8092,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       );
       if (said.level === "info") console.info(`[tenant-schema] ${said.line}`);
       else console.warn(`[tenant-schema] ${said.line}`);
+      // Leftover `t_<hex>` schemas an upgraded deployment holds (ADR-0561). Read-only, never throws.
+      const leftovers = formatLeftoverTenantSchemas(await surveyLeftoverTenantSchemas(columnConn ?? conn));
+      if (leftovers.level === "info") console.info(`[tenant-schema] ${leftovers.line}`);
+      else console.warn(`[tenant-schema] ${leftovers.line}`);
     }
     // A tenant's own design — and an industry pack, and a design over one — is served from a
     // document store built from **that** manifest (ADR-0540), not from the deployment's boot store:
@@ -8178,7 +8184,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // fallback serving is a fact the tenant cannot see and the operator must be told.
         let servingKind: "applied" | "retained" | "refused" | null = null;
         if (tenantStoreRegistry !== null) {
-          const schemaServing = await tenantStoreRegistry.ensureServing(tenantId, tenantManifest);
+          // A privilege the database refuses (no owner and no CREATE, or an owner it may not SET ROLE
+          // to) is thrown named, so the cache answers `tenant_schema_privilege_refused` (ADR-0561).
+          const schemaServing = await ensureTenantServing(tenantStoreRegistry, tenantId, tenantManifest);
           if (schemaServing.kind === "stranded") {
             throw new TenantSchemaStranded(tenantId, schemaServing.application.schema);
           }

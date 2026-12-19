@@ -56,7 +56,9 @@ export interface TenantSchemaOptions {
    *
    * Why a role other than the serving one owns them, measured on PG 16 as the shipped serving role:
    * the confined app role cannot create a schema at all (`42501 permission denied for database`, so
-   * every per-tenant manifest was refused to the JSONB fallback — ADR-0440's open item), and where an
+   * every per-tenant manifest was refused — ADR-0440's open item; the error is *thrown* out of this
+   * function, not answered as a refused application, so it never reaches the JSONB fallback and the
+   * gateway answers it `503 tenant_schema_privilege_refused`, ADR-0561), and where an
    * operator granted it `CREATE` the schema it created was owned by the app role — which the Article
    * 17 deletion role could drop only as a member of the app role, i.e. by inheriting `UPDATE` on
    * every `meta` table with `BYPASSRLS` beside it (ADR-0477's open question). A NOLOGIN role that owns

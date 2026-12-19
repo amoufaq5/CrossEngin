@@ -857,8 +857,11 @@ describe("serve()'s per-tenant routing reads what it verified and serves what it
   });
 
   it("compiles a tenant's gateway against the manifest the registry is serving, and refuses a stranded one", () => {
-    const at = src.indexOf("ensureServing(tenantId, tenantManifest)");
+    // Through `ensureTenantServing`, which names a refused privilege (ADR-0561) and otherwise returns
+    // the registry's answer untouched — so the stranded and served arms below are the registry's own.
+    const at = src.indexOf("ensureTenantServing(tenantStoreRegistry, tenantId, tenantManifest)");
     expect(at).toBeGreaterThan(-1);
+    expect(src).not.toContain("tenantStoreRegistry.ensureServing(tenantId, tenantManifest)");
     const after = src.slice(at, at + 4000);
     expect(after).toMatch(/if \(schemaServing\.kind === "stranded"\) \{\s*throw new TenantSchemaStranded\(/);
     expect(after).toMatch(/manifest:\s*served,/);

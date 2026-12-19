@@ -1242,7 +1242,7 @@ describe("GATEWAY_BUILD_REFUSALS — the permanence vocabulary", () => {
     }
   });
 
-  it("names exactly the deliberate refusals as permanent: three build, three lineage, one assignment", () => {
+  it("names exactly the deliberate refusals as permanent: four build, three lineage, one assignment", () => {
     const permanent = GATEWAY_BUILD_REFUSAL_KINDS.filter((k) => GATEWAY_BUILD_REFUSALS[k].permanent);
     expect([...permanent].sort()).toEqual([
       "abac_obligation_unevaluable",
@@ -1251,6 +1251,7 @@ describe("GATEWAY_BUILD_REFUSALS — the permanence vocabulary", () => {
       "lineage_cycle",
       "lineage_override_undeclared",
       "lineage_parent_unknown",
+      "tenant_schema_privilege_refused",
       "tenant_schema_stranded",
     ]);
   });
