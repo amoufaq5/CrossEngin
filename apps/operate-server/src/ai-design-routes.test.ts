@@ -1889,9 +1889,23 @@ describe("ai-design-routes — revise (ADR-0493)", () => {
     expect(started).toHaveLength(0);
   });
 
-  it("declares the 503s it answers for the API description", () => {
+  it("declares the refusals it answers for the API description, each at the status it answers (ADR-0559)", () => {
     const route = buildAiDesignRoutes(makeCtx()).find((r) => r.route.operationId === "ai.manifests.revise");
-    expect(route?.refusals?.map((r) => r.code)).toEqual(["ai_unavailable", "async_unavailable", "ai_budget_unavailable"]);
+    expect(route?.refusals?.map((r) => `${r.status} ${r.code}`)).toEqual([
+      "400 tenant_required",
+      "400 invalid_request",
+      "404 proposal_not_found",
+      "409 revision_base_archived",
+      "422 revision_base_unreadable",
+      "503 ai_unavailable",
+      "503 async_unavailable",
+      "503 ai_budget_unavailable",
+    ]);
+  });
+
+  it("declares refusals on every one of its routes (ADR-0559)", () => {
+    const routes = buildAiDesignRoutes(makeCtx());
+    for (const r of routes) expect(r.refusals?.length ?? 0, r.route.operationId).toBeGreaterThan(0);
   });
 
   it("tells the person on GET what a revision revises and what it removed", async () => {

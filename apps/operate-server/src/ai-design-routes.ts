@@ -6,7 +6,12 @@ import {
   type HandlerOutput,
   type PrincipalRoles,
 } from "@crossengin/api-gateway-runtime";
-import { SHARED_AI_ROUTE_REFUSALS, type ExtraGatewayRoute, type OpenApiRouteRefusal } from "@crossengin/operate-runtime";
+import {
+  SHARED_AI_ROUTE_REFUSALS,
+  SHARED_ROUTE_REFUSALS,
+  type ExtraGatewayRoute,
+  type OpenApiRouteRefusal,
+} from "@crossengin/operate-runtime";
 import { z } from "zod";
 
 import type { ActivationCheck } from "./activation-check.js";
@@ -481,19 +486,136 @@ function buildReviseHandler(ctx: AiDesignContext): Handler {
   };
 }
 
-/** The 503s the revise route answers itself, for the API description (ADR-0485). */
-export const REVISE_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
-  SHARED_AI_ROUTE_REFUSALS.aiUnavailable,
-  {
+/**
+ * The refusals these routes answer themselves, each spelled once so every route answering one code
+ * declares one body (ADR-0485's rule, ADR-0559's coverage). The residency refusal is the registry's
+ * own problem and the 402 `ai_budget_exceeded` a status a route may not declare yet; both are named
+ * in ADR-0559 as left.
+ */
+export const AI_DESIGN_REFUSALS = {
+  proposalNotFound: {
+    status: "404",
+    code: "proposal_not_found",
+    sentence: "No proposal of this tenant has that id; `detail` echoes it.",
+  },
+  jobNotFound: {
+    status: "404",
+    code: "job_not_found",
+    sentence: "No design job of this tenant has that id; `detail` echoes it.",
+  },
+  illegalTransition: {
+    status: "409",
+    code: "illegal_transition",
+    sentence: "The proposal is already in the status this asks for; `detail` names the move. Nothing changed.",
+  },
+  asyncUnavailable: {
     status: "503",
     code: "async_unavailable",
-    sentence: "No design job store is configured, so a revision cannot be queued.",
+    sentence: "No design job store is configured, so a design job cannot be queued or read.",
+  },
+  budgetUnavailable: {
+    status: "503",
+    code: "ai_budget_unavailable",
+    sentence: "The tenant's AI budget ledger could not be read, so no design was started. Retryable.",
+  },
+} as const satisfies Readonly<Record<string, OpenApiRouteRefusal>>;
+
+/** `POST /v1/ai/design`: the synchronous designer. */
+export const DESIGN_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  SHARED_ROUTE_REFUSALS.tenantRequired,
+  SHARED_ROUTE_REFUSALS.invalidRequest,
+  {
+    status: "422",
+    code: "design_failed",
+    sentence:
+      "The model did not produce a manifest that validates within its attempts; `issues` lists why and " +
+      "`attempts` how many were made. Nothing was stored.",
+    properties: { issues: { type: "array", items: {} }, attempts: { type: "integer" } },
+    withoutDetail: true,
+  },
+  SHARED_AI_ROUTE_REFUSALS.aiUnavailable,
+  AI_DESIGN_REFUSALS.budgetUnavailable,
+];
+
+/** `POST /v1/ai/design/jobs`: the same design, queued. */
+export const DESIGN_JOB_CREATE_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  SHARED_ROUTE_REFUSALS.tenantRequired,
+  SHARED_ROUTE_REFUSALS.invalidRequest,
+  SHARED_AI_ROUTE_REFUSALS.aiUnavailable,
+  AI_DESIGN_REFUSALS.asyncUnavailable,
+  AI_DESIGN_REFUSALS.budgetUnavailable,
+];
+
+/** `GET /v1/ai/design/jobs/{id}`. */
+export const DESIGN_JOB_GET_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  SHARED_ROUTE_REFUSALS.tenantRequired,
+  AI_DESIGN_REFUSALS.jobNotFound,
+  AI_DESIGN_REFUSALS.asyncUnavailable,
+];
+
+/** `GET /v1/ai/manifests`. Its 500 `manifest_page_unreadable` is a status no declaration carries. */
+export const MANIFEST_LIST_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [SHARED_ROUTE_REFUSALS.tenantRequired];
+
+/** `GET /v1/ai/manifests/{id}`. */
+export const MANIFEST_GET_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  SHARED_ROUTE_REFUSALS.tenantRequired,
+  AI_DESIGN_REFUSALS.proposalNotFound,
+];
+
+/** `POST /v1/ai/manifests/{id}/activate` (ADR-0470). */
+export const MANIFEST_ACTIVATE_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  SHARED_ROUTE_REFUSALS.tenantRequired,
+  {
+    status: "403",
+    code: "review_required",
+    sentence:
+      "This deployment requires a platform reviewer's approval before activation and the proposal does not " +
+      "have it; `reviewStatus` says where its review stands.",
+    properties: { reviewStatus: { type: "string" } },
+  },
+  AI_DESIGN_REFUSALS.proposalNotFound,
+  AI_DESIGN_REFUSALS.illegalTransition,
+  {
+    status: "422",
+    code: "activation_unservable",
+    sentence:
+      "This deployment could not serve the proposal's manifest, so nothing was activated and the tenant goes " +
+      "on being served what it was; `kind` names why and `issues` lists the manifest's problems.",
+    properties: { kind: { type: "string" }, issues: { type: "array", items: {} } },
   },
   {
     status: "503",
-    code: "ai_budget_unavailable",
-    sentence: "The tenant's AI budget ledger could not be read, so no revision was started. Retryable.",
+    code: "activation_check_unavailable",
+    sentence: "Whether this deployment can serve the manifest could not be established; nothing was activated. Retryable.",
+    properties: { kind: { type: "string" } },
   },
+];
+
+/** `POST /v1/ai/manifests/{id}/archive`. */
+export const MANIFEST_ARCHIVE_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  SHARED_ROUTE_REFUSALS.tenantRequired,
+  AI_DESIGN_REFUSALS.proposalNotFound,
+  AI_DESIGN_REFUSALS.illegalTransition,
+];
+
+/** `POST /v1/ai/manifests/{id}/revise` (ADR-0493). */
+export const REVISE_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  SHARED_ROUTE_REFUSALS.tenantRequired,
+  SHARED_ROUTE_REFUSALS.invalidRequest,
+  AI_DESIGN_REFUSALS.proposalNotFound,
+  {
+    status: "409",
+    code: "revision_base_archived",
+    sentence: "The proposal named as the base is archived, and an archived proposal is not revised.",
+  },
+  {
+    status: "422",
+    code: "revision_base_unreadable",
+    sentence: "The proposal named as the base no longer parses as a manifest, so it cannot be shown to the model.",
+  },
+  SHARED_AI_ROUTE_REFUSALS.aiUnavailable,
+  AI_DESIGN_REFUSALS.asyncUnavailable,
+  AI_DESIGN_REFUSALS.budgetUnavailable,
 ];
 
 function buildDesignJobGetHandler(ctx: AiDesignContext): Handler {
@@ -689,29 +811,39 @@ export function buildAiDesignRoutes(ctx: AiDesignContext): readonly ExtraGateway
     method: RouteDefinition["method"],
     segs: ReadonlyArray<string | { param: string }>,
     handler: Handler,
-  ): ExtraGatewayRoute => ({ route: route(op, method, segs), handler });
+    refusals: readonly OpenApiRouteRefusal[],
+  ): ExtraGatewayRoute => ({ route: route(op, method, segs), handler, refusals });
   return [
-    v("ai.design", "POST", ["v1", "ai", "design"], buildDesignHandler(ctx)),
-    v("ai.design.jobs.create", "POST", ["v1", "ai", "design", "jobs"], buildDesignJobCreateHandler(ctx)),
+    v("ai.design", "POST", ["v1", "ai", "design"], buildDesignHandler(ctx), DESIGN_ROUTE_REFUSALS),
+    v(
+      "ai.design.jobs.create",
+      "POST",
+      ["v1", "ai", "design", "jobs"],
+      buildDesignJobCreateHandler(ctx),
+      DESIGN_JOB_CREATE_ROUTE_REFUSALS,
+    ),
     v(
       "ai.design.jobs.get",
       "GET",
       ["v1", "ai", "design", "jobs", { param: "id" }],
       buildDesignJobGetHandler(ctx),
+      DESIGN_JOB_GET_ROUTE_REFUSALS,
     ),
-    v("ai.manifests.list", "GET", ["v1", "ai", "manifests"], buildListHandler(ctx)),
-    v("ai.manifests.get", "GET", ["v1", "ai", "manifests", { param: "id" }], buildGetHandler(ctx)),
+    v("ai.manifests.list", "GET", ["v1", "ai", "manifests"], buildListHandler(ctx), MANIFEST_LIST_ROUTE_REFUSALS),
+    v("ai.manifests.get", "GET", ["v1", "ai", "manifests", { param: "id" }], buildGetHandler(ctx), MANIFEST_GET_ROUTE_REFUSALS),
     v(
       "ai.manifests.activate",
       "POST",
       ["v1", "ai", "manifests", { param: "id" }, "activate"],
       buildActivateHandler(ctx),
+      MANIFEST_ACTIVATE_ROUTE_REFUSALS,
     ),
     v(
       "ai.manifests.archive",
       "POST",
       ["v1", "ai", "manifests", { param: "id" }, "archive"],
       buildArchiveHandler(ctx),
+      MANIFEST_ARCHIVE_ROUTE_REFUSALS,
     ),
     {
       route: route("ai.manifests.revise", "POST", ["v1", "ai", "manifests", { param: "id" }, "revise"]),

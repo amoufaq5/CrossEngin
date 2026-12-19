@@ -155,9 +155,27 @@ describe("the import routes are registered only when asked for", () => {
 
   it("declares in the API description the refusals the suggest route answers", async () => {
     expect(RECORD_IMPORT_REFUSALS.suggest.map((r) => r.code)).toEqual([
+      "import_request_invalid",
+      "import_entity_unknown",
+      "csv_unreadable",
       "principal_names_no_person",
+      "request_cost_ceiling",
       "ai_unavailable",
       "ai_action_unrecorded",
+      "provider_unpriced",
+    ]);
+    // The preview adds the mapping's own refusals, at the statuses the handler answers them with.
+    expect(
+      RECORD_IMPORT_REFUSALS.preview
+        .filter((r) => !RECORD_IMPORT_REFUSALS.analyze.includes(r))
+        .map((r) => `${r.status} ${r.code}`),
+    ).toEqual([
+      "400 import_mapping_invalid",
+      "422 field_server_owned",
+      "422 field_not_declared",
+      "422 field_not_importable",
+      "422 field_mapped_twice",
+      "422 import_mapping_empty",
     ]);
   });
 });

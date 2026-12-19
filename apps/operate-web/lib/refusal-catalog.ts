@@ -774,6 +774,8 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "openapi_declared_refusal_conflict": operatorOnly("The API description could not be built because of a configuration fault."),
   "openapi_method_not_describable": operatorOnly("The API description could not be built because of a configuration fault."),
   "openapi_path_collision": operatorOnly("The API description could not be built because of a configuration fault."),
+  "openapi_route_description_conflict": operatorOnly("The API description could not be built because of a configuration fault."),
+  "openapi_route_description_invalid": operatorOnly("The API description could not be built because of a configuration fault."),
   "openapi_wildcard_path": operatorOnly("The API description could not be built because of a configuration fault."),
   "openapi_write_surface_absent": operatorOnly("The API description could not be built because of a configuration fault."),
 

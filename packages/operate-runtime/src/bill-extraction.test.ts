@@ -329,9 +329,12 @@ describe("helpers", () => {
     expect(manifestServesBillExtraction({ ...MANIFEST, entities: (MANIFEST.entities ?? []).filter((e) => e.name !== "BillLine") })).toBe(false);
   });
 
-  it("declares its refusals at the two statuses the API description carries", () => {
+  it("declares its 400, 403, 422 and 503 refusals, and no 413/415/502 a declaration cannot carry (ADR-0559)", () => {
     expect(BILL_EXTRACTION_OPERATION_ID).toBe("ai.documentExtraction.bill");
-    expect(new Set(BILL_EXTRACTION_REFUSALS.map((r) => r.status))).toEqual(new Set(["403", "503"]));
+    expect(new Set(BILL_EXTRACTION_REFUSALS.map((r) => r.status))).toEqual(new Set(["400", "403", "422", "503"]));
+    expect(BILL_EXTRACTION_REFUSALS.map((r) => r.code)).toEqual(
+      expect.arrayContaining(["bill_extraction_request_invalid", "document_invalid", "request_cost_ceiling"]),
+    );
   });
 });
 

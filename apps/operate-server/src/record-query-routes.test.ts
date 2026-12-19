@@ -1,6 +1,6 @@
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import { buildIncomingRequest, type HandlerOutput } from "@crossengin/api-gateway-runtime";
-import { compileOperateServer, InMemoryEntityStore } from "@crossengin/operate-runtime";
+import { compileOperateServer, InMemoryEntityStore, RECORD_QUERY_REFUSALS } from "@crossengin/operate-runtime";
 import { buildErpCorePack } from "@crossengin/pack-erp-core";
 import { describe, expect, it } from "vitest";
 
@@ -231,8 +231,14 @@ describe("POST /v1/ai/record-query", () => {
     const [route] = buildRecordQueryRoutes(harness().ctx);
     expect(route!.route.operationId).toBe(RECORD_QUERY_OPERATION_ID);
     expect(route!.refusals).toBe(RECORD_QUERY_ROUTE_REFUSALS);
-    expect(RECORD_QUERY_ROUTE_REFUSALS.map((r) => r.code).sort()).toEqual(
-      ["ai_unavailable", "audit_unavailable", "no_listable_entity", "principal_names_no_person", "settings_unavailable", "tenant_manifest_unavailable"],
+    const byStatus = (status: string) =>
+      RECORD_QUERY_ROUTE_REFUSALS.filter((r) => r.status === status).map((r) => r.code).sort();
+    expect(byStatus("403")).toEqual(["no_listable_entity", "principal_names_no_person"]);
+    expect(byStatus("503")).toEqual(
+      ["ai_unavailable", "audit_unavailable", "provider_unpriced", "settings_unavailable", "tenant_manifest_unavailable"],
     );
+    expect(byStatus("400")).toEqual(["question_invalid"]);
+    // Every translation refusal, and the assist guard's ceiling, at the 422 the handler answers them with.
+    expect(byStatus("422")).toEqual([...RECORD_QUERY_REFUSALS, "request_cost_ceiling"].sort());
   });
 });

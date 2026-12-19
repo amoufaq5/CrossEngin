@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import type { HandlerFault } from "./handler-fault.js";
 import { InMemorySettingsStore } from "./settings.js";
 import { InMemoryEntityStore, type EntityStore } from "./store.js";
+import { SHARED_AI_ROUTE_REFUSALS } from "./openapi.js";
 import {
   buildUnusualEntriesHandler,
   buildUnusualEntriesNarrativeHandler,
@@ -60,7 +61,10 @@ describe("the detector vocabulary", () => {
     const codes = UNUSUAL_ENTRIES_NARRATIVE_REFUSALS.map((r) => r.code);
     expect(new Set(codes).size).toBe(codes.length);
     for (const r of UNUSUAL_ENTRIES_REFUSALS) expect(codes).toContain(r.code);
-    for (const code of codes) expect(code.startsWith("unusual_entries_")).toBe(true);
+    // Its own codes carry its prefix; the guarded model call's are the shared declaration's (ADR-0559).
+    const shared = new Set<string>(Object.values(SHARED_AI_ROUTE_REFUSALS).map((r) => r.code));
+    for (const code of codes) expect(code.startsWith("unusual_entries_") || shared.has(code), code).toBe(true);
+    expect(codes).toEqual(expect.arrayContaining(["unusual_entries_request_invalid", "request_cost_ceiling"]));
   });
 });
 

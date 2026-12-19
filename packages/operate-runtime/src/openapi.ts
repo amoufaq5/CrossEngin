@@ -82,6 +82,8 @@ export const OPENAPI_REFUSALS = [
   "method_not_describable",
   "write_surface_absent",
   "declared_refusal_conflict",
+  "route_description_conflict",
+  "route_description_invalid",
 ] as const;
 export type OpenApiRefusalKind = (typeof OPENAPI_REFUSALS)[number];
 
@@ -143,6 +145,80 @@ export interface OpenApiEmitInput {
    * map is the claim that none does.
    */
   readonly routeRefusals: ReadonlyMap<string, readonly OpenApiRouteRefusal[]>;
+  /**
+   * What a route with no `RouteSpec` answers when it succeeds, and the headers it reads and sends,
+   * keyed by operation id (ADR-0559). Required for `routeRefusals`' reason: such a route's body is
+   * invisible to this emitter unless its builder says it, and an empty map is the claim that none
+   * does — the route is then named in `undeclared_success_response`, as before.
+   */
+  readonly routeDescriptions: ReadonlyMap<string, OpenApiRouteDescription>;
+}
+
+/** A header a route reads from its request or sets on its success response (ADR-0559). */
+export interface OpenApiRouteHeader {
+  /** The header's name as the wire spells it. Compared case-insensitively, as HTTP does. */
+  readonly name: string;
+  readonly description: string;
+  /**
+   * For a request header: the route refuses a request without it. For a response header: every
+   * success response carries it.
+   */
+  readonly required: boolean;
+  readonly schema: JsonSchema;
+}
+
+/** The statuses a route description's success may carry. */
+export const OPENAPI_ROUTE_SUCCESS_STATUSES = ["200", "201", "202", "204"] as const;
+export type OpenApiRouteSuccessStatus = (typeof OPENAPI_ROUTE_SUCCESS_STATUSES)[number];
+
+/**
+ * A route with no `RouteSpec` describing its own success and headers, declared beside its handler
+ * as `OpenApiRouteRefusal` is (ADR-0559). Without it such a route is described by its denials alone,
+ * which is how `PUT /v1/admin/settings` came to refuse a missing `If-Match` with a 428 while the
+ * document neither declared the header nor the `ETag` a client must echo into it.
+ */
+export interface OpenApiRouteDescription {
+  readonly success: {
+    readonly status: OpenApiRouteSuccessStatus;
+    readonly description: string;
+    /** The body. Absent exactly for a 204, which carries none. */
+    readonly content?: { readonly mediaType: string; readonly schema: JsonSchema };
+    readonly headers?: readonly OpenApiRouteHeader[];
+  };
+  readonly requestBody?: { readonly required: boolean; readonly mediaType: string; readonly schema: JsonSchema };
+  readonly requestHeaders?: readonly OpenApiRouteHeader[];
+}
+
+/**
+ * The header names OpenAPI 3.1 forbids a description to declare: a header *parameter* named one of
+ * the first three "SHALL be ignored" (§4.8.12.1), and a response header named `Content-Type` likewise
+ * (§4.8.17.1), so declaring one would publish a fact the format then discards. Refused rather than
+ * dropped, because a description that loses a header silently is the falsely-complete direction.
+ */
+const IGNORED_REQUEST_HEADERS = new Set(["accept", "content-type", "authorization"]);
+const IGNORED_RESPONSE_HEADERS = new Set(["content-type"]);
+const HTTP_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+/** Why a description cannot be emitted as written, or `null` when it can. */
+export function routeDescriptionProblem(description: OpenApiRouteDescription): string | null {
+  const { success } = description;
+  if (success.status === "204" && success.content !== undefined) return "a 204 carries no body, so it declares no content";
+  if (success.status !== "204" && success.content === undefined) return `a ${success.status} declares the body it carries`;
+  const checkHeaders = (headers: readonly OpenApiRouteHeader[], ignored: ReadonlySet<string>, where: string): string | null => {
+    const seen = new Set<string>();
+    for (const h of headers) {
+      const lower = h.name.toLowerCase();
+      if (!HTTP_TOKEN.test(h.name)) return `${where} header ${JSON.stringify(h.name)} is not an HTTP field name`;
+      if (ignored.has(lower)) return `${where} header ${h.name} is one OpenAPI 3.1 ignores, so declaring it describes nothing`;
+      if (seen.has(lower)) return `${where} header ${h.name} is declared twice`;
+      seen.add(lower);
+    }
+    return null;
+  };
+  return (
+    checkHeaders(description.requestHeaders ?? [], IGNORED_REQUEST_HEADERS, "request") ??
+    checkHeaders(success.headers ?? [], IGNORED_RESPONSE_HEADERS, "response")
+  );
 }
 
 /**
@@ -151,12 +227,14 @@ export interface OpenApiEmitInput {
  * so a declared refusal names its code without replacing a producer the entry already admits. The
  * 400, 412, 422 and 428 (ADR-0553) are entries only a declaration builds: the 400 beside the
  * gateway's own (a weak-TLS or missing-idempotency-key problem), the other three alone, since only
- * the route's handler answers them. A declaration on a status the route's `RouteSpec` already
- * describes (a list route's 400, an entity write's 422) is refused as `declared_refusal_conflict`,
+ * the route's handler answers them. The 404 and 409 (ADR-0559) are likewise entries only a
+ * declaration builds on a route with no `RouteSpec` — the gateway's own 404 is an unmatched path,
+ * which belongs to no operation. A declaration on a status the route's `RouteSpec` already
+ * describes (a list route's 400, an entity write's 422, a read's 404) is refused as `declared_refusal_conflict`,
  * because one entry would then need two descriptions. A further status is a member here and a
  * branch in the emitter, which is the point of the union.
  */
-export const OPENAPI_ROUTE_REFUSAL_STATUSES = ["400", "403", "412", "422", "428", "503"] as const;
+export const OPENAPI_ROUTE_REFUSAL_STATUSES = ["400", "403", "404", "409", "412", "422", "428", "503"] as const;
 export type OpenApiRouteRefusalStatus = (typeof OPENAPI_ROUTE_REFUSAL_STATUSES)[number];
 
 /**
@@ -174,6 +252,13 @@ export interface OpenApiRouteRefusal {
   readonly sentence: string;
   /** Members the body carries beside `error` and `detail`, all present when this code is answered. */
   readonly properties?: Readonly<Record<string, JsonSchema>>;
+  /**
+   * Set when the handler answers this code with no `detail` — a bare `{error: "tenant_required"}`, or
+   * `design_failed`'s `{error, issues, attempts}` (ADR-0559). Absent, `detail` is required, which is
+   * what every other declared body carries; describing a `detail` the body lacks would be a schema a
+   * correct response fails.
+   */
+  readonly withoutDetail?: true;
 }
 
 /**
@@ -202,6 +287,48 @@ export const SHARED_AI_ROUTE_REFUSALS = {
       "The model answered but the call could not be recorded in the audit trail, so the answer was not " +
       "served. Retryable.",
   },
+  /**
+   * The assist guard's per-request ceiling (`AI_ASSIST_REFUSAL_STATUS.request_cost_ceiling`), which
+   * every ADR-0492 feature route answers through one function (ADR-0559).
+   */
+  requestCostCeiling: {
+    status: "422",
+    code: "request_cost_ceiling",
+    sentence:
+      "The request's bounded cost is over this feature's per-request ceiling (`--ai-feature-ceiling`), so " +
+      "nothing was sent to a model. A smaller request may fit; the same one will not.",
+  },
+  /** The assist guard's refusal for a provider with no declared price (ADR-0450). */
+  providerUnpriced: {
+    status: "503",
+    code: "provider_unpriced",
+    sentence: "The AI provider publishes no price, so no request ceiling can be enforced and nothing was sent.",
+  },
+} as const satisfies Readonly<Record<string, OpenApiRouteRefusal>>;
+
+/**
+ * The non-AI refusals more than one injected or compiled route answers with (ADR-0559), declared once
+ * for `SHARED_AI_ROUTE_REFUSALS`' reason: one component per code. `invalid_request` is the code four
+ * handlers use for a body they cannot read, and their `detail` differs in shape — a sentence on the
+ * job invoke route, zod's issue list on the design routes, a list of strings on the refusal
+ * explanation — so the shared body admits any `detail` rather than naming one shape three routes'
+ * answers would then contradict.
+ */
+export const SHARED_ROUTE_REFUSALS = {
+  invalidRequest: {
+    status: "400",
+    code: "invalid_request",
+    sentence:
+      "The request body is not one this route accepts; nothing was done. `detail` says why — a sentence, " +
+      "or the list of validation issues.",
+    properties: { detail: { description: "A sentence, or the list of validation issues." } },
+  },
+  tenantRequired: {
+    status: "400",
+    code: "tenant_required",
+    sentence: "The credential carries no tenant, and this route acts within one; nothing was done.",
+    withoutDetail: true,
+  },
 } as const satisfies Readonly<Record<string, OpenApiRouteRefusal>>;
 
 const pascal = (code: string): string =>
@@ -216,19 +343,38 @@ export const routeRefusalComponent = (code: string): string => `Refusal${pascal(
 
 const routeRefusalSchema = (refusal: OpenApiRouteRefusal): JsonSchema => {
   const extra = refusal.properties ?? {};
+  const properties: Record<string, JsonSchema> = {
+    error: { type: "string", enum: [refusal.code] },
+    detail: { type: "string" },
+    ...extra,
+  };
+  // A body the handler sends with no `detail` (ADR-0559) is described with none.
+  if (refusal.withoutDetail === true) delete properties["detail"];
   return {
     type: "object",
     description: refusal.sentence,
-    properties: {
-      error: { type: "string", enum: [refusal.code] },
-      detail: { type: "string" },
-      ...extra,
-    },
+    properties,
     // De-duplicated: a declaration may restate `detail` (an `invalid_settings` body carries the
     // validation issues there, not a sentence), and `required` must list each name once.
-    required: [...new Set(["error", "detail", ...Object.keys(extra)])],
+    required: [...new Set(["error", ...Object.keys(properties)])],
   };
 };
+
+/** A response Header Object (OpenAPI 3.1 §4.8.21): `name` is the map key, so it is not repeated. */
+const responseHeaderObject = (h: OpenApiRouteHeader): Readonly<Record<string, unknown>> => ({
+  description: h.description,
+  required: h.required,
+  schema: h.schema,
+});
+
+/** RFC 9745's `Deprecation` header as a deprecated alias sends it: `@` and the epoch seconds. */
+const deprecationHeaderObject = (deprecatedAtMs: number): Readonly<Record<string, unknown>> => ({
+  description:
+    "This path is a deprecated spelling of the operation (RFC 9745): the instant it was deprecated, as `@` " +
+    "and epoch seconds. Move to the canonical path.",
+  required: true,
+  schema: { type: "string", pattern: "^@[0-9]+$", examples: [`@${String(Math.floor(deprecatedAtMs / 1000))}`] },
+});
 
 const routeRefusalArm = (refusal: OpenApiRouteRefusal): ResponseArm => ({
   key: `Or${pascal(refusal.code)}`,
@@ -751,6 +897,8 @@ const GATEWAY_BAD_REQUEST_ARM: ResponseArm = {
 /** The response-component prefix for each status only a declaration builds. */
 const DECLARED_STATUS_RESPONSE_PREFIX = {
   "400": "BadRequest",
+  "404": "NotFound",
+  "409": "Conflict",
   "412": "PreconditionFailed",
   "422": "Unprocessable",
   "428": "PreconditionRequired",
@@ -1095,11 +1243,17 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
   for (const [operationId, refusals] of input.routeRefusals) {
     const spec = specByOperation.get(operationId);
     if (spec === undefined) continue;
+    const handled = ACTION_HANDLER_REFUSALS[spec.action];
     const taken = new Set<string>([
       ...(spec.action === "list" ? ["400"] : []),
-      ...(ACTION_HANDLER_REFUSALS[spec.action].unprocessable.length > 0 || ACTION_HANDLER_REFUSALS[spec.action].checked
-        ? ["422"]
+      ...(handled.notFound ? ["404"] : []),
+      // Over-approximated: whether this entity's state-conditioned or referenced arms apply is decided
+      // below, and a declaration colliding with an arm that might is refused rather than guessed.
+      ...(handled.conflicts.length + handled.whenStateConditioned.length + handled.whenReferenced.length > 0 ||
+      handled.checked
+        ? ["409"]
         : []),
+      ...(handled.unprocessable.length > 0 || handled.checked ? ["422"] : []),
     ]);
     const clash = refusals.find((r) => taken.has(r.status));
     if (clash !== undefined) {
@@ -1113,6 +1267,27 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
           operationIds: [operationId],
         },
       };
+    }
+  }
+  // A description is for a route this emitter cannot otherwise describe. On a route with a `RouteSpec`
+  // (or one of the two whose success this module owns) it would be a second description of one
+  // response, refused for `declared_refusal_conflict`'s reason; one OpenAPI cannot express as written
+  // is refused rather than emitted with the part it would drop.
+  const ownSuccess = new Set([OPENAPI_OPERATION_ID, SUBJECT_ACCESS_OPERATION_ID]);
+  for (const [operationId, description] of input.routeDescriptions) {
+    if (specByOperation.has(operationId) || ownSuccess.has(operationId)) {
+      return {
+        document: null,
+        refused: {
+          kind: "route_description_conflict",
+          detail: "a route description was supplied for an operation whose success this emitter already describes",
+          operationIds: [operationId],
+        },
+      };
+    }
+    const problem = routeDescriptionProblem(description);
+    if (problem !== null) {
+      return { document: null, refused: { kind: "route_description_invalid", detail: problem, operationIds: [operationId] } };
     }
   }
   const schemas: Record<string, JsonSchema> = {
@@ -1217,6 +1392,14 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
       spec?.action === "list" && spec.listConfig !== undefined
         ? listQueryParameters(spec.listConfig)
         : [];
+    const described = input.routeDescriptions.get(route.operationId);
+    const headerParams = (described?.requestHeaders ?? []).map((h) => ({
+      name: h.name,
+      in: "header" as const,
+      required: h.required,
+      description: h.description,
+      schema: h.schema,
+    }));
 
     const isList = spec?.action === "list";
     const responses: Record<string, unknown> = {
@@ -1267,7 +1450,7 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
 
     // The statuses only a declaration builds (ADR-0553). Named after their codes, so two routes
     // declaring the same set share one component.
-    for (const status of ["400", "412", "422", "428"] as const) {
+    for (const status of ["400", "404", "409", "412", "422", "428"] as const) {
       const arms = declaredArms(status);
       if (arms.length === 0) continue;
       const withGateway = status === "400" ? [...arms, GATEWAY_BAD_REQUEST_ARM] : arms;
@@ -1319,8 +1502,8 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
             "x-crossengin-alias-of": route.operationId,
           }
         : {}),
-      ...(pathParams.length + queryParams.length > 0
-        ? { parameters: [...pathParams, ...queryParams] }
+      ...(pathParams.length + queryParams.length + headerParams.length > 0
+        ? { parameters: [...pathParams, ...queryParams, ...headerParams] }
         : {}),
       responses,
     };
@@ -1354,6 +1537,26 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
         description: "The export could not be recorded, so it was not served.",
         content: { "application/json": { schema: ref("HandlerError") } },
       };
+    } else if (described !== undefined) {
+      // Declared by the route's builder (ADR-0559): its success, its body, and the headers it reads
+      // and sets. A required request header is a parameter a generated client must send; on the
+      // settings write that is the `If-Match` whose absence the handler refuses with a 428.
+      const success = described.success;
+      responses[success.status] = {
+        description: success.description,
+        ...(success.headers !== undefined && success.headers.length > 0
+          ? { headers: Object.fromEntries(success.headers.map((h) => [h.name, responseHeaderObject(h)])) }
+          : {}),
+        ...(success.content !== undefined
+          ? { content: { [success.content.mediaType]: { schema: success.content.schema } } }
+          : {}),
+      };
+      if (described.requestBody !== undefined) {
+        operation["requestBody"] = {
+          required: described.requestBody.required,
+          content: { [described.requestBody.mediaType]: { schema: described.requestBody.schema } },
+        };
+      }
     } else if (spec === undefined || entityName === null) {
       missingSuccessResponse.push(`${route.method} ${template}`);
     }
@@ -1398,6 +1601,20 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
           description: `A ${spec.entity} record.`,
           content: { "application/json": { schema: ref(entityName) } },
         };
+      }
+    }
+
+    // RFC 9745's `Deprecation` rides on every success at an alias path (and, since ADR-0559, on every
+    // refusal the gateway produces after the route matched). Declared on the success entries, which
+    // are built per operation; the refusal entries are shared components a `$ref` points at, which
+    // cannot carry a header for one operation without forking every one of them.
+    // Only where the gateway sends it: `withDeprecationHeader` skips an instant it cannot parse.
+    const deprecatedAt = alias && route.deprecatedSince !== null ? Date.parse(route.deprecatedSince) : Number.NaN;
+    if (Number.isFinite(deprecatedAt)) {
+      for (const [status, entry] of Object.entries(responses)) {
+        if (!status.startsWith("2") || entry === null || typeof entry !== "object" || "$ref" in entry) continue;
+        const prior = (entry as { readonly headers?: Readonly<Record<string, unknown>> }).headers ?? {};
+        responses[status] = { ...entry, headers: { ...prior, Deprecation: deprecationHeaderObject(deprecatedAt) } };
       }
     }
 

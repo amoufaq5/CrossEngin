@@ -318,7 +318,8 @@ export function withDefaultSecurityHeaders(resp: OutgoingResponse): OutgoingResp
 /**
  * Marks a response served by a deprecated route with RFC 9745's `Deprecation` header (`@` and the
  * epoch seconds of `deprecatedSince`), so a client still on, say, the pre-ADR-0546 `/v1/currencys`
- * spelling learns it from every success it gets rather than only from the API description. A route
+ * spelling learns it from every response it gets once the route matched — a refusal as well as a
+ * success since ADR-0559 — rather than only from the API description. A route
  * that is not deprecated, or declares no instant, is passed through unchanged; a header the handler
  * set itself is kept.
  */
@@ -511,6 +512,14 @@ export class GatewayRuntime {
     // with `??`, so a header a stage or handler set deliberately wins, and idempotent, so the pass
     // path that already ran the stage is unchanged.
     ctx.finalResponse = withDefaultSecurityHeaders(ctx.finalResponse);
+    // RFC 9745's `Deprecation` on every response at a deprecated path once the route matched — a
+    // refusal included (ADR-0559). The stage below adds it on the pass path only, so a client still on
+    // an old spelling that met a 403, a 404 for its record or a 422 learned nothing about the path from
+    // that response. Added here, after the loop, rather than inside a stage, so no stage's result moves;
+    // and idempotent, since the helper keeps a header already set. A refusal before `match_route` — a
+    // credential `authenticate` rejects, a refused TLS version — names no route and so carries none;
+    // a request with no credential at all reaches the route and its 401 does carry it.
+    ctx.finalResponse = withDeprecationHeader(ctx.finalResponse, ctx.routeMatch?.route ?? null);
     // The handle every 5xx body tells the caller to quote, on every response so it is there to quote.
     ctx.finalResponse = {
       ...ctx.finalResponse,

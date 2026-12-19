@@ -59,6 +59,20 @@ export const BILL_EXTRACTION_UNREADABLE = "extraction_unreadable";
 
 /** The refusals the API description declares for this route (the statuses it can carry). */
 export const BILL_EXTRACTION_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  {
+    status: "400",
+    code: "bill_extraction_request_invalid",
+    sentence: "The body is not one document to read; `detail` says why and nothing was sent to a model.",
+  },
+  // The deployment's reader (`readDocument`) answers these; spelled here, beside the route, as the
+  // vendor refusal below is (ADR-0559). Its 413 and 415 are statuses no declaration carries yet.
+  {
+    status: "400",
+    code: "document_invalid",
+    sentence: "The document is not a readable attachment; `detail` names each problem and nothing was sent.",
+  },
+  SHARED_AI_ROUTE_REFUSALS.requestCostCeiling,
+  SHARED_AI_ROUTE_REFUSALS.providerUnpriced,
   SHARED_AI_ROUTE_REFUSALS.principalNamesNoPerson,
   {
     status: "403",

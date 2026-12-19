@@ -29,6 +29,8 @@ export interface JsonSchema {
   readonly type?: JsonSchemaType | readonly JsonSchemaType[];
   readonly format?: string;
   readonly pattern?: string;
+  readonly minLength?: number;
+  readonly examples?: readonly (string | number)[];
   readonly enum?: readonly (string | number)[];
   readonly items?: JsonSchema;
   readonly properties?: Readonly<Record<string, JsonSchema>>;

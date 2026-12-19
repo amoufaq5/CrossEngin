@@ -1120,16 +1120,81 @@ export function buildImportPreviewHandler(ic: RecordImportContext): Handler {
 }
 
 /**
- * The refusals each import route answers at a status the API description can carry (403 and 503;
- * ADR-0485). The 400/404/422/502 refusals are named in the routes' own descriptions. The two AI codes
- * are the deployment's assist seam's, spelled here so the document and the seam say one sentence.
+ * The refusals each import route answers, for the API description (ADR-0485, ADR-0559). The three
+ * share `admit`'s; the suggestion adds the guarded model call's, of which the per-request ceiling
+ * (422) and an unpriced provider (503) are declarable — its month (402) and its unusable answer (502)
+ * are statuses no declaration carries yet; and the preview adds the mapping's. The two AI codes are
+ * the deployment's assist seam's, spelled here so the document and the seam say one sentence.
  */
+const ADMIT_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  {
+    status: "400",
+    code: "import_request_invalid",
+    sentence: "The body is not an import request this step accepts; `detail` says why and nothing was read.",
+  },
+  {
+    status: "404",
+    code: "import_entity_unknown",
+    sentence: "The entity named is not one of this tenant's system.",
+  },
+  {
+    status: "422",
+    code: "csv_unreadable",
+    sentence:
+      "The file is not CSV this import can read whole, or is over a limit; `reason` names which and `rowNumber`, " +
+      "where present, the row. Nothing was imported.",
+    properties: { reason: { type: "string" } },
+  },
+];
+
+const MAPPING_FIELD = { field: { type: "string" }, column: { type: "string" } } as const;
+
 export const RECORD_IMPORT_REFUSALS: Readonly<Record<RecordImportStep, readonly OpenApiRouteRefusal[]>> = {
-  analyze: [],
+  analyze: ADMIT_REFUSALS,
   suggest: [
+    ...ADMIT_REFUSALS,
     SHARED_AI_ROUTE_REFUSALS.principalNamesNoPerson,
+    SHARED_AI_ROUTE_REFUSALS.requestCostCeiling,
     SHARED_AI_ROUTE_REFUSALS.aiUnavailable,
     SHARED_AI_ROUTE_REFUSALS.aiActionUnrecorded,
+    SHARED_AI_ROUTE_REFUSALS.providerUnpriced,
   ],
-  preview: [],
+  preview: [
+    ...ADMIT_REFUSALS,
+    {
+      status: "400",
+      code: "import_mapping_invalid",
+      sentence: "The mapping names a column the file does not have; `column` names it.",
+      properties: { column: { type: "string" } },
+    },
+    {
+      status: "422",
+      code: "field_server_owned",
+      sentence: "A column is mapped to a field the server sets itself, which is never imported; `field` and `column` name it.",
+      properties: MAPPING_FIELD,
+    },
+    {
+      status: "422",
+      code: "field_not_declared",
+      sentence: "A column is mapped to a field the entity does not declare; `field` and `column` name it.",
+      properties: MAPPING_FIELD,
+    },
+    {
+      status: "422",
+      code: "field_not_importable",
+      sentence: "A column is mapped to a field this import cannot fill; `detail` says why, and `field` and `column` name it.",
+      properties: MAPPING_FIELD,
+    },
+    {
+      status: "422",
+      code: "field_mapped_twice",
+      sentence: "Two columns are mapped to one field; `field` names it and `column` the second.",
+      properties: MAPPING_FIELD,
+    },
+    {
+      status: "422",
+      code: "import_mapping_empty",
+      sentence: "No column is mapped to a field, so there is nothing to import.",
+    },
+  ],
 };

@@ -9,6 +9,8 @@ import {
   DESIGN_NARRATIVE_MAX_FACT_CHARS,
   DESIGN_NARRATIVE_REFUSALS,
   DESIGN_NARRATIVE_SYSTEM_PROMPT,
+  REVIEWER_NARRATIVE_REFUSALS,
+  TENANT_NARRATIVE_REFUSALS,
   buildDesignNarrativeRoutes,
   designNarrativeFacts,
   formatDesignNarrative,
@@ -239,11 +241,16 @@ describe("design narrative routes", () => {
     expect(out).toMatchObject({ status: 502, body: { error: "narrative_empty" } });
   });
 
-  it("declares only refusals the API description can compose", () => {
-    for (const refusal of DESIGN_NARRATIVE_REFUSALS) expect(["403", "503"]).toContain(refusal.status);
+  it("declares each route's refusals, the tenant route's 400 and 404 and the reviewer's own 404 (ADR-0559)", () => {
+    for (const refusal of DESIGN_NARRATIVE_REFUSALS) expect(["403", "422", "503"]).toContain(refusal.status);
     const routes = buildDesignNarrativeRoutes(harness().ctx);
     expect(routes.map((r) => r.route.operationId)).toEqual([REVIEWER, TENANT_OP]);
-    expect(routes.every((r) => r.refusals === DESIGN_NARRATIVE_REFUSALS)).toBe(true);
+    expect(routes[0]!.refusals).toBe(REVIEWER_NARRATIVE_REFUSALS);
+    expect(routes[1]!.refusals).toBe(TENANT_NARRATIVE_REFUSALS);
+    const own = (list: readonly { status: string; code: string }[]) =>
+      list.filter((r) => !DESIGN_NARRATIVE_REFUSALS.some((d) => d.code === r.code)).map((r) => `${r.status} ${r.code}`);
+    expect(own(REVIEWER_NARRATIVE_REFUSALS)).toEqual(["404 review_not_found"]);
+    expect(own(TENANT_NARRATIVE_REFUSALS)).toEqual(["400 tenant_required", "404 proposal_not_found"]);
   });
 
   it("mounts only the halves it is given and says which at boot", () => {

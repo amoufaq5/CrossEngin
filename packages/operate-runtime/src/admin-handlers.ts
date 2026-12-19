@@ -2,7 +2,8 @@ import type { RoleName } from "@crossengin/auth";
 import { getHeader, type ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 
-import type { OpenApiRouteRefusal } from "./openapi.js";
+import type { OpenApiRouteDescription, OpenApiRouteHeader, OpenApiRouteRefusal } from "./openapi.js";
+import type { JsonSchema } from "./openapi-schema.js";
 
 import { TenantSettingsSchema, settingsRevision, type SettingsStore } from "./settings.js";
 import type { EntityStore } from "./store.js";
@@ -148,6 +149,73 @@ export function buildAdminSettingsUpdateHandler(ctx: AdminContext): Handler {
 
 /** The settings write's operation id, which the API description keys its refusals by. */
 export const ADMIN_SETTINGS_UPDATE_OPERATION_ID = "admin.settings.update";
+/** The settings read's operation id. */
+export const ADMIN_SETTINGS_READ_OPERATION_ID = "admin.settings.read";
+
+/**
+ * The settings document's top level, derived from `TenantSettingsSchema`'s own shape so a section
+ * added there is described here with no second list (ADR-0559). Each section is named and typed as an
+ * object, and the nested fields are not enumerated: the sections are themselves zod schemas this
+ * module would otherwise restate by hand, which is the copy that drifts. `additionalProperties: false`
+ * because the schema is `.strict()` — a body naming another section is the 400 `invalid_settings`.
+ */
+export function tenantSettingsJsonSchema(): JsonSchema {
+  return {
+    type: "object",
+    description:
+      "The tenant's settings document. Every section is optional; an absent section is unset. The fields " +
+      "inside each section are validated on save and are not enumerated here.",
+    properties: Object.fromEntries(Object.keys(TenantSettingsSchema.shape).map((key) => [key, { type: "object" }])),
+    additionalProperties: false,
+  };
+}
+
+/** The `ETag` both settings operations send on a 200: the stored document's revision, quoted. */
+const SETTINGS_ETAG_HEADER: OpenApiRouteHeader = {
+  name: "ETag",
+  description:
+    "The revision of the settings document this response carries, as a strong entity tag. Send it back in " +
+    "`If-Match` on the next `PUT` so the save is refused (412) if the settings changed in between.",
+  required: true,
+  schema: { type: "string", pattern: '^"[0-9a-f]{32}"$' },
+};
+
+/**
+ * What the two settings routes answer on success and the headers they read and set, for the API
+ * description (ADR-0559). Before this the document described them by their denials alone, so the
+ * `If-Match` a `PUT` must carry (428 without it, ADR-0553) and the `ETag` it must echo were nowhere a
+ * generated client could learn them.
+ */
+export const ADMIN_SETTINGS_ROUTE_DESCRIPTIONS: Readonly<Record<"read" | "update", OpenApiRouteDescription>> = {
+  read: {
+    success: {
+      status: "200",
+      description: "The tenant's settings document, as stored.",
+      content: { mediaType: "application/json", schema: tenantSettingsJsonSchema() },
+      headers: [SETTINGS_ETAG_HEADER],
+    },
+  },
+  update: {
+    success: {
+      status: "200",
+      description: "The settings document as now stored.",
+      content: { mediaType: "application/json", schema: tenantSettingsJsonSchema() },
+      headers: [SETTINGS_ETAG_HEADER],
+    },
+    requestBody: { required: true, mediaType: "application/json", schema: tenantSettingsJsonSchema() },
+    requestHeaders: [
+      {
+        name: "If-Match",
+        description:
+          "The `ETag` a `GET` served, naming the document this save replaces (one or more, comma-separated), " +
+          "or `*` to replace whatever is stored. Required: a save without it is refused 428 `if_match_required` " +
+          "and writes nothing. A weak tag never matches.",
+        required: true,
+        schema: { type: "string", minLength: 1 },
+      },
+    ],
+  },
+};
 
 /**
  * The refusals `PUT /v1/admin/settings` answers beyond the 401 and 403 every operation declares, for
