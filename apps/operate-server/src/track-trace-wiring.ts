@@ -84,7 +84,7 @@ export class TrackTraceDrainScheduler {
       );
       for (const r of reports) {
         console.info(
-          `[track-trace] tenant ${r.tenantId}: ${r.claimed.toString()} submitted — accepted ${r.accepted.toString()}, rejected ${r.rejected.toString()}, retrying ${r.retried.toString()}, dead ${r.dead.toString()}`,
+          `[track-trace] tenant ${r.tenantId}: ${(r.claimed - r.held).toString()} submitted — accepted ${r.accepted.toString()}, rejected ${r.rejected.toString()}, retrying ${r.retried.toString()}, dead ${r.dead.toString()}${r.held > 0 ? `; ${r.held.toString()} held back behind an earlier event still waiting` : ""}`,
         );
       }
       return reports;

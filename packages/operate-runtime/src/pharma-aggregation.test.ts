@@ -575,6 +575,77 @@ describe("receiving a supplier's cases and pallets (ADR-0555)", () => {
     expect(picked.map((p) => p["serial_number"]).sort()).toEqual(["SN1", "SN2"]);
   });
 
+  it("leaves a cancelled receipt's units as they arrived and frozen, and refuses the cancellation while one has moved (ADR-0562)", async () => {
+    const h = harness();
+    const c = await draftReceipt(h, 2);
+    const pallet = await inbound(h, c, 100, "pallet");
+    const box = await inbound(h, c, 101, "case", pallet);
+    await scanInto(h, c, "SN1", box);
+    await scanInto(h, c, "SN2", box);
+    await h.ok("goodsReceipt.update", { params: { id: c.gr }, body: { status: "posted" } });
+    await h.ok("pharmaLot.release", { as: "qp", params: { id: c.lot } });
+    // Loaded on a shipment, the received pallet has moved: the receipt is not cancelled.
+    const account = await pharmacy(h);
+    const so = id(await h.ok("salesOrder.create", { body: { account_id: account, order_date: "2026-06-15", currency: "SAR" } }));
+    const line = id(await h.ok("salesOrderLine.create", { body: { sales_order_id: so, item_id: c.item, description: "Insulin", quantity: "2", unit_price: "80.00" } }));
+    const sh = id(await h.ok("shipment.create", { body: { sales_order_id: so, warehouse_id: c.main } }));
+    await h.ok("shipmentLot.create", { as: "clerk", body: { shipment_id: sh, sales_order_line_id: line, pharma_lot_id: c.lot, quantity: "2" } });
+    await h.ok("logisticUnit.update", { as: "clerk", params: { id: pallet }, body: { shipment_id: sh } });
+    expect((await h.refused("goodsReceipt.update", { params: { id: c.gr }, body: { status: "cancelled" } })).error).toBe("pharma_receipt_not_reversible");
+    await h.ok("logisticUnit.update", { as: "clerk", params: { id: pallet }, body: { shipment_id: null } });
+    await h.ok("shipment.cancel", { params: { id: sh } });
+    // A pack packed into a unit made here is unpacked first.
+    await close(h, pallet, false);
+    await close(h, box, false);
+    const sn2 = id(((await h.ok("packSerial.list", { as: "clerk" }))["data"] as EntityRecord[]).find((p) => p["serial_number"] === "SN2") as EntityRecord);
+    await pack(h, sn2, null);
+    const local = await unit(h, c, 102, "case");
+    await pack(h, sn2, local);
+    const foreign = await h.refused("goodsReceipt.update", { params: { id: c.gr }, body: { status: "cancelled" } });
+    expect([foreign.error, foreign.body["serialNumber"], foreign.body["sscc"]]).toEqual(["pharma_receipt_not_reversible", "SN2", sscc(102)]);
+    await pack(h, sn2, null);
+    await pack(h, sn2, box);
+    await h.ok("goodsReceipt.update", { params: { id: c.gr }, body: { status: "cancelled" } });
+    // The units stay as they arrived; nothing reopens, unpacks or repacks them.
+    const packs = (await h.ok("packSerial.list", { as: "clerk" }))["data"] as EntityRecord[];
+    expect(packs.map((p) => [p["serial_number"], p["status"], p["logistic_unit_id"]]).sort()).toEqual([
+      ["SN1", "expected", box],
+      ["SN2", "expected", box],
+    ]);
+    expect((await h.refused("logisticUnit.update", { as: "clerk", params: { id: box }, body: { closed: true } })).error).toBe("pharma_logistic_unit_receipt_cancelled");
+    expect((await h.refused("packSerial.update", { as: "clerk", params: { id: sn2 }, body: { logistic_unit_id: null } })).error).toBe("pharma_logistic_unit_receipt_cancelled");
+    expect((await h.refused("packSerial.update", { as: "clerk", params: { id: sn2 }, body: { logistic_unit_id: local } })).error).toBe("pharma_pack_aggregated");
+  });
+
+  it("receives a cancelled receipt's packs again, each leaving the frozen unit as it is scanned onto the new receipt (ADR-0562)", async () => {
+    const h = harness();
+    const c = await draftReceipt(h, 2);
+    const box = await inbound(h, c, 110, "case");
+    await scanInto(h, c, "SN1", box);
+    await scanInto(h, c, "SN2", box);
+    await h.ok("goodsReceipt.update", { params: { id: c.gr }, body: { status: "posted" } });
+    await h.ok("goodsReceipt.update", { params: { id: c.gr }, body: { status: "cancelled" } });
+    const byNumber = new Map(((await h.ok("packSerial.list", { as: "clerk" }))["data"] as EntityRecord[]).map((p) => [String(p["serial_number"]), id(p)]));
+    const again = await goodsReceipt(h, c, "2");
+    const box2 = id(
+      await h.ok("logisticUnit.create", {
+        as: "clerk",
+        body: { sscc: sscc(111), level: "case", warehouse_id: c.main, gs1_company_prefix_length: 7, origin: "received", goods_receipt_id: again.gr },
+      }),
+    );
+    expect((await h.refused("packSerial.update", { as: "clerk", params: { id: byNumber.get("SN2") ?? "" }, body: { receipt_lot_id: again.rl } })).error).toBe(
+      "pharma_logistic_unit_receipt_cancelled",
+    );
+    await h.ok("packSerial.update", { as: "clerk", params: { id: byNumber.get("SN1") ?? "" }, body: { receipt_lot_id: again.rl, logistic_unit_id: box2 } });
+    await h.ok("packSerial.update", { as: "clerk", params: { id: byNumber.get("SN2") ?? "" }, body: { receipt_lot_id: again.rl, logistic_unit_id: null } });
+    await h.ok("goodsReceipt.update", { params: { id: again.gr }, body: { status: "posted" } });
+    const after = (await h.ok("packSerial.list", { as: "clerk" }))["data"] as EntityRecord[];
+    expect(after.map((p) => [p["serial_number"], p["status"], p["logistic_unit_id"] ?? null]).sort()).toEqual([
+      ["SN1", "in_stock", box2],
+      ["SN2", "in_stock", null],
+    ]);
+  });
+
   it("unpacks a received case once it is reopened, which reports the unpacking", async () => {
     const h = harness();
     const c = await draftReceipt(h, 1);

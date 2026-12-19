@@ -8,6 +8,8 @@ import {
   describeSupplyChainLocation,
   describeSupplyChainPacks,
   pharmaSerialisationWired,
+  receiptCancelled,
+  receiptNotReversible,
   SERIAL_ENTITY,
   type SupplyChainAggregation,
   type SupplyChainEvent,
@@ -34,6 +36,7 @@ import type { EffectStamp } from "./write-surface.js";
  * | `LogisticUnit.shipment_id` cleared | unload it while the shipment is open: its packs go back in stock |
  * | the shipment ships | the unit and every unit on it become `shipped`, and never change again |
  * | the shipment is cancelled | its units come off it and their packs go back in stock |
+ * | the goods receipt a unit was received on is cancelled | the unit stays as it arrived, and never changes again (ADR-0562) |
  *
  * The rules, each a refusal by name: a pack is in **at most one** unit (one reference field, and a pack
  * already in an open unit is unpacked before it is packed elsewhere); only an in-stock pack in the
@@ -78,6 +81,8 @@ export const PHARMA_AGGREGATION_REFUSAL_STATUS = Object.freeze({
   pharma_logistic_unit_receipt_locked: 409,
   pharma_logistic_unit_receipt_mismatch: 409,
   pharma_logistic_unit_inbound_pending: 409,
+  // ADR-0562: a unit received on a goods receipt that was then cancelled.
+  pharma_logistic_unit_receipt_cancelled: 409,
 } as const);
 
 export type PharmaAggregationRefusal = keyof typeof PHARMA_AGGREGATION_REFUSAL_STATUS;
@@ -212,12 +217,31 @@ async function contentsOf(store: EntityStore, tenantId: string, unitId: string):
   );
 }
 
-/** Why a unit (or the pallet it is on) is no longer open to change: shipped, or loaded on a shipment. */
+/** Whether a received unit's goods receipt was cancelled (ADR-0562): the unit then never arrived. */
+async function receiptCancelledFor(store: EntityStore, tenantId: string, u: EntityRecord): Promise<boolean> {
+  if (!received(u)) return false;
+  const grId = text(u, "goods_receipt_id");
+  if (grId === null) return false;
+  return text(await store.get(tenantId, "GoodsReceipt", grId), "status") === "cancelled";
+}
+
+/**
+ * Why a unit (or the pallet it is on) is no longer open to change: shipped, loaded on a shipment, or
+ * received on a goods receipt since cancelled — whose packs left stock with it, so reopening, unpacking
+ * or repacking the unit would report packing of goods that never arrived (ADR-0562).
+ */
 async function lockedReason(store: EntityStore, tenantId: string, unit: EntityRecord): Promise<WriteGuardBlock | null> {
   const parentId = text(unit, "parent_unit_id");
   const parent = parentId === null ? null : await store.get(tenantId, AGGREGATION_ENTITY.unit, parentId);
   for (const u of [unit, parent]) {
     if (u === null) continue;
+    if (await receiptCancelledFor(store, tenantId, u)) {
+      return refuse(
+        "pharma_logistic_unit_receipt_cancelled",
+        `unit ${text(u, "sscc") ?? "?"} was received on a goods receipt that has been cancelled; it stays a record of what arrived and does not change`,
+        { sscc: text(u, "sscc"), goodsReceiptId: text(u, "goods_receipt_id") },
+      );
+    }
     if (text(u, "status") === "shipped") {
       return refuse("pharma_logistic_unit_shipped", `unit ${text(u, "sscc") ?? "?"} has shipped; what it carried is a record and does not change`, {
         sscc: text(u, "sscc"),
@@ -542,6 +566,63 @@ async function packingRefusal(store: EntityStore, tenantId: string, pack: Entity
   return null;
 }
 
+/**
+ * Cancelling a posted goods receipt (ADR-0562) leaves the units it received as they arrived — so it is
+ * refused, before anything is written, while any of them has since been loaded or shipped, holds a pack
+ * or a case that did not arrive on this receipt, or sits on a pallet that did not; and while any pack
+ * the receipt received is packed in a unit of this warehouse's own making. Each is undone first.
+ */
+async function receiptUnitsRefusal(store: EntityStore, tenantId: string, goodsReceiptId: string): Promise<WriteGuardBlock | null> {
+  const units = (await all(store, tenantId, AGGREGATION_ENTITY.unit, [eq("goods_receipt_id", goodsReceiptId)])).filter(received);
+  const unitIds = new Set(units.map((u) => String(u["id"])));
+  const receiptLotIds = new Set(
+    (await all(store, tenantId, PHARMA_ENTITY.receiptLot, [eq("goods_receipt_id", goodsReceiptId)])).map((rl) => String(rl["id"])),
+  );
+  for (const u of units) {
+    const sscc = text(u, "sscc");
+    if (text(u, "status") === "shipped" || text(u, "shipment_id") !== null) {
+      return receiptNotReversible(
+        `unit ${sscc ?? "?"} this receipt received is ${text(u, "status") === "shipped" ? "shipped" : "loaded on a shipment"}; unload it (or undo the shipment) before cancelling the receipt`,
+        { goodsReceiptId, sscc },
+      );
+    }
+    const parentId = text(u, "parent_unit_id");
+    if (parentId !== null && !unitIds.has(parentId)) {
+      return receiptNotReversible(`unit ${sscc ?? "?"} this receipt received is on a pallet that did not arrive on it; take it off first`, { goodsReceiptId, sscc });
+    }
+    const foreignCase = (await all(store, tenantId, AGGREGATION_ENTITY.unit, [eq("parent_unit_id", String(u["id"]))])).find((c) => !unitIds.has(String(c["id"])));
+    if (foreignCase !== undefined) {
+      return receiptNotReversible(`unit ${sscc ?? "?"} this receipt received now holds case ${text(foreignCase, "sscc") ?? "?"}, which did not arrive on it; take it off first`, {
+        goodsReceiptId,
+        sscc,
+      });
+    }
+    const foreignPack = (await all(store, tenantId, SERIAL_ENTITY.serial, [eq("logistic_unit_id", String(u["id"]))])).find(
+      (p) => !receiptLotIds.has(text(p, "receipt_lot_id") ?? ""),
+    );
+    if (foreignPack !== undefined) {
+      return receiptNotReversible(`unit ${sscc ?? "?"} this receipt received now holds pack ${text(foreignPack, "serial_number") ?? "?"}, which did not arrive on it; unpack it first`, {
+        goodsReceiptId,
+        sscc,
+      });
+    }
+  }
+  for (const rlId of receiptLotIds) {
+    for (const p of await all(store, tenantId, SERIAL_ENTITY.serial, [eq("receipt_lot_id", rlId)])) {
+      const unitId = text(p, "logistic_unit_id");
+      if (unitId === null || unitIds.has(unitId)) continue;
+      const unit = await store.get(tenantId, AGGREGATION_ENTITY.unit, unitId);
+      if (unit === null) continue;
+      return receiptNotReversible(`pack ${text(p, "serial_number") ?? "?"} this receipt received is packed in unit ${text(unit, "sscc") ?? "?"}; unpack it before cancelling the receipt`, {
+        goodsReceiptId,
+        serialNumber: text(p, "serial_number"),
+        sscc: text(unit, "sscc"),
+      });
+    }
+  }
+  return null;
+}
+
 /** Packing and unpacking a pack, and a packed pack refused moving on its own. */
 function packAggregationGuard(): WriteGuard {
   return async (input) => {
@@ -563,6 +644,18 @@ function packAggregationGuard(): WriteGuard {
       const fromUnit = fromUnitId === null ? null : await store.get(tenantId, AGGREGATION_ENTITY.unit, fromUnitId);
       // A pack whose unit has shipped and that came back on its own (a return) is in no live unit.
       const inLiveUnit = fromUnit !== null && text(fromUnit, "status") !== "shipped";
+      if (
+        text(a, "receipt_lot_id") !== text(b, "receipt_lot_id") &&
+        fromUnit !== null &&
+        fromUnitId === toUnitId &&
+        (await receiptCancelledFor(store, tenantId, fromUnit))
+      ) {
+        return refuse(
+          "pharma_logistic_unit_receipt_cancelled",
+          `this pack is in unit ${text(fromUnit, "sscc") ?? "?"}, received on the cancelled receipt; take it out of that unit (logistic_unit_id) in the same write that scans it onto the new receipt`,
+          { sscc: text(fromUnit, "sscc") },
+        );
+      }
       if (fromUnitId !== toUnitId) {
         // A pack that shipped in a unit stays recorded in it while it is out with the customer; only a
         // pack that has come back (a return) leaves a shipped unit, to be packed again.
@@ -571,12 +664,16 @@ function packAggregationGuard(): WriteGuard {
             sscc: text(fromUnit, "sscc"),
           });
         }
-        if (inLiveUnit && toUnitId !== null) {
+        // A pack scanned again onto a new receipt after its receipt was cancelled (ADR-0562; the serial
+        // rules decide whether it may be) leaves the cancelled receipt's unit as it goes: that unit stays
+        // frozen to every other change.
+        const reReceived = text(a, "receipt_lot_id") !== text(b, "receipt_lot_id") && fromUnit !== null && (await receiptCancelledFor(store, tenantId, fromUnit));
+        if (inLiveUnit && toUnitId !== null && !reReceived) {
           return refuse("pharma_pack_aggregated", `this pack is in unit ${text(fromUnit, "sscc") ?? "?"}; unpack it before packing it elsewhere`, {
             sscc: text(fromUnit, "sscc"),
           });
         }
-        if (inLiveUnit) {
+        if (inLiveUnit && !reReceived) {
           const locked = await lockedReason(store, tenantId, fromUnit);
           if (locked !== null) return locked;
           if (logisticUnitClosed(fromUnit)) return closedRefusal(fromUnit, "reopen it before unpacking from it");
@@ -584,7 +681,8 @@ function packAggregationGuard(): WriteGuard {
         if (toUnitId !== null) {
           const unit = await store.get(tenantId, AGGREGATION_ENTITY.unit, toUnitId);
           if (unit === null) return null; // the reference check names a missing unit
-          const refused = await packingRefusal(store, tenantId, b, unit);
+          // Packed as the write leaves it: a pack moving onto a new receipt is being received on that one.
+          const refused = await packingRefusal(store, tenantId, { ...b, receipt_lot_id: a["receipt_lot_id"] ?? null }, unit);
           if (refused !== null) return refused;
         }
       }
@@ -614,6 +712,9 @@ function packAggregationGuard(): WriteGuard {
         }
       }
       return null;
+    }
+    if (input.entity === "GoodsReceipt" && input.id !== null && receiptCancelled(input)) {
+      return receiptUnitsRefusal(store, tenantId, input.id);
     }
     if (input.entity === "StockMovement" && input.operation === "create") {
       const raw = input.after["serial_numbers"];
