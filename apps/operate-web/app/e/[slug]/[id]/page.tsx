@@ -24,6 +24,7 @@ import { ReferencePicker } from "@/components/ReferencePicker";
 import { RefusalNotice, type RefusalFailure } from "@/components/RefusalNotice";
 import { ApiError } from "@/lib/request-failure";
 import { formatCell } from "@/lib/format";
+import { furtherChargeHref } from "@/lib/further-charge";
 import { invalidateReferenceCache } from "@/lib/reference-cache";
 import { canAccess, entityByName, entityBySlug, fieldErrorMap, parseValidationErrors, postsAsNumber, reverseReferences, slugForEntityName, useSchema, type ReverseReference, type UiAssociationSchema, type UiEntitySchema, type UiFieldSchema, enumLabel, stateLabel } from "@/lib/schema";
 import { backArrow, forwardArrow, tr, trn } from "@/lib/i18n";
@@ -213,6 +214,10 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
         (whtAmount !== "" && whtAmount !== "0" ? `&amount=${encodeURIComponent(whtAmount)}` : "")
       : undefined;
 
+  // "Add a further charge" (ADR-0563): a new invoice naming this one as the invoice it follows, with
+  // its customer and currency, offered only where the server would accept that pre-fill.
+  const furtherHref = furtherChargeHref(entity, record, id, canAccess(schema, entity, "create"));
+
   return (
     <>
       <Topbar title={`${entity.singular}`} subtitle={String(titleField)} />
@@ -223,6 +228,9 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
           </Link>
           {entity.stateField && currentState && <Badge value={currentState} label={stateLabel(entity, currentState)} />}
           <div className="ms-auto flex gap-2">
+            {!editing && furtherHref !== null && (
+              <Link href={furtherHref} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft">{tr("entityRecord.addFurtherCharge")}</Link>
+            )}
             {!editing && whtHref !== undefined && (
               <Link href={whtHref} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft">{tr("entityRecord.raiseWhtCertificate")}</Link>
             )}
