@@ -17218,8 +17218,8 @@ installable web app), and then the small open items.
   `If-Match` is **428 `if_match_required`**, writing nothing; send the `ETag` from `GET`, or
   `If-Match: *` to replace on purpose. **Scripts outside the repo that PUT settings break on upgrade**,
   and the ADR-0546 upgrade note says so. Route-level refusal declarations now take 400, 412, 422 and
-  428 as well as 403 and 503 (`OPENAPI_ROUTE_REFUSAL_STATUSES`), and the settings PUT declares
-  all five of its refusals.
+  428 as well as 403 and 503 (`OPENAPI_ROUTE_REFUSAL_STATUSES`; 404 and 409 since ADR-0559), and
+  the settings PUT declares all five of its refusals.
 - **ADR-0554, a job's `concurrency`, `rateLimit` and `invokeRoles` are enforced.** Per company and
   per job, in the claim, under a per-(company, job) try-lock, so replicas cannot together exceed them;
   over-limit runs stay `pending`. New nullable `meta.job_runs.claimed_at` (set on every claim, indexed)
@@ -17268,6 +17268,53 @@ fields and `preceding_invoice_id` in Arabic; the `[jobs] claim limits` boot line
 (concurrency races, the inbound pallet, the schematron, the stub-model designer, the pg-columns
 refusals) were verified live by each slice before the merge and not repeated after it.
 
+**The ERP follow-ups from that batch: five slices merged (ADR-0559 – ADR-0563).** Built in parallel
+worktrees from `35b9e958` and merged with no conflict.
+
+- **ADR-0559, the API description declares what routes already answer.** `routeDescriptions` beside
+  `routeRefusals` lets a registry route describe its success response and its request/response
+  headers; both settings 200s declare a required `ETag`, the PUT a required `If-Match`. A bad
+  description refuses the document (`route_description_conflict`, `route_description_invalid`), and
+  declaring 404/409 on an entity route is a conflict because its handler already answers them. A
+  refusal may say its body carries no `detail`. The job-invoke route, the three import steps, bill
+  extraction, the record-query translation refusals (from a total map), refusal explanation and all
+  eight AI design routes now declare their 400/404/409/422s, with shared codes declared once. The
+  gateway adds `Deprecation` to **refusals** at an old alias path too, after the stage loop, so no
+  stage result moves. Open: 402/413/415/500/502 are still undeclarable, and a refusal before route
+  matching at an alias carries none.
+- **ADR-0560, labels and the designer's Arabic tidied.** `TranslationBundleSchema` (in
+  `@crossengin/i18n`, not the kernel) checks each bundle against the declared default locale (`en`
+  unless declared), so a stored design no longer fails to read back because JSONB put `ar` first.
+  28 irregular English plurals (`person` → `people`) apply to labels and slugs, admitted only where
+  the old spelling was the name plus `s`, which ADR-0546 already serves as a deprecated alias; no
+  built-in pack route moved, and a fence fails if one does. A role the designer grafts in is
+  labelled in both languages, `erp-pharma`'s duplicate stray-key test is gone, and the review route
+  returns `labelCollisions` (fields of one entity sharing a label), shown on `/platform/reviews`.
+- **ADR-0561, per-tenant schemas say what they are.** A tenant whose own schema cannot be created
+  for lack of a privilege was answered 503 `unknown` (re-run on every request) while the boot line
+  claimed the JSONB fallback; it is now 503 `tenant_schema_privilege_refused`, remembered for the
+  refusal window, through `ensureTenantServing` / `tenant-schema-privilege.ts`. A boot line names
+  leftover `t_<hex>` schemas (no pack, no active design, every table empty), reading under the
+  activation grant and each tenant's context because a confined read otherwise sees no assignments.
+  The deletion probe's "created by the app role" clause now fires only on `pg-columns` with per-tenant
+  manifests or industry packs (`createsTenantSchemasAfterBoot`); it fired wrongly on `--store pg`.
+- **ADR-0562, pharma packs follow a cancelled document; reports reach each authority in order.**
+  Cancelling a shipment returns hand-picked packs (not only unit-loaded ones) to `in_stock`.
+  Cancelling a posted goods receipt returns its packs to `expected` and freezes its received units
+  (`409 pharma_logistic_unit_receipt_cancelled`), or is refused before writing,
+  `409 pharma_receipt_not_reversible`, naming the first pack or unit that moved; such a pack may be
+  re-pointed at a new draft receipt of the same batch. No reversing event is sent, since no authority
+  documents one. The drain claims per (tenant, authority) only the run from the oldest pending event,
+  holds later ones without counting an attempt, takes a per-tenant transaction lock for claims and
+  outcomes, and stamps `created_at` at insert; a `dead` event holds nothing back.
+- **ADR-0563, a further charge cannot follow an invoice being voided.** `precedingInvoiceGuard` and
+  `debitNoteReferenceGuard` read the named invoice `FOR SHARE`, so a concurrent void wins and the
+  later write is 422 `preceding_invoice_not_issued` (measured live: 201 before, 422 after), while two
+  further charges on one invoice do not wait for each other. No guard reads `credit_note_of` at all
+  (open). The console's invoice page offers **Add a further charge** (pre-filled), and iPhone/iPad
+  Safari users get a dismissible install hint. Open: an invoice can still be voided after further
+  charges exist; that is a product decision.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -17291,7 +17338,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 552 records; 473 Accepted, 79 Proposed (the
+title or status change cannot drift. 557 records; 478 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

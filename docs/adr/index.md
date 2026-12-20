@@ -1,10 +1,10 @@
 # ADR index
 
-552 records. Generated from the ADR files themselves — regenerate rather than
+557 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 473  **Proposed:** 79
+- **Accepted:** 478  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -564,3 +564,8 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0556](0556-a-uae-further-charge-names-the-invoice-it-follows.md) | A UAE further charge names the invoice it follows | — | Accepted | 2026-12-18 |
 | [0557](0557-a-refused-pack-assignment-leaves-no-schema.md) | A refused industry-pack assignment leaves no schema behind | — | Accepted | 2026-12-18 |
 | [0558](0558-the-ai-designer-labels-its-design-in-arabic.md) | The AI designer labels its design in Arabic | — | Accepted | 2026-12-18 |
+| [0559](0559-the-api-description-declares-the-settings-headers-and-the-refusals-routes-already-answer.md) | The API description declares the settings headers and the refusals routes already answer | — | Accepted | 2026-12-19 |
+| [0560](0560-labels-and-the-designers-arabic-tidied.md) | Labels and the AI designer's Arabic, tidied | — | Accepted | 2026-12-19 |
+| [0561](0561-per-tenant-schemas-say-what-they-are.md) | Per-tenant schemas say what they are, and the deploy notes say what the compose does | — | Accepted | 2026-12-19 |
+| [0562](0562-pharma-packs-follow-a-cancelled-document-and-track-and-trace-reports-in-order.md) | Pharma packs follow a cancelled document, and a tenant's events reach an authority in order | — | Accepted | 2026-12-19 |
+| [0563](0563-a-further-charge-cannot-follow-an-invoice-being-voided.md) | A further charge cannot follow an invoice being voided, and the console offers it | — | Accepted | 2026-12-20 |
