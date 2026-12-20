@@ -116,3 +116,92 @@ describe("precedingInvoiceGuard", () => {
     ]);
   });
 });
+
+/**
+ * ADR-0563: the check reads the original under a `share` lock, so a void of it in flight — which
+ * holds the invoice `exclusive` from before it reads the state until it commits, as every transition
+ * does — is decided before the further charge rather than beside it.
+ *
+ * The memory store has no MVCC, so "the void has not committed yet" is modelled the only way it can
+ * be: the void's transaction takes its lock and has not written. Unlocked, the guard reads `sent`
+ * there and admits; locked, it waits for the void to write and commit, then reads `void` and refuses.
+ */
+describe("precedingInvoiceGuard under a concurrent void (ADR-0563)", () => {
+  const guard = precedingInvoiceGuard();
+
+  function gate(): { readonly open: () => void; readonly opened: Promise<void> } {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    return { open, opened };
+  }
+
+  it("waits for a void in flight and then refuses the further charge", async () => {
+    const store = await storeWith(ORIGINAL);
+    const release = gate();
+    const locked = gate();
+    const voiding = store.withTransaction(T, async (tx) => {
+      await tx.getLocked(T, "Invoice", "inv-1", "exclusive");
+      locked.open();
+      await release.opened;
+      await tx.update(T, "Invoice", "inv-1", { state: "void" });
+    });
+    await locked.opened;
+    let settled = false;
+    const charging = store.withTransaction(T, async (tx) => {
+      const r = await guard(create(tx as InMemoryEntityStore, FOLLOWER));
+      settled = true;
+      return r;
+    });
+    // The guard is waiting on the void's lock: it has not decided anything yet.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+    release.open();
+    await voiding;
+    const r = await charging;
+    expect(r?.error).toBe("preceding_invoice_not_issued");
+    expect(r?.facts).toMatchObject({ namedState: "void" });
+  });
+
+  it("holds the original until its own transaction ends, so a void started after it waits", async () => {
+    const store = await storeWith(ORIGINAL);
+    const checked = gate();
+    const finish = gate();
+    const charging = store.withTransaction(T, async (tx) => {
+      const r = await guard(create(tx as InMemoryEntityStore, FOLLOWER));
+      checked.open();
+      await finish.opened;
+      return r;
+    });
+    await checked.opened;
+    let voidLocked = false;
+    const voiding = store.withTransaction(T, async (tx) => {
+      await tx.getLocked(T, "Invoice", "inv-1", "exclusive");
+      voidLocked = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(voidLocked).toBe(false);
+    finish.open();
+    expect(await charging).toBeNull();
+    await voiding;
+    expect(voidLocked).toBe(true);
+  });
+
+  it("does not serialise two further charges on one invoice", async () => {
+    const store = await storeWith(ORIGINAL);
+    const both = gate();
+    let inside = 0;
+    const one = (): Promise<unknown> =>
+      store.withTransaction(T, async (tx) => {
+        const r = await guard(create(tx as InMemoryEntityStore, FOLLOWER));
+        inside += 1;
+        if (inside === 2) both.open();
+        await both.opened;
+        return r;
+      });
+    const results = await Promise.race([
+      Promise.all([one(), one()]),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("the second share waited on the first")), 500)),
+    ]);
+    expect(results).toEqual([null, null]);
+  });
+});

@@ -96,3 +96,27 @@ describe("debitNoteReferenceGuard", () => {
     ]);
   });
 });
+
+describe("debitNoteReferenceGuard under a concurrent void (ADR-0563)", () => {
+  it("waits for a void of the original in flight and then refuses the debit note", async () => {
+    const guard = debitNoteReferenceGuard();
+    const store = await storeWith(ORIGINAL);
+    let open!: () => void;
+    const release = new Promise<void>((r) => (open = r));
+    let lockTaken!: () => void;
+    const locked = new Promise<void>((r) => (lockTaken = r));
+    const voiding = store.withTransaction(T, async (tx) => {
+      await tx.getLocked(T, "Invoice", "inv-1", "exclusive");
+      lockTaken();
+      await release;
+      await tx.update(T, "Invoice", "inv-1", { state: "void" });
+    });
+    await locked;
+    const noting = store.withTransaction(T, async (tx) =>
+      guard(create(tx as InMemoryEntityStore, { document_type: "debit_note", debit_note_of: "inv-1", account_id: ORIGINAL.account_id, currency: ORIGINAL.currency })),
+    );
+    open();
+    await voiding;
+    expect((await noting)?.error).toBe("debit_note_reference_invalid");
+  });
+});

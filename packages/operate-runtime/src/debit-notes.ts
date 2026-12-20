@@ -77,7 +77,10 @@ export function debitNoteReferenceGuard(config: DebitNoteGuardConfig = {}): Writ
     if (ref === input.id) {
       return { status: 422, error: "debit_note_reference_invalid", detail: "a debit note cannot adjust itself" };
     }
-    const original = await input.store.get(input.tenantId, entity, ref);
+    // Locked `share` until the write commits, for `precedingInvoiceGuard`'s reason (ADR-0563): the
+    // void of the original holds it `exclusive`, so the two are decided in turn and a debit note
+    // cannot commit beside the void of the invoice it adjusts.
+    const original = await input.store.getLocked(input.tenantId, entity, ref, "share");
     if (original === null) {
       return {
         status: 422,

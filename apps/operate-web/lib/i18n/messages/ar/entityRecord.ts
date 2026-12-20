@@ -2,6 +2,7 @@ import type { TranslationOf } from "../../index";
 import type { entityRecord as en } from "../en/entityRecord";
 
 export const entityRecord: TranslationOf<typeof en> = {
+  "entityRecord.addFurtherCharge": "إنشاء فاتورة رسوم إضافية",
   "entityRecord.delete": "حذف {singular} هذا؟",
   "entityRecord.delete2": "حذف",
   "entityRecord.linked": "مرتبط",

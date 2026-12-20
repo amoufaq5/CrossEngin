@@ -1,4 +1,5 @@
 export const entityRecord = {
+  "entityRecord.addFurtherCharge": "Add a further charge",
   "entityRecord.delete": "Delete this {singular}?",
   "entityRecord.delete2": "Delete",
   "entityRecord.linked": "linked",

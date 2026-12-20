@@ -5,6 +5,7 @@ import { cookies, headers } from "next/headers";
 import "./globals.css";
 import { AppChrome } from "@/components/AppChrome";
 import { LocaleGate } from "@/components/LocaleGate";
+import { IosInstallHint } from "@/components/IosInstallHint";
 import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistration";
 import { translate } from "@/lib/i18n";
 import {
@@ -78,6 +79,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <ServiceWorkerRegistration />
         <LocaleGate>
           <AppChrome>{children}</AppChrome>
+          <IosInstallHint />
         </LocaleGate>
       </body>
     </html>

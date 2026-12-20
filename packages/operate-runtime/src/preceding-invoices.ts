@@ -28,6 +28,10 @@ import type { WriteGuard, WriteGuardBlock } from "./write-guards.js";
  *
  * Only a value that is new or changed is checked (or a write that changes the customer or currency
  * beside it), so a stored invoice's other fields stay editable after its predecessor has moved on.
+ *
+ * The named invoice is read **under a `share` row lock** (ADR-0563), so the check and a concurrent
+ * void of that invoice are decided one after the other and a further charge cannot commit beside the
+ * void that withdrew what it follows.
  */
 export interface PrecedingInvoiceGuardConfig {
   readonly entity?: string;
@@ -91,7 +95,14 @@ export function precedingInvoiceGuard(config: PrecedingInvoiceGuardConfig = {}):
       );
     }
     if (ref === input.id) return refuse("preceding_invoice_self", "an invoice cannot follow itself");
-    const named = await input.store.get(input.tenantId, entity, ref);
+    // `share`, held until the write's transaction ends (ADR-0563). A void is a transition, and a
+    // transition holds the invoice `exclusive` (`FOR NO KEY UPDATE`) from before it reads the state
+    // until it commits, so the two conflict: whichever takes its lock second reads what the first
+    // committed. Read unlocked, the check saw `sent` while a void of the same invoice was in flight,
+    // and both committed — a further charge naming a withdrawn invoice. `share` and not `exclusive`,
+    // because several further charges on one invoice must still be written side by side, and a
+    // second `share` holder does not wait for the first.
+    const named = await input.store.getLocked(input.tenantId, entity, ref, "share");
     if (named === null) return refuse("preceding_invoice_unknown", `${refField} names no ${entity} this workspace holds`);
     const namedType = text(named[typeField]) ?? invoiceType;
     if (namedType !== invoiceType) {
