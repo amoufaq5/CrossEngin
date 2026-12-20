@@ -17315,6 +17315,18 @@ worktrees from `35b9e958` and merged with no conflict.
   Safari users get a dismissible install hint. Open: an invoice can still be voided after further
   charges exist; that is a product decision.
 
+**Verified after the merge**: the full sweep green (30,843 tests across 92 members, build and
+typecheck clean). Live on PG 16 in compose order (`crossengin apply` clean and re-planning as
+unchanged, `document-indexes` 69 of 69, the event-kind CHECK), the API as `crossengin_app` on
+`--store pg` with `--industry-packs --einvoicing --track-trace --enable-job-invoke`: the OpenAPI
+document declares `ETag` on both settings 200s, `If-Match` on the PUT and the invoke route's
+400/404/409; a real settings GET returns the ETag; a 404 at `/v1/currencys` carries `Deprecation`
+and the same 404 at `/v1/currencies` does not; a further charge naming a draft or an unknown invoice
+is refused by name; `erp-pharma` assigned to a company and its Arabic schema serving 78 entities. The
+deeper flows (the void race, the pharma reversals and ordered drain, the pg-columns privilege
+refusal and leftover survey, the stored design with `ar` first) were verified live by each slice
+before the merge and not repeated after it.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
