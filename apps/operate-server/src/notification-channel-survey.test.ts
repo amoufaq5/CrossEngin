@@ -18,7 +18,12 @@ import {
   type NotificationChannelVerdict,
 } from "./notification-channel-survey.js";
 
-const ALL_PRODUCERS: ReadonlySet<DispatchProducer> = new Set(["design_review_decision", "job_failure", "unusual_entries_scan"]);
+const ALL_PRODUCERS: ReadonlySet<DispatchProducer> = new Set([
+  "design_review_decision",
+  "job_failure",
+  "unusual_entries_scan",
+  "team_chat_mention",
+]);
 const NONE: ReadonlySet<DispatchProducer> = new Set();
 
 /** The shipped compose: `--store pg`, design review, a drain, and no SES or Twilio variable set. */
@@ -235,6 +240,8 @@ describe("the producer map against the workspace", () => {
     "apps/operate-server/src/delivery-store.ts": "maps_stored_row",
     "apps/operate-server/src/design-notifications.ts": "originates",
     "apps/operate-server/src/automation-notices.ts": "originates",
+    // ADR-0566: an @mention in team chat is an in_app notice to one person.
+    "apps/operate-server/src/team-chat-model.ts": "originates",
     "apps/operate-server/src/digest-assembly.ts": "inherits",
   };
   const audienceFiles = sources.filter((f) =>

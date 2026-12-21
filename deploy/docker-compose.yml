@@ -769,6 +769,14 @@ services:
       # step limit and its monthly budget, and a suspended agent stops at its next step. Nothing runs
       # until a person writes an agent's instructions; without the flag, only "Run now" starts a run.
       - --agent-runs
+      # Team chat inside the ERP (ADR-0566): public and private channels, direct conversations,
+      # threads and a discussion on any record, at /chat in the console. On by default because it
+      # serves only signed-in people, reads and writes nothing but its own three tables, and widens
+      # no one's access: a record's discussion is visible only to people who may read the record,
+      # asked again on every request, and a private conversation answers "not found" to anyone
+      # outside it. An @mention is an in-app notice delivered by the drain below. Remove this line
+      # and /v1/chat answers 404 and the console hides Chat.
+      - --team-chat
       # Nothing in this binary delivers a notification except the drain, `in_app` included -- so
       # without this flag the review decision this file turns on above is written to
       # `meta.notification_dispatches` and never reaches the tenant, and the inbox is permanently

@@ -2769,6 +2769,14 @@ describe("rotation, the subscription gate and backups are documented where an op
     expect(valuesAfter(args, "--agent-admin-role").length).toBeGreaterThan(0);
   });
 
+  it("serves team chat with the drain that delivers its mentions (ADR-0566)", () => {
+    // A mention is an in-app notice in the notification ledger; without the drain it is recorded and
+    // never reaches anybody, which the server warns about at boot.
+    const args = apiCommandArgs();
+    expect(args).toContain("--team-chat");
+    expect(valuesAfter(args, "--notification-drain-ms").length).toBeGreaterThan(0);
+  });
+
   it("records daily exchange rates where the jobs that need them run (ADR-0503)", () => {
     // The refresh is a job: it is enqueued only by the scheduler and run only by the worker, so the
     // source flag is inert without both.

@@ -326,8 +326,8 @@ describe("no table carries the permissive platform arm any more", () => {
 });
 
 describe("META_TABLES", () => {
-  it("contains 158 tables", () => {
-    expect(META_TABLES).toHaveLength(158);
+  it("contains 161 tables", () => {
+    expect(META_TABLES).toHaveLength(161);
   });
 
   it("each table is in the meta schema with a unique name", () => {
@@ -378,6 +378,9 @@ describe("META_TABLES", () => {
       "certification_reports",
       "chain_of_custody",
       "chargeback_statements",
+      "chat_channels",
+      "chat_members",
+      "chat_messages",
       "compliance_attestations",
       "cost_attribution",
       "cost_budgets",

@@ -1010,12 +1010,16 @@ describe("the catalog's own emission is unchanged", () => {
     // ADR-0502's: an agent proposal carries a decision exactly when it is decided, and an agent run a
     // finish time exactly when it has finished. The twelfth is ADR-0523's: an industry-pack change
     // names a person exactly when an operator made it. The thirteenth is ADR-0525's: a trial start
-    // carries the Stripe ids its progress claims.
+    // carries the Stripe ids its progress claims. The fourteenth and fifteenth are ADR-0566's: a
+    // chat channel carries exactly the identifying fields its kind names, and a chat message has text
+    // exactly when it is not deleted.
     expect(declaring).toEqual([
       "access_requests",
       "agent_proposals",
       "agent_runs",
       "billing_trial_starts",
+      "chat_channels",
+      "chat_messages",
       "forensic_chain_checkpoints",
       "incident_communications",
       "incidents",

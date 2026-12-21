@@ -69,12 +69,14 @@ import { pharma } from "./pharma";
 import { trackTrace } from "./trackTrace";
 import { integrations } from "./integrations";
 import { pharmacovigilance } from "./pharmacovigilance";
+import { teamChat } from "./teamChat";
 
 export const EN = {
   ...pharma,
   ...trackTrace,
   ...integrations,
   ...pharmacovigilance,
+  ...teamChat,
   ...einvoicePanel,
   ...einvoicing,
   ...moduleBilling,
@@ -144,4 +146,4 @@ export const EN = {
   ...unusualEntries,
 } as const;
 
-export const EN_AREAS = { code, account, accountCodePicker, adminAgents, adminBilling, adminSettings, agentRequests, aging, bank, bankStatements, billExtraction, boundedRead, changeSummary, columnChooser, common, design, designSummary, diffView, displayPreferences, entityList, entityRecord, financeSettings, format, home, importPage, inbox, incidents, industryPackPanel, industryPacks, layout, login, notifications, oidcNotice, ownIndustryPack, platform, platformAccessRequests, platformDetail, platformIncidents, platformIncidentsDetail, platformNew, platformReviews, platformUsers, platformUsersDetail, readBillPanel, recordQuery, recordQuestionBox, referencePicker, refusalNotice, reportsAging, reportsPeriodClose, reportsWht, requestAccess, requestFailure, review, reviews, revisionNotice, roleWarnings, schemaView, session, setup, shellBar, sidebar, subscriptionBanner, unusualEntries, moduleBilling, einvoicing, einvoicePanel, pharma, trackTrace, integrations, pharmacovigilance } as const;
+export const EN_AREAS = { code, account, accountCodePicker, adminAgents, adminBilling, adminSettings, agentRequests, aging, bank, bankStatements, billExtraction, boundedRead, changeSummary, columnChooser, common, design, designSummary, diffView, displayPreferences, entityList, entityRecord, financeSettings, format, home, importPage, inbox, incidents, industryPackPanel, industryPacks, layout, login, notifications, oidcNotice, ownIndustryPack, platform, platformAccessRequests, platformDetail, platformIncidents, platformIncidentsDetail, platformNew, platformReviews, platformUsers, platformUsersDetail, readBillPanel, recordQuery, recordQuestionBox, referencePicker, refusalNotice, reportsAging, reportsPeriodClose, reportsWht, requestAccess, requestFailure, review, reviews, revisionNotice, roleWarnings, schemaView, session, setup, shellBar, sidebar, subscriptionBanner, unusualEntries, moduleBilling, einvoicing, einvoicePanel, pharma, trackTrace, integrations, pharmacovigilance, teamChat } as const;
