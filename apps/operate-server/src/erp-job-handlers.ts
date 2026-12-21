@@ -208,6 +208,13 @@ const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freez
     transitions: [],
     creates: ["ExchangeRate"],
   },
+  // Anonymises talent-pool candidates whose consent has lapsed (ADR-0564); the transition's own
+  // effect blanks the candidate's personal fields and those of their applications and interviews.
+  "erp-core-talent-pool-expiry": {
+    fields: { Candidate: ["pool_status", "pool_consent_expires_on"] },
+    transitions: [{ entity: "Candidate", transition: "anonymise" }],
+    creates: [],
+  },
   "erp-core-overdue-invoice-reminder": {
     fields: { Invoice: ["state", "due_date"] },
     transitions: [{ entity: "Invoice", transition: "mark_overdue" }],
@@ -493,6 +500,7 @@ type Impl = (run: Run) => Promise<JobHandlerResult | null>;
 
 const IMPLEMENTATIONS: Readonly<Record<string, Impl>> = Object.freeze({
   "erp-core-overdue-invoice-reminder": overdueInvoices,
+  "erp-core-talent-pool-expiry": talentPoolExpiry,
   "erp-core-depreciation-run": depreciationRun,
   "erp-core-inventory-reorder": inventoryReorder,
   "erp-core-sales-order-to-invoice": salesOrderToInvoice,
@@ -943,6 +951,41 @@ async function overdueInvoices(run: Run): Promise<JobHandlerResult | null> {
     else run.tally.refuse(`Invoice ${id} mark_overdue`, r);
   }
   run.tally.count("examined", due.length);
+  return null;
+}
+
+// ---- recruiting (ADR-0564) ----------------------------------------------------------------------
+
+/**
+ * Removes from the talent pool everyone whose consent to be kept has run out, by anonymising them:
+ * `Candidate.anonymise` blanks their name, contact details, CV and answers on the candidate and on
+ * each of their applications and interviews, and keeps the rows so the hiring history still counts.
+ * The expiry date is the server's (the pool months the tenant set when they were pooled), so a run
+ * compares a stored date with today and decides nothing else. The output is the report: how many
+ * were examined and how many anonymised — never who.
+ */
+async function talentPoolExpiry(run: Run): Promise<JobHandlerResult | null> {
+  const today = isoDate(run.at);
+  const lapsed = await readAll(
+    run,
+    "Candidate",
+    [
+      { field: "pool_status", value: "pooled" },
+      { field: "pool_consent_expires_on", op: "lt", value: today },
+    ],
+    "the talent-pool candidates whose consent has lapsed",
+  );
+  for (const candidate of lapsed) {
+    const stop = aborted(run);
+    if (stop !== null) return stop;
+    const id = str(candidate, "id");
+    if (id === null) continue;
+    const r = await run.access.transition("Candidate", id, "anonymise");
+    if (r.kind === "written") run.tally.count("anonymised");
+    else if (r.status === 409) run.tally.count("moved_by_someone_else");
+    else run.tally.refuse(`Candidate ${id} anonymise`, r);
+  }
+  run.tally.count("examined", lapsed.length);
   return null;
 }
 

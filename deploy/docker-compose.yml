@@ -777,6 +777,14 @@ services:
       # outside it. An @mention is an in-app notice delivered by the drain below. Remove this line
       # and /v1/chat answers 404 and the console hides Chat.
       - --team-chat
+      # The public careers pages and their application intake (ADR-0564). Mounting the routes
+      # publishes nothing: each workspace's page stays dark until an administrator ticks "Publish
+      # the careers page" under Recruiting, and an unknown or unpublished company answers the same
+      # 404. Applications are rate-limited before authentication like the access-request form,
+      # answer one 202 whatever happened, and are screened by the opening's own rules. CV files are
+      # taken only when --file-routes configures object storage; without it applicants paste their
+      # CV as text and the page says so. Remove this line and every careers link answers 404.
+      - --careers
       # Nothing in this binary delivers a notification except the drain, `in_app` included -- so
       # without this flag the review decision this file turns on above is written to
       # `meta.notification_dispatches` and never reaches the tenant, and the inbox is permanently

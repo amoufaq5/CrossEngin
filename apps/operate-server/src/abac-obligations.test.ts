@@ -1261,16 +1261,25 @@ describe("the list_sort_addresses_withheld_field refusal", () => {
     // Eight since ADR-0443 (M-26): `Patient.family_name` is `phi` now, and `Employee.family_name`
     // became `pii` — and `Employee`'s default list sort names it, so every pack inheriting core's
     // `Employee` carries one. Vacuous in shipped packs (no pack declares a row-filtering `list`
-    // grant); this sweep declares one on every entity to measure what would refuse.
+    // grant); this sweep declares one on every entity to measure what would refuse. Seventeen
+    // since ADR-0564: core's `Candidate` list sorts by `family_name` too, which every pack inherits.
     expect(found).toEqual([
+      "erp-core Candidate.family_name (pii)",
       "erp-core Employee.family_name (pii)",
+      "erp-retail Candidate.family_name (pii)",
       "erp-retail Employee.family_name (pii)",
+      "erp-healthcare Candidate.family_name (pii)",
       "erp-healthcare Employee.family_name (pii)",
       "erp-healthcare Patient.family_name (phi)",
+      "erp-grocery Candidate.family_name (pii)",
       "erp-grocery Employee.family_name (pii)",
+      "erp-government Candidate.family_name (pii)",
       "erp-government Employee.family_name (pii)",
+      "erp-education Candidate.family_name (pii)",
       "erp-education Employee.family_name (pii)",
+      "erp-construction Candidate.family_name (pii)",
       "erp-construction Employee.family_name (pii)",
+      "erp-pharma Candidate.family_name (pii)",
       "erp-pharma Employee.family_name (pii)",
     ]);
   });

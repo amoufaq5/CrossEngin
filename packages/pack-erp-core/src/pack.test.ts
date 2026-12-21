@@ -65,19 +65,19 @@ describe("buildErpCorePack — full kernel cross-validation", () => {
 });
 
 describe("buildErpCorePack — counts", () => {
-  it("has 54 entities", () => {
-    // 51 until ADR-0504 added BankAccount and BankStatementLine.
-    // 55 with ADR-0565's Activity.
-    expect(buildErpCorePack().entities).toHaveLength(55);
+  it("has 59 entities", () => {
+    // 51 until ADR-0504 added BankAccount and BankStatementLine; ADR-0565's Activity and ADR-0564's
+    // recruiting four.
+    expect(buildErpCorePack().entities).toHaveLength(59);
   });
 
-  it("has 76 relations", () => {
-    // +8 with ADR-0565: three lead-conversion links and five activity links.
-    expect(buildErpCorePack().relations).toHaveLength(84);
+  it("has 92 relations", () => {
+    // +8 with ADR-0565 (three lead-conversion links, five activity links), +16 with ADR-0564.
+    expect(buildErpCorePack().relations).toHaveLength(92);
   });
 
-  it("has 15 roles", () => {
-    expect(Object.keys(buildErpCorePack().roles ?? {})).toHaveLength(15);
+  it("has 16 roles", () => {
+    expect(Object.keys(buildErpCorePack().roles ?? {})).toHaveLength(16);
   });
 
   it("grants every entity it declares, by name", () => {
@@ -98,16 +98,16 @@ describe("buildErpCorePack — counts", () => {
     expect(granted.size).toBe(entities.length);
   });
 
-  it("has 20 workflows", () => {
-    expect(Object.keys(buildErpCorePack().workflows ?? {})).toHaveLength(21);
+  it("has 24 workflows", () => {
+    expect(Object.keys(buildErpCorePack().workflows ?? {})).toHaveLength(24);
   });
 
-  it("has 14 jobs", () => {
-    expect(Object.keys(buildErpCorePack().jobs ?? {})).toHaveLength(15);
+  it("has 16 jobs", () => {
+    expect(Object.keys(buildErpCorePack().jobs ?? {})).toHaveLength(16);
   });
 
-  it("has 19 views", () => {
-    expect(Object.keys(buildErpCorePack().views ?? {})).toHaveLength(22);
+  it("has 26 views", () => {
+    expect(Object.keys(buildErpCorePack().views ?? {})).toHaveLength(26);
   });
 });
 

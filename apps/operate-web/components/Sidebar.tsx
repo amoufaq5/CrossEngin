@@ -265,6 +265,18 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
               }`}
             >{tr("crm.salesForecast")}</Link>
           )}
+        {/* Recruiting (ADR-0564): offered when this workspace has job openings and the viewer may list them. */}
+        {schema !== null &&
+          schema.entities.some((e) => e.name === "JobOpening" && canAccess(schema, e, "list")) && (
+            <Link
+              href="/recruiting"
+              className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
+                pathname === "/recruiting" || pathname.startsWith("/recruiting/")
+                  ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                  : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+              }`}
+            >{tr("recruiting.navLabel")}</Link>
+          )}
         {/* Pharma distribution (ADR-0533): offered when this workspace holds the pharma pack's
             batches and the viewer may list them. */}
         {schema !== null &&

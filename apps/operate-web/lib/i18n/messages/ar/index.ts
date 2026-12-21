@@ -76,6 +76,8 @@ import { integrations } from "./integrations";
 import { pharmacovigilance } from "./pharmacovigilance";
 import { teamChat } from "./teamChat";
 import { crm } from "./crm";
+import { recruiting } from "./recruiting";
+import { careers } from "./careers";
 
 export const AR: Readonly<Record<keyof typeof EN, Message>> = {
   ...pharma,
@@ -84,6 +86,8 @@ export const AR: Readonly<Record<keyof typeof EN, Message>> = {
   ...pharmacovigilance,
   ...teamChat,
   ...crm,
+  ...recruiting,
+  ...careers,
   ...einvoicePanel,
   ...einvoicing,
   ...moduleBilling,

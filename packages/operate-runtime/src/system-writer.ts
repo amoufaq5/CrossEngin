@@ -49,6 +49,17 @@ export type SystemWriteOrigin =
       readonly operation: "bill_withholding_backfill" | "fx_rate_backfill";
       /** The invocation this pass ran as, so every row one run wrote joins to the run. */
       readonly runId: string;
+    }
+  | {
+      /**
+       * A public intake writing what an anonymous visitor submitted (ADR-0564): today only a job
+       * application from a company's careers page. Its own kind because the row must say no person
+       * signed in and no job ran — the write was made for a visitor the server never identified.
+       */
+      readonly kind: "intake";
+      readonly operation: "job_application";
+      /** The submission, so the candidate and the application it wrote join to one another. */
+      readonly intakeId: string;
     };
 
 /** The token a system write's minted request id carries, so a log line names the run or provisioning. */
@@ -60,6 +71,8 @@ function originToken(origin: SystemWriteOrigin): string {
       return origin.provisioningId;
     case "maintenance":
       return origin.runId;
+    case "intake":
+      return origin.intakeId;
   }
 }
 
@@ -67,6 +80,7 @@ const ORIGIN_REQUEST_PREFIX: Readonly<Record<SystemWriteOrigin["kind"], string>>
   job: "req_job",
   provisioning: "req_prov",
   maintenance: "req_maint",
+  intake: "req_intake",
 };
 
 /**

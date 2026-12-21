@@ -238,10 +238,10 @@ describe("entitySchemas over the real erp-core pack", () => {
     // Account, two on InvoiceLine, two on TaxCode); 477 and 693 since ADR-0539's
     // `Invoice.debit_note_of`; 483 and 699 since ADR-0545 added the six ETA fields
     // (one on Account, three on InvoiceLine, two on TaxCode); 484 and 700 since ADR-0556's
-    // `Invoice.preceding_invoice_id`; ADR-0565's Activity and the Lead's three conversion links take
-    // the rest.
-    expect(own).toBe(499);
-    expect(resolved).toBe(719);
+    // `Invoice.preceding_invoice_id`; 558 and 794 since ADR-0565's Activity and Lead conversion links
+    // (+15 own, +19 resolved) and ADR-0564's recruiting entities (+59, +75).
+    expect(own).toBe(558);
+    expect(resolved).toBe(794);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });
@@ -281,11 +281,12 @@ describe("entitySchemas over the real erp-core pack", () => {
     }
     // 395 and 139 until ADR-0504 added BankAccount and BankStatementLine.
     // 412 until ADR-0522's Item.expiry_tracked, which carries a default.
-    // 418 since ADR-0565: Activity's `subject`, `kind`, `state` and the auditable pair.
-    expect(declared).toBe(418);
+    // 445 since ADR-0565's Activity (+5) and ADR-0564's recruiting entities (+27).
+    expect(declared).toBe(445);
     expect(required).toBe(noDefault);
-    // 149 until ADR-0565: Activity's `subject` is the one new required field with no default.
-    expect(required).toBe(150);
+    // 149 until ADR-0565's Activity `subject` and ADR-0564's seven required, undefaulted recruiting
+    // fields.
+    expect(required).toBe(157);
   });
 
   it("names currency and due_date as required, which is the understating defect's exact members", () => {

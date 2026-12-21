@@ -158,11 +158,13 @@ describe("entityEventEffect ↔ producibleEntityEventNames", () => {
     );
   });
 
-  it("is 249 names for erp-core = 55 entities × 3 verbs + 84 distinct transition targets", async () => {
+  it("is 275 names for erp-core = 59 entities × 3 verbs + 98 distinct transition targets", async () => {
     const emitted = await namesEmittedFor(resolvedCore);
-    expect(resolvedCore.entities).toHaveLength(55);
-    expect(emitted.size).toBe(249);
-    expect(emitted.size - (resolvedCore.entities ?? []).length * 3).toBe(84);
+    // 243 = 54 × 3 + 81 until ADR-0565's Activity (one entity, three targets) and ADR-0564's
+    // recruiting (four entities, fourteen targets).
+    expect(resolvedCore.entities).toHaveLength(59);
+    expect(emitted.size).toBe(275);
+    expect(emitted.size - (resolvedCore.entities ?? []).length * 3).toBe(98);
   });
 
   it("names a lifecycle target only where that pack declares it", async () => {

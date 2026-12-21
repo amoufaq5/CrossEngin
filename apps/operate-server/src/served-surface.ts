@@ -5,6 +5,7 @@ import type { OpenApiCoverageGap } from "@crossengin/operate-runtime";
 import { ACCESS_REQUEST_INTAKE_PATH, ACCESS_REQUEST_TERMS_PATH } from "./access-requests.js";
 import { AUTH_TOKEN_PATH } from "./auth-token-route.js";
 import { BOUNCE_WEBHOOK_PATH_PREFIX } from "./bounce-webhook-routes.js";
+import { CAREERS_PATH_PREFIX } from "./careers.js";
 import { HEALTH_PATHS } from "./health.js";
 import { OIDC_CALLBACK_PATH, OIDC_START_PATH } from "./oidc-login-route.js";
 
@@ -28,6 +29,8 @@ export const OUT_OF_REGISTRY_SURFACE_KINDS = [
   "access_request_intake",
   "oidc_start",
   "oidc_callback",
+  "careers_listing",
+  "careers_application",
 ] as const;
 export type OutOfRegistrySurfaceKind = (typeof OUT_OF_REGISTRY_SURFACE_KINDS)[number];
 
@@ -181,6 +184,30 @@ export const OUT_OF_REGISTRY_SURFACES: Readonly<
       "Unauthenticated: exchanges the code, verifies the ID token and answers this deployment's own " +
       "session token, the login's body. Every refusal is one 401.",
   },
+  careers_listing: {
+    methods: ["GET"],
+    path: CAREERS_PATH_PREFIX,
+    pathKind: "prefix",
+    mountedBy: "--careers",
+    mountSymbol: "buildCareersIntake",
+    describable: true,
+    note:
+      "Public and unauthenticated (ADR-0564): `{slug}` lists a workspace's open jobs and " +
+      "`{slug}/jobs/{jobId}` one of them. An unknown slug and one whose careers page is not " +
+      "published answer one 404, so it is not a directory of workspaces. Mounted by the same " +
+      "interceptor as the application.",
+  },
+  careers_application: {
+    methods: ["POST"],
+    path: CAREERS_PATH_PREFIX,
+    pathKind: "prefix",
+    mountedBy: "--careers",
+    mountSymbol: "buildCareersIntake",
+    describable: true,
+    note:
+      "Public and unauthenticated: `{slug}/jobs/{jobId}/applications`. A new application, a returning " +
+      "applicant and a honeypot hit answer one 202, so it is not an oracle for who has applied.",
+  },
 };
 
 /** Every out-of-registry surface the deployment mounted, as `(method, path)` pairs. */
@@ -281,8 +308,9 @@ const INTERCEPTOR_KINDS: readonly OutOfRegistrySurfaceKind[] = [
   "liveness",
   "access_request_intake",
   "oidc_callback",
+  "careers_application",
 ];
-const EXPECTED_INTERCEPTORS = 5;
+const EXPECTED_INTERCEPTORS = 6;
 const EXPECTED_WEBHOOK_ROUTES = 1;
 
 export interface ServedSurface {

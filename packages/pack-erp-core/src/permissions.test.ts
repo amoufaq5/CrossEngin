@@ -1,3 +1,4 @@
+import { ERP_CORE_RECRUITING_PERMISSIONS } from "./recruiting.js";
 import {
   EntityPermissionsSchema,
   fieldWriteGrant,
@@ -103,6 +104,7 @@ const PACK = buildErpCorePack();
 const DECLARED_PERMISSIONS: Readonly<Record<string, EntityPermissions>> = {
   ...ERP_CORE_PERMISSIONS,
   ...ERP_EXT_PERMISSIONS,
+  ...ERP_CORE_RECRUITING_PERMISSIONS,
 };
 
 interface SensitiveField {
@@ -153,9 +155,12 @@ describe("sensitive-classified field grants", () => {
   it("finds the pack's classified fields", () => {
     // Vacuity guard: every assertion below iterates this set, so an empty or shrunken census
     // would make them all pass having checked nothing.
-    expect(SENSITIVE.length).toBe(31);
+    // 31 before ADR-0564; recruiting adds 7 on Candidate, 6 on JobApplication and Interview.notes.
+    expect(SENSITIVE.length).toBe(45);
     expect(SENSITIVE.filter((s) => s.required).map((s) => `${s.entity}.${s.field}`).sort()).toEqual([
       "Account.billing_email",
+      "Candidate.family_name",
+      "Candidate.given_name",
       "Contact.email",
       "Contact.family_name",
       "Contact.given_name",

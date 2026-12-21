@@ -211,23 +211,25 @@ describe("scanPackEventFacts — the walk", () => {
     for (const defect of scan.defects) expect(SCAN_DEFECT_KINDS).toContain(defect.kind);
   });
 
-  it("agrees with resolveManifest on erp-core: 55 entities, 21 lifecycles, 249 producible names", () => {
+  it("agrees with resolveManifest on erp-core: 59 entities, 24 lifecycles, 275 producible names", () => {
     // Measured against the real async `resolveManifest` over the seven built packs, with the
     // grammar re-implemented in a throwaway oracle so a wrong scan could not confirm itself. Exact
     // rather than a floor: a dead `: Entity = {` const would add three names nothing can emit, and
     // over-reporting the producible set is the direction that *under*-reports findings.
     const core = pack("operate-erp/core");
-    expect(core.entities.length).toBe(55);
-    expect(core.lifecycles.length).toBe(21);
-    expect(core.producibleEventNames.length).toBe(249);
+    // ADR-0564's recruiting adds four entities, three lifecycles and 14 transition targets, and
+    // ADR-0565's Activity one entity, one lifecycle and 3 targets.
+    expect(core.entities.length).toBe(59);
+    expect(core.lifecycles.length).toBe(24);
+    expect(core.producibleEventNames.length).toBe(275);
   });
 
-  it("decomposes core's 249 as 55 entities x 3 verbs plus 84 transition targets, with no collision", () => {
+  it("decomposes core's 275 as 59 entities x 3 verbs plus 98 transition targets, with no collision", () => {
     const core = pack("operate-erp/core");
     const pairs = new Set(
       core.lifecycles.flatMap((l) => l.targets.map((t) => `${l.entity}|${t}`)),
     );
-    expect(pairs.size).toBe(84);
+    expect(pairs.size).toBe(98);
     expect(core.entities.length * 3 + pairs.size).toBe(core.producibleEventNames.length);
   });
 
@@ -246,28 +248,30 @@ describe("scanPackEventFacts — the walk", () => {
     expect(
       Object.fromEntries(scan.packs.map((p) => [p.pack, p.producibleEventNames.length])),
     ).toEqual({
-      "operate-erp/construction": 252,
-      "operate-erp/core": 249,
-      "operate-erp/education": 262,
-      "operate-erp/government": 262,
-      "operate-erp/grocery": 266,
-      "operate-erp/healthcare": 262,
-      // ADR-0565's Activity adds 1 entity x 3 verbs + 3 transition targets to every pack.
-      // ADR-0533: core's 249 + 16 entities x 3 verbs + 16 transition targets; ADR-0542 adds one entity
+      // ADR-0564: every pack inherits core's recruiting, 4 entities x 3 verbs + 14 targets = 26;
+      // ADR-0565's Activity adds 1 entity x 3 verbs + 3 transition targets = 6 more.
+      "operate-erp/construction": 278,
+      "operate-erp/core": 275,
+      "operate-erp/education": 288,
+      "operate-erp/government": 288,
+      "operate-erp/grocery": 292,
+      "operate-erp/healthcare": 288,
+      // ADR-0533: core's 243 + 16 entities x 3 verbs + 16 transition targets; ADR-0542 adds one entity
       // and ADR-0543 three lifecycle-less ones (PackSerial, TrackTraceLocation, TrackTraceParty), x 3;
       // ADR-0544 pharmacovigilance's 3 entities x 3 verbs + 8 transition targets; ADR-0549's
       // lifecycle-less LogisticUnit x 3.
-      "operate-erp/pharma": 345,
-      "operate-erp/retail": 257,
+      "operate-erp/pharma": 371,
+      "operate-erp/retail": 283,
     });
   });
 
-  it("unions to 409 names across the eight packs", () => {
+  it("unions to 435 names across the eight packs", () => {
     const union = new Set(scan.packs.flatMap((p) => p.producibleEventNames));
     // 313 across the seven (ADR-0565's Activity adds six); pharma's 96 names (24 entities x 3 + 24 targets) are its own — ADR-0542's
     // PharmaLotBalance, ADR-0543's three serialisation entities, ADR-0544's three pharmacovigilance
     // entities and ADR-0549's LogisticUnit among them.
-    expect(union.size).toBe(409);
+    // 435 since ADR-0564's 26 recruiting names and ADR-0565's 6 activity names, which every pack shares.
+    expect(union.size).toBe(435);
   });
 
   it("merges workflows by key, so an overlay that re-keys a lifecycle takes its targets away", () => {

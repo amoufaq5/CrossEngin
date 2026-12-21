@@ -1,6 +1,7 @@
 import { derivedEnglishLabel, type Manifest } from "@crossengin/kernel/manifest";
 
 import { ERP_CORE_CRM_ARABIC_LABELS } from "./i18n-crm.js";
+import { RECRUITING_ARABIC_LABELS, RECRUITING_MODULE_ENGLISH } from "./recruiting.js";
 import { ERP_CORE_ROLES } from "./roles.js";
 
 /**
@@ -16,7 +17,7 @@ import { ERP_CORE_ROLES } from "./roles.js";
  * Packs that extend ERP Core inherit these through `meta.extends`; their own entities fall back to
  * the derived English until they carry labels of their own.
  */
-export const ERP_CORE_ARABIC_LABELS: Readonly<Record<string, string>> = {
+const CORE_ARABIC_LABELS: Readonly<Record<string, string>> = {
   ...ERP_CORE_CRM_ARABIC_LABELS,
   // ---- entities: plural, then singular ------------------------------------------------------
   "entity.Account": "حسابات العملاء",
@@ -785,7 +786,21 @@ const MODULE_ENGLISH: Readonly<Record<string, string>> = {
   "module.assets-maintenance": "Assets & Maintenance",
   "module.pricing-tax": "Pricing & Tax",
   "module.general": "General",
+  "module.recruiting": RECRUITING_MODULE_ENGLISH,
 };
+
+/**
+ * Core's labels with recruiting's (ADR-0564) beside them. Recruiting adds keys and relabels none: an
+ * overlap would silently replace a word core already chose, so it is refused here rather than
+ * resolved by spread order.
+ */
+function withRecruitingLabels(): Readonly<Record<string, string>> {
+  const relabelled = Object.keys(RECRUITING_ARABIC_LABELS).filter((k) => Object.hasOwn(CORE_ARABIC_LABELS, k));
+  if (relabelled.length > 0) throw new Error(`erp-core i18n: recruiting relabels ${relabelled.join(", ")}`);
+  return { ...CORE_ARABIC_LABELS, ...RECRUITING_ARABIC_LABELS };
+}
+
+export const ERP_CORE_ARABIC_LABELS: Readonly<Record<string, string>> = withRecruitingLabels();
 
 /** The English twin of every Arabic key: what the console showed before, so English is unchanged. */
 function englishFor(key: string): string {
@@ -805,8 +820,9 @@ function englishFor(key: string): string {
  * when they are omitted, stated because the manifest type is the parsed shape; nothing reads them.
  */
 export function buildErpCoreI18n(): NonNullable<Manifest["i18n"]> {
+  const ar: Record<string, string> = { ...ERP_CORE_ARABIC_LABELS };
   const en: Record<string, string> = {};
-  for (const key of Object.keys(ERP_CORE_ARABIC_LABELS)) en[key] = englishFor(key);
+  for (const key of Object.keys(ar)) en[key] = englishFor(key);
   return {
     defaultLocale: "en",
     supportedLocales: ["en", "ar"],
@@ -816,6 +832,6 @@ export function buildErpCoreI18n(): NonNullable<Manifest["i18n"]> {
     timezone: "UTC",
     firstDayOfWeek: 1,
     weekendDays: [0, 6],
-    translations: { en, ar: { ...ERP_CORE_ARABIC_LABELS } },
+    translations: { en, ar },
   };
 }

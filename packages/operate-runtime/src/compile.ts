@@ -158,6 +158,7 @@ import {
   pharmacovigilanceWired,
 } from "./pharmacovigilance.js";
 import { buildPvIcsrHandler, PV_ICSR_OPERATION_ID } from "./pv-icsr.js";
+import { RECRUITING_EFFECT_STAMPS, recruitingEffects, recruitingGuards, recruitingWired } from "./recruiting.js";
 import {
   buildOpenApiHandler,
   OPENAPI_OPERATION_ID,
@@ -797,6 +798,10 @@ function defaultWriteGuards(
   // ── pack-erp-pharma pharmacovigilance (ADR-0544) ── deadlines, four eyes, lateness with a reason.
   if (pharmacovigilanceWired(manifest)) guards.push(...pharmacovigilanceGuards(clock !== undefined ? { clock } : {}));
   // ── end pack-erp-pharma pharmacovigilance ──
+  // ── recruiting (ADR-0564) ── one application per candidate per opening, open openings only,
+  // readable screening rules, and the pool only with consent.
+  if (recruitingWired(manifest)) guards.push(...recruitingGuards());
+  // ── end recruiting ──
   return guards;
 }
 
@@ -1470,6 +1475,12 @@ function defaultWriteEffectsWithStamps(
     stamps.push(...PV_EFFECT_STAMPS);
   }
   // ── end pack-erp-pharma pharmacovigilance ──
+  // ── recruiting (ADR-0564) ── screening a new application, the talent pool, anonymisation.
+  if (recruitingWired(manifest)) {
+    effects.push(...recruitingEffects({ ...clockOpt, ...(settingsStore !== undefined ? { settingsStore } : {}) }));
+    stamps.push(...RECRUITING_EFFECT_STAMPS);
+  }
+  // ── end recruiting ──
   return { effects, stamps };
 }
 
