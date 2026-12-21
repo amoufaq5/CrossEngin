@@ -1325,6 +1325,62 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Something this goods receipt received has moved since — a pack picked, shipped, returned, destroyed or transferred, or a case or pallet loaded or repacked — so the receipt cannot be cancelled.",
     "Undo the move the message names first (unpick, unload, unpack or transfer back), then cancel the receipt.",
   ),
+  "integration_body_invalid": e(
+    "The connection details could not be read.",
+    "Fill in the form again and save.",
+  ),
+  "integration_kind_invalid": e(
+    "That is not a kind of connection this workspace offers.",
+    "Choose a webhook, Slack or Microsoft Teams.",
+  ),
+  "integration_events_invalid": e(
+    "One of the chosen events is not one this workspace sends.",
+    "Choose events from the list; a connection needs at least one.",
+  ),
+  "integration_unknown": e(
+    "There is no such connection in this workspace.",
+    "Reload the list; it may have been removed.",
+  ),
+  "integration_not_webhook": e(
+    "Only a webhook has a signing secret.",
+    "To change a Slack or Teams address, remove the connection and add it again.",
+  ),
+  "integration_delivery_not_requeueable": e(
+    "Only a delivery that failed or was dropped can be sent again.",
+    "Wait for it to finish; a pending delivery is still being retried.",
+  ),
+  "integration_limit_reached": e(
+    "This workspace already has the most connections it can hold.",
+    "Remove a connection you no longer use, then add the new one.",
+  ),
+  "url_malformed": e(
+    "The address could not be read as a web address.",
+    "Paste the full address, starting with https://.",
+  ),
+  "url_not_https": e(
+    "Only secure (https) addresses are accepted.",
+    "Use the receiver's https address.",
+  ),
+  "url_has_credentials": e(
+    "An address carrying a user name or password is refused.",
+    "Remove the user name and password from the address; the receiver checks the signature instead.",
+  ),
+  "url_host_forbidden": e(
+    "The address names a machine on a private network, not a public one.",
+    "Use the receiver's public address.",
+  ),
+  "url_address_forbidden": e(
+    "The address points at a private, local or reserved network address.",
+    "Use the receiver's public address.",
+  ),
+  "url_not_slack_webhook": e(
+    "That is not a Slack incoming-webhook address.",
+    "In Slack, create an incoming webhook for the channel and paste its https://hooks.slack.com/services/… address.",
+  ),
+  "url_not_teams_webhook": e(
+    "That is not a Microsoft Teams workflow webhook address.",
+    "In Teams, create a Workflows flow that posts to the channel when a webhook request is received, and paste its address.",
+  ),
   "track_trace_event_unknown": e(
     "There is no such track-and-trace report in this workspace.",
     "Reload the list.",

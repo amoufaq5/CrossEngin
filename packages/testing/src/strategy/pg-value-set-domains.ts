@@ -1084,6 +1084,7 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
   { table: "users", column: "status", link: "mirrors", ref: "@crossengin/operate-server:USER_STATUSES" },
   { table: "webhook_deliveries", column: "status", link: "mirrors", ref: "@crossengin/sdk:WEBHOOK_DELIVERY_STATUSES" },
   { table: "webhook_endpoints", column: "signing_algorithm", link: "mirrors", ref: "@crossengin/crypto:MAC_ALGORITHMS" },
+  { table: "webhook_endpoints", column: "kind", link: "mirrors", ref: "@crossengin/operate-server:INTEGRATION_ENDPOINT_KINDS" },
   { table: "workflow_activities", column: "kind", link: "mirrors", ref: "@crossengin/workflow-engine:ACTIVITY_KINDS" },
   { table: "workflow_activities", column: "status", link: "mirrors", ref: "@crossengin/workflow-engine:ACTIVITY_STATUSES" },
   { table: "workflow_definitions", column: "compensation_strategy", link: "mirrors", ref: "@crossengin/workflow-engine:COMPENSATION_STRATEGIES" },

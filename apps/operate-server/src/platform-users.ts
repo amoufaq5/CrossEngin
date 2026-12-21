@@ -455,6 +455,16 @@ function toRecord(value: unknown): Record<string, unknown> {
 
 export interface PostgresUserStoreOptions {
   readonly schema?: string;
+  /**
+   * Called inside the transaction that wrote a membership (ADR-0567), so whatever it writes — the
+   * outbound integrations outbox — commits or rolls back with the membership. A throw fails the
+   * write. `granted` is a new membership; `transitioned` a status change that moved a row.
+   */
+  readonly onMembershipWritten?: (
+    tx: PgConnection,
+    membership: MembershipRecord,
+    change: "granted" | "transitioned",
+  ) => Promise<void>;
 }
 
 /**
@@ -474,11 +484,13 @@ export class PostgresUserStore {
   private readonly users: string;
   private readonly memberships: string;
   private readonly tenants: string;
+  private readonly onMembershipWritten: PostgresUserStoreOptions["onMembershipWritten"];
 
   constructor(
     private readonly conn: PgConnection,
     options: PostgresUserStoreOptions = {},
   ) {
+    this.onMembershipWritten = options.onMembershipWritten;
     const schema = options.schema ?? "meta";
     if (!SCHEMA_RE.test(schema)) {
       throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
@@ -721,7 +733,9 @@ export class PostgresUserStore {
     );
     const row = result.rows[0];
     if (row === undefined) throw new Error("INSERT INTO user_tenant_membership did not return a row");
-    return this.rowToMembership(row);
+    const membership = this.rowToMembership(row);
+    if (this.onMembershipWritten !== undefined) await this.onMembershipWritten(tx, membership, "granted");
+    return membership;
   }
 
   /** Grants a membership to an existing user. Refuses rather than upserting — see `regrant`. */
@@ -871,16 +885,19 @@ export class PostgresUserStore {
     // aliases produce both misses and wrong hits without a parser).
     const scope = scopeFilter(tenantId, 1);
     const placeholders = from.map((_s, i) => `$${String(4 + i)}`).join(", ");
-    const result = await withTenantContext(this.conn, tenantId, (tx) =>
-      tx.query<Record<string, unknown>>(
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const result = await tx.query<Record<string, unknown>>(
         `UPDATE ${this.memberships} SET status = $3, updated_at = now()` +
           ` WHERE ${scope.sql} AND user_id = $2::uuid` +
           ` AND status IN (${placeholders}) RETURNING ${MEMBERSHIP_COLUMNS}`,
         [...scope.params, userId, to, ...from],
-      ),
-    );
-    const row = result.rows[0];
-    return row === undefined ? null : this.rowToMembership(row);
+      );
+      const row = result.rows[0];
+      if (row === undefined) return null;
+      const membership = this.rowToMembership(row);
+      if (this.onMembershipWritten !== undefined) await this.onMembershipWritten(tx, membership, "transitioned");
+      return membership;
+    });
   }
 }
 

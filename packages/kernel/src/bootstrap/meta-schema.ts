@@ -2369,6 +2369,15 @@ export const META_API_KEYS: TableDefinition = {
   },
 };
 
+// Outbound integrations (ADR-0567): one row per destination a tenant administrator registered — a
+// signed webhook, a Slack incoming webhook or a Microsoft Teams workflow webhook. Declared in Phase 1
+// for the sdk's webhook model and written by nothing until ADR-0567, which widened it rather than
+// adding a second table: `kind` says which of the three, the signing secret (webhook) or the whole URL
+// (Slack, Teams — the URL *is* the credential, anyone holding it can post into the channel) is sealed
+// at rest under a per-tenant key derived from `WEBHOOK_SECRET`, and `url` holds the full URL for a
+// webhook and only a display form (`https://hooks.slack.com/…`) for the other two. `created_by` is
+// TEXT with no reference on ADR-0335's rule: who registered an endpoint is a record of the past, and a
+// `meta.users` reference would make that person undeletable for having done it.
 export const META_WEBHOOK_ENDPOINTS: TableDefinition = {
   schema: "meta",
   name: "webhook_endpoints",
@@ -2383,18 +2392,31 @@ export const META_WEBHOOK_ENDPOINTS: TableDefinition = {
       check: "endpoint_id ~ '^whk_[A-Za-z0-9]{8,32}$'",
     },
     {
+      name: "kind",
+      type: "TEXT",
+      notNull: true,
+      default: "'webhook'",
+      check: "kind IN ('webhook', 'slack', 'teams')",
+    },
+    {
+      // https only in production; plain http is admitted for a loopback receiver under the
+      // deployment's development flag alone, which the application checks before the row is written.
       name: "url",
       type: "TEXT",
       notNull: true,
-      check: "url ~ '^https://'",
+      check: "url ~ '^https?://'",
     },
+    { name: "url_sealed", type: "TEXT", check: "char_length(url_sealed) >= 1" },
     { name: "events", type: "JSONB", notNull: true },
     {
       name: "signing_secret_sha256",
       type: "CHAR(64)",
-      notNull: true,
       check: "signing_secret_sha256 ~ '^[0-9a-f]{64}$'",
     },
+    { name: "secret_sealed", type: "TEXT", check: "char_length(secret_sealed) >= 1" },
+    { name: "previous_secret_sealed", type: "TEXT", check: "char_length(previous_secret_sealed) >= 1" },
+    { name: "previous_secret_until", type: "TIMESTAMPTZ" },
+    { name: "secret_rotated_at", type: "TIMESTAMPTZ" },
     {
       name: "signing_algorithm",
       type: "TEXT",
@@ -2405,7 +2427,8 @@ export const META_WEBHOOK_ENDPOINTS: TableDefinition = {
     { name: "enabled", type: "BOOLEAN", notNull: true, default: "true" },
     { name: "description", type: "TEXT" },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
-    { name: "created_by", type: "UUID", notNull: true, references: USER_FK },
+    { name: "created_by", type: "TEXT", notNull: true, check: "char_length(created_by) >= 1" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "last_delivered_at", type: "TIMESTAMPTZ" },
     { name: "last_failure_at", type: "TIMESTAMPTZ" },
     {
@@ -2429,6 +2452,11 @@ export const META_WEBHOOK_ENDPOINTS: TableDefinition = {
   },
 };
 
+// The outbox and the delivery log in one row (ADR-0567): a row is written in the transaction of the
+// write that caused the event — so a write that rolled back leaves no row — carrying the body that
+// will be sent (`payload`), and the drain claims it by token and lease, signs it at each attempt
+// (`signature`/`signed_at` are the last attempt's, so they are null until the first) and records
+// what the receiver answered. `attempt` is the number of attempts made, so it starts at 0.
 export const META_WEBHOOK_DELIVERIES: TableDefinition = {
   schema: "meta",
   name: "webhook_deliveries",
@@ -2436,20 +2464,31 @@ export const META_WEBHOOK_DELIVERIES: TableDefinition = {
     { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
     {
+      name: "delivery_id",
+      type: "TEXT",
+      notNull: true,
+      unique: { constraintName: "webhook_deliveries_delivery_id_key" },
+      check: "delivery_id ~ '^whd_[0-9a-f]{32}$'",
+    },
+    {
       name: "endpoint_id",
       type: "TEXT",
       notNull: true,
       check: "endpoint_id ~ '^whk_[A-Za-z0-9]{8,32}$'",
     },
-    { name: "event", type: "TEXT", notNull: true },
+    { name: "event", type: "TEXT", notNull: true, check: "char_length(event) BETWEEN 1 AND 200" },
+    { name: "payload", type: "JSONB", notNull: true },
     {
       name: "payload_sha256",
       type: "CHAR(64)",
       notNull: true,
       check: "payload_sha256 ~ '^[0-9a-f]{64}$'",
     },
-    { name: "signature", type: "TEXT", notNull: true },
-    { name: "signed_at", type: "TIMESTAMPTZ", notNull: true },
+    { name: "source_entity", type: "TEXT" },
+    { name: "source_id", type: "TEXT" },
+    { name: "is_test", type: "BOOLEAN", notNull: true, default: "false" },
+    { name: "signature", type: "TEXT" },
+    { name: "signed_at", type: "TIMESTAMPTZ" },
     {
       name: "status",
       type: "TEXT",
@@ -2460,8 +2499,8 @@ export const META_WEBHOOK_DELIVERIES: TableDefinition = {
       name: "attempt",
       type: "INTEGER",
       notNull: true,
-      default: "1",
-      check: "attempt >= 1",
+      default: "0",
+      check: "attempt >= 0",
     },
     {
       name: "max_attempts",
@@ -2470,12 +2509,15 @@ export const META_WEBHOOK_DELIVERIES: TableDefinition = {
       default: "8",
       check: "max_attempts >= 1",
     },
+    { name: "claim_token", type: "TEXT" },
+    { name: "claimed_until", type: "TIMESTAMPTZ" },
     { name: "response_status", type: "INTEGER" },
     {
       name: "response_body_sha256",
       type: "CHAR(64)",
       check: "response_body_sha256 IS NULL OR response_body_sha256 ~ '^[0-9a-f]{64}$'",
     },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "delivered_at", type: "TIMESTAMPTZ" },
     { name: "failed_at", type: "TIMESTAMPTZ" },
     { name: "failure_reason", type: "TEXT" },
@@ -2495,6 +2537,10 @@ export const META_WEBHOOK_DELIVERIES: TableDefinition = {
     {
       name: "idx_webhook_deliveries_next_retry",
       columns: ["next_retry_at"],
+    },
+    {
+      name: "idx_webhook_deliveries_endpoint_created",
+      columns: ["tenant_id", "endpoint_id", "created_at"],
     },
   ],
   rls: {

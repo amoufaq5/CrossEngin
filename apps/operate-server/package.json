@@ -87,6 +87,7 @@
     "@crossengin/residency": "workspace:*",
     "@crossengin/residency-runtime": "workspace:*",
     "@crossengin/residency-runtime-pg": "workspace:*",
+    "@crossengin/sdk": "workspace:*",
     "@crossengin/sso": "workspace:*",
     "@crossengin/tenant-lifecycle": "workspace:*",
     "@crossengin/tenant-lifecycle-pg": "workspace:*",

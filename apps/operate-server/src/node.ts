@@ -614,6 +614,8 @@ import {
 } from "./platform-users.js";
 import { formatUserFkReadiness, surveyUserFkReadiness } from "./user-fk-readiness.js";
 import { buildIncidentRoutes } from "./incident-routes.js";
+import { buildIntegrations, formatIntegrations } from "./integrations-wiring.js";
+import { buildIntegrationRoutes } from "./integrations-routes.js";
 import { buildTrackTrace, formatTrackTrace } from "./track-trace-wiring.js"; // Drug track-and-trace (ADR-0543)
 import { buildTrackTraceRoutes, TRACK_TRACE_REQUEUED_OPERATION } from "./track-trace-routes.js"; // Drug track-and-trace (ADR-0543)
 import {
@@ -2585,6 +2587,26 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     console.info(formatTrackTrace(options.trackTraceDrainMs, options.trackTraceRoles));
   }
   // ── Drug track-and-trace reporting ── end
+  // ── Outbound integrations (ADR-0567) ── begin
+  // Record events are queued in the entity write's own transaction (ambient); the three user events
+  // in the membership write's, through the hook the platform user stores below are given.
+  const integrations = options.integrations
+    ? buildIntegrations({
+        conn,
+        schemaOpt,
+        ambient,
+        env: process.env,
+        drainMs: options.integrationsDrainMs,
+        allowLoopback: options.integrationsAllowLoopback,
+        consoleUrl: options.consoleUrl,
+      })
+    : null;
+  if (integrations !== null) {
+    additionalWriteEffects.push(integrations.effect);
+    console.info(formatIntegrations(options.integrationsDrainMs, options.adminRoles, options.integrationsAllowLoopback, options.consoleUrl));
+  }
+  const userStoreOptions = integrations !== null ? { ...schemaOpt, onMembershipWritten: integrations.onMembershipWritten } : schemaOpt;
+  // ── Outbound integrations ── end
   const erpJobCoverageOptions = {
     segregationOfDuties: options.segregationOfDuties,
     fxRatesSources: options.fxRatesSources,
@@ -4782,7 +4804,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       );
       extraRouteList.push(
         ...buildPlatformUserRoutes({
-          store: new PostgresUserStore(conn, schemaOpt),
+          store: new PostgresUserStore(conn, userStoreOptions),
           principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
           adminRoles: new Set(options.platformUserRoles),
           // H-04: derived from every platform-scoped role flag through a total map, so the grant
@@ -4931,6 +4953,37 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               operation: TRACK_TRACE_REQUEUED_OPERATION,
               entity: "TrackTraceEvent",
               entityId: event.eventId,
+              actor: auditActor({ userId: event.principalId }),
+              after: event.detail,
+            }),
+          );
+        },
+      }),
+    );
+  }
+  // Outbound integrations (ADR-0567): Settings → Integrations. Every change is recorded in the
+  // tenant's own audit scope before it lands.
+  if (integrations !== null) {
+    const emitter = requireEmitter("--integrations");
+    extraRouteList.push(
+      ...buildIntegrationRoutes({
+        store: integrations.store,
+        service: integrations.service,
+        secret: integrations.secret,
+        policy: integrations.policy,
+        recordEvents: producibleEntityEventNames(manifest),
+        consoleUrl: options.consoleUrl,
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        roles: new Set(options.adminRoles),
+        audit: async (event): Promise<void> => {
+          await emitter.emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: event.tenantId,
+              occurredAt: event.at,
+              operation: event.operation,
+              entity: "WebhookEndpoint",
+              entityId: event.endpointId,
               actor: auditActor({ userId: event.principalId }),
               after: event.detail,
             }),
@@ -5126,7 +5179,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ...buildAccessRequestRoutes({
         store: accessRequests,
         tenants: new PostgresTenantStore(conn),
-        users: new PostgresUserStore(conn, schemaOpt),
+        users: new PostgresUserStore(conn, userStoreOptions),
         credentials: credentialStore,
         settings: new PostgresSettingsStore(conn, options.schema ?? undefined),
         principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
@@ -8909,6 +8962,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   automationNotices?.start();
   agentRunScheduler?.start();
   trackTrace?.scheduler.start(); // Drug track-and-trace (ADR-0543)
+  integrations?.scheduler.start(); // Outbound integrations (ADR-0567)
   idempotencyPrune?.start();
   operationalRetention?.start();
   deletionScheduler?.start();
@@ -8962,6 +9016,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         automationNotices?.stop();
         agentRunScheduler?.stop();
         trackTrace?.scheduler.stop(); // Drug track-and-trace (ADR-0543)
+        integrations?.scheduler.stop(); // Outbound integrations (ADR-0567)
         idempotencyPrune?.stop();
         operationalRetention?.stop();
         // The aggregate, once, at the one moment it is actionable. Every swallowed write is already

@@ -393,8 +393,19 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.track_trace_events.source_entity",
       "meta.track_trace_events.source_id",
     ]);
+    // ADR-0567's outbound-integration columns: the sealed values and the actor are `char_length >= 1`,
+    // and a delivery's event name is a `BETWEEN` length bound — named, not absorbed into the ceiling.
+    const integrationChecks = unclassified.filter((d) => d.table === "meta.webhook_endpoints" || d.table === "meta.webhook_deliveries");
+    expect(integrationChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
+      "meta.webhook_deliveries.event",
+      "meta.webhook_endpoints.created_by",
+      "meta.webhook_endpoints.previous_secret_sealed",
+      "meta.webhook_endpoints.secret_sealed",
+      "meta.webhook_endpoints.url_sealed",
+    ]);
     expect(
       unclassified.length -
+        integrationChecks.length -
         trackTraceChecks.length -
         einvoiceChecks.length -
         instantRanges.length -

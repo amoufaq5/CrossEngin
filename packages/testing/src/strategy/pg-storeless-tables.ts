@@ -860,22 +860,6 @@ export const STORELESS_TABLES: readonly StorelessDeclaration[] = Object.freeze([
     note: "Contracts-only package.",
   },
   {
-    table: "meta.webhook_endpoints",
-    reason: "unbuilt_subsystem",
-    owner: "sdk",
-    consequence:
-      "Outbound webhooks cannot be subscribed: the HMAC-SHA256 delivery signing has no endpoint to deliver to, and 0 of the 18 declared WEBHOOK_EVENTS has a producer anywhere in the workspace. Outbound delivery is modelled three times — this sdk model (`whk_` endpoints, the 18-event enum), the manifest's `outbound.webhook` integration in @crossengin/integrations (free-string events, a vault-referenced secret nothing resolves) and the notification stack's `webhook` channel (`webhook_http`, for which resolveUserAddress answers null) — so which model is real is a decision before it is a store.",
-    note: "`sdk` is contracts-only. Inbound, the bounce and Stripe webhooks are wired behind flags no shipped compose passes; @crossengin/workflow-signal-bridge has zero importers (pg-unreachable-stores.ts declares it).",
-  },
-  {
-    table: "meta.webhook_deliveries",
-    reason: "unbuilt_subsystem",
-    owner: "sdk",
-    consequence:
-      "And so no delivery attempt is recorded, which makes `webhook_deliveries` a quota target over nothing. A delivery row stores only the payload's SHA-256 and the endpoint row only the secret's, so a retry cannot be resumed from the rows after a restart; an in-process retry needs no new column, and the secret can be derived per endpoint rather than stored.",
-    note: "Contracts-only package.",
-  },
-  {
     table: "meta.sdk_client_releases",
     reason: "unbuilt_subsystem",
     owner: "sdk-clients",
