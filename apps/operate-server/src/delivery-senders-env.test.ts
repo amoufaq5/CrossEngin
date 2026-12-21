@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
-import { buildSenderRegistryFromEnv } from "./delivery-senders-env.js";
+import { buildSenderRegistryFromEnv, renderedEmailComposer } from "./delivery-senders-env.js";
 
 const SES: NodeJS.ProcessEnv = {
   SES_REGION: "eu-west-1",
@@ -1172,5 +1172,46 @@ describe("FCM credentials from the GCE metadata server (ADR-0328)", () => {
       "sms",
       "voice_call",
     ]);
+  });
+});
+
+describe("renderedEmailComposer (ADR-0568)", () => {
+  const base = {
+    dispatchId: "disp_0123456789abcdef0123456789abcdef",
+    tenantId: "11111111-1111-4111-8111-111111111111",
+    channel: "email" as const,
+    templateId: "chat.mention",
+    locale: "en",
+    recipientAddress: "a@x.test",
+    attemptNumber: 1,
+  };
+
+  it("passes the tenant's display name, reply-to and headers to the provider", () => {
+    const composed = renderedEmailComposer({
+      ...base,
+      content: {
+        subject: "s",
+        body: "b",
+        htmlBody: "<p>b</p>",
+        sender: { fromName: "Acme", replyTo: "ops@acme.test" },
+        headers: [{ name: "List-Unsubscribe", value: "<https://c.test/x>" }],
+      },
+    } as Parameters<typeof renderedEmailComposer>[0]);
+    expect(composed).toEqual({
+      subject: "s",
+      textBody: "b",
+      htmlBody: "<p>b</p>",
+      fromName: "Acme",
+      replyTo: "ops@acme.test",
+      headers: [{ name: "List-Unsubscribe", value: "<https://c.test/x>" }],
+    });
+  });
+
+  it("adds nothing for content that carries no identity", () => {
+    const composed = renderedEmailComposer({
+      ...base,
+      content: { subject: "s", body: "b", htmlBody: null, sender: { fromName: null, replyTo: null } },
+    } as Parameters<typeof renderedEmailComposer>[0]);
+    expect(composed).toEqual({ subject: "s", textBody: "b" });
   });
 });

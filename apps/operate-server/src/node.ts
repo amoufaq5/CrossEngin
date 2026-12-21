@@ -361,6 +361,8 @@ import { PostgresSuppressionStore } from "./suppression-store.js";
 import { PostgresDigestStore } from "./digest-store.js";
 import { PostgresTemplateStore } from "./template-store.js";
 import { templateContentSource } from "./delivery-content.js";
+import { builtinFirst, builtinNoticeContent, senderIdentityFrom } from "./builtin-notice-content.js";
+import { buildChannelCopyPlanner } from "./notification-channel-copies.js";
 import { PostgresAuditEmitter, auditActor, auditEntry } from "./audit-log-store.js";
 import { AmbientTransactions } from "./ambient-transaction.js";
 import { buildEntityAuditRecorder, type EntityAuditRecorder } from "./entity-audit-recorder.js";
@@ -2418,6 +2420,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     conn !== undefined && (stripeWebhookSecret !== null || stripeApiKey !== null)
       ? new PostgresSubscriptionStore(conn, schemaOpt)
       : undefined;
+  // Channel senders come from the environment (ADR-0301), read here rather than at the drain because
+  // the notice copy policy below needs them: an email or text copy of an in-app notice is recorded
+  // only for a channel this deployment can send on — a registered sender and a running drain — so
+  // nothing is queued that can only be retried and dropped, or sent weeks late (ADR-0568). One
+  // policy, passed to every notification store that records a producer's notice; the digest
+  // assembler's store gets none, since a digest summary re-emits a channel already chosen.
+  const senderWiring = buildSenderRegistryFromEnv();
+  const noticeCopies = buildChannelCopyPlanner({
+    registeredChannels: senderWiring.registry.channels(),
+    drainMounted: options.notificationDrainMs !== null && conn !== undefined,
+    // A copy is written in the tenant's own language where the platform has its notices in it.
+    localeFor: async (tenantId) => (await settingsStore.get(tenantId)).defaults?.locale ?? null,
+  });
   // ── Module billing (ADR-0524 – ADR-0526) ──────────────────────────────────────────────────────
   // The plan catalog is read once and shared by the webhook and module billing. A catalog file
   // naming no modules still gets the accepted module catalog, so --module-billing works without one.
@@ -2445,7 +2460,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           tenants: new PostgresTenantSource(conn, schemaOpt),
           // Its own store over the same connection: the band notices ride the ADR-0500 ledger and
           // drain, and need no flag of their own to be recorded.
-          notices: new PostgresNotificationStore(conn, schemaOpt),
+          notices: new PostgresNotificationStore(conn, { ...schemaOpt, copies: noticeCopies }),
           packs: () => industryPackBilling,
         })
       : null;
@@ -2575,7 +2590,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   function automationNoticeStore(): PostgresNotificationStore | null {
     if (notificationStore !== null) return notificationStore;
     if (conn === undefined) return null;
-    automationNoticeStoreMemo ??= new PostgresNotificationStore(conn, schemaOpt);
+    automationNoticeStoreMemo ??= new PostgresNotificationStore(conn, { ...schemaOpt, copies: noticeCopies });
     return automationNoticeStoreMemo;
   }
   const einvoicing = options.einvoicing
@@ -3383,7 +3398,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     conn !== undefined
   ) {
     manifestStore = new PostgresTenantManifestStore(conn, schemaOpt);
-    notificationStore = new PostgresNotificationStore(conn, schemaOpt);
+    notificationStore = new PostgresNotificationStore(conn, { ...schemaOpt, copies: noticeCopies });
     digestReadStore = new PostgresDigestStore(conn, schemaOpt);
     templateStore = new PostgresTemplateStore(conn, schemaOpt);
     recipientResolver = new PostgresRecipientResolver(conn, {
@@ -6036,7 +6051,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // something must write a dispatch on it, there must be a store to write it into and a drain to
   // hand it on. An unrouted delivery is retried on the drain's ladder and then recorded `dropped`,
   // so a sender configured later does not deliver the backlog (ADR-0274's retryability, bounded).
-  const senderWiring = buildSenderRegistryFromEnv();
+  // `senderWiring` is built earlier, beside the notice copy policy that reads its channels (ADR-0568).
   // The channel survey is printed further down, once the job registry and ADR-0500's notice producers
   // are known: a producer counted before it is known to be mounted is ADR-0413's reassuring answer.
   for (const skipped of senderWiring.report.skipped) {
@@ -7587,9 +7602,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ...automationProducers,
         // An @mention in team chat (ADR-0566), whenever the chat routes are mounted.
         ...(teamChat !== undefined ? (["team_chat_mention"] as const) : []),
+        // A billing band notice (ADR-0525) and an e-invoice rejection (ADR-0530), whenever their
+        // subsystems are built, and the notices served jobs raise, whenever the job worker runs.
+        ...(moduleBilling !== null ? (["billing_band"] as const) : []),
+        ...(einvoicing !== null ? (["einvoice_rejection"] as const) : []),
+        ...(jobWorkerExecutes && conn !== undefined ? (["scheduled_job_notice"] as const) : []),
       ]),
       drainMounted: options.notificationDrainMs !== null && conn !== undefined,
       storeKind: options.store,
+      consoleLinks: options.consoleUrl !== null,
     }),
   )) {
     if (level === "warn") console.warn(line);
@@ -8107,7 +8128,28 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // An approved template renders into the provider's message; with none, or with a placeholder
         // the ledger cannot fill (it stores only the variables' digest), the provider's own
         // identifier-only notice is sent.
-        content: templateContentSource(new PostgresTemplateStore(conn, schemaOpt)),
+        // The platform's own notices (a design decision, a failed job, a mention, …) render from their
+        // template and correlation id first, through the same functions the inbox uses (ADR-0568), and
+        // under the tenant's name; everything else falls through to the approved-template path.
+        content: builtinFirst(
+          builtinNoticeContent({
+            consoleUrl: options.consoleUrl,
+            jobName: (jobId) => manifest.jobs?.[jobId]?.name ?? null,
+            senderIdentity: async (tenantId) => {
+              const settings = await settingsStore.get(tenantId);
+              const tenant = settings.notifications?.emailFromName !== undefined || settings.company?.name !== undefined
+                ? null
+                : await new PostgresTenantStore(conn, schemaOpt).getById(tenantId);
+              return senderIdentityFrom({
+                emailFromName: settings.notifications?.emailFromName ?? null,
+                emailReplyTo: settings.notifications?.emailReplyTo ?? null,
+                companyName: settings.company?.name ?? null,
+                tenantName: tenant?.name ?? null,
+              });
+            },
+          }),
+          templateContentSource(new PostgresTemplateStore(conn, schemaOpt)),
+        ),
         digests: digestStore,
         // Quiet hours + digest cadence are live tenant settings, so an admin can change them
         // without a redeploy; an absent or malformed policy means "send now", never a stall.

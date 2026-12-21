@@ -106,6 +106,67 @@ export interface ComposedEmail {
   readonly subject: string;
   readonly textBody: string;
   readonly htmlBody?: string;
+  /**
+   * The display name this one message is sent under, replacing the sender's configured one. The
+   * address is never the composer's to choose: it stays `fromAddress`, the identity verified in SES
+   * (ADR-0568 — a tenant's name before the platform's address).
+   */
+  readonly fromName?: string;
+  readonly replyTo?: string;
+  /** Extra message headers, sent through SES v2's `Content.Simple.Headers`. */
+  readonly headers?: readonly { readonly name: string; readonly value: string }[];
+}
+
+/** Header names SES composes itself and refuses in `Headers`, or that a composer must not set. */
+const RESERVED_HEADER_NAMES: ReadonlySet<string> = new Set([
+  "from",
+  "to",
+  "cc",
+  "bcc",
+  "subject",
+  "reply-to",
+  "return-path",
+  "sender",
+  "message-id",
+  "date",
+  "content-type",
+  "content-transfer-encoding",
+  "mime-version",
+]);
+
+const HEADER_NAME = /^[A-Za-z0-9-]{1,64}$/;
+
+/**
+ * A display name as RFC 5322 wants it in a `From` header. Characters that could end the phrase or
+ * the header (quotes, angle brackets, a backslash, control characters) are removed; a name made only
+ * of atom characters and spaces is written bare, any other ASCII name is quoted, and a name with
+ * non-ASCII characters — an Arabic company name — is written as RFC 2047 encoded words, which is
+ * what SES requires of a non-ASCII friendly-from name. Each encoded word stays under 75 characters by
+ * splitting on whole code points.
+ */
+export function formatDisplayName(raw: string): string | null {
+  /* eslint-disable-next-line no-control-regex -- removing control characters is the point */
+  const name = raw.replace(/[\u0000-\u001f\u007f"<>\\]/g, "").trim();
+  if (name.length === 0) return null;
+  if (/^[A-Za-z0-9 !#$%&'*+\-/=?^_`{|}~]+$/.test(name)) return name;
+  if (/^[\u0020-\u007e]+$/.test(name)) return `"${name}"`;
+  const words: string[] = [];
+  let chunk = "";
+  for (const ch of name) {
+    if (Buffer.byteLength(chunk + ch, "utf8") > 45) {
+      words.push(chunk);
+      chunk = ch;
+    } else {
+      chunk += ch;
+    }
+  }
+  if (chunk.length > 0) words.push(chunk);
+  return words.map((w) => `=?UTF-8?B?${Buffer.from(w, "utf8").toString("base64")}?=`).join(" ");
+}
+
+export function formatFromHeader(fromName: string | null, fromAddress: string): string {
+  const name = fromName === null ? null : formatDisplayName(fromName);
+  return name === null ? fromAddress : `${name} <${fromAddress}>`;
 }
 
 export type EmailComposer = (request: SendRequest) => ComposedEmail;
@@ -316,14 +377,20 @@ export class SesEmailSender implements ChannelSender {
     this.compose = opts.compose ?? defaultEmailComposer;
   }
 
-  fromHeaderValue(): string {
-    return this.fromName === null
-      ? this.fromAddress
-      : `${this.fromName} <${this.fromAddress}>`;
+  fromHeaderValue(fromName: string | null = this.fromName): string {
+    return formatFromHeader(fromName, this.fromAddress);
   }
 
   buildPayload(request: SendRequest): string {
     const message = this.compose(request);
+    const headers = (message.headers ?? []).filter(
+      (h) =>
+        HEADER_NAME.test(h.name) &&
+        !RESERVED_HEADER_NAMES.has(h.name.toLowerCase()) &&
+        !/[\r\n]/.test(h.value) &&
+        h.value.length > 0 &&
+        h.value.length <= 870,
+    );
     const body: Record<string, unknown> = {
       Text: { Data: message.textBody, Charset: "UTF-8" },
     };
@@ -331,14 +398,20 @@ export class SesEmailSender implements ChannelSender {
       body["Html"] = { Data: message.htmlBody, Charset: "UTF-8" };
     }
     const payload: Record<string, unknown> = {
-      FromEmailAddress: this.fromHeaderValue(),
+      FromEmailAddress: this.fromHeaderValue(message.fromName ?? this.fromName),
       Destination: { ToAddresses: [request.recipientAddress] },
       Content: {
         Simple: {
           Subject: { Data: message.subject, Charset: "UTF-8" },
           Body: body,
+          ...(headers.length > 0
+            ? { Headers: headers.map((h) => ({ Name: h.name, Value: h.value })) }
+            : {}),
         },
       },
+      ...(message.replyTo !== undefined && message.replyTo.length > 0 && !/[\r\n,;<>]/.test(message.replyTo)
+        ? { ReplyToAddresses: [message.replyTo] }
+        : {}),
       // These tags come back on every bounce and complaint event, which is how a suppression
       // planned from the webhook can be attributed to the dispatch that caused it.
       EmailTags: [

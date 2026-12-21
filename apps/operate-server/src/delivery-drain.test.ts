@@ -201,6 +201,13 @@ describe("delivery-drain — addressFor", () => {
     expect(addressFor("email", recipient(USER_A, "a@x.test"))).toBe("a@x.test");
   });
 
+  // ADR-0568: a suppression planned from an SES bounce stores the lowercased address and is matched
+  // exactly, so a mixed-case stored address must be compared in the same spelling or a hard-bounced
+  // mailbox is mailed again on every notice.
+  it("spells the email the way a bounce suppression stores it", () => {
+    expect(addressFor("email", recipient(USER_A, " Ann@Example.TEST "))).toBe("ann@example.test");
+  });
+
   // Rewritten: this test used to pin that an sms was handed the recipient's email, because the
   // resolver read no phone column. It reads `meta.users.phone_e164` now.
   it("uses the E.164 phone for sms and voice_call, and null where none is stored", () => {

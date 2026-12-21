@@ -441,6 +441,15 @@ describe("dispatchContentOf", () => {
     );
   });
 
+  // ADR-0568: a built-in notice carries the tenant's sender identity and a List-Unsubscribe header.
+  it("carries a well-formed sender and headers through, and drops malformed ones", () => {
+    const sender = { fromName: "Acme", replyTo: null };
+    const headers = [{ name: "List-Unsubscribe", value: "<https://c.test/account/notifications>" }];
+    expect(dispatchContentOf({ content: { ...content, sender, headers } })).toEqual({ ...content, sender, headers });
+    expect(dispatchContentOf({ content: { ...content, sender: { fromName: 1, replyTo: null } } })).toEqual(content);
+    expect(dispatchContentOf({ content: { ...content, headers: [{ name: "X" }] } })).toEqual(content);
+  });
+
   it("answers null for a request carrying no content or a malformed one", () => {
     expect(dispatchContentOf(IN_APP_REQUEST)).toBeNull();
     expect(dispatchContentOf({})).toBeNull();

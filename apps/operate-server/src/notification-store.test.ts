@@ -262,6 +262,36 @@ describe("notification-store — record", () => {
     expect(all()[0]?.["requesting_system"]).toBe("operate-server");
   });
 
+  // ADR-0568: the email and text copies ride the same transaction as the in-app notice, and only a
+  // new notice gets them, so a re-recorded old notice never sprouts a late email.
+  it("records a new notice's copies in the same transaction, and none beside a repeat", async () => {
+    const { conn, all, captured } = fakeNotificationDb();
+    const copiesAsked: string[] = [];
+    const store = new PostgresNotificationStore(conn, {
+      copies: async (primary) => {
+        copiesAsked.push(primary.idempotencyKey);
+        return [
+          { ...primary, id: "disp_copy_email_00000001", channel: "email", idempotencyKey: `${primary.idempotencyKey}#email` },
+          // A copy naming another tenant is never written into this one's transaction.
+          { ...primary, id: "disp_copy_other_00000001", tenantId: TENANT_B, idempotencyKey: "other" },
+        ];
+      },
+    });
+    const primary = dispatchInput({ channel: "in_app" });
+    expect(await store.record(primary)).toBe(true);
+    expect(all().map((r) => [r["channel"], r["idempotency_key"]])).toEqual([
+      ["in_app", "review:prop-1:approved"],
+      ["email", "review:prop-1:approved#email"],
+    ]);
+    const inserts = captured.filter((c) => c.sql.startsWith("INSERT INTO"));
+    expect(inserts.every((c) => c.inTx)).toBe(true);
+    for (const c of inserts) assertBindArity(c.sql, c.params);
+
+    expect(await store.record(primary)).toBe(false);
+    expect(all()).toHaveLength(2);
+    expect(copiesAsked).toEqual(["review:prop-1:approved", "review:prop-1:approved"]);
+  });
+
   it("names every ledger column and carries the ON CONFLICT clause", async () => {
     const { conn, captured } = fakeNotificationDb();
     const store = new PostgresNotificationStore(conn);

@@ -7,7 +7,9 @@ import {
 import { describe, expect, it } from "vitest";
 
 import type { StoreKind } from "./cli.js";
+import { BUILTIN_NOTICE_KINDS, BUILTIN_NOTICE_TEMPLATE_IDS } from "./builtin-notice-content.js";
 import { addressFor } from "./delivery-drain.js";
+import { NOTICE_COPY_CHANNELS } from "./notification-channel-copies.js";
 import {
   CHANNEL_ADDRESS_SOURCE,
   NOTIFICATION_CHANNEL_VERDICT_DISPOSITION,
@@ -23,6 +25,9 @@ const ALL_PRODUCERS: ReadonlySet<DispatchProducer> = new Set([
   "job_failure",
   "unusual_entries_scan",
   "team_chat_mention",
+  "billing_band",
+  "einvoice_rejection",
+  "scheduled_job_notice",
 ]);
 const NONE: ReadonlySet<DispatchProducer> = new Set();
 
@@ -32,6 +37,7 @@ const SHIPPED: NotificationChannelSurveyInput = {
   mountedProducers: ALL_PRODUCERS,
   drainMounted: true,
   storeKind: "pg",
+  consoleLinks: true,
 };
 
 function verdicts(
@@ -66,32 +72,58 @@ describe("surveyNotificationChannels", () => {
     ]);
   });
 
-  it("says in_app delivers on the shipped compose, at info, with nothing else to report", () => {
+  it("says in_app delivers on the shipped compose and that no email or text copy is written", () => {
     const v = verdicts(SHIPPED);
     expect(v.in_app).toBe("delivers");
-    for (const c of NOTIFICATION_CHANNELS.filter((x) => x !== "in_app")) {
-      expect(v[c]).toBe("not_registered");
-    }
+    // ADR-0568: the copy channels have producers now, and with no sender a copy is not written —
+    // so they are said, at info, rather than left silent or called a backlog.
+    expect(v.email).toBe("copies_withheld");
+    expect(v.sms).toBe("copies_withheld");
+    for (const c of ["push_mobile", "webhook", "voice_call"] as const) expect(v[c]).toBe("not_registered");
     expect(levels(SHIPPED)).toEqual(["info"]);
     expect(text(SHIPPED)).toBe(
-      "[notify] channels — in_app: delivers to the recipients each audience resolves to",
+      "[notify] channels — email, sms: no copy is written, because a copy is recorded only for a " +
+        "channel with a sender and a running drain; in_app: delivers to the recipients each audience resolves to",
     );
   });
 
-  it("warns that a configured SES/Twilio sender sends nothing, and names no remedy", () => {
-    const input = { ...SHIPPED, registeredChannels: ["in_app", "email", "sms"] } as const;
+  // Rewritten by ADR-0568: this test pinned that a configured SES/Twilio sender sent nothing,
+  // because every dispatch was in_app. Email and text copies are produced now; the idle-sender
+  // warning is still true of a channel nothing produces, which voice is.
+  it("says email and sms deliver copies once SES and Twilio are configured, and still warns about an idle voice sender", () => {
+    const input = { ...SHIPPED, registeredChannels: ["in_app", "email", "sms", "voice_call"] } as const;
     const v = verdicts(input);
-    expect(v.email).toBe("registered_without_producer");
-    expect(v.sms).toBe("registered_without_producer");
+    expect(v.email).toBe("delivers");
+    expect(v.sms).toBe("delivers");
     expect(v.in_app).toBe("delivers");
-    expect(levels(input)).toEqual(["info", "warn"]);
+    expect(v.voice_call).toBe("registered_without_producer");
+    expect(levels(input)).toEqual(["info", "warn", "info"]);
     const out = text(input);
-    expect(out).toContain("email, sms: a sender is registered and no message will ever be sent");
-    expect(out).toContain("every dispatch this binary writes is on in_app");
-    expect(out).toContain("No flag or environment variable changes that.");
-    expect(out).toContain(
-      "[notify] channels — email, sms: sender registered, no producer in this binary; in_app: delivers to",
-    );
+    expect(out).toContain("[notify] email, sms: each in-app notice the platform raises is copied here");
+    expect(out).toContain("linking to the console page it is about");
+    expect(out).toContain("voice_call: a sender is registered and no message will ever be sent");
+    expect(out).toContain("every dispatch this binary writes is on email, sms, in_app");
+  });
+
+  it("names a missing --console-url when copies are delivered without links", () => {
+    const input = { ...SHIPPED, registeredChannels: ["in_app", "email"], consoleLinks: false } as const;
+    expect(text(input)).toContain("with no link, because --console-url is not set");
+    expect(text({ ...input, consoleLinks: true })).not.toContain("--console-url");
+  });
+
+  it("writes no copy with no drain, rather than calling it a backlog", () => {
+    const input = { ...SHIPPED, registeredChannels: ["in_app", "email"], drainMounted: false } as const;
+    const v = verdicts(input);
+    expect(v.email).toBe("copies_withheld");
+    expect(v.in_app).toBe("no_drain");
+  });
+
+  it("copies to sms only the kinds that ask for it, and to email every kind", () => {
+    const smsOnly = new Set<DispatchProducer>(["team_chat_mention"]);
+    const input = { ...SHIPPED, registeredChannels: ["in_app", "email", "sms"], mountedProducers: smsOnly } as const;
+    const v = verdicts(input);
+    expect(v.email).toBe("delivers");
+    expect(v.sms).toBe("producer_unmounted");
   });
 
   it("does not say delivers when the only producer is not mounted (a --read-state-routes-only deployment)", () => {
@@ -119,12 +151,13 @@ describe("surveyNotificationChannels", () => {
     for (const storeKind of ["memory", "pg", "pg-columns"] as const) {
       for (const drainMounted of [true, false]) {
         const v = verdicts({
-          registeredChannels: ["email"],
+          registeredChannels: ["voice_call"],
           mountedProducers: NONE,
           drainMounted,
           storeKind,
+          consoleLinks: true,
         });
-        expect(v.email).toBe("registered_without_producer");
+        expect(v.voice_call).toBe("registered_without_producer");
       }
     }
   });
@@ -144,7 +177,7 @@ describe("surveyNotificationChannels", () => {
       [],
       ["in_app"],
       ["in_app", "email"],
-      ["email"],
+      ["email", "voice_call"],
     ];
     const reached = new Set<NotificationChannelVerdict>();
     let combos = 0;
@@ -158,6 +191,7 @@ describe("surveyNotificationChannels", () => {
               drainMounted,
               mountedProducers,
               registeredChannels,
+              consoleLinks: true,
             }).channels)
               reached.add(c.verdict);
           }
@@ -266,10 +300,17 @@ describe("the producer map against the workspace", () => {
       mountedProducers: ALL_PRODUCERS,
       drainMounted: true,
       storeKind: "pg",
+      consoleLinks: true,
     })
       .channels.filter((c) => c.verdict === "delivers")
       .map((c) => c.channel);
-    expect([...written].sort()).toEqual([...produced].sort());
+    // The builders write in_app; ADR-0568's copies are the in-app notice re-channelled by the store,
+    // so the produced set is what the builders write plus the channels a kind is copied to.
+    const copied = new Set<string>();
+    for (const id of BUILTIN_NOTICE_TEMPLATE_IDS) {
+      for (const c of NOTICE_COPY_CHANNELS) if (BUILTIN_NOTICE_KINDS[id].copies[c]) copied.add(c);
+    }
+    expect([...new Set([...written, ...copied])].sort()).toEqual([...produced].sort());
   });
 
   it("keeps the digest summary's channel inherited rather than chosen", () => {

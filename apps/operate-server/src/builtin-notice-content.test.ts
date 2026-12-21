@@ -1,0 +1,298 @@
+import type { NotificationDispatch } from "@crossengin/notifications";
+import { describe, expect, it } from "vitest";
+
+import {
+  AUTOMATION_NOTICE_TEMPLATES,
+  buildActivityDueDispatch,
+  buildBillingBandDispatch,
+  buildEinvoiceRejectionDispatch,
+  buildJobFailureDispatch,
+  buildLotBalanceDriftDispatches,
+  buildPvDeadlineDispatches,
+  buildUnusualEntriesDispatch,
+} from "./automation-notices.js";
+import {
+  BUILTIN_NOTICE_KINDS,
+  BUILTIN_NOTICE_LANGUAGES,
+  BUILTIN_NOTICE_TEMPLATE_IDS,
+  NO_SENDER_IDENTITY,
+  builtinFirst,
+  builtinNoticeContent,
+  composeNoticeEmail,
+  composeNoticeSms,
+  consoleLink,
+  escapeHtml,
+  isBuiltinNoticeTemplate,
+  noticeLanguageOf,
+  senderIdentityFrom,
+  type BuiltinNoticeLanguage,
+} from "./builtin-notice-content.js";
+import type { DispatchInput } from "./notification-store.js";
+import { DESIGN_NOTIFICATION_TEMPLATES, buildDesignDecisionDispatch } from "./design-notifications.js";
+import { CHAT_MENTION_TEMPLATE, buildMentionDispatch } from "./team-chat-model.js";
+
+const TENANT = "11111111-1111-4111-8111-111111111111";
+const USER = "22222222-2222-4222-8222-222222222222";
+const RUN = "33333333-3333-4333-8333-333333333333";
+const CHANNEL = "44444444-4444-4444-8444-444444444444";
+const MESSAGE = "55555555-5555-4555-8555-555555555555";
+const NOW = "2026-12-21T09:00:00.000Z";
+const CONSOLE = "https://cloud.example.test";
+
+/** One real dispatch per built-in kind, from the producers' own builders. */
+function samples(): Record<string, DispatchInput> {
+  return {
+    [DESIGN_NOTIFICATION_TEMPLATES.approved]: buildDesignDecisionDispatch({
+      tenantId: TENANT,
+      proposalId: "prop_1",
+      proposalName: "Workshop",
+      decision: "approved",
+      reviewedBy: null,
+      notes: null,
+      decidedAt: NOW,
+    }),
+    [DESIGN_NOTIFICATION_TEMPLATES.rejected]: buildDesignDecisionDispatch({
+      tenantId: TENANT,
+      proposalId: "prop_2",
+      proposalName: "Workshop",
+      decision: "rejected",
+      reviewedBy: null,
+      notes: "secret note the email must not carry",
+      decidedAt: NOW,
+    }),
+    [CHAT_MENTION_TEMPLATE]: buildMentionDispatch({
+      tenantId: TENANT,
+      channelId: CHANNEL,
+      channelKind: "direct",
+      messageId: MESSAGE,
+      mentionedUserId: USER,
+      now: NOW,
+    }),
+    [AUTOMATION_NOTICE_TEMPLATES.jobFailed]: buildJobFailureDispatch(
+      TENANT,
+      { runId: RUN, jobId: "erp-core-sales-order-invoice", status: "failed", code: "payment_terms_unconfigured", completedAt: NOW },
+      NOW,
+    ),
+    [AUTOMATION_NOTICE_TEMPLATES.unusualEntries]: buildUnusualEntriesDispatch(
+      TENANT,
+      USER,
+      {
+        findings: [
+          { detector: "duplicate_bills", summary: "s", records: [{ entity: "Bill", id: "bill_1" }], facts: [] },
+        ] as unknown as Parameters<typeof buildUnusualEntriesDispatch>[2]["findings"],
+      },
+      NOW,
+    ),
+    [AUTOMATION_NOTICE_TEMPLATES.billingBand]: buildBillingBandDispatch(
+      TENANT,
+      { event: "moved_up", module: "erp_core", itemId: "si_1", fromBand: "u10", toBand: "u25", users: 12 },
+      NOW,
+    ),
+    [AUTOMATION_NOTICE_TEMPLATES.einvoiceRejected]: buildEinvoiceRejectionDispatch(
+      TENANT,
+      { documentId: `edoc_${"a".repeat(32)}`, sourceId: "inv_1" },
+      NOW,
+    ),
+    [AUTOMATION_NOTICE_TEMPLATES.pvDeadline]: buildPvDeadlineDispatches(
+      TENANT,
+      { stage: "overdue", subject: "submission", subjectId: "sub_1", caseId: "case_1", dueOn: "2026-12-20" },
+      NOW,
+    )[0] as DispatchInput,
+    [AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift]: buildLotBalanceDriftDispatches(
+      TENANT,
+      [{ lotId: "lot_1", warehouseId: "wh_1", stored: null, derived: { onHand: "1", allocated: "0" } }],
+      NOW,
+    )[0] as DispatchInput,
+    [AUTOMATION_NOTICE_TEMPLATES.activityDue]: buildActivityDueDispatch(
+      TENANT,
+      { stage: "overdue", activityId: "act_1", dueAt: "2026-12-20T10:00:00.000Z", ownerUserId: USER },
+      NOW,
+    ),
+  };
+}
+
+function asDispatch(input: DispatchInput, overrides: Partial<NotificationDispatch> = {}): NotificationDispatch {
+  return { ...(input as unknown as NotificationDispatch), ...overrides };
+}
+
+const ctx = { jobName: (id: string): string | null => (id === "erp-core-sales-order-invoice" ? "Invoice fulfilled orders" : null) };
+
+describe("the built-in notice kinds", () => {
+  it("covers every template a producer in this binary writes, with a real sample for each", () => {
+    expect(Object.keys(samples()).sort()).toEqual([...BUILTIN_NOTICE_TEMPLATE_IDS].sort());
+    expect(Object.keys(BUILTIN_NOTICE_KINDS).sort()).toEqual([...BUILTIN_NOTICE_TEMPLATE_IDS].sort());
+    // The spelled-out design ids agree with the producer's constants.
+    expect(isBuiltinNoticeTemplate(DESIGN_NOTIFICATION_TEMPLATES.approved)).toBe(true);
+    expect(isBuiltinNoticeTemplate(DESIGN_NOTIFICATION_TEMPLATES.rejected)).toBe(true);
+    expect(isBuiltinNoticeTemplate("tenant.authored")).toBe(false);
+  });
+
+  it("reads every sample in every language, with a title, a detail and a console path", () => {
+    for (const [templateId, d] of Object.entries(samples())) {
+      if (!isBuiltinNoticeTemplate(templateId)) throw new Error(templateId);
+      for (const language of BUILTIN_NOTICE_LANGUAGES) {
+        const text = BUILTIN_NOTICE_KINDS[templateId].read(d.correlationId, language, ctx);
+        expect(text, `${templateId} ${language}`).not.toBeNull();
+        expect(text?.title.length).toBeGreaterThan(0);
+        expect(text?.detail.length).toBeGreaterThan(0);
+        if (text?.href !== null) expect(text?.href.startsWith("/")).toBe(true);
+        if (language === "ar") expect(/[\u0600-\u06ff]/.test(text?.title ?? "")).toBe(true);
+      }
+    }
+  });
+
+  it("answers null for a correlation id it cannot read, in both languages", () => {
+    for (const id of BUILTIN_NOTICE_TEMPLATE_IDS) {
+      for (const language of BUILTIN_NOTICE_LANGUAGES) {
+        expect(BUILTIN_NOTICE_KINDS[id].read(id.startsWith("design") ? null : "garbage", language, ctx)).toBeNull();
+      }
+    }
+  });
+
+  it("copies every kind to email and only the time-critical ones to sms", () => {
+    const sms = BUILTIN_NOTICE_TEMPLATE_IDS.filter((id) => BUILTIN_NOTICE_KINDS[id].copies.sms).sort();
+    expect(sms).toEqual([AUTOMATION_NOTICE_TEMPLATES.einvoiceRejected, AUTOMATION_NOTICE_TEMPLATES.pvDeadline].sort());
+    expect(BUILTIN_NOTICE_TEMPLATE_IDS.every((id) => BUILTIN_NOTICE_KINDS[id].copies.email)).toBe(true);
+  });
+
+  it("says no more than the in-app notice: no reviewer notes, no proposal name", () => {
+    const d = samples()[DESIGN_NOTIFICATION_TEMPLATES.rejected] as DispatchInput;
+    const text = BUILTIN_NOTICE_KINDS["design_review.rejected"].read(d.correlationId, "en", ctx);
+    expect(JSON.stringify(text)).not.toContain("secret note");
+    expect(JSON.stringify(text)).not.toContain("Workshop");
+  });
+});
+
+describe("noticeLanguageOf", () => {
+  it("reads the primary subtag, and nothing it has no notices in", () => {
+    expect(noticeLanguageOf("ar-AE")).toBe("ar");
+    expect(noticeLanguageOf("ar")).toBe("ar");
+    expect(noticeLanguageOf("en-US")).toBe("en");
+    expect(noticeLanguageOf("fr-FR")).toBeNull();
+    expect(noticeLanguageOf(null)).toBeNull();
+  });
+});
+
+describe("composing", () => {
+  const text = { title: "Title <b>&", detail: "Detail \"quoted\" <script>", href: "/e/invoices/inv_1" };
+  const sender = { fromName: "Acme <Trading>", replyTo: null };
+
+  it("escapes every value in the HTML body and leaves the plain body raw", () => {
+    const email = composeNoticeEmail({ text, language: "en", category: "system_notice", consoleUrl: CONSOLE, sender });
+    expect(email.subject).toBe("Title <b>&");
+    expect(email.body).toContain("Detail \"quoted\" <script>");
+    expect(email.htmlBody).not.toContain("<script>");
+    expect(email.htmlBody).toContain("&lt;script&gt;");
+    expect(email.htmlBody).toContain("Acme &lt;Trading&gt;");
+    expect(email.htmlBody).toContain('href="https://cloud.example.test/e/invoices/inv_1"');
+    expect(email.body).toContain("https://cloud.example.test/account/notifications");
+    expect(email.headers).toEqual([{ name: "List-Unsubscribe", value: "<https://cloud.example.test/account/notifications>" }]);
+    expect(email.sender).toEqual(sender);
+  });
+
+  it("offers no way out of a category nobody may opt out of", () => {
+    const email = composeNoticeEmail({ text, language: "en", category: "transactional", consoleUrl: CONSOLE, sender });
+    expect(email.headers).toBeUndefined();
+    expect(email.body).not.toContain("/account/notifications");
+    expect(email.body).toContain("always sent");
+  });
+
+  it("leaves links out, rather than broken, with no console URL", () => {
+    const email = composeNoticeEmail({ text, language: "en", category: "system_notice", consoleUrl: null, sender: NO_SENDER_IDENTITY });
+    expect(email.body).not.toMatch(/https?:/);
+    expect(email.htmlBody).not.toContain("href=");
+    expect(email.headers).toBeUndefined();
+    expect(email.body).toContain("Open the console to read it.");
+    expect(composeNoticeSms({ text, language: "en", category: "system_notice", consoleUrl: null, sender: NO_SENDER_IDENTITY }).body).toBe(
+      "Title <b>&",
+    );
+  });
+
+  it("writes an Arabic email right to left", () => {
+    const email = composeNoticeEmail({ text, language: "ar", category: "system_notice", consoleUrl: CONSOLE, sender });
+    expect(email.htmlBody).toContain('lang="ar" dir="rtl"');
+    expect(email.body).toContain("افتحه في وحدة التحكم");
+  });
+
+  it("keeps a text message to the company, the title and one link", () => {
+    expect(composeNoticeSms({ text, language: "en", category: "system_notice", consoleUrl: CONSOLE, sender }).body).toBe(
+      "Acme <Trading>: Title <b>& https://cloud.example.test/e/invoices/inv_1",
+    );
+  });
+
+  it("refuses a link that is not a console path", () => {
+    expect(consoleLink(CONSOLE, "//evil.test/x")).toBeNull();
+    expect(consoleLink(CONSOLE, "https://evil.test")).toBeNull();
+    expect(consoleLink(`${CONSOLE}/`, "/x")).toBe(`${CONSOLE}/x`);
+    expect(escapeHtml(`'"<>&`)).toBe("&#39;&quot;&lt;&gt;&amp;");
+  });
+});
+
+describe("builtinNoticeContent", () => {
+  const source = builtinNoticeContent({
+    consoleUrl: CONSOLE,
+    jobName: ctx.jobName,
+    senderIdentity: async () => ({ fromName: "Acme Trading", replyTo: "ops@acme.test" }),
+  });
+
+  it("renders a job failure email from the dispatch fields, with the remedy the inbox shows", async () => {
+    const d = asDispatch(samples()[AUTOMATION_NOTICE_TEMPLATES.jobFailed] as DispatchInput, { channel: "email" });
+    const r = await source(d);
+    expect(r?.kind).toBe("rendered");
+    if (r?.kind !== "rendered") return;
+    expect(r.content.subject).toBe("Background job failed: Invoice fulfilled orders");
+    expect(r.content.body).toContain("no default payment terms are set");
+    expect(r.content.body).toContain(`${CONSOLE}/admin/settings`);
+    expect(r.content.sender).toEqual({ fromName: "Acme Trading", replyTo: "ops@acme.test" });
+  });
+
+  it("renders in the dispatch's locale", async () => {
+    const d = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { channel: "sms", locale: "ar" });
+    const r = await source(d);
+    expect(r?.kind === "rendered" ? r.content.body : "").toContain("ورد ذكرك في رسالة مباشرة");
+  });
+
+  it("falls through for a template it does not know, and declines a channel it does not render", async () => {
+    const tenant = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { templateId: "tenant.welcome", channel: "email" });
+    expect(await source(tenant)).toBeNull();
+    const push = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { channel: "push_mobile" });
+    expect(await source(push)).toEqual({ kind: "not_rendered", reason: "channel_not_rendered_here" });
+    const combined = builtinFirst(source, async () => ({ kind: "not_rendered", reason: "no_approved_template" }));
+    expect(await combined(tenant)).toEqual({ kind: "not_rendered", reason: "no_approved_template" });
+  });
+
+  it("sends under the sender's own name when the identity lookup fails", async () => {
+    const failing = builtinNoticeContent({
+      consoleUrl: CONSOLE,
+      jobName: ctx.jobName,
+      senderIdentity: async () => {
+        throw new Error("settings down");
+      },
+    });
+    const d = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { channel: "email" });
+    const r = await failing(d);
+    expect(r?.kind === "rendered" ? r.content.sender : undefined).toEqual(NO_SENDER_IDENTITY);
+  });
+});
+
+describe("senderIdentityFrom", () => {
+  it("prefers the configured name, then the company profile, then the tenant's name", () => {
+    expect(senderIdentityFrom({ emailFromName: " Ops ", companyName: "Acme", tenantName: "acme" })).toEqual({
+      fromName: "Ops",
+      replyTo: null,
+    });
+    expect(senderIdentityFrom({ companyName: "Acme", tenantName: "acme", emailReplyTo: "r@a.test" })).toEqual({
+      fromName: "Acme",
+      replyTo: "r@a.test",
+    });
+    expect(senderIdentityFrom({ companyName: "  ", tenantName: "acme" }).fromName).toBe("acme");
+    expect(senderIdentityFrom({}).fromName).toBeNull();
+  });
+});
+
+describe("type", () => {
+  it("names two languages", () => {
+    const l: BuiltinNoticeLanguage[] = ["en", "ar"];
+    expect(l).toEqual([...BUILTIN_NOTICE_LANGUAGES]);
+  });
+});

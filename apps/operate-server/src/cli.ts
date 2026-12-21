@@ -700,7 +700,8 @@ export interface ServeOptions {
    * Outbound integrations (ADR-0567) ── begin. Webhooks, Slack and Microsoft Teams: record events and
    * three user events queued in the write's own transaction, drained every `integrationsDrainMs`.
    * Needs a Postgres store and `WEBHOOK_SECRET`. `integrationsAllowLoopback` admits http and loopback
-   * receivers — development only. `consoleUrl` is where Slack/Teams links point. ── end
+   * receivers — development only. `consoleUrl` is where Slack/Teams links point, and the links in
+   * an email or text copy of a notice (ADR-0568). ── end
    */
   readonly integrations: boolean;
   readonly integrationsDrainMs: number;
@@ -5004,7 +5005,8 @@ Options:
                        WEBHOOK_SECRET (ADR-0567)
   --integrations-drain-ms <ms>  How often queued deliveries are sent (default 5000, 1000..3600000)
   --integrations-allow-loopback  Development only: admit http and loopback receivers
-  --console-url <url>  The console's public URL, for links in Slack and Teams messages
+  --console-url <url>  The console's public URL, for links in Slack and Teams messages and in the
+                       email and text copies of notices (ADR-0568); unset, those carry no link
   --region <id>        This instance's serving region (e.g. eu-central) — with --residency-file,
                        enables data-residency edge routing (redirect/deny by tenant home region)
   --residency-file <file>  Residency directory JSON ({tenants:[{tenantId, profile}]}) mapping each

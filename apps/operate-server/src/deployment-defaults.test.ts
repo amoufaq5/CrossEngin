@@ -725,10 +725,16 @@ describe("what the command must not carry", () => {
 
   it("passes no secret-bearing value by interpolation", () => {
     // A `${...}` on the command line is the shape the api-key exposure took, so the fence is on the
-    // shape and not on a name list. `--pack`, `--store` and `--jwt-issuer` are the legitimate ones: a
-    // pack name, a store kind (ADR-0547) and a public URL, none a credential.
+    // shape and not on a name list. `--pack`, `--store`, `--jwt-issuer` and `--console-url` are the
+    // legitimate ones: a pack name, a store kind (ADR-0547) and two public URLs (the console's, for the
+    // links in email and text copies of notices — ADR-0568), none a credential.
     const interpolated = args.filter((a) => a.includes("${"));
-    const allowed = new Set(["${OPERATE_PACK:-erp-core}", "${OPERATE_STORE:-pg}", "https://${DOMAIN:-localhost}/"]);
+    const allowed = new Set([
+      "${OPERATE_PACK:-erp-core}",
+      "${OPERATE_STORE:-pg}",
+      "https://${DOMAIN:-localhost}/",
+      "https://${DOMAIN:-localhost}",
+    ]);
     expect(interpolated.filter((a) => !allowed.has(a))).toEqual([]);
   });
 });

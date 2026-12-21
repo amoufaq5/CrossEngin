@@ -23,6 +23,13 @@ export interface DispatchContent {
   readonly subject: string;
   readonly body: string;
   readonly htmlBody: string | null;
+  /**
+   * Who an email appears to come from and where a reply goes, for this tenant (ADR-0568). Optional:
+   * a tenant-authored template carries none, and the sender's own configured name is used.
+   */
+  readonly sender?: { readonly fromName: string | null; readonly replyTo: string | null };
+  /** Extra email headers — `List-Unsubscribe` pointing at the person's notification settings. */
+  readonly headers?: readonly { readonly name: string; readonly value: string }[];
 }
 
 /**
@@ -40,7 +47,39 @@ export function dispatchContentOf(request: object): DispatchContent | null {
   if (typeof subject !== "string" || typeof body !== "string") return null;
   if (htmlBody !== null && typeof htmlBody !== "string") return null;
   if (body.length === 0) return null;
-  return { subject, body, htmlBody };
+  const sender = "sender" in c ? senderOf(c.sender) : undefined;
+  const headers = "headers" in c ? headersOf(c.headers) : undefined;
+  return {
+    subject,
+    body,
+    htmlBody,
+    ...(sender !== undefined ? { sender } : {}),
+    ...(headers !== undefined ? { headers } : {}),
+  };
+}
+
+function nullableString(v: unknown): string | null | undefined {
+  if (v === null) return null;
+  return typeof v === "string" ? v : undefined;
+}
+
+function senderOf(v: unknown): DispatchContent["sender"] {
+  if (typeof v !== "object" || v === null) return undefined;
+  const fromName = "fromName" in v ? nullableString(v.fromName) : undefined;
+  const replyTo = "replyTo" in v ? nullableString(v.replyTo) : undefined;
+  if (fromName === undefined || replyTo === undefined) return undefined;
+  return { fromName, replyTo };
+}
+
+function headersOf(v: unknown): DispatchContent["headers"] {
+  if (!Array.isArray(v)) return undefined;
+  const out: { name: string; value: string }[] = [];
+  for (const h of v as readonly unknown[]) {
+    if (typeof h !== "object" || h === null || !("name" in h) || !("value" in h)) return undefined;
+    if (typeof h.name !== "string" || typeof h.value !== "string") return undefined;
+    out.push({ name: h.name, value: h.value });
+  }
+  return out;
 }
 
 export interface SendResult {

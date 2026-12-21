@@ -104,6 +104,12 @@ export interface NotificationStore {
 
 export interface PostgresNotificationStoreOptions {
   readonly schema?: string;
+  /**
+   * The email and text copies to record beside an in-app notice (ADR-0568,
+   * `notification-channel-copies.ts`). Absent, a notice is recorded on its own channel only, which
+   * is what every store did before.
+   */
+  readonly copies?: (primary: DispatchInput) => Promise<readonly DispatchInput[]>;
 }
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
@@ -227,6 +233,7 @@ function clampLimit(limit: number | undefined): number {
 export class PostgresNotificationStore implements NotificationStore {
   private readonly conn: PgConnection;
   private readonly schema: string;
+  private readonly copies: PostgresNotificationStoreOptions["copies"];
 
   constructor(conn: PgConnection, opts: PostgresNotificationStoreOptions = {}) {
     const schema = opts.schema ?? "meta";
@@ -235,6 +242,7 @@ export class PostgresNotificationStore implements NotificationStore {
     }
     this.conn = conn;
     this.schema = schema;
+    this.copies = opts.copies;
   }
 
   private get table(): string {
@@ -260,39 +268,61 @@ export class PostgresNotificationStore implements NotificationStore {
     });
   }
 
+  /**
+   * Records a notice, and its email and text copies when a copy policy is configured, in one
+   * transaction: either the in-app notice and all its copies are on record or none is. Copies are
+   * written only beside a notice that was new, so re-recording an old notice (a re-decided proposal, a
+   * second sweep) never adds a late email to it. A copy whose key is already recorded is skipped by
+   * the same unique constraint, so a retry after a partial failure cannot write one twice.
+   *
+   * Answers whether the in-app notice was new, which is what every producer counts.
+   */
   async record(input: DispatchInput): Promise<boolean> {
+    // Planned before the transaction: the plan may read the tenant's settings, which is a read on
+    // another pooled connection and must not be held open inside this one (ADR-0422's deadlock).
+    const copies =
+      this.copies === undefined ? [] : (await this.copies(input)).filter((c) => c.tenantId === input.tenantId);
     return withTenantContext(this.conn, input.tenantId, async (tx) => {
-      const sql =
-        `INSERT INTO ${this.table} (${INSERT_COLUMNS})` +
-        ` VALUES (${INSERT_VALUES})` +
-        ` ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`;
-      const result = await tx.query(sql, [
-        input.tenantId,
-        input.id,
-        input.templateId,
-        input.templateVersion,
-        input.locale,
-        input.channel,
-        input.category,
-        input.priority,
-        JSON.stringify(input.audienceJson),
-        input.variablesSha256,
-        input.correlationId,
-        input.idempotencyKey,
-        input.status,
-        input.queuedAt,
-        input.startedAt,
-        input.completedAt,
-        input.recipientCount,
-        input.deliveredCount,
-        input.failedCount,
-        input.suppressedCount,
-        input.cancelledReason,
-        input.requestedBy,
-        input.requestingSystem,
-      ]);
-      return result.rowCount > 0;
+      const isNew = await this.insertWithin(tx, input);
+      if (isNew) for (const copy of copies) await this.insertWithin(tx, copy);
+      return isNew;
     });
+  }
+
+  private async insertWithin(
+    tx: Pick<PgConnection, "query">,
+    input: DispatchInput,
+  ): Promise<boolean> {
+    const sql =
+      `INSERT INTO ${this.table} (${INSERT_COLUMNS})` +
+      ` VALUES (${INSERT_VALUES})` +
+      ` ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`;
+    const result = await tx.query(sql, [
+      input.tenantId,
+      input.id,
+      input.templateId,
+      input.templateVersion,
+      input.locale,
+      input.channel,
+      input.category,
+      input.priority,
+      JSON.stringify(input.audienceJson),
+      input.variablesSha256,
+      input.correlationId,
+      input.idempotencyKey,
+      input.status,
+      input.queuedAt,
+      input.startedAt,
+      input.completedAt,
+      input.recipientCount,
+      input.deliveredCount,
+      input.failedCount,
+      input.suppressedCount,
+      input.cancelledReason,
+      input.requestedBy,
+      input.requestingSystem,
+    ]);
+    return result.rowCount > 0;
   }
 
   async listForTenant(

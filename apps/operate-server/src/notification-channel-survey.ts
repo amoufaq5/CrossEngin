@@ -1,7 +1,14 @@
 import { NOTIFICATION_CHANNELS, type NotificationChannel } from "@crossengin/notifications";
 
 import type { StoreKind } from "./cli.js";
+import {
+  BUILTIN_NOTICE_KINDS,
+  BUILTIN_NOTICE_TEMPLATE_IDS,
+  type BuiltinNoticeTemplateId,
+  type NoticeProducer,
+} from "./builtin-notice-content.js";
 import { planRetry } from "./delivery-plan.js";
+import { NOTICE_COPY_CHANNELS } from "./notification-channel-copies.js";
 import { UNROUTED_ERROR_CODE, unroutedResult } from "./delivery-senders.js";
 
 /**
@@ -24,13 +31,10 @@ import { UNROUTED_ERROR_CODE, unroutedResult } from "./delivery-senders.js";
 /**
  * The code paths in this binary that *originate* a dispatch. The digest summary is not one: it
  * re-emits the channel of dispatches already written, so it can never put a message on a channel
- * nothing else reaches.
+ * nothing else reaches. Since ADR-0568 the list is `builtin-notice-content.ts`' producers, because
+ * that module's total map is where each notice kind's producer and copy channels are stated.
  */
-export type DispatchProducer =
-  | "design_review_decision"
-  | "job_failure"
-  | "unusual_entries_scan"
-  | "team_chat_mention";
+export type DispatchProducer = NoticeProducer;
 
 const PRODUCER_DESCRIPTION: Readonly<Record<DispatchProducer, string>> = {
   design_review_decision:
@@ -38,15 +42,35 @@ const PRODUCER_DESCRIPTION: Readonly<Record<DispatchProducer, string>> = {
   job_failure: "a failed background job run, mounted by --workflow-workers when a job has a handler (ADR-0500)",
   unusual_entries_scan: "the scheduled unusual-entries review, mounted by --unusual-entries-scan-hours (ADR-0500)",
   team_chat_mention: "an @mention in team chat, mounted by --team-chat (ADR-0566)",
+  billing_band: "a billing band change, mounted by --module-billing (ADR-0525)",
+  einvoice_rejection: "a tax authority's e-invoice rejection, mounted by --einvoicing (ADR-0530)",
+  scheduled_job_notice:
+    "a job that raises a notice (a pharmacovigilance deadline, a batch-balance drift, an activity due), mounted by --workflow-workers",
 };
 
-/** Total over the channels, so a seventh channel is a compile error here rather than a silence. */
+/** The channels a notice is copied to, rather than originally written on (ADR-0568). */
+const COPY_CHANNELS: ReadonlySet<NotificationChannel> = new Set(NOTICE_COPY_CHANNELS);
+
+function producersOf(predicate: (kind: (typeof BUILTIN_NOTICE_KINDS)[BuiltinNoticeTemplateId]) => boolean): readonly DispatchProducer[] {
+  const out = new Set<DispatchProducer>();
+  for (const id of BUILTIN_NOTICE_TEMPLATE_IDS) {
+    const kind = BUILTIN_NOTICE_KINDS[id];
+    if (predicate(kind)) out.add(kind.producer);
+  }
+  return [...out];
+}
+
+/**
+ * Total over the channels, so a seventh channel is a compile error here rather than a silence.
+ * Derived from the notice kinds: every kind is written in-app, and copied to email and text as its
+ * entry says, so this cannot claim a channel no kind reaches or miss one a kind does.
+ */
 const CHANNEL_DISPATCH_PRODUCERS: Readonly<
   Record<NotificationChannel, readonly DispatchProducer[]>
 > = {
-  in_app: ["design_review_decision", "job_failure", "unusual_entries_scan", "team_chat_mention"],
-  email: [],
-  sms: [],
+  in_app: producersOf(() => true),
+  email: producersOf((k) => k.copies.email),
+  sms: producersOf((k) => k.copies.sms),
   push_mobile: [],
   webhook: [],
   voice_call: [],
@@ -81,6 +105,7 @@ export type NotificationChannelVerdict =
   | "delivers"
   | "no_durable_store"
   | "producer_unmounted"
+  | "copies_withheld"
   | "no_drain"
   | "produced_without_sender"
   | "registered_without_producer"
@@ -98,6 +123,7 @@ export const NOTIFICATION_CHANNEL_VERDICT_DISPOSITION: Readonly<
   delivers: "info",
   no_durable_store: "info",
   producer_unmounted: "info",
+  copies_withheld: "info",
   no_drain: "info",
   produced_without_sender: "warn",
   registered_without_producer: "warn",
@@ -108,6 +134,8 @@ const VERDICT_PHRASE: Readonly<Record<NotificationChannelVerdict, string>> = {
   delivers: "delivers to the recipients each audience resolves to",
   no_durable_store: "nothing is enqueued, because --store memory has no notification store",
   producer_unmounted: "nothing is enqueued, because its producer is not mounted",
+  copies_withheld:
+    "no copy is written, because a copy is recorded only for a channel with a sender and a running drain",
   no_drain: "enqueued and never delivered, because no delivery drain is running",
   produced_without_sender: "produced with no sender registered",
   registered_without_producer: "sender registered, no producer in this binary",
@@ -120,6 +148,8 @@ export interface NotificationChannelSurveyInput {
   readonly mountedProducers: ReadonlySet<DispatchProducer>;
   readonly drainMounted: boolean;
   readonly storeKind: StoreKind;
+  /** Whether `--console-url` is set, so an email or text copy can link back to the console. */
+  readonly consoleLinks: boolean;
 }
 
 export interface NotificationChannelReach {
@@ -132,6 +162,7 @@ export interface NotificationChannelReach {
 export interface NotificationChannelSurvey {
   /** In `NOTIFICATION_CHANNELS` order, one per channel. */
   readonly channels: readonly NotificationChannelReach[];
+  readonly consoleLinks: boolean;
 }
 
 function verdictFor(
@@ -147,6 +178,13 @@ function verdictFor(
   }
   if (input.storeKind === "memory") return "no_durable_store";
   if (!producers.some((p) => input.mountedProducers.has(p))) return "producer_unmounted";
+  // A copy channel is written only when it can be sent (`notification-channel-copies.ts`), so with
+  // no sender or no drain nothing is queued on it — not a backlog awaiting a drain, not a dispatch
+  // retried and dropped. Saying "no_drain" or "produced_without_sender" here would describe rows
+  // that do not exist.
+  if (COPY_CHANNELS.has(channel) && (!input.drainMounted || !registered.has(channel))) {
+    return "copies_withheld";
+  }
   if (!input.drainMounted) return "no_drain";
   if (!registered.has(channel)) return "produced_without_sender";
   return "delivers";
@@ -162,6 +200,7 @@ export function surveyNotificationChannels(
       verdict: verdictFor(channel, input, registered),
       registered: registered.has(channel),
     })),
+    consoleLinks: input.consoleLinks,
   };
 }
 
@@ -228,6 +267,21 @@ export function formatNotificationChannelSurvey(
       line:
         `[notify] ${idle.join(", ")}: a sender is registered and no message will ever be sent on ` +
         `${idle.length === 1 ? "it" : "them"} — ${reach}. No flag or environment variable changes that.`,
+    });
+  }
+
+  const copied = survey.channels
+    .filter((c) => COPY_CHANNELS.has(c.channel) && c.verdict === "delivers")
+    .map((c) => c.channel);
+  if (copied.length > 0) {
+    lines.push({
+      level: "info",
+      line:
+        `[notify] ${copied.join(", ")}: each in-app notice the platform raises is copied here, to recipients` +
+        " whose preferences allow it" +
+        (survey.consoleLinks
+          ? ", linking to the console page it is about"
+          : " — with no link, because --console-url is not set (add it so a message can link to the console page it is about)"),
     });
   }
 

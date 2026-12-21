@@ -34,10 +34,16 @@ import {
 export const renderedEmailComposer: EmailComposer = (request) => {
   const content = dispatchContentOf(request);
   if (content === null) return defaultEmailComposer(request);
+  const fromName = content.sender?.fromName ?? null;
+  const replyTo = content.sender?.replyTo ?? null;
   return {
     subject: content.subject,
     textBody: content.body,
     ...(content.htmlBody !== null ? { htmlBody: content.htmlBody } : {}),
+    // A tenant's display name before the platform's verified address, and its reply-to (ADR-0568).
+    ...(fromName !== null ? { fromName } : {}),
+    ...(replyTo !== null ? { replyTo } : {}),
+    ...(content.headers !== undefined && content.headers.length > 0 ? { headers: content.headers } : {}),
   };
 };
 

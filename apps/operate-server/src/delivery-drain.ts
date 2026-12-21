@@ -1,4 +1,5 @@
 import { sha256 } from "@crossengin/crypto";
+import { normalizeRecipientAddress } from "@crossengin/notification-providers";
 import type { UnreadableRow, UnreadableRowReporter } from "@crossengin/kernel-pg";
 import {
   RETRYABLE_DELIVERY_OUTCOMES,
@@ -179,7 +180,12 @@ export function addressFor(
     case "in_app":
       return recipient.userId;
     case "email":
-      return recipient.email;
+      // Normalised the way a bounce's suppression is (ADR-0568): `meta.users.email` carries no
+      // case rule, while `planSuppression` lowercases the address SES reports, and suppressions are
+      // matched exactly — so a person stored as `Ann@Example.test` whose mailbox hard-bounced was
+      // mailed again on every notice. A phone needs nothing: `phone_e164`'s CHECK is already E.164,
+      // which is the form a Twilio `To` normalises to.
+      return normalizeRecipientAddress("email", recipient.email);
     case "sms":
     case "voice_call":
       return recipient.phoneE164;

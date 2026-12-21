@@ -220,6 +220,21 @@ export const NotificationSettingsSchema = z
       })
       .strict()
       .optional(),
+    /**
+     * The display name an email notice is sent under (ADR-0568). The address stays the platform's
+     * (`SES_FROM_ADDRESS`): only the name before it is the company's. Unset, the company profile's
+     * name is used. Characters that would let a name read as an address or break the header are
+     * refused here rather than stripped, so what an administrator saves is what recipients see.
+     */
+    emailFromName: z
+      .string()
+      .min(1)
+      .max(100)
+      // eslint-disable-next-line no-control-regex -- refusing control characters is the point
+      .regex(/^[^<>"@\\\u0000-\u001f\u007f]+$/, "a display name may not contain < > \" @ \\ or control characters")
+      .optional(),
+    /** Where a reply to an email notice goes. Unset, replies go to the platform's sending address. */
+    emailReplyTo: z.string().email().max(254).optional(),
   })
   .strict();
 

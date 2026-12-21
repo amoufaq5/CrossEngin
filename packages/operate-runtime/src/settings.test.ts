@@ -189,6 +189,17 @@ describe("NotificationSettingsSchema", () => {
     ).toBe(false);
   });
 
+  it("accepts an email sender name and reply-to, and refuses a name that could read as an address", () => {
+    const parsed = TenantSettingsSchema.parse({
+      notifications: { emailFromName: "شركة أكمي", emailReplyTo: "ops@acme.test" },
+    });
+    expect(parsed.notifications?.emailFromName).toBe("شركة أكمي");
+    for (const emailFromName of ["Acme <ceo@acme.test>", "support@bank.test", 'A"B', "A\nBcc: x", ""]) {
+      expect(TenantSettingsSchema.safeParse({ notifications: { emailFromName } }).success, emailFromName).toBe(false);
+    }
+    expect(TenantSettingsSchema.safeParse({ notifications: { emailReplyTo: "not-an-address" } }).success).toBe(false);
+  });
+
   it("rejects an out-of-range digest maxItems and an unknown frequency", () => {
     expect(TenantSettingsSchema.safeParse({ notifications: { digest: { maxItems: 0 } } }).success).toBe(false);
     expect(TenantSettingsSchema.safeParse({ notifications: { digest: { maxItems: 1001 } } }).success).toBe(false);

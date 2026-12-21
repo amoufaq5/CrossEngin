@@ -797,6 +797,11 @@ services:
       # an operator read said the channel was registered and nothing said it would never be sent.
       - --notification-drain-ms
       - "15000"
+      # Where links in a notice's email and text copies point (ADR-0568), and Slack/Teams links
+      # (ADR-0567). The console is served at DOMAIN. Without it a copy says "open the console" and
+      # carries no link, and the [notify] boot line says so; nothing is ever sent with a broken link.
+      - --console-url
+      - https://${DOMAIN:-localhost}
       # Per-viewer notification read state: POST /v1/notifications/{id}/read, the read-through
       # watermark, and the unread count the sidebar badge renders. Withheld from this file in
       # ADR-0376 on one stated ground -- "it is blocked on a SURFACE and not on a default decision:

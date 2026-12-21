@@ -9,6 +9,8 @@ import {
   credentialScope,
   defaultEmailComposer,
   deriveSigningKeyHex,
+  formatDisplayName,
+  formatFromHeader,
   parseSesErrorBody,
   SES_SEND_EMAIL_PATH,
   SesEmailSender,
@@ -197,6 +199,27 @@ describe("construction", () => {
   });
 });
 
+describe("formatDisplayName", () => {
+  it("writes an atom name bare, quotes other ASCII, and encodes a non-ASCII name as RFC 2047 words", () => {
+    expect(formatDisplayName("Acme Trading")).toBe("Acme Trading");
+    expect(formatDisplayName("Acme, Inc.")).toBe('"Acme, Inc."');
+    const arabic = formatDisplayName("شركة الخليج للتجارة والتوزيع المحدودة");
+    expect(arabic).toMatch(/^=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=( =\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=)*$/);
+    for (const word of (arabic ?? "").split(" ")) expect(word.length).toBeLessThanOrEqual(75);
+    const decoded = (arabic ?? "")
+      .split(" ")
+      .map((w) => Buffer.from(w.slice(10, -2), "base64").toString("utf8"))
+      .join("");
+    expect(decoded).toBe("شركة الخليج للتجارة والتوزيع المحدودة");
+  });
+
+  it("removes what could end the phrase or the header, and answers null for nothing left", () => {
+    expect(formatDisplayName('Acme" <ceo@x.test>\r\nBcc: y')).toBe('"Acme ceo@x.testBcc: y"');
+    expect(formatDisplayName("  <>  ")).toBeNull();
+    expect(formatFromHeader("<>", "no-reply@example.test")).toBe("no-reply@example.test");
+  });
+});
+
 describe("payload", () => {
   it("addresses the recipient and tags the dispatch", () => {
     const payload = JSON.parse(
@@ -234,6 +257,42 @@ describe("payload", () => {
       }).buildPayload(sendRequest()),
     ) as { Content: { Simple: { Body: { Html?: { Data: string } } } } };
     expect(html.Content.Simple.Body.Html?.Data).toBe("<p>t</p>");
+  });
+
+  it("takes a composer's display name, reply-to and headers, and drops headers SES composes itself", () => {
+    const payload = JSON.parse(
+      sender(new FakeFetch().fn, {
+        fromName: "Platform",
+        compose: () => ({
+          subject: "s",
+          textBody: "t",
+          fromName: "Acme Trading",
+          replyTo: "ops@acme.test",
+          headers: [
+            { name: "List-Unsubscribe", value: "<https://console.test/account/notifications>" },
+            { name: "From", value: "evil@x.test" },
+            { name: "X-Injected", value: "a\r\nBcc: x@y.test" },
+          ],
+        }),
+      }).buildPayload(sendRequest()),
+    ) as {
+      FromEmailAddress: string;
+      ReplyToAddresses?: string[];
+      Content: { Simple: { Headers?: { Name: string; Value: string }[] } };
+    };
+    expect(payload.FromEmailAddress).toBe("Acme Trading <no-reply@example.test>");
+    expect(payload.ReplyToAddresses).toEqual(["ops@acme.test"]);
+    expect(payload.Content.Simple.Headers).toEqual([
+      { Name: "List-Unsubscribe", Value: "<https://console.test/account/notifications>" },
+    ]);
+  });
+
+  it("omits Headers and ReplyToAddresses when the composer gives none", () => {
+    const payload = JSON.parse(sender(new FakeFetch().fn).buildPayload(sendRequest())) as Record<string, unknown> & {
+      Content: { Simple: Record<string, unknown> };
+    };
+    expect(payload["ReplyToAddresses"]).toBeUndefined();
+    expect(payload.Content.Simple["Headers"]).toBeUndefined();
   });
 
   it("sanitizes a tag value SES would reject", () => {
