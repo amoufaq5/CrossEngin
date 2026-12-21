@@ -21,6 +21,17 @@ export const ERP_EXT_RELATIONS: readonly Relation[] = [
   m2o("SalesOrderLine", "item_id", "Item", "restrict"),
   m2o("Shipment", "sales_order_id", "SalesOrder", "cascade"),
   m2o("Shipment", "warehouse_id", "Warehouse", "set_null"),
+  // Lead conversion (ADR-0565)
+  m2o("Lead", "converted_account_id", "Account", "set_null"),
+  m2o("Lead", "converted_contact_id", "Contact", "set_null"),
+  m2o("Lead", "converted_opportunity_id", "Opportunity", "set_null"),
+  // Activities (ADR-0565): an activity outlives the record it was about only as history, so a
+  // deleted record clears the link rather than taking the activity or refusing the delete.
+  m2o("Activity", "lead_id", "Lead", "set_null"),
+  m2o("Activity", "opportunity_id", "Opportunity", "set_null"),
+  m2o("Activity", "account_id", "Account", "set_null"),
+  m2o("Activity", "contact_id", "Contact", "set_null"),
+  m2o("Activity", "quote_id", "Quote", "set_null"),
   // Manufacturing
   m2o("BillOfMaterials", "item_id", "Item", "restrict"),
   m2o("BomLine", "bom_id", "BillOfMaterials", "cascade"),

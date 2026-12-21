@@ -840,6 +840,12 @@ services:
       - qualified_person
       - --read-state-role
       - inventory_manager
+      # And the sales manager and sales rep (ADR-0565): the activity reminder tells an activity's
+      # owner when it falls due and when it is overdue, and the owners are mostly sales people.
+      - --read-state-role
+      - sales_manager
+      - --read-state-role
+      - sales_rep
       # Enforce `meta.tenants.status` on every request: a suspended, archived or pending_deletion
       # tenant is read-only and a deleted one is refused. `/v1/platform` routes are exempt, because
       # the gate answers for the tenant a request ACTS ON and a platform route acts on the

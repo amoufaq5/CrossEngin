@@ -1974,7 +1974,7 @@ describe("buildOpenApiDocument — deprecated slug aliases (ADR-0546)", () => {
     }
     const deprecated = ops.filter((o) => o.operation["deprecated"] === true).map((o) => o.template);
     expect(new Set(deprecated.map((t) => t.split("/")[2]))).toEqual(
-      new Set(["currencys", "journal-entrys", "opportunitys", "bill-of-materialss"]),
+      new Set(["currencys", "journal-entrys", "opportunitys", "bill-of-materialss", "activitys"]),
     );
   });
 });

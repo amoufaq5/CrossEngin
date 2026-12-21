@@ -2,6 +2,7 @@ import type { Entity } from "@crossengin/types/meta-schema";
 
 import { ERP_CORE_ACCOUNTING_ENTITIES } from "./entities-accounting.js";
 import { ERP_CORE_ASSET_ENTITIES } from "./entities-assets.js";
+import { ERP_CORE_CRM_ACTIVITY_ENTITIES } from "./entities-crm.js";
 import { ERP_CORE_FINANCE_ENTITIES } from "./entities-finance.js";
 import { ERP_CORE_HR_ENTITIES } from "./entities-hr.js";
 import { ERP_CORE_INVENTORY_ENTITIES } from "./entities-inventory.js";
@@ -327,6 +328,7 @@ const ERP_CORE_ENTITIES_RAW: readonly Entity[] = [
   ...ERP_CORE_FINANCE_ENTITIES,
   ...ERP_CORE_HR_ENTITIES,
   ...ERP_CORE_SALES_ENTITIES,
+  ...ERP_CORE_CRM_ACTIVITY_ENTITIES,
   ...ERP_CORE_MANUFACTURING_ENTITIES,
   ...ERP_CORE_PROJECT_ENTITIES,
   ...ERP_CORE_ASSET_ENTITIES,

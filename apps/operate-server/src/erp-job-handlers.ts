@@ -26,6 +26,7 @@ import {
 import type { JobHandlerContext, JobHandlerProvider, JobHandlerResult } from "@crossengin/workflow-runtime-pg";
 
 import {
+  buildActivityDueDispatch,
   buildLotBalanceDriftDispatches,
   buildPvDeadlineDispatches,
   type NoticeRecorder,
@@ -190,6 +191,12 @@ const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freez
   "erp-core-einvoice-submission": {
     // Writes no entity record: it submits stored e-invoices and records what the authority answered.
     fields: { Invoice: ["invoice_number", "state", "document_type"] },
+    transitions: [],
+    creates: [],
+  },
+  // Reads and tells; writes nothing (ADR-0565).
+  "erp-core-activity-due-reminder": {
+    fields: { Activity: ["state", "due_at", "owner_user_id", "created_by"] },
     transitions: [],
     creates: [],
   },
@@ -498,6 +505,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, Impl>> = Object.freeze({
   "erp-pharma-lot-balance-reconciliation": pharmaLotBalanceReconciliation,
   "erp-pharma-pv-deadlines": pharmaPvDeadlines,
   "erp-core-einvoice-submission": einvoiceSubmission,
+  "erp-core-activity-due-reminder": activityDueReminder,
 });
 
 /** The job ids this module has an implementation for — the domain `erpJobCoverage` decides over. */
@@ -1166,6 +1174,61 @@ async function pharmaPvDeadlines(run: Run): Promise<JobHandlerResult | null> {
     for (const dispatch of buildPvDeadlineDispatches(run.ctx.tenantId, notice, at)) {
       if (await run.notices.record(dispatch)) run.tally.count("notices_raised");
     }
+  }
+  return null;
+}
+
+// ---- sales activities (ADR-0565) ---------------------------------------------------------------
+
+const USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Whether an open activity is due today or overdue at `at`, by its `due_at` instant against the end
+ * of the UTC day: due before the run's day began is overdue, due any time today is due today, later
+ * is not yet anything. UTC because a tenant's working timezone is not a setting this pack has.
+ */
+export function activityDueStage(dueAt: string, at: Date): "due_today" | "overdue" | null {
+  const due = Date.parse(dueAt);
+  if (!Number.isFinite(due)) return null;
+  const dayStart = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate());
+  if (due < dayStart) return "overdue";
+  if (due < dayStart + 86_400_000) return "due_today";
+  return null;
+}
+
+/**
+ * Tells each open activity's owner when it falls due (ADR-0565): the owner is `owner_user_id`, else
+ * whoever created it. Writes nothing; one notice per activity and due time, so an hourly run repeats
+ * nothing, and an activity with no person to tell is counted rather than sent anywhere.
+ */
+async function activityDueReminder(run: Run): Promise<JobHandlerResult | null> {
+  const open = await readAll(run, "Activity", [{ field: "state", value: "open" }], "open activities");
+  const at = run.at.toISOString();
+  for (const activity of open) {
+    const id = str(activity, "id");
+    const dueAt = str(activity, "due_at");
+    if (id === null || dueAt === null) {
+      run.tally.count("activities_without_due_time");
+      continue;
+    }
+    const stage = activityDueStage(dueAt, run.at);
+    if (stage === null) continue;
+    run.tally.count(`activities_${stage}`);
+    const owner = str(activity, "owner_user_id") ?? str(activity, "created_by");
+    if (owner === null || !USER_ID.test(owner)) {
+      run.tally.count("activities_without_owner");
+      continue;
+    }
+    if (run.notices === null) {
+      run.tally.count("notices_not_configured");
+      continue;
+    }
+    const dispatch = buildActivityDueDispatch(
+      run.ctx.tenantId,
+      { stage, activityId: id, dueAt: new Date(Date.parse(dueAt)).toISOString(), ownerUserId: owner },
+      at,
+    );
+    if (await run.notices.record(dispatch)) run.tally.count("notices_raised");
   }
   return null;
 }

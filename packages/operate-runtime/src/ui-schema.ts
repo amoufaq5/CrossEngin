@@ -131,6 +131,28 @@ export interface UiEntitySchema {
   };
   /** Many-to-many associations owned by this entity — the related entity + its resource slug. */
   readonly associations: readonly UiAssociationSchema[];
+  /**
+   * The entity's kanban boards (ADR-0565): every `kanban` view the manifest declares for it whose
+   * state field is the entity's lifecycle state field. Optional only for hand-built schemas; a
+   * server always sends it, `[]` when the manifest declares none.
+   */
+  readonly boards?: readonly UiBoardSchema[];
+}
+
+/**
+ * A kanban board over an entity's lifecycle (ADR-0565). Columns are the view's states in the view's
+ * order; a card moves by running a lifecycle transition, and only those named in `transitions` are
+ * offered — the view's `allowedTransitions`, or every transition of the lifecycle when it names none.
+ * Whether the person may run one is still the transition's own grant, decided by the server.
+ */
+export interface UiBoardSchema {
+  /** The view's key in `manifest.views`, which is how a client links to the board. */
+  readonly key: string;
+  readonly label: string;
+  readonly stateField: string;
+  readonly columns: readonly { readonly state: string; readonly label: string }[];
+  readonly cardFields: readonly string[];
+  readonly transitions: readonly string[];
 }
 
 /** A `many_to_many` association surfaced on the entity's detail view (`/v1/<slug>/{id}/<relatedSlug>`). */
@@ -357,6 +379,55 @@ function transitionsFor(
   return { stateField, transitions };
 }
 
+interface KanbanViewLike {
+  readonly kind: string;
+  readonly entity: string;
+  readonly label?: Readonly<Record<string, string>>;
+  readonly stateField?: string;
+  readonly columns?: readonly { readonly state: string; readonly label?: Readonly<Record<string, string>> }[];
+  readonly cardFields?: readonly string[];
+  readonly allowedTransitions?: readonly string[];
+}
+
+function localized(text: Readonly<Record<string, string>> | undefined, locale: string, fallback: string): string {
+  const own = text?.[locale];
+  if (typeof own === "string" && own.trim() !== "") return own;
+  const en = text?.["en"];
+  return typeof en === "string" && en.trim() !== "" ? en : fallback;
+}
+
+/**
+ * The entity's boards (ADR-0565). A board whose state field is not the lifecycle's, or names a
+ * transition the lifecycle does not declare, is left out rather than offered half-working: dragging a
+ * card would run nothing, or something the board did not mean.
+ */
+function boardsFor(
+  manifest: Manifest,
+  entityName: string,
+  stateField: string | null,
+  transitions: readonly UiTransitionSchema[],
+  locale: string,
+): UiBoardSchema[] {
+  if (stateField === null) return [];
+  const declared = new Set(transitions.map((t) => t.name));
+  const out: UiBoardSchema[] = [];
+  for (const [key, raw] of Object.entries(manifest.views ?? {})) {
+    const view = raw as unknown as KanbanViewLike;
+    if (view.kind !== "kanban" || view.entity !== entityName || view.stateField !== stateField) continue;
+    const named = view.allowedTransitions ?? [];
+    if (named.some((t) => !declared.has(t))) continue;
+    out.push({
+      key,
+      label: localized(view.label, locale, titleCase(key.replace(/[._]/g, " "))),
+      stateField,
+      columns: (view.columns ?? []).map((c) => ({ state: c.state, label: localized(c.label, locale, titleCase(c.state)) })),
+      cardFields: [...(view.cardFields ?? [])],
+      transitions: named.length > 0 ? [...named] : [...declared],
+    });
+  }
+  return out.sort((a, b) => a.key.localeCompare(b.key));
+}
+
 /** Derives the manifest-driven UI metadata a front end needs to render every entity. */
 export function buildUiSchema(
   manifest: Manifest,
@@ -417,6 +488,7 @@ export function buildUiSchema(
         delete: `${camel}.delete`,
       },
       associations: associationsByOwner.get(entity.name) ?? [],
+      boards: boardsFor(manifest, entity.name, stateField, transitions, manifest.i18n?.defaultLocale ?? "en"),
     });
   }
   entities.sort((a, b) => a.label.localeCompare(b.label));
@@ -469,6 +541,9 @@ export function localizeUiSchema(schema: UiSchema, manifest: Manifest, requested
       })),
       transitions: e.transitions.map((t) => ({ ...t, label: label(transitionLabelKeys(e.name, t.name), t.label) })),
       associations: e.associations.map((a) => ({ ...a, relatedLabel: entityLabel(a.relatedEntity, a.relatedLabel) })),
+      ...(e.boards !== undefined
+        ? { boards: boardsFor(manifest, e.name, e.stateField, e.transitions, locale) }
+        : {}),
     }))
     .sort((a, b) => a.label.localeCompare(b.label, locale));
   const roles = schema.roles

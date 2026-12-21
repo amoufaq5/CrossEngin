@@ -69,6 +69,20 @@ export const OPPORTUNITY_LIFECYCLE = lifecycle(
   ],
 );
 
+/** An activity is open until done or cancelled; either can be reopened (ADR-0565). */
+export const ACTIVITY_LIFECYCLE = lifecycle(
+  "Activity",
+  "state",
+  "open",
+  ["open", "done", "cancelled"],
+  [],
+  [
+    { name: "complete", from: "open", to: "done" },
+    { name: "cancel", from: "open", to: "cancelled" },
+    { name: "reopen", from: ["done", "cancelled"], to: "open" },
+  ],
+);
+
 export const QUOTE_LIFECYCLE = lifecycle(
   "Quote",
   "state",
@@ -244,6 +258,7 @@ export const FISCAL_PERIOD_LIFECYCLE = lifecycle(
 export const ERP_EXT_WORKFLOWS: Readonly<Record<string, Workflow>> = {
   lead_lifecycle: LEAD_LIFECYCLE,
   opportunity_lifecycle: OPPORTUNITY_LIFECYCLE,
+  activity_lifecycle: ACTIVITY_LIFECYCLE,
   quote_lifecycle: QUOTE_LIFECYCLE,
   sales_order_lifecycle: SALES_ORDER_LIFECYCLE,
   shipment_lifecycle: SHIPMENT_LIFECYCLE,
@@ -261,6 +276,7 @@ export const ERP_EXT_WORKFLOWS: Readonly<Record<string, Workflow>> = {
 export const ERP_EXT_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   Lead: ["start_working", "qualify", "convert", "disqualify"],
   Opportunity: ["advance_to_qualification", "advance_to_proposal", "advance_to_negotiation", "win", "lose"],
+  Activity: ["complete", "cancel", "reopen"],
   Quote: ["send", "accept", "reject", "expire"],
   SalesOrder: ["confirm", "fulfill", "invoice", "close", "cancel"],
   Shipment: ["pick", "pack", "ship", "deliver", "cancel"],

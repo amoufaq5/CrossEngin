@@ -211,30 +211,30 @@ describe("scanPackEventFacts — the walk", () => {
     for (const defect of scan.defects) expect(SCAN_DEFECT_KINDS).toContain(defect.kind);
   });
 
-  it("agrees with resolveManifest on erp-core: 54 entities, 20 lifecycles, 243 producible names", () => {
+  it("agrees with resolveManifest on erp-core: 55 entities, 21 lifecycles, 249 producible names", () => {
     // Measured against the real async `resolveManifest` over the seven built packs, with the
     // grammar re-implemented in a throwaway oracle so a wrong scan could not confirm itself. Exact
     // rather than a floor: a dead `: Entity = {` const would add three names nothing can emit, and
     // over-reporting the producible set is the direction that *under*-reports findings.
     const core = pack("operate-erp/core");
-    expect(core.entities.length).toBe(54);
-    expect(core.lifecycles.length).toBe(20);
-    expect(core.producibleEventNames.length).toBe(243);
+    expect(core.entities.length).toBe(55);
+    expect(core.lifecycles.length).toBe(21);
+    expect(core.producibleEventNames.length).toBe(249);
   });
 
-  it("decomposes core's 243 as 54 entities x 3 verbs plus 81 transition targets, with no collision", () => {
+  it("decomposes core's 249 as 55 entities x 3 verbs plus 84 transition targets, with no collision", () => {
     const core = pack("operate-erp/core");
     const pairs = new Set(
       core.lifecycles.flatMap((l) => l.targets.map((t) => `${l.entity}|${t}`)),
     );
-    expect(pairs.size).toBe(81);
+    expect(pairs.size).toBe(84);
     expect(core.entities.length * 3 + pairs.size).toBe(core.producibleEventNames.length);
   });
 
   it("reads transition targets and not states, which is an 18-name difference on core alone", () => {
     // `producibleEntityEventNames`' whole content: a state nothing transitions *to* is reached by a
-    // create and emits `created`. Core has 99 (entity, state) pairs against 81 (entity, target)
-    // ones, so reading `states` would answer 252. `perishablelot.received` is the live member —
+    // create and emits `created`. Core has 102 (entity, state) pairs against 84 (entity, target)
+    // ones, so reading `states` would answer 267. `perishablelot.received` is the live member —
     // PerishableLot's initial state — and it is absent from grocery's producible set.
     expect(pack("operate-erp/grocery").producibleEventNames).not.toContain(
       "perishablelot.received",
@@ -246,27 +246,28 @@ describe("scanPackEventFacts — the walk", () => {
     expect(
       Object.fromEntries(scan.packs.map((p) => [p.pack, p.producibleEventNames.length])),
     ).toEqual({
-      "operate-erp/construction": 246,
-      "operate-erp/core": 243,
-      "operate-erp/education": 256,
-      "operate-erp/government": 256,
-      "operate-erp/grocery": 260,
-      "operate-erp/healthcare": 256,
-      // ADR-0533: core's 243 + 16 entities x 3 verbs + 16 transition targets; ADR-0542 adds one entity
+      "operate-erp/construction": 252,
+      "operate-erp/core": 249,
+      "operate-erp/education": 262,
+      "operate-erp/government": 262,
+      "operate-erp/grocery": 266,
+      "operate-erp/healthcare": 262,
+      // ADR-0565's Activity adds 1 entity x 3 verbs + 3 transition targets to every pack.
+      // ADR-0533: core's 249 + 16 entities x 3 verbs + 16 transition targets; ADR-0542 adds one entity
       // and ADR-0543 three lifecycle-less ones (PackSerial, TrackTraceLocation, TrackTraceParty), x 3;
       // ADR-0544 pharmacovigilance's 3 entities x 3 verbs + 8 transition targets; ADR-0549's
       // lifecycle-less LogisticUnit x 3.
-      "operate-erp/pharma": 339,
-      "operate-erp/retail": 251,
+      "operate-erp/pharma": 345,
+      "operate-erp/retail": 257,
     });
   });
 
-  it("unions to 403 names across the eight packs", () => {
+  it("unions to 409 names across the eight packs", () => {
     const union = new Set(scan.packs.flatMap((p) => p.producibleEventNames));
-    // 307 across the seven; pharma's 96 names (24 entities x 3 + 24 targets) are its own — ADR-0542's
+    // 313 across the seven (ADR-0565's Activity adds six); pharma's 96 names (24 entities x 3 + 24 targets) are its own — ADR-0542's
     // PharmaLotBalance, ADR-0543's three serialisation entities, ADR-0544's three pharmacovigilance
     // entities and ADR-0549's LogisticUnit among them.
-    expect(union.size).toBe(403);
+    expect(union.size).toBe(409);
   });
 
   it("merges workflows by key, so an overlay that re-keys a lifecycle takes its targets away", () => {

@@ -88,7 +88,7 @@ function refusalOf(answer: unknown, opts?: Parameters<typeof translate>[1]): str
 
 describe("recordQueryCatalog", () => {
   it("offers every erp-core entity with a list route, at the path its list route serves", () => {
-    expect(server.recordQuery.catalog.size).toBe(54);
+    expect(server.recordQuery.catalog.size).toBe(55);
     const invoice = server.recordQuery.catalog.get("Invoice")!;
     expect(invoice.path).toBe("/v1/invoices");
     expect(invoice.slug).toBe("invoices");
@@ -199,7 +199,10 @@ describe("recordQueryPrompt", () => {
 
   it("stays small enough for one bounded request over every erp-core entity", () => {
     const { system, user } = recordQueryPrompt({ question: "x", offers: admin, clock: CLOCK });
-    expect(system.length + user.length).toBeLessThan(16_000);
+    // 16,000 until ADR-0565 added Activity (16,524 measured after it): the bound is this test's
+    // own, kept as a figure a pack edit moves visibly; the real per-request ceiling is the assist
+    // guard's dollar ceiling.
+    expect(system.length + user.length).toBeLessThan(20_000);
   });
 });
 

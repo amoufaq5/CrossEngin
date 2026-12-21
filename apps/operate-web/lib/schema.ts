@@ -93,6 +93,18 @@ export interface UiEntitySchema {
   readonly transitions: readonly UiTransitionSchema[];
   readonly operationIds: Record<"list" | "read" | "create" | "update" | "delete", string>;
   readonly associations?: readonly UiAssociationSchema[];
+  /** Kanban boards over the entity's lifecycle (ADR-0565). Absent from a server a build behind. */
+  readonly boards?: readonly UiBoardSchema[];
+}
+
+/** Mirrors `UiBoardSchema` in `@crossengin/operate-runtime` (ADR-0565). */
+export interface UiBoardSchema {
+  readonly key: string;
+  readonly label: string;
+  readonly stateField: string;
+  readonly columns: readonly { readonly state: string; readonly label: string }[];
+  readonly cardFields: readonly string[];
+  readonly transitions: readonly string[];
 }
 
 /** A many-to-many association owned by an entity — the related entity + its resource slug. */

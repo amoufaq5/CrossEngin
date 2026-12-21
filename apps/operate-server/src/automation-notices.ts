@@ -30,6 +30,7 @@ export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
   einvoiceRejected: "automation.einvoice_rejected",
   pvDeadline: "automation.pv_deadline",
   lotBalanceDrift: "automation.lot_balance_drift",
+  activityDue: "automation.activity_due",
 } as const);
 
 export type AutomationNoticeTemplate =
@@ -307,6 +308,42 @@ export function buildPvDeadlineDispatches(tenantId: string, notice: PvDeadlineNo
 }
 
 /**
+ * An open sales activity that is due today or overdue, told to the person who owns it (ADR-0565).
+ * Once per activity and due time: the due time is in the idempotency key, so an activity first
+ * announced as due today is not announced again when it becomes overdue, while one rescheduled is a
+ * new reminder. The correlation id carries the stage, the activity's id and its due day — never the
+ * subject, which is free text a person typed.
+ */
+export const ACTIVITY_DUE_STAGES = ["due_today", "overdue"] as const;
+export type ActivityDueStage = (typeof ACTIVITY_DUE_STAGES)[number];
+
+export interface ActivityDueNotice {
+  readonly stage: ActivityDueStage;
+  readonly activityId: string;
+  /** The activity's `due_at`, as stored. */
+  readonly dueAt: string;
+  /** The `meta.users` id of the person told. */
+  readonly ownerUserId: string;
+}
+
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/;
+
+export function buildActivityDueDispatch(tenantId: string, notice: ActivityDueNotice, now: string): DispatchInput {
+  if (!RECORD_ID.test(notice.activityId) || !RUN_ID.test(notice.ownerUserId) || !ISO_INSTANT.test(notice.dueAt)) {
+    throw new Error("an activity due notice needs a record id, an owner's user id and an ISO due time");
+  }
+  return baseDispatch({
+    tenantId,
+    templateId: AUTOMATION_NOTICE_TEMPLATES.activityDue,
+    idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.activityDue}:${notice.activityId}:${notice.dueAt}`,
+    correlationId: `${notice.stage}:${notice.activityId}:${notice.dueAt.slice(0, 10)}`,
+    audience: { kind: "specific_user", userId: notice.ownerUserId },
+    priority: notice.stage === "overdue" ? "high" : "normal",
+    queuedAt: now,
+  });
+}
+
+/**
  * A batch's stored stock disagreeing with the balance its movements derive (ADR-0549). The scheduled
  * reconciliation (`erp-pharma-lot-balance-reconciliation`) finds it and never repairs it, because which
  * figure is right is a judgement: a direct database edit, a lost write, or a path that moved stock with
@@ -505,6 +542,25 @@ export function automationNoticeContent(
       : {
           title: "Safety report submission due soon",
           detail: `A planned safety report submission is due by ${dueOn}. A second person must review the case before it is submitted.`,
+          href,
+        };
+  }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.activityDue) {
+    if (parts.length !== 3) return null;
+    const [stage, activityId, dueOn] = parts as [string, string, string];
+    if (!(ACTIVITY_DUE_STAGES as readonly string[]).includes(stage) || !RECORD_ID.test(activityId) || !DAY.test(dueOn)) {
+      return null;
+    }
+    const href = `/e/activities/${activityId}`;
+    return stage === "overdue"
+      ? {
+          title: "Activity overdue",
+          detail: `An activity you own was due on ${dueOn} and is still open. Complete it, reschedule it or cancel it.`,
+          href,
+        }
+      : {
+          title: "Activity due today",
+          detail: `An activity you own is due today (${dueOn}). Open it to log the outcome when it is done.`,
           href,
         };
   }

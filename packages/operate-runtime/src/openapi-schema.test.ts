@@ -238,9 +238,10 @@ describe("entitySchemas over the real erp-core pack", () => {
     // Account, two on InvoiceLine, two on TaxCode); 477 and 693 since ADR-0539's
     // `Invoice.debit_note_of`; 483 and 699 since ADR-0545 added the six ETA fields
     // (one on Account, three on InvoiceLine, two on TaxCode); 484 and 700 since ADR-0556's
-    // `Invoice.preceding_invoice_id`.
-    expect(own).toBe(484);
-    expect(resolved).toBe(700);
+    // `Invoice.preceding_invoice_id`; ADR-0565's Activity and the Lead's three conversion links take
+    // the rest.
+    expect(own).toBe(499);
+    expect(resolved).toBe(719);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });
@@ -254,7 +255,7 @@ describe("entitySchemas over the real erp-core pack", () => {
     expect(names).toContain("id");
   });
 
-  it("requires exactly the 149 required fields that carry no default, of 412 declared", () => {
+  it("requires exactly the required fields that carry no default, of those declared", () => {
     // The figure that separates a usable create schema from an unusable one: a naive
     // `field.required === true` read overstates a client's obligations by 2.84x, because
     // `validateBody` runs AFTER defaults are applied.
@@ -280,9 +281,11 @@ describe("entitySchemas over the real erp-core pack", () => {
     }
     // 395 and 139 until ADR-0504 added BankAccount and BankStatementLine.
     // 412 until ADR-0522's Item.expiry_tracked, which carries a default.
-    expect(declared).toBe(413);
+    // 418 since ADR-0565: Activity's `subject`, `kind`, `state` and the auditable pair.
+    expect(declared).toBe(418);
     expect(required).toBe(noDefault);
-    expect(required).toBe(149);
+    // 149 until ADR-0565: Activity's `subject` is the one new required field with no default.
+    expect(required).toBe(150);
   });
 
   it("names currency and due_date as required, which is the understating defect's exact members", () => {

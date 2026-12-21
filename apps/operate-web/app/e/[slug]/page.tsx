@@ -494,6 +494,15 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
             onReset={() => setVisibleColumns([...entity.listColumns])}
           />
           <button onClick={load} className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft">{tr("common.refresh")}</button>
+          {(entity.boards ?? []).map((b) => (
+            <Link
+              key={b.key}
+              href={`/e/${entity.slug}/board?view=${encodeURIComponent(b.key)}`}
+              className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft"
+            >
+              {tr("crm.openBoard", { label: b.label })}
+            </Link>
+          ))}
           <button
             onClick={() => void exportCsv()}
             disabled={exporting}

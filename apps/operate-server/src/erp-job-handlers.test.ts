@@ -115,14 +115,15 @@ function harness(
 }
 
 describe("erpJobCoverage", () => {
-  it("serves the five erp-core jobs whose work the shipped entities express, and names why for the other nine", () => {
+  it("serves the six erp-core jobs whose work the shipped entities express, and names why for the other nine", () => {
     const { coverage } = harness();
     // The pharma pack's ids (ADR-0533) are declared by `erp-pharma`, not by core.
     const core = (id: string): boolean => !id.startsWith("erp-pharma-");
     expect([...coverage.handled].sort()).toEqual(
       ERP_JOB_HANDLER_IDS.filter((id) => core(id) && ERP_JOB_SOURCE_ABSENCES[id] === undefined),
     );
-    expect(coverage.handled).toHaveLength(5);
+    // Five until ADR-0565 added the activity due reminder.
+    expect(coverage.handled).toHaveLength(6);
     expect(coverage.declined.map((d) => d.jobId).sort()).toEqual(
       [...Object.keys(ERP_JOB_ABSENCES), ...Object.keys(ERP_JOB_SOURCE_ABSENCES)].filter(core).sort(),
     );
@@ -150,7 +151,7 @@ describe("erpJobCoverage", () => {
     expect(coverage.handled).toEqual([]);
     expect(providers).toHaveLength(0);
     const roleRefusals = coverage.declined.filter((d) => /--job-actor-role/.test(d.reason));
-    expect(roleRefusals).toHaveLength(5);
+    expect(roleRefusals).toHaveLength(6);
   });
 
   it("declines a handler by name when a pack replaces the entity it needs", async () => {
@@ -360,6 +361,7 @@ describe("erpJobCoverage under --segregation-of-duties", () => {
   it("serves the jobs whose output a person approves, and says that a person cannot approve it", () => {
     const { coverage } = harness({ segregationOfDuties: true });
     expect([...coverage.handled].sort()).toEqual([
+      "erp-core-activity-due-reminder",
       "erp-core-inventory-reorder",
       "erp-core-overdue-invoice-reminder",
       "erp-core-sales-order-to-invoice",
@@ -1258,5 +1260,47 @@ describe("erp-core-fx-rate-refresh across sources and pegs (ADR-0529)", () => {
     expect(await h.run("erp-core-fx-rate-refresh")).toMatchObject({
       error: { code: "functional_currency_unquoted", message: expect.stringMatching(/no declared peg/) },
     });
+  });
+});
+
+// ── sales activities (ADR-0565) ──
+describe("the activity due reminder", () => {
+  const OWNER = "00000000-0000-4000-8000-0000000000c1";
+  const CREATOR = "00000000-0000-4000-8000-0000000000c2";
+
+  function recording() {
+    const sent: DispatchInput[] = [];
+    const keys = new Set<string>();
+    const notices: NoticeRecorder = {
+      record: async (d) => {
+        if (keys.has(d.idempotencyKey)) return false;
+        keys.add(d.idempotencyKey);
+        sent.push(d);
+        return true;
+      },
+    };
+    return { sent, notices };
+  }
+
+  it("tells each open activity's owner once when it falls due, and the creator when it names no owner", async () => {
+    const { sent, notices } = recording();
+    const h = harness({ notices });
+    await h.seed("Activity", { kind: "call", subject: "Call back", state: "open", due_at: "2026-03-01T15:00:00.000Z", owner_user_id: OWNER });
+    await h.seed("Activity", { kind: "task", subject: "Send quote", state: "open", due_at: "2026-02-27T09:00:00.000Z", created_by: CREATOR });
+    await h.seed("Activity", { kind: "task", subject: "Later", state: "open", due_at: "2026-03-05T09:00:00.000Z", owner_user_id: OWNER });
+    await h.seed("Activity", { kind: "task", subject: "Done", state: "done", due_at: "2026-02-20T09:00:00.000Z", owner_user_id: OWNER });
+    await h.seed("Activity", { kind: "note", subject: "No date", state: "open", owner_user_id: OWNER });
+    const first = await h.run("erp-core-activity-due-reminder");
+    expect(first).toMatchObject({ status: "completed" });
+    expect(sent.map((d) => [d.audienceJson, d.correlationId?.split(":")[0]])).toEqual(
+      expect.arrayContaining([
+        [{ kind: "specific_user", userId: OWNER }, "due_today"],
+        [{ kind: "specific_user", userId: CREATOR }, "overdue"],
+      ]),
+    );
+    expect(sent).toHaveLength(2);
+    for (const d of sent) expect(automationNoticeContent(d.templateId, d.correlationId, () => null)?.href).toMatch(/^\/e\/activities\//);
+    await h.run("erp-core-activity-due-reminder");
+    expect(sent).toHaveLength(2);
   });
 });
