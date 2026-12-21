@@ -389,6 +389,11 @@ services:
       # rest under a key derived per tenant. Here and never on argv. README "E-invoicing (Saudi
       # Arabia and the UAE)" has the onboarding steps.
       EINVOICE_SECRET: ${EINVOICE_SECRET:-}
+      # Outbound integrations (ADR-0567), read only when `--integrations` is on the command (it is
+      # not, by default): it seals each tenant's webhook signing secrets and Slack/Teams addresses at
+      # rest under a key derived per tenant. Here and never on argv. README "Webhooks, Slack and
+      # Microsoft Teams" has the steps.
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
       # Stripe, for the subscription gate and usage sync (ADR-0418, ADR-0448). Here and never as
       # `--stripe-api-key` / `--stripe-webhook-secret` on `command:` (argv is readable via ps).
       # STRIPE_WEBHOOK_SECRET mounts the webhook that writes meta.billing_subscriptions and gates

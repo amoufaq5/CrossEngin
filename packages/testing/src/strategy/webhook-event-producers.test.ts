@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 
 import { STORELESS_TABLES } from "./pg-storeless-tables.js";
 import {
+  DECLARED_PRODUCED_WEBHOOK_EVENTS,
   WEBHOOK_EVENT_DECLARATION_FILE,
+  WEBHOOK_EVENT_PRODUCER_STATEMENT,
   censusWebhookEventProducers,
   readDeclaredWebhookEvents,
   statedWebhookEventFigure,
@@ -94,20 +96,20 @@ describe("the real workspace", () => {
     expect(censusWebhookEventProducers(declared, asIfElsewhere).produced).toEqual(declared);
   });
 
-  it("the storeless declaration states the census, so the sentence cannot go stale silently", () => {
-    const endpoints = STORELESS_TABLES.find((d) => d.table === "meta.webhook_endpoints");
-    const stated = statedWebhookEventFigure(endpoints?.consequence ?? "");
-    expect(
-      stated,
-      "meta.webhook_endpoints' consequence must state the producer figure",
-    ).not.toBeNull();
+  it("the declared statement states the census, so the sentence cannot go stale silently", () => {
+    const stated = statedWebhookEventFigure(WEBHOOK_EVENT_PRODUCER_STATEMENT);
+    expect(stated, "WEBHOOK_EVENT_PRODUCER_STATEMENT must state the producer figure").not.toBeNull();
     // A producer landing, or a nineteenth event, fails here with the file that did it — update the
-    // consequence in pg-storeless-tables.ts to the new figure (and say which model the producer
-    // belongs to), rather than this assertion.
+    // statement in webhook-event-producers.ts to the new figure, rather than this assertion.
     const where = census.sites.map((s) => `${s.event} in ${s.file}`).join(", ");
     expect(
       { produced: census.produced.length, declared: declared.length },
       `census of WEBHOOK_EVENTS producer literals (${where === "" ? "none" : where})`,
     ).toEqual({ produced: stated?.produced, declared: stated?.declared });
+    expect(census.produced).toEqual(DECLARED_PRODUCED_WEBHOOK_EVENTS);
+  });
+
+  it("no storeless declaration still claims the outbound-webhook tables have no writer", () => {
+    expect(STORELESS_TABLES.filter((d) => d.table === "meta.webhook_endpoints" || d.table === "meta.webhook_deliveries")).toEqual([]);
   });
 });

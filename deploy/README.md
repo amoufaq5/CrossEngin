@@ -1320,6 +1320,65 @@ The secret and the keys:
 
 `einvoice submit-pending --tenant <id>` retries pending documents now, as the job would.
 
+## Webhooks, Slack and Microsoft Teams (ADR-0567)
+
+Off by default. With `--integrations` on the api command and `WEBHOOK_SECRET` set, a tenant
+administrator (any `--admin-role`) opens **Settings → Integrations** and connects the workspace to:
+
+- **a webhook** — any public `https` address. Each request is a JSON `POST` signed with the sdk's
+  header, `CrossEngin-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, beside
+  `CrossEngin-Event` and `CrossEngin-Delivery` (the delivery id, also the body's `id`, so a receiver
+  can drop a repeat). The signing secret is shown **once**, when the connection is saved or the secret
+  rotated. After a rotation the old secret keeps signing a second header,
+  `CrossEngin-Signature-Previous`, for 24 hours, so the receiver can be updated without missing a
+  delivery.
+- **a Slack channel** — paste the channel's incoming-webhook address (`https://hooks.slack.com/services/…`).
+- **a Microsoft Teams channel** — create a Workflows flow "when a Teams webhook request is received,
+  post to a channel" and paste its address (`*.logic.azure.com` or `*.powerplatform.com`; a legacy
+  `*.webhook.office.com` connector address works too). The message is an Adaptive Card.
+
+Slack and Teams addresses are credentials (anyone holding one can post into the channel), so they are
+sealed at rest like the signing secrets and never shown again; the page shows only the host.
+
+**What is sent.** An endpoint subscribes to events from two lists. *Records*: every
+`<entity>.<verb>` this deployment's manifest produces — `invoice.created`, `invoice.sent`,
+`payment.completed`, `salesorder.placed` and so on, one per transition target. *People*:
+`user.invited`, `user.activated` and `user.deactivated`, from a membership being granted, turned on
+or revoked. An event is queued in the **same transaction** as the write that caused it, so a write
+that is refused or rolled back sends nothing, and one that commits is sent exactly once per
+connection. A Slack or Teams message names the record by its number or name and links back to it
+(set `--console-url https://<your console>` for the link); it never carries a field the manifest
+classifies `pii`, `phi`, `regulated` or `commercial_sensitive`. A webhook body carries the record's
+other fields under `data.record`.
+
+**Delivery.** The drain (`--integrations-drain-ms`, default 5 s) sends due deliveries, retries a
+network error, a 408, a 429 or a 5xx after 1 s, 2 s, 4 s … and gives up after 8 attempts (shown as
+*Failed*, and *Send again* queues it once more). Any other 4xx fails at once. A redirect is never
+followed. The delivery log on the page shows every attempt's answer; *Send a test* queues a test
+message.
+
+**Addresses that are refused**, when saved and again before every delivery: anything not `https`,
+an address carrying a user name or password, a name that is not public (`localhost`, `*.internal`,
+a single label), and any address — written as a number or resolved from the name at the moment of
+connecting — that is private, loopback, link-local (including the cloud metadata service at
+`169.254.169.254`), carrier-grade NAT, multicast or reserved, in IPv4 or IPv6. The check runs at
+connection time, so a name that later resolves somewhere private is refused then.
+`--integrations-allow-loopback` admits `http` and loopback receivers for local development only;
+never pass it in production.
+
+Steps:
+
+1. Set `WEBHOOK_SECRET` in `deploy/.env` (32+ random bytes, e.g. `openssl rand -base64 48`).
+2. Add `--integrations` and `--console-url https://${DOMAIN}` to the api command, `docker compose up -d`.
+   The boot line `[integrations] outbound webhooks, Slack and Microsoft Teams on` confirms it; without
+   the secret the API refuses to start and names it.
+3. The API must be able to reach the receivers: open outbound `https` (443) from the VM if it is
+   firewalled.
+
+Changing `WEBHOOK_SECRET` makes every stored connection unopenable (deliveries then fail, naming the
+secret); remove and add each connection again. A tenant's connections and delivery log are erased with
+the tenant.
+
 ## Answering a subject access request (GDPR Articles 15 and 20)
 
 Erasure is not the only data-subject right with a route. `--subject-access-role <role>` mounts

@@ -276,6 +276,9 @@ importers:
       '@crossengin/residency-runtime-pg':
         specifier: workspace:*
         version: link:../../packages/residency-runtime-pg
+      '@crossengin/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       '@crossengin/sso':
         specifier: workspace:*
         version: link:../../packages/sso

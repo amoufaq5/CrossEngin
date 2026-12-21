@@ -1014,9 +1014,17 @@ describe("table column shapes", () => {
     expect(status?.check).toContain("'revoked'");
   });
 
-  it("META_WEBHOOK_ENDPOINTS enforces https:// URL prefix and unique endpoint_id", () => {
+  it("META_WEBHOOK_ENDPOINTS constrains the URL scheme, the kind and the endpoint id (ADR-0567)", () => {
     const url = META_WEBHOOK_ENDPOINTS.columns.find((c) => c.name === "url");
-    expect(url?.check).toContain("https://");
+    // http is admitted by the table for a loopback receiver under the development flag alone; the
+    // application refuses it otherwise, before the row is written.
+    expect(url?.check).toBe("url ~ '^https?://'");
+    const kind = META_WEBHOOK_ENDPOINTS.columns.find((c) => c.name === "kind");
+    expect(kind?.check).toBe("kind IN ('webhook', 'slack', 'teams')");
+    // An actor column is a record of the past, so it references nothing (ADR-0335).
+    const createdBy = META_WEBHOOK_ENDPOINTS.columns.find((c) => c.name === "created_by");
+    expect(createdBy?.type).toBe("TEXT");
+    expect(createdBy?.references).toBeUndefined();
     const eid = META_WEBHOOK_ENDPOINTS.columns.find((c) => c.name === "endpoint_id");
     expect(uniqueConstraintName(eid)).toBe("webhook_endpoints_endpoint_id_key");
   });
@@ -1027,6 +1035,11 @@ describe("table column shapes", () => {
     expect(status?.check).toContain("'delivered'");
     expect(status?.check).toContain("'retrying'");
     expect(status?.check).toContain("'dropped'");
+    // The outbox carries the body it will send, so a retry after a restart sends the same bytes.
+    const payload = META_WEBHOOK_DELIVERIES.columns.find((c) => c.name === "payload");
+    expect(payload?.notNull).toBe(true);
+    const attempt = META_WEBHOOK_DELIVERIES.columns.find((c) => c.name === "attempt");
+    expect(attempt?.check).toBe("attempt >= 0");
   });
 
   it("META_IDEMPOTENCY_RECORDS enforces (tenant_id, key) uniqueness", () => {

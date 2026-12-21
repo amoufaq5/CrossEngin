@@ -418,6 +418,14 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
           >{tr("common.agents")}</Link>
+          <Link
+            href="/admin/integrations"
+            className={`block rounded-lg px-3 py-1.5 text-sm transition ${
+              pathname === "/admin/integrations"
+                ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+            }`}
+          >{tr("integrations.title")}</Link>
           {/* No badge here any more. /setup renders review decisions and digests — its own
               content — and a count of every unread in-app notice was never a count of those. */}
           <Link

@@ -702,7 +702,8 @@ describe("the real workspace", () => {
     // failed here, naming the count, before anything else in the sweep noticed. 96: ADR-0490 added
     // `tenant_oidc_subjects.user_id` (a person's own sign-in link, cascading with them) and ADR-0487
     // dropped `files.uploaded_by`'s on ADR-0335's actor rule (an api-key upload names no person).
-    expect(byTarget.get("meta.users.id")).toBe(96);
+    // 95: ADR-0567 dropped `webhook_endpoints.created_by`'s on the same rule, when the table got a writer.
+    expect(byTarget.get("meta.users.id")).toBe(95);
     expect(byTarget.get("meta.sso_providers.id")).toBe(4);
     expect(catalog.every((t) => t.columns.every((c) => c.type !== null))).toBe(true);
     // A column-level `unique` is how this catalog marks a row's own business key; a table-level

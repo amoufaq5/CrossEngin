@@ -684,6 +684,16 @@ export interface ServeOptions {
   readonly trackTrace: boolean;
   readonly trackTraceRoles: readonly string[];
   readonly trackTraceDrainMs: number;
+  /**
+   * Outbound integrations (ADR-0567) ── begin. Webhooks, Slack and Microsoft Teams: record events and
+   * three user events queued in the write's own transaction, drained every `integrationsDrainMs`.
+   * Needs a Postgres store and `WEBHOOK_SECRET`. `integrationsAllowLoopback` admits http and loopback
+   * receivers — development only. `consoleUrl` is where Slack/Teams links point. ── end
+   */
+  readonly integrations: boolean;
+  readonly integrationsDrainMs: number;
+  readonly integrationsAllowLoopback: boolean;
+  readonly consoleUrl: string | null;
   /** Model override for the AI designer (defaults per provider). */
   readonly aiModel: string | null;
   /** Poll interval (ms) for cross-replica manifest-activation invalidation of the per-tenant gateway cache; null disables it (TTL-only). */
@@ -1159,6 +1169,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let trackTrace = false; // Drug track-and-trace (ADR-0543)
   const trackTraceRoles: string[] = []; // Drug track-and-trace (ADR-0543)
   let trackTraceDrainMs = 60_000; // Drug track-and-trace (ADR-0543)
+  let integrations = false; // Outbound integrations (ADR-0567)
+  let integrationsDrainMs = 5_000; // Outbound integrations (ADR-0567)
+  let integrationsAllowLoopback = false; // Outbound integrations (ADR-0567)
+  let consoleUrl: string | null = null; // Outbound integrations (ADR-0567)
   let aiModel: string | null = null;
   let manifestRefreshMs: number | null = null;
   let aiMaxUsdPerMonth: number | null = null;
@@ -1988,6 +2002,31 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       trackTraceDrainMs = n;
       i += consumed();
+    } else if (arg === "--integrations") {
+      integrations = true; // Outbound integrations (ADR-0567)
+    } else if (arg === "--integrations-allow-loopback") {
+      integrationsAllowLoopback = true; // Outbound integrations (ADR-0567)
+    } else if (arg === "--integrations-drain-ms" || arg.startsWith("--integrations-drain-ms=")) {
+      const raw = takeValue(arg, next, "--integrations-drain-ms"); // Outbound integrations (ADR-0567)
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1000 || n > 3_600_000) {
+        throw new CliUsageError(`invalid --integrations-drain-ms: ${raw} (1000..3600000)`);
+      }
+      integrationsDrainMs = n;
+      i += consumed();
+    } else if (arg === "--console-url" || arg.startsWith("--console-url=")) {
+      const raw = takeValue(arg, next, "--console-url"); // Outbound integrations (ADR-0567)
+      let parsed: URL | null = null;
+      try {
+        parsed = new URL(raw);
+      } catch {
+        parsed = null;
+      }
+      if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.search !== "" || parsed.hash !== "") {
+        throw new CliUsageError(`invalid --console-url: ${raw} (an http(s) URL with no query or fragment)`);
+      }
+      consoleUrl = raw.replace(/\/+$/, "");
+      i += consumed();
     } else if (arg === "--ai-model" || arg.startsWith("--ai-model=")) {
       aiModel = takeValue(arg, next, "--ai-model");
       i += consumed();
@@ -2578,6 +2617,12 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   // Drug track-and-trace (ADR-0543): its connections and outbox are tables.
   if (trackTrace && store === "memory") {
     throw new CliUsageError("--track-trace requires a Postgres store (--store pg or pg-columns)");
+  }
+  if (integrations && store === "memory") {
+    throw new CliUsageError("--integrations requires a Postgres store (--store pg or pg-columns)");
+  }
+  if (!integrations && integrationsAllowLoopback) {
+    throw new CliUsageError("--integrations-allow-loopback needs --integrations");
   }
   if (!trackTrace && trackTraceRoles.length > 0) {
     throw new CliUsageError("--track-trace-role needs --track-trace");
@@ -3595,6 +3640,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     trackTrace,
     trackTraceRoles: trackTraceRoles.length > 0 ? trackTraceRoles : ["qualified_person", "regulatory_affairs", "erp_admin"],
     trackTraceDrainMs,
+    integrations,
+    integrationsDrainMs,
+    integrationsAllowLoopback,
+    consoleUrl,
     aiModel,
     manifestRefreshMs,
     aiMaxUsdPerMonth,
@@ -4906,6 +4955,14 @@ Options:
   --track-trace-role <role>  May read the reporting outbox and queue a failed event again (repeatable;
                        default qualified_person, regulatory_affairs, erp_admin)
   --track-trace-drain-ms <ms>  How often due events are submitted (default 60000, 1000..86400000)
+  --integrations       Outbound integrations: signed webhooks, Slack and Microsoft Teams connections
+                       under Settings → Integrations (/v1/admin/integrations, --admin-role). Record
+                       events and user.invited/activated/deactivated are queued in the write's own
+                       transaction and delivered with retries. Needs a Postgres store and
+                       WEBHOOK_SECRET (ADR-0567)
+  --integrations-drain-ms <ms>  How often queued deliveries are sent (default 5000, 1000..3600000)
+  --integrations-allow-loopback  Development only: admit http and loopback receivers
+  --console-url <url>  The console's public URL, for links in Slack and Teams messages
   --region <id>        This instance's serving region (e.g. eu-central) — with --residency-file,
                        enables data-residency edge routing (redirect/deny by tenant home region)
   --residency-file <file>  Residency directory JSON ({tenants:[{tenantId, profile}]}) mapping each

@@ -761,3 +761,41 @@ export function deriveTrackTraceSealingKey(secret: Uint8Array, tenantId: string)
     ),
   );
 }
+
+/**
+ * The info string for the key a tenant's outbound integration secrets are sealed under at rest
+ * (ADR-0567): a webhook endpoint's HMAC signing secret (current and, during a rotation, previous) and a
+ * Slack or Microsoft Teams incoming-webhook URL, which is itself a bearer credential — anyone holding it
+ * can post into that channel. Its own label and its own deployment secret (`WEBHOOK_SECRET`) for
+ * `EINVOICE_SEALING_KEY_DERIVATION_INFO`'s reason: rotating an unrelated variable must not make every
+ * tenant's endpoints unreadable.
+ */
+export const WEBHOOK_SEALING_KEY_DERIVATION_INFO = "crossengin.webhook-sealing.v1";
+
+const WEBHOOK_SECRET_LABEL = "outbound integration secret (WEBHOOK_SECRET)";
+
+/**
+ * The same validation for the outbound integration deployment secret, naming its own variable.
+ *
+ * @throws ColumnSecretRefused `unreplaced_placeholder`, `too_short` or `too_uniform`.
+ */
+export function parseWebhookSecret(raw: string): Uint8Array {
+  const bytes = new TextEncoder().encode(raw);
+  refuseWeakSecret(bytes, WEBHOOK_SECRET_LABEL);
+  return bytes;
+}
+
+/** HKDF-SHA256(secret, salt = tenantId, info = `WEBHOOK_SEALING_KEY_DERIVATION_INFO`), tenant-salted. */
+export function deriveWebhookSealingKey(secret: Uint8Array, tenantId: string): Uint8Array {
+  refuseWeakSecret(secret, WEBHOOK_SECRET_LABEL);
+  requireDerivationArguments(tenantId, DEFAULT_KEY_GENERATION);
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      secret,
+      new TextEncoder().encode(tenantId),
+      new TextEncoder().encode(WEBHOOK_SEALING_KEY_DERIVATION_INFO),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}

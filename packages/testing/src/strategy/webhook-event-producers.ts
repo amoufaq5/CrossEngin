@@ -86,6 +86,23 @@ export function censusWebhookEventProducers(
 }
 
 /**
+ * The declared census (ADR-0567). The outbound-webhook tables have a writer since that ADR, so the
+ * sentence that used to live in their storeless declarations lives here: which of the declared
+ * platform events something produces, and why the rest are not. A producer landing, or a
+ * nineteenth event, fails the workspace test until this sentence is updated with it.
+ */
+export const WEBHOOK_EVENT_PRODUCER_STATEMENT =
+  "3 of the 18 declared WEBHOOK_EVENTS have a producer: user.invited, user.activated and user.deactivated, " +
+  "queued by outbound integrations (apps/operate-server, ADR-0567) in the transaction of the membership write " +
+  "that caused them. The other fifteen are events about the platform's own billing of a tenant, deployments, " +
+  "manifests, audit, the Architect and compliance that no route produces, so an endpoint may not subscribe to one. " +
+  "Record events (`invoice.sent`, `payment.completed`, …) are a second vocabulary — the kernel's entity-event " +
+  "grammar — and are not counted here.";
+
+/** The events {@link WEBHOOK_EVENT_PRODUCER_STATEMENT} names as produced, in declaration order. */
+export const DECLARED_PRODUCED_WEBHOOK_EVENTS: readonly string[] = ["user.invited", "user.activated", "user.deactivated"];
+
+/**
  * Reads the `<produced> of the <declared> declared WEBHOOK_EVENTS` figure out of a declared
  * consequence, so the census can be compared against the sentence rather than against a copy of it.
  * `null` when the sentence carries no such figure.
