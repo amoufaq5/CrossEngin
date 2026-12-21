@@ -3,6 +3,7 @@ import type { Handler, HandlerOutput } from "@crossengin/api-gateway-runtime";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 import { z } from "zod";
 
+import { careersWithdrawalPath } from "./careers-consent.js";
 import { refusalOf, writtenRecordId, type OperationDispatcher } from "./operation-dispatch.js";
 
 /**
@@ -17,19 +18,37 @@ import { refusalOf, writtenRecordId, type OperationDispatcher } from "./operatio
  *   links the two. The employee is the caller's own `employee.create`, so a recruiter without HR's
  *   grant is refused it and nothing is hired.
  * - **careers** answers the workspace's careers link, so the console can offer "copy apply link".
+ * - **withdrawal link** answers the signed link an applicant follows to take back their consent and
+ *   have their details anonymised (ADR-0570), so a recruiter can send it to somebody who asked by
+ *   other means. Answered to exactly who may read the candidate.
  */
 
 export const RECRUITING_OPERATIONS = {
   override: "recruiting.applications.override",
   hire: "recruiting.applications.hire",
   careers: "recruiting.careers",
+  withdrawalLink: "recruiting.candidates.withdrawal_link",
 } as const;
+
+/** Why no withdrawal link can be given for a candidate; each has a sentence in the console. */
+export const WITHDRAWAL_LINK_UNAVAILABLE = [
+  "careers_not_served",
+  "links_not_signed",
+  "workspace_has_no_slug",
+  "candidate_anonymised",
+] as const;
+export type WithdrawalLinkUnavailable = (typeof WITHDRAWAL_LINK_UNAVAILABLE)[number];
 
 export interface RecruitingCareersWiring {
   /** The workspace's slug, or null when it cannot be read. */
   readonly resolveSlug: (tenantId: string) => Promise<string | null>;
   /** Whether this deployment serves the public careers page at all (`--careers`). */
   readonly served: boolean;
+  /**
+   * Signs a consent-withdrawal token for one tenant's candidate (ADR-0570), or null when this
+   * deployment holds no credential pepper to sign with — then no link can be given and none verified.
+   */
+  readonly withdrawalToken: ((tenantId: string, candidateId: string) => string) | null;
 }
 
 export interface RecruitingRoutesWiring {
@@ -231,6 +250,27 @@ export function buildRecruitingRoutes(wiring: RecruitingRoutesWiring, dispatcher
     });
   };
 
+  const withdrawalLink: Handler = async (input) => {
+    const c = callerOf(input.principal);
+    if ("kind" in c) return c;
+    const id = input.params["id"];
+    if (id === undefined) return json(400, { error: "invalid_request", detail: "the candidate id is missing" });
+    // The caller's own read: a link is given to exactly who may read the candidate, and a candidate
+    // they may not see answers what `candidate.read` answers them.
+    const candidate = (await dispatchAs(c, input.request.id, "candidate.read", { id }, null)).body as Rec;
+    const unavailable = (reason: WithdrawalLinkUnavailable): HandlerOutput => json(200, { path: null, unavailable: reason });
+    if (wiring.careers === undefined || !wiring.careers.served) return unavailable("careers_not_served");
+    if (wiring.careers.withdrawalToken === null) return unavailable("links_not_signed");
+    if (str(candidate, "pool_status") === "anonymised") return unavailable("candidate_anonymised");
+    const slug = await wiring.careers.resolveSlug(c.tenantId);
+    if (slug === null) return unavailable("workspace_has_no_slug");
+    const token = wiring.careers.withdrawalToken(c.tenantId, id);
+    return json(200, {
+      path: careersWithdrawalPath(slug, id, token),
+      unavailable: null,
+    });
+  };
+
   const guarded =
     (fn: Handler): Handler =>
     async (input) => {
@@ -253,5 +293,9 @@ export function buildRecruitingRoutes(wiring: RecruitingRoutesWiring, dispatcher
       handler: guarded(hire),
     },
     { route: route(O.careers, "GET", ["v1", "recruiting", "careers"]), handler: guarded(careers) },
+    {
+      route: route(O.withdrawalLink, "GET", ["v1", "recruiting", "candidates", { param: "id" }, "withdrawal-link"]),
+      handler: guarded(withdrawalLink),
+    },
   ];
 }

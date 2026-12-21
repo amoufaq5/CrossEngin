@@ -1,6 +1,7 @@
 import { InMemoryEntityStore, InMemorySettingsStore } from "@crossengin/operate-runtime";
 import { describe, expect, it } from "vitest";
 
+import { signConsentWithdrawalToken, verifyConsentWithdrawalToken } from "./careers-consent.js";
 import type { RawHttpRequest } from "./http.js";
 import { loadBuiltinPack } from "./manifest-source.js";
 import { parseApiKeySpec } from "./principals.js";
@@ -12,7 +13,9 @@ const RECRUITER = "00000000-0000-4000-8000-0000000000c2";
 const VIEWER = "00000000-0000-4000-8000-0000000000c3";
 const NOW = new Date("2026-12-13T10:00:00.000Z");
 
-async function harness(careers?: { served: boolean; slug: string | null }) {
+const RING = { version: 1, pepper: "pepper-for-recruiting-route-tests-0123456789", retired: new Map<number, string>() };
+
+async function harness(careers?: { served: boolean; slug: string | null; signs?: boolean }) {
   const manifest = await loadBuiltinPack("erp-core");
   const store = new InMemoryEntityStore();
   const settings = new InMemorySettingsStore();
@@ -28,7 +31,16 @@ async function harness(careers?: { served: boolean; slug: string | null }) {
       parseApiKeySpec(`key-viewer:erp_viewer:${TENANT}:${VIEWER}`),
     ],
     ...(careers !== undefined
-      ? { recruitingCareers: { served: careers.served, resolveSlug: async () => careers.slug } }
+      ? {
+          recruitingCareers: {
+            served: careers.served,
+            resolveSlug: async () => careers.slug,
+            withdrawalToken:
+              careers.signs === false
+                ? null
+                : (tenantId: string, candidateId: string) => signConsentWithdrawalToken(RING, tenantId, candidateId),
+          },
+        }
       : {}),
     now: () => NOW,
   });
@@ -227,5 +239,51 @@ describe("the careers link", () => {
     });
     const off = await harness();
     expect((await send(off.server, "GET", "/v1/recruiting/careers", "key-rec")).json).toMatchObject({ served: false, slug: null });
+  });
+});
+
+describe("a candidate's withdrawal link (ADR-0570)", () => {
+  async function candidate(h: Awaited<ReturnType<typeof harness>>): Promise<string> {
+    const c = await send(h.server, "POST", "/v1/candidates", "key-rec", { given_name: "Mona", family_name: "Saleh", email: "m@example.com" });
+    expect(c.status).toBe(201);
+    return String(c.json["id"]);
+  }
+
+  it("answers a signed path the public route will honour, to who may read the candidate", async () => {
+    const h = await harness({ served: true, slug: "acme" });
+    const id = await candidate(h);
+    const res = await send(h.server, "GET", `/v1/recruiting/candidates/${id}/withdrawal-link`, "key-rec");
+    expect(res).toMatchObject({ status: 200, json: { unavailable: null } });
+    const path = String(res.json["path"]);
+    expect(path.startsWith(`/careers/acme/withdraw?c=${id}&t=`)).toBe(true);
+    const token = decodeURIComponent(path.split("&t=")[1] ?? "");
+    expect(verifyConsentWithdrawalToken(RING, TENANT, id, token)).toBe(true);
+    // A viewer may not read candidates, so no link.
+    expect((await send(h.server, "GET", `/v1/recruiting/candidates/${id}/withdrawal-link`, "key-viewer")).status).toBe(403);
+  });
+
+  it("says why there is no link, rather than giving one that cannot work", async () => {
+    const off = await harness({ served: false, slug: "acme" });
+    const a = await candidate(off);
+    expect((await send(off.server, "GET", `/v1/recruiting/candidates/${a}/withdrawal-link`, "key-rec")).json).toEqual({
+      path: null,
+      unavailable: "careers_not_served",
+    });
+    const unsigned = await harness({ served: true, slug: "acme", signs: false });
+    const b = await candidate(unsigned);
+    expect((await send(unsigned.server, "GET", `/v1/recruiting/candidates/${b}/withdrawal-link`, "key-rec")).json["unavailable"]).toBe(
+      "links_not_signed",
+    );
+    const noSlug = await harness({ served: true, slug: null });
+    const c = await candidate(noSlug);
+    expect((await send(noSlug.server, "GET", `/v1/recruiting/candidates/${c}/withdrawal-link`, "key-rec")).json["unavailable"]).toBe(
+      "workspace_has_no_slug",
+    );
+    const done = await harness({ served: true, slug: "acme" });
+    const d = await candidate(done);
+    expect((await send(done.server, "POST", `/v1/candidates/${d}/anonymise`, "key-rec", {})).status).toBe(200);
+    expect((await send(done.server, "GET", `/v1/recruiting/candidates/${d}/withdrawal-link`, "key-rec")).json["unavailable"]).toBe(
+      "candidate_anonymised",
+    );
   });
 });

@@ -31,6 +31,7 @@ export const OUT_OF_REGISTRY_SURFACE_KINDS = [
   "oidc_callback",
   "careers_listing",
   "careers_application",
+  "careers_consent_withdrawal",
 ] as const;
 export type OutOfRegistrySurfaceKind = (typeof OUT_OF_REGISTRY_SURFACE_KINDS)[number];
 
@@ -207,6 +208,20 @@ export const OUT_OF_REGISTRY_SURFACES: Readonly<
     note:
       "Public and unauthenticated: `{slug}/jobs/{jobId}/applications`. A new application, a returning " +
       "applicant and a honeypot hit answer one 202, so it is not an oracle for who has applied.",
+  },
+  careers_consent_withdrawal: {
+    methods: ["POST"],
+    path: CAREERS_PATH_PREFIX,
+    pathKind: "prefix",
+    mountedBy: "--careers",
+    mountSymbol: "buildCareersIntake",
+    describable: true,
+    note:
+      "Public and unauthenticated (ADR-0570): `{slug}/consent-withdrawals` takes `{candidateId, token}` " +
+      "from the signed link an applicant was given and anonymises that candidate. Every parseable " +
+      "request answers one 202 — a valid link, a forged one, a candidate already anonymised — so it " +
+      "is not an oracle for who has applied; only a valid link can reach the 503 for a workspace that " +
+      "cannot be written. Not gated on the careers page being published.",
   },
 };
 

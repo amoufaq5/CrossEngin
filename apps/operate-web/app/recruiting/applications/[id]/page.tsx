@@ -18,6 +18,7 @@ import {
   candidateName,
   CHECK_LABEL_KEY,
   FIT_LABEL_KEY,
+  fetchWithdrawalLink,
   hireApplication,
   INTERVIEW_SLUG,
   isApplicationStage,
@@ -30,6 +31,7 @@ import {
   transitionBetween,
   type ApplicationStage,
   type FitResult,
+  withdrawalLinkUnavailableSentence,
 } from "@/lib/recruiting";
 import { requestFailureSentence } from "@/lib/request-failure";
 import { entityBySlug, enumLabel, useSchema } from "@/lib/schema";
@@ -69,6 +71,8 @@ export default function ApplicationPage({ params }: { params: Promise<{ id: stri
   const [hired, setHired] = useState<string | null>(null);
   const [interviewAt, setInterviewAt] = useState("");
   const [interviewMode, setInterviewMode] = useState("video");
+  const [withdrawalConfirmed, setWithdrawalConfirmed] = useState(false);
+  const [linkNote, setLinkNote] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -132,6 +136,35 @@ export default function ApplicationPage({ params }: { params: Promise<{ id: stri
       setRefusal({ err, operation: `POST /v1/recruiting/applications/${id}/hire` });
     } finally {
       setBusy(false);
+    }
+  }
+
+  const candidateId = text(app, "candidate_id");
+  const poolStatus = text(candidate, "pool_status");
+
+  // A withdrawal asked for by phone, letter or in person is the candidate's own `anonymise`, made by
+  // the recruiter recording it: the same effect the expiry job and the applicant's link run.
+  async function onRecordWithdrawal(e: FormEvent): Promise<void> {
+    e.preventDefault();
+    if (candidateId === "" || !withdrawalConfirmed) return;
+    await run(`POST /v1/${CANDIDATE_SLUG}/${candidateId}/anonymise`, () => runTransition(CANDIDATE_SLUG, candidateId, "anonymise"));
+    setWithdrawalConfirmed(false);
+  }
+
+  async function onCopyWithdrawalLink(): Promise<void> {
+    setLinkNote(null);
+    setRefusal(null);
+    try {
+      const link = await fetchWithdrawalLink(candidateId);
+      if (link === null) return;
+      if (link.kind === "unavailable") {
+        setLinkNote(withdrawalLinkUnavailableSentence(link.reason));
+        return;
+      }
+      await navigator.clipboard.writeText(`${window.location.origin}${link.path}`);
+      setLinkNote(tr("recruiting.withdrawalLinkCopied"));
+    } catch (err: unknown) {
+      setRefusal({ err, operation: `GET /v1/recruiting/candidates/${candidateId}/withdrawal-link` });
     }
   }
 
@@ -286,6 +319,38 @@ export default function ApplicationPage({ params }: { params: Promise<{ id: stri
             )}
           </section>
         </div>
+
+        {candidate !== null && (
+          <section className="space-y-3 rounded-xl border border-line bg-white p-4 text-sm">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-ink-faint">{tr("recruiting.consentWithdrawal")}</h2>
+            {poolStatus === "anonymised" ? (
+              <p className="text-ink-muted">{tr("recruiting.candidateAnonymised")}</p>
+            ) : (
+              <>
+                {poolStatus === "hired" ? (
+                  <p className="text-ink-muted">{tr("recruiting.withdrawalHiredNote")}</p>
+                ) : (
+                  <form onSubmit={(e) => void onRecordWithdrawal(e)} className="space-y-2">
+                    <p className="text-ink-muted">{tr("recruiting.consentWithdrawalIntro")}</p>
+                    <label className="flex items-start gap-2">
+                      <input type="checkbox" checked={withdrawalConfirmed} onChange={(e) => setWithdrawalConfirmed(e.target.checked)} className="mt-1" />
+                      <span>{tr("recruiting.confirmWithdrawal")}</span>
+                    </label>
+                    <button type="submit" disabled={busy || !withdrawalConfirmed} className="rounded-lg border border-brand-300 px-3 py-1.5 font-medium text-brand-700 disabled:opacity-50">
+                      {tr("recruiting.recordWithdrawal")}
+                    </button>
+                  </form>
+                )}
+                <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                  <button type="button" disabled={busy} onClick={() => void onCopyWithdrawalLink()} className="rounded-lg border border-line px-3 py-1.5 font-medium disabled:opacity-50">
+                    {tr("recruiting.copyWithdrawalLink")}
+                  </button>
+                  {linkNote !== null && <span className="text-xs text-ink-muted">{linkNote}</span>}
+                </div>
+              </>
+            )}
+          </section>
+        )}
 
         <section className="space-y-3 rounded-xl border border-line bg-white p-4 text-sm">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-ink-faint">{tr("recruiting.interviews")}</h2>

@@ -854,6 +854,10 @@ services:
       - sales_manager
       - --read-state-role
       - sales_rep
+      # And the recruiter (ADR-0570): an application through a company's public careers page tells the
+      # holders of `recruiter` once, in their inbox.
+      - --read-state-role
+      - recruiter
       # Enforce `meta.tenants.status` on every request: a suspended, archived or pending_deletion
       # tenant is read-only and a deleted one is refused. `/v1/platform` routes are exempt, because
       # the gate answers for the tenant a request ACTS ON and a platform route acts on the

@@ -436,3 +436,100 @@ export async function fileAsBase64(file: File): Promise<string> {
   for (let i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   return btoa(binary);
 }
+
+// ---- taking back consent (ADR-0570) ----------------------------------------------------------------
+
+/** Why the server could give no withdrawal link, each with a sentence below. */
+export const WITHDRAWAL_LINK_UNAVAILABLE = [
+  "careers_not_served",
+  "links_not_signed",
+  "workspace_has_no_slug",
+  "candidate_anonymised",
+] as const;
+export type WithdrawalLinkUnavailable = (typeof WITHDRAWAL_LINK_UNAVAILABLE)[number];
+
+const WITHDRAWAL_LINK_UNAVAILABLE_KEY: Readonly<Record<WithdrawalLinkUnavailable, MessageKey>> = {
+  careers_not_served: "recruiting.withdrawalLinkCareersNotServed",
+  links_not_signed: "recruiting.withdrawalLinkNotSigned",
+  workspace_has_no_slug: "recruiting.withdrawalLinkNoSlug",
+  candidate_anonymised: "recruiting.withdrawalLinkAnonymised",
+};
+
+export function withdrawalLinkUnavailableSentence(reason: WithdrawalLinkUnavailable): string {
+  return tr(WITHDRAWAL_LINK_UNAVAILABLE_KEY[reason]);
+}
+
+export type WithdrawalLink =
+  | { readonly kind: "link"; readonly path: string }
+  | { readonly kind: "unavailable"; readonly reason: WithdrawalLinkUnavailable };
+
+/** The signed link a candidate follows to take back their consent, or why there is none. */
+export async function fetchWithdrawalLink(candidateId: string): Promise<WithdrawalLink | null> {
+  const res = await fetch(`/api/v1/recruiting/candidates/${encodeURIComponent(candidateId)}/withdrawal-link`, {
+    headers: { accept: "application/json" },
+  });
+  if (handleUnauthorized(res)) return null;
+  if (!res.ok) return readError(res);
+  const body = (await res.json()) as Record<string, unknown>;
+  if (typeof body["path"] === "string") return { kind: "link", path: body["path"] };
+  const reason = body["unavailable"];
+  return (WITHDRAWAL_LINK_UNAVAILABLE as readonly unknown[]).includes(reason)
+    ? { kind: "unavailable", reason: reason as WithdrawalLinkUnavailable }
+    : null;
+}
+
+/**
+ * What a withdrawal link carries, read from the page's query string: a candidate's record id and the
+ * signed token. `null` when either is missing or not the shape the server signs, so the page says the
+ * link is incomplete rather than posting something the server will refuse.
+ */
+export function withdrawalLinkParams(search: URLSearchParams): { readonly candidateId: string; readonly token: string } | null {
+  const candidateId = search.get("c") ?? "";
+  const token = search.get("t") ?? "";
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(candidateId) || !/^[1-9][0-9]{0,5}\.[A-Za-z0-9_-]{43}$/.test(token)) return null;
+  return { candidateId, token };
+}
+
+/** Sends a withdrawal. The server answers one "received" whether or not the link named anybody. */
+export async function submitConsentWithdrawal(slug: string, candidateId: string, token: string): Promise<SubmissionOutcome> {
+  let res: Response;
+  try {
+    res = await fetch(careersApi(`${encodeURIComponent(slug)}/consent-withdrawals`), {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ candidateId, token }),
+    });
+  } catch {
+    return { kind: "refused", code: "upstream_unreachable", fields: [], retryAfter: null };
+  }
+  if (res.status === 202) return { kind: "received" };
+  let doc: Record<string, unknown> = {};
+  try {
+    doc = (await res.json()) as Record<string, unknown>;
+  } catch {
+    doc = {};
+  }
+  const retry = Number(res.headers.get("retry-after"));
+  return {
+    kind: "refused",
+    code: typeof doc["error"] === "string" ? doc["error"] : res.status === 429 ? "too_many_requests" : "unknown",
+    fields: [],
+    retryAfter: Number.isFinite(retry) && retry > 0 ? retry : null,
+  };
+}
+
+/** The sentence an applicant reads when a withdrawal was not taken, in their language. */
+export function withdrawalMessage(code: string): string {
+  switch (code) {
+    case "invalid_request":
+      return tr("careers.withdrawIncomplete");
+    case "too_many_requests":
+      return tr("careers.withdrawTooMany");
+    case "careers_withdrawal_unavailable":
+      return tr("careers.withdrawUnavailable");
+    case "cross_site_request":
+      return tr("careers.crossSite");
+    default:
+      return tr("careers.withdrawTryAgain");
+  }
+}

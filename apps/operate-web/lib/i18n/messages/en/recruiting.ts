@@ -126,4 +126,20 @@ export const recruiting = {
   "recruiting.hireDate": "Start date",
   "recruiting.hireAndCreateEmployee": "Hire and create employee",
   "recruiting.openEmployee": "Open the employee record",
+  "recruiting.consentWithdrawal": "Consent",
+  "recruiting.consentWithdrawalIntro":
+    "If this person asked, by any means, to have their details removed, record it here: their contact details, CV and answers are anonymised on every application, and this cannot be undone.",
+  "recruiting.confirmWithdrawal": "This person asked for their details to be removed.",
+  "recruiting.recordWithdrawal": "Record withdrawal and anonymise",
+  "recruiting.withdrawalHiredNote":
+    "This person was hired, so their application is kept as the record of the hire. A withdrawal they make through their link stops them being kept for other roles.",
+  "recruiting.candidateAnonymised": "This person's details were anonymised.",
+  "recruiting.copyWithdrawalLink": "Copy their withdrawal link",
+  "recruiting.withdrawalLinkCopied": "Withdrawal link copied. Send it only to this person.",
+  "recruiting.withdrawalLinkCareersNotServed":
+    "This server does not serve the careers pages, so no withdrawal link can be given.",
+  "recruiting.withdrawalLinkNotSigned":
+    "This server has no credential pepper to sign withdrawal links with, so none can be given.",
+  "recruiting.withdrawalLinkNoSlug": "This workspace has no careers address, so no withdrawal link can be given.",
+  "recruiting.withdrawalLinkAnonymised": "This person's details are already anonymised.",
 } as const;

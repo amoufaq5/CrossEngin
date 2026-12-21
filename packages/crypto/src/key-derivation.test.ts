@@ -6,6 +6,8 @@ import { AEAD_KEY_BYTES } from "./aead.js";
 import { sha256 } from "./hashing.js";
 import {
   ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO,
+  CAREERS_CONSENT_WITHDRAWAL_DERIVATION_INFO,
+  deriveCareersConsentWithdrawalKey,
   SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO,
   deriveSubjectAccessIdentifierKey,
   COLUMN_KEY_BYTES,
@@ -997,5 +999,45 @@ describe("outbound integration sealing derivation (ADR-0567)", () => {
 
   it("refuses a weak secret by its own variable's name", () => {
     expect(() => parseWebhookSecret("short")).toThrow(/WEBHOOK_SECRET.*too_short/);
+  });
+});
+
+describe("deriveCareersConsentWithdrawalKey (ADR-0570)", () => {
+  const PEPPER = parseCredentialPepper("pepper-for-withdrawal-links-0123456789abcdef");
+  const TENANT_A = "01890a5d-ac96-774b-bcce-b302099a8057";
+  const TENANT_B = "01890a5d-ac96-774b-bcce-b302099a8058";
+
+  it("pins the info string, distinct from the pepper's other labels", () => {
+    expect(CAREERS_CONSENT_WITHDRAWAL_DERIVATION_INFO).toBe("crossengin.careers.consent-withdrawal.v1");
+    expect(
+      new Set([
+        CAREERS_CONSENT_WITHDRAWAL_DERIVATION_INFO,
+        SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO,
+        ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO,
+      ]).size,
+    ).toBe(3);
+  });
+
+  it("is HKDF-SHA256 over the pepper salted by the tenant, computed independently", () => {
+    const expected = new Uint8Array(
+      hkdfSync(
+        "sha256",
+        PEPPER,
+        new TextEncoder().encode(TENANT_A),
+        new TextEncoder().encode(CAREERS_CONSENT_WITHDRAWAL_DERIVATION_INFO),
+        AEAD_KEY_BYTES,
+      ),
+    );
+    expect(deriveCareersConsentWithdrawalKey(PEPPER, TENANT_A)).toEqual(expected);
+  });
+
+  it("differs per tenant and from the subject-access key over the same pepper and tenant", () => {
+    expect(deriveCareersConsentWithdrawalKey(PEPPER, TENANT_A)).not.toEqual(deriveCareersConsentWithdrawalKey(PEPPER, TENANT_B));
+    expect(deriveCareersConsentWithdrawalKey(PEPPER, TENANT_A)).not.toEqual(deriveSubjectAccessIdentifierKey(PEPPER, TENANT_A));
+  });
+
+  it("refuses a weak pepper and an empty tenant", () => {
+    expect(() => deriveCareersConsentWithdrawalKey(new TextEncoder().encode("short"), TENANT_A)).toThrow(ColumnSecretRefused);
+    expect(() => deriveCareersConsentWithdrawalKey(PEPPER, "")).toThrow();
   });
 });

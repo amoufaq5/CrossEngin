@@ -61,4 +61,19 @@ export const careers: TranslationOf<typeof en> = {
   "careers.tooLarge": "الطلب كبير جدًا. استخدم ملف سيرة ذاتية أصغر.",
   "careers.cvNotAccepted": "لا تقبل هذه الصفحة ملفات السيرة الذاتية. الصق سيرتك الذاتية نصًا بدلًا من ذلك.",
   "careers.crossSite": "لا يمكن إرسال هذا النموذج إلا من هذه الصفحة.",
+  "careers.withdrawTitle": "سحب موافقتك",
+  "careers.withdrawIntro":
+    "تقدّمت إلى وظيفة لدى هذه الشركة. إن لم تعد ترغب في أن تحتفظ ببياناتك أو تنظر فيها، يمكنك سحب موافقتك هنا.",
+  "careers.withdrawWhatHappens":
+    "يُحذف اسمك وبيانات التواصل وسيرتك الذاتية وإجاباتك من سجلات الشركة، بما في ذلك أي طلب لا يزال قيد النظر. لا يمكن التراجع عن ذلك. إن كنت قد عُيّنت، يبقى سجل توظيفك ولن يُحتفظ ببياناتك لوظائف أخرى.",
+  "careers.withdrawConfirm": "أفهم ذلك، وأريد حذف بياناتي.",
+  "careers.withdrawSubmit": "اسحب موافقتي",
+  "careers.withdrawSending": "جارٍ الإرسال…",
+  "careers.withdrawDone": "استُلم طلبك.",
+  "careers.withdrawDoneDetail": "إن كان هذا الرابط قد أُرسل إليك، فقد حُذفت بياناتك. لا يلزمك فعل شيء آخر.",
+  "careers.withdrawLinkIncomplete": "هذا الرابط ناقص. افتحه مجددًا من الرسالة التي وصل فيها، أو راسل الشركة.",
+  "careers.withdrawIncomplete": "الرابط ناقص. افتحه مجددًا من الرسالة التي وصل فيها.",
+  "careers.withdrawTooMany": "تصل طلبات كثيرة الآن. حاول مجددًا بعد دقيقة.",
+  "careers.withdrawUnavailable": "لا يستطيع هذا الخادم التحقق من روابط السحب. راسل الشركة واطلب منها حذف بياناتك.",
+  "careers.withdrawTryAgain": "تعذّر استلام طلبك الآن. حاول لاحقًا، أو راسل الشركة.",
 };

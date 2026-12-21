@@ -242,6 +242,8 @@ describe("the producer map against the workspace", () => {
     "apps/operate-server/src/automation-notices.ts": "originates",
     // ADR-0566: an @mention in team chat is an in_app notice to one person.
     "apps/operate-server/src/team-chat-model.ts": "originates",
+    // ADR-0570: a new careers application is an in_app notice to the recruiters.
+    "apps/operate-server/src/recruiting-notices.ts": "originates",
     "apps/operate-server/src/digest-assembly.ts": "inherits",
   };
   const audienceFiles = sources.filter((f) =>

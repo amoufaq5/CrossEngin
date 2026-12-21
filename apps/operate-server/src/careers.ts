@@ -44,7 +44,20 @@ export const CAREERS_MAX_BODY_BYTES = 64 * 1024;
 export const CAREERS_MAX_CV_BYTES = 2 * 1024 * 1024;
 /** The body cap when a CV may ride in it: the base64 of the CV plus the rest. */
 export const CAREERS_MAX_BODY_BYTES_WITH_CV = Math.ceil((CAREERS_MAX_CV_BYTES * 4) / 3) + CAREERS_MAX_BODY_BYTES;
+/**
+ * The process-wide ceiling on public submissions a minute — applications and consent withdrawals
+ * together. It bounds the server's write load; it is not what keeps one company's flood from
+ * refusing another's applicants, which is the per-company window below (ADR-0570).
+ */
 export const CAREERS_SUBMISSIONS_PER_MINUTE = 60;
+/**
+ * The most public submissions one company's page takes a minute. A third of the ceiling, so a flood
+ * aimed at one company leaves two thirds of the ceiling to every other; the ceiling still binds when
+ * three or more companies are flooded at once, which is the price of keeping one.
+ */
+export const CAREERS_SUBMISSIONS_PER_MINUTE_PER_COMPANY = 20;
+/** The most companies the per-company window remembers at once; see `CompanySubmissionWindows`. */
+export const CAREERS_COMPANY_WINDOWS_MAX = 10_000;
 /** Most open jobs a listing shows; a careers page is not a search engine. */
 export const CAREERS_LISTING_LIMIT = 200;
 export const CAREERS_CV_CONTENT_TYPES: readonly string[] = [
@@ -60,6 +73,79 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export interface CareersTenant {
   readonly tenantId: string;
   readonly name: string;
+  /**
+   * Whether the workspace is active. Required: the job pages answer only an active workspace, while
+   * a consent withdrawal must be heard for a workspace whatever its state (ADR-0570) — an applicant
+   * does not stop being owed their withdrawal because the company was suspended.
+   */
+  readonly active: boolean;
+}
+
+/**
+ * One window per company slug, so a flood of one company's page is refused at that company and not
+ * at every company (ADR-0570). Keyed by the **slug in the path**, before the slug is resolved: keying
+ * by tenant would cost a database read per flooded request, and an unknown slug counting the same as
+ * a known one keeps the limit from being an oracle for which slugs exist.
+ *
+ * Bounded: a window is only remembered once the process ceiling has also admitted its request, so a
+ * flood of invented slugs adds at most the ceiling's worth of entries a minute, and entries whose
+ * minute has passed are dropped before the map may grow past `maxKeys`. Past it even then, the
+ * request is refused rather than the map grown — the ceiling would have been exhausted anyway.
+ */
+export class CompanySubmissionWindows {
+  private readonly windows = new Map<string, { start: number; count: number }>();
+
+  constructor(
+    private readonly limit: number,
+    private readonly windowMs = 60_000,
+    private readonly maxKeys = CAREERS_COMPANY_WINDOWS_MAX,
+  ) {}
+
+  /** `null` when the company may take one more now, else the seconds until its window rolls. */
+  peek(key: string, nowMs: number): number | null {
+    const w = this.windows.get(key);
+    if (w === undefined || nowMs - w.start >= this.windowMs || w.count < this.limit) return null;
+    return Math.max(1, Math.ceil((w.start + this.windowMs - nowMs) / 1000));
+  }
+
+  /** Counts one admitted submission; `false` when the map is full and the request must be refused. */
+  commit(key: string, nowMs: number): boolean {
+    const w = this.windows.get(key);
+    if (w !== undefined && nowMs - w.start < this.windowMs) {
+      w.count += 1;
+      return true;
+    }
+    if (w === undefined && this.windows.size >= this.maxKeys) {
+      for (const [k, v] of this.windows) if (nowMs - v.start >= this.windowMs) this.windows.delete(k);
+      if (this.windows.size >= this.maxKeys) return false;
+    }
+    this.windows.set(key, { start: nowMs, count: 1 });
+    return true;
+  }
+
+  /** How many companies are remembered now; for tests and the boot line. */
+  get size(): number {
+    return this.windows.size;
+  }
+}
+
+/** What the intake's own write is doing, which the audit row names (`intake:<operation>`). */
+export type CareersIntakeOperation = "job_application" | "consent_withdrawal";
+
+/** A new application the public page wrote, for the recruiters' notice (ADR-0570). */
+export interface CareersApplicationReceived {
+  readonly tenantId: string;
+  readonly applicationId: string;
+  readonly openingId: string;
+  readonly openingTitle: string | null;
+}
+
+/**
+ * The consent-withdrawal link's half of the intake (ADR-0570). `null` when this deployment cannot
+ * verify a link — it has no credential pepper — and then the withdrawal route answers 503.
+ */
+export interface CareersWithdrawalWiring {
+  readonly verify: (tenantId: string, candidateId: string, token: string) => boolean;
 }
 
 /** Stores a CV an applicant sent and answers the file id an entity's `file` field names. */
@@ -80,13 +166,33 @@ export interface CareersIntakeContext {
   readonly resolveTenant: (slug: string) => Promise<CareersTenant | null>;
   readonly settings: Pick<SettingsStore, "get">;
   /** The system writer bound to the tenant as the intake's actor, or null when it cannot serve it. */
-  readonly access: (tenantId: string, intakeId: string) => Promise<TenantEntityAccess | null>;
+  readonly access: (
+    tenantId: string,
+    intakeId: string,
+    operation: CareersIntakeOperation,
+  ) => Promise<TenantEntityAccess | null>;
   /** Null when this deployment has no object storage: an application is taken without a file. */
   readonly cvStorage: CvStorage | null;
+  /** The process-wide ceiling. */
   readonly window: SubmissionWindow;
+  /** One window per company, checked first, so one company's flood cannot spend the ceiling alone. */
+  readonly companyWindows: CompanySubmissionWindows;
+  /**
+   * Told of each **new** application the page wrote, awaited before the 202 so the notice is in the
+   * ledger when the applicant is told their application was received; a failure is reported through
+   * `onError` and never changes the answer. Required and nullable: a deployment with no notification
+   * store passes `null` and says so at boot, rather than a default that quietly tells nobody.
+   */
+  readonly onApplicationReceived: ((event: CareersApplicationReceived) => Promise<void>) | null;
+  readonly withdrawal: CareersWithdrawalWiring | null;
   readonly clock?: () => Date;
   /** Called with the tenant and the outcome; never with an applicant's name or address. */
   readonly onSubmitted?: (tenantId: string, outcome: "applied" | "absorbed", applicationId: string | null) => void;
+  /**
+   * Called when a withdrawal link was honoured, with the tenant and what was done; never with the
+   * candidate's id, which would let a log reader link the withdrawal to the application it ended.
+   */
+  readonly onWithdrawn?: (tenantId: string, outcome: "anonymised" | "pool_consent_withdrawn") => void;
   readonly onError?: (err: unknown) => void;
 }
 
@@ -103,6 +209,7 @@ const NOT_FOUND = { error: "careers_not_found", detail: "there is no published c
 
 export type CareersRoute =
   | { readonly kind: "listing"; readonly slug: string }
+  | { readonly kind: "withdraw"; readonly slug: string }
   | { readonly kind: "job"; readonly slug: string; readonly jobId: string }
   | { readonly kind: "apply"; readonly slug: string; readonly jobId: string }
   | { readonly kind: "unknown" };
@@ -115,6 +222,7 @@ export function careersRouteOf(url: string): CareersRoute | null {
   const [slug, jobs, jobId, applications] = parts;
   if (slug === undefined || !SLUG_RE.test(slug)) return { kind: "unknown" };
   if (parts.length === 1) return { kind: "listing", slug };
+  if (parts.length === 2 && jobs === CAREERS_WITHDRAWAL_SEGMENT) return { kind: "withdraw", slug };
   if (jobs !== "jobs" || jobId === undefined || !ID_RE.test(jobId)) return { kind: "unknown" };
   if (parts.length === 3) return { kind: "job", slug, jobId };
   if (parts.length === 4 && applications === "applications") return { kind: "apply", slug, jobId };
@@ -123,6 +231,18 @@ export function careersRouteOf(url: string): CareersRoute | null {
 
 export function isCareersApplyPath(url: string): boolean {
   return careersRouteOf(url)?.kind === "apply";
+}
+
+/** The path segment of the consent-withdrawal route: `POST /v1/public/careers/<slug>/consent-withdrawals`. */
+export const CAREERS_WITHDRAWAL_SEGMENT = "consent-withdrawals";
+
+/**
+ * Whether a request is one of the careers page's public submissions — an application or a consent
+ * withdrawal — which the pre-authentication limiter counts (ADR-0464's reason, ADR-0570).
+ */
+export function isCareersSubmissionPath(url: string): boolean {
+  const kind = careersRouteOf(url)?.kind;
+  return kind === "apply" || kind === "withdraw";
 }
 
 function text(r: EntityRecord | null, field: string): string | null {
@@ -182,6 +302,16 @@ const ApplicationBodySchema = z
   })
   .strict();
 
+/** A withdrawal carries two short strings; anything larger is not one. */
+const WITHDRAWAL_MAX_BODY_BYTES = 2048;
+
+const WithdrawalBodySchema = z
+  .object({
+    candidateId: z.string().regex(ID_RE),
+    token: z.string().min(1).max(200),
+  })
+  .strict();
+
 /** `undefined` and an all-blank string are the same absence; a field the form left empty is not a value. */
 function present(v: string | undefined): string | undefined {
   return v === undefined || v.trim() === "" ? undefined : v.trim();
@@ -198,7 +328,7 @@ export function buildCareersIntake(
 
   const publishedTenant = async (slug: string): Promise<{ tenant: CareersTenant; intro: string | null; poolMonths: number } | null> => {
     const tenant = await ctx.resolveTenant(slug);
-    if (tenant === null) return null;
+    if (tenant === null || !tenant.active) return null;
     const settings = (await ctx.settings.get(tenant.tenantId)).recruiting;
     if (settings?.careersPage !== true) return null;
     return {
@@ -206,6 +336,24 @@ export function buildCareersIntake(
       intro: settings.careersIntro ?? null,
       poolMonths: settings.talentPoolMonths ?? DEFAULT_TALENT_POOL_MONTHS,
     };
+  };
+
+  /**
+   * The per-company window first and the ceiling second, and the company counted only once the
+   * ceiling admitted too — so a company over its own limit spends none of the ceiling, and a request
+   * the ceiling refused leaves no entry behind.
+   */
+  const admitSubmission = (slug: string, nowMs: number, what: string): RawHttpResponse | null => {
+    const refuse = (seconds: number): RawHttpResponse =>
+      careersJson(429, { error: "too_many_requests", detail: `too many ${what} right now; try again shortly` }, {
+        "retry-after": seconds.toString(),
+      });
+    const companyWait = ctx.companyWindows.peek(slug, nowMs);
+    if (companyWait !== null) return refuse(companyWait);
+    const ceilingWait = ctx.window.admit(nowMs);
+    if (ceilingWait !== null) return refuse(ceilingWait);
+    if (!ctx.companyWindows.commit(slug, nowMs)) return refuse(60);
+    return null;
   };
 
   const departmentNames = async (access: TenantEntityAccess, openings: readonly EntityRecord[]): Promise<Map<string, string>> => {
@@ -221,7 +369,7 @@ export function buildCareersIntake(
   const listing = async (slug: string): Promise<RawHttpResponse> => {
     const page = await publishedTenant(slug);
     if (page === null) return careersJson(404, NOT_FOUND);
-    const access = await ctx.access(page.tenant.tenantId, randomUUID());
+    const access = await ctx.access(page.tenant.tenantId, randomUUID(), "job_application");
     if (access === null) return careersJson(503, { error: "careers_unavailable", detail: "this careers page cannot be served right now" });
     const today = clock().toISOString().slice(0, 10);
     const open = (
@@ -245,7 +393,7 @@ export function buildCareersIntake(
   const job = async (slug: string, jobId: string): Promise<RawHttpResponse> => {
     const page = await publishedTenant(slug);
     if (page === null) return careersJson(404, NOT_FOUND);
-    const access = await ctx.access(page.tenant.tenantId, randomUUID());
+    const access = await ctx.access(page.tenant.tenantId, randomUUID(), "job_application");
     if (access === null) return careersJson(503, { error: "careers_unavailable", detail: "this careers page cannot be served right now" });
     const opening = await access.read(RECRUITING_ENTITY.opening, jobId);
     if (!isListed(opening, clock().toISOString().slice(0, 10))) return careersJson(404, NOT_FOUND);
@@ -273,12 +421,8 @@ export function buildCareersIntake(
 
   const apply = async (slug: string, jobId: string, body: Uint8Array | null): Promise<RawHttpResponse> => {
     const now = clock();
-    const retryAfter = ctx.window.admit(now.getTime());
-    if (retryAfter !== null) {
-      return careersJson(429, { error: "too_many_requests", detail: "too many applications right now; try again shortly" }, {
-        "retry-after": retryAfter.toString(),
-      });
-    }
+    const limited = admitSubmission(slug, now.getTime(), "applications");
+    if (limited !== null) return limited;
     // Field paths and nothing else from the parse: an anonymous caller is told which field to fix and
     // never the validator's wording, which can quote what was sent.
     const cap = ctx.cvStorage === null ? CAREERS_MAX_BODY_BYTES : CAREERS_MAX_BODY_BYTES_WITH_CV;
@@ -303,7 +447,7 @@ export function buildCareersIntake(
     const page = await publishedTenant(slug);
     if (page === null) return careersJson(404, NOT_FOUND);
     const intakeId = randomUUID();
-    const access = await ctx.access(page.tenant.tenantId, intakeId);
+    const access = await ctx.access(page.tenant.tenantId, intakeId, "job_application");
     if (access === null) return careersJson(503, { error: "careers_unavailable", detail: "applications cannot be taken right now" });
     const opening = await access.read(RECRUITING_ENTITY.opening, jobId);
     if (!isListed(opening, now.toISOString().slice(0, 10))) return careersJson(404, NOT_FOUND);
@@ -433,11 +577,97 @@ export function buildCareersIntake(
         if (application.error === "recruiting_opening_not_open") return careersJson(404, NOT_FOUND);
         return refusedWrite(ctx, application);
       }
-      ctx.onSubmitted?.(page.tenant.tenantId, "applied", writtenId(application));
+      const applicationId = writtenId(application);
+      ctx.onSubmitted?.(page.tenant.tenantId, "applied", applicationId);
+      if (applicationId !== null && ctx.onApplicationReceived !== null) {
+        try {
+          await ctx.onApplicationReceived({
+            tenantId: page.tenant.tenantId,
+            applicationId,
+            openingId: jobId,
+            openingTitle: text(opening, "title"),
+          });
+        } catch (err) {
+          // The application is written and the applicant is owed the same answer as ever; a notice
+          // that could not be recorded is the deployment's to hear about, not the applicant's.
+          ctx.onError?.(err);
+        }
+      }
       return careersJson(202, RECEIVED);
     } catch (err) {
       ctx.onError?.(err);
       return careersJson(503, { error: "careers_unavailable", detail: "applications cannot be taken right now" });
+    }
+  };
+
+  /**
+   * An applicant taking back their consent through the signed link (ADR-0570). Every request the
+   * route can parse is answered with the **same 202** whether the link was valid, the candidate was
+   * found, or anything was done — so the route says nothing about who applied where. The one answer
+   * that differs is reachable only with a valid link: a workspace that cannot be written right now
+   * answers 503, because telling the holder of a genuine link "received" when nothing was removed
+   * would be a false statement about their data, and a valid link proves they already know the rest.
+   *
+   * Not gated on the careers page being published: a company that unpublished its page still holds
+   * the applicant's details, and the applicant is still owed their withdrawal.
+   */
+  const withdraw = async (slug: string, body: Uint8Array | null): Promise<RawHttpResponse> => {
+    const now = clock();
+    const limited = admitSubmission(slug, now.getTime(), "requests");
+    if (limited !== null) return limited;
+    if (body !== null && body.byteLength > WITHDRAWAL_MAX_BODY_BYTES) {
+      return careersJson(413, { error: "careers_application_too_large", detail: "the request is larger than this page accepts" });
+    }
+    let raw: unknown;
+    try {
+      const t = body === null ? "" : new TextDecoder().decode(body);
+      raw = JSON.parse(t === "" ? "{}" : t);
+    } catch {
+      return careersJson(400, { error: "invalid_request", detail: "the request is not JSON" });
+    }
+    const parsed = WithdrawalBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      const fields = [...new Set(parsed.error.issues.map((i) => i.path.join(".")).filter((p) => p !== ""))];
+      return careersJson(400, { error: "invalid_request", detail: "the link is incomplete; open it again from the message it came in", fields });
+    }
+    if (ctx.withdrawal === null) {
+      return careersJson(503, {
+        error: "careers_withdrawal_unavailable",
+        detail: "this server cannot check withdrawal links; write to the company to withdraw your consent",
+      });
+    }
+    const { candidateId, token } = parsed.data;
+    const tenant = await ctx.resolveTenant(slug);
+    if (tenant === null || !ctx.withdrawal.verify(tenant.tenantId, candidateId, token)) return careersJson(202, RECEIVED);
+    const unavailable = careersJson(503, {
+      error: "careers_unavailable",
+      detail: "your request cannot be taken right now; try again later or write to the company",
+    });
+    if (!tenant.active) return unavailable;
+    try {
+      const access = await ctx.access(tenant.tenantId, randomUUID(), "consent_withdrawal");
+      if (access === null) return unavailable;
+      const candidate = await access.read(RECRUITING_ENTITY.candidate, candidateId);
+      const status = text(candidate, "pool_status");
+      if (candidate === null || status === null || status === "anonymised") return careersJson(202, RECEIVED);
+      if (status === "hired") {
+        // A hired candidate's application is the record of their hire, held under their employment
+        // and not under the pool consent; what the consent covered — being kept for other roles — ends.
+        if (candidate["pool_consent"] === true) {
+          const r = await access.update(RECRUITING_ENTITY.candidate, candidateId, { pool_consent: false });
+          if (r.kind === "refused") return refusedWithdrawal(ctx, r, unavailable);
+        }
+        ctx.onWithdrawn?.(tenant.tenantId, "pool_consent_withdrawn");
+        return careersJson(202, RECEIVED);
+      }
+      const r = await access.transition(RECRUITING_ENTITY.candidate, candidateId, "anonymise");
+      // Anonymised in between by somebody else (the expiry job, a recruiter): what was asked for is done.
+      if (r.kind === "refused" && r.status !== 409) return refusedWithdrawal(ctx, r, unavailable);
+      if (r.kind === "written") ctx.onWithdrawn?.(tenant.tenantId, "anonymised");
+      return careersJson(202, RECEIVED);
+    } catch (err) {
+      ctx.onError?.(err);
+      return unavailable;
     }
   };
 
@@ -458,6 +688,9 @@ export function buildCareersIntake(
         case "apply":
           if (method !== "POST") return careersJson(405, { error: "method_not_allowed", detail: "an application is sent with POST" }, { allow: "POST" });
           return await apply(route.slug, route.jobId, body);
+        case "withdraw":
+          if (method !== "POST") return careersJson(405, { error: "method_not_allowed", detail: "a withdrawal is sent with POST" }, { allow: "POST" });
+          return await withdraw(route.slug, body);
       }
     } catch (err) {
       ctx.onError?.(err);
@@ -478,6 +711,14 @@ function refusedWrite(ctx: CareersIntakeContext, result: SystemWriteResult): Raw
     ctx.onError?.(new Error(`careers intake write refused: ${result.operationId} ${result.status.toString()} ${result.error}`));
   }
   return careersJson(503, { error: "careers_unavailable", detail: "applications cannot be taken right now" });
+}
+
+/** A withdrawal write the intake's actor was refused: logged by code, answered as unavailable. */
+function refusedWithdrawal(ctx: CareersIntakeContext, result: SystemWriteResult, unavailable: RawHttpResponse): RawHttpResponse {
+  if (result.kind === "refused") {
+    ctx.onError?.(new Error(`careers consent withdrawal refused: ${result.operationId} ${result.status.toString()} ${result.error}`));
+  }
+  return unavailable;
 }
 
 /** A content digest a stored CV is checked against, so a truncated upload is not accepted as whole. */

@@ -52,12 +52,13 @@ export type SystemWriteOrigin =
     }
   | {
       /**
-       * A public intake writing what an anonymous visitor submitted (ADR-0564): today only a job
-       * application from a company's careers page. Its own kind because the row must say no person
-       * signed in and no job ran — the write was made for a visitor the server never identified.
+       * A public intake writing what an anonymous visitor submitted (ADR-0564): a job application
+       * from a company's careers page, or an applicant taking back their consent through the signed
+       * link they were given (ADR-0570). Its own kind because the row must say no person signed in
+       * and no job ran — the write was made for a visitor the server never identified.
        */
       readonly kind: "intake";
-      readonly operation: "job_application";
+      readonly operation: "job_application" | "consent_withdrawal";
       /** The submission, so the candidate and the application it wrote join to one another. */
       readonly intakeId: string;
     };

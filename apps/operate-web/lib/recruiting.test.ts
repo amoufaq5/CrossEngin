@@ -12,9 +12,13 @@ import {
   parseQuestionsJson,
   readFitReasons,
   transitionBetween,
+  WITHDRAWAL_LINK_UNAVAILABLE,
+  withdrawalLinkParams,
 } from "./recruiting";
 
 const PACK = fileURLToPath(new URL("../../../packages/pack-erp-core/src/recruiting.ts", import.meta.url));
+const ROUTES = fileURLToPath(new URL("../../operate-server/src/recruiting-routes.ts", import.meta.url));
+const CONSENT = fileURLToPath(new URL("../../operate-server/src/careers-consent.ts", import.meta.url));
 const RUNTIME = fileURLToPath(new URL("../../../packages/operate-runtime/src/recruiting.ts", import.meta.url));
 
 /** The pack's `job_application_lifecycle` transitions, read from its source as text. */
@@ -85,5 +89,27 @@ describe("the recruiting client", () => {
   it("builds the apply link only when the page is published", () => {
     expect(careersPageUrl("https://app.example.com/", "/careers/acme")).toBe("https://app.example.com/careers/acme");
     expect(careersPageUrl("https://app.example.com", null)).toBeNull();
+  });
+});
+
+describe("taking back consent (ADR-0570)", () => {
+  it("names exactly the reasons the server can give for no withdrawal link", () => {
+    const source = readFileSync(ROUTES, "utf8");
+    const start = source.indexOf("WITHDRAWAL_LINK_UNAVAILABLE = [");
+    const body = source.slice(start, source.indexOf("] as const", start));
+    const server = [...body.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
+    expect(server.length).toBeGreaterThan(0);
+    expect([...WITHDRAWAL_LINK_UNAVAILABLE]).toEqual(server);
+  });
+
+  it("reads a link's candidate and token only in the shape the server signs", () => {
+    const source = readFileSync(CONSENT, "utf8");
+    // The token grammar the server verifies, so the page and the server cannot disagree about it.
+    expect(source).toContain("/^([1-9][0-9]{0,5})\\.([A-Za-z0-9_-]{43})$/");
+    const token = `2.${"A".repeat(43)}`;
+    expect(withdrawalLinkParams(new URLSearchParams(`c=rec_1&t=${token}`))).toEqual({ candidateId: "rec_1", token });
+    expect(withdrawalLinkParams(new URLSearchParams(`c=rec_1`))).toBeNull();
+    expect(withdrawalLinkParams(new URLSearchParams(`c=rec 1&t=${token}`))).toBeNull();
+    expect(withdrawalLinkParams(new URLSearchParams(`c=rec_1&t=2.short`))).toBeNull();
   });
 });
