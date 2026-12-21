@@ -1,10 +1,10 @@
 # ADR index
 
-557 records. Generated from the ADR files themselves — regenerate rather than
+561 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 478  **Proposed:** 79
+- **Accepted:** 482  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -569,3 +569,7 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0561](0561-per-tenant-schemas-say-what-they-are.md) | Per-tenant schemas say what they are, and the deploy notes say what the compose does | — | Accepted | 2026-12-19 |
 | [0562](0562-pharma-packs-follow-a-cancelled-document-and-track-and-trace-reports-in-order.md) | Pharma packs follow a cancelled document, and a tenant's events reach an authority in order | — | Accepted | 2026-12-19 |
 | [0563](0563-a-further-charge-cannot-follow-an-invoice-being-voided.md) | A further charge cannot follow an invoice being voided, and the console offers it | — | Accepted | 2026-12-20 |
+| [0564](0564-a-built-in-applicant-tracking-system.md) | A built-in applicant tracking system, with a public careers page | — | Accepted | 2026-12-21 |
+| [0565](0565-a-general-crm-activities-pipeline-board-forecast-and-lead-conversion.md) | A general CRM: activities, a pipeline board, a forecast and lead conversion | — | Accepted | 2026-12-21 |
+| [0566](0566-built-in-team-chat.md) | Built-in team chat, with a discussion on every record | — | Accepted | 2026-12-21 |
+| [0567](0567-outbound-webhooks-slack-and-teams.md) | Outbound webhooks, Slack and Microsoft Teams | — | Accepted | 2026-12-21 |

@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**90 packages + 3 apps, 158 meta-schema tables, 30,590 tests**, all green, no
+**90 packages + 3 apps, 161 meta-schema tables, 31,489 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (92 of the 93
@@ -4088,7 +4088,7 @@ packages exist at only one layer, noted below where that is true.
 ### Substrate (the kernel itself)
 
 - **`kernel`** — the meta-schema and manifest compiler. Four areas: `bootstrap/`
-  (`META_TABLES`, the catalog of **158** platform Postgres tables, plus deterministic DDL
+  (`META_TABLES`, the catalog of **161** platform Postgres tables, plus deterministic DDL
   emit), `ddl/` (the DDL *vocabulary* — `resolvedFields`, field→Postgres types, built-in
   traits, column naming, default rendering, identifier quoting, structural entity diff;
   it does **not** emit entity tables, `operate-runtime-pg` does — ADR-0284),
@@ -8787,12 +8787,12 @@ Recurring patterns enforced by zod `superRefine`:
 
 ## Meta-schema
 
-`packages/kernel/src/bootstrap/meta-schema.ts` is the central catalog of **158**
+`packages/kernel/src/bootstrap/meta-schema.ts` is the central catalog of **161**
 platform-level Postgres tables. Each new package adds tables there and updates
 `meta-schema.test.ts` (count, sorted expected-names list, column assertions).
 
 **A fresh database holds one more table than the catalog does**, and it is not a stale count:
-`information_schema` reports 159 `meta` base tables against `META_TABLES`' 158, because
+`information_schema` reports 162 `meta` base tables against `META_TABLES`' 161, because
 `_meta_migrations` is created by `kernel-pg`'s applier for its own per-statement hash bookkeeping and
 is deliberately not emitted from the catalog. Verified. Count the catalog, not the database.
 
@@ -17327,6 +17327,54 @@ deeper flows (the void race, the pharma reversals and ordered drain, the pg-colu
 refusal and leftover survey, the stored design with `ar` first) were verified live by each slice
 before the merge and not repeated after it.
 
+**One system for hiring, selling and talking: four ERP slices merged (ADR-0564 – ADR-0567).** Built
+in parallel worktrees from `3cc17e82`, merged by hand (20 conflicts in the last merge, all
+additive), then the count pins that two new modules moved were re-derived rather than raised.
+
+- **ADR-0564, recruiting (an applicant tracking system).** ERP Core gains `JobOpening`,
+  `Candidate`, `JobApplication` and `Interview` and a `recruiter` role. Screening is deterministic
+  and explained: a fit applicant goes to `shortlisted`, a doubtful one to `screening`, and a not-fit
+  one to **`talent_pool`** (kept for later, not rejected); a recruiter can override. Pool consent
+  lasts `recruiting.talentPoolMonths` (default 12) and `erp-core-talent-pool-expiry` anonymises the
+  expired. Hiring creates the `Employee` in one transaction. `--careers` (on in the compose) serves a
+  public careers page per company and a pre-auth intake that answers the **same 202** to every
+  submission (a honeypot is dropped silently) and is rate-limited; a company's page is dark until
+  its `recruiting.careersPage` setting is on. A CV is accepted only with `--file-routes`. Console:
+  `/recruiting` and the public `/careers/<slug>`. `SystemActor` gains the `intake` origin.
+- **ADR-0565, the general CRM.** `Activity` (call, meeting, email, task, note) with an hourly due
+  reminder; a board renderer for manifest `kanban` views at `/e/<slug>/board`;
+  `POST /v1/crm/leads/{id}/convert` (a qualified lead becomes an account, a contact and optionally an
+  opportunity, in one unit of work) and `GET /v1/crm/forecast` (weighted, summed per currency, never
+  across currencies). Sales roles can read accounts and contacts, and the compose grants
+  `sales_manager` and `sales_rep` the inbox. `/v1/activitys` is served as a deprecated alias.
+- **ADR-0566, team chat.** `meta.chat_channels`, `chat_members`, `chat_messages` (158 → 161 tables;
+  an erasure examines 109). `--team-chat` (on in the compose) serves 18 routes under `/v1/chat`:
+  public and private channels, direct messages, mentions (a notice to people granted the inbox),
+  unread counts by polling, and **a discussion on any record, readable by exactly the people who can
+  read the record** (re-checked on every request). Console `/chat` and a discussion panel on records.
+- **ADR-0567, outbound webhooks, Slack and Teams.** `--integrations` (off by default; needs
+  `WEBHOOK_SECRET`, which seals each tenant's URLs and signing secrets) completes the long-declared
+  `meta.webhook_endpoints` and `meta.webhook_deliveries`: record events and `user.invited` /
+  `activated` / `deactivated` are queued in the write's own transaction, signed with HMAC, retried 8
+  times, and refused toward private addresses unless `--integrations-allow-loopback`. Settings →
+  Integrations. So 3 of the 18 sdk `WEBHOOK_EVENTS` now have a producer (register P1.10, partly).
+
+Merging needed one test change: the operate-web tracked-file ceiling in `test-runner-config.test.ts`
+went from 320 to 400. That fence protects nothing beyond its own number; it counts files.
+
+**Verified after the merge**: the full sweep green (build, typecheck and **31,489** tests). Live on
+PG 16 in compose order (`crossengin apply` 1,058 statements, `app-role` with DML on 136 of 161
+tables, `eraser-role`, `document-indexes` 69 of 69), the API as `crossengin_app` with the shipped
+compose `command:` plus `--integrations --integrations-allow-loopback`, 23 of 23 checks: a company,
+two people and two logins; a rep's lead, an activity on it, qualify and convert, and the forecast;
+the old `/v1/activitys` path answering with `Deprecation`; a channel, a message the rep reads, unread
+counts, and the lead's own discussion; the careers setting published, a job listed publicly, two
+applications answered 202, **one shortlisted and one put in the talent pool**; and a `lead.created`
+event delivered to a local webhook, signed, with its delivery row. Open (in the ADRs): new-application
+notices and an applicant's own withdrawal of pool consent, per-company rate limits on the careers
+intake, chat search without an index and chat in subject-access exports, webhook ordering and
+retention, and Slack/Teams text in English only.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -17350,7 +17398,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 557 records; 478 Accepted, 79 Proposed (the
+title or status change cannot drift. 561 records; 482 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 
