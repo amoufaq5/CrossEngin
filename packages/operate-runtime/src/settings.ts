@@ -243,6 +243,22 @@ export const InventorySettingsSchema = z
 export type InventorySettings = z.infer<typeof InventorySettingsSchema>;
 
 /**
+ * Recruiting (ADR-0564). `careersPage` publishes the company's open jobs at `/careers/<slug>`; unset
+ * is unpublished, so a workspace is never a public directory entry it did not choose. A pooled
+ * applicant is kept for `talentPoolMonths` (12 when unset) and then anonymised.
+ */
+export const RecruitingSettingsSchema = z
+  .object({
+    careersPage: z.boolean().optional(),
+    /** The paragraph shown above the job list, in the company's own words. */
+    careersIntro: z.string().trim().min(1).max(1000).optional(),
+    talentPoolMonths: z.number().int().min(1).max(36).optional(),
+  })
+  .strict();
+
+export type RecruitingSettings = z.infer<typeof RecruitingSettingsSchema>;
+
+/**
  * The seller's e-invoicing identity (ADR-0530, ADR-0531): what a Saudi tax invoice states about the
  * seller (BR-KSA-08 / 09 / 37 / 39 / 40) and what a UAE PINT AE invoice states (IBT-031, BTAE-15,
  * IBT-035..040). Read only when the tenant holds an active e-invoicing unit, which is what turns
@@ -317,6 +333,8 @@ export const TenantSettingsSchema = z
     inventory: InventorySettingsSchema.optional(),
     /** The seller's e-invoicing identity (ADR-0530, ADR-0531). */
     einvoicing: EinvoicingSettingsSchema.optional(),
+    /** The careers page and the talent pool (ADR-0564). */
+    recruiting: RecruitingSettingsSchema.optional(),
   })
   .strict();
 

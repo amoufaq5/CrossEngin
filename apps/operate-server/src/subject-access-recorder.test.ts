@@ -86,7 +86,8 @@ describe("the shipped packs' data-subject identifiers (ADR-0488)", () => {
       const manifest = await loadBuiltinPack(pack);
       census[pack] = dataSubjectIdentifiers(manifest).map((i) => `${i.entity}.${i.field}`);
     }
-    const core = ["Contact.email", "Employee.work_email", "Employee.personal_email", "Employee.national_id", "Lead.email"];
+    // `Candidate.email` since ADR-0564: a candidate is a record about a person, found by the address they applied with.
+    const core = ["Contact.email", "Employee.work_email", "Employee.personal_email", "Employee.national_id", "Lead.email", "Candidate.email"];
     expect(census["erp-core"]).toEqual(core);
     expect(census["erp-healthcare"]).toEqual([...core, "Patient.mrn", "Patient.email"]);
     expect(census["erp-government"]).toEqual([...core, "Citizen.national_id", "Citizen.contact_email"]);

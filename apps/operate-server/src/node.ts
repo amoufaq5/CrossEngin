@@ -500,6 +500,15 @@ import {
 } from "./access-requests.js";
 import { formatAccessRequestBootLine, resolveAccessRequestIntake } from "./access-request-env.js";
 import {
+  CAREERS_MAX_BODY_BYTES_WITH_CV,
+  CAREERS_PATH_PREFIX,
+  CAREERS_SUBMISSIONS_PER_MINUTE,
+  buildCareersIntake,
+  cvStorageFromFileService,
+  isCareersApplyPath,
+} from "./careers.js";
+import type { RecruitingCareersWiring } from "./recruiting-routes.js";
+import {
   STARTER_CHART_PROVISIONED_OPERATION,
   buildStarterChartRoutes,
   type StarterChartProvisioner,
@@ -2673,6 +2682,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // tenant-status directory is known, so a job and a request read one directory and cannot disagree
   // about a tenant; until then it answers `unknown`, which refuses — nothing writes before the
   // listener opens and the workers start, so the arm is unreachable and fails closed if it is not.
+  // The recruiting console's "copy apply link" (ADR-0564): the slug the public careers page names a
+  // workspace by, and whether `--careers` serves that page at all. Passed to every compiled server.
+  const recruitingCareers: RecruitingCareersWiring | undefined =
+    conn !== undefined
+      ? {
+          served: options.careers,
+          resolveSlug: async (tenantId) => (await new PostgresTenantStore(conn).getById(tenantId))?.slug ?? null,
+        }
+      : undefined;
   let systemWriteStandingReader: TenantStandingReader | null = null;
   const systemWriteStanding: TenantStandingReader = (tenantId) =>
     systemWriteStandingReader === null
@@ -6742,6 +6760,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   const { httpServer, gateway } = buildOperateHttpServer({
     manifest,
     ...(preAuthLimiter !== undefined ? { preAuthLimiter } : {}),
+    ...(recruitingCareers !== undefined ? { recruitingCareers } : {}),
     // Read on the document's first request, not here — by then every mount has recorded itself.
     openApiCoverage: () => coverageFromMountedSurfaces(mountedOutOfRegistry),
     store,
@@ -8231,6 +8250,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             ? { lapsedIndustryPack: { entities: serving.readOnlyEntities, pack: serving.pack.alias } }
             : {}),
           ...(preAuthLimiter !== undefined ? { preAuthLimiter } : {}),
+          ...(recruitingCareers !== undefined ? { recruitingCareers } : {}),
           // The deployment's, not the tenant's: the secret is one deployment secret and the key is
           // derived per tenant inside the sealer, so an activated manifest gets sealed cursors on
           // the same terms — and the boot refusal travels with it, since this is the function that
@@ -8824,6 +8844,60 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       },
     };
   }
+  // The public careers page (ADR-0564), in front of the gateway for the access-request intake's
+  // reason: an applicant carries no credential. A workspace is named by its slug and answers only
+  // when its own `recruiting.careersPage` setting publishes it; the application is written by the
+  // system writer as the `intake` actor, through the same guards and effects as a console write, so
+  // screening runs on it. Its POST shares the login's per-client limiter, checked for its own path.
+  let careersIntakeMounted = false;
+  if (options.careers && conn !== undefined) {
+    const careersConn = conn;
+    const careersTenants = new PostgresTenantStore(careersConn);
+    const careersFiles = fileService;
+    const careersIntake = buildCareersIntake({
+      resolveTenant: async (slug) => {
+        const tenant = await careersTenants.getBySlug(slug);
+        return tenant !== null && tenant.status === "active" ? { tenantId: tenant.id, name: tenant.name } : null;
+      },
+      settings: settingsStore,
+      access: async (tenantId, intakeId) => {
+        const resolved = await resolveTenantServing(tenantId);
+        if (resolved.kind !== "access") return null;
+        return resolved.access.forTenant(tenantId, {
+          roles: options.jobActorRoles,
+          origin: { kind: "intake", operation: "job_application", intakeId },
+          standing: systemWriteStanding,
+        });
+      },
+      cvStorage:
+        careersFiles !== null
+          ? cvStorageFromFileService(careersFiles, (url, init) => fetch(url, init))
+          : null,
+      window: new SubmissionWindow(CAREERS_SUBMISSIONS_PER_MINUTE),
+      onSubmitted: (tenantId, outcome, applicationId) =>
+        console.info(`[careers] ${outcome} for tenant ${tenantId}${applicationId !== null ? ` (${applicationId})` : ""}`),
+      onError: (err) =>
+        console.error(`[careers] intake failure: ${err instanceof Error ? err.message : String(err)}`),
+    });
+    careersIntakeMounted = true;
+    mountedOutOfRegistry.add("careers_listing");
+    mountedOutOfRegistry.add("careers_application");
+    console.info(
+      `[careers] public careers page served under ${CAREERS_PATH_PREFIX}<slug>; a workspace appears only when its` +
+        ` recruiting.careersPage setting is on; CVs ${careersFiles !== null ? "are stored in object storage" : "are not accepted (no --file-routes object storage), applications are taken without a file"}`,
+    );
+    const inner = dispatchTarget;
+    dispatchTarget = {
+      dispatch: async (raw, body): Promise<RawHttpResponse> => {
+        if (preAuthLimiter !== undefined && raw.method.toUpperCase() === "POST" && isCareersApplyPath(raw.url)) {
+          const decision = preAuthLimiter.check(raw);
+          markPreAuthCounted(raw);
+          if (!decision.allowed) return preAuthLimitedResponse(decision.retryAfterSeconds);
+        }
+        return (await careersIntake(raw, body)) ?? (await inner.dispatch(raw, body));
+      },
+    };
+  }
 
   {
     const probeHealth = buildHealthInterceptor({
@@ -8927,7 +9001,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // body the transport has already buffered whole, so without this an anonymous caller is read up to
   // the deployment-wide cap (10 MiB by default) before being told 400. An operator's own override for
   // the same prefix still wins.
-  const routeBodyLimits =
+  const routeBodyLimitsBeforeCareers =
     accessRequestIntake !== null &&
     !options.maxRequestBodyRoutes.some((o) => o.prefix === ACCESS_REQUEST_INTAKE_PATH)
       ? [
@@ -8935,6 +9009,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           { prefix: ACCESS_REQUEST_INTAKE_PATH, bytes: ACCESS_REQUEST_MAX_BODY_BYTES },
         ]
       : options.maxRequestBodyRoutes;
+  // The careers page's cap is its largest application (a 2 MiB CV, base64, beside the form), so an
+  // anonymous caller is cut off there rather than at the deployment-wide cap (ADR-0564).
+  const routeBodyLimits =
+    careersIntakeMounted && !routeBodyLimitsBeforeCareers.some((o) => o.prefix === CAREERS_PATH_PREFIX)
+      ? [...routeBodyLimitsBeforeCareers, { prefix: CAREERS_PATH_PREFIX, bytes: CAREERS_MAX_BODY_BYTES_WITH_CV }]
+      : routeBodyLimitsBeforeCareers;
   const listener = createNodeRequestListener(
     dispatchTarget,
     options.maxRequestBodyBytes,

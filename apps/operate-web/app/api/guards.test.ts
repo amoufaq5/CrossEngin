@@ -45,8 +45,10 @@ describe("operate-web route handlers call the guards (M-07)", () => {
   const LOGOUT = "app/api/auth/logout/route.ts";
   /** The public access-request submit (ADR-0464): unauthenticated, so it owes both guards the login does. */
   const REQUEST_ACCESS = "app/api/request-access/route.ts";
+  /** The public careers application (ADR-0564): unauthenticated, so it owes the same two guards. */
+  const CAREERS = "app/api/careers/[...path]/route.ts";
 
-  it.each([PROXY, LOGIN, LOGOUT, REQUEST_ACCESS])(
+  it.each([PROXY, LOGIN, LOGOUT, REQUEST_ACCESS, CAREERS])(
     "%s refuses a cross-site write before it does anything else",
     (file) => {
       const text = source(file);
@@ -57,7 +59,7 @@ describe("operate-web route handlers call the guards (M-07)", () => {
     },
   );
 
-  it.each([PROXY, LOGIN, REQUEST_ACCESS])("%s caps the body it reads and bounds the upstream wait", (file) => {
+  it.each([PROXY, LOGIN, REQUEST_ACCESS, CAREERS])("%s caps the body it reads and bounds the upstream wait", (file) => {
     const text = source(file);
     expect(text).toContain("readCappedBody(req, ");
     expect(text).not.toMatch(/req\.(?:text|json|arrayBuffer)\(\)/);

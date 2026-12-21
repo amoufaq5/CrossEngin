@@ -115,14 +115,15 @@ function harness(
 }
 
 describe("erpJobCoverage", () => {
-  it("serves the five erp-core jobs whose work the shipped entities express, and names why for the other nine", () => {
+  it("serves the six erp-core jobs whose work the shipped entities express, and names why for the other nine", () => {
     const { coverage } = harness();
     // The pharma pack's ids (ADR-0533) are declared by `erp-pharma`, not by core.
     const core = (id: string): boolean => !id.startsWith("erp-pharma-");
     expect([...coverage.handled].sort()).toEqual(
       ERP_JOB_HANDLER_IDS.filter((id) => core(id) && ERP_JOB_SOURCE_ABSENCES[id] === undefined),
     );
-    expect(coverage.handled).toHaveLength(5);
+    // Six since ADR-0564 added the talent-pool expiry sweep.
+    expect(coverage.handled).toHaveLength(6);
     expect(coverage.declined.map((d) => d.jobId).sort()).toEqual(
       [...Object.keys(ERP_JOB_ABSENCES), ...Object.keys(ERP_JOB_SOURCE_ABSENCES)].filter(core).sort(),
     );
@@ -150,7 +151,7 @@ describe("erpJobCoverage", () => {
     expect(coverage.handled).toEqual([]);
     expect(providers).toHaveLength(0);
     const roleRefusals = coverage.declined.filter((d) => /--job-actor-role/.test(d.reason));
-    expect(roleRefusals).toHaveLength(5);
+    expect(roleRefusals).toHaveLength(6);
   });
 
   it("declines a handler by name when a pack replaces the entity it needs", async () => {
@@ -363,6 +364,7 @@ describe("erpJobCoverage under --segregation-of-duties", () => {
       "erp-core-inventory-reorder",
       "erp-core-overdue-invoice-reminder",
       "erp-core-sales-order-to-invoice",
+      "erp-core-talent-pool-expiry",
       "erp-core-work-order-completion",
     ]);
     const reorder = coverage.partial.find((p) => p.jobId === "erp-core-inventory-reorder");
@@ -430,6 +432,34 @@ describe("straight-line depreciation", () => {
   it("depreciates the month before the run, ending on that month's last day", () => {
     expect(depreciationPeriod(new Date("2026-03-01T01:00:00Z"))).toMatchObject({ key: "2026-02", endDate: "2026-02-28" });
     expect(depreciationPeriod(new Date("2026-01-01T01:00:00Z"))).toMatchObject({ key: "2025-12", endDate: "2025-12-31" });
+  });
+});
+
+describe("talent pool expiry (ADR-0564)", () => {
+  it("anonymises pooled candidates whose consent has lapsed, with their applications, and reports how many", async () => {
+    const h = harness();
+    const lapsed = await h.seed("Candidate", {
+      given_name: "Mona", family_name: "Saleh", email: "mona@example.com", phone: "+971501234567",
+      cv_text: "forklift", pool_status: "pooled", pool_consent: true, pool_consent_expires_on: "2026-02-28",
+    });
+    const current = await h.seed("Candidate", {
+      given_name: "Omar", family_name: "Aziz", email: "omar@example.com",
+      pool_status: "pooled", pool_consent: true, pool_consent_expires_on: "2026-09-01",
+    });
+    const opening = await h.seed("JobOpening", { title: "Driver", status: "open", employment_type: "full_time" });
+    const app = await h.seed("JobApplication", {
+      opening_id: opening["id"], candidate_id: lapsed["id"], stage: "talent_pool", source: "careers_page",
+      cv_text: "forklift", cover_letter: "hello", consent_to_process: true,
+    });
+    const result = await h.run("erp-core-talent-pool-expiry");
+    expect(result).toEqual({ status: "completed", output: { anonymised: 1, examined: 1 } });
+    const gone = await h.store.get(TENANT, "Candidate", lapsed["id"] as string);
+    expect(gone).toMatchObject({ pool_status: "anonymised", given_name: "Anonymised", pool_consent: false });
+    expect([gone?.["email"] ?? null, gone?.["phone"] ?? null, gone?.["cv_text"] ?? null]).toEqual([null, null, null]);
+    const appAfter = await h.store.get(TENANT, "JobApplication", app["id"] as string);
+    expect([appAfter?.["cv_text"] ?? null, appAfter?.["cover_letter"] ?? null]).toEqual([null, null]);
+    expect((await h.store.get(TENANT, "Candidate", current["id"] as string))?.["pool_status"]).toBe("pooled");
+    expect(await h.run("erp-core-talent-pool-expiry")).toEqual({ status: "completed", output: { examined: 0 } });
   });
 });
 

@@ -2769,6 +2769,16 @@ describe("rotation, the subscription gate and backups are documented where an op
     expect(valuesAfter(args, "--agent-admin-role").length).toBeGreaterThan(0);
   });
 
+  it("serves the careers pages, whose talent-pool expiry runs where jobs run (ADR-0564)", () => {
+    // The flag publishes no company: each workspace's page is dark until its administrator
+    // publishes it. The talent-pool consent expiry is a job, so it needs the scheduler and the
+    // worker beside it or a pooled applicant's consent would lapse and their details stay.
+    const args = apiCommandArgs();
+    expect(args).toContain("--careers");
+    expect(args).toContain("--workflow-workers");
+    expect(args).toContain("--schedule-ms");
+  });
+
   it("records daily exchange rates where the jobs that need them run (ADR-0503)", () => {
     // The refresh is a job: it is enqueued only by the scheduler and run only by the worker, so the
     // source flag is inert without both.

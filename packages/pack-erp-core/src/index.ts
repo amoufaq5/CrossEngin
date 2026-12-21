@@ -21,3 +21,4 @@ export * from "./views.js";
 export * from "./workflows.js";
 export * from "./workflows-ext.js";
 export * from "./i18n.js";
+export * from "./recruiting.js";

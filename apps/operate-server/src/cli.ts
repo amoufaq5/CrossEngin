@@ -525,6 +525,13 @@ export interface ServeOptions {
    * the deployment cannot keep.
    */
   readonly accessRequestRoutes: boolean;
+  /**
+   * Serve each company's public careers page (ADR-0564): `GET /v1/public/careers/<slug>` and one
+   * job, and `POST …/applications`, unauthenticated, for a workspace that published its page in its
+   * recruiting settings. Refused at parse without a Postgres store, which holds the tenant registry
+   * the slug is read from.
+   */
+  readonly careers: boolean;
   /** Pending requests the intake accepts before answering 503 `queue_full` (1..10000). */
   readonly accessRequestMaxPending: number;
   /** Hours a pending request stays approvable (1..720). */
@@ -1102,6 +1109,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let oidcRedirectUri: string | null = null;
   const oidcAdminRoles: string[] = [];
   let accessRequestRoutes = false;
+  let careers = false;
   let accessRequestMaxPending: number | null = null;
   let accessRequestTtlHours: number | null = null;
   let accessRequestRetentionDays: number | null = null;
@@ -1708,6 +1716,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--access-request-routes") {
       accessRequestRoutes = true;
+    } else if (arg === "--careers") {
+      careers = true;
     } else if (
       arg === "--access-request-max-pending" ||
       arg.startsWith("--access-request-max-pending=")
@@ -3084,6 +3094,12 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         " declaration is silently unmatchable",
     );
   }
+  // A careers page names its company by the workspace slug in meta.tenants (ADR-0564).
+  if (careers && store === "memory") {
+    throw new CliUsageError(
+      "--careers requires a Postgres store (--store pg or pg-columns): a careers page is found by its workspace's slug in meta.tenants",
+    );
+  }
   // Each refusal names the one missing flag, because an approval performs every act those flags
   // separately authorise and a queue nobody can approve is the inert-grant shape one surface out.
   if (accessRequestRoutes) {
@@ -3533,6 +3549,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     oidcRedirectUri,
     oidcAdminRoles,
     accessRequestRoutes,
+    careers,
     accessRequestMaxPending: accessRequestMaxPending ?? 200,
     accessRequestTtlHours: accessRequestTtlHours ?? 72,
     accessRequestRetentionDays: accessRequestRetentionDays ?? 30,
@@ -4483,6 +4500,12 @@ Options:
                        The intake opens only when ACCESS_REQUEST_TERMS_URL,
                        ACCESS_REQUEST_PRIVACY_URL and ACCESS_REQUEST_TERMS_VERSION are all set in
                        the environment; none set keeps it closed, some set refuses the boot
+  --careers            Serve each company's public careers page (ADR-0564): GET
+                       /v1/public/careers/<slug> and GET …/jobs/<id>, and POST
+                       …/jobs/<id>/applications, unauthenticated, for a workspace whose recruiting
+                       settings publish it. An application is screened by the opening's own rules
+                       and written as the --job-actor-role. A CV file is taken only with object
+                       storage configured. Requires a Postgres store
   --access-request-max-pending <n>  Pending requests accepted before the intake answers 503
                        queue_full (1..10000; default 200)
   --access-request-ttl-hours <n>  Hours a pending request stays approvable before it expires

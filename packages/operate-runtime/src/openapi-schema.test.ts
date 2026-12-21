@@ -238,9 +238,9 @@ describe("entitySchemas over the real erp-core pack", () => {
     // Account, two on InvoiceLine, two on TaxCode); 477 and 693 since ADR-0539's
     // `Invoice.debit_note_of`; 483 and 699 since ADR-0545 added the six ETA fields
     // (one on Account, three on InvoiceLine, two on TaxCode); 484 and 700 since ADR-0556's
-    // `Invoice.preceding_invoice_id`.
-    expect(own).toBe(484);
-    expect(resolved).toBe(700);
+    // `Invoice.preceding_invoice_id`; 543 own since ADR-0564's recruiting entities.
+    expect(own).toBe(543);
+    expect(resolved).toBe(775);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });
@@ -280,9 +280,11 @@ describe("entitySchemas over the real erp-core pack", () => {
     }
     // 395 and 139 until ADR-0504 added BankAccount and BankStatementLine.
     // 412 until ADR-0522's Item.expiry_tracked, which carries a default.
-    expect(declared).toBe(413);
+    // 440 since ADR-0564's recruiting entities.
+    expect(declared).toBe(440);
     expect(required).toBe(noDefault);
-    expect(required).toBe(149);
+    // 149 until ADR-0564's seven required, undefaulted recruiting fields.
+    expect(required).toBe(156);
   });
 
   it("names currency and due_date as required, which is the understating defect's exact members", () => {

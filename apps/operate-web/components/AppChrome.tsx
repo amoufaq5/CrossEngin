@@ -32,7 +32,8 @@ export function AppChrome({ children }: { children: ReactNode }): ReactElement {
   const [navOpen, setNavOpen] = useState(false);
   useEffect(() => setNavOpen(false), [pathname]);
 
-  if (pathname === LOGIN_PATH || pathname === REQUEST_ACCESS_PATH) return <>{children}</>;
+  // A public careers page (ADR-0564) is read by applicants who hold no account at all.
+  if (pathname === LOGIN_PATH || pathname === REQUEST_ACCESS_PATH || pathname.startsWith("/careers/")) return <>{children}</>;
 
   return (
     <div className="flex min-h-screen flex-col">

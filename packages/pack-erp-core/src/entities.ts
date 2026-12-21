@@ -10,6 +10,7 @@ import { ERP_CORE_PRICING_ENTITIES } from "./entities-pricing.js";
 import { ERP_CORE_PROCUREMENT_ENTITIES } from "./entities-procurement.js";
 import { ERP_CORE_PROJECT_ENTITIES } from "./entities-projects.js";
 import { ERP_CORE_SALES_ENTITIES } from "./entities-sales.js";
+import { ERP_CORE_RECRUITING_ENTITIES } from "./recruiting.js";
 
 const AUDITABLE = ["auditable"] as const;
 
@@ -332,6 +333,8 @@ const ERP_CORE_ENTITIES_RAW: readonly Entity[] = [
   ...ERP_CORE_ASSET_ENTITIES,
   ...ERP_CORE_PRICING_ENTITIES,
   ...ERP_CORE_ACCOUNTING_ENTITIES,
+  // Recruiting (ADR-0564): each entity carries its own `module`, so the map above names none of them.
+  ...ERP_CORE_RECRUITING_ENTITIES,
 ];
 
 export const ERP_CORE_ENTITIES: readonly Entity[] = withModules(

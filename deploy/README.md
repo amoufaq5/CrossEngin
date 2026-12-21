@@ -1128,6 +1128,40 @@ whole document on one line it cannot read. Pegs are off unless you pass `--fx-us
 a range over which it held. Open Exchange Rates' history is not read. On `--store pg-columns` a
 company holding an industry pack is refused by name.
 
+## Recruiting and the careers page (ADR-0564)
+
+ERP Core includes an applicant tracking system: job openings with screening rules, applications
+that move through new → screening → shortlisted → interview → offer → hired (or rejected, or the
+talent pool), interviews, and a hire that creates the employee. It is under **Recruiting** in the
+console for `erp_admin`, `hr_manager` and the new `recruiter` role.
+
+The compose passes `--careers`, which serves each company's public careers page at
+`https://<DOMAIN>/careers/<company-slug>`. Nothing is published by the flag: a company's page is
+dark until an administrator ticks **Publish the careers page** on the Recruiting page's *Careers
+page* tab, and an unknown or unpublished company answers the same 404. From then on every **open**
+job is listed and takes applications:
+
+- An application is answered `202` whatever happened to it (new applicant, returning applicant,
+  honeypot), is rate-limited before authentication like the access-request form (60 a minute per
+  process), and is capped at 64 KiB of text plus one CV file of up to 2 MiB.
+- It is screened at once against the opening's rules: knockout answers, years of experience, the
+  right to work, accepted locations and required skills. A fit applicant is shortlisted, a doubtful
+  one waits in screening for a person, and one who is not a fit is moved to the talent-pool stage.
+  The *person* joins the searchable talent pool **only if they agreed** to be kept; without that
+  consent the application stays at that stage and they appear in no search. Nothing is rejected by
+  the machine, and a recruiter can override the decision with a reason.
+- A returning applicant (same email) is recognised and their stored details are never rewritten by a
+  public form.
+- CV files are taken only when `--file-routes` configures object storage (they are stored on the
+  application, ADR-0487). Without it the form asks applicants to paste their CV as text and says so.
+- Talent-pool consent lasts `recruiting.talentPoolMonths` (default 12, 1 to 36, set on the same tab).
+  The job `erp-core-talent-pool-expiry` anonymises every pooled applicant whose consent has ended:
+  name, contact details, CV and answers are blanked, and the applications are kept so the pipeline
+  counts stay true. It runs only with the scheduler and the worker (`--schedule-ms`,
+  `--workflow-workers`), which the compose passes.
+
+Without `--careers` the console's **Copy apply link** says this server does not serve careers pages.
+
 ## Importing bank statements (ADR-0504)
 
 There is no live bank feed. Instead, a person exports a statement from their bank and imports it on

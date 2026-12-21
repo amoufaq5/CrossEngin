@@ -62,6 +62,9 @@ export const config = {
   //   path and the terms handler sits under it. Both are prefixes, so `/request-accessX` is
   //   excluded too; nothing is served there, and the `/api` proxy refuses a request with no cookie
   //   on its own, so the overreach admits nothing.
+  // - `careers/` and `api/careers/` — a workspace's public careers page and its handler (ADR-0564),
+  //   which an applicant reaches with no account. Both are prefixes with a slash, so `/careersX` is
+  //   still behind the gate.
   //
   // - `manifest.webmanifest`, `sw.js`, `offline.html` and `icons/` — what a browser fetches to
   //   install the console as an app, before anybody has signed in (ADR-0552). All are the same for
@@ -72,6 +75,6 @@ export const config = {
   // its path adding to this list, or the browser's request for it is answered with a redirect to
   // the login form.
   matcher: [
-    "/((?!api/auth/|api/request-access|request-access|_next/|favicon.ico|robots.txt|manifest.webmanifest|sw.js|offline.html|icons/).*)",
+    "/((?!api/auth/|api/request-access|request-access|api/careers/|careers/|_next/|favicon.ico|robots.txt|manifest.webmanifest|sw.js|offline.html|icons/).*)",
   ],
 };

@@ -198,6 +198,8 @@ function originReason(origin: SystemWriteOrigin): string {
       return `provisioning:${origin.operation} id:${origin.provisioningId}`;
     case "maintenance":
       return `maintenance:${origin.operation} run:${origin.runId}`;
+    case "intake":
+      return `intake:${origin.operation} id:${origin.intakeId}`;
   }
 }
 

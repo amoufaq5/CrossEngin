@@ -233,6 +233,12 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [{ kind: "forwarded", reason: "the refused payment or share write's own code, relayed by a combine" }],
   },
+  // ADR-0564: an override or a hire refused inside its transaction answers the refused handler's own
+  // code (or `recruiting_refused` when it carried none), which that handler's site declares.
+  [`${SERVER}/recruiting-routes.ts::code`]: {
+    occurrences: 1,
+    sources: [{ kind: "forwarded", reason: "the refused entity write's own code, relayed by a recruiting override or hire" }],
+  },
   [`${SERVER}/agent-runs.ts::error`]: {
     occurrences: 1,
     sources: [

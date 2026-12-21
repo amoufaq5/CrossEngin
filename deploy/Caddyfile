@@ -64,7 +64,7 @@ api.{$DOMAIN} {
 	# 308 so a POST stays a POST. These are operate-web's top-level routes; a path the website
 	# does not have and that is not one of these is the website's 404, not a redirect, so a
 	# mistyped website link is not silently turned into an application sign-in.
-	@app path /login /login/* /api/* /e/* /platform /platform/* /admin /admin/* /account /account/* /notifications /notifications/* /inbox /inbox/* /reports /reports/* /setup /setup/* /bank /bank/* /import /import/* /pharma /pharma/* /pharmacovigilance /pharmacovigilance/* /review /review/* /agent-requests /agent-requests/* /request-access /request-access/*
+	@app path /login /login/* /api/* /e/* /platform /platform/* /admin /admin/* /account /account/* /notifications /notifications/* /inbox /inbox/* /reports /reports/* /setup /setup/* /bank /bank/* /import /import/* /pharma /pharma/* /pharmacovigilance /pharmacovigilance/* /review /review/* /agent-requests /agent-requests/* /request-access /request-access/* /recruiting /recruiting/* /careers /careers/*
 	redir @app https://{$DOMAIN}{uri} 308
 
 	header {

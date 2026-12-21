@@ -1746,4 +1746,55 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Enter the day it was sent.",
   ),
   // ── end pharmacovigilance ──
+  // ── recruiting (ADR-0564) ──
+  "careers_application_too_large": e(
+    "The application is larger than the careers page accepts.",
+    "Send a shorter CV (2 MB at most) or leave the file out and paste the text instead.",
+  ),
+  "careers_cv_upload_unavailable": e(
+    "This careers page cannot take a CV file.",
+    "Leave the file out and paste your CV's text into the form instead.",
+  ),
+  "careers_not_found": e(
+    "There is no published careers page or open job at this address.",
+    "Check the link with the company that shared it.",
+  ),
+  "careers_unavailable": e("The application could not be taken just now.", RETRY),
+  "recruiting_application_fixed": e(
+    "An application stays with the opening and the candidate it was made for.",
+    "Create a new application for the other opening instead, for example from the talent pool.",
+  ),
+  "recruiting_candidate_anonymised": e(
+    "This candidate was anonymised when their consent ran out, so nothing more is recorded about them.",
+    "Ask the person to apply again if they are still interested.",
+  ),
+  "recruiting_candidate_unknown": e("The application names a candidate that does not exist.", FIX_INPUT),
+  "recruiting_duplicate_application": e(
+    "This candidate already has an application for this opening.",
+    "Open the existing application instead.",
+  ),
+  "recruiting_hire_needs_offer": e(
+    "Only an application at the offer stage can be hired.",
+    "Make the offer first, then hire.",
+  ),
+  "recruiting_opening_not_open": e(
+    "This opening is not taking applications.",
+    "Publish or resume the opening, or choose an open one.",
+  ),
+  "recruiting_opening_unknown": e("The application names an opening that does not exist.", FIX_INPUT),
+  "recruiting_override_not_possible": e(
+    "An application at this stage cannot be moved by a screening override.",
+    "Move it with the stage buttons instead.",
+  ),
+  "recruiting_pool_consent_required": e(
+    "This candidate did not agree to be kept in the talent pool.",
+    "Ask the candidate for their consent and record it on their profile first.",
+  ),
+  "recruiting_refused": e("The recruiting change was refused and nothing was recorded.", RETRY),
+  "recruiting_screening_rules_invalid": e(
+    "The opening's screening questions are not valid.",
+    "Check each question has a key, a kind and, for a choice, its options, then save again.",
+  ),
+  "recruiting_unavailable": e("This deployment does not serve this part of recruiting.", DEPLOYMENT),
+  // ── end recruiting ──
 };
