@@ -7623,6 +7623,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ...(moduleBilling !== null ? (["billing_band"] as const) : []),
         ...(einvoicing !== null ? (["einvoice_rejection"] as const) : []),
         ...(jobWorkerExecutes && conn !== undefined ? (["scheduled_job_notice"] as const) : []),
+        // A new application through the public careers page (ADR-0570), whenever that page is served.
+        ...(options.careers && conn !== undefined ? (["careers_application"] as const) : []),
       ]),
       drainMounted: options.notificationDrainMs !== null && conn !== undefined,
       storeKind: options.store,

@@ -44,6 +44,7 @@ const PRODUCER_DESCRIPTION: Readonly<Record<DispatchProducer, string>> = {
   team_chat_mention: "an @mention in team chat, mounted by --team-chat (ADR-0566)",
   billing_band: "a billing band change, mounted by --module-billing (ADR-0525)",
   einvoice_rejection: "a tax authority's e-invoice rejection, mounted by --einvoicing (ADR-0530)",
+  careers_application: "a new application through the public careers page, mounted by --careers (ADR-0570)",
   scheduled_job_notice:
     "a job that raises a notice (a pharmacovigilance deadline, a batch-balance drift, an activity due), mounted by --workflow-workers",
 };

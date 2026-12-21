@@ -29,6 +29,7 @@ import {
 } from "./builtin-notice-content.js";
 import type { DispatchInput } from "./notification-store.js";
 import { DESIGN_NOTIFICATION_TEMPLATES, buildDesignDecisionDispatch } from "./design-notifications.js";
+import { RECRUITING_NOTICE_TEMPLATES, buildApplicationReceivedDispatches } from "./recruiting-notices.js";
 import { CHAT_MENTION_TEMPLATE, buildMentionDispatch } from "./team-chat-model.js";
 
 const TENANT = "11111111-1111-4111-8111-111111111111";
@@ -108,6 +109,11 @@ function samples(): Record<string, DispatchInput> {
       { stage: "overdue", activityId: "act_1", dueAt: "2026-12-20T10:00:00.000Z", ownerUserId: USER },
       NOW,
     ),
+    [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: buildApplicationReceivedDispatches(
+      TENANT,
+      { applicationId: "app_1", openingId: "open_1", openingTitle: "Warehouse supervisor" },
+      NOW,
+    )[0] as DispatchInput,
   };
 }
 

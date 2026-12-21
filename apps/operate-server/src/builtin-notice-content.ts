@@ -8,6 +8,7 @@ import {
 } from "./automation-notices.js";
 import type { DispatchContentResolution, DispatchContentSource } from "./delivery-content.js";
 import type { DispatchContent } from "./delivery-senders.js";
+import { RECRUITING_NOTICE_TEMPLATES, recruitingNoticeContent } from "./recruiting-notices.js";
 import { CHAT_MENTION_TEMPLATE, chatNoticeContent } from "./team-chat-model.js";
 
 /*
@@ -51,7 +52,8 @@ export type NoticeProducer =
   | "team_chat_mention"
   | "billing_band"
   | "einvoice_rejection"
-  | "scheduled_job_notice";
+  | "scheduled_job_notice"
+  | "careers_application";
 
 /*
  * The design-review ids are spelled out because `DESIGN_NOTIFICATION_TEMPLATES` is typed `string`,
@@ -72,6 +74,7 @@ export const BUILTIN_NOTICE_TEMPLATE_IDS = [
   AUTOMATION_NOTICE_TEMPLATES.pvDeadline,
   AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift,
   AUTOMATION_NOTICE_TEMPLATES.activityDue,
+  RECRUITING_NOTICE_TEMPLATES.applicationReceived,
 ] as const;
 export type BuiltinNoticeTemplateId = (typeof BUILTIN_NOTICE_TEMPLATE_IDS)[number];
 
@@ -319,6 +322,29 @@ const ACTIVITY_DUE_KIND: BuiltinNoticeKind = {
 };
 
 /**
+ * A new application through the public careers page (ADR-0570). Email only: an applicant waits days,
+ * not hours, so a text message would interrupt a recruiter for something an inbox carries as well.
+ * The copy names the opening and never the applicant, exactly as the inbox does.
+ */
+const APPLICATION_RECEIVED_KIND: BuiltinNoticeKind = {
+  producer: "careers_application",
+  copies: { email: true, sms: false },
+  read: (correlationId, language) => {
+    const en = recruitingNoticeContent(RECRUITING_NOTICE_TEMPLATES.applicationReceived, correlationId);
+    if (en === null) return null;
+    if (language === "en") return { title: en.title, detail: en.detail, href: en.href };
+    const prefix = "New application: ";
+    const opening = en.title.startsWith(prefix) ? en.title.slice(prefix.length) : null;
+    return {
+      title: opening === null ? "طلب توظيف جديد عبر صفحة الوظائف" : `طلب توظيف جديد: ${opening}`,
+      detail:
+        "تقدّم شخص بطلب عبر صفحة الوظائف لديكم. افتح الطلب لقراءة ما أرسله، ولمعرفة نتيجة الفرز وأسبابها حيث تفرز الوظيفة الطلبات.",
+      href: en.href,
+    };
+  },
+};
+
+/**
  * Total over the built-in template ids — the extension point. A producer adding a notice kind adds
  * its id to `BUILTIN_NOTICE_TEMPLATE_IDS` and its entry here, and the compiler refuses the one
  * without the other.
@@ -334,6 +360,7 @@ export const BUILTIN_NOTICE_KINDS: Readonly<Record<BuiltinNoticeTemplateId, Buil
   [AUTOMATION_NOTICE_TEMPLATES.pvDeadline]: PV_DEADLINE_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift]: LOT_DRIFT_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.activityDue]: ACTIVITY_DUE_KIND,
+  [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: APPLICATION_RECEIVED_KIND,
 };
 
 // ── Composing a message ───────────────────────────────────────────────────────────────────────────
