@@ -111,6 +111,8 @@ export const ERP_EXT_PERMISSIONS: Readonly<Record<string, EntityPermissions>> = 
     transitionsFor: "Opportunity",
     fields: OPPORTUNITY_FIELDS,
   }),
+  // An activity is the person's own working note: whoever logs one may also remove it (ADR-0565).
+  Activity: crud(SALES_READERS, SALES_WRITERS, { transitionsFor: "Activity", admins: SALES_WRITERS }),
   Quote: crud(SALES_READERS, SALES_WRITERS, { transitionsFor: "Quote" }),
   QuoteLine: crud(SALES_READERS, SALES_WRITERS),
   SalesOrder: crud(SALES_READERS, SALES_WRITERS, { transitionsFor: "SalesOrder" }),

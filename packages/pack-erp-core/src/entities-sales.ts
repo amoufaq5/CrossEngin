@@ -26,6 +26,11 @@ export const LEAD_ENTITY: Entity = {
     { name: "owner_id", type: { kind: "reference", target: "Employee" }, indexed: true },
     { name: "estimated_value", type: { kind: "decimal", precision: 17, scale: 3, money: "functional", min: 0 }, classification: "commercial_sensitive" },
     { name: "notes", type: { kind: "long_text" } },
+    // What converting the lead created or linked (ADR-0565). Written by the conversion, which is the
+    // person's own guarded writes, so they are ordinary fields; set together with `state: converted`.
+    { name: "converted_account_id", type: { kind: "reference", target: "Account" }, indexed: true },
+    { name: "converted_contact_id", type: { kind: "reference", target: "Contact" } },
+    { name: "converted_opportunity_id", type: { kind: "reference", target: "Opportunity" } },
   ],
   indexes: [{ fields: ["state", "source"] }],
 };

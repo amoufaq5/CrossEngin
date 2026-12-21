@@ -1,5 +1,6 @@
 import { derivedEnglishLabel, type Manifest } from "@crossengin/kernel/manifest";
 
+import { ERP_CORE_CRM_ARABIC_LABELS } from "./i18n-crm.js";
 import { ERP_CORE_ROLES } from "./roles.js";
 
 /**
@@ -16,6 +17,7 @@ import { ERP_CORE_ROLES } from "./roles.js";
  * the derived English until they carry labels of their own.
  */
 export const ERP_CORE_ARABIC_LABELS: Readonly<Record<string, string>> = {
+  ...ERP_CORE_CRM_ARABIC_LABELS,
   // ---- entities: plural, then singular ------------------------------------------------------
   "entity.Account": "حسابات العملاء",
   "entity.Account.singular": "حساب عميل",

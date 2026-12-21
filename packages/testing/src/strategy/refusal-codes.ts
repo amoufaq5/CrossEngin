@@ -227,6 +227,10 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/bank-statement-routes.ts`] }],
   },
+  [`${SERVER}/crm-routes.ts::error`]: {
+    occurrences: 1,
+    sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/crm-routes.ts`] }],
+  },
   // ADR-0511: a combine refused inside its transaction answers the refused handler's own code, which
   // that handler's site declares.
   [`${SERVER}/bank-statement-routes.ts::err.refusal.code`]: {

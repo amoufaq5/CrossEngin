@@ -250,6 +250,19 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
               }`}
             >{tr("common.bankStatements")}</Link>
           )}
+        {/* Sales forecast (ADR-0565): offered when the viewer may list opportunities; the page says
+            so when their role may not see the amounts it is built from. */}
+        {schema !== null &&
+          schema.entities.some((e) => e.name === "Opportunity" && canAccess(schema, e, "list")) && (
+            <Link
+              href="/reports/forecast"
+              className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
+                pathname === "/reports/forecast"
+                  ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                  : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+              }`}
+            >{tr("crm.salesForecast")}</Link>
+          )}
         {/* Pharma distribution (ADR-0533): offered when this workspace holds the pharma pack's
             batches and the viewer may list them. */}
         {schema !== null &&

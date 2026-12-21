@@ -65,13 +65,15 @@ describe("manifestRouteSpecs + routeFromSpec", () => {
 });
 
 describe("deprecated slug aliases (ADR-0546)", () => {
-  it("maps exactly erp-core's four misspelled collections to their old spelling", () => {
+  it("maps exactly erp-core's four misspelled collections, and ADR-0565's Activity, to their old spelling", () => {
     const map = slugAliasMap((core.entities ?? []).map((e) => e.name));
     expect(Object.fromEntries(map)).toEqual({
       "bills-of-materials": "bill-of-materialss",
       currencies: "currencys",
       "journal-entries": "journal-entrys",
       opportunities: "opportunitys",
+      // ADR-0565's Activity was never served as `activitys`; the alias is derived, not recorded.
+      activities: "activitys",
     });
   });
 

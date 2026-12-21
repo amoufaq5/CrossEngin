@@ -4,6 +4,7 @@ export * from "./entities-procurement.js";
 export * from "./entities-finance.js";
 export * from "./entities-hr.js";
 export * from "./entities-sales.js";
+export * from "./entities-crm.js";
 export * from "./entities-manufacturing.js";
 export * from "./entities-projects.js";
 export * from "./entities-assets.js";

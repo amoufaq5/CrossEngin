@@ -10,28 +10,34 @@ const ADMIN_ONLY = ["erp_admin"];
 // — which is what keeps their values out of the retained audit trail after an erasure (ADR-0428).
 // Every role that reads the record works from them, so the grants are the entity's own: the
 // classification changes what is recorded about the value, not who may see it.
-const CUSTOMER_PERSONAL_DATA = { read: { roles: ALL_ROLES }, update: { roles: WRITE_ROLES } };
+// The sales team works customers too (ADR-0565): a rep owning an opportunity must be able to read the
+// account it names, and converting a lead creates the account and its contact. So the two customer
+// entities admit the sales roles beside the finance ones, with the personal-data grants widened the
+// same way, while invoices stay finance's.
+const CUSTOMER_READERS = [...ALL_ROLES, "sales_manager", "sales_rep"];
+const CUSTOMER_WRITERS = [...WRITE_ROLES, "sales_manager", "sales_rep"];
+const CUSTOMER_CONTACT_DATA = { read: { roles: CUSTOMER_READERS }, update: { roles: CUSTOMER_WRITERS } };
 
 export const ACCOUNT_PERMISSIONS: EntityPermissions = {
-  list: { roles: ALL_ROLES },
-  read: { roles: ALL_ROLES },
-  create: { roles: WRITE_ROLES },
-  update: { roles: WRITE_ROLES },
+  list: { roles: CUSTOMER_READERS },
+  read: { roles: CUSTOMER_READERS },
+  create: { roles: CUSTOMER_WRITERS },
+  update: { roles: CUSTOMER_WRITERS },
   delete: { roles: ADMIN_ONLY },
-  fields: { billing_email: CUSTOMER_PERSONAL_DATA },
+  fields: { billing_email: CUSTOMER_CONTACT_DATA },
 };
 
 export const CONTACT_PERMISSIONS: EntityPermissions = {
-  list: { roles: ALL_ROLES },
-  read: { roles: ALL_ROLES },
-  create: { roles: WRITE_ROLES },
-  update: { roles: WRITE_ROLES },
+  list: { roles: CUSTOMER_READERS },
+  read: { roles: CUSTOMER_READERS },
+  create: { roles: CUSTOMER_WRITERS },
+  update: { roles: CUSTOMER_WRITERS },
   delete: { roles: ADMIN_ONLY },
   fields: {
-    given_name: CUSTOMER_PERSONAL_DATA,
-    family_name: CUSTOMER_PERSONAL_DATA,
-    email: CUSTOMER_PERSONAL_DATA,
-    phone: CUSTOMER_PERSONAL_DATA,
+    given_name: CUSTOMER_CONTACT_DATA,
+    family_name: CUSTOMER_CONTACT_DATA,
+    email: CUSTOMER_CONTACT_DATA,
+    phone: CUSTOMER_CONTACT_DATA,
   },
 };
 

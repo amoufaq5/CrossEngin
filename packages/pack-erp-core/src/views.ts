@@ -1,5 +1,7 @@
 import {
+  KanbanViewSchema,
   ListViewSchema,
+  type KanbanView,
   type ListView,
   type ViewDeclaration,
 } from "@crossengin/views";
@@ -318,6 +320,80 @@ export const LEAVE_REQUEST_LIST_VIEW: ListView = listView({
   ],
 });
 
+// ---- Sales pipeline boards and activities (ADR-0565) -------------------------------------------
+
+function board(input: {
+  entity: string;
+  label: { en: string; ar: string };
+  stateField: string;
+  columns: ReadonlyArray<{ state: string; en: string; ar: string }>;
+  cardFields: readonly string[];
+  allowedTransitions: readonly string[];
+}): KanbanView {
+  return KanbanViewSchema.parse({
+    kind: "kanban",
+    entity: input.entity,
+    label: input.label,
+    permissions: "inherit",
+    stateField: input.stateField,
+    columns: input.columns.map((c) => ({ state: c.state, label: { en: c.en, ar: c.ar } })),
+    cardFields: [...input.cardFields],
+    allowedTransitions: [...input.allowedTransitions],
+  });
+}
+
+/** The opportunity pipeline by stage; a card moves by the stage transitions the person may run. */
+export const OPPORTUNITY_PIPELINE_BOARD: KanbanView = board({
+  entity: "Opportunity",
+  label: { en: "Pipeline", ar: "مسار المبيعات" },
+  stateField: "stage",
+  columns: [
+    { state: "prospecting", en: "Prospecting", ar: "استكشاف" },
+    { state: "qualification", en: "Qualification", ar: "تأهيل" },
+    { state: "proposal", en: "Proposal", ar: "عرض" },
+    { state: "negotiation", en: "Negotiation", ar: "تفاوض" },
+    { state: "won", en: "Won", ar: "مكسوبة" },
+    { state: "lost", en: "Lost", ar: "خاسرة" },
+  ],
+  cardFields: ["name", "account_id", "amount", "currency", "probability_pct", "expected_close_date"],
+  allowedTransitions: ["advance_to_qualification", "advance_to_proposal", "advance_to_negotiation", "win", "lose"],
+});
+
+/**
+ * Leads by status. `convert` is deliberately not offered: dropping a card on Converted would mark it
+ * converted without creating the account, contact and opportunity, which is what converting is for —
+ * the board links a qualified lead to the conversion on its record page instead.
+ */
+export const LEAD_STATUS_BOARD: KanbanView = board({
+  entity: "Lead",
+  label: { en: "Lead board", ar: "لوحة العملاء المحتملين" },
+  stateField: "state",
+  columns: [
+    { state: "new", en: "New", ar: "جديد" },
+    { state: "working", en: "Working", ar: "قيد المتابعة" },
+    { state: "qualified", en: "Qualified", ar: "مؤهَّل" },
+    { state: "converted", en: "Converted", ar: "محوَّل" },
+    { state: "disqualified", en: "Disqualified", ar: "مستبعَد" },
+  ],
+  cardFields: ["full_name", "company", "source", "owner_id"],
+  allowedTransitions: ["start_working", "qualify", "disqualify"],
+});
+
+export const ACTIVITY_LIST_VIEW: ListView = listView({
+  entity: "Activity",
+  label: "Activities",
+  sortField: "due_at",
+  columns: [
+    { field: "subject", label: "Subject" },
+    { field: "kind", label: "Kind" },
+    { field: "state", label: "State" },
+    { field: "due_at", label: "Due" },
+    { field: "owner_user_id", label: "Owner" },
+    { field: "opportunity_id", label: "Opportunity" },
+    { field: "account_id", label: "Account" },
+  ],
+});
+
 export const ERP_CORE_VIEWS: Readonly<Record<string, ViewDeclaration>> = {
   "account.list": ACCOUNT_LIST_VIEW,
   "invoice.list": INVOICE_LIST_VIEW,
@@ -338,4 +414,7 @@ export const ERP_CORE_VIEWS: Readonly<Record<string, ViewDeclaration>> = {
   "position.list": POSITION_LIST_VIEW,
   "employee.list": EMPLOYEE_LIST_VIEW,
   "leave_request.list": LEAVE_REQUEST_LIST_VIEW,
+  "activity.list": ACTIVITY_LIST_VIEW,
+  "opportunity.pipeline": OPPORTUNITY_PIPELINE_BOARD,
+  "lead.board": LEAD_STATUS_BOARD,
 };

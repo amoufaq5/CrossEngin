@@ -1746,4 +1746,36 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Enter the day it was sent.",
   ),
   // ── end pharmacovigilance ──
+  // ── sales CRM (ADR-0565) ──
+  "crm_unavailable": e(
+    "Converting the lead or building the forecast could not be done here.",
+    "This server is not ready, does not serve the records it needs, or cannot write them in one go. Wait a moment and try again; if it keeps happening, tell a platform operator.",
+  ),
+  "crm_convert_invalid": e(
+    "The conversion was not asked for in a way the server understands.",
+    "Choose either an existing customer account or a new one, and either an existing contact or a new one, then convert again.",
+  ),
+  "crm_lead_not_found": e("This lead is not there, or you may not see it.", "Reload the lead list and open it again."),
+  "crm_lead_not_qualified": e(
+    "Only a qualified lead can be converted.",
+    "Qualify the lead first, then convert it.",
+  ),
+  "crm_lead_already_converted": e(
+    "This lead was converted already.",
+    "Open the customer account, contact or opportunity it was converted to, from the lead's record.",
+  ),
+  "crm_account_not_found": e("The customer account you chose is not there, or you may not see it.", "Choose another account, or create a new one."),
+  "crm_contact_not_found": e("The contact you chose is not there, or you may not see it.", "Choose another contact, or create a new one."),
+  "crm_contact_other_account": e(
+    "The contact you chose belongs to a different customer account.",
+    "Choose a contact of the account the lead converts to, or create a new contact.",
+  ),
+  "crm_forecast_invalid": e(
+    "The forecast was asked for with a month or owner it cannot read.",
+    "Choose the months again (year and month) and try again.",
+  ),
+  "crm_forecast_amount_not_readable": e(
+    "Your role may not see opportunity amounts, so the forecast built from them is not shown.",
+    ASK_ROLE,
+  ),
 };

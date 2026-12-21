@@ -450,3 +450,39 @@ describe("localizeUiSchema", () => {
     expect(en.body.locale).toBe("en");
   });
 });
+
+describe("buildUiSchema — kanban boards (ADR-0565)", () => {
+  const core = buildErpCorePack();
+  const built = buildUiSchema(core, new Date("2026-01-01T00:00:00Z"));
+  const boardsOf = (name: string) => built.entities.find((e) => e.name === name)?.boards ?? [];
+
+  it("serves the opportunity pipeline by stage with its columns in the view's order", () => {
+    const [board] = boardsOf("Opportunity");
+    expect(board?.key).toBe("opportunity.pipeline");
+    expect(board?.stateField).toBe("stage");
+    expect(board?.columns.map((c) => c.state)).toEqual(["prospecting", "qualification", "proposal", "negotiation", "won", "lost"]);
+    expect(board?.transitions).toContain("win");
+  });
+
+  it("does not offer the lead's convert transition, which the conversion route performs", () => {
+    const [board] = boardsOf("Lead");
+    expect(board?.transitions).toEqual(["start_working", "qualify", "disqualify"]);
+  });
+
+  it("answers [] for an entity with no board", () => {
+    expect(boardsOf("Invoice")).toEqual([]);
+  });
+
+  it("leaves out a board naming a transition its lifecycle does not declare", () => {
+    const views = { ...core.views, "lead.bad": { ...core.views!["lead.board"]!, allowedTransitions: ["nope"] } } as Manifest["views"];
+    const schema = buildUiSchema({ ...core, views } as Manifest, new Date("2026-01-01T00:00:00Z"));
+    expect(schema.entities.find((e) => e.name === "Lead")?.boards?.map((b) => b.key)).toEqual(["lead.board"]);
+  });
+
+  it("localizes the board and column labels", () => {
+    const ar = localizeUiSchema(built, core, "ar");
+    const board = ar.entities.find((e) => e.name === "Opportunity")?.boards?.[0];
+    expect(board?.label).toBe("مسار المبيعات");
+    expect(board?.columns[4]?.label).toBe("مكسوبة");
+  });
+});

@@ -125,7 +125,8 @@ export const ERP_PHARMA_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "field.meddra_version": "إصدار MedDRA",
   "field.narrative": "السرد الطبي",
   "field.other_medically_important": "حدث آخر مهم طبيًا",
-  "field.outcome": "مآل الحالة",
+  // Entity-scoped since ERP Core gained a generic `field.outcome` for an activity's (ADR-0565).
+  "entity.SafetyCase.field.outcome": "مآل الحالة",
   "field.patient_age_group": "الفئة العمرية للمريض",
   "field.patient_sex": "جنس المريض",
   "field.proposed_recall_class": "فئة السحب المقترحة",
@@ -168,7 +169,7 @@ export const ERP_PHARMA_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "value.due": "مستحق",
   "value.ede": "مؤسسة الإمارات للدواء",
   "value.elderly": "مسن",
-  "value.email": "البريد الإلكتروني",
+  "entity.SafetyCase.field.received_via.value.email": "البريد الإلكتروني",
   "value.fatal": "وفاة",
   "value.female": "أنثى",
   "value.field_representative": "مندوب ميداني",

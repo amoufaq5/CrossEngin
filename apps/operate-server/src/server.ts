@@ -30,6 +30,7 @@ import {
   type AgentProposalWiring,
 } from "./agent-proposals.js";
 import { buildBankStatementRoutes } from "./bank-statement-routes.js";
+import { buildCrmRoutes, crmRoutesWired } from "./crm-routes.js";
 import { buildEinvoiceRoutes, type EinvoiceRoutesWiring } from "./einvoice-routes.js";
 import { buildOperationDispatcher, type OperationDispatcher } from "./operation-dispatch.js";
 import {
@@ -982,6 +983,18 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
         () => bankDispatcherCell.value,
       )
     : [];
+  // Lead conversion and the pipeline forecast (ADR-0565), on every gateway whose manifest declares
+  // the sales entities; they dispatch as the caller through the same cell.
+  const crmRoutes = crmRoutesWired(options.manifest)
+    ? buildCrmRoutes(
+        {
+          manifest: options.manifest,
+          principalRoles: wiring.principalRoles,
+          ...(options.now !== undefined ? { now: options.now } : {}),
+        },
+        () => bankDispatcherCell.value,
+      )
+    : [];
   // E-invoicing (ADR-0530, ADR-0531) ── begin
   const einvoiceRoutes =
     options.einvoicing !== undefined ? buildEinvoiceRoutes(options.einvoicing, () => bankDispatcherCell.value) : [];
@@ -990,8 +1003,9 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     options.extraRoutes !== undefined ||
     agentProposalRoutes.length > 0 ||
     bankStatementRoutes.length > 0 ||
+    crmRoutes.length > 0 ||
     einvoiceRoutes.length > 0
-      ? [...(options.extraRoutes ?? []), ...agentProposalRoutes, ...bankStatementRoutes, ...einvoiceRoutes]
+      ? [...(options.extraRoutes ?? []), ...agentProposalRoutes, ...bankStatementRoutes, ...crmRoutes, ...einvoiceRoutes]
       : undefined;
   const gateway = buildOperateGateway(options.manifest, {
     store: options.store,

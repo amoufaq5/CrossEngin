@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 
+import { ActivityTimeline } from "@/components/ActivityTimeline";
 import { Badge } from "@/components/Badge";
+import { ConvertLeadPanel } from "@/components/ConvertLeadPanel";
 import { EinvoicePanel } from "@/components/EinvoicePanel";
 import { FieldInput } from "@/components/FieldInput";
 import { ReferenceLabel } from "@/components/ReferenceLabel";
@@ -24,6 +26,7 @@ import { ReferencePicker } from "@/components/ReferencePicker";
 import { RefusalNotice, type RefusalFailure } from "@/components/RefusalNotice";
 import { ApiError } from "@/lib/request-failure";
 import { formatCell } from "@/lib/format";
+import { activityLinkFor } from "@/lib/crm";
 import { furtherChargeHref } from "@/lib/further-charge";
 import { invalidateReferenceCache } from "@/lib/reference-cache";
 import { canAccess, entityByName, entityBySlug, fieldErrorMap, parseValidationErrors, postsAsNumber, reverseReferences, slugForEntityName, useSchema, type ReverseReference, type UiAssociationSchema, type UiEntitySchema, type UiFieldSchema, enumLabel, stateLabel } from "@/lib/schema";
@@ -198,7 +201,13 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
   }
 
   const currentState = entity.stateField && record ? String(record[entity.stateField] ?? "") : "";
-  const available = entity.transitions.filter((t) => t.from.includes(currentState));
+  // A qualified lead is converted by the conversion panel, which creates and links the records the
+  // bare `convert` transition would not (ADR-0565); the transition is not offered beside it.
+  const converts = entity.name === "Lead" && currentState === "qualified" && record !== null;
+  const available = entity.transitions.filter(
+    (t) => t.from.includes(currentState) && !(converts && t.name === "convert"),
+  );
+  const activityField = activityLinkFor(schema, entity.name)?.field;
   const titleField = record?.["name"] ?? record?.[entity.listColumns[0] ?? "id"] ?? id;
 
   // One-click WHT certificate from an issued invoice: prefill the certificate's create
@@ -274,6 +283,14 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
           </div>
         )}
 
+        {converts && !editing && (
+          <ConvertLeadPanel
+            leadId={id}
+            initiallyOpen={typeof window !== "undefined" && new URLSearchParams(window.location.search).get("convert") === "1"}
+            onConverted={load}
+          />
+        )}
+
         {busy && record === null ? (
           <p className="text-sm text-ink-muted">{tr("common.loading")}</p>
         ) : record === null ? (
@@ -328,7 +345,13 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
           <EinvoicePanel invoiceId={id} invoiceState={currentState} onChanged={load} />
         )}
 
-        {record !== null && !editing && reverseReferences(schema, entity.name).map((rel) => (
+        {record !== null && !editing && activityField !== undefined && (
+          <ActivityTimeline entityName={entity.name} recordId={id} record={record} />
+        )}
+
+        {record !== null && !editing && reverseReferences(schema, entity.name)
+          .filter((rel) => !(rel.entity.name === "Activity" && rel.field.name === activityField))
+          .map((rel) => (
           <RelatedRecords key={`${rel.entity.name}.${rel.field.name}`} rel={rel} parentId={id} />
         ))}
 

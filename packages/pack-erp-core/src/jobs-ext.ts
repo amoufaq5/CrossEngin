@@ -144,6 +144,20 @@ export const DEPRECIATION_RUN_JOB = job(
   { concurrencyLimit: 1, inputDataClass: "commercial_sensitive", alertChannel: "finance-ops" },
 );
 
+/**
+ * Tells each activity's owner, in the console's inbox, when an open activity falls due today or is
+ * already overdue (ADR-0565). Hourly, so an activity logged mid-morning for this afternoon is
+ * announced the same day; once per activity and due time, so a rescheduled one is announced again
+ * and a re-run announces nothing twice.
+ */
+export const ACTIVITY_DUE_REMINDER_JOB = job(
+  "erp-core-activity-due-reminder",
+  "Activity due reminder",
+  "Hourly sweep that tells each open activity's owner when it is due today or overdue, in their inbox, once per activity and due time.",
+  scheduled("23 * * * *"),
+  { concurrencyLimit: 2 },
+);
+
 export const ERP_EXT_JOBS: Readonly<Record<string, JobDeclaration>> = {
   "erp-core-payment-gateway-sync": PAYMENT_GATEWAY_SYNC_JOB,
   "erp-core-bank-statement-import": BANK_STATEMENT_IMPORT_JOB,
@@ -157,4 +171,5 @@ export const ERP_EXT_JOBS: Readonly<Record<string, JobDeclaration>> = {
   "erp-core-sales-order-to-invoice": SALES_ORDER_TO_INVOICE_JOB,
   "erp-core-work-order-completion": WORK_ORDER_COMPLETION_JOB,
   "erp-core-depreciation-run": DEPRECIATION_RUN_JOB,
+  "erp-core-activity-due-reminder": ACTIVITY_DUE_REMINDER_JOB,
 };

@@ -701,6 +701,13 @@ describe("background jobs (ADR-0430, ADR-0440; on by the owner's decision)", () 
     const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role")).roles;
     expect(notifiedRolesWithoutInbox([...LOT_BALANCE_DRIFT_NOTICE_ROLES], inbox)).toEqual([]);
   });
+
+  it("lets the sales roles open the activity reminders their activities send (ADR-0565)", () => {
+    // The reminder goes to the activity's owner, whatever role they hold; the sales roles are the
+    // ones the pack grants Activity to, so those are the inboxes it must be able to reach.
+    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role")).roles;
+    expect(notifiedRolesWithoutInbox(["sales_manager", "sales_rep"], inbox)).toEqual([]);
+  });
 });
 
 describe("what the command must not carry", () => {
