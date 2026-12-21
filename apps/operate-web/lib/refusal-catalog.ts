@@ -1746,4 +1746,86 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Enter the day it was sent.",
   ),
   // ── end pharmacovigilance ──
+  // ── Team chat (ADR-0566) ──
+  "chat_channel_name_taken": e(
+    "A channel by that name already exists in this workspace.",
+    "Choose another name, or join the existing channel.",
+  ),
+  "chat_channel_not_found": e(
+    "That conversation does not exist, or it is private and you are not in it.",
+    "Ask someone in the conversation to add you.",
+  ),
+  "chat_channel_not_invitable": e(
+    "People are added to a public or private channel; a direct conversation's people are fixed.",
+    "Start a new direct conversation with the people you want, or create a private channel.",
+  ),
+  "chat_channel_not_renameable": e(
+    "Only a public or private channel has a name and a topic.",
+    "Nothing to change here.",
+  ),
+  "chat_member_required": e(
+    "You are not in this channel, so you cannot add people to it.",
+    "Join the channel first.",
+  ),
+  "chat_mention_cannot_read": e(
+    "A person you mentioned may not read this record, so they may not read its discussion.",
+    "Remove the mention, or ask an administrator to give them access to the record.",
+  ),
+  "chat_mention_not_member": e(
+    "A person you mentioned is not in this conversation and would not be able to read the message.",
+    "Add them to the conversation first, or remove the mention.",
+  ),
+  "chat_mention_unknown": e(
+    "A person you mentioned is not an active person in this workspace.",
+    "Remove the mention.",
+  ),
+  "chat_message_deleted": e(
+    "That message was deleted and cannot be changed.",
+    "Post a new message instead.",
+  ),
+  "chat_message_not_found": e(
+    "That message does not exist, or you can no longer see its conversation.",
+    "Reload the conversation.",
+  ),
+  "chat_not_author": e(
+    "Only the person who wrote a message may change or delete it.",
+    "Reply to it instead.",
+  ),
+  "chat_owner_required": e(
+    "Only the channel's owner may change its name or topic.",
+    "Ask the channel's owner.",
+  ),
+  "chat_person_required": e(
+    "Chat is for people: this sign-in names no person (an API key, a service account or an agent).",
+    "Sign in with your own account.",
+  ),
+  "chat_person_unknown": e(
+    "A person you named is not an active person in this workspace.",
+    "Choose someone from the list.",
+  ),
+  "chat_record_not_found": e(
+    "That record does not exist.",
+    "Reload the page.",
+  ),
+  "chat_record_not_readable": e(
+    "You may not read this record, so you may not read or join its discussion.",
+    "Ask an administrator for a role that may read it.",
+  ),
+  "chat_record_not_served": e(
+    "This workspace has no such record type, so it has no discussion.",
+    "Reload the page.",
+  ),
+  "chat_tenant_required": e(
+    "No workspace goes with this sign-in.",
+    "Sign in again.",
+  ),
+  "chat_thread_parent_invalid": e(
+    "A reply must answer a message at the top of this conversation, not another reply.",
+    "Reply in the thread of the original message.",
+  ),
+  "chat_unavailable": e(
+    "Chat could not be reached just now.",
+    "Wait a moment and try again. If it keeps happening, tell a platform operator.",
+  ),
+  // ── end team chat ──
 };

@@ -393,8 +393,19 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.track_trace_events.source_entity",
       "meta.track_trace_events.source_id",
     ]);
+    // ADR-0566's team chat: the text bounds on a channel's topic, a record discussion's id, a
+    // channel's creator, a message's body and its mention bound, named for the same reason.
+    const chatChecks = unclassified.filter((d) => d.table.startsWith("meta.chat_"));
+    expect(chatChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
+      "meta.chat_channels.created_by",
+      "meta.chat_channels.record_id",
+      "meta.chat_channels.topic",
+      "meta.chat_messages.body",
+      "meta.chat_messages.mentions",
+    ]);
     expect(
       unclassified.length -
+        chatChecks.length -
         trackTraceChecks.length -
         einvoiceChecks.length -
         instantRanges.length -

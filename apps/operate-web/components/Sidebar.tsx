@@ -26,6 +26,7 @@ import {
   viewerName,
 } from "@/lib/schema";
 import { canAccess } from "@/lib/schema";
+import { ChatNavLink } from "@/components/ChatNavLink";
 import { formatCount } from "@/lib/format";
 import { tr, trn } from "@/lib/i18n";
 
@@ -237,6 +238,7 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
               </span>
             ) })}</Link>
         )}
+        <ChatNavLink pathname={pathname} />
         {/* Bank statements (ADR-0504): offered when this workspace's manifest has statement lines
             and the viewer may list them. */}
         {schema !== null &&

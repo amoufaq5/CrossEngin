@@ -14161,6 +14161,180 @@ export const META_TRACK_TRACE_EVENTS: TableDefinition = {
 
 // ── Drug track-and-trace reporting ── end ───────────────────────────────────────────────────────────
 
+// ── Team chat (ADR-0566) ── begin ────────────────────────────────────────────────────────────────────
+
+/**
+ * A conversation inside one company (ADR-0566): a public or private channel, a direct conversation
+ * between up to eight people, or the discussion attached to one record. The tenant's own data, erased
+ * with it by Article 17 and fenced against no `DELETE`.
+ *
+ * `last_seq` is the channel's change counter: every message takes the next value as its `seq`, and an
+ * edit, a delete or a reply moves the changed message's `change_seq` to the next value too, so a
+ * client polling "what changed after N" sees new messages and changed ones from one number. It is
+ * advanced by `UPDATE … RETURNING` inside the posting transaction, so two posts to one channel are
+ * numbered one after the other.
+ *
+ * `direct_key` is the digest of a direct conversation's sorted member ids, so asking for the same
+ * people twice finds the conversation already there. `created_by` is an actor column with no
+ * reference (ADR-0335).
+ */
+export const META_CHAT_CHANNELS: TableDefinition = {
+  schema: "meta",
+  name: "chat_channels",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "kind",
+      type: "TEXT",
+      notNull: true,
+      check: "kind IN ('public', 'private', 'direct', 'record')",
+    },
+    { name: "name", type: "TEXT", check: "name ~ '^[a-z0-9][a-z0-9_-]{0,79}$'" },
+    { name: "topic", type: "TEXT", check: "char_length(topic) BETWEEN 1 AND 500" },
+    { name: "record_entity", type: "TEXT", check: "record_entity ~ '^[A-Z][A-Za-z0-9]{0,99}$'" },
+    { name: "record_id", type: "TEXT", check: "char_length(record_id) BETWEEN 1 AND 200" },
+    { name: "direct_key", type: "TEXT", check: "direct_key ~ '^[0-9a-f]{64}$'" },
+    {
+      name: "created_by",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(created_by) BETWEEN 1 AND 200",
+    },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "last_seq", type: "BIGINT", notNull: true, default: "0", check: "last_seq >= 0" },
+    { name: "last_message_at", type: "TIMESTAMPTZ" },
+  ],
+  primaryKey: ["id"],
+  constraints: [
+    {
+      // A named channel has a name and nothing else identifies it; a direct conversation has its
+      // member digest; a record discussion names its record.
+      kind: "check",
+      name: "chat_channels_kind_fields_check",
+      expression:
+        "(kind IN ('public', 'private')) = (name IS NOT NULL) AND (kind = 'direct') = (direct_key IS NOT NULL) AND (kind = 'record') = (record_entity IS NOT NULL AND record_id IS NOT NULL)",
+    },
+  ],
+  indexes: [
+    {
+      name: "idx_chat_channels_name",
+      columns: ["tenant_id", "name"],
+      unique: true,
+      where: "kind IN ('public', 'private')",
+    },
+    {
+      name: "idx_chat_channels_direct",
+      columns: ["tenant_id", "direct_key"],
+      unique: true,
+      where: "kind = 'direct'",
+    },
+    {
+      name: "idx_chat_channels_record",
+      columns: ["tenant_id", "record_entity", "record_id"],
+      unique: true,
+      where: "kind = 'record'",
+    },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "chat_channels_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * Who belongs to a conversation, and how far each has read (ADR-0566). A public channel's readers
+ * need no row; a row is what puts a channel in a person's list and counts its unread messages.
+ * `user_id` carries no reference: a membership is a record of participation, and a person's later
+ * removal from the company is answered by joining their active membership, not by a cascade.
+ */
+export const META_CHAT_MEMBERS: TableDefinition = {
+  schema: "meta",
+  name: "chat_members",
+  columns: [
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "channel_id",
+      type: "UUID",
+      notNull: true,
+      references: { schema: "meta", table: "chat_channels", column: "id", onDelete: "CASCADE" },
+    },
+    { name: "user_id", type: "UUID", notNull: true },
+    { name: "role", type: "TEXT", notNull: true, check: "role IN ('owner', 'member')" },
+    {
+      name: "last_read_seq",
+      type: "BIGINT",
+      notNull: true,
+      default: "0",
+      check: "last_read_seq >= 0",
+    },
+    { name: "joined_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["channel_id", "user_id"],
+  indexes: [{ name: "idx_chat_members_user", columns: ["tenant_id", "user_id"] }],
+  rls: {
+    enabled: true,
+    policies: [{ name: "chat_members_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * One message (ADR-0566). A delete is soft and empties the text: `body` is null exactly when
+ * `deleted_at` is set, so a thread keeps its shape and the words are gone. `thread_parent_id` names
+ * the top-level message a reply belongs to and carries no reference, because a table cannot reference
+ * itself in this catalog's declaration order; the store refuses a reply to a reply.
+ */
+export const META_CHAT_MESSAGES: TableDefinition = {
+  schema: "meta",
+  name: "chat_messages",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "channel_id",
+      type: "UUID",
+      notNull: true,
+      references: { schema: "meta", table: "chat_channels", column: "id", onDelete: "CASCADE" },
+    },
+    { name: "seq", type: "BIGINT", notNull: true, check: "seq >= 1" },
+    { name: "change_seq", type: "BIGINT", notNull: true, check: "change_seq >= 1" },
+    { name: "author_id", type: "UUID", notNull: true },
+    { name: "body", type: "TEXT", check: "char_length(body) BETWEEN 1 AND 4000" },
+    { name: "thread_parent_id", type: "UUID" },
+    { name: "reply_count", type: "INTEGER", notNull: true, default: "0", check: "reply_count >= 0" },
+    { name: "last_reply_at", type: "TIMESTAMPTZ" },
+    {
+      name: "mentions",
+      type: "UUID[]",
+      notNull: true,
+      default: "'{}'",
+      check: "cardinality(mentions) <= 20",
+    },
+    { name: "edited_at", type: "TIMESTAMPTZ" },
+    { name: "deleted_at", type: "TIMESTAMPTZ" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["id"],
+  constraints: [
+    {
+      kind: "check",
+      name: "chat_messages_deleted_body_check",
+      expression: "(deleted_at IS NULL) = (body IS NOT NULL)",
+    },
+  ],
+  indexes: [
+    { name: "idx_chat_messages_channel_seq", columns: ["channel_id", "seq"], unique: true },
+    { name: "idx_chat_messages_channel_change", columns: ["channel_id", "change_seq"] },
+    { name: "idx_chat_messages_thread", columns: ["thread_parent_id", "seq"], where: "thread_parent_id IS NOT NULL" },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "chat_messages_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+// ── Team chat ── end ─────────────────────────────────────────────────────────────────────────────────
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -14320,6 +14494,9 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_EINVOICE_DOCUMENTS,
   META_TRACK_TRACE_CONNECTIONS,
   META_TRACK_TRACE_EVENTS,
+  META_CHAT_CHANNELS,
+  META_CHAT_MEMBERS,
+  META_CHAT_MESSAGES,
 ];
 
 /**

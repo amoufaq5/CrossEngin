@@ -31,6 +31,8 @@ import {
 } from "./agent-proposals.js";
 import { buildBankStatementRoutes } from "./bank-statement-routes.js";
 import { buildEinvoiceRoutes, type EinvoiceRoutesWiring } from "./einvoice-routes.js";
+import { buildTeamChatRoutes, type ChatNoticeSink } from "./team-chat-routes.js";
+import type { TeamChatStorePort } from "./team-chat-store.js";
 import { buildOperationDispatcher, type OperationDispatcher } from "./operation-dispatch.js";
 import {
   decideCursorDisclosure,
@@ -529,6 +531,13 @@ function problem(status: number, type: string, title: string, detail: string): R
   };
 }
 
+/** What `--team-chat` hands each gateway (ADR-0566). */
+export interface TeamChatServerWiring {
+  readonly store: TeamChatStorePort;
+  readonly notices?: ChatNoticeSink;
+  readonly log?: (line: string) => void;
+}
+
 export interface BuildOperateHttpServerOptions {
   readonly manifest: Manifest;
   readonly store: EntityStore;
@@ -670,6 +679,12 @@ export interface BuildOperateHttpServerOptions {
    * read and send as the caller through *this* gateway's handlers. Absent when `--einvoicing` is off.
    */
   readonly einvoicing?: EinvoiceRoutesWiring;
+  /**
+   * Team chat (ADR-0566): channels, direct conversations, threads and record discussions under
+   * `/v1/chat`. Built per gateway, because a record discussion's visibility is answered by running
+   * the record's `read` through *this* gateway's handlers.
+   */
+  readonly teamChat?: TeamChatServerWiring;
   /**
    * The per-request rate-limit decision maker. Absent ⇒ `buildOperateGateway` installs
    * `InMemoryRateLimitChecker` at 10,000/window, which is today's behaviour and persists nothing:
@@ -986,12 +1001,30 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
   const einvoiceRoutes =
     options.einvoicing !== undefined ? buildEinvoiceRoutes(options.einvoicing, () => bankDispatcherCell.value) : [];
   // E-invoicing ── end
+  // Team chat (ADR-0566), reading this gateway's facts through the proposal routes' cell.
+  const teamChatRoutes =
+    options.teamChat !== undefined
+      ? buildTeamChatRoutes({
+          store: options.teamChat.store,
+          gateway: () => agentFactsCell.value,
+          ...(options.teamChat.notices !== undefined ? { notices: options.teamChat.notices } : {}),
+          ...(options.teamChat.log !== undefined ? { log: options.teamChat.log } : {}),
+          ...(options.now !== undefined ? { now: options.now } : {}),
+        })
+      : [];
   const extraRoutes =
     options.extraRoutes !== undefined ||
     agentProposalRoutes.length > 0 ||
     bankStatementRoutes.length > 0 ||
-    einvoiceRoutes.length > 0
-      ? [...(options.extraRoutes ?? []), ...agentProposalRoutes, ...bankStatementRoutes, ...einvoiceRoutes]
+    einvoiceRoutes.length > 0 ||
+    teamChatRoutes.length > 0
+      ? [
+          ...(options.extraRoutes ?? []),
+          ...agentProposalRoutes,
+          ...bankStatementRoutes,
+          ...einvoiceRoutes,
+          ...teamChatRoutes,
+        ]
       : undefined;
   const gateway = buildOperateGateway(options.manifest, {
     store: options.store,

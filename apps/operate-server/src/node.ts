@@ -785,8 +785,11 @@ import {
   buildOperateHttpServer,
   internalErrorResponse,
   logServerError,
+  type TeamChatServerWiring,
   type WebhookRoute,
 } from "./server.js";
+import { PostgresTeamChatStore } from "./team-chat-store.js";
+import { chatNoticeContent } from "./team-chat-model.js";
 import { finalizeOuterResponse, pathOfUrl, payloadTooLargeResponse } from "./outer-response.js";
 import { JobScheduler, PostgresTenantSource, StaticTenantSource, type TenantSource } from "./scheduler.js";
 import { PostgresEntityEventSink } from "./entity-events.js";
@@ -3348,6 +3351,31 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       adminRoles: options.notificationAdminRoles,
     });
   }
+  // Team chat (ADR-0566) ── begin
+  let teamChat: TeamChatServerWiring | undefined;
+  if (options.teamChat && conn !== undefined) {
+    const chatNotices = automationNoticeStore();
+    teamChat = {
+      store: new PostgresTeamChatStore(conn, {
+        ...schemaOpt,
+        onUnreadable: (row) =>
+          console.warn(`[chat] a chat row could not be read (${row.identity ?? "unidentified"}): ${row.detail}`),
+      }),
+      // A mention is an in-app notice in the notification ledger, delivered by the drain like every
+      // other notice; the store is constructed here when nothing above needed one.
+      ...(chatNotices !== null ? { notices: chatNotices } : {}),
+      log: (line) => console.warn(line),
+    };
+    console.info(
+      "[chat] team chat mounted at /v1/chat for signed-in people; record discussions are re-checked against the record on every request",
+    );
+    if (options.notificationDrainMs === null) {
+      console.warn(
+        "[chat] --team-chat is on with no --notification-drain-ms: an @mention is recorded and never delivered to the person's inbox",
+      );
+    }
+  }
+  // Team chat ── end
   // ---- Industry packs per company (ADR-0523) -------------------------------------------------
   // One answer to "what is this company served", read by the gateway cache, the role directory, the
   // activation check, the designer's parent, the design diff and agent management. With no
@@ -5370,7 +5398,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         digestTemplateId: DIGEST_TEMPLATE_ID,
         // A notice raised by background work carries its copy in its correlation id (ADR-0500);
         // the job's display name comes from this deployment's manifest and falls back to its id.
+        // A team-chat mention (ADR-0566) is read the same way, from its correlation id.
         resolveAutomation: (templateId: string, correlationId: string | null) =>
+          chatNoticeContent(templateId, correlationId) ??
           automationNoticeContent(templateId, correlationId, (jobId) => manifest.jobs?.[jobId]?.name ?? null),
         // Per-recipient by default: a person's inbox is what the delivery ledger actually
         // delivered to one of their addresses. An unidentifiable principal therefore sees
@@ -6794,6 +6824,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     ...(billingPortal !== undefined ? { billingPortal } : {}),
     ...(additionalWriteEffects.length > 0 ? { additionalWriteEffects } : {}),
     ...(einvoicing !== null ? { additionalWriteGuards: [einvoicing.guard], einvoicing: einvoicing.routes } : {}), // E-invoicing
+    ...(teamChat !== undefined ? { teamChat } : {}), // Team chat (ADR-0566)
     ...(jobInvoker !== undefined ? { jobInvoker } : {}),
     ...(jobInvoker !== undefined && options.jobInvokeRoles.length > 0
       ? { jobInvokeRoles: options.jobInvokeRoles }
@@ -7482,6 +7513,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ? (["design_review_decision"] as const)
           : []),
         ...automationProducers,
+        // An @mention in team chat (ADR-0566), whenever the chat routes are mounted.
+        ...(teamChat !== undefined ? (["team_chat_mention"] as const) : []),
       ]),
       drainMounted: options.notificationDrainMs !== null && conn !== undefined,
       storeKind: options.store,
@@ -8349,6 +8382,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ...(regionGuard !== undefined ? { regionGuard } : {}),
           ...(additionalWriteEffects.length > 0 ? { additionalWriteEffects } : {}),
           ...(einvoicing !== null ? { additionalWriteGuards: [einvoicing.guard], einvoicing: einvoicing.routes } : {}), // E-invoicing
+          ...(teamChat !== undefined ? { teamChat } : {}), // Team chat (ADR-0566)
           ...(jobInvoker !== undefined ? { jobInvoker } : {}),
           ...(jobInvoker !== undefined && options.jobInvokeRoles.length > 0
             ? { jobInvokeRoles: options.jobInvokeRoles }

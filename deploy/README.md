@@ -1128,6 +1128,32 @@ whole document on one line it cannot read. Pegs are off unless you pass `--fx-us
 a range over which it held. Open Exchange Rates' history is not read. On `--store pg-columns` a
 company holding an industry pack is refused by name.
 
+## Team chat (ADR-0566)
+
+`--team-chat` (on in the compose) gives each company channels, direct messages, threads, @mentions
+and a discussion panel on every record page, under **Chat** in the sidebar. It needs a Postgres
+store and is refused under `--store memory`; there is no other setting.
+
+- **Who can chat.** Only a signed-in person. A bare api-key, a service account and an agent are
+  refused `chat_person_required`; chat is never something an agent does.
+- **Who sees what.** A public channel is visible to everyone in the company; a private channel and a
+  direct conversation only to their members (to anyone else the conversation answers 404, the same
+  as one that does not exist). A record's discussion is visible to exactly the people who can read
+  the record, asked again on every request through the record's own read permission, so losing
+  access to the record loses its discussion.
+- **Mentions.** An @mention sends the person one in-app notice per message, delivered by the
+  notification drain (`--notification-drain-ms`, on in the compose) and shown in their inbox if
+  they are granted `--read-state-role`. Mentioning someone who cannot read the conversation (not a
+  member of a private one, or unable to read the record) is refused, and the message is not posted.
+- **Delivery is polling.** The console asks for what changed every 4 seconds while a conversation
+  is open and refreshes unread counts every 30 seconds; nothing holds a connection open, so it
+  works behind any proxy.
+- **Deleting a message** keeps a "deleted" placeholder in place of the text. Messages are the
+  company's own data and are erased with the company.
+
+Search reads the person's own conversations by substring and has no index; on a company with very
+large channels it is a scan of those channels.
+
 ## Importing bank statements (ADR-0504)
 
 There is no live bank feed. Instead, a person exports a statement from their bank and imports it on

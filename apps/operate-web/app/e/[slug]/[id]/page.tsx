@@ -20,6 +20,7 @@ import {
   unlinkAssociation,
   updateRecord,
 } from "@/lib/api";
+import { RecordDiscussion } from "@/components/RecordDiscussion";
 import { ReferencePicker } from "@/components/ReferencePicker";
 import { RefusalNotice, type RefusalFailure } from "@/components/RefusalNotice";
 import { ApiError } from "@/lib/request-failure";
@@ -335,6 +336,8 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
         {record !== null && !editing && (entity.associations ?? []).map((assoc) => (
           <AssociatedRecords key={assoc.relatedEntity} owner={entity} assoc={assoc} parentId={id} schema={schema} />
         ))}
+
+        {record !== null && !editing && <RecordDiscussion entity={entity.name} recordId={id} />}
       </div>
     </>
   );

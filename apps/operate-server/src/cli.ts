@@ -557,6 +557,11 @@ export interface ServeOptions {
    * Needs --agent-admin-role and an AI provider.
    */
   readonly agentRuns: boolean;
+  /**
+   * Team chat (ADR-0566): channels, direct conversations, threads, @mentions and record discussions
+   * under /v1/chat, for signed-in people. Needs a Postgres store.
+   */
+  readonly teamChat: boolean;
   /** Hours an agent's proposal waits for a person before it expires (ADR-0502). */
   readonly agentProposalTtlHours: number;
   /** Path to a marketplace pack-catalog JSON ({packs:[...]}) — enables the /v1/admin/packs routes (needs pg). */
@@ -1115,6 +1120,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const flagAdminRoles: string[] = [];
   const agentAdminRoles: string[] = [];
   let agentRuns = false;
+  let teamChat = false;
   let agentProposalTtlHours = 168;
   let tenantStatusGateFlag: "on" | "off" | null = null;
   let tenantStatusTtlMs: number | null = null;
@@ -1781,6 +1787,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--agent-runs") {
       agentRuns = true;
+    } else if (arg === "--team-chat") {
+      teamChat = true;
     } else if (arg === "--agent-proposal-ttl-hours" || arg.startsWith("--agent-proposal-ttl-hours=")) {
       const raw = takeValue(arg, next, "--agent-proposal-ttl-hours");
       const n = Number(raw);
@@ -2572,6 +2580,11 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     );
   }
   // E-invoicing (ADR-0530, ADR-0531): its units, documents and chain heads are tables.
+  if (teamChat && store === "memory") {
+    throw new CliUsageError(
+      "--team-chat requires --store pg or pg-columns: channels and messages are kept in meta.chat_channels and meta.chat_messages",
+    );
+  }
   if (einvoicing && store === "memory") {
     throw new CliUsageError("--einvoicing requires a Postgres store (--store pg or pg-columns)");
   }
@@ -3546,6 +3559,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     flagAdminRoles,
     agentAdminRoles,
     agentRuns,
+    teamChat,
     agentProposalTtlHours,
     tenantStatusGate,
     tenantStatusGateSource,
@@ -4527,6 +4541,11 @@ Options:
                        for one action at a time and carries it out as the agent, within the agent's
                        step limit and monthly budget. Without it a task runs only when a person presses
                        Run. Needs --agent-admin-role and an AI provider (--ai-design)
+  --team-chat          Team chat inside the ERP (ADR-0566): public and private channels, direct
+                       conversations, threads, @mentions (an in-app notice to the person named) and
+                       a discussion on any record, visible only to people who may read that record,
+                       re-checked on every request. People only: an api key or an agent is refused.
+                       Needs --store pg|pg-columns
   --agent-proposal-ttl-hours <n>  Hours an agent's proposal waits for a person before it expires
                        (1-720; default 168)
   --tenant-status-gate  Enforce meta.tenants.status on EVERY request: a suspended, archived or
