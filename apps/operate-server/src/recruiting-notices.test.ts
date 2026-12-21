@@ -87,13 +87,31 @@ describe("the new-application notice (ADR-0570)", () => {
 });
 
 describe("formatCareersFollowUp", () => {
-  const base = { noticeStore: true, drained: true, inboxRoles: ["recruiter"], withdrawalLinks: true, perCompany: 20, ceiling: 60 };
+  const base = {
+    noticeStore: true,
+    drained: true,
+    inboxRoles: ["recruiter"],
+    withdrawalLinks: true,
+    perCompany: 20,
+    ceiling: 60,
+    applicantEmails: "mounted" as const,
+    consoleUrl: true,
+  };
   it("says each half either way", () => {
-    expect(formatCareersFollowUp(base).map((l) => l.level)).toEqual(["info", "info", "info"]);
+    expect(formatCareersFollowUp(base).map((l) => l.level)).toEqual(["info", "info", "info", "info"]);
     const warned = formatCareersFollowUp({ ...base, inboxRoles: ["erp_admin"], withdrawalLinks: false });
-    expect(warned.map((l) => l.level)).toEqual(["warn", "warn", "info"]);
+    expect(warned.map((l) => l.level)).toEqual(["warn", "warn", "info", "info"]);
     expect(warned[0]?.line).toContain("add a --read-state-role");
     expect(formatCareersFollowUp({ ...base, drained: false })[0]?.line).toContain("--notification-drain-ms");
     expect(formatCareersFollowUp({ ...base, noticeStore: false })[0]?.level).toBe("warn");
+  });
+
+  it("says whether applicants can be emailed, and why not (ADR-0571)", () => {
+    const line = (s: typeof base | Record<string, unknown>) => formatCareersFollowUp(s as typeof base)[2]?.line ?? "";
+    expect(line(base)).toContain("recruiting.applicantEmails (off unless it does)");
+    expect(line(base)).toContain("carry the signed consent-withdrawal link");
+    expect(line({ ...base, consoleUrl: false })).toContain("no --console-url");
+    expect(line({ ...base, applicantEmails: "no_email_sender" })).toContain("never emailed");
+    expect(line({ ...base, applicantEmails: "no_drain" })).toContain("--notification-drain-ms");
   });
 });

@@ -1299,3 +1299,90 @@ describe("delivery-drain — claim heartbeat (ADR-0476)", () => {
     expect(errors[0]).toMatch(/claim on dispatch row row-1 was not renewed/);
   });
 });
+
+describe("delivery-drain — an applicant's email (ADR-0571)", () => {
+  const AUDIENCE = { kind: "job_applicant", tenantId: TENANT, candidateId: "rec_cand1" };
+  const applicantDispatch = (): NotificationDispatch =>
+    dispatch({
+      templateId: "recruiting.applicant.acknowledgement",
+      channel: "email",
+      audienceJson: AUDIENCE,
+      correlationId: "rec_app1:",
+      idempotencyKey: "recruiting.applicant.acknowledgement:rec_app1:received",
+    });
+  const applicant = (email: string, withheld?: { code: string; reason: string }): ResolvedRecipient => ({
+    userId: "applicant:rec_cand1",
+    email,
+    phoneE164: null,
+    displayName: null,
+    primaryRole: "",
+    secondaryRoles: [],
+    ...(withheld !== undefined ? { withheld } : {}),
+  });
+  function emailSender(): ScriptedSender {
+    const s = new ScriptedSender([DELIVERED_RESULT]);
+    Object.assign(s, { channel: "email", provider: "ses" });
+    return s;
+  }
+  const rendered = async () => ({ kind: "rendered" as const, content: { subject: "S", body: "B", htmlBody: null } });
+
+  it("sends to the address the candidate holds now", async () => {
+    const store = new FakeStore();
+    store.claims = [{ rowId: "row-1", dispatch: applicantDispatch() }];
+    const sender = emailSender();
+    await drainTenant({ ...opts(store, new FakeResolver([applicant("Ann@Example.test")]), new SenderRegistry([sender])), content: rendered }, TENANT);
+    expect(sender.seen.map((r) => r.recipientAddress)).toEqual(["ann@example.test"]);
+    expect(store.attempts[0]?.outcome).toBe("delivered");
+  });
+
+  it("records an anonymised applicant dropped, with the code, and sends nothing", async () => {
+    const store = new FakeStore();
+    store.claims = [{ rowId: "row-1", dispatch: applicantDispatch() }];
+    const sender = emailSender();
+    await drainTenant(
+      {
+        ...opts(store, new FakeResolver([applicant("", { code: "applicant_anonymised", reason: "anonymised" })]), new SenderRegistry([sender])),
+        content: rendered,
+      },
+      TENANT,
+    );
+    expect(sender.seen).toEqual([]);
+    expect(store.attempts.map((a) => [a.outcome, a.errorCode])).toEqual([["dropped", "applicant_anonymised"]]);
+    expect(() => DeliveryAttemptSchema.parse(store.attempts[0])).not.toThrow();
+  });
+
+  it("records a message it cannot render dropped, never the provider's identifier-only notice", async () => {
+    const store = new FakeStore();
+    store.claims = [{ rowId: "row-1", dispatch: applicantDispatch() }];
+    const sender = emailSender();
+    await drainTenant(
+      {
+        ...opts(store, new FakeResolver([applicant("a@x.test")]), new SenderRegistry([sender])),
+        content: async () => ({ kind: "not_rendered" as const, reason: "template_unreadable" as const }),
+      },
+      TENANT,
+    );
+    expect(sender.seen).toEqual([]);
+    expect(store.attempts.map((a) => [a.outcome, a.errorCode])).toEqual([["dropped", "applicant_notice_unrendered"]]);
+  });
+
+  it("is not held by the company's quiet hours, which are its rules for its own people", async () => {
+    const store = new FakeStore();
+    store.claims = [{ rowId: "row-1", dispatch: applicantDispatch() }];
+    const sender = emailSender();
+    await drainTenant(
+      {
+        ...opts(store, new FakeResolver([applicant("a@x.test")]), new SenderRegistry([sender])),
+        clock: () => new Date("2026-08-23T23:30:00.000Z"),
+        content: rendered,
+        policySource: async () => ({
+          quietHours: { startTime: "22:00", endTime: "07:00", timezone: "UTC", behavior: "defer_to_morning", bypassCategories: [] },
+          digestFrequency: "hourly",
+          digestMaxItems: 50,
+        }),
+      },
+      TENANT,
+    );
+    expect(sender.seen).toHaveLength(1);
+  });
+});

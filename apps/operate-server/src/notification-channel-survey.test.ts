@@ -82,8 +82,8 @@ describe("surveyNotificationChannels", () => {
     for (const c of ["push_mobile", "webhook", "voice_call"] as const) expect(v[c]).toBe("not_registered");
     expect(levels(SHIPPED)).toEqual(["info"]);
     expect(text(SHIPPED)).toBe(
-      "[notify] channels — email, sms: no copy is written, because a copy is recorded only for a " +
-        "channel with a sender and a running drain; in_app: delivers to the recipients each audience resolves to",
+      "[notify] channels — email, sms: nothing is written on it, because a copy or an applicant's message is recorded on a " +
+        "channel only when it has a sender and a running drain; in_app: delivers to the recipients each audience resolves to",
     );
   });
 
@@ -278,6 +278,8 @@ describe("the producer map against the workspace", () => {
     "apps/operate-server/src/team-chat-model.ts": "originates",
     // ADR-0570: a new careers application is an in_app notice to the recruiters.
     "apps/operate-server/src/recruiting-notices.ts": "originates",
+    // ADR-0571: an applicant's own email, straight to the candidate the audience names.
+    "apps/operate-server/src/applicant-notices.ts": "originates",
     "apps/operate-server/src/digest-assembly.ts": "inherits",
   };
   const audienceFiles = sources.filter((f) =>

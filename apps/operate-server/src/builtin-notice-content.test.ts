@@ -30,6 +30,14 @@ import {
 import type { DispatchInput } from "./notification-store.js";
 import { DESIGN_NOTIFICATION_TEMPLATES, buildDesignDecisionDispatch } from "./design-notifications.js";
 import { RECRUITING_NOTICE_TEMPLATES, buildApplicationReceivedDispatches } from "./recruiting-notices.js";
+import {
+  APPLICANT_NOTICE_TEMPLATES,
+  acknowledgementCorrelation,
+  applicantNoticeKey,
+  buildApplicantDispatch,
+  decisionCorrelation,
+  interviewCorrelation,
+} from "./applicant-notices.js";
 import { CHAT_MENTION_TEMPLATE, buildMentionDispatch } from "./team-chat-model.js";
 
 const TENANT = "11111111-1111-4111-8111-111111111111";
@@ -114,14 +122,46 @@ function samples(): Record<string, DispatchInput> {
       { applicationId: "app_1", openingId: "open_1", openingTitle: "Warehouse supervisor" },
       NOW,
     )[0] as DispatchInput,
+    [APPLICANT_NOTICE_TEMPLATES.acknowledgement]: applicantSample(
+      APPLICANT_NOTICE_TEMPLATES.acknowledgement,
+      acknowledgementCorrelation({ applicationId: "app_1", openingTitle: "Warehouse supervisor" }),
+    ),
+    [APPLICANT_NOTICE_TEMPLATES.interview]: applicantSample(
+      APPLICANT_NOTICE_TEMPLATES.interview,
+      interviewCorrelation({ interviewId: "int_1", stage: "invited", mode: "video", at: "2026-12-24T10:00:00.000Z", openingTitle: null }),
+    ),
+    [APPLICANT_NOTICE_TEMPLATES.decision]: applicantSample(
+      APPLICANT_NOTICE_TEMPLATES.decision,
+      decisionCorrelation({ applicationId: "app_1", decision: "pooled", keptUntil: "2027-12-21", openingTitle: "Driver" }),
+    ),
   };
+}
+
+function applicantSample(
+  templateId: (typeof APPLICANT_NOTICE_TEMPLATES)[keyof typeof APPLICANT_NOTICE_TEMPLATES],
+  correlationId: string,
+  locale = "en",
+): DispatchInput {
+  return buildApplicantDispatch({
+    tenantId: TENANT,
+    candidateId: "cand_1",
+    templateId,
+    correlationId,
+    idempotencyKey: applicantNoticeKey(templateId, "x", correlationId.slice(0, 8)),
+    locale,
+    now: NOW,
+  });
 }
 
 function asDispatch(input: DispatchInput, overrides: Partial<NotificationDispatch> = {}): NotificationDispatch {
   return { ...(input as unknown as NotificationDispatch), ...overrides };
 }
 
-const ctx = { jobName: (id: string): string | null => (id === "erp-core-sales-order-invoice" ? "Invoice fulfilled orders" : null) };
+const ctx = {
+  jobName: (id: string): string | null => (id === "erp-core-sales-order-invoice" ? "Invoice fulfilled orders" : null),
+  companyName: "Acme Trading",
+  timeZone: "Asia/Dubai",
+};
 
 describe("the built-in notice kinds", () => {
   it("covers every template a producer in this binary writes, with a real sample for each", () => {
@@ -155,10 +195,20 @@ describe("the built-in notice kinds", () => {
     }
   });
 
-  it("copies every kind to email and only the time-critical ones to sms", () => {
+  it("copies every member kind to email and only the time-critical ones to sms", () => {
     const sms = BUILTIN_NOTICE_TEMPLATE_IDS.filter((id) => BUILTIN_NOTICE_KINDS[id].copies.sms).sort();
     expect(sms).toEqual([AUTOMATION_NOTICE_TEMPLATES.einvoiceRejected, AUTOMATION_NOTICE_TEMPLATES.pvDeadline].sort());
-    expect(BUILTIN_NOTICE_TEMPLATE_IDS.every((id) => BUILTIN_NOTICE_KINDS[id].copies.email)).toBe(true);
+    const members = BUILTIN_NOTICE_TEMPLATE_IDS.filter((id) => BUILTIN_NOTICE_KINDS[id].reader.kind === "member");
+    expect(members.every((id) => BUILTIN_NOTICE_KINDS[id].copies.email)).toBe(true);
+  });
+
+  it("writes an applicant's kinds straight to them and copies none: an applicant has no inbox", () => {
+    const applicant = BUILTIN_NOTICE_TEMPLATE_IDS.filter((id) => BUILTIN_NOTICE_KINDS[id].reader.kind === "applicant").sort();
+    expect(applicant).toEqual(Object.values(APPLICANT_NOTICE_TEMPLATES).sort());
+    for (const id of applicant) {
+      expect(BUILTIN_NOTICE_KINDS[id].copies).toEqual({ email: false, sms: false });
+      expect(BUILTIN_NOTICE_KINDS[id].producer).toBe("careers_applicant");
+    }
   });
 
   it("says no more than the in-app notice: no reviewer notes, no proposal name", () => {
@@ -300,5 +350,81 @@ describe("type", () => {
   it("names two languages", () => {
     const l: BuiltinNoticeLanguage[] = ["en", "ar"];
     expect(l).toEqual([...BUILTIN_NOTICE_LANGUAGES]);
+  });
+});
+
+describe("an applicant's email (ADR-0571)", () => {
+  const LINK = "https://cloud.example.test/careers/acme/withdraw/cand_1?t=signed";
+  const withdrawalCalls: string[] = [];
+  const source = builtinNoticeContent({
+    consoleUrl: CONSOLE,
+    jobName: ctx.jobName,
+    senderIdentity: async () => ({ fromName: "Acme Trading", replyTo: "hr@acme.test" }),
+    applicant: {
+      withdrawalLink: async (tenantId, candidateId) => {
+        withdrawalCalls.push(`${tenantId}:${candidateId}`);
+        return LINK;
+      },
+      timeZone: async () => "Asia/Dubai",
+    },
+  });
+
+  it("acknowledges an application in the company's name, with the withdrawal link and no console link", async () => {
+    const r = await source(asDispatch(samples()[APPLICANT_NOTICE_TEMPLATES.acknowledgement] as DispatchInput));
+    expect(r?.kind).toBe("rendered");
+    if (r?.kind !== "rendered") return;
+    expect(r.content.subject).toBe("We received your application: Warehouse supervisor");
+    expect(r.content.body).toContain("at Acme Trading");
+    expect(r.content.body).toContain(LINK);
+    expect(r.content.body).toContain("You can reply to this message to reach Acme Trading.");
+    // The only link is the withdrawal: no console page, no notification settings.
+    expect(r.content.body.split(CONSOLE).length - 1).toBe(1);
+    expect(r.content.htmlBody).toContain(`href="${LINK}"`);
+    expect(r.content.headers).toBeUndefined();
+    expect(withdrawalCalls).toContain(`${TENANT}:cand_1`);
+  });
+
+  it("writes an interview's time in the company's zone, naming the zone, and offers no withdrawal", async () => {
+    withdrawalCalls.length = 0;
+    const r = await source(asDispatch(samples()[APPLICANT_NOTICE_TEMPLATES.interview] as DispatchInput));
+    if (r?.kind !== "rendered") throw new Error("not rendered");
+    expect(r.content.body).toContain("14:00");
+    expect(r.content.body).toContain("(Asia/Dubai)");
+    expect(r.content.body).toContain("video call");
+    expect(withdrawalCalls).toEqual([]);
+  });
+
+  it("writes Arabic right to left when the company writes in Arabic", async () => {
+    const d = applicantSample(APPLICANT_NOTICE_TEMPLATES.decision, samples()[APPLICANT_NOTICE_TEMPLATES.decision]?.correlationId ?? "", "ar");
+    const r = await source(asDispatch(d));
+    if (r?.kind !== "rendered") throw new Error("not rendered");
+    expect(/[\u0600-\u06ff]/.test(r.content.subject)).toBe(true);
+    expect(r.content.htmlBody).toContain('dir="rtl"');
+  });
+
+  it("says to write to the company when no link can be built, and offers no withdrawal with an offer", async () => {
+    const noLink = builtinNoticeContent({
+      consoleUrl: null,
+      jobName: ctx.jobName,
+      applicant: { withdrawalLink: async () => null, timeZone: async () => null },
+    });
+    const r = await noLink(asDispatch(samples()[APPLICANT_NOTICE_TEMPLATES.acknowledgement] as DispatchInput));
+    if (r?.kind !== "rendered") throw new Error("not rendered");
+    expect(r.content.body).toContain("write to the company and ask for them to be removed");
+    const offer = applicantSample(
+      APPLICANT_NOTICE_TEMPLATES.decision,
+      decisionCorrelation({ applicationId: "app_1", decision: "offer", keptUntil: null, openingTitle: null }),
+    );
+    const o = await source(asDispatch(offer));
+    if (o?.kind !== "rendered") throw new Error("not rendered");
+    expect(o.content.body).not.toContain(LINK);
+  });
+
+  it("renders nothing without the applicant options, off email, or for an audience that is not an applicant", async () => {
+    const without = builtinNoticeContent({ consoleUrl: CONSOLE, jobName: ctx.jobName });
+    const d = samples()[APPLICANT_NOTICE_TEMPLATES.acknowledgement] as DispatchInput;
+    expect((await without(asDispatch(d)))?.kind).toBe("not_rendered");
+    expect((await source(asDispatch(d, { channel: "sms" })))?.kind).toBe("not_rendered");
+    expect((await source(asDispatch(d, { audienceJson: { kind: "tenant_admins", tenantId: TENANT } })))?.kind).toBe("not_rendered");
   });
 });

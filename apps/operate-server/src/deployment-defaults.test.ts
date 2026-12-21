@@ -1852,20 +1852,24 @@ describe("email and SMS are not documented as delivered (register P1.14)", () =>
     expect(flat(env)).toContain("30/60/120/240 s");
   });
 
-  it("is true only while no source here addresses a non-in_app channel", () => {
-    // The README says the one producer is the design-review notice and that it is in-app. A
-    // dispatch literal on another channel landing in this app reds here and sends its author to
-    // that sentence. The positive control is the in-app producer itself.
+  it("names the only sources that address email or SMS directly, and the README names them too", () => {
+    // The README says email and SMS are produced two ways: copies of the built-in in-app notices
+    // (whose channel the copy planner computes, so no literal names it) and applicant emails, the
+    // one producer that writes a literal email dispatch (ADR-0571). A dispatch literal on another
+    // channel landing in this app reds here and sends its author to that section. The positive
+    // control is the in-app producer itself.
     const sources = appSources();
     const inApp = sources.filter(({ src }) => /channel: "in_app"/.test(src)).map((s) => s.name);
     expect(inApp).toContain("design-notifications.ts");
     const other = sources
       .filter(({ src }) => /channel: "(?:email|sms|push_mobile|voice_call|webhook)"/.test(src))
       .map((s) => s.name);
-    expect(other, "a source now addresses a non-in_app notification channel").toEqual([]);
-    expect(flat(deployDoc(README))).toContain(
-      "nothing in this binary *produces* an email or SMS notification",
-    );
+    expect(other, "a source now addresses a non-in_app notification channel").toEqual(["applicant-notices.ts"]);
+    const readme = flat(deployDoc(README));
+    expect(readme).toContain("email and SMS are produced in exactly two ways");
+    expect(readme).toContain("Emails to applicants");
+    expect(readme).toContain("`recruiting.applicantEmails`");
+    expect(readme).not.toContain("nothing in this binary *produces* an email or SMS notification");
   });
 });
 

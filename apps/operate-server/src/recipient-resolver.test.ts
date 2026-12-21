@@ -1065,3 +1065,48 @@ describe("recipient-resolver — identitiesFor", () => {
     expect(identities.size).toBe(1);
   });
 });
+
+describe("recipient-resolver — an applicant (ADR-0571)", () => {
+  const audience = { kind: "job_applicant", tenantId: TENANT_A, candidateId: "rec_cand1" };
+
+  it("reads the address through the source, at send time, and issues no directory query", async () => {
+    const db = fakeRecipientDb();
+    const asked: string[] = [];
+    const resolver = new PostgresRecipientResolver(db.conn, {
+      applicants: async (tenantId, candidateId) => {
+        asked.push(`${tenantId}:${candidateId}`);
+        return { kind: "address", email: "ann@example.test" };
+      },
+    });
+    const out = await resolver.resolveAudience(TENANT_A, audience);
+    expect(out).toEqual([
+      { userId: "applicant:rec_cand1", email: "ann@example.test", phoneE164: null, displayName: null, primaryRole: "", secondaryRoles: [] },
+    ]);
+    expect(asked).toEqual([`${TENANT_A}:rec_cand1`]);
+    expect(db.captured).toEqual([]);
+  });
+
+  it("answers a withheld recipient for an anonymised candidate, and with no source at all", async () => {
+    const db = fakeRecipientDb();
+    const anonymised = new PostgresRecipientResolver(db.conn, {
+      applicants: async () => ({ kind: "withheld", code: "applicant_anonymised", reason: "anonymised" }),
+    });
+    expect((await anonymised.resolveAudience(TENANT_A, audience))[0]).toMatchObject({ email: "", withheld: { code: "applicant_anonymised" } });
+    const none = new PostgresRecipientResolver(db.conn);
+    expect((await none.resolveAudience(TENANT_A, audience))[0]?.withheld?.code).toBe("applicant_lookup_unavailable");
+  });
+
+  it("resolves another tenant's candidate to nobody, and lets a failing lookup throw", async () => {
+    const db = fakeRecipientDb();
+    let asked = 0;
+    const resolver = new PostgresRecipientResolver(db.conn, {
+      applicants: async () => {
+        asked += 1;
+        throw new Error("store down");
+      },
+    });
+    expect(await resolver.resolveAudience(TENANT_B, audience)).toEqual([]);
+    expect(asked).toBe(0);
+    await expect(resolver.resolveAudience(TENANT_A, audience)).rejects.toThrow(/store down/);
+  });
+});

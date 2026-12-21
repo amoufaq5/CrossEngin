@@ -268,8 +268,20 @@ export const RecruitingSettingsSchema = z
     /** The paragraph shown above the job list, in the company's own words. */
     careersIntro: z.string().trim().min(1).max(1000).optional(),
     talentPoolMonths: z.number().int().min(1).max(36).optional(),
+    /**
+     * Whether the platform writes to an applicant who applied through the careers page — an
+     * acknowledgement, an interview's time, a decision (ADR-0571). **Unset is off**: a company that
+     * already published its page must choose to have its recruiters' clicks emailed to outsiders under
+     * its name, because a rejection sent the moment a recruiter tidies the pipeline cannot be recalled.
+     */
+    applicantEmails: z.boolean().optional(),
   })
   .strict();
+
+/** Whether a company has turned on the applicant's own emails (ADR-0571); unset is off. */
+export function applicantEmailsOn(settings: TenantSettings): boolean {
+  return settings.recruiting?.applicantEmails === true;
+}
 
 export type RecruitingSettings = z.infer<typeof RecruitingSettingsSchema>;
 

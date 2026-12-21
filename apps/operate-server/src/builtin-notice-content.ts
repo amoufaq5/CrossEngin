@@ -6,6 +6,14 @@ import {
   automationNoticeContent,
   type AutomationNoticeContent,
 } from "./automation-notices.js";
+import {
+  APPLICANT_NOTICE_TEMPLATES,
+  applicantAudienceOf,
+  parseAcknowledgement,
+  parseDecision,
+  parseInterview,
+  type ApplicantInterviewMode,
+} from "./applicant-notices.js";
 import type { DispatchContentResolution, DispatchContentSource } from "./delivery-content.js";
 import type { DispatchContent } from "./delivery-senders.js";
 import { RECRUITING_NOTICE_TEMPLATES, recruitingNoticeContent } from "./recruiting-notices.js";
@@ -53,7 +61,8 @@ export type NoticeProducer =
   | "billing_band"
   | "einvoice_rejection"
   | "scheduled_job_notice"
-  | "careers_application";
+  | "careers_application"
+  | "careers_applicant";
 
 /*
  * The design-review ids are spelled out because `DESIGN_NOTIFICATION_TEMPLATES` is typed `string`,
@@ -75,6 +84,9 @@ export const BUILTIN_NOTICE_TEMPLATE_IDS = [
   AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift,
   AUTOMATION_NOTICE_TEMPLATES.activityDue,
   RECRUITING_NOTICE_TEMPLATES.applicationReceived,
+  APPLICANT_NOTICE_TEMPLATES.acknowledgement,
+  APPLICANT_NOTICE_TEMPLATES.interview,
+  APPLICANT_NOTICE_TEMPLATES.decision,
 ] as const;
 export type BuiltinNoticeTemplateId = (typeof BUILTIN_NOTICE_TEMPLATE_IDS)[number];
 
@@ -93,10 +105,35 @@ export interface NoticeText {
 export interface NoticeReadContext {
   /** A job's display name from the manifest, as the inbox shows it; null falls back to its id. */
   readonly jobName: (jobId: string) => string | null;
+  /**
+   * The company's name as its email is sent under (`senderIdentityFrom`), which an applicant's message
+   * names it by; null when none is known, and the message then says "the company".
+   */
+  readonly companyName: string | null;
+  /** The company's IANA time zone (`defaults.timezone`), which an interview's time is written in; null is UTC. */
+  readonly timeZone: string | null;
 }
+
+/**
+ * Who reads a notice kind (ADR-0571). A **member** of the workspace: the notice is written in-app and
+ * copied as its `copies` say, and its email carries a console link and the person's notification
+ * settings. An **applicant**: written straight to their email, never in-app (they have no inbox), with
+ * no console link (they have no console) — and, where the company still holds their details, the link
+ * that withdraws their consent.
+ */
+export type NoticeReader =
+  | { readonly kind: "member" }
+  | {
+      readonly kind: "applicant";
+      /** Whether the message offers the consent-withdrawal link, read from its correlation id. */
+      readonly offersWithdrawal: (correlationId: string | null) => boolean;
+    };
+
+const MEMBER: NoticeReader = { kind: "member" };
 
 export interface BuiltinNoticeKind {
   readonly producer: NoticeProducer;
+  readonly reader: NoticeReader;
   /**
    * Which copies of the in-app notice are recorded. Email for every kind; a text message only where
    * a few hours matter and a person may not be at a screen — a regulatory reporting deadline and a
@@ -131,6 +168,7 @@ function parts(correlationId: string | null): readonly string[] {
 function designKind(decision: "approved" | "rejected"): BuiltinNoticeKind {
   return {
     producer: "design_review_decision",
+    reader: MEMBER,
     copies: { email: true, sms: false },
     read: (correlationId, language) => {
       if (correlationId === null || correlationId.length === 0) return null;
@@ -164,6 +202,7 @@ function designKind(decision: "approved" | "rejected"): BuiltinNoticeKind {
 
 const CHAT_MENTION_KIND: BuiltinNoticeKind = {
   producer: "team_chat_mention",
+  reader: MEMBER,
   copies: { email: true, sms: false },
   read: (correlationId, language) => {
     const en = chatNoticeContent(CHAT_MENTION_TEMPLATE, correlationId);
@@ -176,6 +215,7 @@ const CHAT_MENTION_KIND: BuiltinNoticeKind = {
 
 const JOB_FAILED_KIND: BuiltinNoticeKind = {
   producer: "job_failure",
+  reader: MEMBER,
   copies: { email: true, sms: false },
   read: (correlationId, language, ctx) => {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.jobFailed, correlationId, ctx);
@@ -192,6 +232,7 @@ const JOB_FAILED_KIND: BuiltinNoticeKind = {
 
 const UNUSUAL_ENTRIES_KIND: BuiltinNoticeKind = {
   producer: "unusual_entries_scan",
+  reader: MEMBER,
   copies: { email: true, sms: false },
   read: (correlationId, language, ctx) => {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.unusualEntries, correlationId, ctx);
@@ -214,6 +255,7 @@ const BILLING_MODULE_AR: Readonly<Record<string, string>> = {
 
 const BILLING_BAND_KIND: BuiltinNoticeKind = {
   producer: "billing_band",
+  reader: MEMBER,
   copies: { email: true, sms: false },
   read: (correlationId, language, ctx) => {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.billingBand, correlationId, ctx);
@@ -236,6 +278,7 @@ const BILLING_BAND_KIND: BuiltinNoticeKind = {
 
 const EINVOICE_REJECTED_KIND: BuiltinNoticeKind = {
   producer: "einvoice_rejection",
+  reader: MEMBER,
   copies: { email: true, sms: true },
   read: (correlationId, language, ctx) => {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.einvoiceRejected, correlationId, ctx);
@@ -251,6 +294,7 @@ const EINVOICE_REJECTED_KIND: BuiltinNoticeKind = {
 
 const PV_DEADLINE_KIND: BuiltinNoticeKind = {
   producer: "scheduled_job_notice",
+  reader: MEMBER,
   copies: { email: true, sms: true },
   read: (correlationId, language, ctx) => {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.pvDeadline, correlationId, ctx);
@@ -286,6 +330,7 @@ const PV_DEADLINE_KIND: BuiltinNoticeKind = {
 
 const LOT_DRIFT_KIND: BuiltinNoticeKind = {
   producer: "scheduled_job_notice",
+  reader: MEMBER,
   copies: { email: true, sms: false },
   read: (correlationId, language, ctx) => {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift, correlationId, ctx);
@@ -302,6 +347,7 @@ const LOT_DRIFT_KIND: BuiltinNoticeKind = {
 
 const ACTIVITY_DUE_KIND: BuiltinNoticeKind = {
   producer: "scheduled_job_notice",
+  reader: MEMBER,
   copies: { email: true, sms: false },
   read: (correlationId, language, ctx) => {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.activityDue, correlationId, ctx);
@@ -328,6 +374,7 @@ const ACTIVITY_DUE_KIND: BuiltinNoticeKind = {
  */
 const APPLICATION_RECEIVED_KIND: BuiltinNoticeKind = {
   producer: "careers_application",
+  reader: MEMBER,
   copies: { email: true, sms: false },
   read: (correlationId, language) => {
     const en = recruitingNoticeContent(RECRUITING_NOTICE_TEMPLATES.applicationReceived, correlationId);
@@ -343,6 +390,200 @@ const APPLICATION_RECEIVED_KIND: BuiltinNoticeKind = {
     };
   },
 };
+
+
+// ── An applicant's own messages (ADR-0571) ──────────────────────────────────────────────────────
+
+const APPLICANT_MODE: Readonly<Record<BuiltinNoticeLanguage, Readonly<Record<ApplicantInterviewMode, string>>>> = {
+  en: {
+    video: "by video call; the company will send you the link",
+    phone_call: "by phone; the company will call you",
+    in_person: "in person; the company will send you the address",
+  },
+  ar: {
+    video: "عبر مكالمة فيديو، وسترسل إليك الشركة الرابط",
+    phone_call: "عبر الهاتف، وستتصل بك الشركة",
+    in_person: "حضوريًا، وسترسل إليك الشركة العنوان",
+  },
+};
+
+/** The Intl locale a time is written in: Arabic with the Western digits the console uses by default. */
+const INTL_LOCALE: Readonly<Record<BuiltinNoticeLanguage, string>> = { en: "en-GB", ar: "ar-u-nu-latn" };
+
+/**
+ * An interview's time in the company's zone, with the zone named so an applicant elsewhere can
+ * convert it. A zone this runtime does not know is UTC, named as such — never a guess.
+ */
+export function formatInterviewTime(at: Date, language: BuiltinNoticeLanguage, timeZone: string | null): string {
+  const write = (zone: string): string =>
+    `${new Intl.DateTimeFormat(INTL_LOCALE[language], { dateStyle: "full", timeStyle: "short", timeZone: zone }).format(at)} (${zone})`;
+  if (timeZone !== null && timeZone.trim() !== "") {
+    try {
+      return write(timeZone.trim());
+    } catch {
+      // An unknown zone falls through to UTC.
+    }
+  }
+  return write("UTC");
+}
+
+/** A calendar day (`YYYY-MM-DD`) written out, with no zone: a day kept until is not an instant. */
+export function formatNoticeDay(day: string, language: BuiltinNoticeLanguage): string {
+  return new Intl.DateTimeFormat(INTL_LOCALE[language], { dateStyle: "long", timeZone: "UTC" }).format(
+    new Date(`${day}T00:00:00.000Z`),
+  );
+}
+
+function companyOf(ctx: NoticeReadContext, language: BuiltinNoticeLanguage): string {
+  return ctx.companyName ?? (language === "ar" ? "الشركة" : "the company");
+}
+
+function openingOf(title: string | null, language: BuiltinNoticeLanguage): string {
+  if (title !== null) return language === "ar" ? `«${title}»` : `“${title}”`;
+  return language === "ar" ? "الوظيفة التي تقدّمت لها" : "the role you applied for";
+}
+
+const ACKNOWLEDGEMENT_KIND: BuiltinNoticeKind = {
+  producer: "careers_applicant",
+  reader: { kind: "applicant", offersWithdrawal: () => true },
+  copies: { email: false, sms: false },
+  read: (correlationId, language, ctx) => {
+    const n = parseAcknowledgement(correlationId);
+    if (n === null) return null;
+    const company = companyOf(ctx, language);
+    const opening = openingOf(n.openingTitle, language);
+    if (language === "ar") {
+      return {
+        title: n.openingTitle === null ? "استلمنا طلبك" : `استلمنا طلبك: ${n.openingTitle}`,
+        detail: `شكرًا لتقدّمك لوظيفة ${opening} لدى ${company}. وصل طلبك إلى المسؤولين عن مراجعته، وستتواصل معك ${company} بشأن الخطوات التالية. لا حاجة إلى التقديم مرة أخرى.`,
+        href: null,
+      };
+    }
+    return {
+      title: n.openingTitle === null ? "We received your application" : `We received your application: ${n.openingTitle}`,
+      detail: `Thank you for applying for ${opening} at ${company}. Your application has reached the people who review it, and ${company} will be in touch about what happens next. You do not need to apply again.`,
+      href: null,
+    };
+  },
+};
+
+const INTERVIEW_KIND: BuiltinNoticeKind = {
+  producer: "careers_applicant",
+  reader: { kind: "applicant", offersWithdrawal: () => false },
+  copies: { email: false, sms: false },
+  read: (correlationId, language, ctx) => {
+    const n = parseInterview(correlationId);
+    if (n === null) return null;
+    const company = companyOf(ctx, language);
+    const opening = openingOf(n.openingTitle, language);
+    const when = formatInterviewTime(n.at, language, ctx.timeZone);
+    const how = APPLICANT_MODE[language][n.mode];
+    const suffix = n.openingTitle === null ? "" : `: ${n.openingTitle}`;
+    if (language === "ar") {
+      switch (n.stage) {
+        case "invited":
+          return {
+            title: `دعوة إلى مقابلة${suffix}`,
+            detail: `تودّ ${company} إجراء مقابلة معك بخصوص وظيفة ${opening}. الموعد: ${when}. الطريقة: ${how}. إن لم يناسبك الموعد، تواصل مع ${company} لترتيب موعد آخر.`,
+            href: null,
+          };
+        case "moved":
+          return {
+            title: `تغيّر موعد مقابلتك${suffix}`,
+            detail: `غيّرت ${company} موعد مقابلتك بخصوص وظيفة ${opening} إلى ${when}، ${how}.`,
+            href: null,
+          };
+        case "cancelled":
+          return {
+            title: `أُلغيت مقابلتك${suffix}`,
+            detail: `ألغت ${company} مقابلتك بخصوص وظيفة ${opening} التي كانت مقررة في ${when}. ستتواصل معك ${company} إن أعادت ترتيبها.`,
+            href: null,
+          };
+      }
+    }
+    switch (n.stage) {
+      case "invited":
+        return {
+          title: `Interview invitation${suffix}`,
+          detail: `${capitalise(company)} would like to interview you for ${opening}. When: ${when}. How: ${how}. If the time does not suit you, contact ${company} to arrange another.`,
+          href: null,
+        };
+      case "moved":
+        return {
+          title: `Your interview has moved${suffix}`,
+          detail: `${capitalise(company)} has moved your interview for ${opening} to ${when}, ${how}.`,
+          href: null,
+        };
+      case "cancelled":
+        return {
+          title: `Your interview has been cancelled${suffix}`,
+          detail: `${capitalise(company)} has cancelled your interview for ${opening} that was planned for ${when}. ${capitalise(company)} will contact you if it is rearranged.`,
+          href: null,
+        };
+    }
+  },
+};
+
+const DECISION_KIND: BuiltinNoticeKind = {
+  producer: "careers_applicant",
+  // An offer is the one decision after which the company is about to employ them; a link that removes
+  // their details then would be an odd thing to hand them, and the hire keeps the record regardless.
+  reader: { kind: "applicant", offersWithdrawal: (correlationId) => parseDecision(correlationId)?.decision !== "offer" },
+  copies: { email: false, sms: false },
+  read: (correlationId, language, ctx) => {
+    const n = parseDecision(correlationId);
+    if (n === null) return null;
+    const company = companyOf(ctx, language);
+    const opening = openingOf(n.openingTitle, language);
+    const suffix = n.openingTitle === null ? "" : `: ${n.openingTitle}`;
+    if (language === "ar") {
+      switch (n.decision) {
+        case "not_selected":
+          return {
+            title: `بخصوص طلبك${suffix}`,
+            detail: `شكرًا لاهتمامك بوظيفة ${opening} لدى ${company}. بعد مراجعة طلبك، لن تمضي ${company} فيه لهذه الوظيفة.`,
+            href: null,
+          };
+        case "pooled":
+          return {
+            title: "سنحتفظ بطلبك لوظائف أخرى",
+            detail: `لن تمضي ${company} في طلبك لوظيفة ${opening} في الوقت الحالي، وكما وافقت، ستحتفظ ببياناتك للنظر فيها لوظائف أخرى حتى ${formatNoticeDay(n.keptUntil ?? "", language)}، ثم تُحذف.`,
+            href: null,
+          };
+        case "offer":
+          return {
+            title: `أخبار سارة بخصوص طلبك${suffix}`,
+            detail: `تودّ ${company} أن تقدّم لك عرضًا لوظيفة ${opening}. ستتواصل معك ${company} بالتفاصيل.`,
+            href: null,
+          };
+      }
+    }
+    switch (n.decision) {
+      case "not_selected":
+        return {
+          title: `About your application${suffix}`,
+          detail: `Thank you for your interest in ${opening} at ${company}. After reviewing your application, ${company} will not be taking it further for this role.`,
+          href: null,
+        };
+      case "pooled":
+        return {
+          title: "Your application is being kept for other roles",
+          detail: `${capitalise(company)} will not be taking your application for ${opening} further for now and, as you agreed, will keep your details for other openings until ${formatNoticeDay(n.keptUntil ?? "", language)}. After that they are removed.`,
+          href: null,
+        };
+      case "offer":
+        return {
+          title: `Good news about your application${suffix}`,
+          detail: `${capitalise(company)} would like to make you an offer for ${opening}. ${capitalise(company)} will contact you with the details.`,
+          href: null,
+        };
+    }
+  },
+};
+
+function capitalise(s: string): string {
+  return s.length === 0 ? s : `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
+}
 
 /**
  * Total over the built-in template ids — the extension point. A producer adding a notice kind adds
@@ -361,6 +602,9 @@ export const BUILTIN_NOTICE_KINDS: Readonly<Record<BuiltinNoticeTemplateId, Buil
   [AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift]: LOT_DRIFT_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.activityDue]: ACTIVITY_DUE_KIND,
   [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: APPLICATION_RECEIVED_KIND,
+  [APPLICANT_NOTICE_TEMPLATES.acknowledgement]: ACKNOWLEDGEMENT_KIND,
+  [APPLICANT_NOTICE_TEMPLATES.interview]: INTERVIEW_KIND,
+  [APPLICANT_NOTICE_TEMPLATES.decision]: DECISION_KIND,
 };
 
 // ── Composing a message ───────────────────────────────────────────────────────────────────────────
@@ -496,6 +740,95 @@ export function composeNoticeSms(input: NoticeMessageInput): DispatchContent {
   };
 }
 
+export interface ApplicantMessageInput {
+  readonly text: NoticeText;
+  readonly language: BuiltinNoticeLanguage;
+  readonly sender: SenderIdentity;
+  /**
+   * Whether this message offers the applicant a way to withdraw their consent, and the signed link
+   * when one could be built (`--console-url` and a credential pepper). `null` link with the offer on:
+   * the message tells them to write to the company instead, which is still a way to withdraw.
+   */
+  readonly withdrawal: { readonly link: string | null } | null;
+}
+
+const APPLICANT_FRAME: Readonly<
+  Record<
+    BuiltinNoticeLanguage,
+    {
+      readonly withdrawLink: (company: string, link: string) => string;
+      readonly withdrawWrite: (company: string) => string;
+      readonly replies: (company: string) => string;
+      readonly noReplies: (company: string) => string;
+      readonly why: (company: string) => string;
+      readonly theCompany: string;
+    }
+  >
+> = {
+  en: {
+    withdrawLink: (c, link) => `If you would rather ${c} did not keep your details, you can withdraw your consent here and they will be removed: ${link}`,
+    withdrawWrite: (c) => `If you would rather ${c} did not keep your details, write to ${c} and ask for them to be removed.`,
+    replies: (c) => `You can reply to this message to reach ${c}.`,
+    noReplies: (c) => `Replies to this message are not read; contact ${c} directly.`,
+    why: (c) => `You are receiving this because you applied to ${c} through its careers page.`,
+    theCompany: "the company",
+  },
+  ar: {
+    withdrawLink: (c, link) => `إن كنت تفضّل ألّا تحتفظ ${c} ببياناتك، يمكنك سحب موافقتك من هنا وستُحذف بياناتك: ${link}`,
+    withdrawWrite: (c) => `إن كنت تفضّل ألّا تحتفظ ${c} ببياناتك، راسل ${c} واطلب حذفها.`,
+    replies: (c) => `يمكنك الرد على هذه الرسالة للتواصل مع ${c}.`,
+    noReplies: (c) => `لا تُقرأ الردود على هذه الرسالة؛ تواصل مع ${c} مباشرةً.`,
+    why: (c) => `تصلك هذه الرسالة لأنك تقدّمت إلى ${c} عبر صفحة الوظائف لديها.`,
+    theCompany: "الشركة",
+  },
+};
+
+/**
+ * An applicant's email (ADR-0571): the message, the withdrawal offer where it applies, and a footer
+ * that says why it came and whether a reply reaches anyone. No console link — an applicant has no
+ * console — and no `List-Unsubscribe`: the message is about their own application, and the remedy for
+ * not wanting the company to hold their details is the withdrawal, which the body offers.
+ */
+export function composeApplicantEmail(input: ApplicantMessageInput): DispatchContent {
+  const frame = APPLICANT_FRAME[input.language];
+  const company = input.sender.fromName ?? frame.theCompany;
+  const withdrawal =
+    input.withdrawal === null
+      ? null
+      : input.withdrawal.link !== null
+        ? frame.withdrawLink(company, input.withdrawal.link)
+        : frame.withdrawWrite(company);
+  const replies = input.sender.replyTo !== null ? frame.replies(company) : frame.noReplies(company);
+  const plain = [
+    input.text.title,
+    "",
+    input.text.detail,
+    ...(withdrawal !== null ? ["", withdrawal] : []),
+    "",
+    "--",
+    frame.why(company),
+    replies,
+  ].join("\n");
+
+  const dir = input.language === "ar" ? "rtl" : "ltr";
+  const para = (t: string): string => `<p>${escapeHtml(t)}</p>`;
+  let withdrawalHtml = "";
+  if (input.withdrawal !== null) {
+    withdrawalHtml =
+      input.withdrawal.link !== null
+        ? `<p>${escapeHtml(frame.withdrawLink(company, "").replace(/:\s*$/, ""))}: <a href="${escapeHtml(input.withdrawal.link)}">${escapeHtml(input.withdrawal.link)}</a></p>`
+        : para(frame.withdrawWrite(company));
+  }
+  const html =
+    `<!doctype html><html lang="${input.language}" dir="${dir}"><body>` +
+    `<h1 style="font-size:18px">${escapeHtml(input.text.title)}</h1>` +
+    para(input.text.detail) +
+    withdrawalHtml +
+    `<hr><p style="font-size:12px;color:#666">${escapeHtml(frame.why(company))}<br>${escapeHtml(replies)}</p>` +
+    `</body></html>`;
+  return { subject: input.text.title, body: plain, htmlBody: html, sender: input.sender };
+}
+
 // ── The drain's content source ────────────────────────────────────────────────────────────────────
 
 export interface BuiltinNoticeContentOptions {
@@ -506,6 +839,23 @@ export interface BuiltinNoticeContentOptions {
    * notice is sent under the sender's configured name.
    */
   readonly senderIdentity?: (tenantId: string) => Promise<SenderIdentity>;
+  /**
+   * What an applicant's message needs at send time (ADR-0571). Absent, an applicant's message is not
+   * rendered — and the drain records it dropped rather than sending a provider's identifier-only
+   * notice to someone outside the company.
+   */
+  readonly applicant?: ApplicantContentOptions;
+}
+
+export interface ApplicantContentOptions {
+  /**
+   * The signed consent-withdrawal link for one candidate, or null when none can be built (no
+   * `--console-url`, no credential pepper, no slug). Computed here, at send time, so the token is
+   * never written into the ledger.
+   */
+  readonly withdrawalLink: (tenantId: string, candidateId: string) => Promise<string | null>;
+  /** The company's time zone (`defaults.timezone`), or null. */
+  readonly timeZone: (tenantId: string) => Promise<string | null>;
 }
 
 /**
@@ -520,13 +870,8 @@ export function builtinNoticeContent(
     if (dispatch.channel !== "email" && dispatch.channel !== "sms") {
       return { kind: "not_rendered", reason: "channel_not_rendered_here" };
     }
+    const kind = BUILTIN_NOTICE_KINDS[dispatch.templateId];
     const language = noticeLanguageOf(dispatch.locale) ?? "en";
-    const text = BUILTIN_NOTICE_KINDS[dispatch.templateId].read(dispatch.correlationId, language, {
-      jobName: opts.jobName,
-    });
-    // A correlation id this build cannot read is sent as the provider's identifier-only notice, as
-    // the inbox shows such a notice by its template name rather than guessing at it.
-    if (text === null) return { kind: "not_rendered", reason: "template_unreadable" };
     let sender = NO_SENDER_IDENTITY;
     if (opts.senderIdentity !== undefined) {
       try {
@@ -535,6 +880,17 @@ export function builtinNoticeContent(
         sender = NO_SENDER_IDENTITY;
       }
     }
+    if (kind.reader.kind === "applicant") {
+      return applicantContent(opts.applicant, dispatch, kind.reader, kind, language, sender);
+    }
+    const text = kind.read(dispatch.correlationId, language, {
+      jobName: opts.jobName,
+      companyName: sender.fromName,
+      timeZone: null,
+    });
+    // A correlation id this build cannot read is sent as the provider's identifier-only notice, as
+    // the inbox shows such a notice by its template name rather than guessing at it.
+    if (text === null) return { kind: "not_rendered", reason: "template_unreadable" };
     const input: NoticeMessageInput = {
       text,
       language,
@@ -547,6 +903,41 @@ export function builtinNoticeContent(
       content: dispatch.channel === "email" ? composeNoticeEmail(input) : composeNoticeSms(input),
     };
   };
+}
+
+/**
+ * An applicant's message: email only, and only to the candidate its audience names. Every way of not
+ * rendering it answers `not_rendered`, which the drain turns into a recorded drop for an applicant —
+ * never the provider's identifier-only notice, which to someone outside the company is a message
+ * from nobody about nothing.
+ */
+async function applicantContent(
+  opts: ApplicantContentOptions | undefined,
+  dispatch: NotificationDispatch,
+  reader: Extract<NoticeReader, { kind: "applicant" }>,
+  kind: BuiltinNoticeKind,
+  language: BuiltinNoticeLanguage,
+  sender: SenderIdentity,
+): Promise<DispatchContentResolution> {
+  const audience = applicantAudienceOf(dispatch.audienceJson);
+  if (dispatch.channel !== "email" || audience === null || opts === undefined) {
+    return { kind: "not_rendered", reason: "channel_not_rendered_here" };
+  }
+  // A zone that cannot be read costs the zone, never the message: the time is then written in UTC.
+  const timeZone = await opts.timeZone(dispatch.tenantId).catch((): string | null => null);
+  const text = kind.read(dispatch.correlationId, language, {
+    jobName: () => null,
+    companyName: sender.fromName,
+    timeZone,
+  });
+  if (text === null) return { kind: "not_rendered", reason: "template_unreadable" };
+  let withdrawal: { readonly link: string | null } | null = null;
+  if (reader.offersWithdrawal(dispatch.correlationId)) {
+    // No link costs the link, never the message: the body then says to write to the company.
+    const link = await opts.withdrawalLink(dispatch.tenantId, audience.candidateId).catch((): string | null => null);
+    withdrawal = { link };
+  }
+  return { kind: "rendered", content: composeApplicantEmail({ text, language, sender, withdrawal }) };
 }
 
 /** The built-in notices first, then whatever source rendered everything else before. */

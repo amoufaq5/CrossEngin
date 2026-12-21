@@ -45,6 +45,8 @@ const PRODUCER_DESCRIPTION: Readonly<Record<DispatchProducer, string>> = {
   billing_band: "a billing band change, mounted by --module-billing (ADR-0525)",
   einvoice_rejection: "a tax authority's e-invoice rejection, mounted by --einvoicing (ADR-0530)",
   careers_application: "a new application through the public careers page, mounted by --careers (ADR-0570)",
+  careers_applicant:
+    "an applicant's own email (acknowledgement, interview, decision), mounted by --careers for a company that turns on recruiting.applicantEmails (ADR-0571)",
   scheduled_job_notice:
     "a job that raises a notice (a pharmacovigilance deadline, a batch-balance drift, an activity due), mounted by --workflow-workers",
 };
@@ -63,14 +65,15 @@ function producersOf(predicate: (kind: (typeof BUILTIN_NOTICE_KINDS)[BuiltinNoti
 
 /**
  * Total over the channels, so a seventh channel is a compile error here rather than a silence.
- * Derived from the notice kinds: every kind is written in-app, and copied to email and text as its
- * entry says, so this cannot claim a channel no kind reaches or miss one a kind does.
+ * Derived from the notice kinds: a member's kind is written in-app and copied to email and text as
+ * its entry says, and an applicant's kind is written straight to email (ADR-0571), so this cannot
+ * claim a channel no kind reaches or miss one a kind does.
  */
 const CHANNEL_DISPATCH_PRODUCERS: Readonly<
   Record<NotificationChannel, readonly DispatchProducer[]>
 > = {
-  in_app: producersOf(() => true),
-  email: producersOf((k) => k.copies.email),
+  in_app: producersOf((k) => k.reader.kind === "member"),
+  email: producersOf((k) => k.copies.email || k.reader.kind === "applicant"),
   sms: producersOf((k) => k.copies.sms),
   push_mobile: [],
   webhook: [],
@@ -136,7 +139,7 @@ const VERDICT_PHRASE: Readonly<Record<NotificationChannelVerdict, string>> = {
   no_durable_store: "nothing is enqueued, because --store memory has no notification store",
   producer_unmounted: "nothing is enqueued, because its producer is not mounted",
   copies_withheld:
-    "no copy is written, because a copy is recorded only for a channel with a sender and a running drain",
+    "nothing is written on it, because a copy or an applicant's message is recorded on a channel only when it has a sender and a running drain",
   no_drain: "enqueued and never delivered, because no delivery drain is running",
   produced_without_sender: "produced with no sender registered",
   registered_without_producer: "sender registered, no producer in this binary",
@@ -164,6 +167,8 @@ export interface NotificationChannelSurvey {
   /** In `NOTIFICATION_CHANNELS` order, one per channel. */
   readonly channels: readonly NotificationChannelReach[];
   readonly consoleLinks: boolean;
+  /** Whether the applicant-email producer is mounted (`--careers` on a Postgres store), ADR-0571. */
+  readonly applicantEmails: boolean;
 }
 
 function verdictFor(
@@ -202,6 +207,7 @@ export function surveyNotificationChannels(
       registered: registered.has(channel),
     })),
     consoleLinks: input.consoleLinks,
+    applicantEmails: input.mountedProducers.has("careers_applicant"),
   };
 }
 
@@ -283,6 +289,16 @@ export function formatNotificationChannelSurvey(
         (survey.consoleLinks
           ? ", linking to the console page it is about"
           : " — with no link, because --console-url is not set (add it so a message can link to the console page it is about)"),
+    });
+  }
+
+  const applicantEmail = survey.channels.find((c) => c.channel === "email");
+  if (applicantEmail?.verdict === "delivers" && survey.applicantEmails) {
+    lines.push({
+      level: "info",
+      line:
+        "[notify] email: an applicant who applied through a careers page is written to directly — an acknowledgement," +
+        " an interview's time and a decision — for each company that turns on recruiting.applicantEmails",
     });
   }
 

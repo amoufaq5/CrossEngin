@@ -2532,20 +2532,33 @@ ALTER TABLE meta.rate_limit_decisions DROP COLUMN IF EXISTS quota_definition_id;
 
 ## Sending email and SMS
 
-Only **in-app** notices are delivered, and today configuring SES or Twilio does not change that.
-Filling the SES or Twilio block registers a *sender* for its channel; nothing in this binary
-*produces* an email or SMS notification. The one producer is the design-review decision notice —
-plus the digest that summarises such notices, which keeps their channel — and both are in-app.
-So the `[notify]` boot line names a configured provider as a registered sender with no producer in
-this binary, warns that nothing will be sent on it, and it sends nothing, because nothing is ever
-addressed to it.
+Every notice is written **in-app** first, and email and SMS are produced in exactly two ways, both
+only for a channel this deployment can send on — a registered sender (the SES or Twilio block below)
+*and* a running drain. Neither is produced by configuring a provider alone:
+
+- **Copies of the platform's own notices** (ADR-0568). A built-in in-app notice — a design-review
+  decision, a failed job, a chat mention, a new application, and the rest — gets an email copy, and
+  two kinds a text copy, recorded beside it in the same transaction. A notice a tenant authors gets
+  none.
+- **Emails to applicants** (ADR-0571), with `--careers` on and only for a company that turns on
+  *Email applicants about their application* on its recruiting page (`recruiting.applicantEmails`,
+  off unless it does): an acknowledgement when somebody applies through the careers page, an
+  interview's time when a recruiter books, moves or cancels it, and a decision when a **person**
+  rejects the application, keeps it in the talent pool or makes an offer. These go to the address
+  the applicant gave, read from their candidate record when the message is sent — an applicant who
+  has withdrawn their consent since is recorded `dropped` and sent nothing — and never to anybody
+  who applied any other way.
+
+The `[notify]` boot line says, per channel, which of these write on it, and the `[careers]` line
+says whether applicant emails can be sent on this deployment at all.
 
 This section used to promise the opposite twice: it showed an email-and-SMS channel line as the
 check to run after configuring the providers, and it said an email or SMS dispatch made before a
 channel was configured is retried until one is, so "configuring a channel later delivers the
-backlog". Neither holds. Nothing makes such a dispatch, and if one existed it would not wait: a
-dispatch for a channel with no sender is retried four times, 30, 60, 120 and 240 seconds apart, and
-its fifth attempt is recorded `dropped` — about seven and a half minutes after it was queued, with no
+backlog". Neither holds. Nothing records an email or SMS for a channel with no sender, so nothing
+waits for one — configuring SES later sends what is produced from then on, not what came before —
+and a dispatch that did reach a channel with no sender would not wait either: it is retried four
+times, 30, 60, 120 and 240 seconds apart, and its fifth attempt is recorded `dropped` — about seven and a half minutes after it was queued, with no
 flag that lengthens it.
 
 The drain itself is on. `DeliveryScheduler` is the *only* delivery path in this binary, so without
@@ -2554,8 +2567,8 @@ warning that was supposed to say so could not fire, because it was gated on more
 being registered and this stack registers exactly one. The flag is now on the `api` command, and the
 gate is the store rather than the channel count, so a deployment that removes it is told.
 
-If you fill the SES and/or Twilio block in `.env` anyway (see [`.env.example`](./.env.example)) —
-ready for the day something addresses those channels — they are credentials, so they live in the
+If you fill the SES and/or Twilio block in `.env` (see [`.env.example`](./.env.example)), they are
+credentials, so they live in the
 environment rather than in `command`: a process's argv is readable by anyone who can run `ps`. Read
 what the boot made of them with:
 

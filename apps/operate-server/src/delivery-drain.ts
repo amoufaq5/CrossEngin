@@ -42,6 +42,17 @@ import type { DigestAddResult } from "./digest-store.js";
 import type { DigestBatch } from "@crossengin/notifications";
 import { isDigestSummary } from "./digest-assembly.js";
 import type { ResolvedRecipient } from "./recipient-resolver.js";
+import { APPLICANT_WITHHELD_CODES, applicantAudienceOf } from "./applicant-notices.js";
+
+/**
+ * Whether a dispatch is written to an applicant rather than to a member (ADR-0571). Such a dispatch
+ * is not held by the tenant's quiet hours or pooled into a digest — both are the company's rules for
+ * its own people, and a digest belongs to a user an applicant is not — and it is never sent as a
+ * provider's identifier-only notice: one that cannot be rendered is recorded dropped.
+ */
+function isApplicantDispatch(dispatch: NotificationDispatch): boolean {
+  return applicantAudienceOf(dispatch.audienceJson) !== null;
+}
 
 export interface DeliveryStoreLike {
   claimQueued(
@@ -184,8 +195,9 @@ export function addressFor(
       // case rule, while `planSuppression` lowercases the address SES reports, and suppressions are
       // matched exactly — so a person stored as `Ann@Example.test` whose mailbox hard-bounced was
       // mailed again on every notice. A phone needs nothing: `phone_e164`'s CHECK is already E.164,
-      // which is the form a Twilio `To` normalises to.
-      return normalizeRecipientAddress("email", recipient.email);
+      // which is the form a Twilio `To` normalises to. An empty address is no address: a withheld
+      // applicant carries one (ADR-0571), and a provider must never be handed it.
+      return recipient.email.trim() === "" ? null : normalizeRecipientAddress("email", recipient.email);
     case "sms":
     case "voice_call":
       return recipient.phoneE164;
@@ -412,6 +424,31 @@ async function batchRelease(
   }
 }
 
+/**
+ * An applicant's message that could not be rendered, recorded dropped rather than sent as the
+ * provider's identifier-only notice: to someone outside the company that would be a message from
+ * nobody about nothing (ADR-0571).
+ */
+function unrenderedApplicantAttempt(
+  dispatch: NotificationDispatch,
+  recipientAddressSha256: string,
+  attemptNumber: number,
+  provider: ProviderKind,
+  at: string,
+): DeliveryAttempt {
+  return buildDeliveryAttempt({
+    dispatch,
+    recipientAddressSha256,
+    attemptNumber,
+    outcome: "dropped",
+    provider,
+    sentAt: null,
+    finalizedAt: at,
+    errorCode: APPLICANT_WITHHELD_CODES.unrendered,
+    errorMessage: "the applicant's message could not be rendered, so nothing was sent",
+  });
+}
+
 /** The heartbeat interval as a fraction of the lease: three renewals fit in one lease. */
 export const CLAIM_HEARTBEAT_FRACTION = 3;
 
@@ -511,7 +548,12 @@ async function drainDispatch(
 
   const recipients: DrainRecipient[] = [];
   const unaddressable: string[] = [];
+  const withheld: { readonly userId: string; readonly code: string; readonly reason: string }[] = [];
   for (const r of resolved) {
+    if (r.withheld !== undefined) {
+      withheld.push({ userId: r.userId, code: r.withheld.code, reason: r.withheld.reason });
+      continue;
+    }
     const address = addressFor(dispatch.channel, r);
     if (address === null) {
       unaddressable.push(r.userId);
@@ -536,6 +578,24 @@ async function drainDispatch(
     await opts.store.recordAttempt(tenantId, claimed.rowId, attempt);
     await heartbeat();
   };
+
+  for (const w of withheld) {
+    const hash = unaddressableRecipientHash(dispatch.channel, w.userId);
+    if (alreadyAttempted.has(hash)) continue;
+    await record(
+      buildDeliveryAttempt({
+        dispatch,
+        recipientAddressSha256: hash,
+        attemptNumber: 1,
+        outcome: "dropped",
+        provider,
+        sentAt: null,
+        finalizedAt: now().toISOString(),
+        errorCode: w.code,
+        errorMessage: w.reason,
+      }),
+    );
+  }
 
   for (const userId of [...new Set(unaddressable)]) {
     const hash = unaddressableRecipientHash(dispatch.channel, userId);
@@ -576,7 +636,7 @@ async function drainDispatch(
   // Quiet hours is a tenant policy over the dispatch's own category + priority, so the action is
   // the same for every recipient; only a digest pool is per-user.
   const policy = await policyFor(opts, tenantId);
-  const decision = isDigestSummary(dispatch)
+  const decision = isDigestSummary(dispatch) || isApplicantDispatch(dispatch)
     ? SEND_NOW
     : decideThrottle({
         policy,
@@ -631,6 +691,11 @@ async function drainDispatch(
     await heartbeat();
     const sentAt = now().toISOString();
     content ??= { value: await contentFor(opts, dispatch) };
+    if (content.value === null && isApplicantDispatch(dispatch)) {
+      await record(unrenderedApplicantAttempt(dispatch, target.recipientAddressSha256, 1, provider, now().toISOString()));
+      dropped += 1;
+      continue;
+    }
     const result = await sendOnce(opts, dispatch, target.recipient.address, 1, content.value);
     await record(
       attemptFromResult(
@@ -714,6 +779,9 @@ async function drainRetry(
     const ineligible = plan.ineligible.find(
       (p) => p.recipientAddressSha256 === due.recipientAddressSha256,
     );
+    // An applicant anonymised between the first attempt and this one is said as such (ADR-0571): their
+    // audience is one candidate, so a withheld answer is the answer about this recipient.
+    const applicantWithheld = isApplicantDispatch(dispatch) ? resolved.find((r) => r.withheld !== undefined)?.withheld : undefined;
     const at = now().toISOString();
     const settled = buildDeliveryAttempt({
       dispatch,
@@ -725,10 +793,12 @@ async function drainRetry(
       finalizedAt: at,
       ...(ineligible !== undefined
         ? { errorMessage: ineligible.eligibility.reason }
-        : {
-            errorCode: RECIPIENT_NO_LONGER_SENDABLE_ERROR_CODE,
-            errorMessage: `recipient is no longer in the audience or has no ${dispatch.channel} address`,
-          }),
+        : applicantWithheld !== undefined
+          ? { errorCode: applicantWithheld.code, errorMessage: applicantWithheld.reason }
+          : {
+              errorCode: RECIPIENT_NO_LONGER_SENDABLE_ERROR_CODE,
+              errorMessage: `recipient is no longer in the audience or has no ${dispatch.channel} address`,
+            }),
     });
     await opts.store.recordAttempt(tenantId, due.rowId, settled);
     return { kind: "settled", attempt: settled };
@@ -737,7 +807,7 @@ async function drainRetry(
   // A retry landing back inside quiet hours must defer again, not slip through the window the
   // first pass respected.
   const policy = await policyFor(opts, tenantId);
-  const decision = isDigestSummary(dispatch)
+  const decision = isDigestSummary(dispatch) || isApplicantDispatch(dispatch)
     ? SEND_NOW
     : decideThrottle({
         policy,
@@ -767,12 +837,24 @@ async function drainRetry(
   }
 
   const sentAt = now().toISOString();
+  const retryContent = await contentFor(opts, dispatch);
+  if (retryContent === null && isApplicantDispatch(dispatch)) {
+    const unrendered = unrenderedApplicantAttempt(
+      dispatch,
+      due.recipientAddressSha256,
+      attemptNumber,
+      providerFor(opts.senders, dispatch.channel),
+      now().toISOString(),
+    );
+    await opts.store.recordAttempt(tenantId, due.rowId, unrendered);
+    return { kind: "settled", attempt: unrendered };
+  }
   const result = await sendOnce(
     opts,
     dispatch,
     target.recipient.address,
     attemptNumber,
-    await contentFor(opts, dispatch),
+    retryContent,
   );
   const attempt = attemptFromResult(
     opts,

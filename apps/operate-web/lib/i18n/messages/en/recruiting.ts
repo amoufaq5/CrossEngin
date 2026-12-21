@@ -34,6 +34,9 @@ export const recruiting = {
   "recruiting.copyApplyLink": "Copy apply link",
   "recruiting.linkNotPublished": "The link works once you publish the careers page below.",
   "recruiting.publishCareersPage": "Publish the careers page",
+  "recruiting.applicantEmails": "Email applicants about their application",
+  "recruiting.applicantEmailsHint":
+    "Sends an acknowledgement, interview invitations and a decision to people who applied through the careers page, in the company's name. Off until you turn it on.",
   "recruiting.careersIntro": "Introduction shown above your jobs",
   "recruiting.poolMonths": "Talent pool consent, in months",
   "recruiting.poolMonthsHint": "How long an applicant who agrees is kept for other jobs, from 1 to 36 months.",

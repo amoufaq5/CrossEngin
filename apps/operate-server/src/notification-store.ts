@@ -1,7 +1,7 @@
 import { sha256 } from "@crossengin/crypto";
 import type { PgConnection } from "@crossengin/kernel-pg";
 import { DELIVERY_OUTCOMES } from "@crossengin/notifications";
-import { withTenantContext } from "@crossengin/operate-runtime-pg";
+import { setTenantContextWithin, withTenantContext } from "@crossengin/operate-runtime-pg";
 import { z } from "zod";
 
 /**
@@ -287,6 +287,18 @@ export class PostgresNotificationStore implements NotificationStore {
       if (isNew) for (const copy of copies) await this.insertWithin(tx, copy);
       return isNew;
     });
+  }
+
+  /**
+   * Records one dispatch on a transaction the caller already holds — a write effect recording a message
+   * in the entity write's own transaction (ADR-0571). The tenant context is set on it first (idempotent
+   * for the write's own tenant). It plans **no** copies: the copy planner reads the tenant's settings on
+   * the pool, which inside a held transaction is ADR-0422's deadlock, so a caller that wants copies uses
+   * `record`. Answers whether the row was new; a repeated key is a no-op.
+   */
+  async recordWithin(tx: PgConnection, input: DispatchInput): Promise<boolean> {
+    await setTenantContextWithin(tx, input.tenantId);
+    return this.insertWithin(tx, input);
   }
 
   private async insertWithin(

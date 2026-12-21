@@ -15,6 +15,12 @@ import {
 import { withTenantContext } from "@crossengin/operate-runtime-pg";
 import { z } from "zod";
 
+import {
+  APPLICANT_WITHHELD_CODES,
+  applicantAudienceOf,
+  applicantRecipientKey,
+  type ApplicantAddressSource,
+} from "./applicant-notices.js";
 import { addressFor } from "./delivery-drain.js";
 
 export interface ResolvedRecipient {
@@ -25,6 +31,12 @@ export interface ResolvedRecipient {
   readonly displayName: string | null;
   readonly primaryRole: string;
   readonly secondaryRoles: readonly string[];
+  /**
+   * Set for a recipient the drain must record dropped rather than send to — an applicant whose
+   * details were anonymised before their message went out (ADR-0571). The code is the attempt's
+   * `errorCode`, the reason its message; neither carries an address. Absent for every member.
+   */
+  readonly withheld?: { readonly code: string; readonly reason: string };
 }
 
 export interface RecipientIdentity {
@@ -39,6 +51,12 @@ export interface RecipientResolverOptions {
   readonly schema?: string;
   /** Roles treated as a tenant's admins for the `tenant_admins` audience. */
   readonly adminRoles?: readonly string[];
+  /**
+   * Reads an applicant's address for the `job_applicant` audience (ADR-0571), through the tenant's
+   * own served store. Absent, such an audience resolves to one recipient recorded dropped — never to
+   * nobody, which would complete the dispatch with nothing on record about why nothing was sent.
+   */
+  readonly applicants?: ApplicantAddressSource;
 }
 
 export const DEFAULT_ADMIN_ROLES: readonly string[] = [
@@ -221,6 +239,7 @@ export class PostgresRecipientResolver {
   private readonly conn: PgConnection;
   private readonly schema: string;
   private readonly adminRoles: readonly string[];
+  private readonly applicants: ApplicantAddressSource | undefined;
 
   constructor(conn: PgConnection, opts: RecipientResolverOptions = {}) {
     const schema = opts.schema ?? "meta";
@@ -230,6 +249,7 @@ export class PostgresRecipientResolver {
     this.conn = conn;
     this.schema = schema;
     this.adminRoles = opts.adminRoles ?? DEFAULT_ADMIN_ROLES;
+    this.applicants = opts.applicants;
   }
 
   private get membershipTable(): string {
@@ -306,6 +326,8 @@ export class PostgresRecipientResolver {
     tenantId: string,
     audience: unknown,
   ): Promise<readonly ResolvedRecipient[]> {
+    const applicant = applicantAudienceOf(audience);
+    if (applicant !== null) return this.resolveApplicant(tenantId, applicant.tenantId, applicant.candidateId);
     const plan = this.planFor(tenantId, audience);
     if (plan === null) return [];
     if (plan.kind === "roles" && plan.roles.length === 0) return [];
@@ -322,6 +344,44 @@ export class PostgresRecipientResolver {
       }
       return recipients;
     });
+  }
+
+  /**
+   * One applicant, as one recipient: their address read now, or a withheld recipient the drain records
+   * dropped. A candidate of another tenant is nobody — the same refusal `planFor` makes — and a lookup
+   * that throws propagates, so the tick fails and the dispatch is taken again rather than recorded
+   * dropped over a database that was briefly unreachable.
+   */
+  private async resolveApplicant(
+    tenantId: string,
+    audienceTenantId: string,
+    candidateId: string,
+  ): Promise<readonly ResolvedRecipient[]> {
+    if (!sameTenant(tenantId, audienceTenantId)) return [];
+    const base = {
+      userId: applicantRecipientKey(candidateId),
+      phoneE164: null,
+      displayName: null,
+      primaryRole: "",
+      secondaryRoles: [],
+    } as const;
+    if (this.applicants === undefined) {
+      return [
+        {
+          ...base,
+          email: "",
+          withheld: {
+            code: APPLICANT_WITHHELD_CODES.lookupUnavailable,
+            reason: "this deployment has no applicant address source, so an applicant's message cannot be sent",
+          },
+        },
+      ];
+    }
+    const address = await this.applicants(tenantId, candidateId);
+    if (address.kind === "withheld") {
+      return [{ ...base, email: "", withheld: { code: address.code, reason: address.reason } }];
+    }
+    return [{ ...base, email: address.email }];
   }
 
   private get identityQuery(): string {

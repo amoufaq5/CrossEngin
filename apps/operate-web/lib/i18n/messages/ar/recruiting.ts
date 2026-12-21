@@ -41,6 +41,9 @@ export const recruiting: TranslationOf<typeof en> = {
   "recruiting.copyApplyLink": "انسخ رابط التقديم",
   "recruiting.linkNotPublished": "يعمل الرابط بعد نشر صفحة الوظائف أدناه.",
   "recruiting.publishCareersPage": "انشر صفحة الوظائف",
+  "recruiting.applicantEmails": "راسل المتقدمين بالبريد الإلكتروني بشأن طلباتهم",
+  "recruiting.applicantEmailsHint":
+    "يُرسل إشعار استلام ودعوات المقابلات والقرار إلى من تقدموا عبر صفحة الوظائف، باسم الشركة. يبقى متوقفًا حتى تفعّله.",
   "recruiting.careersIntro": "مقدمة تظهر فوق وظائفك",
   "recruiting.poolMonths": "مدة الموافقة على مجمع المواهب بالأشهر",
   "recruiting.poolMonthsHint": "المدة التي يُحتفظ فيها بالمتقدم الموافق لوظائف أخرى، من شهر إلى 36 شهرًا.",

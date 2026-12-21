@@ -65,6 +65,20 @@ describe("PostgresSettingsStore", () => {
   });
 });
 
+describe("PostgresSettingsStore.getWithin", () => {
+  it("reads on the caller's transaction, under that tenant's context, and opens none of its own", async () => {
+    const pg = fakePg({ [TENANT]: JSON.stringify({ recruiting: { applicantEmails: true } }) });
+    const tx = {
+      ...pg,
+      transaction: async () => {
+        throw new Error("getWithin must not open a transaction");
+      },
+    } as PgConnection;
+    const store = new PostgresSettingsStore(fakePg());
+    expect((await store.getWithin(tx, TENANT)).recruiting?.applicantEmails).toBe(true);
+  });
+});
+
 describe("PostgresSettingsStore.putWithin", () => {
   it("writes on the caller's transaction and sets no context of its own", async () => {
     const calls: { sql: string; params: readonly unknown[] }[] = [];

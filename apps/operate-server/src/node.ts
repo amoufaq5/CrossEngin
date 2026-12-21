@@ -511,7 +511,9 @@ import {
   cvStorageFromFileService,
   isCareersSubmissionPath,
 } from "./careers.js";
-import { signConsentWithdrawalToken, verifyConsentWithdrawalToken } from "./careers-consent.js";
+import { careersWithdrawalLink, signConsentWithdrawalToken, verifyConsentWithdrawalToken } from "./careers-consent.js";
+import { applicantNoticeEffect } from "./applicant-notice-effect.js";
+import { APPLICANT_WITHHELD_CODES, applicantAddressOf } from "./applicant-notices.js";
 import {
   buildApplicationReceivedDispatches,
   formatCareersFollowUp,
@@ -2642,6 +2644,46 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   }
   const userStoreOptions = integrations !== null ? { ...schemaOpt, onMembershipWritten: integrations.onMembershipWritten } : schemaOpt;
   // ── Outbound integrations ── end
+  // ── An applicant's own emails (ADR-0571) ── begin
+  // Recorded in the entity write's own transaction (ambient), and only where an email can go out: a
+  // registered email sender and a running drain, ADR-0568's rule for every copy. Each company decides
+  // with `recruiting.applicantEmails`, which the effect reads on the held transaction.
+  const applicantEmailsReach: "mounted" | "no_store" | "no_email_sender" | "no_drain" =
+    conn === undefined || ambient === undefined
+      ? "no_store"
+      : !senderWiring.registry.channels().includes("email")
+        ? "no_email_sender"
+        : options.notificationDrainMs === null
+          ? "no_drain"
+          : "mounted";
+  let applicantNoticesMounted = false;
+  if (options.careers && applicantEmailsReach === "mounted" && conn !== undefined && ambient !== undefined) {
+    const heldAmbient = ambient;
+    const applicantSettings = new PostgresSettingsStore(conn, options.schema ?? undefined);
+    // Resolved per write, not here: the shared notification store is built further down, and reading
+    // it now is a temporal-dead-zone throw. `conn` is defined, so the store is never null by then.
+    const noticesNow = (): PostgresNotificationStore => {
+      const store = automationNoticeStore();
+      if (store === null) throw new Error("an applicant email needs the notification store");
+      return store;
+    };
+    {
+      additionalWriteEffects.push(
+        applicantNoticeEffect({
+          notices: {
+            recordWithin: (tx, dispatch) => noticesNow().recordWithin(tx, dispatch),
+            record: (dispatch) => noticesNow().record(dispatch),
+          },
+          settingsWithin: (tx, tenantId) => applicantSettings.getWithin(tx, tenantId),
+          settings: (tenantId) => settingsStore.get(tenantId),
+          currentTransaction: () => heldAmbient.current(),
+          onRecorded: (tenantId, templateId) => console.info(`[careers] tenant ${tenantId}: applicant email ${templateId} queued`),
+        }),
+      );
+      applicantNoticesMounted = true;
+    }
+  }
+  // ── An applicant's own emails ── end
   const erpJobCoverageOptions = {
     segregationOfDuties: options.segregationOfDuties,
     fxRatesSources: options.fxRatesSources,
@@ -7625,6 +7667,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ...(jobWorkerExecutes && conn !== undefined ? (["scheduled_job_notice"] as const) : []),
         // A new application through the public careers page (ADR-0570), whenever that page is served.
         ...(options.careers && conn !== undefined ? (["careers_application"] as const) : []),
+        // An applicant's own email (ADR-0571), whenever its effect is recorded.
+        ...(applicantNoticesMounted ? (["careers_applicant"] as const) : []),
       ]),
       drainMounted: options.notificationDrainMs !== null && conn !== undefined,
       storeKind: options.store,
@@ -8141,6 +8185,23 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         resolver: new PostgresRecipientResolver(conn, {
           ...schemaOpt,
           adminRoles: options.notificationAdminRoles,
+          // An applicant's address, read now from the tenant's own served store (ADR-0571) — never
+          // from the ledger, so a candidate anonymised since their message was queued has none.
+          applicants: async (tenantId, candidateId) => {
+            const served = await resolveTenantServing(tenantId);
+            if (served.kind !== "access") {
+              // A tenant whose gateway cannot be built for a reason that will pass is retried on the
+              // next tick; one that will not is recorded dropped, said with the reason.
+              if (served.retryable) throw new Error(`applicant address unavailable for tenant ${tenantId}: ${served.reason}`);
+              return { kind: "withheld", code: APPLICANT_WITHHELD_CODES.lookupUnavailable, reason: served.reason };
+            }
+            const access = served.access.forTenant(tenantId, {
+              roles: options.jobActorRoles,
+              origin: { kind: "intake", operation: "applicant_notice", intakeId: randomUUID() },
+              standing: systemWriteStanding,
+            });
+            return applicantAddressOf(await access.read("Candidate", candidateId));
+          },
         }),
         senders: senderWiring.registry,
         // An approved template renders into the provider's message; with none, or with a placeholder
@@ -8164,6 +8225,18 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 companyName: settings.company?.name ?? null,
                 tenantName: tenant?.name ?? null,
               });
+            },
+            // An applicant's message (ADR-0571): the withdrawal link is signed here, at send time, so
+            // the token is never written into the ledger; and an interview's time is written in the
+            // company's own zone.
+            applicant: {
+              withdrawalLink: async (tenantId, candidateId) => {
+                if (options.consoleUrl === null || withdrawalPepper === null) return null;
+                const slug = (await new PostgresTenantStore(conn, schemaOpt).getById(tenantId))?.slug ?? null;
+                if (slug === null) return null;
+                return careersWithdrawalLink({ origin: options.consoleUrl, slug, tenantId, candidateId, ring: withdrawalPepper });
+              },
+              timeZone: async (tenantId) => (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
             },
           }),
           templateContentSource(new PostgresTemplateStore(conn, schemaOpt)),
@@ -9071,6 +9144,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       withdrawalLinks: withdrawalPepper !== null,
       perCompany: CAREERS_SUBMISSIONS_PER_MINUTE_PER_COMPANY,
       ceiling: CAREERS_SUBMISSIONS_PER_MINUTE,
+      applicantEmails: applicantEmailsReach,
+      consoleUrl: options.consoleUrl !== null,
     })) {
       if (level === "warn") console.warn(line);
       else console.info(line);

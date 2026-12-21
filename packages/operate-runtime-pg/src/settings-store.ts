@@ -12,7 +12,7 @@ import {
   type TenantSettings,
 } from "@crossengin/operate-runtime";
 
-import { withTenantContext } from "./tenant-context.js";
+import { setTenantContextWithin, withTenantContext } from "./tenant-context.js";
 
 /**
  * Persists per-tenant operational settings as a singleton JSONB document in
@@ -30,16 +30,29 @@ export class PostgresSettingsStore implements SettingsStore, FinanceAccountCodeF
   }
 
   async get(tenantId: string): Promise<TenantSettings> {
-    return withTenantContext(this.conn, tenantId, async (tx) => {
-      const res = await tx.query<{ settings: unknown }>(
-        `SELECT settings FROM ${this.schema}.operate_tenant_settings WHERE tenant_id = $1::uuid`,
-        [tenantId],
-      );
-      const raw = res.rows[0]?.settings;
-      if (raw === undefined || raw === null) return EMPTY_TENANT_SETTINGS;
-      const parsed = TenantSettingsSchema.safeParse(storedDocument(raw));
-      return parsed.success ? parsed.data : EMPTY_TENANT_SETTINGS;
-    });
+    return withTenantContext(this.conn, tenantId, (tx) => this.readWithin(tx, tenantId));
+  }
+
+  /**
+   * The same read as `get`, on a transaction the caller already holds (ADR-0571): a write effect that
+   * needs the tenant's settings while the entity write's transaction holds a pooled connection must
+   * not borrow a second one (ADR-0422's deadlock). The tenant context is set on the held transaction
+   * first, which is idempotent for the write's own tenant.
+   */
+  async getWithin(tx: PgConnection, tenantId: string): Promise<TenantSettings> {
+    await setTenantContextWithin(tx, tenantId);
+    return this.readWithin(tx, tenantId);
+  }
+
+  private async readWithin(tx: Pick<PgConnection, "query">, tenantId: string): Promise<TenantSettings> {
+    const res = await tx.query<{ settings: unknown }>(
+      `SELECT settings FROM ${this.schema}.operate_tenant_settings WHERE tenant_id = $1::uuid`,
+      [tenantId],
+    );
+    const raw = res.rows[0]?.settings;
+    if (raw === undefined || raw === null) return EMPTY_TENANT_SETTINGS;
+    const parsed = TenantSettingsSchema.safeParse(storedDocument(raw));
+    return parsed.success ? parsed.data : EMPTY_TENANT_SETTINGS;
   }
 
   async put(

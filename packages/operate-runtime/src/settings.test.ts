@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SequenceDefault } from "@crossengin/types/meta-schema";
 
 import {
+  applicantEmailsOn,
   EMPTY_TENANT_SETTINGS,
   FINANCE_ACCOUNT_CODE_KEYS,
   financeAccountCodeIsSet,
@@ -437,5 +438,15 @@ describe("mergeUnsetFinanceAccountCodes and the remittance posting mode", () => 
     const out = await store.fillUnsetFinanceAccountCodes("t1", { cashAccountCode: "9", taxRemittancePosting: "on_mark_paid" });
     expect(out).toEqual({ filled: ["taxRemittancePosting"], inEffect: { cashAccountCode: "1000" } });
     expect((await store.get("t1")).finance).toEqual({ cashAccountCode: "1000", taxRemittancePosting: "on_mark_paid" });
+  });
+});
+
+describe("applicantEmailsOn (ADR-0571)", () => {
+  it("is off unless the company turned it on, and a non-boolean is refused", () => {
+    expect(applicantEmailsOn({})).toBe(false);
+    expect(applicantEmailsOn({ recruiting: { careersPage: true } })).toBe(false);
+    expect(applicantEmailsOn({ recruiting: { applicantEmails: false } })).toBe(false);
+    expect(applicantEmailsOn({ recruiting: { applicantEmails: true } })).toBe(true);
+    expect(TenantSettingsSchema.safeParse({ recruiting: { applicantEmails: "yes" } }).success).toBe(false);
   });
 });

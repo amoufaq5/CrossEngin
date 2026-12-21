@@ -52,7 +52,9 @@ export const DISPATCH_CORRELATION_ID_MAX = 128;
 
 const REQUESTING_SYSTEM = "operate-server.careers";
 const DISPATCH_ID_HEX = 32;
-const RECORD_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** A record id as the ledger carries one: what the intake and the stores mint, and what a caller may supply. */
+export const NOTICE_RECORD_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const RECORD_ID = NOTICE_RECORD_ID;
 const BASE64URL = /^[A-Za-z0-9_-]{0,1000}$/;
 
 export interface ApplicationReceivedNotice {
@@ -62,8 +64,12 @@ export interface ApplicationReceivedNotice {
   readonly openingTitle: string | null;
 }
 
-/** The title, cut by whole characters until its encoding fits `budget`; empty when nothing fits. */
-function encodeTitle(title: string | null, budget: number): string {
+/**
+ * The title, cut by whole characters until its encoding fits `budget`; empty when nothing fits.
+ * Exported for the applicant's own notices (ADR-0571), which carry the same published title the same
+ * way, so the two cannot come to encode one title differently.
+ */
+export function encodeNoticeTitle(title: string | null, budget: number): string {
   if (title === null || budget <= 0) return "";
   const chars = [...title.trim()].slice(0, RECRUITING_NOTICE_TITLE_CHARS);
   for (let n = chars.length; n > 0; n -= 1) {
@@ -73,7 +79,8 @@ function encodeTitle(title: string | null, budget: number): string {
   return "";
 }
 
-function decodeTitle(encoded: string): string | null {
+/** The title a correlation id carries, or null for none or for one this build will not show. */
+export function decodeNoticeTitle(encoded: string): string | null {
   if (encoded === "") return null;
   if (!BASE64URL.test(encoded)) return null;
   const text = Buffer.from(encoded, "base64url").toString("utf8").trim();
@@ -105,7 +112,7 @@ export function buildApplicationReceivedDispatches(
   if (prefix.length > DISPATCH_CORRELATION_ID_MAX) {
     throw new Error("an application notice's record ids are too long for the ledger's correlation id");
   }
-  const correlationId = prefix + encodeTitle(notice.openingTitle, DISPATCH_CORRELATION_ID_MAX - prefix.length);
+  const correlationId = prefix + encodeNoticeTitle(notice.openingTitle, DISPATCH_CORRELATION_ID_MAX - prefix.length);
   return [...new Set(roles)].map((roleSlug) => {
     const idempotencyKey = applicationReceivedIdempotencyKey(notice.applicationId, roleSlug);
     return {
@@ -158,7 +165,7 @@ export function recruitingNoticeContent(templateId: string, correlationId: strin
   const [applicationId, openingId, encodedTitle] = parts as [string, string, string];
   if (!RECORD_ID.test(applicationId) || !RECORD_ID.test(openingId)) return null;
   if (encodedTitle !== "" && !BASE64URL.test(encodedTitle)) return null;
-  const title = decodeTitle(encodedTitle);
+  const title = decodeNoticeTitle(encodedTitle);
   return {
     title: title === null ? "New application through the careers page" : `New application: ${title}`,
     detail:
@@ -166,6 +173,12 @@ export function recruitingNoticeContent(templateId: string, correlationId: strin
     href: `/recruiting/applications/${applicationId}`,
   };
 }
+
+const APPLICANT_EMAIL_ABSENCE: Readonly<Record<Exclude<CareersFollowUpSurvey["applicantEmails"], "mounted">, string>> = {
+  no_store: "there is no notification store (--store memory)",
+  no_email_sender: "no email sender is configured (set the SES variables)",
+  no_drain: "no --notification-drain-ms is mounted, so nothing would be delivered",
+};
 
 export interface CareersFollowUpSurvey {
   /** Whether a notification store exists to record the recruiters' notice in. */
@@ -179,6 +192,13 @@ export interface CareersFollowUpSurvey {
   /** The per-company and process-wide submission limits a minute. */
   readonly perCompany: number;
   readonly ceiling: number;
+  /**
+   * Whether an applicant can be written to (ADR-0571): `mounted` when an email sender, a drain and a
+   * notification store exist, or the first of them that is missing.
+   */
+  readonly applicantEmails: "mounted" | "no_store" | "no_email_sender" | "no_drain";
+  /** Whether `--console-url` is set: an applicant's withdrawal link is built on the console's origin. */
+  readonly consoleUrl: boolean;
 }
 
 /**
@@ -221,6 +241,22 @@ export function formatCareersFollowUp(survey: CareersFollowUpSurvey): readonly {
       : {
           level: "warn",
           line: "[careers] no credential pepper (--credential-login), so no consent-withdrawal link can be signed or checked: the withdrawal route answers 503",
+        },
+  );
+  out.push(
+    survey.applicantEmails === "mounted"
+      ? {
+          level: "info",
+          line:
+            "[careers] applicants are emailed — an acknowledgement, an interview's time, a decision a person makes — by each company that" +
+            " turns on recruiting.applicantEmails (off unless it does); " +
+            (survey.withdrawalLinks && survey.consoleUrl
+              ? "the acknowledgement and a decision carry the signed consent-withdrawal link"
+              : `the consent-withdrawal link cannot be built (${survey.withdrawalLinks ? "no --console-url" : "no credential pepper"}), so a message tells the applicant to write to the company instead`),
+        }
+      : {
+          level: "info",
+          line: `[careers] applicants are never emailed, even by a company that turns on recruiting.applicantEmails: ${APPLICANT_EMAIL_ABSENCE[survey.applicantEmails]}`,
         },
   );
   out.push({

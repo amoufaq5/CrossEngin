@@ -390,6 +390,28 @@ describe("notification-store — record", () => {
   });
 });
 
+describe("notification-store — recordWithin (ADR-0571)", () => {
+  it("writes on the held transaction under the dispatch's tenant, plans no copies, and is idempotent", async () => {
+    const { conn, all, captured } = fakeNotificationDb();
+    let copiesAsked = 0;
+    const store = new PostgresNotificationStore(conn, {
+      copies: async () => {
+        copiesAsked += 1;
+        return [];
+      },
+    });
+    const input = dispatchInput({ channel: "email" });
+    expect(await store.recordWithin(conn, input)).toBe(true);
+    expect(await store.recordWithin(conn, input)).toBe(false);
+    expect(all()).toHaveLength(1);
+    expect(copiesAsked).toBe(0);
+    const setContext = captured.findIndex((c) => c.sql.includes("set_config"));
+    const insert = captured.findIndex((c) => c.sql.startsWith("INSERT INTO"));
+    expect(setContext).toBeGreaterThanOrEqual(0);
+    expect(setContext).toBeLessThan(insert);
+  });
+});
+
 describe("notification-store — idempotency", () => {
   it("returns false and writes no second row for a repeated (tenant, idempotencyKey)", async () => {
     const { conn, all } = fakeNotificationDb();

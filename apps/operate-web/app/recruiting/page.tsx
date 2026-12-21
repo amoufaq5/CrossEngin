@@ -311,6 +311,7 @@ function CareersTab() {
   const [settings, setSettings] = useState<Record<string, unknown> | null>(null);
   const [etag, setEtag] = useState<string | null>(null);
   const [published, setPublished] = useState(false);
+  const [applicantEmails, setApplicantEmails] = useState(false);
   const [intro, setIntro] = useState("");
   const [months, setMonths] = useState("12");
   const [saved, setSaved] = useState(false);
@@ -327,6 +328,7 @@ function CareersTab() {
         setEtag(loaded.etag);
         const r = (loaded.settings["recruiting"] ?? {}) as Record<string, unknown>;
         setPublished(r["careersPage"] === true);
+        setApplicantEmails(r["applicantEmails"] === true);
         setIntro(typeof r["careersIntro"] === "string" ? r["careersIntro"] : "");
         setMonths(typeof r["talentPoolMonths"] === "number" ? String(r["talentPoolMonths"]) : "12");
       })
@@ -341,6 +343,7 @@ function CareersTab() {
     const m = Number(months);
     const recruiting = {
       careersPage: published,
+      applicantEmails,
       ...(intro.trim() !== "" ? { careersIntro: intro.trim() } : {}),
       ...(Number.isInteger(m) && m >= 1 && m <= 36 ? { talentPoolMonths: m } : {}),
     };
@@ -390,6 +393,13 @@ function CareersTab() {
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={published} onChange={(e) => setPublished(e.target.checked)} />
             <span>{tr("recruiting.publishCareersPage")}</span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={applicantEmails} onChange={(e) => setApplicantEmails(e.target.checked)} />
+            <span>
+              <span className="block">{tr("recruiting.applicantEmails")}</span>
+              <span className="block text-xs text-ink-faint">{tr("recruiting.applicantEmailsHint")}</span>
+            </span>
           </label>
           <label className="flex flex-col text-sm">
             <span className="mb-1 font-medium">{tr("recruiting.careersIntro")}</span>
