@@ -17,6 +17,7 @@ import { CREDENTIAL_PEPPER_RETIRED_PREFIX, CREDENTIAL_PEPPER_VERSION_VAR } from 
 import { DEFAULT_HTTP_LISTENER_SETTINGS } from "./http-listener.js";
 import { IntegrityProofConfigSchema } from "./integrity-proof.js";
 import { notificationListGrant } from "./notification-routes.js";
+import { RECRUITING_NOTICE_ROLES } from "./recruiting-notices.js";
 import { LOT_BALANCE_DRIFT_NOTICE_ROLES, notifiedRolesWithoutInbox, PV_NOTICE_ROLE } from "./automation-notices.js";
 import { STRIPE_API_KEY_VAR, STRIPE_WEBHOOK_SECRET_VAR } from "./stripe-secret-source.js";
 import { SHIPPED_TENANT_SCHEMA_OWNER, TENANT_SCHEMA_OWNER_MARKER } from "./tenant-schema-owner.js";
@@ -707,6 +708,12 @@ describe("background jobs (ADR-0430, ADR-0440; on by the owner's decision)", () 
     // ones the pack grants Activity to, so those are the inboxes it must be able to reach.
     const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role")).roles;
     expect(notifiedRolesWithoutInbox(["sales_manager", "sales_rep"], inbox)).toEqual([]);
+  });
+
+  it("lets the recruiters open the new-application notices the careers page sends (ADR-0570)", () => {
+    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role")).roles;
+    expect(args).toContain("--careers");
+    expect(notifiedRolesWithoutInbox(RECRUITING_NOTICE_ROLES, inbox)).toEqual([]);
   });
 });
 

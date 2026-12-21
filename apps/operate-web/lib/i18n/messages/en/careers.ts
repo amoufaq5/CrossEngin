@@ -51,4 +51,22 @@ export const careers = {
   "careers.tooLarge": "The application is too large. Use a smaller CV file.",
   "careers.cvNotAccepted": "This page does not take CV files. Paste your CV as text instead.",
   "careers.crossSite": "This form can only be sent from this page.",
+  "careers.withdrawTitle": "Withdraw your consent",
+  "careers.withdrawIntro":
+    "You applied to a job at this company. If you no longer want them to keep or consider your details, you can withdraw your consent here.",
+  "careers.withdrawWhatHappens":
+    "Your name, contact details, CV and answers are removed from the company's records, including any application still being considered. This cannot be undone. If you were hired, your employment record stays and you are no longer kept for other roles.",
+  "careers.withdrawConfirm": "I understand, and I want my details removed.",
+  "careers.withdrawSubmit": "Withdraw my consent",
+  "careers.withdrawSending": "Sending…",
+  "careers.withdrawDone": "Your request has been received.",
+  "careers.withdrawDoneDetail":
+    "If this link was issued to you, your details have been removed. Nothing more is needed from you.",
+  "careers.withdrawLinkIncomplete":
+    "This link is incomplete. Open it again from the message it came in, or write to the company.",
+  "careers.withdrawIncomplete": "The link is incomplete. Open it again from the message it came in.",
+  "careers.withdrawTooMany": "Too many requests are arriving right now. Try again in a minute.",
+  "careers.withdrawUnavailable":
+    "This server cannot check withdrawal links. Write to the company and ask them to remove your details.",
+  "careers.withdrawTryAgain": "Your request could not be taken just now. Try again later, or write to the company.",
 } as const;

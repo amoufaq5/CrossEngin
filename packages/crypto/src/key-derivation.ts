@@ -799,3 +799,37 @@ export function deriveWebhookSealingKey(secret: Uint8Array, tenantId: string): U
     ),
   );
 }
+
+/**
+ * The info string for the key a talent-pool consent-withdrawal link is signed under (ADR-0570): the
+ * link a careers applicant follows, with no account, to take back their consent and have their
+ * details anonymised. Its own label for the module header's reason — the link is handed to the
+ * applicant by design, so its key must be unrelated to every key that guards something the
+ * applicant must never be able to produce, even though this one also comes from the pepper.
+ */
+export const CAREERS_CONSENT_WITHDRAWAL_DERIVATION_INFO = "crossengin.careers.consent-withdrawal.v1";
+
+/**
+ * HKDF-SHA256(ikm = the credential pepper, salt = tenantId utf8, info =
+ * `CAREERS_CONSENT_WITHDRAWAL_DERIVATION_INFO`, `AEAD_KEY_BYTES`) — the HMAC key a withdrawal link
+ * for one tenant's candidate is signed under.
+ *
+ * The pepper and not a new variable, because the link must keep working as long as the data it
+ * withdraws is kept (up to the tenant's talent-pool months, 36 at most), and the pepper already has
+ * a rotation path that keeps retired versions readable (ADR-0482): a link names the pepper version it
+ * was signed under, so a rotation does not break a link an applicant was sent last year. **Salted by
+ * the tenant**, so a link for one company's candidate cannot be presented at another's.
+ */
+export function deriveCareersConsentWithdrawalKey(pepper: Uint8Array, tenantId: string): Uint8Array {
+  refuseWeakSecret(pepper, CREDENTIAL_PEPPER_LABEL);
+  requireDerivationArguments(tenantId, DEFAULT_KEY_GENERATION);
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      pepper,
+      new TextEncoder().encode(tenantId),
+      new TextEncoder().encode(CAREERS_CONSENT_WITHDRAWAL_DERIVATION_INFO),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}

@@ -132,4 +132,18 @@ export const recruiting: TranslationOf<typeof en> = {
   "recruiting.hireDate": "تاريخ المباشرة",
   "recruiting.hireAndCreateEmployee": "عيّن وأنشئ سجل الموظف",
   "recruiting.openEmployee": "افتح سجل الموظف",
+  "recruiting.consentWithdrawal": "الموافقة",
+  "recruiting.consentWithdrawalIntro":
+    "إن طلب هذا الشخص بأي وسيلة حذف بياناته، فسجّل ذلك هنا: تُخفى بيانات التواصل والسيرة الذاتية والإجابات في كل طلباته، ولا يمكن التراجع عن ذلك.",
+  "recruiting.confirmWithdrawal": "طلب هذا الشخص حذف بياناته.",
+  "recruiting.recordWithdrawal": "سجّل السحب وأخفِ الهوية",
+  "recruiting.withdrawalHiredNote":
+    "عُيّن هذا الشخص، لذا يبقى طلبه سجلًّا للتعيين. السحب الذي يجريه عبر رابطه يوقف الاحتفاظ ببياناته لوظائف أخرى.",
+  "recruiting.candidateAnonymised": "أُخفيت بيانات هذا الشخص.",
+  "recruiting.copyWithdrawalLink": "انسخ رابط السحب الخاص به",
+  "recruiting.withdrawalLinkCopied": "نُسخ رابط السحب. أرسله إلى هذا الشخص وحده.",
+  "recruiting.withdrawalLinkCareersNotServed": "لا يقدّم هذا الخادم صفحات الوظائف، لذا لا يمكن إعطاء رابط سحب.",
+  "recruiting.withdrawalLinkNotSigned": "لا يملك هذا الخادم مفتاح توقيع لروابط السحب، لذا لا يمكن إعطاء رابط.",
+  "recruiting.withdrawalLinkNoSlug": "ليس لمساحة العمل هذه عنوان لصفحة الوظائف، لذا لا يمكن إعطاء رابط سحب.",
+  "recruiting.withdrawalLinkAnonymised": "أُخفيت بيانات هذا الشخص من قبل.",
 };

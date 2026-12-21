@@ -505,10 +505,18 @@ import {
   CAREERS_MAX_BODY_BYTES_WITH_CV,
   CAREERS_PATH_PREFIX,
   CAREERS_SUBMISSIONS_PER_MINUTE,
+  CAREERS_SUBMISSIONS_PER_MINUTE_PER_COMPANY,
+  CompanySubmissionWindows,
   buildCareersIntake,
   cvStorageFromFileService,
-  isCareersApplyPath,
+  isCareersSubmissionPath,
 } from "./careers.js";
+import { signConsentWithdrawalToken, verifyConsentWithdrawalToken } from "./careers-consent.js";
+import {
+  buildApplicationReceivedDispatches,
+  formatCareersFollowUp,
+  recruitingNoticeContent,
+} from "./recruiting-notices.js";
 import type { RecruitingCareersWiring } from "./recruiting-routes.js";
 import {
   STARTER_CHART_PROVISIONED_OPERATION,
@@ -2724,11 +2732,18 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // listener opens and the workers start, so the arm is unreachable and fails closed if it is not.
   // The recruiting console's "copy apply link" (ADR-0564): the slug the public careers page names a
   // workspace by, and whether `--careers` serves that page at all. Passed to every compiled server.
+  // The consent-withdrawal link (ADR-0570) is signed under the credential pepper, so it exists exactly
+  // when `--credential-login` resolved one; with no pepper no link is given and none is verified.
+  const withdrawalPepper = credentialAuth?.ok === true ? credentialAuth.material.pepper : null;
   const recruitingCareers: RecruitingCareersWiring | undefined =
     conn !== undefined
       ? {
           served: options.careers,
           resolveSlug: async (tenantId) => (await new PostgresTenantStore(conn).getById(tenantId))?.slug ?? null,
+          withdrawalToken:
+            withdrawalPepper === null
+              ? null
+              : (tenantId, candidateId) => signConsentWithdrawalToken(withdrawalPepper, tenantId, candidateId),
         }
       : undefined;
   let systemWriteStandingReader: TenantStandingReader | null = null;
@@ -5487,6 +5502,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // A team-chat mention (ADR-0566) is read the same way, from its correlation id.
         resolveAutomation: (templateId: string, correlationId: string | null) =>
           chatNoticeContent(templateId, correlationId) ??
+          recruitingNoticeContent(templateId, correlationId) ??
           automationNoticeContent(templateId, correlationId, (jobId) => manifest.jobs?.[jobId]?.name ?? null),
         // Per-recipient by default: a person's inbox is what the delivery ledger actually
         // delivered to one of their addresses. An unidentifiable principal therefore sees
@@ -8983,18 +8999,23 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     const careersConn = conn;
     const careersTenants = new PostgresTenantStore(careersConn);
     const careersFiles = fileService;
+    const careersNotices = automationNoticeStore();
     const careersIntake = buildCareersIntake({
       resolveTenant: async (slug) => {
         const tenant = await careersTenants.getBySlug(slug);
-        return tenant !== null && tenant.status === "active" ? { tenantId: tenant.id, name: tenant.name } : null;
+        // A deleted workspace's data is gone, so it is no workspace here: a withdrawal for one is
+        // answered "received", which is true. Any other non-active state still holds the data and
+        // cannot be written, so a genuine withdrawal there is told to try again (ADR-0570).
+        if (tenant === null || tenant.status === "deleted") return null;
+        return { tenantId: tenant.id, name: tenant.name, active: tenant.status === "active" };
       },
       settings: settingsStore,
-      access: async (tenantId, intakeId) => {
+      access: async (tenantId, intakeId, operation) => {
         const resolved = await resolveTenantServing(tenantId);
         if (resolved.kind !== "access") return null;
         return resolved.access.forTenant(tenantId, {
           roles: options.jobActorRoles,
-          origin: { kind: "intake", operation: "job_application", intakeId },
+          origin: { kind: "intake", operation, intakeId },
           standing: systemWriteStanding,
         });
       },
@@ -9003,6 +9024,31 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ? cvStorageFromFileService(careersFiles, (url, init) => fetch(url, init))
           : null,
       window: new SubmissionWindow(CAREERS_SUBMISSIONS_PER_MINUTE),
+      companyWindows: new CompanySubmissionWindows(CAREERS_SUBMISSIONS_PER_MINUTE_PER_COMPANY),
+      // A new application through the public page tells the company's recruiters (ADR-0570), through
+      // the ordinary ledger and drain; an application a recruiter types into the console tells nobody.
+      onApplicationReceived:
+        careersNotices === null
+          ? null
+          : async (event) => {
+              const now = new Date().toISOString();
+              let queued = 0;
+              for (const dispatch of buildApplicationReceivedDispatches(event.tenantId, event, now)) {
+                if (await careersNotices.record(dispatch)) queued += 1;
+              }
+              if (queued > 0) {
+                console.info(`[careers] tenant ${event.tenantId}: application ${event.applicationId} → ${queued.toString()} recruiter notice(s) queued`);
+              }
+            },
+      withdrawal:
+        withdrawalPepper === null
+          ? null
+          : {
+              verify: (tenantId, candidateId, token) =>
+                verifyConsentWithdrawalToken(withdrawalPepper, tenantId, candidateId, token),
+            },
+      onWithdrawn: (tenantId, outcome) =>
+        console.info(`[careers] consent withdrawal honoured for tenant ${tenantId}: ${outcome.replaceAll("_", " ")}`),
       onSubmitted: (tenantId, outcome, applicationId) =>
         console.info(`[careers] ${outcome} for tenant ${tenantId}${applicationId !== null ? ` (${applicationId})` : ""}`),
       onError: (err) =>
@@ -9011,14 +9057,26 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     careersIntakeMounted = true;
     mountedOutOfRegistry.add("careers_listing");
     mountedOutOfRegistry.add("careers_application");
+    mountedOutOfRegistry.add("careers_consent_withdrawal");
     console.info(
       `[careers] public careers page served under ${CAREERS_PATH_PREFIX}<slug>; a workspace appears only when its` +
         ` recruiting.careersPage setting is on; CVs ${careersFiles !== null ? "are stored in object storage" : "are not accepted (no --file-routes object storage), applications are taken without a file"}`,
     );
+    for (const { level, line } of formatCareersFollowUp({
+      noticeStore: careersNotices !== null,
+      drained: options.notificationDrainMs !== null,
+      inboxRoles: notificationListGrant(options.readStateRoles, options.aiDesignRoles).roles,
+      withdrawalLinks: withdrawalPepper !== null,
+      perCompany: CAREERS_SUBMISSIONS_PER_MINUTE_PER_COMPANY,
+      ceiling: CAREERS_SUBMISSIONS_PER_MINUTE,
+    })) {
+      if (level === "warn") console.warn(line);
+      else console.info(line);
+    }
     const inner = dispatchTarget;
     dispatchTarget = {
       dispatch: async (raw, body): Promise<RawHttpResponse> => {
-        if (preAuthLimiter !== undefined && raw.method.toUpperCase() === "POST" && isCareersApplyPath(raw.url)) {
+        if (preAuthLimiter !== undefined && raw.method.toUpperCase() === "POST" && isCareersSubmissionPath(raw.url)) {
           const decision = preAuthLimiter.check(raw);
           markPreAuthCounted(raw);
           if (!decision.allowed) return preAuthLimitedResponse(decision.retryAfterSeconds);

@@ -1930,12 +1930,16 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Check the link with the company that shared it.",
   ),
   "careers_unavailable": e("The application could not be taken just now.", RETRY),
+  "careers_withdrawal_unavailable": e(
+    "This server cannot check consent-withdrawal links, so the withdrawal was not taken.",
+    "Write to the company and ask them to withdraw your consent and remove your details.",
+  ),
   "recruiting_application_fixed": e(
     "An application stays with the opening and the candidate it was made for.",
     "Create a new application for the other opening instead, for example from the talent pool.",
   ),
   "recruiting_candidate_anonymised": e(
-    "This candidate was anonymised when their consent ran out, so nothing more is recorded about them.",
+    "This candidate was anonymised — their consent ran out or they withdrew it — so nothing more is recorded about them.",
     "Ask the person to apply again if they are still interested.",
   ),
   "recruiting_candidate_unknown": e("The application names a candidate that does not exist.", FIX_INPUT),

@@ -35,8 +35,8 @@ const route = (operationId: string, segs: RouteDefinition["pathSegments"]): Rout
 });
 
 describe("OUT_OF_REGISTRY_SURFACES", () => {
-  it("declares all eleven kinds, with a method, a path and a mount symbol each", () => {
-    expect(OUT_OF_REGISTRY_SURFACE_KINDS).toHaveLength(11);
+  it("declares all twelve kinds, with a method, a path and a mount symbol each", () => {
+    expect(OUT_OF_REGISTRY_SURFACE_KINDS).toHaveLength(12);
     for (const kind of OUT_OF_REGISTRY_SURFACE_KINDS) {
       const s = OUT_OF_REGISTRY_SURFACES[kind];
       expect(s.methods.length, kind).toBeGreaterThan(0);
@@ -46,10 +46,10 @@ describe("OUT_OF_REGISTRY_SURFACES", () => {
     }
   });
 
-  it("yields thirteen (method, path) pairs when every surface is mounted", () => {
-    // Eleven surfaces, thirteen pairs: the two health probes answer GET and HEAD alike.
+  it("yields fourteen (method, path) pairs when every surface is mounted", () => {
+    // Twelve surfaces, fourteen pairs: the two health probes answer GET and HEAD alike.
     const all = mountedOutOfRegistryPaths(new Set(OUT_OF_REGISTRY_SURFACE_KINDS));
-    expect(all).toHaveLength(13);
+    expect(all).toHaveLength(14);
     expect(all.filter((p) => p.method === "HEAD")).toHaveLength(2);
     expect(all.map((p) => p.path)).toContain(STRIPE_WEBHOOK_PATH);
   });
