@@ -5,3 +5,7 @@ export * from "./previews.js";
 export * from "./backfill.js";
 export * from "./onboarding.js";
 export * from "./csv.js";
+export * from "./tabular.js";
+export * from "./jsonl.js";
+export * from "./zip.js";
+export * from "./xlsx.js";

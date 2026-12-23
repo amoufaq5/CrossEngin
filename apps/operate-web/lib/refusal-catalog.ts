@@ -990,7 +990,12 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "import_request_invalid": e("The import request was not in the expected form.", FIX_INPUT),
   "csv_unreadable": e(
     "The file could not be read as CSV (it may be a spreadsheet file, too large, or have too many rows).",
-    "Export the sheet as CSV (comma-separated, under 1 MB and 2,000 rows) and upload that.",
+    "Check it is comma-separated, under 1 MB and 2,000 rows; an Excel workbook can be uploaded as .xlsx as it is.",
+  ),
+  // ---- JSON Lines and Excel import (ADR-0585) --------------------------------------------------
+  "import_file_unreadable": e(
+    "The file could not be read whole: a JSON Lines file needs one object on every line, and an Excel workbook needs every value calculated and under its limits.",
+    "Fix the line, cell or sheet named after this sentence, save the file, and read it again.",
   ),
   "import_entity_unknown": e("That kind of record does not exist in this workspace, or you cannot create it.", ASK_ROLE),
   "import_mapping_invalid": e("The column mapping names a column or a field that is not there.", "Reload the import page and map the columns again."),

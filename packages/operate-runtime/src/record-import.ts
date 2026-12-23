@@ -6,11 +6,15 @@ import { resolvedFields } from "@crossengin/kernel/ddl";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import {
   DEFAULT_CSV_LIMITS,
+  DEFAULT_XLSX_LIMITS,
   consolidateTypes,
   inferTypeFromSample,
   parseCsv,
+  parseJsonLines,
+  parseXlsx,
   type CsvRow,
   type InferredType,
+  type XlsxSheet,
 } from "@crossengin/migration";
 import { SENSITIVE_DATA_CLASSIFICATIONS, type PrimitiveFieldType } from "@crossengin/types/meta-schema";
 
@@ -628,26 +632,72 @@ function json(status: number, body: unknown): HandlerOutput {
   return { kind: "json", status, body };
 }
 
+/**
+ * The three file formats an import reads (ADR-0585). The body carries the file as `content`, text for
+ * CSV and JSON Lines and **base64** for an Excel workbook, because a JSON body cannot carry bytes;
+ * the legacy `{csv}` body of ADR-0497 is still read as CSV, so a client written then keeps working.
+ */
+export const IMPORT_FILE_FORMATS = ["csv", "jsonl", "xlsx"] as const;
+export type ImportFileFormat = (typeof IMPORT_FILE_FORMATS)[number];
+
 interface ParsedImportRequest {
   readonly entity: string;
-  readonly csv: string;
+  readonly format: ImportFileFormat;
+  /** The file's text, or for `xlsx` its bytes. */
+  readonly content: string | Uint8Array;
+  readonly sheet: string | null;
   readonly mapping: ReadonlyMap<string, string | null> | null;
 }
+
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** The base64 length of the largest workbook read, so an oversized one is refused before decoding. */
+const MAX_XLSX_BASE64_CHARS = Math.ceil(DEFAULT_XLSX_LIMITS.maxBytes / 3) * 4;
 
 function parseImportRequest(
   body: Record<string, unknown> | null,
   mappingRequired: boolean,
 ): ParsedImportRequest | string {
-  if (body === null) return "a JSON body {entity, csv" + (mappingRequired ? ", mapping}" : "}") + " is required";
-  const allowed = new Set(["entity", "csv", "mapping"]);
+  if (body === null) {
+    return "a JSON body {entity, format, content" + (mappingRequired ? ", mapping}" : "}") + " is required";
+  }
+  const allowed = new Set(["entity", "csv", "format", "content", "sheet", "mapping"]);
   const extra = Object.keys(body).filter((k) => !allowed.has(k));
   if (extra.length > 0) return `unknown key(s): ${extra.sort().join(", ")}`;
-  const { entity, csv, mapping } = body;
+  const { entity, csv, format, content, sheet, mapping } = body;
   if (typeof entity !== "string" || entity.length === 0) return "entity must be a non-empty string";
-  if (typeof csv !== "string") return "csv must be the file's text";
+  let fileFormat: ImportFileFormat;
+  let fileContent: string | Uint8Array;
+  if (csv !== undefined) {
+    if (format !== undefined || content !== undefined) return "send either csv, or format and content, not both";
+    if (typeof csv !== "string") return "csv must be the file's text";
+    fileFormat = "csv";
+    fileContent = csv;
+  } else {
+    if (typeof format !== "string" || !(IMPORT_FILE_FORMATS as readonly string[]).includes(format)) {
+      return `format must be one of ${IMPORT_FILE_FORMATS.join(", ")}`;
+    }
+    fileFormat = format as ImportFileFormat;
+    if (typeof content !== "string") {
+      return fileFormat === "xlsx" ? "content must be the workbook's bytes in base64" : "content must be the file's text";
+    }
+    if (fileFormat === "xlsx") {
+      if (content.length > MAX_XLSX_BASE64_CHARS) {
+        return `the workbook is over ${DEFAULT_XLSX_LIMITS.maxBytes.toString()} bytes; split it and import the parts one after another`;
+      }
+      if (content.length % 4 !== 0 || !BASE64.test(content)) return "content is not base64";
+      fileContent = new Uint8Array(Buffer.from(content, "base64"));
+    } else fileContent = content;
+  }
+  if (sheet !== undefined && sheet !== null) {
+    if (fileFormat !== "xlsx") return "sheet is read only for an Excel workbook (format xlsx)";
+    if (typeof sheet !== "string" || sheet.length === 0) return "sheet must be a sheet's name";
+  }
+  const sheetName = typeof sheet === "string" ? sheet : null;
+  const base = { entity, format: fileFormat, content: fileContent, sheet: sheetName };
   if (mapping === undefined || mapping === null) {
     if (mappingRequired) return "mapping is required: an object from column header to field name or null";
-    return { entity, csv, mapping: null };
+    return { ...base, mapping: null };
   }
   if (typeof mapping !== "object" || Array.isArray(mapping)) {
     return "mapping must be an object from column header to field name or null";
@@ -657,7 +707,7 @@ function parseImportRequest(
     if (field !== null && typeof field !== "string") return `mapping[${JSON.stringify(column)}] must be a field name or null`;
     out.set(column, field === "" ? null : field);
   }
-  return { entity, csv, mapping: out };
+  return { ...base, mapping: out };
 }
 
 export interface RecordImportContext {
@@ -675,6 +725,8 @@ interface Admitted {
   readonly rows: readonly CsvRow[];
   readonly blankRowsSkipped: number;
   readonly fileSha256: string;
+  /** For an Excel workbook, its sheets and the one read; null for the text formats. */
+  readonly workbook: { readonly sheets: readonly XlsxSheet[]; readonly sheet: string } | null;
 }
 
 function decisionForbidden(decision: AuthorizationDecision, entity: string): HandlerOutput {
@@ -711,25 +763,93 @@ function admit(
     ...(ic.ctx.abacEvaluator !== undefined ? { abacEvaluator: ic.ctx.abacEvaluator } : {}),
   });
   if (!decision.allowed) return decisionForbidden(decision, request.entity);
-  const parsed = parseCsv(request.csv, DEFAULT_CSV_LIMITS);
-  if (!parsed.ok) {
-    return json(422, {
-      error: "csv_unreadable",
-      reason: parsed.refusal,
-      detail: parsed.detail,
-      ...(parsed.rowNumber !== null ? { rowNumber: parsed.rowNumber } : {}),
-    });
-  }
+  const read = readImportFile(request);
+  if ("kind" in read) return read;
   return {
     tenantId,
     auth,
     model,
     request,
-    headers: parsed.headers,
-    rows: parsed.rows,
-    blankRowsSkipped: parsed.blankRowsSkipped,
-    fileSha256: sha256(request.csv),
+    headers: read.headers,
+    rows: read.rows,
+    blankRowsSkipped: read.blankRowsSkipped,
+    fileSha256: sha256(request.content),
+    workbook: read.workbook,
   };
+}
+
+interface ReadFile {
+  readonly headers: readonly string[];
+  readonly rows: readonly CsvRow[];
+  readonly blankRowsSkipped: number;
+  readonly workbook: Admitted["workbook"];
+}
+
+/**
+ * Reads the file by its declared format. CSV keeps ADR-0497's refusal code, `csv_unreadable`, so a
+ * client written against it is not broken; the two formats this increment added share
+ * `import_file_unreadable`, which names the format beside the reason.
+ */
+/**
+ * The reader's sentence with its place in front, so the one sentence a page shows names the line,
+ * row or cell to fix; the place also travels as its own fields for a client that reads them.
+ */
+function located(detail: string, where: string | null): string {
+  return where === null || detail.includes(where) ? detail : `${where}: ${detail}`;
+}
+
+function readImportFile(request: ParsedImportRequest): ReadFile | HandlerOutput {
+  if (request.format === "xlsx") {
+    const parsed = parseXlsx(request.content as Uint8Array, request.sheet !== null ? { sheet: request.sheet } : {});
+    if (!parsed.ok) {
+      return json(422, {
+        error: "import_file_unreadable",
+        format: "xlsx",
+        reason: parsed.refusal,
+        detail: located(
+          parsed.detail,
+          parsed.cell !== null ? `cell ${parsed.cell}` : parsed.rowNumber !== null ? `row ${parsed.rowNumber.toString()}` : null,
+        ),
+        ...(parsed.rowNumber !== null ? { rowNumber: parsed.rowNumber } : {}),
+        ...(parsed.cell !== null ? { cell: parsed.cell } : {}),
+        ...(parsed.sheets !== null ? { sheets: parsed.sheets } : {}),
+      });
+    }
+    return {
+      headers: parsed.headers,
+      rows: parsed.rows,
+      blankRowsSkipped: parsed.blankRowsSkipped,
+      workbook: { sheets: parsed.sheets, sheet: parsed.sheet },
+    };
+  }
+  const text = request.content as string;
+  if (request.format === "jsonl") {
+    const parsed = parseJsonLines(text, DEFAULT_CSV_LIMITS);
+    if (!parsed.ok) {
+      return json(422, {
+        error: "import_file_unreadable",
+        format: "jsonl",
+        reason: parsed.refusal,
+        detail: located(parsed.detail, parsed.rowNumber !== null ? `line ${parsed.rowNumber.toString()}` : null),
+        ...(parsed.rowNumber !== null ? { rowNumber: parsed.rowNumber } : {}),
+      });
+    }
+    return { headers: parsed.headers, rows: parsed.rows, blankRowsSkipped: parsed.blankRowsSkipped, workbook: null };
+  }
+  const parsed = parseCsv(text, DEFAULT_CSV_LIMITS);
+  if (!parsed.ok) {
+    return json(422, {
+      error: "csv_unreadable",
+      reason: parsed.refusal,
+      // CSV's own reader names "export as CSV" for a workbook; here the workbook can be read as one.
+      detail:
+        parsed.refusal === "xlsx_not_supported"
+          ? "this looks like an Excel workbook (.xlsx); import it as a workbook (format xlsx) rather than as CSV"
+          : located(parsed.detail, parsed.rowNumber !== null ? `row ${parsed.rowNumber.toString()}` : null),
+      ...(parsed.rowNumber !== null ? { rowNumber: parsed.rowNumber } : {}),
+    });
+  }
+  return { headers: parsed.headers, rows: parsed.rows, blankRowsSkipped: parsed.blankRowsSkipped, workbook: null };
 }
 
 function fieldView(f: ImportFieldView): Record<string, unknown> {
@@ -745,8 +865,10 @@ function fieldView(f: ImportFieldView): Record<string, unknown> {
   };
 }
 
-function limitsView(): Record<string, number> {
-  return { ...DEFAULT_CSV_LIMITS };
+/** The bounds the file was read under; a workbook's own size limit is larger, its rows and columns the same. */
+function limitsView(format: ImportFileFormat): Record<string, number> {
+  const { maxBytes, maxRows, maxColumns, maxCellChars } = format === "xlsx" ? DEFAULT_XLSX_LIMITS : DEFAULT_CSV_LIMITS;
+  return { maxBytes, maxRows, maxColumns, maxCellChars };
 }
 
 export function buildImportAnalyzeHandler(ic: RecordImportContext): Handler {
@@ -760,11 +882,13 @@ export function buildImportAnalyzeHandler(ic: RecordImportContext): Handler {
         entity: admitted.model.entity,
         createPath: admitted.model.createPath,
         fileSha256: admitted.fileSha256,
+        format: admitted.request.format,
+        ...(admitted.workbook !== null ? { sheets: admitted.workbook.sheets, sheet: admitted.workbook.sheet } : {}),
         rowCount: admitted.rows.length,
         blankRowsSkipped: admitted.blankRowsSkipped,
         columns: proposal,
         fields: admitted.model.fields.map(fieldView),
-        limits: limitsView(),
+        limits: limitsView(admitted.request.format),
         assistAvailable: ic.options.assist !== null,
       }),
     );
@@ -1144,6 +1268,15 @@ const ADMIT_REFUSALS: readonly OpenApiRouteRefusal[] = [
       "The file is not CSV this import can read whole, or is over a limit; `reason` names which and `rowNumber`, " +
       "where present, the row. Nothing was imported.",
     properties: { reason: { type: "string" } },
+  },
+  {
+    status: "422",
+    code: "import_file_unreadable",
+    sentence:
+      "The JSON Lines file or Excel workbook is not one this import can read whole, or is over a limit; `format` " +
+      "and `reason` say which, `rowNumber` the line or row and `cell` the cell where they apply, and `sheets` the " +
+      "workbook's sheets when it was readable. Nothing was imported.",
+    properties: { format: { type: "string", enum: ["jsonl", "xlsx"] }, reason: { type: "string" } },
   },
 ];
 

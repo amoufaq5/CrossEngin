@@ -7,9 +7,9 @@
  *
  * Accepted beyond the RFC, because every mainstream exporter produces them: a leading UTF-8 byte
  * order mark (Excel's "CSV UTF-8"), LF or a lone CR as well as CRLF between records, and blank
- * records, which are skipped and counted rather than refused. `.xlsx` is not read — no library is
- * available offline and a ZIP container is not something to hand-parse — so a file starting with a
- * ZIP signature is refused with the remedy (export as CSV).
+ * records, which are skipped and counted rather than refused. A file starting with a ZIP signature is
+ * an Excel workbook, which `xlsx.ts` reads (ADR-0585) and this reader does not, so it is refused here
+ * with that remedy; the bank statement import, which reads CSV alone, keeps the "export as CSV" one.
  */
 
 /** The bounds one import is held to. Each is said in the refusal that enforces it. */

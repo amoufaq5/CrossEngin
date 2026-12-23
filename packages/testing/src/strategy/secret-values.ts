@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { inflateRawSync } from "node:zlib";
 
 /**
  * No tracked file carries a secret-shaped value, or says why it does.
@@ -507,6 +508,60 @@ export interface TrackedTextFiles {
   readonly binary: readonly string[];
 }
 
+/** The largest ZIP entry read for scanning; a larger one leaves the archive unread, and so named. */
+const ZIP_SCAN_ENTRY_BYTES = 32 * 1024 * 1024;
+
+/**
+ * The text entries of a ZIP archive (an `.xlsx` workbook is one, ADR-0585), so a credential written
+ * into a spreadsheet cell is read like one in any other file: each entry is scanned under the path
+ * `<archive>!/<entry>`. Only what this answers for **every** entry counts as read — a stored or
+ * deflate entry under the size cap whose bytes hold no NUL — and anything else (another method,
+ * encryption, ZIP64, a binary entry such as an embedded image) answers `null`, which leaves the whole
+ * archive in the unread list rather than half-scanned. This is a reader for scanning and not for
+ * extraction, so it is deliberately narrower than `@crossengin/migration`'s `zip.ts`, which this
+ * package cannot import (that package devDepends on this one).
+ */
+export function zipTextEntries(bytes: Buffer): readonly { readonly name: string; readonly text: string }[] | null {
+  if (bytes.length < 22 || bytes.readUInt32LE(0) !== 0x04034b50) return null;
+  let eocd = -1;
+  for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 0xffff); at--) {
+    if (bytes.readUInt32LE(at) === 0x06054b50) {
+      eocd = at;
+      break;
+    }
+  }
+  if (eocd < 0) return null;
+  const count = bytes.readUInt16LE(eocd + 10);
+  let at = bytes.readUInt32LE(eocd + 16);
+  const out: { name: string; text: string }[] = [];
+  for (let n = 0; n < count; n++) {
+    if (at + 46 > bytes.length || bytes.readUInt32LE(at) !== 0x02014b50) return null;
+    const flags = bytes.readUInt16LE(at + 8);
+    const method = bytes.readUInt16LE(at + 10);
+    const compressed = bytes.readUInt32LE(at + 20);
+    const size = bytes.readUInt32LE(at + 24);
+    const nameLength = bytes.readUInt16LE(at + 28);
+    const next = at + 46 + nameLength + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32);
+    const local = bytes.readUInt32LE(at + 42);
+    const name = bytes.subarray(at + 46, at + 46 + nameLength).toString("utf8");
+    at = next;
+    if (name.endsWith("/")) continue;
+    if ((flags & 0x41) !== 0 || (method !== 0 && method !== 8) || size > ZIP_SCAN_ENTRY_BYTES) return null;
+    if (local + 30 > bytes.length || bytes.readUInt32LE(local) !== 0x04034b50) return null;
+    const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
+    const data = bytes.subarray(start, start + compressed);
+    let raw: Buffer;
+    try {
+      raw = method === 0 ? data : inflateRawSync(data, { maxOutputLength: Math.max(1, size) });
+    } catch {
+      return null;
+    }
+    if (raw.includes(0)) return null;
+    out.push({ name, text: raw.toString("utf8") });
+  }
+  return out;
+}
+
 /** One index entry, from `git ls-files --stage`: `<mode> <object> <stage>\t<path>`. */
 export interface IndexEntry {
   readonly mode: string;
@@ -574,7 +629,12 @@ export function readTrackedTextFiles(repoRoot: string): TrackedTextFiles {
   entries.forEach((entry, i) => {
     const bytes = blobs[i] ?? Buffer.alloc(0);
     if (bytes.includes(0)) {
-      binary.push(entry.path);
+      const entries = zipTextEntries(bytes);
+      if (entries === null) {
+        binary.push(entry.path);
+        return;
+      }
+      for (const e of entries) files.push({ path: `${entry.path}!/${e.name}`, text: e.text });
       return;
     }
     files.push({ path: entry.path, text: bytes.toString("utf8") });
