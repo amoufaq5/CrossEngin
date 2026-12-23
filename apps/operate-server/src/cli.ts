@@ -574,6 +574,14 @@ export interface ServeOptions {
    * under /v1/chat, for signed-in people. Needs a Postgres store.
    */
   readonly teamChat: boolean;
+  /**
+   * SCIM 2.0 user provisioning (ADR-0575): `/scim/v2/Users` and its discovery documents, for a
+   * company's identity provider presenting the company's SCIM token, plus Settings → SCIM under
+   * `/v1/admin/scim`. Needs a Postgres store and at least one `--scim-admin-role`.
+   */
+  readonly scim: boolean;
+  /** Roles that may choose a company's SCIM default role and issue or revoke its token (ADR-0575). */
+  readonly scimAdminRoles: readonly string[];
   /** Hours an agent's proposal waits for a person before it expires (ADR-0502). */
   readonly agentProposalTtlHours: number;
   /** Path to a marketplace pack-catalog JSON ({packs:[...]}) — enables the /v1/admin/packs routes (needs pg). */
@@ -1146,6 +1154,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const agentAdminRoles: string[] = [];
   let agentRuns = false;
   let teamChat = false;
+  let scim = false;
+  const scimAdminRoles: string[] = [];
   let agentProposalTtlHours = 168;
   let tenantStatusGateFlag: "on" | "off" | null = null;
   let tenantStatusTtlMs: number | null = null;
@@ -1822,6 +1832,11 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       agentRuns = true;
     } else if (arg === "--team-chat") {
       teamChat = true;
+    } else if (arg === "--scim") {
+      scim = true;
+    } else if (arg === "--scim-admin-role" || arg.startsWith("--scim-admin-role=")) {
+      scimAdminRoles.push(takeValue(arg, next, "--scim-admin-role"));
+      i += consumed();
     } else if (arg === "--agent-proposal-ttl-hours" || arg.startsWith("--agent-proposal-ttl-hours=")) {
       const raw = takeValue(arg, next, "--agent-proposal-ttl-hours");
       const n = Number(raw);
@@ -2636,6 +2651,22 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     throw new CliUsageError(
       "--industry-packs requires --platform-admin: assigning a company's pack is a platform operator's act, under that grant",
     );
+  }
+  // SCIM provisioning (ADR-0575): the connection, the people and their memberships are tables, and
+  // a token nobody can issue is a feature no provider can reach — while a grant with no --scim is a
+  // flag that does nothing, which an operator would read as provisioning being on.
+  if (scim && store === "memory") {
+    throw new CliUsageError(
+      "--scim requires --store pg or pg-columns: a provisioned person is a meta.users row and a membership, and the connection is meta.scim_connections",
+    );
+  }
+  if (scim && scimAdminRoles.length === 0) {
+    throw new CliUsageError(
+      "--scim requires --scim-admin-role: with nobody able to choose the default role or issue a token, no identity provider could connect",
+    );
+  }
+  if (!scim && scimAdminRoles.length > 0) {
+    throw new CliUsageError("--scim-admin-role does nothing without --scim");
   }
   // E-invoicing (ADR-0530, ADR-0531): its units, documents and chain heads are tables.
   if (teamChat && store === "memory") {
@@ -3646,6 +3677,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     agentAdminRoles,
     agentRuns,
     teamChat,
+    scim,
+    scimAdminRoles,
     agentProposalTtlHours,
     tenantStatusGate,
     tenantStatusGateSource,
@@ -4645,6 +4678,15 @@ Options:
                        a discussion on any record, visible only to people who may read that record,
                        re-checked on every request. People only: an api key or an agent is refused.
                        Needs --store pg|pg-columns
+  --scim               SCIM 2.0 user provisioning (ADR-0575): /scim/v2/Users, ServiceProviderConfig,
+                       Schemas and ResourceTypes, for a company's identity provider (Entra ID, Okta,
+                       Google) presenting the company's SCIM token as a bearer token. Creating a user
+                       creates or links the person and grants a membership with the company's chosen
+                       role; active:false and DELETE revoke that membership only. Groups are not
+                       provisioned. Settings → SCIM is /v1/admin/scim. Needs --store pg|pg-columns
+                       and --scim-admin-role
+  --scim-admin-role <role>  Role that may choose a company's SCIM default role and issue or revoke
+                       its token (repeatable). Only a person, and only a role they hold
   --agent-proposal-ttl-hours <n>  Hours an agent's proposal waits for a person before it expires
                        (1-720; default 168)
   --tenant-status-gate  Enforce meta.tenants.status on EVERY request: a suspended, archived or

@@ -644,18 +644,19 @@ export const STORELESS_TABLES: readonly StorelessDeclaration[] = Object.freeze([
   },
   {
     table: "meta.scim_clients",
-    reason: "unbuilt_subsystem",
+    reason: "superseded",
     owner: "sso",
-    consequence:
-      "SCIM 2.0 provisioning has no client registry, so the JIT user policy and claim transforms have no caller — this is the automated mechanism that would populate meta.users, which today only an operator populates by hand.",
-    note: "Contracts-only package.",
+    supersededBy: ["meta.scim_connections"],
+    note:
+      "ADR-0575's provisioning stores a company's token digest and default role in meta.scim_connections. This Phase-1 shape cannot serve it: `provider_id` is NOT NULL and references meta.sso_providers, which nothing writes (OIDC sign-in uses meta.tenant_oidc_providers, ADR-0490), so a company could not provision without a provider row nobody creates; and `created_by`/`revoked_by` reference meta.users RESTRICT, ADR-0335's actor class.",
   },
   {
     table: "meta.scim_provisioning",
-    reason: "unbuilt_subsystem",
+    reason: "superseded",
     owner: "sso",
-    consequence: "A provisioning run leaves no record.",
-    note: "Contracts-only package; references both unwritten SSO tables.",
+    supersededBy: ["meta.scim_users", "meta.audit_log"],
+    note:
+      "ADR-0575 records the provider's link to each member in meta.scim_users and every provisioning write as a meta.audit_log row at the company's scope; this per-request log references both unwritten SSO tables through NOT NULL keys, so it could not be written without them.",
   },
   {
     table: "meta.ml_consent",

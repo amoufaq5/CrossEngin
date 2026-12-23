@@ -14381,6 +14381,93 @@ export const META_CHAT_MESSAGES: TableDefinition = {
 
 // ── Team chat ── end ─────────────────────────────────────────────────────────────────────────────────
 
+// ── SCIM user provisioning (ADR-0575) ──────────────────────────────────────────────────────────────
+
+/**
+ * A company's SCIM 2.0 connection (ADR-0575): one row per tenant, holding the SHA-256 of the bearer
+ * token its identity provider presents and the role a provisioned person is granted. The token names
+ * its own tenant, so the lookup runs under that tenant's row-level context and no cross-tenant read
+ * grant exists for anybody to misuse (ADR-0501's design for agent tokens). `token_sha256` is null
+ * when no token has been issued or the last one was revoked. The actor columns carry no reference
+ * (ADR-0335).
+ */
+export const META_SCIM_CONNECTIONS: TableDefinition = {
+  schema: "meta",
+  name: "scim_connections",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "token_sha256", type: "TEXT", check: "token_sha256 ~ '^[0-9a-f]{64}$'" },
+    { name: "token_issued_at", type: "TIMESTAMPTZ" },
+    { name: "token_revoked_at", type: "TIMESTAMPTZ" },
+    {
+      name: "default_role",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(default_role) BETWEEN 1 AND 200",
+    },
+    // Throttled to one write every few minutes, so the console can say when the provider last came.
+    { name: "last_used_at", type: "TIMESTAMPTZ" },
+    {
+      name: "created_by",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(created_by) BETWEEN 1 AND 200",
+    },
+    {
+      name: "updated_by",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(updated_by) BETWEEN 1 AND 200",
+    },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["id"],
+  uniqueConstraints: [{ name: "scim_connections_tenant_key", columns: ["tenant_id"] }],
+  rls: {
+    enabled: true,
+    policies: [{ name: "scim_connections_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * Which of a company's members its identity provider manages, and the provider's own values for them
+ * (ADR-0575): the `userName` it uses to find the person, its `externalId`, and the given and family
+ * names `meta.users` does not hold. A person stays a `meta.users` row and a membership; this row is
+ * the provisioning link, erased with the company. `user_id` carries no reference: a user row is never
+ * deleted (retirement is a status), so a reference could never fire, and chat's members table is the
+ * precedent.
+ */
+export const META_SCIM_USERS: TableDefinition = {
+  schema: "meta",
+  name: "scim_users",
+  columns: [
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "user_id", type: "UUID", notNull: true },
+    {
+      name: "user_name",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(user_name) BETWEEN 1 AND 320",
+    },
+    { name: "external_id", type: "TEXT", check: "char_length(external_id) BETWEEN 1 AND 512" },
+    { name: "given_name", type: "TEXT", check: "char_length(given_name) BETWEEN 1 AND 200" },
+    { name: "family_name", type: "TEXT", check: "char_length(family_name) BETWEEN 1 AND 200" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["tenant_id", "user_id"],
+  uniqueConstraints: [{ name: "scim_users_tenant_user_name_key", columns: ["tenant_id", "user_name"] }],
+  indexes: [{ name: "idx_scim_users_external_id", columns: ["tenant_id", "external_id"] }],
+  rls: {
+    enabled: true,
+    policies: [{ name: "scim_users_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+// ── SCIM user provisioning ── end ──────────────────────────────────────────────────────────────────
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -14543,6 +14630,8 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_CHAT_CHANNELS,
   META_CHAT_MEMBERS,
   META_CHAT_MESSAGES,
+  META_SCIM_CONNECTIONS,
+  META_SCIM_USERS,
 ];
 
 /**

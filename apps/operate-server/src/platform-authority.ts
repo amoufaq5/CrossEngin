@@ -82,6 +82,10 @@ export const ROLE_OPTION_IS_PLATFORM_AUTHORITY: Readonly<Record<RoleListOption, 
     agentAdminRoles: false,
     // ADR-0543: the reporting outbox is read and requeued in the caller's own tenant only.
     trackTraceRoles: false,
+    // ADR-0575: chooses the role the company's SCIM token grants, which must be one the admin holds
+    // and never a platform role, and the token reaches only that company's memberships — and the
+    // address and name only of a person who belongs to no other company.
+    scimAdminRoles: false,
   });
 
 /** The roles this deployment's flags hand a platform authority. */

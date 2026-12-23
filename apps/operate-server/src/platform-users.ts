@@ -905,6 +905,24 @@ export class PostgresUserStore {
     from: readonly MembershipStatus[],
   ): Promise<MembershipRecord | null> {
     if (from.length === 0) return null;
+    return withTenantContext(this.conn, tenantId, (tx) =>
+      this.transitionMembershipStatusWithin(tx, tenantId, userId, to, from),
+    );
+  }
+
+  /**
+   * `transitionMembershipStatus` inside a transaction the caller holds, which must already carry
+   * this tenant's context — for a status move that commits with other writes (SCIM provisioning,
+   * ADR-0575, moves a membership and its directory link together).
+   */
+  async transitionMembershipStatusWithin(
+    tx: PgConnection,
+    tenantId: string,
+    userId: string,
+    to: MembershipStatus,
+    from: readonly MembershipStatus[],
+  ): Promise<MembershipRecord | null> {
+    if (from.length === 0) return null;
     // `tenant_id` is NOT NULL on this table, so `scopeFilter` always binds exactly one parameter
     // here and the first three positions are fixed. Written literally for that reason: a `$${…}` in
     // the `SET` clause is `unresolved_columns` to `pg-column-coverage`'s scanner, and the dynamic
@@ -912,19 +930,17 @@ export class PostgresUserStore {
     // aliases produce both misses and wrong hits without a parser).
     const scope = scopeFilter(tenantId, 1);
     const placeholders = from.map((_s, i) => `$${String(4 + i)}`).join(", ");
-    return withTenantContext(this.conn, tenantId, async (tx) => {
-      const result = await tx.query<Record<string, unknown>>(
-        `UPDATE ${this.memberships} SET status = $3, updated_at = now()` +
-          ` WHERE ${scope.sql} AND user_id = $2::uuid` +
-          ` AND status IN (${placeholders}) RETURNING ${MEMBERSHIP_COLUMNS}`,
-        [...scope.params, userId, to, ...from],
-      );
-      const row = result.rows[0];
-      if (row === undefined) return null;
-      const membership = this.rowToMembership(row);
-      if (this.onMembershipWritten !== undefined) await this.onMembershipWritten(tx, membership, "transitioned");
-      return membership;
-    });
+    const result = await tx.query<Record<string, unknown>>(
+      `UPDATE ${this.memberships} SET status = $3, updated_at = now()` +
+        ` WHERE ${scope.sql} AND user_id = $2::uuid` +
+        ` AND status IN (${placeholders}) RETURNING ${MEMBERSHIP_COLUMNS}`,
+      [...scope.params, userId, to, ...from],
+    );
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    const membership = this.rowToMembership(row);
+    if (this.onMembershipWritten !== undefined) await this.onMembershipWritten(tx, membership, "transitioned");
+    return membership;
   }
 }
 

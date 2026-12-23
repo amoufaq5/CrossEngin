@@ -3687,3 +3687,20 @@ describe("--ai-feature-ceiling (ADR-0492)", () => {
     }
   });
 });
+
+describe("--scim (ADR-0575)", () => {
+  it("is off by default and parses its admin roles", () => {
+    expect(parseServeArgs(["--pack", "erp-core"]).scim).toBe(false);
+    const opts = parseServeArgs([
+      "--pack", "erp-core", "--store", "pg", "--scim", "--scim-admin-role", "erp_admin", "--scim-admin-role=it_admin",
+    ]);
+    expect(opts.scim).toBe(true);
+    expect(opts.scimAdminRoles).toEqual(["erp_admin", "it_admin"]);
+  });
+
+  it("refuses the memory store, a missing admin role, and an admin role with no --scim", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--scim", "--scim-admin-role", "erp_admin"])).toThrow(/--store pg/);
+    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--scim"])).toThrow(/--scim-admin-role/);
+    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--scim-admin-role", "erp_admin"])).toThrow(/without --scim/);
+  });
+});
