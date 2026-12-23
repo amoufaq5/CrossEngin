@@ -28,4 +28,6 @@ export const account = {
   "account.yourNameEmailCouldNot": "Your name and email could not be resolved — this deployment's user directory did not answer. The roles above come from your session and are correct either way.",
   "account.yourOwn": "your own",
   "account.youSignedMachineCredentialApi": "You are signed in with a machine credential (an API key), which names no person, so there is no name or email to show. The roles above are the ones that credential carries.",
+  "account.notificationSettings": "Notification settings",
+  "account.notificationSettingsHint": "Choose which notices reach you in the app, by email and by text message, and give the number text messages go to.",
 } as const;

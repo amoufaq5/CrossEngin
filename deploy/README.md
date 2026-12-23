@@ -809,6 +809,7 @@ and what is not:
 | **AI Studio** (`/setup`) | Describe a business in prose and have the Architect design a manifest for it. Activating one **merges it over this deployment's pack** — before ADR-0368 it replaced the pack outright, so a design with four entities took the other forty-seven away from that tenant. Activation now requires a platform reviewer's approval. It does **not** create typed Postgres tables on `--store pg`; the new entities live in the shared JSONB record table. |
 | **Notifications** (`/notifications`) | Every in-app notice this deployment delivered to you, each marked read, unread or **Unknown**, with per-notice and mark-all-read. The sidebar badge points here and nowhere else — it used to hang off AI Studio, which renders only review decisions and digests, so a badge counting every unread notice led to a page showing a subset of them. A digest's rendered body and a decision's notes are still read in AI Studio; this page links there. |
 | **/account** | Change your own password. Needs the current one, so it is the one credential act that needs no grant. |
+| **/account/notifications** | Choose which notices reach you in the app, by email and by text message, return any choice to its default, and set or remove the phone number text messages go to (ADR-0569). Channels this server has no sender for are named as not set up yet; your choice is kept for when they are. |
 
 Six things it does **not** do, so you know where the edges are — the first four by design, the
 last two because the surface is unbuilt:
@@ -2606,16 +2607,30 @@ above are about who gets an answer rather than about who can read somebody else'
 `--read-state-backfill-role` is the one that grants something stronger (marking a whole backlog
 read in one call) and is deliberately not a default.
 
-**Per-user preferences.** Until you add `--preference-routes` plus at least one
-`--preference-role`, every user's notification preferences are the built-in defaults for ever, so
-nobody can opt out of a channel. The routes are `GET /v1/notifications/preferences` and
-`PUT`/`DELETE /v1/notifications/preferences/{category}/{channel}`, and the viewer is always the
-credential — a body naming somebody else is refused rather than ignored. `--preference-admin-role`
-is additive on top and mounts one further route
-(`PUT /v1/notifications/preferences/users/{userId}/{category}/{channel}`) for support staff; it is
-recorded before the write, so an unrecordable on-behalf change is refused. Note that a preference
-belongs to a **person**, so this needs a principal with a `meta.users` row — see
-[Create your first user](#create-your-first-user).
+**Per-user preferences and the SMS number (ADR-0569).** `--preference-routes` and
+`--preference-any-person` are on the `api` command, so every signed-in person can open
+**Account → Notification settings** and choose, per kind of notice, whether it reaches them in
+the app, by email and by text message, and give the phone number a text message goes to. With
+no stored choice a person keeps the built-in defaults, so turning the routes on changes no
+delivery by itself; security alerts and messages about something the person did cannot be
+switched off by anyone. `--preference-any-person` grants every principal that names a person,
+whatever role it holds — a role list here would have to name every role any pack declares,
+and somebody whose role was missing could not unsubscribe from anything — and is exclusive
+with `--preference-role`, which remains for a deployment that wants to narrow it. A bare
+api-key or an agent is refused, because a preference and a phone number belong to a person.
+
+The routes are `GET /v1/notifications/preferences`,
+`PUT`/`DELETE /v1/notifications/preferences/{category}/{channel}` and
+`GET`/`PUT /v1/account/phone`, and the viewer is always the credential — a body naming
+somebody else is refused rather than ignored. Every change is recorded in the audit trail;
+setting a phone number is recorded **before** it lands (an unrecordable one is refused), and
+the row never carries the number itself, because `meta.audit_log` outlives a tenant's
+erasure. **Nothing confirms the number**: there is no code sent to it, so a mistyped number
+receives that person's text messages, security alerts included. The page says so.
+`--preference-admin-role` is additive and mounts one further route
+(`PUT /v1/notifications/preferences/users/{userId}/{category}/{channel}`) for support staff;
+it is recorded before the write, so an unrecordable on-behalf change is refused, and it is
+deliberately not on the shipped command.
 
 **Bounces.** Add `--bounce-webhook` and set `NOTIFICATION_BOUNCE_SECRET` (32+ characters) to serve
 `POST /v1/notifications/bounces/{tenantId}/{ses|twilio}`, which records a hard bounce or a

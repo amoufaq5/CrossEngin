@@ -7,6 +7,7 @@ import { PreferenceRowUnreadableError } from "./preference-store.js";
 import {
   ASSERTABLE_PREFERENCE_SOURCES,
   DEFAULT_PREFERENCE_SOURCE,
+  EVERY_PERSON,
   PREFERENCE_ADMIN_OPERATION,
   PREFERENCE_CLEARED_OPERATION,
   PREFERENCE_DENIED_OPERATION,
@@ -18,9 +19,11 @@ import {
   decideExpectation,
   decideKey,
   decideSource,
+  describeSelfGrant,
   matrixResponse,
   optedOutOfNonSuppressible,
   resolveSubject,
+  selfGranted,
   type PreferenceAuditEvent,
   type PreferenceRoutesContext,
 } from "./preference-routes.js";
@@ -223,6 +226,37 @@ describe("preference-routes — resolveSubject", () => {
 
   it("403s a principalId that is not a uuid", () => {
     expect(status(resolveSubject(ctxFor(), principal({ principalId: "nope" })).denial!)).toBe(403);
+  });
+});
+
+describe("preference-routes — the every-person grant (ADR-0569)", () => {
+  const anyone = (): PreferenceRoutesContext =>
+    ctxFor({
+      allowedRoles: EVERY_PERSON,
+      principalRoles: () => ({ primaryRole: "a_role_no_flag_names", secondaryRoles: [] }),
+    });
+
+  it("admits a person whatever role they hold", () => {
+    const resolved = resolveSubject(anyone(), principal());
+    expect(resolved.ok).toBe(true);
+    expect(resolved.subject).toEqual({ tenantId: TENANT, userId: USER });
+  });
+
+  it("still refuses every credential that names nobody", () => {
+    for (const kind of ["service_account", "agent"] as const) {
+      const resolved = resolveSubject(anyone(), principal({ principalKind: kind }));
+      expect(status(resolved.denial!), kind).toBe(403);
+      expect(body(resolved.denial!)["detail"], kind).toMatch(/a preference is per user/);
+    }
+    expect(status(resolveSubject(anyone(), null).denial!)).toBe(401);
+  });
+
+  it("keeps the empty set the fail-closed nobody, distinct from every person", () => {
+    expect(selfGranted(new Set(), ["erp_admin"])).toBe(false);
+    expect(selfGranted(EVERY_PERSON, [])).toBe(true);
+    expect(describeSelfGrant(new Set())).toBe("nobody");
+    expect(describeSelfGrant(EVERY_PERSON)).toBe("every signed-in person");
+    expect(describeSelfGrant(new Set(["b", "a"]))).toBe("a, b");
   });
 });
 
@@ -473,6 +507,18 @@ describe("preference-routes — set", () => {
     expect(body(out)["entry"]).toBeDefined();
   });
 
+  it("records nothing for a conflict, because no consent changed (ADR-0569)", async () => {
+    const recorder = recordingStore({ outcome: "conflict" });
+    const { audit, events } = auditing();
+    const handler = handlerFor(
+      ctxFor({ store: recorder.store, audit }),
+      "notifications.preferences.set",
+    );
+    const out = await handler(inputFor({ parsedBody: { optedIn: true, expect: "absent" } }));
+    expect(status(out)).toBe(409);
+    expect(events).toEqual([]);
+  });
+
   it("503s when the store is unavailable", async () => {
     const recorder = recordingStore({ putThrows: new Error("down") });
     const handler = handlerFor(ctxFor({ store: recorder.store }), "notifications.preferences.set");
@@ -677,6 +723,33 @@ describe("preference-routes — read", () => {
       (r) => r["category"] === "operational_digest" && r["channel"] === "sms",
     );
     expect(miss).toMatchObject({ optedIn: true, from: "default" });
+  });
+
+  it("says null for the configured channels when the deployment does not say", () => {
+    expect(matrixResponse(matrix())["configuredChannels"]).toBeNull();
+  });
+
+  it("lists configured channels in the contract's order, dropping anything it does not know", () => {
+    expect(
+      matrixResponse(matrix(), ["in_app", "email", "carrier_pigeon" as never])["configuredChannels"],
+    ).toEqual(["email", "in_app"]);
+  });
+
+  it("serves the configured channels on the read route, asked when the grid is read", async () => {
+    let asked = 0;
+    const handler = handlerFor(
+      ctxFor({
+        configuredChannels: () => {
+          asked += 1;
+          return ["in_app"];
+        },
+      }),
+      "notifications.preferences.read",
+    );
+    const out = await handler(inputFor());
+    expect(status(out)).toBe(200);
+    expect(body(out)["configuredChannels"]).toEqual(["in_app"]);
+    expect(asked).toBe(1);
   });
 
   it("reports marketing as off by default and suppressible", () => {

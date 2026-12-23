@@ -863,6 +863,22 @@ services:
       # holders of `recruiter` once, in their inbox.
       - --read-state-role
       - recruiter
+      # Each person's own notification settings and phone number (ADR-0569): Account ->
+      # Notification settings turns a category off or on per channel (in-app, email, SMS) and gives
+      # the number an SMS goes to. Withheld until ADR-0569 on one stated ground -- operate-web had no
+      # page that could set a preference, so mounting the routes changed nothing anyone could reach.
+      # That page exists now. Mounting them changes no delivery by itself: with no stored row every
+      # person gets the built-in defaults, exactly as before, and a row exists only because somebody
+      # chose it. Security alerts and transactional notices cannot be switched off by anyone.
+      #
+      # --preference-any-person rather than a --preference-role list, because the grant is a
+      # person's access to their OWN consent and the read-state list above shows what a role list
+      # costs: every role any pack declares would have to be named, and a person whose membership
+      # carries a role not on it could not unsubscribe from anything. A credential that names nobody
+      # (a bare api-key, an agent) is still refused. --preference-admin-role, which changes SOMEBODY
+      # ELSE's consent, is deliberately not here.
+      - --preference-routes
+      - --preference-any-person
       # Enforce `meta.tenants.status` on every request: a suspended, archived or pending_deletion
       # tenant is read-only and a deleted one is refused. `/v1/platform` routes are exempt, because
       # the gate answers for the tenant a request ACTS ON and a platform route acts on the

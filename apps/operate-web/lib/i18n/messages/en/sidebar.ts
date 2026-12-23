@@ -13,4 +13,5 @@ export const sidebar = {
   "sidebar.pharmaDistribution": "Pharma distribution",
   "sidebar.trackTrace": "Track and trace",
   "sidebar.pharmacovigilance": "Pharmacovigilance",
+  "sidebar.notificationSettings": "Notification settings",
 } as const;
