@@ -415,10 +415,23 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.chat_messages.body",
       "meta.chat_messages.mentions",
     ]);
+    // ADR-0575's SCIM connection and links: text bounds on the default role, the actor columns and
+    // the provider's own userName, externalId and names, named for the same reason.
+    const scimChecks = unclassified.filter((d) => d.table.startsWith("meta.scim_"));
+    expect(scimChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
+      "meta.scim_connections.created_by",
+      "meta.scim_connections.default_role",
+      "meta.scim_connections.updated_by",
+      "meta.scim_users.external_id",
+      "meta.scim_users.family_name",
+      "meta.scim_users.given_name",
+      "meta.scim_users.user_name",
+    ]);
     expect(
       unclassified.length -
         integrationChecks.length -
         chatChecks.length -
+        scimChecks.length -
         trackTraceChecks.length -
         einvoiceChecks.length -
         instantRanges.length -

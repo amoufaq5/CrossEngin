@@ -9,6 +9,7 @@ import { CAREERS_PATH_PREFIX } from "./careers.js";
 import { HEALTH_PATHS } from "./health.js";
 import { UNSUBSCRIBE_PATH } from "./notification-unsubscribe.js";
 import { OIDC_CALLBACK_PATH, OIDC_START_PATH } from "./oidc-login-route.js";
+import { SCIM_BASE_PATH } from "./scim-protocol.js";
 
 /**
  * `POST /v1/webhooks/stripe`.
@@ -34,6 +35,7 @@ export const OUT_OF_REGISTRY_SURFACE_KINDS = [
   "careers_application",
   "careers_consent_withdrawal",
   "notification_unsubscribe",
+  "scim",
 ] as const;
 export type OutOfRegistrySurfaceKind = (typeof OUT_OF_REGISTRY_SURFACE_KINDS)[number];
 
@@ -239,6 +241,20 @@ export const OUT_OF_REGISTRY_SURFACES: Readonly<
       "answers one 200 — a valid token, a forged one, a category nobody may switch off — so it is not " +
       "an oracle for who receives mail; only a valid token can reach the 503 for a refused write.",
   },
+  scim: {
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+    path: `${SCIM_BASE_PATH}/`,
+    pathKind: "prefix",
+    mountedBy: "--scim",
+    mountSymbol: "buildScimInterceptor",
+    describable: true,
+    note:
+      "SCIM 2.0 (RFC 7644, ADR-0575): `Users`, `Users/{id}`, `ServiceProviderConfig`, `Schemas` and " +
+      "`ResourceTypes`, answering `application/scim+json` and RFC 7644 error bodies. Authenticated by " +
+      "the company's SCIM token as `Authorization: Bearer`, which the interceptor checks itself because " +
+      "the gateway would read it as a JWT; the token names its company, so one base URL serves every " +
+      "company. Self-describing through its own discovery documents.",
+  },
 };
 
 /** Every out-of-registry surface the deployment mounted, as `(method, path)` pairs. */
@@ -341,6 +357,7 @@ const INTERCEPTOR_KINDS: readonly OutOfRegistrySurfaceKind[] = [
   "oidc_callback",
   "careers_application",
   "notification_unsubscribe",
+  "scim",
 ];
 const EXPECTED_INTERCEPTORS = 7;
 const EXPECTED_WEBHOOK_ROUTES = 1;

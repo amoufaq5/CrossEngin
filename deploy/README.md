@@ -613,6 +613,30 @@ used a local provider:
   `email_verified` by default, and an address the provider does not say it verified is refused
   rather than trusted.
 
+### Provisioning people from the company's directory (SCIM)
+
+Off by default. Add `--scim --scim-admin-role erp_admin` to the `api` command (ADR-0575); an
+upgraded database needs `crossengin apply` once for the two new tables. A workspace administrator
+then opens **Settings → SCIM**, chooses the role a provisioned person is granted (one they hold
+themselves, never a platform role), and generates a token, shown once.
+
+In the identity provider (Entra ID *Enterprise application → Provisioning*, Okta *Provisioning →
+SCIM 2.0*), the tenant URL is this deployment's API address followed by `/scim/v2`, for example
+`https://api.<DOMAIN>/scim/v2`, and the secret token is the one just generated. Use the work email
+as `userName`. What happens:
+
+- a new address becomes a person with a membership in that company and the chosen role;
+- a member the company added by hand is adopted on the provider's first write;
+- an address that already belongs to a person in **another** company is refused (`409 uniqueness`):
+  a platform operator grants them a membership here first, and the provider then manages it;
+- turning a person off in the provider, or deleting them, revokes **this company's** membership only
+  — nobody is deleted and no other company is touched;
+- groups are not provisioned: change roles in the console.
+
+Every provisioning write is an audit row in the company's scope (`scim.user_*`), naming fields and
+never addresses. A provisioned person signs in through the company's single sign-on (above), which
+needs exactly the membership provisioning creates, or with a password an operator sets.
+
 See `operate-server --help` for the full flag surface (SLO enforcement, audit chain,
 checkpoints, billing, marketplace, etc.) — add the flags you want to the `api` command.
 

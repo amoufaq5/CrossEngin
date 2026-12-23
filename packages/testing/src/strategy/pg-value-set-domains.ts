@@ -1024,7 +1024,7 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
     link: "catalog_only",
     ref: null,
     because:
-      "SCIM 2.0 provisioning has no client registry (declared unbuilt_subsystem), so @crossengin/sso types provider and session statuses but never a client's; active/disabled/revoked is this CHECK's own vocabulary.",
+      "This Phase-1 client registry is never written (declared superseded by meta.scim_connections, ADR-0575), so @crossengin/sso types provider and session statuses but never a client's; active/disabled/revoked is this CHECK's own vocabulary.",
   },
   { table: "scim_provisioning", column: "operation", link: "mirrors", ref: "@crossengin/sso:SCIM_OPERATIONS" },
   { table: "scim_provisioning", column: "outcome", link: "mirrors", ref: "@crossengin/sso:SCIM_OUTCOMES" },

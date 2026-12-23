@@ -1,0 +1,35 @@
+import type { TranslationOf } from "../../index";
+import type { adminScim as en } from "../en/adminScim";
+
+export const adminScim: TranslationOf<typeof en> = {
+  "adminScim.title": "التزويد عبر SCIM",
+  "adminScim.subtitle": "دع مزوّد الهوية لديك ينشئ أشخاص مساحة العمل هذه ويحدّثهم ويعطّلهم",
+  "adminScim.notServed": "التزويد عبر SCIM غير مفعّل في هذا النشر. أبلغ مشغّل المنصة.",
+  "adminScim.intro":
+    "يستطيع Microsoft Entra ID وOkta وGoogle وغيرها من مزوّدي الهوية إبقاء أشخاص مساحة العمل هذه متوافقين مع دليلك. يحصل الشخص الذي ينشئه المزوّد على الدور الذي تختاره أدناه، وإيقافه في المزوّد (أو حذفه) يزيل وصوله إلى مساحة العمل هذه وحدها. لا تُضبط كلمة مروره هنا: يسجّل الدخول عبر الدخول الموحّد، أو بكلمة مرور يضبطها المشغّل.",
+  "adminScim.endpointLabel": "عنوان المستأجر",
+  "adminScim.endpointHint": "أعطِ مزوّدك عنوان واجهة برمجة هذا النشر متبوعًا بـ {path}، مثل https://api.example.com{path}.",
+  "adminScim.roleLabel": "الدور الذي يُمنح للشخص المُزوَّد",
+  "adminScim.roleHint": "الأدوار التي تملكها أنت فقط، ولا يكون دورًا من أدوار المنصة أبدًا.",
+  "adminScim.noRoles": "لا تملك أي دور تسمح مساحة العمل هذه للدليل بمنحه.",
+  "adminScim.save": "حفظ",
+  "adminScim.saving": "جارٍ الحفظ…",
+  "adminScim.saved": "حُفظ.",
+  "adminScim.tokenTitle": "الرمز السري",
+  "adminScim.tokenActive": "يوجد رمز فعّال، صدر في {when}.",
+  "adminScim.tokenNone": "لا يوجد رمز فعّال، فلا يستطيع أي مزوّد الاتصال.",
+  "adminScim.tokenNeedsRole": "اختر دورًا واحفظه قبل إصدار رمز.",
+  "adminScim.issue": "إنشاء رمز",
+  "adminScim.rotate": "استبدال الرمز",
+  "adminScim.revoke": "إلغاء الرمز",
+  "adminScim.confirmRotate": "أتستبدل الرمز؟ يتوقف المزوّد عن العمل حتى تعطيه الرمز الجديد.",
+  "adminScim.confirmRevoke": "أتلغي الرمز؟ يتوقف المزوّد عن التزويد فورًا.",
+  "adminScim.copyTokenNow": "انسخ هذا الرمز الآن",
+  "adminScim.tokenExplained": "الصقه في حقل الرمز السري لدى مزوّدك. يُعرض مرة واحدة ولا يمكن قراءته لاحقًا؛ إن فقدته فاستبدله.",
+  "adminScim.iHaveStored": "حفظته",
+  "adminScim.lastUsed": "اتصل المزوّد آخر مرة في {when}.",
+  "adminScim.neverUsed": "لم يتصل المزوّد بعد.",
+  "adminScim.linked": "الأشخاص الذين يديرهم المزوّد: {count}",
+  "adminScim.groups": "لا تُزوَّد المجموعات: الدور قرار يعود لمساحة العمل هذه، فيحصل كل من ينشئه المزوّد على الدور أعلاه وتغيّر الأدوار من هنا.",
+  "adminScim.loading": "جارٍ التحميل…",
+};

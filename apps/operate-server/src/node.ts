@@ -105,6 +105,9 @@ import {
 } from "./pack-document-indexes.js";
 import { AgentDirectory, PostgresAgentStore } from "./agent-identity.js";
 import { buildAgentRoutes } from "./agent-routes.js";
+import { buildScimAdminRoutes } from "./scim-admin-routes.js";
+import { buildScimInterceptor } from "./scim-route.js";
+import { PostgresScimStore } from "./scim-store.js";
 import {
   PostgresAgentProposalStore,
   type AgentProposalGatewayFacts,
@@ -592,6 +595,7 @@ import {
   TENANT_LIFECYCLE_STATES,
   absentSubsystemsFor,
   blocksReads,
+  blocksWrites,
   requiredSubsystemsFor,
   unerasedSubsystemsFor,
   type DeletionCapabilities,
@@ -4865,6 +4869,54 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       }),
     );
     console.info(formatAgentSurface({ adminRoles: options.agentAdminRoles, index: agentOperations }));
+  }
+  // SCIM user provisioning (ADR-0575). One store for both halves: Settings → SCIM, which a company
+  // administrator uses through the gateway, and the `/scim/v2` interceptor mounted further down,
+  // which a company's identity provider reaches with the company's own token. `cli.ts` refuses
+  // `--scim` without a Postgres store and without a `--scim-admin-role`, so both are here when it is.
+  const scimStore =
+    options.scim && conn !== undefined
+      ? new PostgresScimStore(conn, new PostgresUserStore(conn, userStoreOptions), {
+          ...schemaOpt,
+          onUnreadable: (row) =>
+            console.error(`[scim] a member row ${row.identity ?? "(no id)"} is unreadable: ${row.detail}`),
+        })
+      : undefined;
+  // The roles a company is served — its pack's or its own design's when it has one — which is what a
+  // provisioned person's role is checked against, at the moment it is chosen and again when granted.
+  const scimRolesFor = async (tenantId: string): Promise<ReadonlySet<string> | null> => {
+    try {
+      const served = await tenantServing.effectiveManifestFor(tenantId);
+      return served === null ? null : new Set(Object.keys(served.roles ?? {}));
+    } catch {
+      return null;
+    }
+  };
+  if (scimStore !== undefined) {
+    extraRouteList.push(
+      ...buildScimAdminRoutes({
+        store: scimStore,
+        adminRoles: new Set(options.scimAdminRoles),
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        rolesFor: scimRolesFor,
+        platformAuthorityRoles: platformAuthorityRoles(options),
+        // Recorded before each change; `emit` throwing is the refusal the route turns into a 503.
+        audit: async (event): Promise<void> => {
+          await requireEmitter("--scim").emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: event.tenantId,
+              occurredAt: new Date().toISOString(),
+              operation: event.operation,
+              entity: "ScimConnection",
+              entityId: null,
+              actor: auditActor({ userId: event.principalId }),
+              after: { ...event.after, roles: event.roles },
+            }),
+          );
+        },
+      }),
+    );
   }
   // The approval inbox and the run loop (ADR-0502). The inbox is built per gateway by
   // `buildOperateHttpServer` from this wiring; the runner reaches the AI guard and the boot gateway's
@@ -9156,6 +9208,70 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         }
         return (await intake(raw, body)) ?? (await inner.dispatch(raw, body));
       },
+    };
+  }
+  // SCIM 2.0 provisioning (ADR-0575), in front of the gateway because a provider presents the
+  // company's SCIM token as `Authorization: Bearer`, which the gateway's auth stage reads as a JWT.
+  // The token names its company, so the interceptor authenticates it itself; a request that fails
+  // to authenticate is counted by the per-client pre-authentication limiter the login uses, and a
+  // provider that does authenticate is not throttled by it.
+  if (scimStore !== undefined && conn !== undefined) {
+    const scimTenants = new PostgresTenantStore(conn);
+    const scimUsers = new PostgresUserStore(conn, schemaOpt);
+    const scim = buildScimInterceptor({
+      store: scimStore,
+      tenantStatus: async (tenantId) => (await scimTenants.getById(tenantId))?.status ?? null,
+      // A status this build does not know blocks both, so an unrecognised state fails closed.
+      blocksWrites: (status) =>
+        (TENANT_LIFECYCLE_STATES as readonly string[]).includes(status) ? blocksWrites(status as TenantLifecycleState) : true,
+      blocksReads: (status) =>
+        (TENANT_LIFECYCLE_STATES as readonly string[]).includes(status) ? blocksReads(status as TenantLifecycleState) : true,
+      rolesFor: scimRolesFor,
+      platformAuthorityRoles: platformAuthorityRoles(options),
+      otherCompanyMemberships: async (userId, tenantId) =>
+        new Set((await scimUsers.membershipsOfUser(userId)).filter((m) => m.tenantId !== tenantId).map((m) => m.tenantId)).size,
+      // At the company's scope, before the write; the actor is the system, named in the reason as the
+      // company's SCIM connection, because no person made the request.
+      audit: async (event): Promise<void> => {
+        await requireEmitter("--scim").emit(
+          auditEntry({
+            id: randomUUID(),
+            tenantId: event.tenantId,
+            occurredAt: new Date().toISOString(),
+            operation: event.operation,
+            entity: "User",
+            entityId: event.userId,
+            actor: auditActor({ kind: "system", userId: null }),
+            after: { ...event.after },
+            reason: `scim:${event.connectionId}`,
+          }),
+        );
+      },
+      onAuthFailure: (raw) => {
+        if (preAuthLimiter === undefined) return null;
+        const decision = preAuthLimiter.check(raw);
+        markPreAuthCounted(raw);
+        return decision.allowed ? null : preAuthLimitedResponse(decision.retryAfterSeconds);
+      },
+      scheme: options.defaultScheme,
+      ...(moduleBilling !== null ? { onMembershipActivated: moduleBilling.onCompanyChanged } : {}),
+      onUserIdentityChanged: (userId) => {
+        userIdentity?.evict(userId);
+      },
+      onRefusal: (info) =>
+        console.info(`[scim] refused ${info.status.toString()}${info.tenantId !== null ? ` for tenant ${info.tenantId}` : ""}: ${info.detail}`),
+      onError: (err) => console.error(`[scim] failure: ${err instanceof Error ? err.message : String(err)}`),
+    });
+    mountedOutOfRegistry.add("scim");
+    console.info(
+      `[scim] user provisioning served under /scim/v2 for a company's identity provider; Settings → SCIM is` +
+        ` /v1/admin/scim for roles: ${options.scimAdminRoles.join(", ")}. A provisioned person is granted the` +
+        " company's chosen role; active:false and DELETE revoke that membership only; groups are not provisioned",
+    );
+    const inner = dispatchTarget;
+    dispatchTarget = {
+      dispatch: async (raw, body): Promise<RawHttpResponse> =>
+        (await scim(raw, body)) ?? (await inner.dispatch(raw, body)),
     };
   }
   // The public careers page (ADR-0564), in front of the gateway for the access-request intake's

@@ -1517,6 +1517,22 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "You cannot give an agent a role you do not hold yourself.",
     "Choose roles you hold, or ask someone who holds that role to set the agent up.",
   ),
+  // SCIM provisioning (ADR-0575): Settings → SCIM.
+  "scim_not_configured": e(
+    "SCIM is not set up for this workspace yet, so no token can be issued.",
+    "Choose and save the role provisioned people are granted, then generate the token.",
+  ),
+  "scim_token_absent": conflict("There is no active SCIM token to revoke."),
+  "scim_roles_unavailable": unavailable("This workspace's roles"),
+  "scim_role_not_declared": badInput("This workspace has no role by that name."),
+  "scim_role_platform": e(
+    "That is a platform role, which no workspace's directory may grant.",
+    "Choose one of this workspace's own roles.",
+  ),
+  "scim_role_escalation": e(
+    "You cannot let the directory grant a role you do not hold yourself.",
+    "Choose a role you hold, or ask someone who holds that role to set SCIM up.",
+  ),
   "automatic_write_invalid": badInput("One of the writes is not a create or update on a record type this workspace has."),
   "automatic_write_not_permitted": badInput(
     "The agent's roles do not allow one of the writes you granted, so that grant would never apply.",
