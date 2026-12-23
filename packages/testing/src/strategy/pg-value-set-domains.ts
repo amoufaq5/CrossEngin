@@ -760,6 +760,7 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
   { table: "saved_report_runs", column: "trigger", link: "mirrors", ref: "@crossengin/operate-server:REPORT_RUN_TRIGGERS" },
   { table: "saved_report_runs", column: "status", link: "mirrors", ref: "@crossengin/operate-server:REPORT_RUN_STATUSES" },
   { table: "saved_report_deliveries", column: "status", link: "mirrors", ref: "@crossengin/operate-server:REPORT_DELIVERY_STATUSES" },
+  { table: "scim_group_roles", column: "match_kind", link: "mirrors", ref: "@crossengin/operate-server:SCIM_GROUP_MATCH_KINDS" },
   {
     table: "tenant_industry_packs",
     column: "status",

@@ -554,7 +554,7 @@ meet:
 **A tenant's people can sign in with their own identity provider over OpenID Connect** (ADR-0490).
 The provider is asked who the person is, once; the API verifies the ID token it returns and then
 mints **its own** session token through the same mint the password login uses, so nothing on the
-request path ever trusts a provider's token. SAML is the next section; **SCIM is not built**, and neither is
+request path ever trusts a provider's token. SAML is the next section and SCIM provisioning the one after; neither is
 sign-up by SSO: a sign-in reaches only a person you have already provisioned with an active
 membership (the five bootstrap calls), matched by the **verified** email address the provider
 asserts. Off by default; three flags and one secret turn it on.
@@ -631,10 +631,23 @@ as `userName`. What happens:
   a platform operator grants them a membership here first, and the provider then manages it;
 - turning a person off in the provider, or deleting them, revokes **this company's** membership only
   — nobody is deleted and no other company is touched;
-- groups are not provisioned: change roles in the console.
+- groups the provider pushes are stored and grant **nothing** until mapped (ADR-0580, below).
 
-Every provisioning write is an audit row in the company's scope (`scim.user_*`), naming fields and
-never addresses. A provisioned person signs in through the company's single sign-on (above), which
+**Groups map to roles.** An upgrade from ADR-0575 needs `crossengin apply` once more, for three
+group tables and one column. In **Settings → SCIM → Groups and roles** an administrator maps a
+provider group, by its ID in the provider or by its display name, to one role the company declares
+and they hold themselves (never a platform role). A person in a mapped group then holds that role
+in this company **as well as** the default role; leaving every group that grants it takes it away,
+and their sessions end at once so the removal bites. Two groups mapping one role: the role stays
+while either still holds the person. A mapping by ID wins over one by name for the same group. A
+role an administrator granted by hand is never taken away by a group, and the default role never
+moves. Push groups only after creating their members, because a member the provider names that
+this company does not have is refused (`400 invalidValue`). A role a group adds takes effect at the
+person's next sign-in.
+
+Every provisioning write is an audit row in the company's scope (`scim.user_*`, `scim.group_*`,
+and `scim.user_roles_changed` for each person whose roles a group change moved), naming fields and
+never addresses or group names. A provisioned person signs in through the company's single sign-on (above), which
 needs exactly the membership provisioning creates, or with a password an operator sets.
 
 ### Single sign-on (SAML)

@@ -717,8 +717,9 @@ describe("deleteTenantAtomically", () => {
     // ADR-0566's team chat: a company's channels, members and messages are its own; ADR-0574 indexes each message's words for search. 117 since
     // ADR-0575's SCIM connection and provisioning links, which are the company's own; and ADR-0578's saved reports.
     // ADR-0576's three SAML sign-in tables, the tenant's own configuration and records. 120 since
-    // ADR-0582's saved-report schedules, runs and deliveries.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(120);
+    // ADR-0582's saved-report schedules, runs and deliveries. 123 since ADR-0580's SCIM groups, their
+    // members and the company's group-to-role mappings.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(123);
     expect(out.erasedSharedTables.retainedTables).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 
@@ -1196,10 +1197,11 @@ describe("the boot-schema target seam", () => {
     );
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    // 117 catalogued (ADR-0538, ADR-0543, ADR-0566, ADR-0574, ADR-0575, ADR-0576, ADR-0578, ADR-0579) plus the two handed over, in deletion
+    // 120 catalogued (ADR-0538, ADR-0543, ADR-0566, ADR-0574, ADR-0575, ADR-0576, ADR-0578, ADR-0579, ADR-0580) plus the two handed over, in deletion
     // order — the only list in which a boot target this tenant had no rows in is visible at all.
-    // 120 since ADR-0582's three saved-report schedule tables, so 122 with the two handed over.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(122);
+    // 123 since ADR-0582's three saved-report schedule tables and ADR-0580's three SCIM group tables,
+    // so 125 with the two handed over.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(125);
     expect(out.erasedSharedTables.examinedTables.slice(0, 2)).toEqual([
       "public.encounter",
       "public.patient",
@@ -1339,7 +1341,7 @@ describe("the boot-schema target seam", () => {
     if (!out.ok) return;
     // Identical to what a deployment with no entity tables of its own always got: 97 catalogued
     // tables examined and a scope naming only the catalogued rows and the dropped schema's.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(120);
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(123);
     expect(out.stored.record.scope.tables).toEqual([
       "meta.operate_entity_records",
       "meta.operate_sequences",

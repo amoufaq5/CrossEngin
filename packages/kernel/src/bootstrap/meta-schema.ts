@@ -14691,6 +14691,16 @@ export const META_SCIM_USERS: TableDefinition = {
     { name: "external_id", type: "TEXT", check: "char_length(external_id) BETWEEN 1 AND 512" },
     { name: "given_name", type: "TEXT", check: "char_length(given_name) BETWEEN 1 AND 200" },
     { name: "family_name", type: "TEXT", check: "char_length(family_name) BETWEEN 1 AND 200" },
+    // The secondary roles this company's mapped groups added to the person's membership (ADR-0580),
+    // which only a group change may take away: a role granted by hand is not in it and survives the
+    // person leaving every group. Empty for a member no group has given anything.
+    {
+      name: "group_roles",
+      type: "TEXT[]",
+      notNull: true,
+      default: "ARRAY[]::TEXT[]",
+      check: "cardinality(group_roles) <= 64",
+    },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],
@@ -14700,6 +14710,119 @@ export const META_SCIM_USERS: TableDefinition = {
   rls: {
     enabled: true,
     policies: [{ name: "scim_users_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * A group a company's identity provider pushes over SCIM (ADR-0580). It grants nothing by itself: a
+ * company administrator maps it — by `external_id` or `display_name`, in `meta.scim_group_roles` — to
+ * one role, and its members then hold that role in this company. The display name is unique within
+ * the company, so a provider's `displayName eq` lookup finds one group and a mapping by name names
+ * one. Erased with the company.
+ */
+export const META_SCIM_GROUPS: TableDefinition = {
+  schema: "meta",
+  name: "scim_groups",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "display_name",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(display_name) BETWEEN 1 AND 256",
+    },
+    { name: "external_id", type: "TEXT", check: "char_length(external_id) BETWEEN 1 AND 512" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["id"],
+  uniqueConstraints: [{ name: "scim_groups_tenant_display_name_key", columns: ["tenant_id", "display_name"] }],
+  indexes: [{ name: "idx_scim_groups_external_id", columns: ["tenant_id", "external_id"] }],
+  rls: {
+    enabled: true,
+    policies: [{ name: "scim_groups_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * Who is in a SCIM group (ADR-0580). A member is a person the provider may see in this company;
+ * `user_id` carries no reference, for `meta.scim_users`' reason (a user row is never deleted). A
+ * person the provider deletes leaves every group in the same transaction.
+ */
+export const META_SCIM_GROUP_MEMBERS: TableDefinition = {
+  schema: "meta",
+  name: "scim_group_members",
+  columns: [
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "group_id",
+      type: "UUID",
+      notNull: true,
+      references: { schema: "meta", table: "scim_groups", column: "id", onDelete: "CASCADE" },
+    },
+    { name: "user_id", type: "UUID", notNull: true },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["tenant_id", "group_id", "user_id"],
+  indexes: [
+    { name: "idx_scim_group_members_user", columns: ["tenant_id", "user_id"] },
+    { name: "idx_scim_group_members_group", columns: ["group_id"] },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "scim_group_members_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * A company administrator's mapping of a SCIM group to one role (ADR-0580): the group is named by
+ * the provider's `external_id` or its `display_name`, and may be mapped before the provider pushes
+ * it. When both kinds name one group, the `external_id` mapping decides. The role was one the
+ * company served, not a platform authority, and held by the administrator when it was chosen; it is
+ * checked again at each recalculation. The actor columns carry no reference (ADR-0335).
+ */
+export const META_SCIM_GROUP_ROLES: TableDefinition = {
+  schema: "meta",
+  name: "scim_group_roles",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "match_kind",
+      type: "TEXT",
+      notNull: true,
+      check: "match_kind IN ('external_id', 'display_name')",
+    },
+    {
+      name: "match_value",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(match_value) BETWEEN 1 AND 512",
+    },
+    { name: "role", type: "TEXT", notNull: true, check: "char_length(role) BETWEEN 1 AND 200" },
+    {
+      name: "created_by",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(created_by) BETWEEN 1 AND 200",
+    },
+    {
+      name: "updated_by",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(updated_by) BETWEEN 1 AND 200",
+    },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["id"],
+  uniqueConstraints: [
+    { name: "scim_group_roles_tenant_match_key", columns: ["tenant_id", "match_kind", "match_value"] },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "scim_group_roles_tenant_isolation", using: TENANT_ISOLATION_USING }],
   },
 };
 
@@ -15291,6 +15414,9 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_SAVED_REPORT_SCHEDULES,
   META_SAVED_REPORT_RUNS,
   META_SAVED_REPORT_DELIVERIES,
+  META_SCIM_GROUPS,
+  META_SCIM_GROUP_MEMBERS,
+  META_SCIM_GROUP_ROLES,
 ];
 
 /**

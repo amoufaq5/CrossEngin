@@ -2,6 +2,7 @@ import type { PgConnection, PgQueryResult } from "@crossengin/kernel-pg";
 import { assertBindArity } from "@crossengin/testing";
 import { describe, expect, it } from "vitest";
 
+import { applyGroupChange, ScimGroupNameTaken } from "./scim-groups.js";
 import {
   digestsEqual,
   mintScimToken,
@@ -151,5 +152,107 @@ describe("PostgresScimStore", () => {
     const page = calls.find((c) => /LIMIT/.test(c.sql));
     expect(page?.sql).toMatch(/m\.tenant_id = \$1::uuid AND \(s\.user_id IS NOT NULL OR m\.status <> 'revoked'\)/);
     expect(page?.params).toEqual([TENANT, "a@b.co", 10, 0]);
+  });
+});
+
+describe("PostgresScimStore groups (ADR-0580)", () => {
+  const GROUP = "33333333-3333-4333-8333-333333333333";
+  const at = new Date("2026-01-01T00:00:00.000Z");
+
+  it("runs a group change in one transaction, locked, granting the mapped role and recording it owned", async () => {
+    const { conn, calls } = fakeConn((sql) => {
+      if (/FOR UPDATE$/.test(sql) && /scim_connections/.test(sql)) return { rows: [{ id: "c1" }], rowCount: 1 };
+      if (/FROM meta\.scim_group_roles/.test(sql)) {
+        return {
+          rows: [
+            { id: "m1", match_kind: "display_name", match_value: "Finance", role: "controller", created_by: "a", updated_by: "a", created_at: at, updated_at: at },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (/u\.id = ANY/.test(sql)) return { rows: [{ id: USER, email: "ada@example.com", user_name: "ada@example.com" }], rowCount: 1 };
+      if (/SELECT m\.user_id, m\.primary_role/.test(sql)) {
+        return { rows: [{ user_id: USER, primary_role: "employee", secondary_roles: [], group_roles: [] }], rowCount: 1 };
+      }
+      if (/INSERT INTO meta\.scim_groups/.test(sql)) {
+        return { rows: [{ id: GROUP, display_name: "Finance", external_id: null, created_at: at, updated_at: at }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const store = new PostgresScimStore(conn, userStore(conn));
+    const audited: unknown[] = [];
+    const out = await store.inGroupTransaction(TENANT, (tx) =>
+      applyGroupChange(
+        tx,
+        { kind: "create", id: GROUP, desired: { displayName: "Finance", externalId: null, members: [USER] } },
+        { grantable: new Set(["controller"]), audit: async (plan) => void audited.push(plan) },
+      ),
+    );
+    expect(out.ok).toBe(true);
+    expect(audited).toHaveLength(1);
+    const work = calls.filter((c) => !/set_config/.test(c.sql));
+    expect(work.every((c) => c.inTx)).toBe(true);
+    expect(work[0]?.sql).toMatch(/FROM meta\.scim_connections WHERE tenant_id = \$1::uuid FOR UPDATE/);
+    expect(work.find((c) => /INSERT INTO meta\.scim_groups/.test(c.sql))?.params).toEqual([GROUP, TENANT, "Finance", null]);
+    expect(work.find((c) => /INSERT INTO meta\.scim_group_members/.test(c.sql))?.params).toEqual([TENANT, GROUP, [USER]]);
+    expect(work.find((c) => /UPDATE meta\.user_tenant_membership SET secondary_roles/.test(c.sql))?.params).toEqual([
+      TENANT,
+      USER,
+      ["controller"],
+    ]);
+    expect(work.find((c) => /UPDATE meta\.scim_users SET group_roles/.test(c.sql))?.params).toEqual([TENANT, USER, ["controller"]]);
+    // Nothing was taken away, so no session ends.
+    expect(work.some((c) => /session_epoch/.test(c.sql))).toBe(false);
+  });
+
+  it("turns a display name another group took into ScimGroupNameTaken", async () => {
+    const { conn } = fakeConn((sql) =>
+      /INSERT INTO meta\.scim_groups/.test(sql)
+        ? Object.assign(new Error("duplicate"), { code: "23505", constraint: "scim_groups_tenant_display_name_key" })
+        : /FOR UPDATE$/.test(sql)
+          ? { rows: [{ id: "c1" }], rowCount: 1 }
+          : { rows: [], rowCount: 0 },
+    );
+    const store = new PostgresScimStore(conn, userStore(conn));
+    await expect(
+      store.inGroupTransaction(TENANT, (tx) =>
+        applyGroupChange(tx, { kind: "create", id: GROUP, desired: { displayName: "Dup", externalId: null, members: [] } }, {
+          grantable: new Set(),
+          audit: async () => undefined,
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ScimGroupNameTaken);
+  });
+
+  it("takes a deprovisioned person out of every group under the lock, dropping only group-given roles", async () => {
+    const { conn, calls } = fakeConn((sql) =>
+      /SELECT m\.user_id, m\.primary_role/.test(sql)
+        ? { rows: [{ user_id: USER, primary_role: "employee", secondary_roles: ["hand", "controller"], group_roles: ["controller"] }], rowCount: 1 }
+        : { rows: [], rowCount: 0 },
+    );
+    const store = new PostgresScimStore(conn, userStore(conn));
+    await store.apply(TENANT, { kind: "deprovision", userId: USER });
+    const sqls = calls.map((c) => c.sql);
+    expect(sqls.some((q) => /scim_connections WHERE tenant_id = \$1::uuid FOR UPDATE/.test(q))).toBe(true);
+    expect(calls.find((c) => /SET secondary_roles/.test(c.sql))?.params).toEqual([TENANT, USER, ["hand"]]);
+    expect(sqls.some((q) => /DELETE FROM meta\.scim_group_members WHERE tenant_id = \$1::uuid AND user_id = \$2::uuid/.test(q))).toBe(true);
+  });
+
+  it("lists groups with members in one more statement, scoped to the tenant", async () => {
+    const { conn, calls } = fakeConn((sql) =>
+      /count\(\*\)/.test(sql)
+        ? { rows: [{ n: 1 }], rowCount: 1 }
+        : /FROM meta\.scim_groups g/.test(sql)
+          ? { rows: [{ id: GROUP, display_name: "Finance", external_id: "e", created_at: at, updated_at: at }], rowCount: 1 }
+          : /FROM meta\.scim_group_members WHERE tenant_id = \$1::uuid AND group_id = ANY/.test(sql)
+            ? { rows: [{ group_id: GROUP, user_id: USER }], rowCount: 1 }
+            : { rows: [], rowCount: 0 },
+    );
+    const store = new PostgresScimStore(conn, userStore(conn));
+    const out = await store.listGroups(TENANT, { attribute: "displayName", value: "Finance" }, 0, 10, true);
+    expect(out.total).toBe(1);
+    expect(out.groups[0]?.members).toEqual([USER]);
+    expect(out.groups[0]?.group.createdAt).toBe("2026-01-01T00:00:00.000Z");
+    expect(calls.find((c) => /LIMIT/.test(c.sql))?.params).toEqual([TENANT, "Finance", 10, 0]);
   });
 });

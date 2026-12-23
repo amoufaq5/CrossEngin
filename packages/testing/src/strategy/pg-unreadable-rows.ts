@@ -1932,6 +1932,39 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
   },
   /* ----------------------- ADR-0362's class: asserted, never parsed (12) */
   {
+    file: "apps/operate-server/src/scim-store.ts",
+    scope: "groupTx",
+    conversion: "rowToGroup",
+    reason: "record_asserted_not_parsed",
+    fencedBy: "nothing",
+    consequence:
+      "a group row is read as the catalog admits it — its display name and externalId bounded by CHECKs — and no contract clause beyond that is checked",
+    note:
+      "ADR-0580's group reads inside a change's locked transaction: rowToGroup is total on purpose, because dropping a group there would move people's roles on a partial picture, and a throw would refuse every group write the provider sends for the company.",
+  },
+  {
+    file: "apps/operate-server/src/scim-store.ts",
+    scope: "groupTx",
+    conversion: "rowToMapping",
+    reason: "record_asserted_not_parsed",
+    fencedBy: "nothing",
+    consequence:
+      "a mapping is read as the catalog admits it — match_kind is a two-value CHECK and the role a bounded string re-checked against the served roles at every recalculation",
+    note:
+      "ADR-0580's group-to-role mappings, read whole inside the change's transaction for the reason rowToGroup is: a mapping silently dropped would take its role away from everyone it grants.",
+  },
+  {
+    file: "apps/operate-server/src/scim-store.ts",
+    scope: "<module>",
+    conversion: "rowToGroup",
+    reason: "record_asserted_not_parsed",
+    fencedBy: "nothing",
+    consequence:
+      "a group a provider lists, or the console shows, is rendered as the catalog admits it",
+    note:
+      "The read side of ADR-0580's groups (listGroups, groupOverview): the same total mapper, so the page the provider reconciles against and the one the change acts on cannot disagree about which groups exist.",
+  },
+  {
     file: "apps/operate-server/src/digest-store.ts",
     scope: "itemsFor",
     conversion: "digestItemFromRow",

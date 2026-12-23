@@ -5107,12 +5107,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               tenantId: event.tenantId,
               occurredAt: new Date().toISOString(),
               operation: event.operation,
-              entity: "ScimConnection",
-              entityId: null,
+              // A role a group mapping moved is about the person (ADR-0580); a settings act is not.
+              entity: event.subjectUserId !== undefined ? "User" : "ScimConnection",
+              entityId: event.subjectUserId ?? null,
               actor: auditActor({ userId: event.principalId }),
               after: { ...event.after, roles: event.roles },
             }),
           );
+        },
+        // ADR-0580: a mapping removed may end sessions; this replica stops them at once.
+        onSessionsEnded: (userId: string): void => {
+          sessionStandingDirectory?.forget(userId);
         },
       }),
     );
@@ -9589,8 +9594,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             tenantId: event.tenantId,
             occurredAt: new Date().toISOString(),
             operation: event.operation,
-            entity: "User",
-            entityId: event.userId,
+            // A group act names the group (ADR-0580); a user act, including a role a group moved, the person.
+            entity: event.groupId !== undefined && event.groupId !== null ? "ScimGroup" : "User",
+            entityId: event.groupId ?? event.userId,
             actor: auditActor({ kind: "system", userId: null }),
             after: { ...event.after },
             reason: `scim:${event.connectionId}`,
@@ -9608,6 +9614,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       onUserIdentityChanged: (userId) => {
         userIdentity?.evict(userId);
       },
+      onSessionsEnded: (userId) => {
+        sessionStandingDirectory?.forget(userId);
+      },
       onRefusal: (info) =>
         console.info(`[scim] refused ${info.status.toString()}${info.tenantId !== null ? ` for tenant ${info.tenantId}` : ""}: ${info.detail}`),
       onError: (err) => console.error(`[scim] failure: ${err instanceof Error ? err.message : String(err)}`),
@@ -9616,7 +9625,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     console.info(
       `[scim] user provisioning served under /scim/v2 for a company's identity provider; Settings → SCIM is` +
         ` /v1/admin/scim for roles: ${options.scimAdminRoles.join(", ")}. A provisioned person is granted the` +
-        " company's chosen role; active:false and DELETE revoke that membership only; groups are not provisioned",
+        " company's chosen role; active:false and DELETE revoke that membership only; groups are stored and" +
+        " grant a role only once an administrator maps them to one (ADR-0580)",
     );
     const inner = dispatchTarget;
     dispatchTarget = {

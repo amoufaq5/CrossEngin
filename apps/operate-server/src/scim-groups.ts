@@ -1,0 +1,810 @@
+import {
+  SCIM_BASE_PATH,
+  SCIM_SCHEMA,
+  scimError,
+  type ScimError,
+} from "./scim-protocol.js";
+
+/**
+ * SCIM 2.0 Groups, and the one thing a group does here: carry a role (ADR-0580).
+ *
+ * A company's identity provider pushes its groups to `/scim/v2/Groups` and keeps their members in
+ * step. A group grants nothing on its own. A company administrator **maps** a group — by the
+ * provider's `externalId` or by its `displayName` — to one role the company is served, holds
+ * themselves, and that is not a platform authority (the three rules ADR-0575 put on the default
+ * role). A person in a mapped group then holds that role as a **secondary** role on their membership
+ * in this company, and only this company.
+ *
+ * ## The rules this module decides, so the route and the store cannot disagree about them
+ *
+ *  - **Which role a group carries.** A mapping by `externalId` wins over a mapping by `displayName`:
+ *    the provider's identifier is stable and a display name can be renamed, so when both name one
+ *    group the identifier is the administrator's more precise decision. A display-name match is
+ *    exact (case-sensitive), as Entra ID and Okta both match a group by its exact display name.
+ *  - **Two groups, one role.** A role is held while **at least one** of the person's groups maps to
+ *    it. Leaving one of two such groups changes nothing; leaving the last removes it.
+ *  - **What a group may take away.** Only what groups gave. A person's membership records which of
+ *    its secondary roles provisioning added (`meta.scim_users.group_roles`). A role an operator
+ *    granted by hand stays when the person leaves every group, and a group mapped to a role the
+ *    person already held by hand does not take ownership of it — so leaving that group does not
+ *    remove a grant somebody else made. The default (primary) role is never touched: a person
+ *    removed from every group keeps the default role and any role granted by hand.
+ *  - **A mapping that can no longer be granted grants nothing.** A mapped role is checked again at
+ *    each recalculation against the company's served roles and the platform authorities, as the
+ *    default role is (ADR-0575 item 5): if the company's manifest drops the role, the next
+ *    recalculation removes it from everyone who held it through a group.
+ *
+ * Nothing here reads a store or a clock: `applyGroupChange` runs against a `ScimGroupTx`, which the
+ * Postgres store implements inside one locked transaction, and which a test implements in memory.
+ */
+
+export const SCIM_GROUP_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:Group";
+
+/** How a mapping names a group. Stored in `meta.scim_group_roles.match_kind`. */
+export const SCIM_GROUP_MATCH_KINDS = ["external_id", "display_name"] as const;
+export type ScimGroupMatchKind = (typeof SCIM_GROUP_MATCH_KINDS)[number];
+
+export const SCIM_GROUP_LIMITS = {
+  displayName: 256,
+  externalId: 512,
+  /** Mappings per company; a directory with more mapped groups than this is a design to revisit. */
+  mappings: 200,
+  /** Member ids one request may name, across all its operations. */
+  membersPerRequest: 5000,
+  patchOperations: 100,
+} as const;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/* --------------------------------------------------------------------------------- the model */
+
+export interface StoredScimGroup {
+  readonly id: string;
+  readonly displayName: string;
+  readonly externalId: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface ScimGroupRoleMapping {
+  readonly id: string;
+  readonly match: ScimGroupMatchKind;
+  readonly value: string;
+  readonly role: string;
+  readonly createdBy: string;
+  readonly updatedBy: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+/** A person's membership roles here, as the recalculation reads them (locked). */
+export interface MemberRoles {
+  readonly primaryRole: string;
+  readonly secondaryRoles: readonly string[];
+  /** The secondary roles provisioning added, which only provisioning may take away. */
+  readonly groupRoles: readonly string[];
+}
+
+/**
+ * One person whose roles a change moves; what the audit row names before the write. A change that
+ * removes a role also ends the person's sessions (see `ScimGroupTx.endSessions`).
+ */
+export interface RoleChange {
+  readonly userId: string;
+  readonly added: readonly string[];
+  readonly removed: readonly string[];
+  readonly secondaryRoles: readonly string[];
+  readonly groupRoles: readonly string[];
+}
+
+/**
+ * The role a group carries under these mappings, or `null`. `externalId` first, then `displayName`.
+ * Whether the role can still be granted is not this function's question; see `grantableRoleOf`.
+ */
+export function mappedRoleOf(
+  group: Pick<StoredScimGroup, "displayName" | "externalId">,
+  mappings: readonly Pick<ScimGroupRoleMapping, "match" | "value" | "role">[],
+): { readonly role: string; readonly match: ScimGroupMatchKind } | null {
+  if (group.externalId !== null) {
+    const byId = mappings.find((m) => m.match === "external_id" && m.value === group.externalId);
+    if (byId !== undefined) return { role: byId.role, match: "external_id" };
+  }
+  const byName = mappings.find((m) => m.match === "display_name" && m.value === group.displayName);
+  return byName === undefined ? null : { role: byName.role, match: "display_name" };
+}
+
+/** Whether a mapping names this group (the groups a mapping change must recalculate). */
+export function mappingNamesGroup(
+  mapping: Pick<ScimGroupRoleMapping, "match" | "value">,
+  group: Pick<StoredScimGroup, "displayName" | "externalId">,
+): boolean {
+  return mapping.match === "external_id" ? group.externalId === mapping.value : group.displayName === mapping.value;
+}
+
+/**
+ * The secondary roles a person should hold, and which of them provisioning owns, given the roles
+ * their groups grant. Pure; the precedence rules in the module comment are all here.
+ */
+export function recalculateRoles(current: MemberRoles, granted: ReadonlySet<string>): Omit<RoleChange, "userId"> {
+  const owned = new Set(current.groupRoles);
+  // A role on the membership that provisioning did not add was granted by somebody else.
+  const handHeld = current.secondaryRoles.filter((r) => !owned.has(r));
+  const handSet = new Set(handHeld);
+  const desired = [...granted].filter((r) => r !== current.primaryRole).sort();
+  const newOwned = desired.filter((r) => !handSet.has(r));
+  const secondaryRoles = [...handHeld, ...newOwned];
+  const before = new Set(current.secondaryRoles);
+  const after = new Set(secondaryRoles);
+  return {
+    added: [...after].filter((r) => !before.has(r)).sort(),
+    removed: [...before].filter((r) => !after.has(r)).sort(),
+    secondaryRoles,
+    groupRoles: newOwned,
+  };
+}
+
+/* ------------------------------------------------------------------------- reading a request */
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function text(value: unknown, max: number, what: string, required: boolean): string | null | ScimError {
+  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) {
+    return required ? scimError(400, "invalidValue", `${what} is required`) : null;
+  }
+  if (typeof value !== "string") return scimError(400, "invalidValue", `${what} must be a string`);
+  const trimmed = value.trim();
+  if (trimmed.length > max) return scimError(400, "invalidValue", `${what} is longer than ${max.toString()} characters`);
+  return trimmed;
+}
+
+function isError(v: unknown): v is ScimError {
+  return isRecord(v) && "status" in v && "scimType" in v && "detail" in v;
+}
+
+/**
+ * A members array, `[{"value":"<user id>"}]`, into ids. A member of `type: "Group"` is refused:
+ * nested groups are not supported, and silently flattening one would grant its members a role
+ * nobody mapped for them. A value that is not a uuid names nobody here and is refused.
+ */
+export function readMemberIds(value: unknown): readonly string[] | ScimError {
+  if (value === undefined || value === null) return [];
+  const list = Array.isArray(value) ? value : [value];
+  const out: string[] = [];
+  for (const entry of list) {
+    const raw: unknown = isRecord(entry) ? entry["value"] : entry;
+    if (isRecord(entry) && typeof entry["type"] === "string" && entry["type"].toLowerCase() === "group") {
+      return scimError(400, "invalidValue", "a group cannot be a member of a group here: nested groups are not supported");
+    }
+    if (typeof raw !== "string" || !UUID_RE.test(raw.trim())) {
+      return scimError(400, "invalidValue", `${JSON.stringify(raw)} is not a user id`);
+    }
+    out.push(raw.trim().toLowerCase());
+  }
+  return [...new Set(out)];
+}
+
+export interface ScimGroupDesired {
+  readonly displayName: string;
+  readonly externalId: string | null;
+  /** The full member list a create or replace names (absent on the wire means none, RFC 7644 §3.5.1). */
+  readonly members: readonly string[];
+}
+
+export function readGroupBody(body: unknown): ScimGroupDesired | ScimError {
+  if (!isRecord(body)) return scimError(400, "invalidSyntax", "the request body must be a SCIM Group object");
+  const displayName = text(body["displayName"], SCIM_GROUP_LIMITS.displayName, "displayName", true);
+  if (isError(displayName)) return displayName;
+  const externalId = text(body["externalId"], SCIM_GROUP_LIMITS.externalId, "externalId", false);
+  if (isError(externalId)) return externalId;
+  const members = readMemberIds(body["members"]);
+  if (isError(members)) return members;
+  if (members.length > SCIM_GROUP_LIMITS.membersPerRequest) {
+    return scimError(400, "invalidValue", `a request may name at most ${SCIM_GROUP_LIMITS.membersPerRequest.toString()} members`);
+  }
+  return { displayName: displayName as string, externalId, members };
+}
+
+export type GroupPatchOp =
+  | { readonly kind: "add_members"; readonly ids: readonly string[] }
+  | { readonly kind: "remove_members"; readonly ids: readonly string[] | null }
+  | { readonly kind: "replace_members"; readonly ids: readonly string[] }
+  | { readonly kind: "set_display_name"; readonly value: string }
+  | { readonly kind: "set_external_id"; readonly value: string | null };
+
+/** `members[value eq "…"]`, Okta's way of removing one member by path. */
+const MEMBER_FILTER_PATH = /^members\[\s*value\s+eq\s+"([^"]+)"\s*\]$/i;
+
+function canonical(path: string): string {
+  const p = path.trim();
+  const prefix = `${SCIM_GROUP_SCHEMA}:`;
+  return p.toLowerCase().startsWith(prefix.toLowerCase()) ? p.slice(prefix.length) : p;
+}
+
+function attributeOp(kind: "add" | "replace" | "remove", attr: string, value: unknown): GroupPatchOp | ScimError | null {
+  switch (attr.toLowerCase()) {
+    case "members": {
+      if (kind === "remove") {
+        if (value === undefined || value === null) return { kind: "remove_members", ids: null };
+        const ids = readMemberIds(value);
+        return isError(ids) ? ids : { kind: "remove_members", ids };
+      }
+      const ids = readMemberIds(value);
+      if (isError(ids)) return ids;
+      return kind === "add" ? { kind: "add_members", ids } : { kind: "replace_members", ids };
+    }
+    case "displayname": {
+      if (kind === "remove") return scimError(400, "mutability", "displayName cannot be removed");
+      const v = text(value, SCIM_GROUP_LIMITS.displayName, "displayName", true);
+      return isError(v) ? v : { kind: "set_display_name", value: v as string };
+    }
+    case "externalid": {
+      if (kind === "remove") return { kind: "set_external_id", value: null };
+      const v = text(value, SCIM_GROUP_LIMITS.externalId, "externalId", false);
+      return isError(v) ? v : { kind: "set_external_id", value: v };
+    }
+    default:
+      // An attribute this service does not keep is ignored, as for a User (ADR-0575 item 8).
+      return null;
+  }
+}
+
+/**
+ * A SCIM PATCH on a Group, read into operations. Both forms providers send are read:
+ *
+ *  - Microsoft Entra ID: `{"op":"Add","path":"members","value":[{"value":"<id>"}]}`, `"Remove"` with
+ *    the same value, `{"op":"Replace","path":"displayName","value":"…"}` — capitalised ops.
+ *  - Okta: `{"op":"remove","path":"members[value eq \"<id>\"]"}`, `{"op":"add","path":"members",…}`,
+ *    `{"op":"replace","path":"members","value":[…]}` (the whole list), and a path-less
+ *    `{"op":"replace","value":{"id":"…","displayName":"…"}}`.
+ */
+export function readGroupPatch(body: unknown): readonly GroupPatchOp[] | ScimError {
+  if (!isRecord(body)) return scimError(400, "invalidSyntax", "the request body must be a SCIM PatchOp");
+  const schemas = body["schemas"];
+  if (!Array.isArray(schemas) || !schemas.includes(SCIM_SCHEMA.patchOp)) {
+    return scimError(400, "invalidSyntax", `a PATCH body must name the schema ${SCIM_SCHEMA.patchOp}`);
+  }
+  const ops = body["Operations"] ?? body["operations"];
+  if (!Array.isArray(ops) || ops.length === 0) return scimError(400, "invalidSyntax", "a PATCH body needs at least one operation");
+  if (ops.length > SCIM_GROUP_LIMITS.patchOperations) {
+    return scimError(400, "invalidSyntax", `a PATCH may carry at most ${SCIM_GROUP_LIMITS.patchOperations.toString()} operations`);
+  }
+  const out: GroupPatchOp[] = [];
+  let named = 0;
+  for (const raw of ops) {
+    if (!isRecord(raw)) return scimError(400, "invalidSyntax", "an operation must be an object");
+    const kind = typeof raw["op"] === "string" ? raw["op"].toLowerCase() : "";
+    if (kind !== "add" && kind !== "replace" && kind !== "remove") {
+      return scimError(400, "invalidSyntax", "an operation's op must be add, replace or remove");
+    }
+    const path = raw["path"];
+    const value = raw["value"];
+    if (path === undefined || path === null || path === "") {
+      if (kind === "remove") return scimError(400, "noTarget", "a remove operation needs a path");
+      if (!isRecord(value)) return scimError(400, "invalidValue", "an operation with no path needs an object value");
+      for (const [key, v] of Object.entries(value)) {
+        const op = attributeOp(kind, canonical(key), v);
+        if (op === null) continue;
+        if (isError(op)) return op;
+        out.push(op);
+      }
+      continue;
+    }
+    if (typeof path !== "string") return scimError(400, "invalidPath", `${JSON.stringify(path)} is not an attribute path`);
+    const p = canonical(path);
+    const filtered = MEMBER_FILTER_PATH.exec(p);
+    if (filtered !== null) {
+      if (kind !== "remove") {
+        return scimError(400, "invalidPath", "a member filter path is supported for remove only; add members by value");
+      }
+      const id = (filtered[1] as string).trim();
+      if (!UUID_RE.test(id)) return scimError(400, "invalidValue", `${JSON.stringify(id)} is not a user id`);
+      out.push({ kind: "remove_members", ids: [id.toLowerCase()] });
+      continue;
+    }
+    if (!/^[A-Za-z][A-Za-z0-9._-]*$/.test(p)) return scimError(400, "invalidPath", `${JSON.stringify(path)} is not an attribute path`);
+    const op = attributeOp(kind, p, value);
+    if (op === null) continue;
+    if (isError(op)) return op;
+    out.push(op);
+  }
+  for (const op of out) {
+    if (op.kind === "add_members" || op.kind === "replace_members") named += op.ids.length;
+    if (op.kind === "remove_members" && op.ids !== null) named += op.ids.length;
+  }
+  if (named > SCIM_GROUP_LIMITS.membersPerRequest) {
+    return scimError(400, "invalidValue", `a request may name at most ${SCIM_GROUP_LIMITS.membersPerRequest.toString()} members`);
+  }
+  return out;
+}
+
+export interface GroupState {
+  readonly displayName: string;
+  readonly externalId: string | null;
+  readonly members: ReadonlySet<string>;
+}
+
+/** Applies read operations to a group's current state, in order. */
+export function applyGroupPatch(current: GroupState, ops: readonly GroupPatchOp[]): GroupState {
+  let displayName = current.displayName;
+  let externalId = current.externalId;
+  const members = new Set(current.members);
+  for (const op of ops) {
+    switch (op.kind) {
+      case "add_members":
+        for (const id of op.ids) members.add(id);
+        break;
+      case "remove_members":
+        if (op.ids === null) members.clear();
+        else for (const id of op.ids) members.delete(id);
+        break;
+      case "replace_members":
+        members.clear();
+        for (const id of op.ids) members.add(id);
+        break;
+      case "set_display_name":
+        displayName = op.value;
+        break;
+      case "set_external_id":
+        externalId = op.value;
+        break;
+    }
+  }
+  return { displayName, externalId, members };
+}
+
+/** The one filter shape a provider sends to find a group, which this service answers. */
+export type ScimGroupFilter =
+  | { readonly attribute: "displayName"; readonly value: string }
+  | { readonly attribute: "externalId"; readonly value: string }
+  | { readonly attribute: "id"; readonly value: string };
+
+/**
+ * `displayName eq "…"`, `externalId eq "…"` or `id eq "…"`. Anything else is `invalidFilter` rather
+ * than ignored, for the reason `readUserFilter` gives (ADR-0359: an ignored filter answers with every
+ * row, which is the rows the caller asked to exclude).
+ */
+export function readGroupFilter(raw: string | null): ScimGroupFilter | null | ScimError {
+  if (raw === null || raw.trim() === "") return null;
+  const clause = /^(\S+)\s+eq\s+"((?:[^"\\]|\\.)*)"$/i.exec(raw.trim());
+  if (clause === null) return scimError(400, "invalidFilter", 'only a single `attribute eq "value"` filter is supported');
+  const attr = canonical(clause[1] as string).toLowerCase();
+  const value = (clause[2] as string).replace(/\\(.)/g, "$1");
+  switch (attr) {
+    case "displayname":
+      return { attribute: "displayName", value };
+    case "externalid":
+      return { attribute: "externalId", value };
+    case "id":
+      return { attribute: "id", value: UUID_RE.test(value) ? value.toLowerCase() : "" };
+    default:
+      return scimError(400, "invalidFilter", `filtering groups on ${clause[1] as string} is not supported`);
+  }
+}
+
+/** Whether a request asked for the members to be left out (`excludedAttributes=members`), as Entra does. */
+export function membersExcluded(params: URLSearchParams): boolean {
+  const excluded = (params.get("excludedAttributes") ?? "").split(",").map((s) => canonical(s).toLowerCase());
+  if (excluded.includes("members")) return true;
+  const attributes = params.get("attributes");
+  if (attributes === null || attributes.trim() === "") return false;
+  return !attributes.split(",").map((s) => canonical(s).toLowerCase()).includes("members");
+}
+
+/* --------------------------------------------------------------------------------- rendering */
+
+export function renderScimGroup(
+  group: StoredScimGroup,
+  members: readonly string[] | null,
+  origin: string,
+): Record<string, unknown> {
+  return {
+    schemas: [SCIM_GROUP_SCHEMA],
+    id: group.id,
+    ...(group.externalId !== null ? { externalId: group.externalId } : {}),
+    displayName: group.displayName,
+    ...(members !== null
+      ? { members: members.map((id) => ({ value: id, $ref: `${origin}${SCIM_BASE_PATH}/Users/${id}`, type: "User" })) }
+      : {}),
+    meta: {
+      resourceType: "Group",
+      created: group.createdAt,
+      lastModified: group.updatedAt,
+      location: `${origin}${SCIM_BASE_PATH}/Groups/${group.id}`,
+    },
+  };
+}
+
+export function groupResourceType(origin: string): Record<string, unknown> {
+  return {
+    schemas: [SCIM_SCHEMA.resourceType],
+    id: "Group",
+    name: "Group",
+    endpoint: "/Groups",
+    description: "A group in the company's directory; it grants a role only when an administrator maps it to one",
+    schema: SCIM_GROUP_SCHEMA,
+    meta: { resourceType: "ResourceType", location: `${origin}${SCIM_BASE_PATH}/ResourceTypes/Group` },
+  };
+}
+
+export function groupSchema(origin: string): Record<string, unknown> {
+  const attr = (name: string, type: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+    name,
+    type,
+    multiValued: false,
+    required: false,
+    caseExact: false,
+    mutability: "readWrite",
+    returned: "default",
+    uniqueness: "none",
+    ...extra,
+  });
+  return {
+    schemas: [SCIM_SCHEMA.schema],
+    id: SCIM_GROUP_SCHEMA,
+    name: "Group",
+    description: "The attributes this service keeps for a group; any other attribute a provider sends is ignored",
+    attributes: [
+      attr("displayName", "string", { required: true, uniqueness: "server", caseExact: true }),
+      attr("externalId", "string", { caseExact: true }),
+      attr("members", "complex", {
+        multiValued: true,
+        subAttributes: [
+          attr("value", "string", { mutability: "immutable" }),
+          attr("$ref", "reference", { mutability: "immutable", referenceTypes: ["User"] }),
+          attr("type", "string", { mutability: "immutable", canonicalValues: ["User"] }),
+        ],
+      }),
+    ],
+    meta: { resourceType: "Schema", location: `${origin}${SCIM_BASE_PATH}/Schemas/${SCIM_GROUP_SCHEMA}` },
+  };
+}
+
+/* ------------------------------------------------------------------------ the change itself */
+
+/** The reads and writes a group change makes, inside one transaction holding the company's lock. */
+export interface ScimGroupTx {
+  /** Takes the company's provisioning lock (its connection row); `false` when it has no connection. */
+  lock(): Promise<boolean>;
+  groupById(id: string): Promise<StoredScimGroup | null>;
+  groupByDisplayName(displayName: string): Promise<StoredScimGroup | null>;
+  groupMembers(groupId: string): Promise<readonly string[]>;
+  insertGroup(input: { readonly id: string; readonly displayName: string; readonly externalId: string | null }): Promise<StoredScimGroup>;
+  updateGroup(id: string, input: { readonly displayName: string; readonly externalId: string | null }): Promise<StoredScimGroup>;
+  deleteGroup(id: string): Promise<void>;
+  addMembers(groupId: string, userIds: readonly string[]): Promise<void>;
+  removeMembers(groupId: string, userIds: readonly string[]): Promise<void>;
+  /**
+   * Which of these ids name a person the provider may see in this company (adopted, or with a
+   * membership that is not revoked), and whether each is adopted. Ids it omits name nobody here.
+   */
+  visibleMembers(userIds: readonly string[]): Promise<ReadonlyMap<string, { readonly linked: boolean; readonly email: string }>>;
+  /** Adopts a member the company added by hand, under their address, so their roles can be owned. */
+  linkMember(userId: string, userName: string): Promise<void>;
+  /** Every group of the company. */
+  allGroups(): Promise<readonly StoredScimGroup[]>;
+  /** The groups each of these people belongs to. */
+  groupsOf(userIds: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>>;
+  /** Every member of any of these groups. */
+  membersOfGroups(groupIds: readonly string[]): Promise<readonly string[]>;
+  mappings(): Promise<readonly ScimGroupRoleMapping[]>;
+  upsertMapping(input: { readonly match: ScimGroupMatchKind; readonly value: string; readonly role: string; readonly actor: string }): Promise<ScimGroupRoleMapping>;
+  deleteMapping(match: ScimGroupMatchKind, value: string): Promise<boolean>;
+  /** The membership roles of these people, locked; a person with no membership here is omitted. */
+  memberRoles(userIds: readonly string[]): Promise<ReadonlyMap<string, MemberRoles>>;
+  setMemberRoles(userId: string, roles: { readonly secondaryRoles: readonly string[]; readonly groupRoles: readonly string[] }): Promise<void>;
+  /**
+   * Ends every session the person holds (advances `meta.users.session_epoch`), so a role taken away
+   * stops working at the next request rather than when their token expires: a session carries the
+   * roles its sign-in read (ADR-0369), and nothing else re-reads them.
+   */
+  endSessions(userId: string): Promise<void>;
+}
+
+export type ScimGroupChange =
+  | { readonly kind: "create"; readonly id: string; readonly desired: ScimGroupDesired }
+  | { readonly kind: "replace"; readonly groupId: string; readonly desired: ScimGroupDesired }
+  | { readonly kind: "patch"; readonly groupId: string; readonly ops: readonly GroupPatchOp[] }
+  | { readonly kind: "delete"; readonly groupId: string }
+  | { readonly kind: "map"; readonly match: ScimGroupMatchKind; readonly value: string; readonly role: string; readonly actor: string }
+  | { readonly kind: "unmap"; readonly match: ScimGroupMatchKind; readonly value: string };
+
+export type ScimGroupEventKind =
+  | "scim.group_created"
+  | "scim.group_updated"
+  | "scim.group_deleted"
+  | "admin.scim_group_role_mapped"
+  | "admin.scim_group_role_unmapped";
+
+/**
+ * What a change is about to do, handed to the auditor **before** any write: the group-level act and
+ * every person whose roles move. Group display names are left out — the audit log outlives an erasure
+ * and a group can be named after a person — so the act names the group's id, counts and the role.
+ */
+export interface ScimGroupAuditPlan {
+  readonly event: {
+    readonly kind: ScimGroupEventKind;
+    readonly groupId: string | null;
+    readonly after: Readonly<Record<string, unknown>>;
+  };
+  readonly roleChanges: readonly RoleChange[];
+}
+
+export type ScimGroupOutcome =
+  | { readonly ok: true; readonly group: StoredScimGroup | null; readonly members: readonly string[]; readonly roleChanges: readonly RoleChange[] }
+  | { readonly ok: false; readonly reason: "not_configured" | "not_found" | "mapping_absent" | "mappings_full"; readonly error: ScimError }
+  | { readonly ok: false; readonly reason: "invalid"; readonly error: ScimError };
+
+export interface ApplyGroupChangeOptions {
+  /** The roles a group may grant right now: served by the company and not a platform authority. */
+  readonly grantable: ReadonlySet<string>;
+  /** Records the plan; a throw means it was not recorded and nothing must be written. */
+  readonly audit: (plan: ScimGroupAuditPlan) => Promise<void>;
+}
+
+/** Thrown when the auditor refused: the transaction must roll back, and the caller answers 503. */
+export class ScimGroupAuditRefused extends Error {
+  constructor(readonly refusal: unknown) {
+    super("the change could not be recorded");
+    this.name = "ScimGroupAuditRefused";
+  }
+}
+
+/** Thrown when a display name is taken by another group of the company; the route answers 409. */
+export class ScimGroupNameTaken extends Error {
+  constructor() {
+    super("another group in this company already has this displayName");
+    this.name = "ScimGroupNameTaken";
+  }
+}
+
+/** The roles each person's groups grant, under the given mappings and grantable set. */
+export function grantedRolesFor(
+  userIds: readonly string[],
+  membership: ReadonlyMap<string, readonly string[]>,
+  groups: readonly StoredScimGroup[],
+  mappings: readonly Pick<ScimGroupRoleMapping, "match" | "value" | "role">[],
+  grantable: ReadonlySet<string>,
+): Map<string, Set<string>> {
+  const roleOfGroup = new Map<string, string>();
+  for (const g of groups) {
+    const mapped = mappedRoleOf(g, mappings);
+    if (mapped !== null && grantable.has(mapped.role)) roleOfGroup.set(g.id, mapped.role);
+  }
+  const out = new Map<string, Set<string>>();
+  for (const u of userIds) {
+    const roles = new Set<string>();
+    for (const gid of membership.get(u) ?? []) {
+      const r = roleOfGroup.get(gid);
+      if (r !== undefined) roles.add(r);
+    }
+    out.set(u, roles);
+  }
+  return out;
+}
+
+/**
+ * Runs one group change: validates it against the company's current state, works out every person
+ * whose roles move, hands the whole plan to the auditor, and only then writes. Runs inside the
+ * transaction `tx` belongs to, after taking the company's lock, so two provider requests (or a
+ * provider request and an administrator's mapping change) are decided one after the other.
+ *
+ * The writes happen in an order chosen so the role recalculation reads the state the change leaves:
+ * group rows and memberships first, then a fresh read of every affected person's groups.
+ */
+export async function applyGroupChange(
+  tx: ScimGroupTx,
+  change: ScimGroupChange,
+  opts: ApplyGroupChangeOptions,
+): Promise<ScimGroupOutcome> {
+  if (!(await tx.lock())) {
+    return { ok: false, reason: "not_configured", error: scimError(409, null, "SCIM is not set up for this company") };
+  }
+  const notFound: ScimGroupOutcome = { ok: false, reason: "not_found", error: scimError(404, null, "no such group in this company") };
+
+  // The group's state before and after, and who joined or left.
+  let before: { group: StoredScimGroup; members: ReadonlySet<string> } | null = null;
+  let after: GroupState | null = null;
+  if (change.kind === "replace" || change.kind === "patch" || change.kind === "delete") {
+    const g = await tx.groupById(change.groupId);
+    if (g === null) return notFound;
+    before = { group: g, members: new Set(await tx.groupMembers(g.id)) };
+  }
+  if (change.kind === "create" || change.kind === "replace") {
+    after = { displayName: change.desired.displayName, externalId: change.desired.externalId, members: new Set(change.desired.members) };
+  } else if (change.kind === "patch" && before !== null) {
+    after = applyGroupPatch(
+      { displayName: before.group.displayName, externalId: before.group.externalId, members: before.members },
+      change.ops,
+    );
+  }
+
+  let joined: string[] = [];
+  let left: string[] = [];
+  let toLink: { id: string; email: string }[] = [];
+  if (after !== null) {
+    const prior = before?.members ?? new Set<string>();
+    joined = [...after.members].filter((m) => !prior.has(m));
+    left = [...prior].filter((m) => !after.members.has(m));
+    if (joined.length > 0) {
+      const visible = await tx.visibleMembers(joined);
+      const unknown = joined.filter((id) => !visible.has(id));
+      if (unknown.length > 0) {
+        return {
+          ok: false,
+          reason: "invalid",
+          error: scimError(400, "invalidValue", `no such user in this company: ${unknown.slice(0, 5).join(", ")}`),
+        };
+      }
+      toLink = joined.flatMap((id) => {
+        const v = visible.get(id);
+        return v !== undefined && !v.linked ? [{ id, email: v.email }] : [];
+      });
+    }
+    if (after.displayName !== before?.group.displayName) {
+      const holder = await tx.groupByDisplayName(after.displayName);
+      if (holder !== null && holder.id !== before?.group.id) {
+        return { ok: false, reason: "invalid", error: scimError(409, "uniqueness", "another group in this company already has this displayName") };
+      }
+    }
+  }
+  if (change.kind === "delete" && before !== null) left = [...before.members];
+
+  // Mapping changes: which groups they reach, and the mapping set the recalculation must use.
+  let mappings = await tx.mappings();
+  let groups = await tx.allGroups();
+  let mappingTouches: string[] = [];
+  if (change.kind === "map" || change.kind === "unmap") {
+    const existing = mappings.find((m) => m.match === change.match && m.value === change.value);
+    if (change.kind === "unmap" && existing === undefined) {
+      return { ok: false, reason: "mapping_absent", error: scimError(404, null, "no mapping names that group") };
+    }
+    if (change.kind === "map" && existing === undefined && mappings.length >= SCIM_GROUP_LIMITS.mappings) {
+      return {
+        ok: false,
+        reason: "mappings_full",
+        error: scimError(409, null, `a company may map at most ${SCIM_GROUP_LIMITS.mappings.toString()} groups`),
+      };
+    }
+    mappingTouches = groups.filter((g) => mappingNamesGroup(change, g)).map((g) => g.id);
+    mappings =
+      change.kind === "map"
+        ? [
+            ...mappings.filter((m) => !(m.match === change.match && m.value === change.value)),
+            {
+              id: existing?.id ?? "",
+              match: change.match,
+              value: change.value,
+              role: change.role,
+              createdBy: existing?.createdBy ?? change.actor,
+              updatedBy: change.actor,
+              createdAt: existing?.createdAt ?? "",
+              updatedAt: "",
+            },
+          ]
+        : mappings.filter((m) => !(m.match === change.match && m.value === change.value));
+  }
+
+  // The group list as it will be once the group-level write lands, for the recalculation.
+  // A new group's id is minted by the caller, so the audit row can name it before the insert.
+  const pendingId = change.kind === "create" ? change.id : "";
+  if (change.kind === "create" && after !== null) {
+    groups = [...groups, { id: pendingId, displayName: after.displayName, externalId: after.externalId, createdAt: "", updatedAt: "" }];
+  } else if ((change.kind === "replace" || change.kind === "patch") && after !== null && before !== null) {
+    groups = groups.map((g) => (g.id === before.group.id ? { ...g, displayName: after.displayName, externalId: after.externalId } : g));
+  } else if (change.kind === "delete" && before !== null) {
+    groups = groups.filter((g) => g.id !== before.group.id);
+  }
+
+  // Everyone whose roles may move: who joined, who left, and — when what the group carries may have
+  // changed (a rename, a new externalId, a mapping change) — everyone who stays in it.
+  const affected = new Set<string>([...joined, ...left]);
+  const carriesChanged =
+    after !== null && before !== null && (after.displayName !== before.group.displayName || after.externalId !== before.group.externalId);
+  if (carriesChanged && after !== null) for (const m of after.members) affected.add(m);
+  if (mappingTouches.length > 0) for (const m of await tx.membersOfGroups(mappingTouches)) affected.add(m);
+
+  // Membership of the group as it will be, so the recalculation reads the after-state without having
+  // written yet: the auditor must see the plan before any write.
+  const subjects = [...affected].sort();
+  const currentRoles = await tx.memberRoles(subjects);
+  const groupsNow = await tx.groupsOf(subjects);
+  const groupId = before?.group.id ?? pendingId;
+  const groupsAfter = new Map<string, string[]>();
+  for (const u of subjects) {
+    const set = new Set(groupsNow.get(u) ?? []);
+    if (change.kind === "delete") set.delete(groupId);
+    else if (after !== null) {
+      if (after.members.has(u)) set.add(groupId);
+      else set.delete(groupId);
+    }
+    groupsAfter.set(u, [...set]);
+  }
+  const granted = grantedRolesFor(subjects, groupsAfter, groups, mappings, opts.grantable);
+  const roleChanges: RoleChange[] = [];
+  for (const u of subjects) {
+    const current = currentRoles.get(u);
+    if (current === undefined) continue;
+    const next = recalculateRoles(current, granted.get(u) ?? new Set());
+    const ownedSame =
+      next.groupRoles.length === current.groupRoles.length && next.groupRoles.every((r) => current.groupRoles.includes(r));
+    if (next.added.length === 0 && next.removed.length === 0 && ownedSame) continue;
+    roleChanges.push({ userId: u, ...next });
+  }
+
+  const event = ((): ScimGroupAuditPlan["event"] => {
+    switch (change.kind) {
+      case "create":
+        return {
+          kind: "scim.group_created",
+          groupId: change.id,
+          after: { membersAdded: joined.length, externalId: change.desired.externalId !== null, role: roleOf(after, mappings, opts.grantable) },
+        };
+      case "replace":
+      case "patch":
+        return {
+          kind: "scim.group_updated",
+          groupId: before?.group.id ?? null,
+          after: {
+            membersAdded: joined.length,
+            membersRemoved: left.length,
+            renamed: carriesChanged && after?.displayName !== before?.group.displayName,
+            externalIdChanged: after?.externalId !== before?.group.externalId,
+            role: roleOf(after, mappings, opts.grantable),
+          },
+        };
+      case "delete":
+        return { kind: "scim.group_deleted", groupId: before?.group.id ?? null, after: { membersRemoved: left.length } };
+      case "map":
+        return {
+          kind: "admin.scim_group_role_mapped",
+          groupId: null,
+          after: { match: change.match, role: change.role, groupsMatched: mappingTouches.length },
+        };
+      case "unmap":
+        return { kind: "admin.scim_group_role_unmapped", groupId: null, after: { match: change.match, groupsMatched: mappingTouches.length } };
+    }
+  })();
+
+  try {
+    await opts.audit({ event, roleChanges });
+  } catch (err) {
+    throw new ScimGroupAuditRefused(err);
+  }
+
+  // The writes, now that the plan is on record.
+  let group: StoredScimGroup | null = before?.group ?? null;
+  if (change.kind === "create" && after !== null) {
+    group = await tx.insertGroup({ id: change.id, displayName: after.displayName, externalId: after.externalId });
+  } else if ((change.kind === "replace" || change.kind === "patch") && after !== null && before !== null) {
+    if (after.displayName !== before.group.displayName || after.externalId !== before.group.externalId) {
+      group = await tx.updateGroup(before.group.id, { displayName: after.displayName, externalId: after.externalId });
+    }
+  } else if (change.kind === "delete" && before !== null) {
+    await tx.deleteGroup(before.group.id);
+    group = null;
+  } else if (change.kind === "map") {
+    await tx.upsertMapping({ match: change.match, value: change.value, role: change.role, actor: change.actor });
+  } else if (change.kind === "unmap") {
+    await tx.deleteMapping(change.match, change.value);
+  }
+  for (const l of toLink) await tx.linkMember(l.id, l.email);
+  if (group !== null && change.kind !== "delete") {
+    if (joined.length > 0) await tx.addMembers(group.id, joined);
+    if (left.length > 0) await tx.removeMembers(group.id, left);
+  }
+  for (const c of roleChanges) {
+    await tx.setMemberRoles(c.userId, { secondaryRoles: c.secondaryRoles, groupRoles: c.groupRoles });
+    if (c.removed.length > 0) await tx.endSessions(c.userId);
+  }
+
+  const members = group === null ? [] : [...(after?.members ?? before?.members ?? [])].sort();
+  return { ok: true, group, members, roleChanges };
+}
+
+function roleOf(state: GroupState | null, mappings: readonly ScimGroupRoleMapping[], grantable: ReadonlySet<string>): string | null {
+  if (state === null) return null;
+  const mapped = mappedRoleOf(state, mappings);
+  return mapped !== null && grantable.has(mapped.role) ? mapped.role : null;
+}

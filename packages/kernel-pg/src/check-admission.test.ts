@@ -441,15 +441,23 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.chat_messages.mentions",
     ]);
     // ADR-0575's SCIM connection and links: text bounds on the default role, the actor columns and
-    // the provider's own userName, externalId and names, named for the same reason.
+    // the provider's own userName, externalId and names, named for the same reason; and ADR-0580's
+    // groups and their role mappings — text bounds, and the cardinality of a member's group roles.
     const scimChecks = unclassified.filter((d) => d.table.startsWith("meta.scim_"));
     expect(scimChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
       "meta.scim_connections.created_by",
       "meta.scim_connections.default_role",
       "meta.scim_connections.updated_by",
+      "meta.scim_group_roles.created_by",
+      "meta.scim_group_roles.match_value",
+      "meta.scim_group_roles.role",
+      "meta.scim_group_roles.updated_by",
+      "meta.scim_groups.display_name",
+      "meta.scim_groups.external_id",
       "meta.scim_users.external_id",
       "meta.scim_users.family_name",
       "meta.scim_users.given_name",
+      "meta.scim_users.group_roles",
       "meta.scim_users.user_name",
     ]);
     // ADR-0578's saved reports: text-length bounds on the name, description and actors, and the

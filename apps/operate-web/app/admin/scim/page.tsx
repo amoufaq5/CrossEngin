@@ -6,11 +6,23 @@ import { Topbar } from "@/components/Topbar";
 import { tr, uiIntlTag } from "@/lib/i18n";
 import { explainRefusal } from "@/lib/refusal-explain";
 import { ApiError, classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
-import { issueScimToken, readScimSettings, revokeScimToken, saveScimRole, type ScimSettings } from "@/lib/scim";
+import {
+  issueScimToken,
+  mapScimGroup,
+  readScimGroups,
+  readScimSettings,
+  revokeScimToken,
+  saveScimRole,
+  unmapScimGroup,
+  type ScimGroupMatch,
+  type ScimGroupsView,
+  type ScimSettings,
+} from "@/lib/scim";
 
 // Settings → SCIM (ADR-0575). A workspace administrator chooses the role a provisioned person is
 // granted and issues the token their identity provider presents. Which roles may be chosen, and
-// every refusal, are the server's answers.
+// every refusal, are the server's answers. ADR-0580 adds group mappings: a group the provider pushes
+// grants one role once mapped here, and the server decides which roles may be mapped.
 
 function sentence(err: unknown): string {
   const explained = explainRefusal(err);
@@ -31,6 +43,191 @@ function TokenNotice({ token, onDone }: { token: string; onDone: () => void }) {
       <button type="button" className="mt-3 text-sm font-medium text-amber-900 underline" onClick={onDone}>
         {tr("adminScim.iHaveStored")}
       </button>
+    </div>
+  );
+}
+
+function groupLine(view: ScimGroupsView["groups"][number]): string {
+  if (view.role === null) return tr("adminScim.groupGrantsNothing");
+  if (view.roleGrantable === false) return tr("adminScim.groupRoleGone", { role: view.role });
+  return tr("adminScim.groupGrants", { role: view.role });
+}
+
+function GroupMappings({ configured }: { configured: boolean }) {
+  const [view, setView] = useState<ScimGroupsView | null>(null);
+  const [match, setMatch] = useState<ScimGroupMatch>("external_id");
+  const [value, setValue] = useState("");
+  const [role, setRole] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const accept = (v: ScimGroupsView): void => {
+    setView(v);
+    setRole((current) => (current !== "" && (v.assignableRoles ?? []).includes(current) ? current : v.assignableRoles?.[0] ?? ""));
+  };
+
+  useEffect(() => {
+    readScimGroups()
+      .then(accept)
+      .catch((e: unknown) => setError(sentence(e)));
+  }, [configured]);
+
+  const act = (p: Promise<ScimGroupsView>, done: (count: number) => string, after?: () => void): void => {
+    setBusy(true);
+    setMessage(null);
+    setError(null);
+    p.then((v) => {
+      accept(v);
+      setMessage(done(v.rolesChanged ?? 0));
+      after?.();
+    })
+      .catch((e: unknown) => setError(sentence(e)))
+      .finally(() => setBusy(false));
+  };
+
+  const roles = view?.assignableRoles ?? [];
+
+  return (
+    <div className="space-y-3 rounded-xl border border-line bg-white p-4">
+      <div className="text-sm font-semibold text-ink">{tr("adminScim.groupsTitle")}</div>
+      <p className="text-sm text-ink-muted">{tr("adminScim.groupsIntro")}</p>
+      {error !== null && <p className="text-sm text-red-700">{error}</p>}
+      {view === null && error === null && <p className="text-sm text-ink-muted">{tr("adminScim.groupsLoading")}</p>}
+      {view !== null && (
+        <>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="block text-sm">
+              <span className="block font-medium text-ink">{tr("adminScim.matchLabel")}</span>
+              <select
+                className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
+                value={match}
+                onChange={(ev) => setMatch(ev.target.value === "display_name" ? "display_name" : "external_id")}
+              >
+                <option value="external_id">{tr("adminScim.matchExternalId")}</option>
+                <option value="display_name">{tr("adminScim.matchDisplayName")}</option>
+              </select>
+            </label>
+            <label className="block text-sm">
+              <span className="block font-medium text-ink">{tr("adminScim.valueLabel")}</span>
+              <input
+                dir="ltr"
+                className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
+                value={value}
+                maxLength={512}
+                onChange={(ev) => setValue(ev.target.value)}
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="block font-medium text-ink">{tr("adminScim.mapRoleLabel")}</span>
+              <select
+                className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
+                value={role}
+                onChange={(ev) => setRole(ev.target.value)}
+              >
+                {roles.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {roles.length === 0 && <p className="text-sm text-ink-muted">{tr("adminScim.noRoles")}</p>}
+          <button
+            type="button"
+            disabled={busy || !configured || value.trim() === "" || role === ""}
+            className="rounded-lg bg-brand px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+            onClick={() =>
+              act(mapScimGroup(match, value.trim(), role), (count) => tr("adminScim.mapped", { count }), () => setValue(""))
+            }
+          >
+            {busy ? tr("adminScim.mapping") : tr("adminScim.map")}
+          </button>
+          {!configured && <p className="text-xs text-ink-muted">{tr("adminScim.tokenNeedsRole")}</p>}
+          {message !== null && <p className="text-sm text-ink-muted">{message}</p>}
+
+          <div className="space-y-2">
+            <div className="text-sm font-semibold text-ink">{tr("adminScim.mappingsTitle")}</div>
+            <p className="text-xs text-ink-muted">
+              {tr("adminScim.mappingLimit", { count: view.mappings.length, limit: view.mappingLimit })}
+            </p>
+            {view.mappings.length === 0 ? (
+              <p className="text-sm text-ink-muted">{tr("adminScim.noMappings")}</p>
+            ) : (
+              <ul className="divide-y divide-line rounded-lg border border-line">
+                {view.mappings.map((m) => (
+                  <li key={`${m.match}:${m.value}`} className="flex flex-wrap items-start justify-between gap-2 p-3 text-sm">
+                    <div>
+                      <div className="text-ink">
+                        {tr("adminScim.mappingRow", {
+                          kind: m.match === "external_id" ? tr("adminScim.mappingKindExternalId") : tr("adminScim.mappingKindDisplayName"),
+                          value: m.value,
+                          role: m.role,
+                        })}
+                      </div>
+                      <div className="text-xs text-ink-muted">{tr("adminScim.mappingMatches", { count: m.matchedGroups })}</div>
+                      {!m.grantable && <div className="text-xs text-red-700">{tr("adminScim.mappingNotGrantable")}</div>}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="text-red-700 underline disabled:opacity-50"
+                      onClick={() => {
+                        if (window.confirm(tr("adminScim.confirmUnmap"))) {
+                          act(unmapScimGroup(m.match, m.value), (count) => tr("adminScim.unmapped", { count }));
+                        }
+                      }}
+                    >
+                      {tr("adminScim.unmap")}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <div className="text-sm font-semibold text-ink">{tr("adminScim.providerGroupsTitle")}</div>
+            {view.groups.length === 0 ? (
+              <p className="text-sm text-ink-muted">{tr("adminScim.noProviderGroups")}</p>
+            ) : (
+              <ul className="divide-y divide-line rounded-lg border border-line">
+                {view.groups.map((g) => (
+                  <li key={g.id} className="flex flex-wrap items-start justify-between gap-2 p-3 text-sm">
+                    <div>
+                      <div dir="auto" className="font-medium text-ink">{g.displayName}</div>
+                      {g.externalId !== null && (
+                        <code dir="ltr" className="block font-mono text-xs text-ink-muted">{g.externalId}</code>
+                      )}
+                      <div className="text-xs text-ink-muted">
+                        {tr("adminScim.groupMembers", { count: g.memberCount })} · {groupLine(g)}
+                      </div>
+                    </div>
+                    {g.role === null && (
+                      <button
+                        type="button"
+                        className="text-brand underline"
+                        onClick={() => {
+                          if (g.externalId !== null) {
+                            setMatch("external_id");
+                            setValue(g.externalId);
+                          } else {
+                            setMatch("display_name");
+                            setValue(g.displayName);
+                          }
+                        }}
+                      >
+                        {tr("adminScim.useGroup")}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -164,6 +361,7 @@ export default function ScimPage() {
             </div>
 
             <p className="text-xs text-ink-muted">{tr("adminScim.groups")}</p>
+            <GroupMappings configured={settings.configured} />
             {message !== null && <p className="text-sm text-ink-muted">{message}</p>}
           </>
         )}

@@ -326,8 +326,8 @@ describe("no table carries the permissive platform arm any more", () => {
 });
 
 describe("META_TABLES", () => {
-  it("contains 174 tables", () => {
-    expect(META_TABLES).toHaveLength(174);
+  it("contains 177 tables", () => {
+    expect(META_TABLES).toHaveLength(177);
   });
 
   it("each table is in the meta schema with a unique name", () => {
@@ -472,6 +472,9 @@ describe("META_TABLES", () => {
       "scheduled_exports",
       "scim_clients",
       "scim_connections",
+      "scim_group_members",
+      "scim_group_roles",
+      "scim_groups",
       "scim_provisioning",
       "scim_users",
       "sdk_client_installations",

@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import type { RawHttpRequest } from "./http.js";
+import { memoryScimGroupStore } from "./test-scim-group-fakes.js";
+import type { MemberRoles } from "./scim-groups.js";
 import type { ScimMember, ScimUserFilter } from "./scim-protocol.js";
 import { buildScimInterceptor, isScimPath, type ScimAuditEvent, type ScimInterceptorContext } from "./scim-route.js";
 import { mintScimToken, ScimUniquenessConflict, type ScimConnection, type ScimWritePlan } from "./scim-store.js";
@@ -20,12 +22,14 @@ interface FakeUser {
 interface FakeMembership {
   status: string;
   role: string;
+  secondary?: string[];
 }
 interface FakeLink {
   userName: string;
   externalId: string | null;
   givenName: string | null;
   familyName: string | null;
+  groupRoles?: string[];
 }
 
 /** An in-memory store with the visibility rule and the unique keys the Postgres one has. */
@@ -36,6 +40,45 @@ class World {
   connections = new Map<string, ScimConnection>();
   audits: ScimAuditEvent[] = [];
   auditFails = false;
+  sessionEnds: string[] = [];
+  /** The users whose cached session standing the route asked this process to drop. */
+  standingForgotten: string[] = [];
+  /** Group state for one tenant at a time: the tests below provision groups in company A. */
+  groupTenant = TENANT_A;
+  readonly groupStore = memoryScimGroupStore({
+    visible: (ids) => {
+      const out = new Map<string, { linked: boolean; email: string }>();
+      for (const id of ids) {
+        const m = this.toMember(this.groupTenant, id);
+        if (m !== null) out.set(id, { linked: m.linked, email: m.email });
+      }
+      return out;
+    },
+    roles: (ids) => {
+      const out = new Map<string, MemberRoles>();
+      for (const id of ids) {
+        const m = this.memberships.get(`${this.groupTenant}:${id}`);
+        if (m === undefined) continue;
+        const link = this.links.get(`${this.groupTenant}:${id}`);
+        out.set(id, { primaryRole: m.role, secondaryRoles: m.secondary ?? [], groupRoles: link?.groupRoles ?? [] });
+      }
+      return out;
+    },
+    setRoles: (id, roles) => {
+      const m = this.memberships.get(`${this.groupTenant}:${id}`)!;
+      m.secondary = [...roles.secondaryRoles];
+      const link = this.links.get(`${this.groupTenant}:${id}`);
+      if (link !== undefined) link.groupRoles = [...roles.groupRoles];
+    },
+    link: (id, userName) => {
+      if (!this.links.has(`${this.groupTenant}:${id}`)) {
+        this.links.set(`${this.groupTenant}:${id}`, { userName, externalId: null, givenName: null, familyName: null });
+      }
+    },
+    endSessions: (id) => {
+      this.sessionEnds.push(id);
+    },
+  });
 
   connect(tenantId: string, defaultRole = "employee"): string {
     const minted = mintScimToken(tenantId);
@@ -78,6 +121,7 @@ class World {
       externalId: link?.externalId ?? null,
       givenName: link?.givenName ?? null,
       familyName: link?.familyName ?? null,
+      groupRoles: link?.groupRoles ?? [],
       linked: link !== undefined,
       createdAt: "2026-01-01T00:00:00.000Z",
       lastModified: "2026-01-01T00:00:00.000Z",
@@ -110,6 +154,9 @@ class World {
   apply(tenantId: string, plan: ScimWritePlan): { userId: string; activated: boolean } {
     if (plan.kind === "deprovision") {
       const m = this.memberships.get(`${tenantId}:${plan.userId}`);
+      const owned = new Set(this.links.get(`${tenantId}:${plan.userId}`)?.groupRoles ?? []);
+      if (m !== undefined) m.secondary = (m.secondary ?? []).filter((r) => !owned.has(r));
+      for (const set of this.groupStore.state.members.values()) set.delete(plan.userId);
       if (m !== undefined) m.status = "revoked";
       this.links.delete(`${tenantId}:${plan.userId}`);
       return { userId: plan.userId, activated: false };
@@ -184,6 +231,9 @@ function harness(over: Partial<ScimInterceptorContext> = {}) {
         return m === undefined ? null : ({ status: m.status } as never);
       },
       apply: async (t, plan) => world.apply(t, plan),
+      inGroupTransaction: (t, fn) => world.groupStore.inGroupTransaction(t, fn),
+      listGroups: (t, filter, offset, limit, withMembers) => world.groupStore.listGroups(t, filter, offset, limit, withMembers),
+      group: (t, id, withMembers) => world.groupStore.group(t, id, withMembers),
     },
     tenantStatus: async (t) => status.get(t) ?? null,
     blocksWrites: (s) => s !== "active",
@@ -204,6 +254,7 @@ function harness(over: Partial<ScimInterceptorContext> = {}) {
     },
     scheme: "https",
     onMembershipActivated: (t) => activated.push(t),
+    onSessionsEnded: (u) => world.standingForgotten.push(u),
     ...over,
   };
   const scim = buildScimInterceptor(ctx);
@@ -442,12 +493,10 @@ describe("guards", () => {
     expect((await h.call("GET", "/scim/v2/Users", token)).status).toBe(200);
   });
 
-  it("answers groups and unknown endpoints with a SCIM 404, and a bad filter with invalidFilter", async () => {
+  it("answers unknown endpoints with a SCIM 404, and a bad filter with invalidFilter", async () => {
     const h = harness();
     const token = h.world.connect(TENANT_A);
-    const groups = await h.call("GET", "/scim/v2/Groups", token);
-    expect(groups.status).toBe(404);
-    expect(String(groups.body?.["detail"])).toContain("groups are not provisioned");
+    expect((await h.call("GET", "/scim/v2/Bulk", token)).status).toBe(404);
     const bad = await h.call("GET", `/scim/v2/Users?filter=${encodeURIComponent('userName co "a"')}`, token);
     expect(bad.body?.["scimType"]).toBe("invalidFilter");
   });
@@ -456,8 +505,10 @@ describe("guards", () => {
     const h = harness();
     const token = h.world.connect(TENANT_A);
     expect((await h.call("GET", "/scim/v2/ServiceProviderConfig", token)).body?.["patch"]).toEqual({ supported: true });
-    expect((await h.call("GET", "/scim/v2/ResourceTypes", token)).body?.["totalResults"]).toBe(1);
-    expect((await h.call("GET", "/scim/v2/Schemas", token)).body?.["totalResults"]).toBe(1);
+    expect((await h.call("GET", "/scim/v2/ResourceTypes", token)).body?.["totalResults"]).toBe(2);
+    expect((await h.call("GET", "/scim/v2/Schemas", token)).body?.["totalResults"]).toBe(2);
+    expect((await h.call("GET", "/scim/v2/ResourceTypes/Group", token)).body?.["endpoint"]).toBe("/Groups");
+    expect((await h.call("GET", "/scim/v2/Schemas/urn:ietf:params:scim:schemas:core:2.0:Group", token)).body?.["name"]).toBe("Group");
     expect((await h.call("POST", "/scim/v2/ServiceProviderConfig", token, {})).status).toBe(405);
   });
 });
@@ -467,5 +518,214 @@ describe("a malformed path", () => {
     const h = harness();
     const token = h.world.connect(TENANT_A);
     expect((await h.call("GET", "/scim/v2/Users/%E0%A4%A", token)).status).toBe(404);
+  });
+});
+
+describe("groups (ADR-0580)", () => {
+  const GROUP = "urn:ietf:params:scim:schemas:core:2.0:Group";
+  const map = (h: ReturnType<typeof harness>, match: "external_id" | "display_name", value: string, role: string): void => {
+    h.world.groupStore.state.mappings.push({
+      id: `m-${value}`,
+      match,
+      value,
+      role,
+      createdBy: "admin",
+      updatedBy: "admin",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+  };
+  const provisioned = async (h: ReturnType<typeof harness>, token: string, email: string): Promise<string> => {
+    const res = await h.call("POST", "/scim/v2/Users", token, createBody(email, { externalId: `ext-${email}` }));
+    expect(res.status).toBe(201);
+    return res.body?.["id"] as string;
+  };
+  const secondary = (h: ReturnType<typeof harness>, userId: string): string[] =>
+    h.world.memberships.get(`${TENANT_A}:${userId}`)?.secondary ?? [];
+
+  it("follows Entra ID's sequence: look up, create, add and remove members, and the mapped role follows", async () => {
+    const h = harness();
+    const token = h.world.connect(TENANT_A);
+    map(h, "display_name", "Finance", "erp_admin");
+    const ada = await provisioned(h, token, "ada@example.com");
+
+    const lookup = await h.call(
+      "GET",
+      `/scim/v2/Groups?excludedAttributes=members&filter=${encodeURIComponent('displayName eq "Finance"')}`,
+      token,
+    );
+    expect(lookup.body?.["totalResults"]).toBe(0);
+    const created = await h.call("POST", "/scim/v2/Groups", token, { schemas: [GROUP], displayName: "Finance", externalId: "aad-1" });
+    expect(created.status).toBe(201);
+    expect(created.headers["location"]).toContain("/scim/v2/Groups/");
+    const groupId = created.body?.["id"] as string;
+
+    const add = await h.call("PATCH", `/scim/v2/Groups/${groupId}`, token, {
+      schemas: [PATCH],
+      Operations: [{ op: "Add", path: "members", value: [{ value: ada }] }],
+    });
+    expect(add.status).toBe(204);
+    expect(secondary(h, ada)).toEqual(["erp_admin"]);
+    expect(h.world.links.get(`${TENANT_A}:${ada}`)?.groupRoles).toEqual(["erp_admin"]);
+    expect(h.world.memberships.get(`${TENANT_A}:${ada}`)?.role).toBe("employee");
+    const roleRow = h.world.audits.find((a) => a.operation === "scim.user_roles_changed");
+    expect(roleRow?.userId).toBe(ada);
+    expect(roleRow?.after["added"]).toEqual(["erp_admin"]);
+
+    const found = await h.call("GET", `/scim/v2/Groups/${groupId}`, token);
+    expect((found.body?.["members"] as { value: string }[]).map((m) => m.value)).toEqual([ada]);
+    const lean = await h.call("GET", `/scim/v2/Groups/${groupId}?excludedAttributes=members`, token);
+    expect(lean.body?.["members"]).toBeUndefined();
+
+    const remove = await h.call("PATCH", `/scim/v2/Groups/${groupId}`, token, {
+      schemas: [PATCH],
+      Operations: [{ op: "Remove", path: "members", value: [{ value: ada }] }],
+    });
+    expect(remove.status).toBe(204);
+    expect(secondary(h, ada)).toEqual([]);
+    // A role taken away ends the person's sessions, so it stops working at the next request.
+    expect(h.world.sessionEnds).toEqual([ada]);
+    // And this process's cached standing goes with it, so the old session stops here at once.
+    expect(h.world.standingForgotten).toEqual([ada]);
+  });
+
+  it("follows Okta's sequence: create with members, remove by filter path, rename, replace and delete", async () => {
+    const h = harness();
+    const token = h.world.connect(TENANT_A);
+    map(h, "display_name", "Sales", "erp_admin");
+    const bob = await provisioned(h, token, "bob@example.com");
+    const cy = await provisioned(h, token, "cy@example.com");
+    const created = await h.call("POST", "/scim/v2/Groups", token, {
+      schemas: [GROUP],
+      displayName: "Sales",
+      members: [{ value: bob, display: "bob" }, { value: cy }],
+    });
+    expect(created.status).toBe(201);
+    const id = created.body?.["id"] as string;
+    expect(secondary(h, bob)).toEqual(["erp_admin"]);
+    expect(secondary(h, cy)).toEqual(["erp_admin"]);
+
+    expect(
+      (
+        await h.call("PATCH", `/scim/v2/Groups/${id}`, token, {
+          schemas: [PATCH],
+          Operations: [{ op: "remove", path: `members[value eq "${cy}"]` }],
+        })
+      ).status,
+    ).toBe(204);
+    expect(secondary(h, cy)).toEqual([]);
+
+    // A path-less rename: the group no longer matches the display-name mapping, so its role goes.
+    await h.call("PATCH", `/scim/v2/Groups/${id}`, token, {
+      schemas: [PATCH],
+      Operations: [{ op: "replace", value: { id, displayName: "Sales EMEA" } }],
+    });
+    expect(secondary(h, bob)).toEqual([]);
+
+    const put = await h.call("PUT", `/scim/v2/Groups/${id}`, token, {
+      schemas: [GROUP],
+      displayName: "Sales",
+      members: [{ value: cy }],
+    });
+    expect(put.status).toBe(200);
+    expect(secondary(h, cy)).toEqual(["erp_admin"]);
+    expect(secondary(h, bob)).toEqual([]);
+
+    expect((await h.call("DELETE", `/scim/v2/Groups/${id}`, token)).status).toBe(204);
+    expect(secondary(h, cy)).toEqual([]);
+    expect((await h.call("GET", `/scim/v2/Groups/${id}`, token)).status).toBe(404);
+  });
+
+  it("keeps a role while any group maps to it, and never takes a role granted by hand", async () => {
+    const h = harness();
+    const token = h.world.connect(TENANT_A);
+    map(h, "external_id", "g-a", "erp_admin");
+    map(h, "external_id", "g-b", "erp_admin");
+    const dee = await provisioned(h, token, "dee@example.com");
+    const a = (await h.call("POST", "/scim/v2/Groups", token, { schemas: [GROUP], displayName: "A", externalId: "g-a", members: [{ value: dee }] })).body?.["id"] as string;
+    const b = (await h.call("POST", "/scim/v2/Groups", token, { schemas: [GROUP], displayName: "B", externalId: "g-b", members: [{ value: dee }] })).body?.["id"] as string;
+    expect(secondary(h, dee)).toEqual(["erp_admin"]);
+    await h.call("DELETE", `/scim/v2/Groups/${a}`, token);
+    expect(secondary(h, dee)).toEqual(["erp_admin"]);
+    await h.call("DELETE", `/scim/v2/Groups/${b}`, token);
+    expect(secondary(h, dee)).toEqual([]);
+
+    // A role an operator granted by hand stays when the person leaves the group that also grants it.
+    h.world.memberships.get(`${TENANT_A}:${dee}`)!.secondary = ["erp_admin"];
+    const c = (await h.call("POST", "/scim/v2/Groups", token, { schemas: [GROUP], displayName: "C", externalId: "g-a", members: [{ value: dee }] })).body?.["id"] as string;
+    expect(h.world.links.get(`${TENANT_A}:${dee}`)?.groupRoles).toEqual([]);
+    await h.call("DELETE", `/scim/v2/Groups/${c}`, token);
+    expect(secondary(h, dee)).toEqual(["erp_admin"]);
+  });
+
+  it("prefers an externalId mapping over a displayName mapping, and grants no platform role", async () => {
+    const h = harness();
+    const token = h.world.connect(TENANT_A);
+    map(h, "display_name", "Ops", "employee");
+    map(h, "external_id", "x-ops", "erp_admin");
+    map(h, "display_name", "Root", "platform_admin");
+    const eve = await provisioned(h, token, "eve2@example.com");
+    h.world.memberships.get(`${TENANT_A}:${eve}`)!.role = "viewer";
+    await h.call("POST", "/scim/v2/Groups", token, { schemas: [GROUP], displayName: "Ops", externalId: "x-ops", members: [{ value: eve }] });
+    await h.call("POST", "/scim/v2/Groups", token, { schemas: [GROUP], displayName: "Root", members: [{ value: eve }] });
+    expect(secondary(h, eve)).toEqual(["erp_admin"]);
+  });
+
+  it("refuses an unknown member, a nested group and a taken display name, writing nothing", async () => {
+    const h = harness();
+    const token = h.world.connect(TENANT_A);
+    const unknown = await h.call("POST", "/scim/v2/Groups", token, {
+      schemas: [GROUP],
+      displayName: "X",
+      members: [{ value: "99999999-9999-4999-8999-999999999999" }],
+    });
+    expect(unknown.status).toBe(400);
+    expect(unknown.body?.["scimType"]).toBe("invalidValue");
+    const nested = await h.call("POST", "/scim/v2/Groups", token, {
+      schemas: [GROUP],
+      displayName: "X",
+      members: [{ value: "99999999-9999-4999-8999-999999999999", type: "Group" }],
+    });
+    expect(nested.status).toBe(400);
+    expect(h.world.groupStore.state.groups.size).toBe(0);
+    expect((await h.call("POST", "/scim/v2/Groups", token, { schemas: [GROUP], displayName: "Dup" })).status).toBe(201);
+    const dup = await h.call("POST", "/scim/v2/Groups", token, { schemas: [GROUP], displayName: "Dup" });
+    expect(dup.status).toBe(409);
+    expect(dup.body?.["scimType"]).toBe("uniqueness");
+    expect((await h.call("GET", `/scim/v2/Groups?filter=${encodeURIComponent('displayName co "D"')}`, token)).body?.["scimType"]).toBe(
+      "invalidFilter",
+    );
+  });
+
+  it("makes no group change it cannot record", async () => {
+    const h = harness();
+    const token = h.world.connect(TENANT_A);
+    h.world.auditFails = true;
+    const res = await h.call("POST", "/scim/v2/Groups", token, { schemas: [GROUP], displayName: "Quiet" });
+    expect(res.status).toBe(503);
+    expect(h.world.groupStore.state.groups.size).toBe(0);
+  });
+
+  it("adopts a member the company added by hand when the provider puts them in a group", async () => {
+    const h = harness();
+    const token = h.world.connect(TENANT_A);
+    map(h, "display_name", "Hand", "erp_admin");
+    const fay = h.world.addUser("fay@example.com", { [TENANT_A]: "active" });
+    await h.call("POST", "/scim/v2/Groups", token, { schemas: [GROUP], displayName: "Hand", members: [{ value: fay }] });
+    expect(h.world.links.get(`${TENANT_A}:${fay}`)?.userName).toBe("fay@example.com");
+    expect(secondary(h, fay)).toEqual(["erp_admin"]);
+  });
+
+  it("takes a deleted person out of every group and drops the roles groups gave them", async () => {
+    const h = harness();
+    const token = h.world.connect(TENANT_A);
+    map(h, "display_name", "Gone", "erp_admin");
+    const gil = await provisioned(h, token, "gil@example.com");
+    const id = (await h.call("POST", "/scim/v2/Groups", token, { schemas: [GROUP], displayName: "Gone", members: [{ value: gil }] })).body?.["id"] as string;
+    expect((await h.call("DELETE", `/scim/v2/Users/${gil}`, token)).status).toBe(204);
+    expect(secondary(h, gil)).toEqual([]);
+    expect(h.world.groupStore.state.members.get(id)?.has(gil)).toBe(false);
+    const deprovisioned = h.world.audits.find((a) => a.operation === "scim.user_deprovisioned");
+    expect(deprovisioned?.after["rolesRemoved"]).toEqual(["erp_admin"]);
   });
 });

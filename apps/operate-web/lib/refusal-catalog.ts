@@ -1593,6 +1593,15 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "You cannot let the directory grant a role you do not hold yourself.",
     "Choose a role you hold, or ask someone who holds that role to set SCIM up.",
   ),
+  // SCIM group mappings (ADR-0580): Settings → SCIM.
+  "scim_group_mapping_absent": e(
+    "No mapping names that group, so there was nothing to remove.",
+    "Reload the page to see the mappings as they are now.",
+  ),
+  "scim_group_mappings_full": e(
+    "This workspace already maps as many groups as it may.",
+    "Remove a mapping you no longer need, then add this one.",
+  ),
   "automatic_write_invalid": badInput("One of the writes is not a create or update on a record type this workspace has."),
   "automatic_write_not_permitted": badInput(
     "The agent's roles do not allow one of the writes you granted, so that grant would never apply.",

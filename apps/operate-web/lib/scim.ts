@@ -51,3 +51,50 @@ export function issueScimToken(): Promise<ScimSettings & { readonly token: strin
 export function revokeScimToken(): Promise<ScimSettings> {
   return call("POST", `${BASE}/token/revoke`, {});
 }
+
+/* ---------------------------------------------------------------- group mappings (ADR-0580) */
+
+export type ScimGroupMatch = "external_id" | "display_name";
+
+export interface ScimGroupSummary {
+  readonly id: string;
+  readonly displayName: string;
+  readonly externalId: string | null;
+  readonly memberCount: number;
+  /** The role a mapping names for this group, or null when none does. */
+  readonly role: string | null;
+  readonly mappedBy: ScimGroupMatch | null;
+  /** Whether that role can still be granted; null when the group is not mapped. */
+  readonly roleGrantable: boolean | null;
+}
+
+export interface ScimGroupMapping {
+  readonly match: ScimGroupMatch;
+  readonly value: string;
+  readonly role: string;
+  readonly grantable: boolean;
+  readonly matchedGroups: number;
+  readonly updatedBy: string;
+  readonly updatedAt: string;
+}
+
+export interface ScimGroupsView {
+  readonly groups: readonly ScimGroupSummary[];
+  readonly mappings: readonly ScimGroupMapping[];
+  readonly assignableRoles: readonly string[] | null;
+  readonly mappingLimit: number;
+  /** Present on a change's answer: how many people's roles it moved. */
+  readonly rolesChanged?: number;
+}
+
+export function readScimGroups(): Promise<ScimGroupsView> {
+  return call("GET", `${BASE}/groups`);
+}
+
+export function mapScimGroup(match: ScimGroupMatch, value: string, role: string): Promise<ScimGroupsView> {
+  return call("POST", `${BASE}/group-roles`, { match, value, role });
+}
+
+export function unmapScimGroup(match: ScimGroupMatch, value: string): Promise<ScimGroupsView> {
+  return call("POST", `${BASE}/group-roles/remove`, { match, value });
+}

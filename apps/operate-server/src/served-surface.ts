@@ -285,7 +285,7 @@ export const OUT_OF_REGISTRY_SURFACES: Readonly<
     mountSymbol: "buildScimInterceptor",
     describable: true,
     note:
-      "SCIM 2.0 (RFC 7644, ADR-0575): `Users`, `Users/{id}`, `ServiceProviderConfig`, `Schemas` and " +
+      "SCIM 2.0 (RFC 7644, ADR-0575, ADR-0580): `Users`, `Users/{id}`, `Groups`, `Groups/{id}`, `ServiceProviderConfig`, `Schemas` and " +
       "`ResourceTypes`, answering `application/scim+json` and RFC 7644 error bodies. Authenticated by " +
       "the company's SCIM token as `Authorization: Bearer`, which the interceptor checks itself because " +
       "the gateway would read it as a JWT; the token names its company, so one base URL serves every " +

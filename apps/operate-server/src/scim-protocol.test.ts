@@ -29,6 +29,7 @@ const member = (over: Partial<ScimMember> = {}): ScimMember => ({
   externalId: "ext-1",
   givenName: "Ada",
   familyName: "Lovelace",
+  groupRoles: [],
   linked: true,
   createdAt: "2026-01-01T00:00:00.000Z",
   lastModified: "2026-01-02T00:00:00.000Z",

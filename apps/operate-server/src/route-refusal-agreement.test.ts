@@ -27,6 +27,7 @@ import { INDUSTRY_PACK_ROUTE_REFUSALS } from "./industry-pack-routes.js";
 import { BILLING_SUMMARY_REFUSALS } from "./module-billing.js";
 import { RECORD_QUERY_ROUTE_REFUSALS } from "./record-query-routes.js";
 import { REFUSAL_EXPLANATION_REFUSALS } from "./refusal-explanation-route.js";
+import { SCIM_GROUP_READ_ROUTE_REFUSALS, SCIM_GROUP_ROLE_ROUTE_REFUSALS } from "./scim-admin-routes.js";
 
 // The API description has one component per refusal code, so two routes declaring one code with two
 // bodies make `buildOpenApiDocument` refuse the whole document (`declared_refusal_conflict`) — and
@@ -56,6 +57,8 @@ const DECLARATIONS: Readonly<Record<string, readonly OpenApiRouteRefusal[]>> = {
   billExtraction: BILL_EXTRACTION_REFUSALS,
   reviewerNarrative: REVIEWER_NARRATIVE_REFUSALS,
   tenantNarrative: TENANT_NARRATIVE_REFUSALS,
+  scimGroupsRead: SCIM_GROUP_READ_ROUTE_REFUSALS,
+  scimGroupRoles: SCIM_GROUP_ROLE_ROUTE_REFUSALS,
   // The 422 is the wider of the two declarations, so it is the one read (ADR-0553).
   settingsUpdate: adminSettingsUpdateRefusals({ jurisdictionsChecked: true }),
 };
