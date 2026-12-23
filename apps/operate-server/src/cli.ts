@@ -2150,7 +2150,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--console-url" || arg.startsWith("--console-url=")) {
       const raw = takeValue(arg, next, "--console-url"); // Outbound integrations (ADR-0567)
-      let parsed: URL | null = null;
+      let parsed: URL | null;
       try {
         parsed = new URL(raw);
       } catch {

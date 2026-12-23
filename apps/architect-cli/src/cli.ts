@@ -40,6 +40,9 @@ export type ParseResult =
   | { readonly ok: true; readonly command: ParsedCommand }
   | { readonly ok: false; readonly error: ParseError };
 
+/** The flags that configure chat's file tools, and so mean nothing to any other subcommand. */
+export const CHAT_ONLY_FILE_FLAGS = ["file-root", "allow-file-read", "allow-file-write"] as const;
+
 export function parseArgs(argv: readonly string[]): ParseResult {
   const args = argv.slice(2);
   const positional: string[] = [];
@@ -84,6 +87,22 @@ export function parseArgs(argv: readonly string[]): ParseResult {
       ok: false,
       error: { kind: "parse_error", message: `unknown subcommand: ${subcommandRaw}` },
     };
+  }
+  // The file-tool flags belong to `chat` alone, the one subcommand with file tools (ADR-0436). There a
+  // `--file-root` with no file tool enabled is already refused; on any other subcommand it was
+  // ignored in silence, so `crossengin validate --file-root /` read, in the invocation, as a
+  // confinement in force when nothing was confined (ADR-0586).
+  if (subcommandRaw !== "chat") {
+    const misplaced = CHAT_ONLY_FILE_FLAGS.filter((f) => flags.has(f));
+    if (misplaced.length > 0) {
+      return {
+        ok: false,
+        error: {
+          kind: "parse_error",
+          message: `${misplaced.map((f) => `--${f}`).join(", ")} ${misplaced.length === 1 ? "applies" : "apply"} only to chat, which has file tools; ${subcommandRaw} has none, so drop ${misplaced.length === 1 ? "it" : "them"}`,
+        },
+      };
+    }
   }
   const formatRaw = flags.get("format");
   let format: OutputFormat = "human";

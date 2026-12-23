@@ -6,6 +6,7 @@ import {
   readReceivedEinvoiceUpload,
   receivedBillFields,
   receivedDocumentRefusal,
+  receivedFinerThanCurrencyRefusal,
   receivedEinvoiceKey,
   RECEIVED_EINVOICE_REFUSALS,
   type ExtraGatewayRoute,
@@ -164,6 +165,7 @@ export const RECEIVED_EINVOICE_SUBMIT_REFUSALS: readonly OpenApiRouteRefusal[] =
   RECEIVED_EINVOICE_REFUSALS.buyerMismatch,
   RECEIVED_EINVOICE_REFUSALS.integrityFailed,
   RECEIVED_EINVOICE_REFUSALS.creditNoteUnsupported,
+  RECEIVED_EINVOICE_REFUSALS.finerThanCurrency,
   RECEIVED_EINVOICE_REFUSALS.duplicate,
   RECEIVED_EINVOICE_REFUSALS.unavailable,
 ];
@@ -225,6 +227,11 @@ export function buildReceivedEinvoiceRoutes(
     }
     const buyerRefusal = checkReceivedBuyer(doc, settings);
     if (buyerRefusal !== null) return fromRefusal(buyerRefusal);
+    // A figure finer than the currency is refused by name here, naming every one, before anything is
+    // read or written (ADR-0586) — rather than by the bill's own create inside the unit, which names
+    // only the first and only after the duplicate read and the vendor's choice.
+    const finerRefusal = receivedFinerThanCurrencyRefusal(doc);
+    if (finerRefusal !== null) return fromRefusal(finerRefusal);
     const key = receivedEinvoiceKey(doc);
     const duplicate = (billId: string, receivedId: string): HandlerOutput =>
       refuse(409, "received_einvoice_duplicate", `this supplier's ${doc.documentType.replace("_", " ")} ${doc.number} was already recorded as a bill`, {

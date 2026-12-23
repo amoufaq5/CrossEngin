@@ -281,7 +281,7 @@ import {
   surveySensitiveFields,
   type SensitiveFieldDeclaration,
 } from "./sensitive-field-policy.js";
-import { formatAdminGrant } from "./admin-grant.js";
+import { formatAdminGrant, formatPackAdminGrant } from "./admin-grant.js";
 import { formatTenantManifestSurvey, servedFromOf, surveyTenantManifest } from "./tenant-manifest-survey.js";
 import { readFlagJsonFile } from "./flag-json-file.js";
 import { formatModuleBillingSurvey } from "./module-billing.js";
@@ -983,6 +983,7 @@ import {
 import {
   buildTenantJobSource,
   companyJobClaimLimits,
+  formatConfinedJobClaimLine,
   formatJobClaimLimits,
   formatPackJobCoverage,
   reportDesignJobs,
@@ -2918,6 +2919,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       platformVersion: options.marketplacePlatformVersion,
       deploymentRegion: deploymentRegion.success ? deploymentRegion.data : null,
     };
+    // Said whenever the marketplace mounts (ADR-0586): the install grant is `--pack-admin-role`,
+    // and like the settings grant it had no boot line, so the first signal of who holds it was a 403.
+    const packGrant = formatPackAdminGrant({ packAdminRoles: options.packAdminRoles, manifestRoleNames });
+    if (packGrant.level === "warn") console.warn(packGrant.message);
+    else console.info(packGrant.message);
     console.log(
       formatMarketplaceTenantFacts(
         { ...tenantFacts, residencyConfigured: options.residencyFile !== null || options.residencyStore },
@@ -7951,13 +7957,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // rather than by counting rows, because an empty queue and an invisible one both count 0.
     const queueVisibility = await probeJobQueueVisibility(conn);
     if (queueVisibility.visibility === "confined_by_rls") {
-      console.log(
-        `[jobs] row-level security confines '${queueVisibility.role}' on meta.job_runs, so the job ` +
-          "worker claims one tenant at a time under each tenant's own context, each inside its own savepoint" +
-          " in one transaction per poll; a tenant whose claim raises is rolled back and named, and the" +
-          " others are still claimed. A suspended, archived or pending_deletion tenant is still claimed," +
-          " and its runs are refused by the writer, not left pending",
-      );
+      console.log(formatConfinedJobClaimLine(queueVisibility.role));
     } else if (queueVisibility.visibility !== "visible") {
       console.warn(`[jobs] job queue: ${queueVisibility.detail}`);
     }

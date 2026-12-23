@@ -34,7 +34,7 @@ export const receivedEinvoice: TranslationOf<typeof en> = {
   "receivedEinvoice.outcomeNotApplicable": "لا ينطبق",
   "receivedEinvoice.outcomeNotChecked": "لم يُفحص",
   "receivedEinvoice.adjusts": "يعدّل هذا المستند الفاتورة {v0}.",
-  "receivedEinvoice.finerThanCurrency": "مبالغ بكسور أدق مما تسمح به العملة، وترفضها فاتورة المشتريات: {v0}",
+  "receivedEinvoice.finerThanCurrency": "مبالغ بكسور أدق مما تُدفع به العملة، ولا تقرّبها فاتورة المشتريات بعيدًا عن الأصل الموقّع: {v0}. سجّل هذه الفاتورة يدويًا بالمبالغ المدفوعة.",
   "receivedEinvoice.vendorMatched": "المورّد {v0} يحمل الرقم الضريبي لهذا المورّد.",
   "receivedEinvoice.vendorAmbiguous": "يطابق هذا المورّدَ {v0} من المورّدين؛ اختر واحدًا.",
   "receivedEinvoice.vendorNew": "لا يحمل أي مورّد الرقم الضريبي لهذا المورّد ({v0}، {v1}). أضف المورّد أولًا ثم اختره.",

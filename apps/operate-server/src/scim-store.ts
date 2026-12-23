@@ -123,7 +123,10 @@ function pgCode(err: unknown): string | null {
 }
 
 function constraintOf(err: unknown): string {
-  return typeof err === "object" && err !== null ? String((err as { constraint?: unknown }).constraint ?? "") : "";
+  if (typeof err !== "object" || err === null) return "";
+  const constraint = (err as { constraint?: unknown }).constraint;
+  // node-postgres sets `constraint` to the constraint's name, a string; anything else names none.
+  return typeof constraint === "string" ? constraint : "";
 }
 
 /**
@@ -140,7 +143,13 @@ function textArray(value: unknown): readonly string[] {
 }
 
 function nullableText(value: unknown): string | null {
-  return value === null || value === undefined ? null : String(value);
+  if (value === null || value === undefined) return null;
+  // Text columns come back as strings; a Date (timestamptz) or a number is rendered as itself, and an
+  // object — which no column this reads holds — as JSON rather than "[object Object]".
+  if (typeof value === "string") return value;
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === "number" || typeof value === "bigint" || typeof value === "boolean") return String(value);
+  return JSON.stringify(value);
 }
 
 /** The later of the instants that can move a member's SCIM view, so `meta.lastModified` moves with it. */
@@ -453,7 +462,7 @@ export class PostgresScimStore {
       await this.writeLink(tx, tenantId, created.user.id, desired);
       return { userId: created.user.id, activated: desired.active };
     }
-    let activated = false;
+    let activated: boolean;
     if (plan.grantRole !== null) {
       await this.userStore.grantMembershipWithin(tx, {
         userId: plan.userId,

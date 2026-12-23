@@ -9,6 +9,8 @@ import {
   type ManifestJobSurvey,
 } from "@crossengin/jobs";
 import type { Manifest } from "@crossengin/kernel/manifest";
+import { TENANT_LIFECYCLE_STATES } from "@crossengin/tenant-lifecycle";
+import { JOB_CLAIM_EXCLUDED_TENANT_STATUSES } from "@crossengin/workflow-runtime-pg";
 
 import { IndustryPackUnservable, type IndustryPackCatalog, type IndustryPackStatus, type TenantServing } from "./industry-packs.js";
 
@@ -602,6 +604,32 @@ export function companyJobClaimLimits(
   const byId = new Map<string, JobDeclaration>(registered);
   if (answer !== null && answer.kind === "served") for (const job of answer.jobs) byId.set(job.id, job);
   return jobClaimLimits(byId.values());
+}
+
+/**
+ * The `[jobs]` line for a worker confined by row-level security on `meta.job_runs` (ADR-0440).
+ *
+ * The statuses it names are **derived** from the claim's own exclusion set rather than written out,
+ * because ADR-0440 recorded the hand-written clause going wrong once ("non-deleted tenant", while the
+ * claim's behaviour had moved on) and ADR-0586 measured that every tenant status but `deleted` is
+ * visited: a status added to the lifecycle, or removed from the claim, now changes the sentence.
+ */
+export function formatConfinedJobClaimLine(role: string): string {
+  const excluded: readonly string[] = JOB_CLAIM_EXCLUDED_TENANT_STATUSES;
+  const claimedInactive = TENANT_LIFECYCLE_STATES.filter((s) => s !== "active" && !excluded.includes(s));
+  const list =
+    claimedInactive.length <= 1
+      ? claimedInactive.join("")
+      : `${claimedInactive.slice(0, -1).join(", ")} or ${claimedInactive[claimedInactive.length - 1]!}`;
+  return (
+    `[jobs] row-level security confines '${role}' on meta.job_runs, so the job worker claims one tenant` +
+    " at a time under each tenant's own context, each inside its own savepoint in one transaction per" +
+    " poll; a tenant whose claim raises is rolled back and named, and the others are still claimed." +
+    (claimedInactive.length > 0
+      ? ` A ${list} tenant is still claimed, and its runs are refused by the writer, not left pending;`
+      : "") +
+    ` a ${excluded.join(" or ")} tenant is not visited, because its queue was erased with it`
+  );
 }
 
 /** The boot line naming what the claim enforces for the registered declarations, said either way. */

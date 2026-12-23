@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatAdminGrant } from "./admin-grant.js";
+import { formatAdminGrant, formatPackAdminGrant } from "./admin-grant.js";
 
 const SEVEN_PACK_ROLES = new Set(["erp_admin", "hr_manager", "ap_clerk", "erp_viewer"]);
 
@@ -99,5 +99,26 @@ describe("formatAdminGrant", () => {
     // tenant can still reach the page, and therefore why a 403 here is a dead end rather than a
     // billing problem.
     expect(line).toMatch(/subscription gate/);
+  });
+});
+
+describe("formatPackAdminGrant (ADR-0586)", () => {
+  it("names the granted roles and the flag, and marks an undeclared role without flagging it", () => {
+    const line = formatPackAdminGrant({ packAdminRoles: ["erp_admin", "platform_admin", "erp_admin"], manifestRoleNames: new Set(["erp_admin"]) });
+    expect(line.level).toBe("info");
+    expect(line.message).toContain("/v1/admin/packs is granted to erp_admin, platform_admin (--pack-admin-role)");
+    expect(line.message).toContain("platform_admin is not declared by this manifest, which is legitimate");
+    expect(line.message).toContain("Fail-closed");
+  });
+
+  it("says every role is declared when every one is", () => {
+    const line = formatPackAdminGrant({ packAdminRoles: ["erp_admin"], manifestRoleNames: new Set(["erp_admin"]) });
+    expect(line.message).toContain("every one a role this manifest declares");
+  });
+
+  it("warns when no role is granted, naming the flag", () => {
+    const line = formatPackAdminGrant({ packAdminRoles: [], manifestRoleNames: new Set(["erp_admin"]) });
+    expect(line.level).toBe("warn");
+    expect(line.message).toContain("--pack-admin-role");
   });
 });

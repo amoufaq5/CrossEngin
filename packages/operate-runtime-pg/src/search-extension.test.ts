@@ -309,6 +309,28 @@ describe("an unreachable database names no remedy it cannot fix", () => {
     expect(block).not.toContain("superuser");
   });
 
+  // ADR-0444 recorded that a TLS hostname mismatch printed "[search] unaccent: REFUSED … CREATE
+  // EXTENSION", a false remedy, with the real cause only in the parentheses of the fatal that
+  // followed. ADR-0472's SQLSTATE rule closed it; ADR-0586 measured it live and fences it here with the
+  // errors node's TLS layer really raises, none of which carries a SQLSTATE.
+  it("files a TLS failure (hostname mismatch, untrusted certificate) as unreachable, naming the TLS cause and no CREATE", async () => {
+    for (const [code, message] of [
+      ["ERR_TLS_CERT_ALTNAME_INVALID", "Hostname/IP does not match certificate's altnames: Host: 127.0.0.1. is not cert's CN: wrong.example"],
+      ["DEPTH_ZERO_SELF_SIGNED_CERT", "self-signed certificate"],
+      ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "unable to verify the first certificate"],
+    ] as const) {
+      const { conn, sql } = mockConn({ probeThrows: Object.assign(new Error(message), { code }) });
+      const result = await ensureSearchExtension(conn, TABLE);
+      expect(result.outcome, code).toBe("unreachable");
+      expect(sql.some((s) => s.includes("CREATE")), code).toBe(false);
+      const block = searchExtensionLine(result, "pg");
+      expect(block.split("\n"), code).toHaveLength(1);
+      expect(block, code).toContain(message);
+      expect(block, code).not.toContain("REFUSED");
+      expect(block, code).not.toContain("CREATE EXTENSION");
+    }
+  });
+
   it("files a CREATE that lost its connection as unreachable, not refused", async () => {
     const { conn } = mockConn({ extensionInstalled: false, createThrows: pgError("57P01", "terminating connection") });
     const result = await ensureSearchExtension(conn, TABLE);
