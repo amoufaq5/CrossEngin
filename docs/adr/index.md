@@ -1,10 +1,10 @@
 # ADR index
 
-573 records. Generated from the ADR files themselves — regenerate rather than
+584 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 494  **Proposed:** 79
+- **Accepted:** 505  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -585,3 +585,14 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0577](0577-a-supplier-e-invoice-becomes-a-draft-bill.md) | A supplier's e-invoice becomes a draft bill | — | Accepted | 2026-12-23 |
 | [0578](0578-a-person-builds-and-saves-a-report.md) | A person builds and saves a report | — | Accepted | 2026-12-23 |
 | [0579](0579-push-notifications-to-the-installed-console.md) | Notices reach the installed console as push notifications, without Firebase | — | Accepted | 2026-12-23 |
+| [0580](0580-scim-groups-map-to-roles.md) | SCIM groups map to roles | — | Accepted | 2026-12-23 |
+| [0581](0581-saml-encrypted-assertions-and-single-logout.md) | SAML encrypted assertions and Single Logout | — | Accepted | 2026-12-23 |
+| [0582](0582-saved-reports-run-on-a-schedule.md) | Saved reports run on a schedule | — | Accepted | 2026-12-23 |
+| [0583](0583-phone-confirmation-by-call-and-push-per-kind.md) | A phone can be confirmed by a call, and push is chosen per kind of notice | — | Accepted | 2026-12-23 |
+| [0584](0584-file-uploads-and-deletion-requests-in-the-console.md) | File uploads on records, and the deletion-request page, in the console | — | Accepted | 2026-12-23 |
+| [0585](0585-import-from-json-lines-and-excel.md) | Import from JSON Lines and Excel, beside CSV | — | Accepted | 2026-12-23 |
+| [0586](0586-small-open-items-eta-precision-boot-lines-file-root-pack-grant-lint.md) | Small open items — ETA precision, two boot lines, `--file-root`, the pack grant, lint | — | Accepted | 2026-12-23 |
+| [0587](0587-a-company-sends-from-its-own-email-domain-and-sms-number.md) | A company sends from its own email domain and SMS number | — | Accepted | 2026-12-23 |
+| [0588](0588-off-host-backup-copy-and-migration-upgrade-test.md) | An off-host copy of every backup, and a migration upgrade test | — | Accepted | 2026-12-23 |
+| [0589](0589-saml-security-review.md) | An independent security review of SAML sign-in and logout | — | Accepted | 2026-12-23 |
+| [0590](0590-oidc-sign-in-confers-tenant-authority-only.md) | An OIDC sign-in confers tenant authority only | — | Accepted | 2026-12-23 |

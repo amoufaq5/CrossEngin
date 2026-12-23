@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**91 packages + 3 apps, 171 meta-schema tables, 32,500 tests**, all green, no
+**91 packages + 3 apps, 178 meta-schema tables, 33,229 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (92 of the 93
@@ -14029,7 +14029,8 @@ three make the rest honest, cheap or verifiable.
    computes and nothing calls.
 9. **OIDC is served since ADR-0490** (authorization code + PKCE, per-tenant providers, exchanged for
    this deployment's own session; no just-in-time provisioning). **SAML sign-in (ADR-0576) and SCIM
-   provisioning (ADR-0575) are served since; SCIM groups and SAML encrypted assertions are not**;
+   provisioning (ADR-0575) are served since, SCIM groups since ADR-0580 and SAML encrypted assertions
+   and Single Logout since ADR-0581**;
    the entry below predates that. **SAML, OIDC and SCIM are contracts-only**: `@crossengin/sso` has zero importers, no runtime or
    pg sibling, five tables declared `unbuilt_subsystem`, and the gateway's auth schemes do not
    include `saml` or `oidc`, so there is no pipeline position for one. Normally a procurement gate.
@@ -14236,7 +14237,8 @@ three make the rest honest, cheap or verifiable.
     All three lines are boot-only; a tenant's own manifest would need them on `onSurvey`.
 13. **Data onboarding is contracts-only** — **partly closed by ADR-0497**: CSV import exists behind
     `--record-import` (a mapping, a per-row dry run, then the person's own creates), and
-    `@crossengin/migration` has its first importer (`csv.ts`). The rest of this entry predates it:
+    `@crossengin/migration` has its first importer (`csv.ts`); JSON Lines and Excel joined it in
+    ADR-0585. The rest of this entry predates it:
     `@crossengin/migration`, zero importers, 18 callerless
     exports, no parser for any of its 12 declared source kinds. In practice this decides whether
     the product can be sold to anyone who is not greenfield.
@@ -14257,7 +14259,10 @@ three make the rest honest, cheap or verifiable.
 14. **14 of 18 notification providers have no client, and credentials are one platform-wide set.**
     Independently of the missing clients, `delivery-senders-env.ts` reads flat process-wide names
     with **no tenant parameter anywhere in resolution**, so every tenant's mail leaves one domain
-    and every SMS one number — a commercial blocker on its own.
+    and every SMS one number — a commercial blocker on its own. **ADR-0587 closed that half**:
+    `--message-senders` lets a company send email from its own verified domain in the platform's SES
+    account and texts from an assigned platform number or its own Twilio subaccount; a company that
+    chose its own is never sent from the platform's instead.
     **The live half was an operator trap, closed by ADR-0416, and the entry's remedy is upstream of
     where it points.** Filling SES and Twilio printed `[notify] channels: in_app, email, sms` —
     `deploy/README.md`'s own success check — and nothing was ever sent, because the one `INSERT` into
@@ -14905,6 +14910,8 @@ land with or before it.
     the `adminRoles: new Set(["erp_admin"])` literal inside `node.ts`'s
     `options.packCatalogFile !== null` block). This register's own anchor-by-heading lesson, paid
     three times on one citation.
+    **The marketplace half already had a flag** (`--pack-admin-role`), which this entry missed;
+    ADR-0586 gave it a boot line. The rest of this paragraph is history.
     What remains is the **marketplace** half — that literal, which hardcodes the same value
     with no flag and is **latent** (`--pack-catalog` appears 0 times in all three compose files and
     is refused under `--store memory`). It is deliberately not folded into `--admin-role`: the
@@ -17503,7 +17510,79 @@ token, the SAML SP details, a report preview and save, the push key, a DTD in a 
 the interview fields, the integrations list). Each slice's deeper flows were verified live by that slice
 before the merge and are in its ADR. Open (in the ADRs): voice confirmation for numbers that cannot
 receive texts, SCIM groups, SAML encrypted assertions and Single Logout, ETA amounts finer than two
-places, report SQL pushdown and scheduling, and push on the per-kind preferences grid.
+places, report SQL pushdown and scheduling, and push on the per-kind preferences grid. All of those
+but report SQL pushdown were closed by the next batch (ADR-0580 – ADR-0590).
+
+**The remaining ERP and CRM items: eleven ERP slices and five CRM slices (ERP ADR-0580 – ADR-0590,
+CRM ADR-0017 – ADR-0021).** Built in parallel worktrees from main `4935fc0e` and merged by hand;
+every slice was verified live by its own agent before the merge.
+
+- **ADR-0580, SCIM groups map to roles.** `/scim/v2/Groups` is served (Entra and Okta PATCH shapes),
+  groups and members are stored as pushed, and a group grants a role only once a company
+  administrator maps it to one; never a platform role. Three tables plus `scim_users.group_roles`.
+- **ADR-0581, SAML encrypted assertions and Single Logout.** RSA-OAEP key transport with AES-GCM or
+  AES-256-CBC content, decoded so the error and timing do not say which half failed; the Response
+  signature is checked over the ciphertext before decryption. SP- and IdP-initiated logout, signed
+  with the per-tenant SP key sealed under `SAML_SSO_SECRET` (environment only).
+- **ADR-0582, saved reports on a schedule.** `--report-schedules` (on in the compose): one schedule per
+  report, its owner's, daily/weekly/monthly at a local time; a run is the owner's with the owner's roles
+  as they are then, a refused run sends nothing to anybody else, and each recipient sees only what
+  their own roles allow. Three tables; `--report-run-retention-days`, `--report-schedule-tick-ms`.
+- **ADR-0583, a phone confirmed by a call, and push per kind.** `POST /v1/account/phone/code`
+  `{channel: "sms" | "voice"}` reads the same code out in the person's language
+  (`phone_voice_not_configured` without a voice sender); Web Push joins the per-kind preferences grid,
+  and a drain retry reads current preferences.
+- **ADR-0584, uploads and deletion requests in the console.** A `file` field is an upload control
+  (hash, presign, `PUT` straight to storage, complete) with a presigned download at click time
+  (`OPERATE_WEB_FILE_STORAGE_ORIGIN` for the CSP); `/platform/deletion-requests` submits, verifies and
+  rejects Article 17 requests.
+- **ADR-0585, JSON Lines and Excel import** beside CSV: a strict line parser (duplicate keys refused,
+  numbers kept as written), and an `.xlsx` reader over the ZIP and `@crossengin/xml` with entity and
+  size limits; `import_file_unreadable` names the line or cell. The secret rule now reads inside ZIP
+  entries.
+- **ADR-0586, small items.** A received e-invoice finer than its currency is refused by name
+  (`received_einvoice_finer_than_currency`), not rounded; the `[search]`/`[jobs]` boot-line fixes are
+  fenced; `--file-root` is refused on non-chat commands; `--pack-admin-role` gets a boot line; four
+  lint fixes.
+- **ADR-0587, a company's own email domain and SMS sender.** `--message-senders` with
+  `MESSAGE_SENDER_SECRET`: Settings → Email and SMS sender verifies a domain in the platform's SES
+  account (DKIM CNAMEs shown; three refusals keep the shared account safe) or takes an assigned
+  platform number or the company's own Twilio subaccount (token sealed). A company that chose its own
+  sender is never sent from the platform's instead: its mail fails `tenant_sender_unverified` or
+  `tenant_sender_unusable`. One table, `meta.tenant_message_senders`.
+- **ADR-0588, off-host backups and a migration upgrade test.** With `BACKUP_S3_*` set the backup
+  service copies each verified dump to an S3-compatible bucket (optionally age-encrypted to a public
+  key), reads it back and compares digests, prunes only its own keys, and turns unhealthy on a failed
+  copy. `deploy/ci-migration-upgrade.sh` applies the base ref's catalog with its own CLI, seeds rows,
+  applies the current one and requires convergence; it is a fourth CI job. The backup image was not
+  built here and no real bucket was tried.
+- **ADR-0589, an independent review of SAML.** High: a SAML sign-in carrying a platform-authority
+  role is refused (`platform_authority_not_federated`). Low: the XML parser refuses illegal characters
+  and forbidden namespace declarations.
+- **ADR-0590, the same refusal for OIDC**, which the review found unchecked there: an identity
+  provider can confer tenant authority only; the platform operator signs in with a password.
+
+**CRM (`amoufaq5/-crm-pharma-`, branch `claude/erp-integration-discovery-ahsk0s`)**: cost history and
+rates (0019), the ERP contact mirror and doctor list (0017), count approval and the licence register
+(0018, with a fix at the merge: a promotional write-off now carries the lot fields the ERP's tracking
+rules require), offline places and pharmacy screens (0020), and EFPIA disclosure with a service-token
+gate (0021). The full CRM suite passed against Postgres (4,119 tests; the two SMTP connect-timeout
+tests that always fail in this sandbox excepted).
+
+**Verified after the merge**: the full sweep green (build, typecheck and **33,229** tests across 93
+members). Live on PG 16 in compose order (`crossengin apply` 1,127 statements; the app role holds DML
+on 152 of 178 tables; the eraser holds DELETE on 124, matching the erasure's 124 tables;
+`document-indexes` 69 of 69), the API as `crossengin_app` with the shipped compose command plus
+`--scim`, `--saml-sso` and `--message-senders`, 25 of 25 checks: SCIM settings, a token, a group pushed
+by the provider and mapped to a role (a platform role refused); a saved report scheduled weekly in
+Asia/Dubai for another person, run now and delivered, an unknown zone refused, the schedule unreadable
+to a non-owner; the message-sender settings read, a domain claim refused
+`platform_email_not_configured` with no SES configured, a viewer refused; a voice code refused
+`phone_voice_not_configured` and an unknown channel 400; the SAML SP details; and an API description of
+395 paths. Not verified here: `--file-routes` (no bucket), the backup image, and any real identity
+provider, SES or Twilio account. Open (in the ADRs): report SQL pushdown, SCIM group nesting, an
+encrypted copy written to disk before an off-host upload, and the migration test seeding only five
+tables.
 
 ### Demoted, with the measurement that demoted them
 
@@ -17528,7 +17607,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 573 records; 494 Accepted, 79 Proposed (the
+title or status change cannot drift. 584 records; 505 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 
