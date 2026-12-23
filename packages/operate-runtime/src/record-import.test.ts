@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import { buildIncomingRequest, type HandlerOutput } from "@crossengin/api-gateway-runtime";
 import type { RoleName } from "@crossengin/auth";
@@ -23,6 +27,16 @@ import {
   type RecordImportOptions,
 } from "./record-import.js";
 import { InMemoryEntityStore } from "./store.js";
+
+/** A workbook LibreOffice wrote, kept with the reader that owns it (ADR-0585). */
+const XLSX_FIXTURE = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "migration",
+  "test-fixtures",
+  "libreoffice-two-sheets.xlsx",
+);
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const PERSON = "00000000-0000-4000-8000-0000000000aa";
@@ -158,6 +172,7 @@ describe("the import routes are registered only when asked for", () => {
       "import_request_invalid",
       "import_entity_unknown",
       "csv_unreadable",
+      "import_file_unreadable",
       "principal_names_no_person",
       "request_cost_ceiling",
       "ai_unavailable",
@@ -221,6 +236,8 @@ describe("analyze", () => {
     expect(out).toMatchObject({ status: 422, body: { error: "csv_unreadable", reason: "row_width_mismatch", rowNumber: 2 } });
     const xlsx = await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", csv: "PK\u0003\u0004xx" });
     expect(xlsx.body["reason"]).toBe("xlsx_not_supported");
+    // A workbook sent as CSV is pointed at the format that reads it, not at "export as CSV".
+    expect(xlsx.body["detail"]).toContain("format xlsx");
   });
 
   it("refuses a malformed request body", async () => {
@@ -228,6 +245,117 @@ describe("analyze", () => {
     expect((await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor" })).status).toBe(400);
     expect((await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", csv: "a", extra: 1 })).status).toBe(400);
     expect((await call(RECORD_IMPORT_OPERATION_IDS.analyze, null)).status).toBe(400);
+    for (const body of [
+      { entity: "Vendor", csv: "a", format: "csv", content: "a" },
+      { entity: "Vendor", format: "xls", content: "a" },
+      { entity: "Vendor", format: "jsonl" },
+      { entity: "Vendor", format: "xlsx", content: "not base64!" },
+      { entity: "Vendor", format: "jsonl", content: '{"a":"1"}', sheet: "Sheet1" },
+      { entity: "Vendor", format: "xlsx", content: "x".repeat(6_000_000) },
+    ]) {
+      const out = await call(RECORD_IMPORT_OPERATION_IDS.analyze, body);
+      expect(out.status, JSON.stringify(body).slice(0, 80)).toBe(400);
+      expect(out.body["error"]).toBe("import_request_invalid");
+    }
+  });
+});
+
+describe("JSON Lines and Excel files (ADR-0585)", () => {
+  const MAPPING = {
+    "Vendor Name": "name",
+    "Tax ID": "tax_id",
+    Email: "contact_email",
+    Status: "status",
+    Preferred: "is_preferred",
+    Terms: "payment_terms_days",
+    Currency: "currency_id",
+    Notes: null,
+  };
+  const VENDORS_JSONL = [
+    '{"Vendor Name":"Acme","Tax ID":"TX-1","Email":"ap@acme.test","Status":"Active","Preferred":"yes","Terms":30,"Currency":"USD","Notes":"note, with comma"}',
+    '{"Vendor Name":"Beta","Tax ID":"TX-2","Email":"ap@beta.test","Status":"on_hold","Preferred":false,"Terms":45,"Currency":"EUR","Notes":null}',
+  ].join("\n");
+
+  it("reads a JSON Lines file into the same mapping and preview as CSV, and the same idempotency keys", async () => {
+    const { call } = await harness();
+    const analysis = await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", format: "jsonl", content: VENDORS_JSONL });
+    expect(analysis.status).toBe(200);
+    expect(analysis.body["format"]).toBe("jsonl");
+    expect(analysis.body["rowCount"]).toBe(2);
+    expect(analysis.body["sheets"]).toBeUndefined();
+    const fromJsonl = await call(RECORD_IMPORT_OPERATION_IDS.preview, {
+      entity: "Vendor",
+      format: "jsonl",
+      content: VENDORS_JSONL,
+      mapping: MAPPING,
+    });
+    const jsonlRows = fromJsonl.body["rows"] as PreviewRow[];
+    expect(jsonlRows.map((r) => [r.rowNumber, r.ok])).toEqual([
+      [1, true],
+      [2, true],
+    ]);
+    const fromCsv = await call(RECORD_IMPORT_OPERATION_IDS.preview, { entity: "Vendor", csv: VENDORS_CSV, mapping: MAPPING });
+    const csvFirst = (fromCsv.body["rows"] as PreviewRow[])[0] as Extract<PreviewRow, { ok: true }>;
+    const jsonlFirst = jsonlRows[0] as Extract<PreviewRow, { ok: true }>;
+    // One row, two formats: one body and one key, so importing the CSV after the JSON Lines file replays it.
+    expect(jsonlFirst.body).toEqual(csvFirst.body);
+    expect(jsonlFirst.idempotencyKey).toBe(csvFirst.idempotencyKey);
+    expect((jsonlRows[1] as Extract<PreviewRow, { ok: true }>).body["is_preferred"]).toBe(false);
+  });
+
+  it("names an unreadable JSON Lines file with its format, reason and line", async () => {
+    const { call } = await harness();
+    const out = await call(RECORD_IMPORT_OPERATION_IDS.analyze, {
+      entity: "Vendor",
+      format: "jsonl",
+      content: '{"Vendor Name":"A"}\n["not","an","object"]\n',
+    });
+    expect(out).toMatchObject({
+      status: 422,
+      body: { error: "import_file_unreadable", format: "jsonl", reason: "line_not_object", rowNumber: 2 },
+    });
+    // The one sentence a page shows names the line to fix.
+    expect(out.body["detail"]).toMatch(/^line 2: /);
+    const array = await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", format: "jsonl", content: '[{"a":"1"}]' });
+    expect(array.body).toMatchObject({ reason: "json_array_not_lines" });
+  });
+
+  it("reads an Excel workbook sent as base64, listing its sheets and reading the one named", async () => {
+    const { call } = await harness();
+    const content = readFileSync(XLSX_FIXTURE).toString("base64");
+    const first = await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", format: "xlsx", content });
+    expect(first.status).toBe(200);
+    expect(first.body["sheet"]).toBe("Notes");
+    expect((first.body["sheets"] as { name: string }[]).map((s) => s.name)).toEqual(["Notes", "Accounts"]);
+    expect((first.body["limits"] as { maxBytes: number }).maxBytes).toBe(4_194_304);
+
+    const analysis = await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", format: "xlsx", content, sheet: "Accounts" });
+    expect(analysis.body["sheet"]).toBe("Accounts");
+    expect(analysis.body["rowCount"]).toBe(2);
+    const preview = await call(RECORD_IMPORT_OPERATION_IDS.preview, {
+      entity: "Vendor",
+      format: "xlsx",
+      content,
+      sheet: "Accounts",
+      mapping: { Name: "name", "Billing email": "contact_email", "Postal code": "tax_id" },
+    });
+    expect(preview.status).toBe(200);
+    const rows = preview.body["rows"] as PreviewRow[];
+    expect(rows.map((r) => [r.rowNumber, r.ok])).toEqual([
+      [2, true],
+      [3, true],
+    ]);
+    // The formula's calculated value, as the spreadsheet showed it.
+    expect((rows[1] as Extract<PreviewRow, { ok: true }>).body).toMatchObject({ name: "Beta Supplies", tax_id: "11600" });
+  });
+
+  it("names a sheet the workbook does not have, listing the ones it does", async () => {
+    const { call } = await harness();
+    const content = readFileSync(XLSX_FIXTURE).toString("base64");
+    const out = await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", format: "xlsx", content, sheet: "Missing" });
+    expect(out.status).toBe(422);
+    expect(out.body).toMatchObject({ error: "import_file_unreadable", format: "xlsx", reason: "sheet_unknown" });
+    expect((out.body["sheets"] as { name: string }[]).map((s) => s.name)).toEqual(["Notes", "Accounts"]);
   });
 });
 

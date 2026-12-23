@@ -5093,8 +5093,9 @@ Options:
                        carries a count and links to the review page. Needs --unusual-entries-role
                        and a Postgres store; default none
   --record-import      Mount POST /v1/meta/import/{analyze,suggest,preview}: read a CSV (comma-
-                       separated, up to 1 MiB and 2,000 rows; .xlsx is refused, export as CSV),
-                       propose a column-to-field mapping, and preview every row through the create
+                       separated, up to 1 MiB), a JSON Lines file (one object per line, up to 1 MiB)
+                       or an Excel .xlsx workbook (up to 4 MiB, sent base64; one sheet), each up to
+                       2,000 rows, propose a column-to-field mapping, and preview every row through the create
                        handler's own checks. Nothing is written: the console posts each row as the
                        signed-in person's own create. suggest asks the AI model about unmapped
                        columns when --ai-design has a provider, and answers 503 otherwise

@@ -1,7 +1,8 @@
 // The spreadsheet import (ADR-0497): three server steps that write nothing — analyze, suggest,
 // preview — and a commit that is this browser posting each previewed row as the signed-in person's
 // own create, one at a time, with the idempotency key the preview derived. The commit loop and the
-// error report are pure and tested beside this file.
+// error report are pure and tested beside this file. ADR-0585 added JSON Lines and Excel files: the
+// browser names the format from the file's extension and sends a workbook's bytes as base64.
 
 import { csvCell } from "@/lib/csv";
 import { ApiError } from "@/lib/request-failure";
@@ -27,8 +28,62 @@ export interface ImportField {
   readonly notImportable?: string;
 }
 
+/** The three file formats the server reads (ADR-0585). */
+export type ImportFormat = "csv" | "jsonl" | "xlsx";
+
+/** A file ready to send: its format, and its text, or for a workbook its bytes in base64. */
+export interface ImportFile {
+  readonly format: ImportFormat;
+  readonly content: string;
+  /** What the person picked, in bytes, shown beside the file name. */
+  readonly bytes: number;
+}
+
+export interface ImportSheet {
+  readonly name: string;
+  readonly kind: "worksheet" | "chartsheet" | "other";
+  readonly hidden: boolean;
+}
+
+/**
+ * The format a file is read as, from its extension, or `null` for a kind the server does not read.
+ * `.json` is read as JSON Lines because that is what most programs mean by an exported list of
+ * records one per line; a file holding one JSON array is refused by the server by name.
+ */
+export function importFormatOf(fileName: string): ImportFormat | null {
+  const ext = /\.([^.]+)$/.exec(fileName.toLowerCase())?.[1] ?? "";
+  if (ext === "csv" || ext === "txt") return "csv";
+  if (ext === "jsonl" || ext === "ndjson" || ext === "json") return "jsonl";
+  if (ext === "xlsx" || ext === "xlsm") return "xlsx";
+  return null;
+}
+
+/** Bytes as base64, in chunks small enough for `String.fromCharCode`'s argument limit. */
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+/** Reads a picked file into what the server is sent; `null` when its kind is not one the server reads. */
+export async function readImportFile(file: File): Promise<ImportFile | null> {
+  const format = importFormatOf(file.name);
+  if (format === null) return null;
+  if (format === "xlsx") {
+    return { format, content: bytesToBase64(new Uint8Array(await file.arrayBuffer())), bytes: file.size };
+  }
+  return { format, content: await file.text(), bytes: file.size };
+}
+
 export interface ImportAnalysis {
   readonly entity: string;
+  readonly format?: ImportFormat;
+  /** A workbook's sheets, and the one read. */
+  readonly sheets?: readonly ImportSheet[];
+  readonly sheet?: string;
   readonly createPath: string;
   readonly fileSha256: string;
   readonly rowCount: number;
@@ -82,16 +137,37 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   return JSON.parse(text) as T;
 }
 
-export function analyzeImport(entity: string, csv: string): Promise<ImportAnalysis> {
-  return postJson<ImportAnalysis>("analyze", { entity, csv });
+/** The body every step sends: the entity, the file, and for a workbook the sheet to read. */
+export function importRequestBody(
+  entity: string,
+  file: ImportFile,
+  sheet: string | null,
+  mapping?: ImportMapping,
+): Record<string, unknown> {
+  return {
+    entity,
+    format: file.format,
+    content: file.content,
+    ...(file.format === "xlsx" && sheet !== null ? { sheet } : {}),
+    ...(mapping !== undefined ? { mapping } : {}),
+  };
 }
 
-export function suggestImport(entity: string, csv: string, mapping: ImportMapping): Promise<ImportSuggestion> {
-  return postJson<ImportSuggestion>("suggest", { entity, csv, mapping });
+export function analyzeImport(entity: string, file: ImportFile, sheet: string | null): Promise<ImportAnalysis> {
+  return postJson<ImportAnalysis>("analyze", importRequestBody(entity, file, sheet));
 }
 
-export function previewImport(entity: string, csv: string, mapping: ImportMapping): Promise<ImportPreview> {
-  return postJson<ImportPreview>("preview", { entity, csv, mapping });
+export function suggestImport(entity: string, file: ImportFile, sheet: string | null, mapping: ImportMapping): Promise<ImportSuggestion> {
+  return postJson<ImportSuggestion>("suggest", importRequestBody(entity, file, sheet, mapping));
+}
+
+export function previewImport(entity: string, file: ImportFile, sheet: string | null, mapping: ImportMapping): Promise<ImportPreview> {
+  return postJson<ImportPreview>("preview", importRequestBody(entity, file, sheet, mapping));
+}
+
+/** The sheets a person may pick between: those holding cells, in the workbook's order. */
+export function pickableSheets(analysis: ImportAnalysis): readonly ImportSheet[] {
+  return (analysis.sheets ?? []).filter((s) => s.kind === "worksheet");
 }
 
 /** The mapping the analysis proposed, as the editable form the page holds. */

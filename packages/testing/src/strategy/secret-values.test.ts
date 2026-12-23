@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { deflateRawSync } from "node:zlib";
 
 import { describe, expect, it } from "vitest";
 
@@ -24,6 +25,7 @@ import {
   splitCatFileBatch,
   type SecretPatternKind,
   type TrackedFile,
+  zipTextEntries,
 } from "./secret-values.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
@@ -396,6 +398,55 @@ describe("reading the index", () => {
     }
   });
 
+  it("reads a ZIP archive's text entries, so a key in a spreadsheet cell is found, and leaves an unreadable one named", () => {
+    const entry = (name: string, text: string): Buffer[] => {
+      const body = deflateRawSync(Buffer.from(text));
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0);
+      local.writeUInt16LE(8, 8);
+      local.writeUInt32LE(body.length, 18);
+      local.writeUInt32LE(Buffer.byteLength(text), 22);
+      local.writeUInt16LE(Buffer.byteLength(name), 26);
+      return [local, Buffer.from(name), body];
+    };
+    const zip = (files: readonly [string, string][], method = 8): Buffer => {
+      const parts: Buffer[] = [];
+      const central: Buffer[] = [];
+      let offset = 0;
+      for (const [name, text] of files) {
+        const [local, n, body] = entry(name, text);
+        const c = Buffer.alloc(46);
+        c.writeUInt32LE(0x02014b50, 0);
+        c.writeUInt16LE(method, 10);
+        c.writeUInt32LE(body!.length, 20);
+        c.writeUInt32LE(Buffer.byteLength(text), 24);
+        c.writeUInt16LE(n!.length, 28);
+        c.writeUInt32LE(offset, 42);
+        central.push(c, n!);
+        parts.push(local!, n!, body!);
+        offset += local!.length + n!.length + body!.length;
+      }
+      const dir = Buffer.concat(central);
+      const end = Buffer.alloc(22);
+      end.writeUInt32LE(0x06054b50, 0);
+      end.writeUInt16LE(files.length, 10);
+      end.writeUInt32LE(dir.length, 12);
+      end.writeUInt32LE(offset, 16);
+      return Buffer.concat([...parts, dir, end]);
+    };
+    const key = `sk-ant-api03-${randomBytes(40).toString("base64url")}`;
+    const book = zip([["xl/sharedStrings.xml", `<sst><si><t>${key}</t></si></sst>`]]);
+    expect(zipTextEntries(book)?.map((e) => e.name)).toEqual(["xl/sharedStrings.xml"]);
+    const scan = scanForSecretValues(
+      (zipTextEntries(book) ?? []).map((e) => ({ path: `book.xlsx!/${e.name}`, text: e.text })),
+      { placeholderPrefix: PREFIX, placeholders: [] },
+    );
+    expect(scan.findings.map((f) => f.path)).toEqual(["book.xlsx!/xl/sharedStrings.xml"]);
+    // Another compression method, or a file that is not a ZIP at all, is not read and stays named.
+    expect(zipTextEntries(zip([["a.xml", "<a/>"]], 12))).toBeNull();
+    expect(zipTextEntries(Buffer.from([0, 1, 2, 3]))).toBeNull();
+  });
+
   it("lists a conflicted path once and skips a gitlink", () => {
     const sha = "a".repeat(40);
     const listing = [
@@ -434,6 +485,8 @@ describe("the real tracked tree", () => {
     expect(paths.has("deploy/.env.example")).toBe(true);
     expect(paths.has("deploy/docker-compose.yml")).toBe(true);
     expect(paths.has("packages/testing/src/strategy/ci.ts")).toBe(true);
+    // A tracked workbook is read through its entries (ADR-0585), not left unread as a binary.
+    expect(paths.has("packages/migration/test-fixtures/libreoffice-two-sheets.xlsx!/xl/sharedStrings.xml")).toBe(true);
     // deploy/.env.example's prefixed placeholders, its one declared placeholder and the compose
     // files' interpolations: if these stop being counted the assignment arm has stopped reading.
     // Floors below the measured 32 and 25, so removing one compose variable is not a red build.

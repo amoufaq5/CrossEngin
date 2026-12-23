@@ -914,9 +914,12 @@ last two because the surface is unbuilt:
 - **No database browser and no SQL.** A tenant's records are served by that tenant's own
   compiled gateway, under that tenant's field grants, classification and redaction. A
   platform-level reader would be a second path to the same rows with none of that applied.
-- **Spreadsheet import is CSV only, and there is still no bulk write route.** With
-  `--record-import` (passed by the shipped compose) the console's **Import** page reads a
-  comma-separated file (up to 1 MiB and 2,000 rows; an `.xlsx` workbook is refused — export the sheet as CSV), proposes which column goes
+- **Spreadsheet import reads CSV, JSON Lines and Excel, and there is still no bulk write route.**
+  With `--record-import` (passed by the shipped compose) the console's **Import** page reads a
+  comma-separated file or a JSON Lines file (one object per line, up to 1 MiB) or an `.xlsx`
+  workbook (up to 4 MiB, one sheet, which you pick; formulas are read as the values the spreadsheet
+  last calculated, so save it from a spreadsheet program first), up to 2,000 rows each; an old `.xls`
+  or a password-protected workbook is refused (ADR-0585). It proposes which column goes
   to which field, and previews every row through the create route's own checks before anything is
   written (ADR-0497). The rows are then written by **your own** `POST` per record, from the browser,
   each with an `Idempotency-Key` derived from the file and the row — so the hazards in

@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  bytesToBase64,
   commitRows,
   errorReportCsv,
+  importFormatOf,
+  importRequestBody,
   mappingOf,
+  pickableSheets,
   summarizeCommit,
   type ImportPreview,
   type PreviewRow,
@@ -126,3 +130,57 @@ describe("mappingOf", () => {
     ).toEqual({ A: "name", B: null });
   });
 });
+
+describe("the file formats (ADR-0585)", () => {
+  it("names the format from the extension, and refuses one the server does not read", () => {
+    expect(importFormatOf("vendors.CSV")).toBe("csv");
+    expect(importFormatOf("export.txt")).toBe("csv");
+    expect(importFormatOf("records.jsonl")).toBe("jsonl");
+    expect(importFormatOf("records.ndjson")).toBe("jsonl");
+    expect(importFormatOf("records.json")).toBe("jsonl");
+    expect(importFormatOf("Book1.xlsx")).toBe("xlsx");
+    expect(importFormatOf("Book1.xlsm")).toBe("xlsx");
+    for (const name of ["old.xls", "sheet.ods", "numbers.numbers", "noext"]) expect(importFormatOf(name), name).toBeNull();
+  });
+
+  it("encodes bytes as base64 the server decodes, across the chunk boundary", () => {
+    const bytes = new Uint8Array(0x8000 * 2 + 3).map((_, i) => i % 251);
+    expect(bytesToBase64(bytes)).toBe(Buffer.from(bytes).toString("base64"));
+    expect(bytesToBase64(new Uint8Array(0))).toBe("");
+  });
+
+  it("sends the sheet for a workbook only, and the mapping only when there is one", () => {
+    const xlsx = { format: "xlsx" as const, content: "UEsD", bytes: 3 };
+    expect(importRequestBody("Account", xlsx, "Accounts")).toEqual({ entity: "Account", format: "xlsx", content: "UEsD", sheet: "Accounts" });
+    expect(importRequestBody("Account", xlsx, null, { Name: "name" })).toEqual({
+      entity: "Account",
+      format: "xlsx",
+      content: "UEsD",
+      mapping: { Name: "name" },
+    });
+    const jsonl = { format: "jsonl" as const, content: '{"a":1}', bytes: 7 };
+    expect(importRequestBody("Account", jsonl, "Accounts")).toEqual({ entity: "Account", format: "jsonl", content: '{"a":1}' });
+  });
+
+  it("offers only the sheets that hold cells", () => {
+    const sheets = [
+      { name: "Notes", kind: "worksheet" as const, hidden: false },
+      { name: "Chart", kind: "chartsheet" as const, hidden: false },
+      { name: "Accounts", kind: "worksheet" as const, hidden: true },
+    ];
+    expect(pickableSheets({ ...PREVIEW_ANALYSIS, sheets }).map((s) => s.name)).toEqual(["Notes", "Accounts"]);
+    expect(pickableSheets(PREVIEW_ANALYSIS)).toEqual([]);
+  });
+});
+
+const PREVIEW_ANALYSIS = {
+  entity: "Account",
+  createPath: "/v1/accounts",
+  fileSha256: "x",
+  rowCount: 0,
+  blankRowsSkipped: 0,
+  columns: [],
+  fields: [],
+  limits: { maxBytes: 1, maxRows: 1, maxColumns: 1, maxCellChars: 1 },
+  assistAvailable: false,
+};

@@ -1718,6 +1718,9 @@ importers:
 
   packages/migration:
     dependencies:
+      '@crossengin/xml':
+        specifier: workspace:*
+        version: link:../xml
       zod:
         specifier: ^3.23.0
         version: 3.25.76
@@ -1728,6 +1731,9 @@ importers:
       '@crossengin/testing':
         specifier: workspace:*
         version: link:../testing
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.19
       typescript:
         specifier: ^5.6.0
         version: 5.9.3

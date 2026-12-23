@@ -8,12 +8,15 @@ import {
   commitRows,
   errorReportCsv,
   mappingOf,
+  pickableSheets,
   postRow,
   previewImport,
+  readImportFile,
   suggestImport,
   summarizeCommit,
   type CommitOutcome,
   type ImportAnalysis,
+  type ImportFile,
   type ImportPreview,
   type ImportSuggestion,
   type MappingSource,
@@ -25,7 +28,9 @@ import { tr, trn, uiIntlTag } from "@/lib/i18n";
 /**
  * Importing records from a spreadsheet (ADR-0497). The server reads the file, proposes a mapping and
  * previews every row; nothing is written until the person approves the preview, and then each row is
- * written by this browser's own create request, as them — the same route the record form uses.
+ * written by this browser's own create request, as them — the same route the record form uses. The
+ * file may be CSV, JSON Lines or an Excel workbook (ADR-0585); for a workbook the person picks the
+ * sheet, and every step sends that sheet's name with the file.
  */
 
 const SOURCE_LABEL: Readonly<Record<MappingSource, string>> = {
@@ -65,7 +70,8 @@ export default function ImportPage() {
   );
   const [entity, setEntity] = useState("");
   const [fileName, setFileName] = useState<string | null>(null);
-  const [csv, setCsv] = useState<string | null>(null);
+  const [file, setFile] = useState<ImportFile | null>(null);
+  const [sheet, setSheet] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<ImportAnalysis | null>(null);
   const [mapping, setMapping] = useState<Record<string, string | null>>({});
   const [sources, setSources] = useState<Record<string, MappingSource | null>>({});
@@ -85,30 +91,33 @@ export default function ImportPage() {
     setOutcomes(null);
   };
 
-  const onFile = async (file: File | null) => {
+  const onFile = async (picked: File | null) => {
     setError(null);
     setAnalysis(null);
     setSuggestion(null);
     resetAfterMapping();
-    setCsv(null);
-    setFileName(file?.name ?? null);
-    if (file === null) return;
-    if (/\.(xlsx|xlsm|xls|ods|numbers)$/i.test(file.name)) {
-      setError(tr("import.onlyCsvFilesReadOpen"));
+    setFile(null);
+    setSheet(null);
+    setFileName(picked?.name ?? null);
+    if (picked === null) return;
+    const read = await readImportFile(picked);
+    if (read === null) {
+      setError(tr("import.fileKindNotRead"));
       return;
     }
-    setCsv(await file.text());
+    setFile(read);
   };
 
-  const analyze = async () => {
-    if (csv === null || entity === "") return;
-    setBusy(tr("import.readingFile"));
+  const analyze = async (chosenSheet: string | null = sheet) => {
+    if (file === null || entity === "") return;
+    setBusy(chosenSheet === null ? tr("import.readingFile") : tr("import.readingSheet"));
     setError(null);
     setSuggestion(null);
     resetAfterMapping();
     try {
-      const a = await analyzeImport(entity, csv);
+      const a = await analyzeImport(entity, file, chosenSheet);
       setAnalysis(a);
+      setSheet(a.sheet ?? null);
       setMapping(mappingOf(a.columns));
       setSources(Object.fromEntries(a.columns.map((c) => [c.column, c.source])));
     } catch (err) {
@@ -120,11 +129,11 @@ export default function ImportPage() {
   };
 
   const suggest = async () => {
-    if (csv === null || analysis === null) return;
+    if (file === null || analysis === null) return;
     setBusy(tr("import.askingAiModelAboutUnmapped"));
     setError(null);
     try {
-      const s = await suggestImport(analysis.entity, csv, mapping);
+      const s = await suggestImport(analysis.entity, file, sheet, mapping);
       setSuggestion(s);
       if (s.accepted.length > 0) {
         setMapping((m) => {
@@ -147,13 +156,13 @@ export default function ImportPage() {
   };
 
   const runPreview = async () => {
-    if (csv === null || analysis === null) return;
+    if (file === null || analysis === null) return;
     setBusy(tr("import.checkingEveryRow"));
     setError(null);
     setApproved(false);
     setOutcomes(null);
     try {
-      setPreview(await previewImport(analysis.entity, csv, mapping));
+      setPreview(await previewImport(analysis.entity, file, sheet, mapping));
     } catch (err) {
       setPreview(null);
       setError(tr("import.couldNotPreview", { v0: failureSentence(err) }));
@@ -192,13 +201,14 @@ export default function ImportPage() {
   const fieldOptions = analysis?.fields.filter((f) => f.importable) ?? [];
   const summary = outcomes !== null ? summarizeCommit(outcomes) : null;
   const errorRows = preview?.rows.filter((r) => !r.ok) ?? [];
+  const sheets = analysis !== null ? pickableSheets(analysis) : [];
 
   return (
     <>
-      <Topbar title={tr("common.import")} subtitle={tr("import.loadRecordsFromSpreadsheetSaved")} />
+      <Topbar title={tr("common.import")} subtitle={tr("import.loadRecordsFromFile")} />
       <div className="space-y-6 px-8 py-6">
         <section className="card space-y-4 p-5">
-          <p className="text-sm text-ink-muted">{tr("import.chooseWhatYouImportingCsv")}</p>
+          <p className="text-sm text-ink-muted">{tr("import.chooseWhatYouImporting")}</p>
           <div className="flex flex-wrap items-end gap-4">
             <label className="text-sm">
               <span className="mb-1 block font-semibold text-ink">{tr("import.records")}</span>
@@ -224,19 +234,19 @@ export default function ImportPage() {
               <span className="mb-1 block font-semibold text-ink">{tr("import.file")}</span>
               <input
                 type="file"
-                accept=".csv,text/csv"
+                accept=".csv,text/csv,.jsonl,.ndjson,.json,application/json,.xlsx,.xlsm"
                 onChange={(e) => void onFile(e.target.files?.[0] ?? null)}
                 className="text-sm"
               />
             </label>
             <button
               className="btn btn-primary"
-              disabled={csv === null || entity === "" || busy !== null}
-              onClick={() => void analyze()}
+              disabled={file === null || entity === "" || busy !== null}
+              onClick={() => void analyze(null)}
             >{tr("import.readFile")}</button>
           </div>
-          {fileName !== null && csv !== null && (
-            <p className="text-xs text-ink-faint">{trn("import.characters", { fileName, v0: csv.length.toLocaleString(uiIntlTag()) })}</p>
+          {fileName !== null && file !== null && (
+            <p className="text-xs text-ink-faint">{trn("import.fileSummary", { fileName, v0: file.bytes.toLocaleString(uiIntlTag()) })}</p>
           )}
         </section>
 
@@ -249,6 +259,23 @@ export default function ImportPage() {
           <section className="card space-y-3 p-5">
             <div className="flex flex-wrap items-center gap-3">
               <h2 className="text-base font-bold text-ink">{tr("import.mapColumnsFields")}</h2>
+              {sheets.length > 0 && (
+                <label className="flex items-center gap-2 text-sm">
+                  <span className="font-semibold text-ink">{tr("import.sheet")}</span>
+                  <select
+                    value={analysis.sheet ?? ""}
+                    disabled={busy !== null}
+                    onChange={(e) => void analyze(e.target.value)}
+                    className="rounded-lg border border-line px-2 py-1"
+                  >
+                    {sheets.map((s) => (
+                      <option key={s.name} value={s.name}>
+                        {s.hidden ? tr("import.sheetHidden", { v0: s.name }) : s.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <span className="chip">{trn("import.rows", { v0: analysis.rowCount.toString() })}</span>
               {analysis.blankRowsSkipped > 0 && (
                 <span className="chip">{trn("import.blankRowsSkipped", { v0: analysis.blankRowsSkipped.toString() })}</span>
