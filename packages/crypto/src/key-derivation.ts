@@ -801,6 +801,43 @@ export function deriveWebhookSealingKey(secret: Uint8Array, tenantId: string): U
 }
 
 /**
+ * The info string for the key a company's own Twilio subaccount auth token is sealed under at rest
+ * (ADR-0587). Its own label and its own deployment secret (`MESSAGE_SENDER_SECRET`) for
+ * `WEBHOOK_SEALING_KEY_DERIVATION_INFO`'s reason: that token is the company's root credential for its
+ * own messaging account, so rotating an unrelated variable must not strand every company's SMS, and a
+ * leak of one deployment secret must not open the other's columns.
+ */
+export const MESSAGE_SENDER_SEALING_KEY_DERIVATION_INFO = "crossengin.message-sender-sealing.v1";
+
+const MESSAGE_SENDER_SECRET_LABEL = "message sender secret (MESSAGE_SENDER_SECRET)";
+
+/**
+ * The same validation for the message-sender deployment secret, naming its own variable.
+ *
+ * @throws ColumnSecretRefused `unreplaced_placeholder`, `too_short` or `too_uniform`.
+ */
+export function parseMessageSenderSecret(raw: string): Uint8Array {
+  const bytes = new TextEncoder().encode(raw);
+  refuseWeakSecret(bytes, MESSAGE_SENDER_SECRET_LABEL);
+  return bytes;
+}
+
+/** HKDF-SHA256(secret, salt = tenantId, info = `MESSAGE_SENDER_SEALING_KEY_DERIVATION_INFO`), tenant-salted. */
+export function deriveMessageSenderSealingKey(secret: Uint8Array, tenantId: string): Uint8Array {
+  refuseWeakSecret(secret, MESSAGE_SENDER_SECRET_LABEL);
+  requireDerivationArguments(tenantId, DEFAULT_KEY_GENERATION);
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      secret,
+      new TextEncoder().encode(tenantId),
+      new TextEncoder().encode(MESSAGE_SENDER_SEALING_KEY_DERIVATION_INFO),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}
+
+/**
  * The info string for the key a talent-pool consent-withdrawal link is signed under (ADR-0570): the
  * link a careers applicant follows, with no account, to take back their consent and have their
  * details anonymised. Its own label for the module header's reason — the link is handed to the

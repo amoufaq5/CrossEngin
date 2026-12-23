@@ -478,6 +478,14 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
             }`}
           >{tr("integrations.title")}</Link>
           <Link
+            href="/admin/message-sender"
+            className={`block rounded-lg px-3 py-1.5 text-sm transition ${
+              pathname === "/admin/message-sender"
+                ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+            }`}
+          >{tr("adminMessageSender.title")}</Link>
+          <Link
             href="/admin/scim"
             className={`block rounded-lg px-3 py-1.5 text-sm transition ${
               pathname === "/admin/scim"

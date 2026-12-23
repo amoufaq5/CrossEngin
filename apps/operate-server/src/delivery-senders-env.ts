@@ -90,6 +90,37 @@ export interface SenderWiringReport {
 export interface BuiltSenderRegistry {
   readonly registry: SenderRegistry;
   readonly report: SenderWiringReport;
+  /**
+   * The platform's own SES and Twilio settings, for a company's own sender to be built from
+   * (ADR-0587): the same account and credentials with the company's address or number. `null` for a
+   * channel whose platform sender was not registered — a company's own sender needs the platform's
+   * account behind it, and with no platform channel no notice copy is written on it at all.
+   */
+  readonly platform: PlatformMessagingConfig;
+}
+
+export interface PlatformSesConfig {
+  readonly region: string;
+  readonly credentials: { readonly accessKeyId: string; readonly secretAccessKey: string; readonly sessionToken?: string };
+  readonly fromAddress: string;
+  readonly fromName: string | null;
+  readonly configurationSetName: string | null;
+  readonly baseUrl: string | null;
+}
+
+export interface PlatformTwilioConfig {
+  readonly accountSid: string;
+  /** Exactly one credential form, as `TwilioSmsSender` takes it. */
+  readonly credential:
+    | { readonly kind: "api_key"; readonly apiKeySid: string; readonly apiKeySecret: string }
+    | { readonly kind: "auth_token"; readonly authToken: string };
+  readonly statusCallbackUrl: string | null;
+  readonly baseUrl: string | null;
+}
+
+export interface PlatformMessagingConfig {
+  readonly ses: PlatformSesConfig | null;
+  readonly twilio: PlatformTwilioConfig | null;
 }
 
 function value(env: NodeJS.ProcessEnv, name: string): string | null {
@@ -193,7 +224,10 @@ function construct<T>(
   }
 }
 
-function buildSes(env: NodeJS.ProcessEnv, skipped: string[]): ChannelSender | null {
+function buildSes(
+  env: NodeJS.ProcessEnv,
+  skipped: string[],
+): { readonly sender: ChannelSender; readonly config: PlatformSesConfig } | null {
   const region = value(env, "SES_REGION");
   const accessKeyId = value(env, "AWS_ACCESS_KEY_ID");
   const secretAccessKey = value(env, "AWS_SECRET_ACCESS_KEY");
@@ -222,27 +256,45 @@ function buildSes(env: NodeJS.ProcessEnv, skipped: string[]): ChannelSender | nu
       "email (SES): no SES_CONFIGURATION_SET, so bounces will not reach /v1/notifications/bounces",
     );
   }
-  return construct(
-    "email (SES)",
-    skipped,
-    () =>
-      new SesEmailSender({
-        compose: renderedEmailComposer,
-        region,
-        credentials: {
-          accessKeyId,
-          secretAccessKey,
-          ...(sessionToken !== null ? { sessionToken } : {}),
-        },
-        fromAddress,
-        ...(fromName !== null ? { fromName } : {}),
-        ...(configurationSetName !== null ? { configurationSetName } : {}),
-        ...(baseUrl !== null ? { baseUrl } : {}),
-      }),
-  );
+  const config: PlatformSesConfig = {
+    region,
+    credentials: { accessKeyId, secretAccessKey, ...(sessionToken !== null ? { sessionToken } : {}) },
+    fromAddress,
+    fromName,
+    configurationSetName,
+    baseUrl,
+  };
+  const sender = construct("email (SES)", skipped, () => sesSenderFrom(config, renderedEmailComposer));
+  return sender === null ? null : { sender, config };
 }
 
-function buildTwilio(env: NodeJS.ProcessEnv, skipped: string[]): ChannelSender | null {
+/**
+ * An SES sender from the platform's settings, with a different address or composer where a company's
+ * own sender needs one (ADR-0587). The account, credentials, region and configuration set are always
+ * the platform's: a company's domain is an identity in the platform's account, and its bounces reach
+ * the platform's configuration set carrying the `tenant_id` tag every send already has.
+ */
+export function sesSenderFrom(
+  config: PlatformSesConfig,
+  compose: EmailComposer,
+  override: { readonly fromAddress?: string; readonly fromName?: string | null } = {},
+): SesEmailSender {
+  const fromName = override.fromName !== undefined ? override.fromName : config.fromName;
+  return new SesEmailSender({
+    compose,
+    region: config.region,
+    credentials: config.credentials,
+    fromAddress: override.fromAddress ?? config.fromAddress,
+    ...(fromName !== null ? { fromName } : {}),
+    ...(config.configurationSetName !== null ? { configurationSetName: config.configurationSetName } : {}),
+    ...(config.baseUrl !== null ? { baseUrl: config.baseUrl } : {}),
+  });
+}
+
+function buildTwilio(
+  env: NodeJS.ProcessEnv,
+  skipped: string[],
+): { readonly sender: ChannelSender; readonly config: PlatformTwilioConfig } | null {
   const accountSid = value(env, "TWILIO_ACCOUNT_SID");
   const apiKeySid = value(env, "TWILIO_API_KEY_SID");
   const apiKeySecret = value(env, "TWILIO_API_KEY_SECRET");
@@ -284,18 +336,27 @@ function buildTwilio(env: NodeJS.ProcessEnv, skipped: string[]): ChannelSender |
         "/v1/notifications/bounces",
     );
   }
-  return construct(
+  const config: PlatformTwilioConfig = {
+    accountSid,
+    // An API key pair is preferred over the account's auth token: it is revocable on its own and
+    // scoped, where the auth token is the account's root credential.
+    credential:
+      apiKeySid !== null && apiKeySecret !== null
+        ? { kind: "api_key", apiKeySid, apiKeySecret }
+        : { kind: "auth_token", authToken: authToken as string },
+    statusCallbackUrl,
+    baseUrl,
+  };
+  const sender = construct(
     "sms (Twilio)",
     skipped,
     () =>
       new TwilioSmsSender({
         compose: renderedSmsComposer,
         accountSid,
-        // An API key pair is preferred over the account's auth token: it is revocable on its own and
-        // scoped, where the auth token is the account's root credential.
-        ...(apiKeySid !== null && apiKeySecret !== null
-          ? { apiKeySid, apiKeySecret }
-          : { authToken: authToken as string }),
+        ...(config.credential.kind === "api_key"
+          ? { apiKeySid: config.credential.apiKeySid, apiKeySecret: config.credential.apiKeySecret }
+          : { authToken: config.credential.authToken }),
         ...(messagingServiceSid !== null
           ? { messagingServiceSid }
           : { fromNumber: fromNumber as string }),
@@ -303,6 +364,7 @@ function buildTwilio(env: NodeJS.ProcessEnv, skipped: string[]): ChannelSender |
         ...(baseUrl !== null ? { baseUrl } : {}),
       }),
   );
+  return sender === null ? null : { sender, config };
 }
 
 /*
@@ -649,9 +711,9 @@ export function buildSenderRegistryFromEnv(
   const skipped: string[] = [];
   const senders: ChannelSender[] = [new InAppSender()];
   const ses = buildSes(env, skipped);
-  if (ses !== null) senders.push(ses);
+  if (ses !== null) senders.push(ses.sender);
   const twilio = buildTwilio(env, skipped);
-  if (twilio !== null) senders.push(twilio);
+  if (twilio !== null) senders.push(twilio.sender);
   const voice = buildTwilioVoice(env, skipped);
   if (voice !== null) senders.push(voice);
   const webPush = buildWebPush(env, opts, skipped);
@@ -671,7 +733,11 @@ export function buildSenderRegistryFromEnv(
     senders.push(fcm);
   }
   const registry = new SenderRegistry(senders);
-  return { registry, report: { channels: registry.channels(), skipped, webPush: webPush?.config ?? null } };
+  return {
+    registry,
+    report: { channels: registry.channels(), skipped, webPush: webPush?.config ?? null },
+    platform: { ses: ses?.config ?? null, twilio: twilio?.config ?? null },
+  };
 }
 
 /**

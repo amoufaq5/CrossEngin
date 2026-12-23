@@ -436,6 +436,11 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [{ kind: "vocabulary", file: `${SERVER}/integrations-routes.ts`, constant: "INTEGRATION_ROUTE_REFUSALS", take: "keys" }],
   },
+  // ── a company's own email domain and SMS sender (ADR-0587) ──
+  [`${SERVER}/message-sender-routes.ts::code`]: {
+    occurrences: 1,
+    sources: [{ kind: "vocabulary", file: `${SERVER}/message-sender-routes.ts`, constant: "MESSAGE_SENDER_ROUTE_REFUSALS", take: "keys" }],
+  },
   // ── pack-erp-pharma pharmacovigilance (ADR-0544) ──
   [`${RUNTIME}/pharmacovigilance.ts::code`]: {
     occurrences: 2,

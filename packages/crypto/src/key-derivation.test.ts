@@ -46,6 +46,9 @@ import {
   TRACK_TRACE_SEALING_KEY_DERIVATION_INFO,
   WEBHOOK_SEALING_KEY_DERIVATION_INFO,
   deriveWebhookSealingKey,
+  MESSAGE_SENDER_SEALING_KEY_DERIVATION_INFO,
+  deriveMessageSenderSealingKey,
+  parseMessageSenderSecret,
   parseWebhookSecret,
 } from "./key-derivation.js";
 
@@ -1003,6 +1006,25 @@ describe("outbound integration sealing derivation (ADR-0567)", () => {
 
   it("refuses a weak secret by its own variable's name", () => {
     expect(() => parseWebhookSecret("short")).toThrow(/WEBHOOK_SECRET.*too_short/);
+  });
+});
+
+describe("message sender sealing derivation (ADR-0587)", () => {
+  const SECRET_M = new TextEncoder().encode("crossengin-message-sender-secret-0123456789abcdef!");
+  const T1 = "00000000-0000-4000-8000-000000000001";
+
+  it("is HKDF-SHA256 with the tenant as salt and its own label, apart from the webhook key's", () => {
+    const expected = Buffer.from(
+      hkdfSync("sha256", SECRET_M, new TextEncoder().encode(T1), new TextEncoder().encode("crossengin.message-sender-sealing.v1"), 32),
+    );
+    expect(MESSAGE_SENDER_SEALING_KEY_DERIVATION_INFO).toBe("crossengin.message-sender-sealing.v1");
+    expect(Buffer.from(deriveMessageSenderSealingKey(SECRET_M, T1)).equals(expected)).toBe(true);
+    expect(Buffer.from(deriveWebhookSealingKey(SECRET_M, T1)).equals(expected)).toBe(false);
+  });
+
+  it("refuses a weak secret by its own variable's name, and an empty tenant", () => {
+    expect(() => parseMessageSenderSecret("short")).toThrow(/MESSAGE_SENDER_SECRET.*too_short/);
+    expect(() => deriveMessageSenderSealingKey(SECRET_M, "")).toThrow(/non-empty/);
   });
 });
 

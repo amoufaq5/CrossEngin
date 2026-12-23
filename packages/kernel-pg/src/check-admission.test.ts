@@ -456,8 +456,19 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     // definition's JSON shape, named for the same reason.
     const savedReportChecks = unclassified.filter((d) => d.table === "meta.saved_reports");
     expect(savedReportChecks.map((d) => d.column).sort()).toEqual(["definition", "description", "name", "owner_id", "updated_by"]);
+    // ADR-0587's message senders: text-length bounds on the address, name, reply-to, sealed token and
+    // actor, named for the same reason.
+    const messageSenderChecks = unclassified.filter((d) => d.table === "meta.tenant_message_senders");
+    expect(messageSenderChecks.map((d) => d.column).sort()).toEqual([
+      "email_from_address",
+      "email_from_name",
+      "email_reply_to",
+      "sms_subaccount_token_sealed",
+      "updated_by",
+    ]);
     expect(
       unclassified.length -
+        messageSenderChecks.length -
         savedReportChecks.length -
         integrationChecks.length -
         chatChecks.length -

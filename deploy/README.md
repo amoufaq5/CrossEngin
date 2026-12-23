@@ -2764,6 +2764,38 @@ for one tenant cannot be replayed against another. Point `SES_CONFIGURATION_SET`
 and `TWILIO_STATUS_CALLBACK_URL` at it; without those, no bounce ever arrives and a dead address is
 retried forever.
 
+### A company's own email domain and SMS sender
+
+By default every company's notices leave the platform's one SES address and one Twilio number. Add
+`--message-senders` to the api command (it is not on the shipped one) and each company's
+administrator (`--admin-role`) gets **Settings → Email and SMS sender** (ADR-0587):
+
+- **Email from its own domain.** The administrator enters a domain and a From address at it; the
+  platform creates the domain as an identity in **the platform's own SES account** and shows the
+  three DKIM CNAME records to add. *Check now* asks SES; once it reports the domain verified, the
+  administrator may switch to sending from it. The platform's own sending domain cannot be claimed,
+  one domain belongs to one company, and a domain SES already holds that this company did not create
+  is refused — release it in SES first. Removing a domain deletes its SES identity. Bounces still
+  reach the platform's configuration set, carrying the `tenant_id` tag every send has.
+- **SMS from a number assigned to it.** A platform operator assigns one of the platform Twilio
+  account's own numbers with `PUT /v1/platform/tenants/{id}/message-sender/sms-number`
+  `{"number":"+971…"}` (`--platform-admin-role`; `null` takes it back), and the administrator
+  switches to it.
+- **SMS from its own Twilio account.** The administrator enters the account SID, its auth token and a
+  number the account owns; both are checked with Twilio before anything is saved. The token is sealed
+  under `MESSAGE_SENDER_SECRET` (environment only) and is returned by no route; without that variable
+  this option is refused.
+
+**Nothing falls back silently.** A company still on the platform's sender is sent from it as before.
+A company that switched to its own domain or account is never sent from the platform's instead: if
+SES later reports the domain unverified, or the Twilio token no longer opens, that company's email or
+texts fail with `tenant_sender_unverified` / `tenant_sender_unusable` and are retried, then dropped,
+rather than going out under another name. Voice calls always use the platform's number. A
+company-routed text's status callback is the platform's `TWILIO_STATUS_CALLBACK_URL` with
+`crossengin_tenant=<id>` added; for a company's own Twilio account, Twilio signs that callback with the
+**company's** auth token, which the edge that re-signs bounces does not hold, so such a company's
+carrier failures do not reach the bounce webhook yet.
+
 ## Notes
 
 - **`pg_uuidv7`:** the DB image (`deploy/postgres/Dockerfile`) compiles the extension in.

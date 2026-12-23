@@ -398,6 +398,10 @@ services:
       # rest under a key derived per tenant. Here and never on argv. README "Webhooks, Slack and
       # Microsoft Teams" has the steps.
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      # A company's own sender (ADR-0587), read only when `--message-senders` is on the command (it is
+      # not, by default): it seals a company's own Twilio auth token at rest under a key derived per
+      # tenant. Here and never on argv. README "A company's own email domain and SMS sender".
+      MESSAGE_SENDER_SECRET: ${MESSAGE_SENDER_SECRET:-}
       # Stripe, for the subscription gate and usage sync (ADR-0418, ADR-0448). Here and never as
       # `--stripe-api-key` / `--stripe-webhook-secret` on `command:` (argv is readable via ps).
       # STRIPE_WEBHOOK_SECRET mounts the webhook that writes meta.billing_subscriptions and gates

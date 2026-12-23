@@ -1483,6 +1483,102 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "That is not a Microsoft Teams workflow webhook address.",
     "In Teams, create a Workflows flow that posts to the channel when a webhook request is received, and paste its address.",
   ),
+  "message_sender_body_invalid": e(
+    "The sender details could not be read.",
+    "Fill in every required field and try again.",
+  ),
+  "sender_mode_invalid": e(
+    "That is not a sender choice this page offers.",
+    "Choose one of the options shown.",
+  ),
+  "sender_domain_invalid": e(
+    "That is not a domain name.",
+    "Enter a domain such as mail.example.com, without http:// or a path.",
+  ),
+  "sender_address_invalid": e(
+    "The address is not a plain email address at the domain you entered.",
+    "Use an address such as notices@ followed by your domain.",
+  ),
+  "sender_domain_reserved": e(
+    "This is the platform's own sending domain, which no company may use.",
+    "Enter a domain your company owns.",
+  ),
+  "sender_domain_claimed": e(
+    "Another company on this platform has already claimed this domain.",
+    "If the domain is yours, ask the platform operator to release it.",
+  ),
+  "sender_domain_identity_exists": e(
+    "The platform's email account already holds this domain, and this company did not add it.",
+    "Ask the platform operator to remove it from the email account, then claim it again.",
+  ),
+  "sender_domain_change_requires_release": e(
+    "This company has already claimed a different domain.",
+    "Release the current domain first, then claim the new one.",
+  ),
+  "sender_domain_unknown": e(
+    "This company has not claimed a domain.",
+    "Claim your domain first.",
+  ),
+  "sender_domain_unverified": e(
+    "The domain is not verified yet.",
+    "Add the DNS records shown on this page, wait for them to be published, then check again.",
+  ),
+  "platform_email_not_configured": e(
+    "This platform does not send email, so there is no email account to send from.",
+    "Ask the platform operator to set up email sending.",
+  ),
+  "platform_sms_not_configured": e(
+    "This platform does not send text messages.",
+    "Ask the platform operator to set up text messaging.",
+  ),
+  "email_provider_unavailable": e(
+    "The email provider did not complete the request.",
+    "Try again in a few minutes.",
+  ),
+  "sms_provider_unavailable": e(
+    "Twilio did not answer.",
+    "Try again in a few minutes.",
+  ),
+  "message_sender_secret_unset": e(
+    "This platform cannot store a Twilio token safely yet.",
+    "Ask the platform operator to set MESSAGE_SENDER_SECRET.",
+  ),
+  "sender_phone_invalid": e(
+    "The phone number is not in international form.",
+    "Enter it with + and the country code, such as +971501234567.",
+  ),
+  "sender_account_sid_invalid": e(
+    "That is not a Twilio account SID.",
+    "Copy the Account SID from the Twilio console; it starts with AC.",
+  ),
+  "sender_auth_token_invalid": e(
+    "That is not a Twilio auth token.",
+    "Copy the account's auth token from the Twilio console; an API key secret is not accepted here.",
+  ),
+  "sender_subaccount_refused": e(
+    "Twilio did not accept that account SID and token, or the account is not active.",
+    "Check both values in the Twilio console and try again.",
+  ),
+  "sender_number_not_owned": e(
+    "That Twilio account does not own the number.",
+    "Enter a number the account owns, as listed under its phone numbers.",
+  ),
+  "sender_number_unassigned": e(
+    "No number has been assigned to this company.",
+    "Ask the platform operator to assign one, or use your own Twilio account.",
+  ),
+  "sender_subaccount_unknown": e(
+    "This company has no Twilio account configured.",
+    "Add your Twilio account details first.",
+  ),
+  "sender_number_assigned_elsewhere": e(
+    "That number is already assigned to another company.",
+    "Choose a different number.",
+  ),
+  "sender_tenant_unknown": e(
+    "No company has that id.",
+    "Check the company in the tenant list and try again.",
+  ),
   "track_trace_event_unknown": e(
     "There is no such track-and-trace report in this workspace.",
     "Reload the list.",
