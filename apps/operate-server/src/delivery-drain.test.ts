@@ -625,6 +625,45 @@ describe("delivery-drain — retries", () => {
     expect(store.attempts.map((a) => a.outcome)).toEqual(["suppressed"]);
     expect(store.attempts[0]?.nextRetryAt).toBeNull();
   });
+
+  // ADR-0583: a retry read the person's preferences as the defaults, so switching a channel off for
+  // a kind of notice after the first attempt failed did not stop the retry.
+  it("settles a retry whose recipient switched this channel off since, without sending", async () => {
+    const probe = new FakeStore();
+    probe.claims = [{ rowId: "row-0", dispatch: dispatch({ category: "operational_digest" }) }];
+    await drainTenant(opts(probe, new FakeResolver([recipient(USER_A, "a@x.test")])), TENANT);
+    const hash = probe.attempts[0]?.recipientAddressSha256 ?? "";
+    const store = new FakeStore();
+    store.retries = [
+      {
+        rowId: "row-1",
+        dispatch: dispatch({ status: "sending", category: "operational_digest" }),
+        recipientAddressSha256: hash,
+        attemptNumber: 1,
+      },
+    ];
+    const resolver = new FakeResolver([recipient(USER_A, "a@x.test")]);
+    resolver.preferences.set(USER_A, {
+      ...emptyPreferenceMatrix(TENANT, USER_A, NOW),
+      entries: [
+        {
+          category: "operational_digest",
+          channel: "in_app",
+          optedIn: false,
+          updatedAt: NOW.toISOString(),
+          source: "user_set",
+        },
+      ],
+    });
+    const sender = new ScriptedSender([DELIVERED_RESULT]);
+
+    const report = await drainTenant(opts(store, resolver, new SenderRegistry([sender])), TENANT);
+
+    expect(sender.seen).toHaveLength(0);
+    expect(report.retriesAttempted).toBe(0);
+    expect(store.attempts.map((a) => a.outcome)).toEqual(["suppressed"]);
+    expect(store.attempts[0]?.errorMessage).toBe("not_opted_in");
+  });
 });
 
 const DELIVERED_RESULT: SendResult = {

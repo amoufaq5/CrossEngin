@@ -7,6 +7,9 @@ import {
   SETTINGS_CATEGORIES,
   SETTINGS_CHANNELS,
   categoryLocked,
+  codeChannelsOf,
+  pushColumnShown,
+  settingsChannelsFor,
   cellOf,
   channelConfigured,
   expectationOf,
@@ -31,7 +34,7 @@ describe("the page's vocabulary against the contract", () => {
 
   it("lists only channels the contract has", () => {
     const contract = members(CHANNELS, "NOTIFICATION_CHANNELS");
-    for (const channel of SETTINGS_CHANNELS) expect(contract).toContain(channel);
+    for (const channel of settingsChannelsFor(true)) expect(contract).toContain(channel);
   });
 
   it("sends only expectations the store accepts", () => {
@@ -88,5 +91,28 @@ describe("cellOf and categoryLocked", () => {
     expect(cellOf(g, "security_alert", "email")).toBeNull();
     expect(categoryLocked(g, "security_alert")).toBe(true);
     expect(categoryLocked(g, "marketing")).toBe(false);
+  });
+});
+
+describe("the push column (ADR-0583)", () => {
+  it("is shown only when push is configured and the person has a subscribed browser", () => {
+    expect(pushColumnShown(null)).toBe(false);
+    expect(pushColumnShown({ configured: false, subscriptions: 2 })).toBe(false);
+    expect(pushColumnShown({ configured: true, subscriptions: 0 })).toBe(false);
+    expect(pushColumnShown({ configured: true, subscriptions: 1 })).toBe(true);
+  });
+
+  it("comes after the three columns always shown", () => {
+    expect(settingsChannelsFor(false)).toEqual([...SETTINGS_CHANNELS]);
+    expect(settingsChannelsFor(true)).toEqual([...SETTINGS_CHANNELS, "push_mobile"]);
+  });
+});
+
+describe("codeChannelsOf (ADR-0583)", () => {
+  const own = { phoneE164: "+97142345678", confirmed: false, pendingCode: null } as const;
+  it("reads the server's channels, and an older server's answer as a text when available", () => {
+    expect(codeChannelsOf({ ...own, verification: "available", codeChannels: ["voice"] })).toEqual(["voice"]);
+    expect(codeChannelsOf({ ...own, verification: "available" })).toEqual(["sms"]);
+    expect(codeChannelsOf({ ...own, verification: "unavailable" })).toEqual([]);
   });
 });

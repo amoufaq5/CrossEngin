@@ -774,11 +774,23 @@ async function drainRetry(
   const now = opts.clock ?? ((): Date => new Date());
   const dispatch = due.dispatch;
   const resolved = await opts.resolver.resolveAudience(tenantId, dispatch.audienceJson);
+  // The person's preferences as they are now, not the defaults (ADR-0583): a retry ran the
+  // eligibility check over an empty matrix, so someone who switched a channel off for a kind of
+  // notice after its first attempt failed — a browser that was offline when a push went out — was
+  // still sent the retry. Switching off now settles the retry `suppressed`, as a first attempt would.
+  const preferences = await opts.resolver.preferencesFor(
+    tenantId,
+    resolved.map((r) => r.userId),
+  );
   const recipients: DrainRecipient[] = [];
   for (const r of resolved) {
     const address = addressFor(dispatch.channel, r);
     if (address === null) continue;
-    recipients.push({ userId: r.userId, address, preferences: emptyPreferenceMatrix(tenantId, r.userId, now()) });
+    recipients.push({
+      userId: r.userId,
+      address,
+      preferences: preferences.get(r.userId) ?? emptyPreferenceMatrix(tenantId, r.userId, now()),
+    });
   }
   const suppressions = await opts.resolver.activeSuppressions(tenantId, dispatch.channel, now());
   const plan = planDelivery({ dispatch, recipients, suppressions, now: now() });

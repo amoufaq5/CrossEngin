@@ -277,7 +277,13 @@ export function formatNotificationChannelSurvey(
       level: "warn",
       line:
         `[notify] ${idle.join(", ")}: a sender is registered and no message will ever be sent on ` +
-        `${idle.length === 1 ? "it" : "them"} — ${reach}. No flag or environment variable changes that.`,
+        `${idle.length === 1 ? "it" : "them"} — ${reach}. No flag or environment variable changes that.` +
+        // Not a dispatch, so not this survey's subject, but it is the one use the sender has (ADR-0583):
+        // without the clause the line reads as though configuring voice were pointless.
+        (idle.includes("voice_call")
+          ? " (A voice sender is still used outside the ledger: it reads a phone confirmation code out to" +
+            " a person who asks for a call under Account → Notification settings, with --preference-routes.)"
+          : ""),
     });
   }
 

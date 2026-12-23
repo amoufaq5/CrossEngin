@@ -4807,12 +4807,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // unconfirmed; texted through the registered SMS sender, so with none the same — both said.
       const accountUsers = new PostgresUserStore(conn, userStoreOptions);
       const phoneSms = senderWiring.registry.for("sms");
+      // A code can also be read out by a call (ADR-0583), for a landline or a deployment with voice
+      // and no SMS; the person chooses it, and the limits are shared with the text.
+      const phoneVoice = senderWiring.registry.for("voice_call");
+      const phoneCodeBy = [
+        ...(phoneSms !== null ? ["text"] : []),
+        ...(phoneVoice !== null ? ["voice call"] : []),
+      ];
       console.info(
         withdrawalPepper === null
-          ? "[preferences] phone numbers cannot be confirmed: no --credential-login pepper to hash a code under, so no number is texted"
-          : phoneSms === null
-            ? "[preferences] phone numbers cannot be confirmed yet: no SMS sender is configured, so no number is texted until one is"
-            : "[preferences] a phone number is texted only once confirmed by a six-digit code sent to it",
+          ? "[preferences] phone numbers cannot be confirmed: no --credential-login pepper to hash a code under, so no number is texted or called"
+          : phoneCodeBy.length === 0
+            ? "[preferences] phone numbers cannot be confirmed yet: no SMS or voice sender is configured, so no number is texted or called until one is"
+            : `[preferences] a phone number is used only once confirmed by a six-digit code sent to it by ${phoneCodeBy.join(" or ")}`,
       );
       extraRouteList.push(
         ...buildAccountPhoneRoutes({
@@ -4821,6 +4828,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             store: new PostgresPhoneVerificationStore(conn, schemaOpt),
             ring: withdrawalPepper,
             sms: () => phoneSms,
+            voice: () => phoneVoice,
             localeOf: async (userId) => (await accountUsers.preferredLocaleOf(userId)) ?? null,
           },
           principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
@@ -6423,7 +6431,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // hand it on. An unrouted delivery is retried on the drain's ladder and then recorded `dropped`,
   // so a sender configured later does not deliver the backlog (ADR-0274's retryability, bounded).
   // `senderWiring` is built earlier, beside the notice copy policy that reads its channels (ADR-0568).
-  configuredNotificationChannels = senderWiring.registry.channels();
+  // Channels that can reach a person, not merely registered ones: an FCM sender on `push_mobile` has
+  // no device-token table to address (ADR-0579), so the settings page must not offer push for it.
+  configuredNotificationChannels = deliverableChannels(senderWiring.registry);
   // The channel survey is printed further down, once the job registry and ADR-0500's notice producers
   // are known: a producer counted before it is known to be mounted is ADR-0413's reassuring answer.
   for (const skipped of senderWiring.report.skipped) {

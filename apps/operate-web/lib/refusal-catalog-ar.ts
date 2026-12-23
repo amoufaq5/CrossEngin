@@ -651,7 +651,8 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
     "استخدم الرمز الذي وصلك، أو انتظر ثم اطلب مجددًا.",
   ),
   "phone_code_not_sent": e("لم يقبل مزوّد الرسائل النصية الرمز.", RETRY),
-  "phone_sms_not_configured": notServed("لا يستطيع هذا الخادم إرسال رسائل نصية بعد، فلا يمكن تأكيد الرقم ولا يُرسل إليه شيء."),
+  "phone_sms_not_configured": notServed("لا يستطيع هذا الخادم إرسال رسائل نصية، فلا يمكن إرسال الرمز برسالة. إن عُرضت عليك مكالمة فاطلبها بدلًا من ذلك."),
+  "phone_voice_not_configured": notServed("لا يستطيع هذا الخادم إجراء مكالمات صوتية، فلا يمكن قراءة الرمز لك. إن عُرضت عليك رسالة نصية فاطلبها بدلًا من ذلك."),
   "phone_verification_unavailable": notServed("لا يملك هذا الخادم مفتاحًا لتأكيد أرقام الهواتف، فلا يُرسل أي شيء إلى أي رقم."),
   "language_unsupported": badInput("تُكتب الرسائل البريدية والنصية بالعربية والإنجليزية فقط."),
   "unsubscribe_unavailable": e(

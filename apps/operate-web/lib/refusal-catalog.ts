@@ -676,7 +676,8 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Use the code you were already sent, or wait and ask again.",
   ),
   "phone_code_not_sent": e("The text message provider did not accept the code.", RETRY),
-  "phone_sms_not_configured": notServed("This server cannot send text messages yet, so a number cannot be confirmed and nothing is texted to it."),
+  "phone_sms_not_configured": notServed("This server cannot send text messages, so a code cannot be texted. If a call is offered, ask for one instead."),
+  "phone_voice_not_configured": notServed("This server cannot place voice calls, so a code cannot be read out to you. If a text is offered, ask for one instead."),
   "phone_verification_unavailable": notServed("This server has no key to confirm phone numbers with, so nothing is texted to any number."),
   "language_unsupported": badInput("Emails and texts are written in English and Arabic only."),
   "unsubscribe_unavailable": e(

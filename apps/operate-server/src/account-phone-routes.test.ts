@@ -11,7 +11,10 @@ import {
   PHONE_SET_OPERATION,
   buildAccountPhoneRoutes,
   decidePhoneBody,
+  codeChannelIn,
   normalizePhoneInput,
+  PHONE_CODE_VOICE_LANGUAGE,
+  phoneCodeSpeech,
   phoneCodeText,
   type AccountPhoneAuditEvent,
   type AccountPhoneRoutesContext,
@@ -186,6 +189,37 @@ function fakeSms(outcome: "delivered" | "failed" = "delivered"): { sender: Chann
   };
 }
 
+/** A voice sender that records what it was asked to place. */
+function fakeVoice(outcome: "delivered" | "failed" = "delivered"): { sender: ChannelSender; sent: SendRequest[] } {
+  const sent: SendRequest[] = [];
+  return {
+    sent,
+    sender: {
+      channel: "voice_call",
+      provider: "twilio_voice",
+      send: async (req) => {
+        sent.push(req);
+        return {
+          outcome,
+          provider: "twilio_voice",
+          providerMessageId: outcome === "delivered" ? "CA1" : null,
+          httpStatus: outcome === "delivered" ? 201 : 400,
+          bytesSent: null,
+          errorCode: outcome === "delivered" ? null : "twilio_21215",
+          errorMessage: null,
+        };
+      },
+    },
+  };
+}
+
+/** The six digits a fake call read out, from the first time the spoken text lists them. */
+function spokenCode(sent: readonly SendRequest[]): string {
+  const m = /(\d)[.،] (\d)[.،] (\d)[.،] (\d)[.،] (\d)[.،] (\d)/.exec(sent.at(-1)?.content?.body ?? "");
+  if (m === null) throw new Error("no code was read out");
+  return m.slice(1, 7).join("");
+}
+
 /** The six digits of the last code the fake sender texted. */
 function lastCode(sent: readonly SendRequest[]): string {
   const m = /\b(\d{6})\b/.exec(sent.at(-1)?.content?.body ?? "");
@@ -198,6 +232,7 @@ function ctxFor(
   over: Partial<AccountPhoneRoutesContext> = {},
   verification: FakeVerification = fakeVerification(),
   sms: ChannelSender | null = fakeSms().sender,
+  voice: ChannelSender | null = null,
 ): { ctx: AccountPhoneRoutesContext; events: AccountPhoneAuditEvent[] } {
   const events: AccountPhoneAuditEvent[] = [];
   return {
@@ -208,6 +243,7 @@ function ctxFor(
         store: verification.store,
         ring: RING,
         sms: () => sms,
+        voice: () => voice,
         localeOf: async () => null,
       },
       principalRoles: () => ({ primaryRole: "sales_rep", secondaryRoles: [] }),
@@ -296,6 +332,7 @@ describe("GET /v1/account/phone", () => {
       confirmed: false,
       pendingCode: null,
       verification: "available",
+      codeChannels: ["sms"],
     });
   });
 
@@ -619,7 +656,8 @@ describe("confirming a number by a code (ADR-0572)", () => {
     expect(body(out)).toMatchObject({
       phoneE164: "+971501234567",
       confirmed: false,
-      verification: "sms_not_configured",
+      verification: "no_sender_configured",
+      codeChannels: [],
       code: { state: "not_available", reason: "sms_not_configured" },
     });
     expect(v.row).toBeNull();
@@ -665,5 +703,151 @@ describe("confirming a number by a code (ADR-0572)", () => {
     expect(phoneCodeText("123456", "en")).toContain("123456");
     expect(phoneCodeText("123456", "ar")).toMatch(/[\u0600-\u06FF]/);
     expect(phoneCodeText("123456", "ar")).toContain("123456");
+  });
+});
+
+describe("confirming a number by a call that reads the code out (ADR-0583)", () => {
+  async function setNumber(ctx: AccountPhoneRoutesContext): Promise<HandlerOutput> {
+    return handler(ctx, "account.phone.set")(input({ parsedBody: { phoneE164: "+97142345678", expected: null } }));
+  }
+
+  it("reads the channel a code request names, SMS when it names none", () => {
+    expect(codeChannelIn(null)).toBe("sms");
+    expect(codeChannelIn({})).toBe("sms");
+    expect(codeChannelIn({ channel: null })).toBe("sms");
+    expect(codeChannelIn({ channel: "voice" })).toBe("voice");
+    expect(codeChannelIn({ channel: "sms" })).toBe("sms");
+    expect(codeChannelIn({ channel: "VOICE" })).toBeNull();
+    expect(codeChannelIn({ channel: "email" })).toBeNull();
+    expect(codeChannelIn({ channel: 1 })).toBeNull();
+  });
+
+  it("says which channels a code can go by", async () => {
+    const fake = fakeStore(user({ phoneE164: "+97142345678" }));
+    const both = await handler(ctxFor(fake, {}, fakeVerification(), fakeSms().sender, fakeVoice().sender).ctx, "account.phone.read")(input());
+    expect(body(both)).toMatchObject({ verification: "available", codeChannels: ["sms", "voice"] });
+    const voiceOnly = await handler(ctxFor(fake, {}, fakeVerification(), null, fakeVoice().sender).ctx, "account.phone.read")(input());
+    expect(body(voiceOnly)).toMatchObject({ verification: "available", codeChannels: ["voice"] });
+  });
+
+  it("never places a call by itself when a number is set, even with no SMS sender", async () => {
+    const fake = fakeStore(user());
+    const v = fakeVerification();
+    const voice = fakeVoice();
+    const { ctx } = ctxFor(fake, {}, v, null, voice.sender);
+    const out = await setNumber(ctx);
+    expect(status(out)).toBe(200);
+    expect(body(out)).toMatchObject({
+      verification: "available",
+      codeChannels: ["voice"],
+      code: { state: "not_available", reason: "sms_not_configured" },
+    });
+    expect(voice.sent).toHaveLength(0);
+    expect(v.row).toBeNull();
+  });
+
+  it("calls the number, reads the code in the person's language, and confirms with it", async () => {
+    const fake = fakeStore(user());
+    const v = fakeVerification();
+    const voice = fakeVoice();
+    const base = ctxFor(fake, {}, v, null, voice.sender).ctx;
+    const ctx: AccountPhoneRoutesContext = {
+      ...base,
+      verification: { ...base.verification, localeOf: async () => "ar" },
+    };
+    await setNumber(ctx);
+    const out = await handler(ctx, "account.phone.code.send")(input({ parsedBody: { channel: "voice" } }));
+    expect(status(out)).toBe(202);
+    expect(body(out)).toMatchObject({ state: "sent", channel: "voice" });
+    expect(voice.sent).toHaveLength(1);
+    expect(voice.sent[0]).toMatchObject({
+      channel: "voice_call",
+      templateId: PHONE_CODE_TEMPLATE_ID,
+      recipientAddress: "+97142345678",
+      locale: PHONE_CODE_VOICE_LANGUAGE.ar,
+    });
+    const code = spokenCode(voice.sent);
+    expect(v.row?.codeHash).not.toContain(code);
+    expect(JSON.stringify(body(out))).not.toContain(code);
+    const confirmed = await handler(ctx, "account.phone.confirm")(input({ parsedBody: { code } }));
+    expect(status(confirmed)).toBe(200);
+    expect(body(confirmed)).toMatchObject({ confirmed: true });
+  });
+
+  it("counts a text and a call against one limit", async () => {
+    const fake = fakeStore(user());
+    const v = fakeVerification();
+    const sms = fakeSms();
+    const voice = fakeVoice();
+    let now = NOW;
+    const { ctx } = ctxFor(fake, { clock: () => now }, v, sms.sender, voice.sender);
+    await setNumber(ctx);
+    expect(sms.sent).toHaveLength(1);
+    const call = await handler(ctx, "account.phone.code.send")(input({ parsedBody: { channel: "voice" } }));
+    expect(status(call)).toBe(429);
+    expect(body(call)["error"]).toBe("phone_code_rate_limited");
+    expect(voice.sent).toHaveLength(0);
+    // Alternating channels after each minute still stops at five a day.
+    for (let i = 2; i <= PHONE_CODE_SENDS_PER_WINDOW; i += 1) {
+      now = new Date(now.getTime() + PHONE_CODE_RESEND_INTERVAL_MS);
+      const channel = i % 2 === 0 ? "voice" : "sms";
+      const out = await handler(ctx, "account.phone.code.send")(input({ parsedBody: { channel } }));
+      expect(status(out), `send ${i.toString()}`).toBe(202);
+    }
+    now = new Date(now.getTime() + PHONE_CODE_RESEND_INTERVAL_MS);
+    const sixth = await handler(ctx, "account.phone.code.send")(input({ parsedBody: { channel: "voice" } }));
+    expect(status(sixth)).toBe(429);
+    expect(sms.sent.length + voice.sent.length).toBe(PHONE_CODE_SENDS_PER_WINDOW);
+  });
+
+  it("a newer code by the other channel replaces the older one", async () => {
+    const fake = fakeStore(user());
+    const v = fakeVerification();
+    const sms = fakeSms();
+    const voice = fakeVoice();
+    let now = NOW;
+    const { ctx } = ctxFor(fake, { clock: () => now }, v, sms.sender, voice.sender);
+    await setNumber(ctx);
+    const texted = lastCode(sms.sent);
+    now = new Date(now.getTime() + PHONE_CODE_RESEND_INTERVAL_MS);
+    await handler(ctx, "account.phone.code.send")(input({ parsedBody: { channel: "voice" } }));
+    const called = spokenCode(voice.sent);
+    if (texted !== called) {
+      const stale = await handler(ctx, "account.phone.confirm")(input({ parsedBody: { code: texted } }));
+      expect(status(stale)).toBe(422);
+    }
+    const fresh = await handler(ctx, "account.phone.confirm")(input({ parsedBody: { code: called } }));
+    expect(status(fresh)).toBe(200);
+  });
+
+  it("refuses a call by name when this server cannot place one, and a channel it does not know", async () => {
+    const fake = fakeStore(user({ phoneE164: "+97142345678" }));
+    const { ctx } = ctxFor(fake, {}, fakeVerification(), fakeSms().sender, null);
+    const out = await handler(ctx, "account.phone.code.send")(input({ parsedBody: { channel: "voice" } }));
+    expect(status(out)).toBe(503);
+    expect(body(out)["error"]).toBe("phone_voice_not_configured");
+    const bad = await handler(ctx, "account.phone.code.send")(input({ parsedBody: { channel: "fax" } }));
+    expect(status(bad)).toBe(400);
+    expect(body(bad)["error"]).toBe("invalid_request");
+  });
+
+  it("reports a call the provider refused, keeping the code recorded", async () => {
+    const fake = fakeStore(user({ phoneE164: "+97142345678" }));
+    const v = fakeVerification();
+    const { ctx } = ctxFor(fake, {}, v, null, fakeVoice("failed").sender);
+    const out = await handler(ctx, "account.phone.code.send")(input({ parsedBody: { channel: "voice" } }));
+    expect(status(out)).toBe(502);
+    expect(body(out)).toMatchObject({ error: "phone_code_not_sent", channel: "voice" });
+    expect(v.row?.codeHash).not.toBeNull();
+  });
+
+  it("speaks each digit apart, twice, in the person's language", () => {
+    const en = phoneCodeSpeech("402817", "en");
+    expect(en.match(/4\. 0\. 2\. 8\. 1\. 7/g)).toHaveLength(2);
+    expect(en).not.toContain("402817");
+    const ar = phoneCodeSpeech("402817", "ar");
+    expect(ar.match(/4، 0، 2، 8، 1، 7/g)).toHaveLength(2);
+    expect(ar).toMatch(/[\u0600-\u06FF]/);
+    expect(PHONE_CODE_VOICE_LANGUAGE).toEqual({ en: "en-US", ar: "ar-XA" });
   });
 });
