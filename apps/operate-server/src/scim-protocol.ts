@@ -106,6 +106,8 @@ export interface ScimMember {
   readonly externalId: string | null;
   readonly givenName: string | null;
   readonly familyName: string | null;
+  /** The secondary roles this company's groups gave the person (ADR-0580); empty when not adopted. */
+  readonly groupRoles: readonly string[];
   readonly linked: boolean;
   readonly createdAt: string;
   readonly lastModified: string;
@@ -523,9 +525,9 @@ export function readPage(startIndex: string | null, count: string | null): { sta
 /* ---------------------------------------------------------------------------------- discovery */
 
 /**
- * `ServiceProviderConfig`. Groups are not in it because they are not served: a group would be a
- * third party's directory deciding a role, and ADR-0575 says why this service grants only the one
- * role a company administrator chose. `etag`, `sort`, `bulk` and `changePassword` are off.
+ * `ServiceProviderConfig`. Users and Groups are both served (Groups since ADR-0580, where a group
+ * grants a role only once a company administrator maps it to one). `etag`, `sort`, `bulk` and
+ * `changePassword` are off.
  */
 export function serviceProviderConfig(origin: string): Record<string, unknown> {
   return {
@@ -543,7 +545,8 @@ export function serviceProviderConfig(origin: string): Record<string, unknown> {
         name: "Bearer token",
         description:
           "The company's SCIM token, created in Settings → SCIM and sent as Authorization: Bearer. " +
-          "Groups are not provisioned: a provisioned person is granted the role the company chose.",
+          "A provisioned person is granted the role the company chose; a group adds a role only when an " +
+          "administrator has mapped it to one in Settings → SCIM.",
         primary: true,
       },
     ],

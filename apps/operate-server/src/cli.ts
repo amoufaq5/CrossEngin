@@ -4700,7 +4700,7 @@ Options:
                        an existing active user (by a recorded link, else by an email_verified
                        address in the tenant's allowed domains) with an active membership. Requires
                        --credential-login, --oidc-redirect-uri and OIDC_SSO_SECRET in the
-                       environment (never argv). SAML is --saml-sso; SCIM is not built
+                       environment (never argv). SAML is --saml-sso; SCIM is --scim
   --oidc-redirect-uri <url>  The web app's SSO callback, e.g.
                        https://app.example.com/api/auth/oidc/callback — register exactly this at
                        every tenant's IdP. https, or http only to a loopback host
@@ -4791,15 +4791,17 @@ Options:
                        a discussion on any record, visible only to people who may read that record,
                        re-checked on every request. People only: an api key or an agent is refused.
                        Needs --store pg|pg-columns
-  --scim               SCIM 2.0 user provisioning (ADR-0575): /scim/v2/Users, ServiceProviderConfig,
-                       Schemas and ResourceTypes, for a company's identity provider (Entra ID, Okta,
-                       Google) presenting the company's SCIM token as a bearer token. Creating a user
-                       creates or links the person and grants a membership with the company's chosen
-                       role; active:false and DELETE revoke that membership only. Groups are not
-                       provisioned. Settings → SCIM is /v1/admin/scim. Needs --store pg|pg-columns
-                       and --scim-admin-role
-  --scim-admin-role <role>  Role that may choose a company's SCIM default role and issue or revoke
-                       its token (repeatable). Only a person, and only a role they hold
+  --scim               SCIM 2.0 provisioning (ADR-0575, ADR-0580): /scim/v2/Users, /scim/v2/Groups,
+                       ServiceProviderConfig, Schemas and ResourceTypes, for a company's identity
+                       provider (Entra ID, Okta, Google) presenting the company's SCIM token as a
+                       bearer token. Creating a user creates or links the person and grants a
+                       membership with the company's chosen role; active:false and DELETE revoke that
+                       membership only. A group grants a role only once an administrator maps it to
+                       one, as a secondary role in that company. Settings → SCIM is /v1/admin/scim.
+                       Needs --store pg|pg-columns and --scim-admin-role
+  --scim-admin-role <role>  Role that may choose a company's SCIM default role, map groups to roles
+                       and issue or revoke its token (repeatable). Only a person, and only a role
+                       they hold
   --report-builder     Saved, shared tabular reports (ADR-0578): one entity, columns (one step through
                        a reference), the list's own filters, up to two groups and totals — money summed
                        per currency, never across currencies — and CSV export. Every run reads as its

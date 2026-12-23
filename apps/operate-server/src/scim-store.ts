@@ -11,6 +11,14 @@ import {
 import { withTenantContext } from "@crossengin/operate-runtime-pg";
 
 import type { MembershipRecord, MembershipStatus, PostgresUserStore } from "./platform-users.js";
+import {
+  ScimGroupNameTaken,
+  type MemberRoles,
+  type ScimGroupFilter,
+  type ScimGroupRoleMapping,
+  type ScimGroupTx,
+  type StoredScimGroup,
+} from "./scim-groups.js";
 import type { ScimDesired, ScimMember, ScimUserFilter } from "./scim-protocol.js";
 
 /**
@@ -118,6 +126,19 @@ function constraintOf(err: unknown): string {
   return typeof err === "object" && err !== null ? String((err as { constraint?: unknown }).constraint ?? "") : "";
 }
 
+/**
+ * A `TIMESTAMPTZ` as text, totally: node-postgres hands back a `Date` (ADR-0331). For the group
+ * reads, which must not drop a row inside a change's transaction; the columns are NOT NULL and
+ * range-checked in the catalog, so the fallback `String` arm is never the shape a row has.
+ */
+function instantText(value: unknown): string {
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
+function textArray(value: unknown): readonly string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+}
+
 function nullableText(value: unknown): string | null {
   return value === null || value === undefined ? null : String(value);
 }
@@ -132,6 +153,9 @@ export class PostgresScimStore {
   private readonly links: string;
   private readonly users: string;
   private readonly memberships: string;
+  private readonly groups: string;
+  private readonly groupMembers: string;
+  private readonly groupRoles: string;
   private readonly onUnreadable: UnreadableRowReporter;
 
   constructor(
@@ -148,6 +172,9 @@ export class PostgresScimStore {
     this.links = `${schema}.scim_users`;
     this.users = `${schema}.users`;
     this.memberships = `${schema}.user_tenant_membership`;
+    this.groups = `${schema}.scim_groups`;
+    this.groupMembers = `${schema}.scim_group_members`;
+    this.groupRoles = `${schema}.scim_group_roles`;
     this.onUnreadable = options.onUnreadable ?? (() => undefined);
   }
 
@@ -270,6 +297,7 @@ export class PostgresScimStore {
       externalId: nullableText(row["external_id"]),
       givenName: nullableText(row["given_name"]),
       familyName: nullableText(row["family_name"]),
+      groupRoles: textArray(row["group_roles"]),
       linked,
       createdAt: requireIsoInstant(row["membership_created_at"], "user_tenant_membership.created_at"),
       lastModified: latest(membershipUpdated, userUpdated, isoInstant(row["link_updated_at"])),
@@ -286,7 +314,7 @@ export class PostgresScimStore {
       "SELECT u.id, u.email, u.display_name, u.status AS user_status, u.updated_at AS user_updated_at," +
       " m.status AS membership_status, m.created_at AS membership_created_at," +
       " m.updated_at AS membership_updated_at, s.user_name, s.external_id, s.given_name, s.family_name," +
-      " s.updated_at AS link_updated_at" +
+      " s.group_roles, s.updated_at AS link_updated_at" +
       ` FROM ${this.memberships} m JOIN ${this.users} u ON u.id = m.user_id` +
       ` LEFT JOIN ${this.links} s ON s.tenant_id = m.tenant_id AND s.user_id = m.user_id` +
       ` WHERE m.tenant_id = $1::uuid AND (s.user_id IS NOT NULL OR m.status <> 'revoked')${where}`
@@ -399,6 +427,14 @@ export class PostgresScimStore {
     plan: ScimWritePlan,
   ): Promise<{ readonly userId: string; readonly activated: boolean }> {
     if (plan.kind === "deprovision") {
+      // Under the company's provisioning lock, as a group change is (ADR-0580): the person leaves
+      // every group here and loses the roles groups gave them, beside the membership revocation.
+      await this.lockConnectionWithin(tx, tenantId);
+      await this.dropGroupRolesWithin(tx, tenantId, plan.userId);
+      await tx.query(`DELETE FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND user_id = $2::uuid`, [
+        tenantId,
+        plan.userId,
+      ]);
       await this.moveMembership(tx, tenantId, plan.userId, "revoked");
       await tx.query(`DELETE FROM ${this.links} WHERE tenant_id = $1::uuid AND user_id = $2::uuid`, [
         tenantId,
@@ -471,5 +507,346 @@ export class PostgresScimStore {
         " family_name = EXCLUDED.family_name, updated_at = now()",
       [link.tenantId, link.userId, link.userName, link.externalId, link.givenName, link.familyName],
     );
+  }
+
+  /* -------------------------------------------------------------------------------- groups */
+
+  /** Takes the company's provisioning lock: its connection row. `false` when it has none. */
+  private async lockConnectionWithin(tx: PgConnection, tenantId: string): Promise<boolean> {
+    const result = await tx.query(`SELECT id FROM ${this.connections} WHERE tenant_id = $1::uuid FOR UPDATE`, [tenantId]);
+    return result.rows.length > 0;
+  }
+
+  /** Removes from a person's membership the secondary roles groups gave, and forgets that they did. */
+  private async dropGroupRolesWithin(tx: PgConnection, tenantId: string, userId: string): Promise<void> {
+    const roles = await this.memberRolesWithin(tx, tenantId, [userId]);
+    const current = roles.get(userId);
+    if (current === undefined || current.groupRoles.length === 0) return;
+    const owned = new Set(current.groupRoles);
+    await this.setMemberRolesWithin(tx, tenantId, userId, {
+      secondaryRoles: current.secondaryRoles.filter((r) => !owned.has(r)),
+      groupRoles: [],
+    });
+  }
+
+  private rowToGroup(row: Record<string, unknown>): StoredScimGroup {
+    // Total: the reads inside a change's transaction must not drop a group, which would move roles
+    // on a partial picture. The timestamps are NOT NULL and range-checked in the catalog.
+    return {
+      id: String(row["id"]),
+      displayName: String(row["display_name"]),
+      externalId: nullableText(row["external_id"]),
+      createdAt: instantText(row["created_at"]),
+      updatedAt: instantText(row["updated_at"]),
+    };
+  }
+
+  private rowToMapping(row: Record<string, unknown>): ScimGroupRoleMapping {
+    return {
+      id: String(row["id"]),
+      match: String(row["match_kind"]) === "external_id" ? "external_id" : "display_name",
+      value: String(row["match_value"]),
+      role: String(row["role"]),
+      createdBy: String(row["created_by"]),
+      updatedBy: String(row["updated_by"]),
+      createdAt: instantText(row["created_at"]),
+      updatedAt: instantText(row["updated_at"]),
+    };
+  }
+
+  private async memberRolesWithin(
+    tx: PgConnection,
+    tenantId: string,
+    userIds: readonly string[],
+  ): Promise<ReadonlyMap<string, MemberRoles>> {
+    if (userIds.length === 0) return new Map();
+    const result = await tx.query<Record<string, unknown>>(
+      `SELECT m.user_id, m.primary_role, m.secondary_roles, s.group_roles FROM ${this.memberships} m` +
+        ` LEFT JOIN ${this.links} s ON s.tenant_id = m.tenant_id AND s.user_id = m.user_id` +
+        " WHERE m.tenant_id = $1::uuid AND m.user_id = ANY($2::uuid[]) ORDER BY m.user_id FOR UPDATE OF m",
+      [tenantId, [...userIds]],
+    );
+    const out = new Map<string, MemberRoles>();
+    for (const row of result.rows) {
+      out.set(String(row["user_id"]), {
+        primaryRole: String(row["primary_role"]),
+        secondaryRoles: textArray(row["secondary_roles"]),
+        groupRoles: textArray(row["group_roles"]),
+      });
+    }
+    return out;
+  }
+
+  private async setMemberRolesWithin(
+    tx: PgConnection,
+    tenantId: string,
+    userId: string,
+    roles: { readonly secondaryRoles: readonly string[]; readonly groupRoles: readonly string[] },
+  ): Promise<void> {
+    await tx.query(
+      `UPDATE ${this.memberships} SET secondary_roles = $3::text[], updated_at = now()` +
+        " WHERE tenant_id = $1::uuid AND user_id = $2::uuid",
+      [tenantId, userId, [...roles.secondaryRoles]],
+    );
+    await tx.query(
+      `UPDATE ${this.links} SET group_roles = $3::text[], updated_at = now()` +
+        " WHERE tenant_id = $1::uuid AND user_id = $2::uuid",
+      [tenantId, userId, [...roles.groupRoles]],
+    );
+  }
+
+  /**
+   * Runs a group change (ADR-0580) in one transaction under the company's context. The change itself
+   * is `applyGroupChange` in `scim-groups.ts`; this supplies its reads and writes. A display name
+   * another group took in the meantime is `ScimGroupNameTaken` (the unique index decided it).
+   */
+  async inGroupTransaction<T>(tenantId: string, fn: (tx: ScimGroupTx) => Promise<T>): Promise<T> {
+    try {
+      return await withTenantContext(this.conn, tenantId, (tx) => fn(this.groupTx(tx, tenantId)));
+    } catch (err) {
+      if (pgCode(err) === "23505" && constraintOf(err).includes("scim_groups")) throw new ScimGroupNameTaken();
+      throw err;
+    }
+  }
+
+  private groupTx(tx: PgConnection, tenantId: string): ScimGroupTx {
+    const groupColumns = "id, display_name, external_id, created_at, updated_at";
+    const mappingColumns = "id, match_kind, match_value, role, created_by, updated_by, created_at, updated_at";
+    const one = async (sql: string, params: unknown[]): Promise<StoredScimGroup | null> => {
+      const row = (await tx.query<Record<string, unknown>>(sql, params)).rows[0];
+      return row === undefined ? null : this.rowToGroup(row);
+    };
+    return {
+      lock: () => this.lockConnectionWithin(tx, tenantId),
+      groupById: (id) =>
+        one(`SELECT ${groupColumns} FROM ${this.groups} WHERE tenant_id = $1::uuid AND id = $2::uuid`, [tenantId, id]),
+      groupByDisplayName: (displayName) =>
+        one(`SELECT ${groupColumns} FROM ${this.groups} WHERE tenant_id = $1::uuid AND display_name = $2`, [tenantId, displayName]),
+      groupMembers: async (groupId) => {
+        const result = await tx.query<Record<string, unknown>>(
+          `SELECT user_id FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND group_id = $2::uuid ORDER BY user_id`,
+          [tenantId, groupId],
+        );
+        return result.rows.map((r) => String(r["user_id"]));
+      },
+      insertGroup: async (input) => {
+        const row = (
+          await tx.query<Record<string, unknown>>(
+            `INSERT INTO ${this.groups} (id, tenant_id, display_name, external_id) VALUES ($1::uuid, $2::uuid, $3, $4)` +
+              ` RETURNING ${groupColumns}`,
+            [input.id, tenantId, input.displayName, input.externalId],
+          )
+        ).rows[0];
+        if (row === undefined) throw new Error("INSERT INTO scim_groups did not return a row");
+        return this.rowToGroup(row);
+      },
+      updateGroup: async (id, input) => {
+        const row = (
+          await tx.query<Record<string, unknown>>(
+            `UPDATE ${this.groups} SET display_name = $3, external_id = $4, updated_at = now()` +
+              ` WHERE tenant_id = $1::uuid AND id = $2::uuid RETURNING ${groupColumns}`,
+            [tenantId, id, input.displayName, input.externalId],
+          )
+        ).rows[0];
+        if (row === undefined) throw new Error("UPDATE scim_groups matched no row");
+        return this.rowToGroup(row);
+      },
+      deleteGroup: async (id) => {
+        await tx.query(`DELETE FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND group_id = $2::uuid`, [tenantId, id]);
+        await tx.query(`DELETE FROM ${this.groups} WHERE tenant_id = $1::uuid AND id = $2::uuid`, [tenantId, id]);
+      },
+      addMembers: async (groupId, userIds) => {
+        if (userIds.length === 0) return;
+        await tx.query(
+          `INSERT INTO ${this.groupMembers} (tenant_id, group_id, user_id)` +
+            " SELECT $1::uuid, $2::uuid, u FROM unnest($3::uuid[]) AS u ON CONFLICT DO NOTHING",
+          [tenantId, groupId, [...userIds]],
+        );
+        await tx.query(`UPDATE ${this.groups} SET updated_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`, [
+          tenantId,
+          groupId,
+        ]);
+      },
+      removeMembers: async (groupId, userIds) => {
+        if (userIds.length === 0) return;
+        await tx.query(
+          `DELETE FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND group_id = $2::uuid AND user_id = ANY($3::uuid[])`,
+          [tenantId, groupId, [...userIds]],
+        );
+        await tx.query(`UPDATE ${this.groups} SET updated_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`, [
+          tenantId,
+          groupId,
+        ]);
+      },
+      visibleMembers: async (userIds) => {
+        if (userIds.length === 0) return new Map();
+        const result = await tx.query<Record<string, unknown>>(
+          `${this.memberSelect(" AND u.id = ANY($2::uuid[])")}`,
+          [tenantId, [...userIds]],
+        );
+        const out = new Map<string, { readonly linked: boolean; readonly email: string }>();
+        for (const row of result.rows) {
+          out.set(String(row["id"]), { linked: row["user_name"] !== null && row["user_name"] !== undefined, email: String(row["email"]) });
+        }
+        return out;
+      },
+      linkMember: async (userId, userName) => {
+        await tx.query(
+          `INSERT INTO ${this.links} (tenant_id, user_id, user_name) VALUES ($1::uuid, $2::uuid, $3)` +
+            " ON CONFLICT (tenant_id, user_id) DO NOTHING",
+          [tenantId, userId, userName],
+        );
+      },
+      allGroups: async () => {
+        const result = await tx.query<Record<string, unknown>>(
+          `SELECT ${groupColumns} FROM ${this.groups} WHERE tenant_id = $1::uuid ORDER BY id`,
+          [tenantId],
+        );
+        return result.rows.map((r) => this.rowToGroup(r));
+      },
+      groupsOf: async (userIds) => {
+        const out = new Map<string, string[]>();
+        if (userIds.length === 0) return out;
+        const result = await tx.query<{ readonly user_id: unknown; readonly group_id: unknown }>(
+          `SELECT user_id, group_id FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND user_id = ANY($2::uuid[])`,
+          [tenantId, [...userIds]],
+        );
+        for (const r of result.rows) {
+          const u = String(r.user_id);
+          out.set(u, [...(out.get(u) ?? []), String(r.group_id)]);
+        }
+        return out;
+      },
+      membersOfGroups: async (groupIds) => {
+        if (groupIds.length === 0) return [];
+        const result = await tx.query<Record<string, unknown>>(
+          `SELECT DISTINCT user_id FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND group_id = ANY($2::uuid[])`,
+          [tenantId, [...groupIds]],
+        );
+        return result.rows.map((r) => String(r["user_id"]));
+      },
+      mappings: async () => {
+        const result = await tx.query<Record<string, unknown>>(
+          `SELECT ${mappingColumns} FROM ${this.groupRoles} WHERE tenant_id = $1::uuid ORDER BY match_kind, match_value`,
+          [tenantId],
+        );
+        return result.rows.map((r) => this.rowToMapping(r));
+      },
+      upsertMapping: async (input) => {
+        const matchKind = input.match;
+        const matchValue = input.value;
+        const role = input.role;
+        // The actor both created a new mapping and last changed it; on a conflict only `updated_by` moves.
+        const createdBy = input.actor;
+        const updatedBy = input.actor;
+        const row = (
+          await tx.query<Record<string, unknown>>(
+            `INSERT INTO ${this.groupRoles} (tenant_id, match_kind, match_value, role, created_by, updated_by)` +
+              " VALUES ($1::uuid, $2, $3, $4, $5, $6)" +
+              " ON CONFLICT (tenant_id, match_kind, match_value) DO UPDATE SET role = EXCLUDED.role," +
+              ` updated_by = EXCLUDED.updated_by, updated_at = now() RETURNING ${mappingColumns}`,
+            [tenantId, matchKind, matchValue, role, createdBy, updatedBy],
+          )
+        ).rows[0];
+        if (row === undefined) throw new Error("INSERT INTO scim_group_roles did not return a row");
+        return this.rowToMapping(row);
+      },
+      deleteMapping: async (match, value) => {
+        const result = await tx.query(
+          `DELETE FROM ${this.groupRoles} WHERE tenant_id = $1::uuid AND match_kind = $2 AND match_value = $3`,
+          [tenantId, match, value],
+        );
+        return (result.rowCount ?? 0) > 0;
+      },
+      memberRoles: (userIds) => this.memberRolesWithin(tx, tenantId, userIds),
+      setMemberRoles: (userId, roles) => this.setMemberRolesWithin(tx, tenantId, userId, roles),
+      endSessions: async (userId) => {
+        await tx.query(`UPDATE ${this.users} SET session_epoch = session_epoch + 1, updated_at = now() WHERE id = $1::uuid`, [
+          userId,
+        ]);
+      },
+    };
+  }
+
+  private groupFilterClause(filter: ScimGroupFilter | null): { readonly sql: string; readonly params: unknown[] } {
+    if (filter === null) return { sql: "", params: [] };
+    switch (filter.attribute) {
+      case "displayName":
+        return { sql: " AND g.display_name = $2", params: [filter.value] };
+      case "externalId":
+        return { sql: " AND g.external_id = $2", params: [filter.value] };
+      case "id":
+        return filter.value === "" ? { sql: " AND false", params: [] } : { sql: " AND g.id = $2::uuid", params: [filter.value] };
+    }
+  }
+
+  /** A page of the company's groups, each with its member ids unless `withMembers` is false. */
+  async listGroups(
+    tenantId: string,
+    filter: ScimGroupFilter | null,
+    offset: number,
+    limit: number,
+    withMembers: boolean,
+  ): Promise<{ readonly total: number; readonly groups: readonly { readonly group: StoredScimGroup; readonly members: readonly string[] | null }[] }> {
+    const clause = this.groupFilterClause(filter);
+    const n = clause.params.length;
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const count = await tx.query<{ readonly n: unknown }>(
+        `SELECT count(*)::int AS n FROM ${this.groups} g WHERE g.tenant_id = $1::uuid${clause.sql}`,
+        [tenantId, ...clause.params],
+      );
+      const total = Number(count.rows[0]?.n ?? 0);
+      if (limit === 0) return { total, groups: [] };
+      const page = await tx.query<Record<string, unknown>>(
+        `SELECT g.id, g.display_name, g.external_id, g.created_at, g.updated_at FROM ${this.groups} g` +
+          ` WHERE g.tenant_id = $1::uuid${clause.sql} ORDER BY g.created_at, g.id` +
+          ` LIMIT $${(n + 2).toString()} OFFSET $${(n + 3).toString()}`,
+        [tenantId, ...clause.params, limit, offset],
+      );
+      const groups = page.rows.map((r) => this.rowToGroup(r));
+      const members = new Map<string, string[]>();
+      if (withMembers && groups.length > 0) {
+        const rows = await tx.query<{ readonly group_id: unknown; readonly user_id: unknown }>(
+          `SELECT group_id, user_id FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND group_id = ANY($2::uuid[])` +
+            " ORDER BY group_id, user_id",
+          [tenantId, groups.map((g) => g.id)],
+        );
+        for (const r of rows.rows) {
+          const g = String(r.group_id);
+          members.set(g, [...(members.get(g) ?? []), String(r.user_id)]);
+        }
+      }
+      return { total, groups: groups.map((group) => ({ group, members: withMembers ? (members.get(group.id) ?? []) : null })) };
+    });
+  }
+
+  /** One group with its members (or `null` members when not wanted); `null` for no such group here. */
+  async group(
+    tenantId: string,
+    id: string,
+    withMembers: boolean,
+  ): Promise<{ readonly group: StoredScimGroup; readonly members: readonly string[] | null } | null> {
+    const page = await this.listGroups(tenantId, { attribute: "id", value: id }, 0, 1, withMembers);
+    return page.groups[0] ?? null;
+  }
+
+  /** The console's picture: every group with its member count, and every mapping. */
+  async groupOverview(tenantId: string): Promise<{
+    readonly groups: readonly { readonly group: StoredScimGroup; readonly memberCount: number }[];
+    readonly mappings: readonly ScimGroupRoleMapping[];
+  }> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const groups = await tx.query<Record<string, unknown>>(
+        `SELECT g.id, g.display_name, g.external_id, g.created_at, g.updated_at,` +
+          ` (SELECT count(*)::int FROM ${this.groupMembers} gm WHERE gm.tenant_id = g.tenant_id AND gm.group_id = g.id) AS member_count` +
+          ` FROM ${this.groups} g WHERE g.tenant_id = $1::uuid ORDER BY g.display_name, g.id LIMIT 1000`,
+        [tenantId],
+      );
+      const mappings = await this.groupTx(tx, tenantId).mappings();
+      return {
+        groups: groups.rows.map((r) => ({ group: this.rowToGroup(r), memberCount: Number(r["member_count"] ?? 0) })),
+        mappings,
+      };
+    });
   }
 }

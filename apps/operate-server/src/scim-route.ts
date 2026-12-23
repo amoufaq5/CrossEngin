@@ -1,4 +1,21 @@
+import { randomUUID } from "node:crypto";
+
 import type { RawHttpRequest, RawHttpResponse } from "./http.js";
+import {
+  applyGroupChange,
+  groupResourceType,
+  groupSchema,
+  membersExcluded,
+  readGroupBody,
+  readGroupFilter,
+  readGroupPatch,
+  renderScimGroup,
+  SCIM_GROUP_SCHEMA,
+  ScimGroupAuditRefused,
+  ScimGroupNameTaken,
+  type ScimGroupAuditPlan,
+  type ScimGroupChange,
+} from "./scim-groups.js";
 import {
   applyScimPatch,
   desiredFromMember,
@@ -68,8 +85,10 @@ import {
  * unrecordable one is a 503 — the house rule for a privileged write (ADR-0313). A refusal changes
  * nothing and is a log line, the login's rule.
  *
- * Groups are not served (`/Groups` answers 404 and `ServiceProviderConfig` omits them); ADR-0575 says
- * why a third party's directory does not decide roles here.
+ * Groups are served since ADR-0580 (`/Groups`, its resource type and schema): a group is stored with
+ * its members and grants nothing until a company administrator maps it to a role in Settings → SCIM;
+ * a person in a mapped group then holds that role as a secondary role here. `scim-groups.ts` holds the
+ * rules; every group write runs under the company's provisioning lock and is recorded first.
  */
 
 export interface ScimAuthenticated {
@@ -84,7 +103,11 @@ export type ScimAuditOperation =
   | "scim.user_updated"
   | "scim.user_deactivated"
   | "scim.user_reactivated"
-  | "scim.user_deprovisioned";
+  | "scim.user_deprovisioned"
+  | "scim.user_roles_changed"
+  | "scim.group_created"
+  | "scim.group_updated"
+  | "scim.group_deleted";
 
 export interface ScimAuditEvent {
   readonly operation: ScimAuditOperation;
@@ -92,6 +115,8 @@ export interface ScimAuditEvent {
   readonly connectionId: string;
   /** The person, when known before the write; a new person's id is minted by the write itself. */
   readonly userId: string | null;
+  /** The group a group act is about (ADR-0580); absent for a user act. */
+  readonly groupId?: string | null;
   /** Names of what changed and the resulting state — never an address or a name (the trail outlives an erasure). */
   readonly after: Readonly<Record<string, unknown>>;
 }
@@ -99,7 +124,17 @@ export interface ScimAuditEvent {
 export interface ScimInterceptorContext {
   readonly store: Pick<
     PostgresScimStore,
-    "connection" | "touch" | "listMembers" | "member" | "memberByUserName" | "userByEmail" | "membership" | "apply"
+    | "connection"
+    | "touch"
+    | "listMembers"
+    | "member"
+    | "memberByUserName"
+    | "userByEmail"
+    | "membership"
+    | "apply"
+    | "inGroupTransaction"
+    | "listGroups"
+    | "group"
   >;
   /** `meta.tenants.status`, or `null` for no such tenant. */
   readonly tenantStatus: (tenantId: string) => Promise<string | null>;
@@ -123,6 +158,11 @@ export interface ScimInterceptorContext {
   readonly scheme: "http" | "https";
   readonly onMembershipActivated?: (tenantId: string) => void;
   readonly onUserIdentityChanged?: (userId: string) => void;
+  /**
+   * A group change took a role away and advanced the person's session generation (ADR-0580): drop
+   * this process's cached session standing so the old session stops here at once, not after its TTL.
+   */
+  readonly onSessionsEnded?: (userId: string) => void;
   readonly onRefusal?: (info: { readonly tenantId: string | null; readonly status: number; readonly detail: string }) => void;
   readonly onError?: (err: unknown) => void;
 }
@@ -158,10 +198,14 @@ type ScimRoute =
   | { readonly kind: "service_provider_config" }
   | { readonly kind: "resource_types" }
   | { readonly kind: "resource_type_user" }
+  | { readonly kind: "resource_type_group" }
   | { readonly kind: "schemas" }
   | { readonly kind: "schema_user" }
+  | { readonly kind: "schema_group" }
   | { readonly kind: "users" }
   | { readonly kind: "user"; readonly id: string }
+  | { readonly kind: "groups" }
+  | { readonly kind: "group"; readonly id: string }
   | { readonly kind: "unsupported"; readonly what: string };
 
 function route(path: string): ScimRoute {
@@ -178,14 +222,20 @@ function route(path: string): ScimRoute {
   if (first === "resourcetypes") {
     if (segments.length === 1) return { kind: "resource_types" };
     if (segments.length === 2 && segments[1] === "User") return { kind: "resource_type_user" };
+    if (segments.length === 2 && segments[1] === "Group") return { kind: "resource_type_group" };
   }
   if (first === "schemas") {
     if (segments.length === 1) return { kind: "schemas" };
     if (segments.length === 2 && segments[1] === SCIM_SCHEMA.user) return { kind: "schema_user" };
+    if (segments.length === 2 && segments[1] === SCIM_GROUP_SCHEMA) return { kind: "schema_group" };
   }
   if (first === "users") {
     if (segments.length === 1) return { kind: "users" };
     if (segments.length === 2) return { kind: "user", id: segments[1] as string };
+  }
+  if (first === "groups") {
+    if (segments.length === 1) return { kind: "groups" };
+    if (segments.length === 2) return { kind: "group", id: segments[1] as string };
   }
   return { kind: "unsupported", what: segments.join("/") || "/" };
 }
@@ -441,6 +491,66 @@ export function buildScimInterceptor(
     return write(raw, auth, { kind: "adopt", userId: member.userId, desired, grantRole: null, writeUserFields: userChanges.length > 0 }, 200);
   };
 
+  /* -------------------------------------------------------------------------------- groups */
+
+  /** Every audit row a group change owes, recorded before its first write (ADR-0580). */
+  const recordGroupPlan = async (auth: ScimAuthenticated, plan: ScimGroupAuditPlan): Promise<void> => {
+    await ctx.audit({
+      operation: plan.event.kind as ScimAuditOperation,
+      tenantId: auth.tenantId,
+      connectionId: auth.connectionId,
+      userId: null,
+      groupId: plan.event.groupId,
+      after: plan.event.after,
+    });
+    for (const c of plan.roleChanges) {
+      await ctx.audit({
+        operation: "scim.user_roles_changed",
+        tenantId: auth.tenantId,
+        connectionId: auth.connectionId,
+        userId: c.userId,
+        after: { added: c.added, removed: c.removed, sessionsEnded: c.removed.length > 0, groupId: plan.event.groupId },
+      });
+    }
+  };
+
+  /**
+   * Runs a group change under the company's lock. PATCH and DELETE answer 204, as Entra ID and Okta
+   * both accept; a create answers 201 with the group, a PUT 200.
+   */
+  const groupChange = async (
+    raw: RawHttpRequest,
+    auth: ScimAuthenticated,
+    change: ScimGroupChange,
+    status: 200 | 201 | 204,
+  ): Promise<RawHttpResponse> => {
+    const served = await ctx.rolesFor(auth.tenantId);
+    if (served === null) return refuse(auth.tenantId, scimError(503, null, "this company's roles cannot be read right now; try again"));
+    const grantable = new Set([...served].filter((role) => !ctx.platformAuthorityRoles.has(role)));
+    let outcome;
+    try {
+      outcome = await ctx.store.inGroupTransaction(auth.tenantId, (tx) =>
+        applyGroupChange(tx, change, { grantable, audit: (plan) => recordGroupPlan(auth, plan) }),
+      );
+    } catch (err) {
+      if (err instanceof ScimGroupAuditRefused) {
+        ctx.onError?.(err.refusal);
+        return errorResponse(scimError(503, null, "the change could not be recorded, so it was not made; try again"));
+      }
+      if (err instanceof ScimGroupNameTaken) return refuse(auth.tenantId, scimError(409, "uniqueness", err.message));
+      throw err;
+    }
+    if (!outcome.ok) return refuse(auth.tenantId, outcome.error);
+    for (const c of outcome.roleChanges) {
+      ctx.onUserIdentityChanged?.(c.userId);
+      if (c.removed.length > 0) ctx.onSessionsEnded?.(c.userId);
+    }
+    if (status === 204 || outcome.group === null) return { status: 204, headers: { "cache-control": "no-store" }, body: null };
+    const resource = renderScimGroup(outcome.group, outcome.members, origin(raw));
+    const location = (resource["meta"] as { location: string }).location;
+    return scimJson(status, resource, status === 201 ? { location } : {});
+  };
+
   /* ------------------------------------------------------------------------------ dispatch */
 
   return async (raw, body) => {
@@ -481,24 +591,62 @@ export function buildScimInterceptor(
         case "service_provider_config":
           return onlyGet(() => serviceProviderConfig(o));
         case "resource_types":
-          return onlyGet(() => renderListResponse([userResourceType(o)], 1, 1));
+          return onlyGet(() => renderListResponse([userResourceType(o), groupResourceType(o)], 2, 1));
         case "resource_type_user":
           return onlyGet(() => userResourceType(o));
+        case "resource_type_group":
+          return onlyGet(() => groupResourceType(o));
         case "schemas":
-          return onlyGet(() => renderListResponse([userSchema(o)], 1, 1));
+          return onlyGet(() => renderListResponse([userSchema(o), groupSchema(o)], 2, 1));
         case "schema_user":
           return onlyGet(() => userSchema(o));
+        case "schema_group":
+          return onlyGet(() => groupSchema(o));
         case "unsupported":
-          return refuse(
-            auth.tenantId,
-            scimError(
-              404,
-              null,
-              r.what.toLowerCase().startsWith("groups")
-                ? "groups are not provisioned here: a provisioned person is granted the role the company chose"
-                : `${SCIM_BASE_PATH}/${r.what} is not a SCIM endpoint this service serves`,
-            ),
-          );
+          return refuse(auth.tenantId, scimError(404, null, `${SCIM_BASE_PATH}/${r.what} is not a SCIM endpoint this service serves`));
+        case "groups": {
+          if (method === "GET") {
+            const filter = readGroupFilter(params.get("filter"));
+            if (filter !== null && "status" in filter) return refuse(auth.tenantId, filter);
+            const page = readPage(params.get("startIndex"), params.get("count"));
+            const result = await ctx.store.listGroups(auth.tenantId, filter, page.startIndex - 1, page.count, !membersExcluded(params));
+            return scimJson(
+              200,
+              renderListResponse(result.groups.map((g) => renderScimGroup(g.group, g.members, o)), result.total, page.startIndex),
+            );
+          }
+          if (method === "POST") {
+            const parsed = readJson(body);
+            if (!parsed.ok) return refuse(auth.tenantId, parsed.err);
+            const desired = readGroupBody(parsed.value);
+            if ("status" in desired) return refuse(auth.tenantId, desired);
+            return await groupChange(raw, auth, { kind: "create", id: randomUUID(), desired }, 201);
+          }
+          return refuse(auth.tenantId, scimError(405, null, `${method} is not supported on /Groups`));
+        }
+        case "group": {
+          if (!UUID_RE.test(r.id)) return refuse(auth.tenantId, scimError(404, null, "no such group in this company"));
+          const id = r.id.toLowerCase();
+          if (method === "GET") {
+            const found = await ctx.store.group(auth.tenantId, id, !membersExcluded(params));
+            if (found === null) return refuse(auth.tenantId, scimError(404, null, "no such group in this company"));
+            return scimJson(200, renderScimGroup(found.group, found.members, o));
+          }
+          if (method === "DELETE") return await groupChange(raw, auth, { kind: "delete", groupId: id }, 204);
+          if (method === "PUT" || method === "PATCH") {
+            const parsed = readJson(body);
+            if (!parsed.ok) return refuse(auth.tenantId, parsed.err);
+            if (method === "PUT") {
+              const desired = readGroupBody(parsed.value);
+              if ("status" in desired) return refuse(auth.tenantId, desired);
+              return await groupChange(raw, auth, { kind: "replace", groupId: id, desired }, 200);
+            }
+            const ops = readGroupPatch(parsed.value);
+            if ("status" in ops) return refuse(auth.tenantId, ops);
+            return await groupChange(raw, auth, { kind: "patch", groupId: id, ops }, 204);
+          }
+          return refuse(auth.tenantId, scimError(405, null, `${method} is not supported on a group`));
+        }
         case "users": {
           if (method === "GET") {
             const filter = readUserFilter(params.get("filter"));
@@ -524,7 +672,7 @@ export function buildScimInterceptor(
               tenantId: auth.tenantId,
               connectionId: auth.connectionId,
               userId: member.userId,
-              after: { active: false },
+              after: { active: false, rolesRemoved: member.groupRoles },
             });
             if (refused !== null) return refused;
             return await write(raw, auth, { kind: "deprovision", userId: member.userId }, 204);

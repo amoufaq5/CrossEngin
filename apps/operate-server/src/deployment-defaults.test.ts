@@ -1633,7 +1633,9 @@ describe("single sign-on is documented as what the binary serves (ADR-0490)", ()
       existsSync(resolve(here, "../../operate-web/app/api/auth/oidc/callback/route.ts")),
       "README points the redirect URI at a web route that does not exist",
     ).toBe(true);
-    expect(readme).toContain("**SCIM is not built**");
+    // It said "SCIM is not built" until ADR-0580 noticed: ADR-0575 built it and ADR-0580 added groups.
+    expect(readme).not.toContain("SCIM is not built");
+    expect(readme).toContain("--scim --scim-admin-role");
   });
 
   it("names the SAML flags the CLI parses and the web routes the identity provider is given (ADR-0576)", () => {
