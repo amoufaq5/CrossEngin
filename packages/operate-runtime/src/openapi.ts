@@ -556,9 +556,23 @@ const SUBJECT_ACCESS_EXPORT_SCHEMA: JsonSchema = {
         },
       },
     },
+    supplements: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          kind: { type: "string" },
+          description: { type: "string" },
+          complete: { type: "boolean" },
+          containsOtherDataSubjects: { type: "boolean" },
+          unavailable: { type: "string" },
+          items: { type: "array", items: { type: "object" } },
+        },
+      },
+    },
     unreached: { type: "array", items: { type: "string" } },
   },
-  required: ["format", "complete", "sections", "unreached"],
+  required: ["format", "complete", "sections", "supplements", "unreached"],
 };
 
 // ---------------------------------------------------------------------------

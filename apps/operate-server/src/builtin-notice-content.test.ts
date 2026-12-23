@@ -427,4 +427,80 @@ describe("an applicant's email (ADR-0571)", () => {
     expect((await source(asDispatch(d, { channel: "sms" })))?.kind).toBe("not_rendered");
     expect((await source(asDispatch(d, { audienceJson: { kind: "tenant_admins", tenantId: TENANT } })))?.kind).toBe("not_rendered");
   });
+
+  it("writes where the interview is, read from its record when sent, and the link only for a video call (ADR-0573)", async () => {
+    const places: string[] = [];
+    const withPlace = builtinNoticeContent({
+      consoleUrl: CONSOLE,
+      jobName: ctx.jobName,
+      senderIdentity: async () => ({ fromName: "Acme Trading", replyTo: null }),
+      applicant: {
+        withdrawalLink: async () => LINK,
+        timeZone: async () => "Asia/Dubai",
+        interviewPlace: async (tenantId, interviewId) => {
+          places.push(`${tenantId}:${interviewId}`);
+          return { location: "Tower 2, Floor 3", meetingLink: "https://meet.example.com/abc" };
+        },
+      },
+    });
+    const video = applicantSample(
+      APPLICANT_NOTICE_TEMPLATES.interview,
+      interviewCorrelation({ interviewId: "int_1", stage: "invited", mode: "video", at: "2026-12-24T10:00:00.000Z", openingTitle: null }),
+    );
+    const v = await withPlace(asDispatch(video));
+    if (v?.kind !== "rendered") throw new Error("not rendered");
+    expect(v.content.body).toContain("https://meet.example.com/abc");
+    expect(v.content.body).not.toContain("will send you the link");
+    expect(v.content.body).not.toContain("Tower 2");
+    expect(places).toEqual([`${TENANT}:int_1`]);
+    const inPerson = applicantSample(
+      APPLICANT_NOTICE_TEMPLATES.interview,
+      interviewCorrelation({ interviewId: "int_1", stage: "updated", mode: "in_person", at: "2026-12-24T10:00:00.000Z", openingTitle: "Clerk" }),
+    );
+    const i = await withPlace(asDispatch(inPerson));
+    if (i?.kind !== "rendered") throw new Error("not rendered");
+    expect(i.content.subject).toBe("Details of your interview: Clerk");
+    expect(i.content.body).toContain("in person at: Tower 2, Floor 3");
+    expect(i.content.body).not.toContain("meet.example.com");
+    // A place that cannot be read costs the place, never the message.
+    const failing = builtinNoticeContent({
+      consoleUrl: CONSOLE,
+      jobName: ctx.jobName,
+      applicant: {
+        withdrawalLink: async () => null,
+        timeZone: async () => null,
+        interviewPlace: async () => {
+          throw new Error("down");
+        },
+      },
+    });
+    const f = await failing(asDispatch(video));
+    if (f?.kind !== "rendered") throw new Error("not rendered");
+    expect(f.content.body).toContain("will send you the link");
+  });
+
+  it("folds the interviews a decision cancelled into the decision, in both languages (ADR-0573)", async () => {
+    const one = applicantSample(
+      APPLICANT_NOTICE_TEMPLATES.decision,
+      decisionCorrelation({ applicationId: "app_1", decision: "not_selected", keptUntil: null, openingTitle: "Clerk", interviewsCancelled: 1 }),
+    );
+    const r = await source(asDispatch(one));
+    if (r?.kind !== "rendered") throw new Error("not rendered");
+    expect(r.content.body).toContain("The interview that was booked with you for this role is cancelled.");
+    const two = applicantSample(
+      APPLICANT_NOTICE_TEMPLATES.decision,
+      decisionCorrelation({ applicationId: "app_1", decision: "not_selected", keptUntil: null, openingTitle: "Clerk", interviewsCancelled: 2 }),
+      "ar",
+    );
+    const a = await source(asDispatch(two));
+    if (a?.kind !== "rendered") throw new Error("not rendered");
+    expect(a.content.body).toContain("المقابلات التي كانت محجوزة");
+    const none = applicantSample(
+      APPLICANT_NOTICE_TEMPLATES.decision,
+      decisionCorrelation({ applicationId: "app_1", decision: "not_selected", keptUntil: null, openingTitle: "Clerk" }),
+    );
+    const n = await source(asDispatch(none));
+    if (n?.kind !== "rendered") throw new Error("not rendered");
+    expect(n.content.body).not.toContain("interview");
+  });
 });

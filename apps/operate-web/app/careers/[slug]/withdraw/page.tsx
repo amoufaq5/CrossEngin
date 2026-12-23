@@ -3,14 +3,15 @@
 // The page an applicant reaches from their consent-withdrawal link (ADR-0570), with no account. It
 // asks before acting, because what follows cannot be undone, and then says only that the request was
 // received: the server answers the same for every link, so the page cannot and does not say whether
-// it named anybody. The link's two parts are read from the address in the browser and never logged.
+// it named anybody. The link's two parts are read from the address in the browser and never logged:
+// a new link carries them in the fragment, which no server ever receives (ADR-0573).
 
 import Link from "next/link";
-import { use, useEffect, useState, type FormEvent } from "react";
+import { use, useEffect, useRef, useState, type FormEvent } from "react";
 
 import { LanguageSwitch } from "@/components/LanguageSwitch";
 import { backArrow, tr } from "@/lib/i18n";
-import { submitConsentWithdrawal, withdrawalLinkParams, withdrawalMessage } from "@/lib/recruiting";
+import { submitConsentWithdrawal, withdrawalLinkFromAddress, withdrawalMessage } from "@/lib/recruiting";
 
 export default function CareersWithdrawPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = use(params);
@@ -20,9 +21,19 @@ export default function CareersWithdrawPage({ params }: { params: Promise<{ slug
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // Read once: the address is cleared after reading, and an effect run again (React's development
+  // double-run) must not read the cleared address as an incomplete link.
+  const addressRead = useRef(false);
 
   useEffect(() => {
-    setLink(withdrawalLinkParams(new URLSearchParams(window.location.search)));
+    if (addressRead.current) return;
+    addressRead.current = true;
+    // The fragment first (ADR-0573), then the query that links sent before it carry. Once read, both are
+    // taken off the address bar so the token is not left in the browser's history or a copied address.
+    setLink(withdrawalLinkFromAddress(window.location.search, window.location.hash));
+    if (window.location.search !== "" || window.location.hash !== "") {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
   }, []);
 
   async function submit(e: FormEvent): Promise<void> {

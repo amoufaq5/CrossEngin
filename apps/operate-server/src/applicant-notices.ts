@@ -94,8 +94,11 @@ export const APPLICANT_EMAIL_SOURCES: ReadonlySet<string> = new Set(["careers_pa
 export const APPLICANT_DECISIONS = ["not_selected", "pooled", "offer"] as const;
 export type ApplicantDecision = (typeof APPLICANT_DECISIONS)[number];
 
-/** An interview message: a new interview, a new time for one, or one called off. */
-export const APPLICANT_INTERVIEW_STAGES = ["invited", "moved", "cancelled"] as const;
+/**
+ * An interview message: a new interview, a new time for one, one called off, or — since ADR-0573 —
+ * the place of one changed (an address or a meeting link added or changed with the time unchanged).
+ */
+export const APPLICANT_INTERVIEW_STAGES = ["invited", "moved", "cancelled", "updated"] as const;
 export type ApplicantInterviewStage = (typeof APPLICANT_INTERVIEW_STAGES)[number];
 
 /** The interview's mode, one letter in the correlation id. */
@@ -144,7 +147,15 @@ export interface DecisionNotice {
   /** The day the talent-pool consent runs out (`pooled` only), `YYYY-MM-DD`. */
   readonly keptUntil: string | null;
   readonly openingTitle: string | null;
+  /**
+   * How many booked interviews the decision cancelled (ADR-0573), said in the decision rather than in a
+   * separate cancellation per interview. Absent or 0: none.
+   */
+  readonly interviewsCancelled?: number;
 }
+
+/** The most interviews a decision names as cancelled; more reads as "your interviews". */
+const MAX_CANCELLED_COUNT = 99;
 
 export function acknowledgementCorrelation(n: AcknowledgementNotice): string {
   assertId(n.applicationId, "application");
@@ -164,7 +175,12 @@ export function decisionCorrelation(n: DecisionNotice): string {
     throw new Error("a talent-pool notice needs the day the applicant is kept until");
   }
   const until = n.decision === "pooled" ? (n.keptUntil ?? "") : "";
-  return withTitle(`${n.applicationId}:${n.decision}:${until}:`, n.openingTitle);
+  const cancelled = Math.min(Math.max(0, Math.trunc(n.interviewsCancelled ?? 0)), MAX_CANCELLED_COUNT);
+  if (cancelled > 0 && n.decision === "offer") throw new Error("an offer cancels no interviews");
+  // Four parts when no interview was cancelled — byte-identical to the ids recorded before ADR-0573 —
+  // and a fifth, `x<count>`, before the title when one was.
+  const interviews = cancelled > 0 ? `x${cancelled.toString()}:` : "";
+  return withTitle(`${n.applicationId}:${n.decision}:${until}:${interviews}`, n.openingTitle);
 }
 
 export interface ParsedAcknowledgement {
@@ -185,6 +201,8 @@ export interface ParsedDecision {
   readonly decision: ApplicantDecision;
   readonly keptUntil: string | null;
   readonly openingTitle: string | null;
+  /** Interviews the decision cancelled; 0 for an id recorded before ADR-0573 or one that cancelled none. */
+  readonly interviewsCancelled: number;
 }
 
 /** `null` for an id this build cannot read: the message is then not sent rather than guessed at. */
@@ -211,8 +229,15 @@ export function parseInterview(correlationId: string | null): ParsedInterview | 
 
 export function parseDecision(correlationId: string | null): ParsedDecision | null {
   const parts = (correlationId ?? "").split(":");
-  if (parts.length !== 4) return null;
-  const [applicationId, decision, until, title] = parts as [string, string, string, string];
+  if (parts.length !== 4 && parts.length !== 5) return null;
+  const [applicationId, decision, until] = parts as [string, string, string];
+  const title = parts[parts.length - 1] ?? "";
+  let interviewsCancelled = 0;
+  if (parts.length === 5) {
+    const m = /^x([1-9][0-9]?)$/.exec(parts[3] ?? "");
+    if (m === null || decision === "offer") return null;
+    interviewsCancelled = Number(m[1]);
+  }
   if (!NOTICE_RECORD_ID.test(applicationId)) return null;
   if (!(APPLICANT_DECISIONS as readonly string[]).includes(decision)) return null;
   if (decision === "pooled" ? !DAY.test(until) : until !== "") return null;
@@ -221,6 +246,7 @@ export function parseDecision(correlationId: string | null): ParsedDecision | nu
     decision: decision as ApplicantDecision,
     keptUntil: decision === "pooled" ? until : null,
     openingTitle: decodeNoticeTitle(title),
+    interviewsCancelled,
   };
 }
 
@@ -312,6 +338,29 @@ export const APPLICANT_WITHHELD_CODES = Object.freeze({
 export type ApplicantAddress =
   | { readonly kind: "address"; readonly email: string }
   | { readonly kind: "withheld"; readonly code: string; readonly reason: string };
+
+/**
+ * Where one interview happens, read when its message is sent (ADR-0573) — like the address, never from
+ * the ledger, so a recruiter who adds the meeting link after booking is reflected in what is sent.
+ * `null` fields where the record holds none.
+ */
+export interface InterviewPlace {
+  readonly location: string | null;
+  readonly meetingLink: string | null;
+}
+
+/** The interview record's answer; `null` is an interview the store does not hold. */
+export function interviewPlaceOf(interview: Readonly<Record<string, unknown>> | null): InterviewPlace | null {
+  if (interview === null) return null;
+  const str = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
+  const link = str(interview["meeting_link"]);
+  return {
+    location: str(interview["location"]),
+    // Only an https link reaches an email, whatever a stored row holds: the write guard refuses any
+    // other, and this is the second fence for a row written before it or around it.
+    meetingLink: link !== null && /^https:\/\/[^\s]+$/.test(link) ? link : null,
+  };
+}
 
 /** Reads one candidate's address in one tenant, through the tenant's own served store. */
 export type ApplicantAddressSource = (tenantId: string, candidateId: string) => Promise<ApplicantAddress>;

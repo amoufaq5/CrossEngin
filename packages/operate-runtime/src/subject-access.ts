@@ -31,7 +31,12 @@ export const SUBJECT_ACCESS_OPERATION_ID = "meta.subjectAccess.export";
 export const SUBJECT_ACCESS_PATH_SEGMENTS = ["v1", "meta", "subject-access", "export"] as const;
 
 /** The format tag every export carries, so the document says which shape it is without a header. */
-export const SUBJECT_ACCESS_EXPORT_FORMAT = "crossengin.subject-access.v1";
+/**
+ * `v2` since ADR-0573 added `supplements`: a reader written for `v1` that ignored the new key would
+ * present an export as complete while the applicant's emails and the discussions of their records sat
+ * unread in it, so the tag moves rather than the shape changing silently under one name.
+ */
+export const SUBJECT_ACCESS_EXPORT_FORMAT = "crossengin.subject-access.v2";
 
 /**
  * The most rows one export reads, across every section. A bounded reading that says how far it
@@ -77,6 +82,36 @@ export interface SubjectAccessSection {
   readonly records: readonly EntityRecord[];
 }
 
+/**
+ * Personal data the export holds about the subject that is not an entity record (ADR-0573): what the
+ * platform wrote to them, and what staff wrote about their records. Each is produced by the deployment
+ * from the records already in the export, after the grant check passed over those records — so a
+ * supplement discloses nothing the administrator could not read through the records it hangs from.
+ */
+export interface SubjectAccessSupplement {
+  /** A stable kind: `applicant_messages`, `record_discussions`. */
+  readonly kind: string;
+  /** One sentence on what this is and whose data it holds. */
+  readonly description: string;
+  /** False when the read stopped at its own bound, or could not be made (`unavailable` says why). */
+  readonly complete: boolean;
+  /** Article 15(4): the items carry other people's data too (a staff member's words, their id). */
+  readonly containsOtherDataSubjects: boolean;
+  /** Set when the supplement could not be read at all; `items` is then empty. */
+  readonly unavailable?: string;
+  readonly items: readonly Readonly<Record<string, unknown>>[];
+}
+
+/**
+ * Produces the supplements from the sections the export holds. Only records in `subject` and `owned`
+ * sections are the subject's own; a `references` record is about someone or something else, and a
+ * supplement must not follow it.
+ */
+export type SubjectAccessSupplementSource = (input: {
+  readonly tenantId: string;
+  readonly sections: readonly SubjectAccessSection[];
+}) => Promise<readonly SubjectAccessSupplement[]>;
+
 export interface SubjectAccessExport {
   readonly format: typeof SUBJECT_ACCESS_EXPORT_FORMAT;
   readonly generatedAt: string;
@@ -95,6 +130,8 @@ export interface SubjectAccessExport {
   /** True iff every section was read in full and every edge was reached. */
   readonly complete: boolean;
   readonly sections: readonly SubjectAccessSection[];
+  /** What the deployment holds about the subject beside its records (ADR-0573); empty when none is wired. */
+  readonly supplements: readonly SubjectAccessSupplement[];
   /** Edges the ceiling left unread: `<entity>.<field> -> <target>`. Empty when `complete`. */
   readonly unreached: readonly string[];
   /**
@@ -112,6 +149,7 @@ const NOT_FOLLOWED = [
   "many_to_many associations",
   "references held in an array field",
   "past values held in the audit trail (meta.audit_log), which this export does not read",
+  "team-chat messages outside the discussion of one of the subject's own records, and notices addressed to a workspace user",
 ] as const;
 
 /** What an export records about itself. The identifier is a digest, never the value. */
@@ -126,6 +164,8 @@ export interface SubjectAccessExportEvent {
   readonly recordCount: number;
   readonly complete: boolean;
   readonly sections: readonly { readonly entity: string; readonly relation: SubjectAccessRelation; readonly records: number }[];
+  /** Items per supplement kind, so the record says what else was disclosed and not only the records. */
+  readonly supplements?: readonly { readonly kind: string; readonly items: number; readonly complete: boolean }[];
 }
 
 export interface SubjectAccessOptions {
@@ -144,6 +184,11 @@ export interface SubjectAccessOptions {
    * The event carries the digest and the counts, and nothing that names the person.
    */
   readonly record: (event: SubjectAccessExportEvent) => Promise<void>;
+  /**
+   * The deployment's supplements (ADR-0573). A source that throws costs nothing silently: the export
+   * carries the failure as an unavailable supplement and answers `complete: false`.
+   */
+  readonly supplements?: SubjectAccessSupplementSource;
 }
 
 export type SubjectAccessContext = Pick<
@@ -528,8 +573,9 @@ export function buildSubjectAccessHandler(ctx: SubjectAccessContext): Handler {
       });
     }
 
+    const supplements = await readSupplements(ctx.options.supplements, tenantId, sections);
     const at = (ctx.clock?.now() ?? new Date()).toISOString();
-    const complete = sections.every((s) => s.complete) && unreached.length === 0;
+    const complete = sections.every((s) => s.complete) && unreached.length === 0 && supplements.every((s) => s.complete);
     const recordCount = sections.reduce((n, s) => n + s.records.length, 0);
     try {
       await ctx.options.record({
@@ -548,6 +594,9 @@ export function buildSubjectAccessHandler(ctx: SubjectAccessContext): Handler {
         recordCount,
         complete,
         sections: sections.map((s) => ({ entity: s.entity, relation: s.relation, records: s.records.length })),
+        ...(supplements.length > 0
+          ? { supplements: supplements.map((s) => ({ kind: s.kind, items: s.items.length, complete: s.complete })) }
+          : {}),
       });
     } catch {
       return json(503, {
@@ -567,6 +616,7 @@ export function buildSubjectAccessHandler(ctx: SubjectAccessContext): Handler {
       recordCount,
       complete,
       sections,
+      supplements,
       unreached,
       otherIdentifiers: identifiers
         .filter((i) => !(i.entity === identifier.entity && i.field === identifier.field))
@@ -575,6 +625,34 @@ export function buildSubjectAccessHandler(ctx: SubjectAccessContext): Handler {
     };
     return { kind: "json", status: 200, headers: { "cache-control": "no-store" }, body };
   };
+}
+
+/**
+ * The deployment's supplements, never thrown out of the export: a source that fails is carried as one
+ * unavailable supplement with `complete: false`, because an export that stops at a supplement would
+ * refuse the controller an answer over a read beside the records, and one that dropped it silently
+ * would read as complete (ADR-0337).
+ */
+async function readSupplements(
+  source: SubjectAccessSupplementSource | undefined,
+  tenantId: string,
+  sections: readonly SubjectAccessSection[],
+): Promise<readonly SubjectAccessSupplement[]> {
+  if (source === undefined) return [];
+  try {
+    return await source({ tenantId, sections });
+  } catch {
+    return [
+      {
+        kind: "supplements_unavailable",
+        description: "the messages and discussions this deployment holds beside the records could not be read",
+        complete: false,
+        containsOtherDataSubjects: false,
+        unavailable: "the supplement read failed; run the export again",
+        items: [],
+      },
+    ];
+  }
 }
 
 /** The ceiling a deployment may configure, refused outside its bounds by the CLI. */

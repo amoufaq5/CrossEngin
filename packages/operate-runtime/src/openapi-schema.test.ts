@@ -239,9 +239,10 @@ describe("entitySchemas over the real erp-core pack", () => {
     // `Invoice.debit_note_of`; 483 and 699 since ADR-0545 added the six ETA fields
     // (one on Account, three on InvoiceLine, two on TaxCode); 484 and 700 since ADR-0556's
     // `Invoice.preceding_invoice_id`; 558 and 794 since ADR-0565's Activity and Lead conversion links
-    // (+15 own, +19 resolved) and ADR-0564's recruiting entities (+59, +75).
-    expect(own).toBe(558);
-    expect(resolved).toBe(794);
+    // (+15 own, +19 resolved) and ADR-0564's recruiting entities (+59, +75); 560 and 796 since
+    // ADR-0573's `Interview.location` and `Interview.meeting_link`.
+    expect(own).toBe(560);
+    expect(resolved).toBe(796);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });

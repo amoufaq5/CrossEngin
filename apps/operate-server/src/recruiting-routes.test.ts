@@ -255,7 +255,7 @@ describe("a candidate's withdrawal link (ADR-0570)", () => {
     const res = await send(h.server, "GET", `/v1/recruiting/candidates/${id}/withdrawal-link`, "key-rec");
     expect(res).toMatchObject({ status: 200, json: { unavailable: null } });
     const path = String(res.json["path"]);
-    expect(path.startsWith(`/careers/acme/withdraw?c=${id}&t=`)).toBe(true);
+    expect(path.startsWith(`/careers/acme/withdraw#c=${id}&t=`)).toBe(true);
     const token = decodeURIComponent(path.split("&t=")[1] ?? "");
     expect(verifyConsentWithdrawalToken(RING, TENANT, id, token)).toBe(true);
     // A viewer may not read candidates, so no link.

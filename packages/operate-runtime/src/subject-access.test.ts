@@ -442,3 +442,64 @@ describe("buildSubjectAccessHandler — a store that declines to filter a column
     expect(e.complete).toBe(true);
   });
 });
+
+describe("buildSubjectAccessHandler — supplements (ADR-0573)", () => {
+  let store: InMemoryEntityStore;
+  beforeEach(async () => {
+    store = new InMemoryEntityStore();
+    await seed(store);
+  });
+
+  it("hands the deployment the sections, carries what it answers, and records the counts", async () => {
+    const asked: string[][] = [];
+    const h = harness(store, {
+      supplements: async ({ sections }) => {
+        asked.push(sections.map((s) => `${s.entity}:${s.relation}`));
+        return [
+          { kind: "applicant_messages", description: "d", complete: true, containsOtherDataSubjects: false, items: [{ subject: "x" }] },
+        ];
+      },
+    });
+    const e = exportOf(await h.handler({ principal: DPO, body: { entity: "Person", field: "email", value: "alice@example.test" } }));
+    expect(asked[0]).toContain("Person:subject");
+    expect(e.supplements).toEqual([
+      { kind: "applicant_messages", description: "d", complete: true, containsOtherDataSubjects: false, items: [{ subject: "x" }] },
+    ]);
+    expect(e.complete).toBe(true);
+    expect(h.events[0]?.supplements).toEqual([{ kind: "applicant_messages", items: 1, complete: true }]);
+  });
+
+  it("says an incomplete supplement makes the export incomplete, and a failing one is carried rather than thrown", async () => {
+    const partial = harness(store, {
+      supplements: async () => [{ kind: "record_discussions", description: "d", complete: false, containsOtherDataSubjects: true, items: [] }],
+    });
+    expect(exportOf(await partial.handler({ principal: DPO, body: { entity: "Person", field: "email", value: "alice@example.test" } })).complete).toBe(false);
+    const failing = harness(store, {
+      supplements: async () => {
+        throw new Error("down");
+      },
+    });
+    const e = exportOf(await failing.handler({ principal: DPO, body: { entity: "Person", field: "email", value: "alice@example.test" } }));
+    expect(e.complete).toBe(false);
+    expect(e.supplements).toMatchObject([{ kind: "supplements_unavailable", complete: false, items: [] }]);
+  });
+
+  it("is never asked when the grant check refuses the export", async () => {
+    let asked = 0;
+    const h = harness(store, {
+      supplements: async () => {
+        asked += 1;
+        return [];
+      },
+    });
+    const out = await h.handler({ principal: principal(["clerk"]), body: { entity: "Person", field: "email", value: "alice@example.test" } });
+    expect(errorOf(out).error).toBe("subject_access_grant_insufficient");
+    expect(asked).toBe(0);
+  });
+
+  it("answers an empty list when no source is wired, under the v2 format", async () => {
+    const e = exportOf(await harness(store).handler({ principal: DPO, body: { entity: "Person", field: "email", value: "alice@example.test" } }));
+    expect(e.supplements).toEqual([]);
+    expect(e.format).toBe("crossengin.subject-access.v2");
+  });
+});

@@ -124,6 +124,8 @@ export const recruiting: TranslationOf<typeof en> = {
   "recruiting.noInterviews": "لا مقابلات مجدولة.",
   "recruiting.when": "الموعد",
   "recruiting.mode": "الطريقة",
+  "recruiting.interviewLocation": "العنوان",
+  "recruiting.interviewMeetingLink": "رابط الاجتماع (https)",
   "recruiting.modeInPerson": "حضوريًا",
   "recruiting.modeVideo": "مكالمة مرئية",
   "recruiting.modePhone": "هاتفيًا",

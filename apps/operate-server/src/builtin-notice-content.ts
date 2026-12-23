@@ -13,6 +13,7 @@ import {
   parseDecision,
   parseInterview,
   type ApplicantInterviewMode,
+  type InterviewPlace,
 } from "./applicant-notices.js";
 import type { DispatchContentResolution, DispatchContentSource } from "./delivery-content.js";
 import type { DispatchContent } from "./delivery-senders.js";
@@ -112,6 +113,11 @@ export interface NoticeReadContext {
   readonly companyName: string | null;
   /** The company's IANA time zone (`defaults.timezone`), which an interview's time is written in; null is UTC. */
   readonly timeZone: string | null;
+  /**
+   * Where the interview a message is about happens, read from its record when the message is sent
+   * (ADR-0573); absent or null when it is not an interview message or the record holds no place.
+   */
+  readonly interviewPlace?: InterviewPlace | null;
 }
 
 /**
@@ -407,6 +413,25 @@ const APPLICANT_MODE: Readonly<Record<BuiltinNoticeLanguage, Readonly<Record<App
   },
 };
 
+/**
+ * How an interview happens, with its place where the record gives one (ADR-0573): the address of an
+ * in-person interview and the link of a video call. A place the mode does not use is never written —
+ * the write guard refuses one, and a row that holds one anyway is not believed over its mode.
+ */
+export function interviewHow(
+  mode: ApplicantInterviewMode,
+  language: BuiltinNoticeLanguage,
+  place: InterviewPlace | null | undefined,
+): string {
+  if (mode === "in_person" && place?.location != null) {
+    return language === "ar" ? `حضوريًا في: ${place.location}` : `in person at: ${place.location}`;
+  }
+  if (mode === "video" && place?.meetingLink != null) {
+    return language === "ar" ? `عبر مكالمة فيديو على الرابط: ${place.meetingLink}` : `by video call, at this link: ${place.meetingLink}`;
+  }
+  return APPLICANT_MODE[language][mode];
+}
+
 /** The Intl locale a time is written in: Arabic with the Western digits the console uses by default. */
 const INTL_LOCALE: Readonly<Record<BuiltinNoticeLanguage, string>> = { en: "en-GB", ar: "ar-u-nu-latn" };
 
@@ -477,7 +502,7 @@ const INTERVIEW_KIND: BuiltinNoticeKind = {
     const company = companyOf(ctx, language);
     const opening = openingOf(n.openingTitle, language);
     const when = formatInterviewTime(n.at, language, ctx.timeZone);
-    const how = APPLICANT_MODE[language][n.mode];
+    const how = interviewHow(n.mode, language, ctx.interviewPlace);
     const suffix = n.openingTitle === null ? "" : `: ${n.openingTitle}`;
     if (language === "ar") {
       switch (n.stage) {
@@ -497,6 +522,12 @@ const INTERVIEW_KIND: BuiltinNoticeKind = {
           return {
             title: `أُلغيت مقابلتك${suffix}`,
             detail: `ألغت ${company} مقابلتك بخصوص وظيفة ${opening} التي كانت مقررة في ${when}. ستتواصل معك ${company} إن أعادت ترتيبها.`,
+            href: null,
+          };
+        case "updated":
+          return {
+            title: `تفاصيل مقابلتك${suffix}`,
+            detail: `حدّثت ${company} تفاصيل مقابلتك بخصوص وظيفة ${opening}. الموعد كما هو: ${when}. الطريقة: ${how}.`,
             href: null,
           };
       }
@@ -520,6 +551,12 @@ const INTERVIEW_KIND: BuiltinNoticeKind = {
           detail: `${capitalise(company)} has cancelled your interview for ${opening} that was planned for ${when}. ${capitalise(company)} will contact you if it is rearranged.`,
           href: null,
         };
+      case "updated":
+        return {
+          title: `Details of your interview${suffix}`,
+          detail: `${capitalise(company)} has updated the details of your interview for ${opening}. The time is unchanged: ${when}. How: ${how}.`,
+          href: null,
+        };
     }
   },
 };
@@ -533,53 +570,77 @@ const DECISION_KIND: BuiltinNoticeKind = {
   read: (correlationId, language, ctx) => {
     const n = parseDecision(correlationId);
     if (n === null) return null;
-    const company = companyOf(ctx, language);
-    const opening = openingOf(n.openingTitle, language);
-    const suffix = n.openingTitle === null ? "" : `: ${n.openingTitle}`;
-    if (language === "ar") {
-      switch (n.decision) {
-        case "not_selected":
-          return {
-            title: `بخصوص طلبك${suffix}`,
-            detail: `شكرًا لاهتمامك بوظيفة ${opening} لدى ${company}. بعد مراجعة طلبك، لن تمضي ${company} فيه لهذه الوظيفة.`,
-            href: null,
-          };
-        case "pooled":
-          return {
-            title: "سنحتفظ بطلبك لوظائف أخرى",
-            detail: `لن تمضي ${company} في طلبك لوظيفة ${opening} في الوقت الحالي، وكما وافقت، ستحتفظ ببياناتك للنظر فيها لوظائف أخرى حتى ${formatNoticeDay(n.keptUntil ?? "", language)}، ثم تُحذف.`,
-            href: null,
-          };
-        case "offer":
-          return {
-            title: `أخبار سارة بخصوص طلبك${suffix}`,
-            detail: `تودّ ${company} أن تقدّم لك عرضًا لوظيفة ${opening}. ستتواصل معك ${company} بالتفاصيل.`,
-            href: null,
-          };
-      }
-    }
+    const text = decisionText(n, language, ctx);
+    if (text === null || n.interviewsCancelled === 0) return text;
+    // The interviews the decision cancelled, said here rather than in a cancellation each (ADR-0573).
+    return { ...text, detail: `${text.detail} ${interviewsCancelledSentence(n.interviewsCancelled, language, ctx)}` };
+  },
+};
+
+/** The sentence a decision adds when it cancelled the interviews still booked for the application. */
+function interviewsCancelledSentence(count: number, language: BuiltinNoticeLanguage, ctx: NoticeReadContext): string {
+  const company = companyOf(ctx, language);
+  if (language === "ar") {
+    return count === 1
+      ? `كما ألغت ${company} المقابلة التي كانت محجوزة معك لهذه الوظيفة.`
+      : `كما ألغت ${company} المقابلات التي كانت محجوزة معك لهذه الوظيفة.`;
+  }
+  return count === 1
+    ? `The interview that was booked with you for this role is cancelled.`
+    : `The ${count.toString()} interviews that were booked with you for this role are cancelled.`;
+}
+
+function decisionText(
+  n: NonNullable<ReturnType<typeof parseDecision>>,
+  language: BuiltinNoticeLanguage,
+  ctx: NoticeReadContext,
+): NoticeText | null {
+  const company = companyOf(ctx, language);
+  const opening = openingOf(n.openingTitle, language);
+  const suffix = n.openingTitle === null ? "" : `: ${n.openingTitle}`;
+  if (language === "ar") {
     switch (n.decision) {
       case "not_selected":
         return {
-          title: `About your application${suffix}`,
-          detail: `Thank you for your interest in ${opening} at ${company}. After reviewing your application, ${company} will not be taking it further for this role.`,
+          title: `بخصوص طلبك${suffix}`,
+          detail: `شكرًا لاهتمامك بوظيفة ${opening} لدى ${company}. بعد مراجعة طلبك، لن تمضي ${company} فيه لهذه الوظيفة.`,
           href: null,
         };
       case "pooled":
         return {
-          title: "Your application is being kept for other roles",
-          detail: `${capitalise(company)} will not be taking your application for ${opening} further for now and, as you agreed, will keep your details for other openings until ${formatNoticeDay(n.keptUntil ?? "", language)}. After that they are removed.`,
+          title: "سنحتفظ بطلبك لوظائف أخرى",
+          detail: `لن تمضي ${company} في طلبك لوظيفة ${opening} في الوقت الحالي، وكما وافقت، ستحتفظ ببياناتك للنظر فيها لوظائف أخرى حتى ${formatNoticeDay(n.keptUntil ?? "", language)}، ثم تُحذف.`,
           href: null,
         };
       case "offer":
         return {
-          title: `Good news about your application${suffix}`,
-          detail: `${capitalise(company)} would like to make you an offer for ${opening}. ${capitalise(company)} will contact you with the details.`,
+          title: `أخبار سارة بخصوص طلبك${suffix}`,
+          detail: `تودّ ${company} أن تقدّم لك عرضًا لوظيفة ${opening}. ستتواصل معك ${company} بالتفاصيل.`,
           href: null,
         };
     }
-  },
-};
+  }
+  switch (n.decision) {
+    case "not_selected":
+      return {
+        title: `About your application${suffix}`,
+        detail: `Thank you for your interest in ${opening} at ${company}. After reviewing your application, ${company} will not be taking it further for this role.`,
+        href: null,
+      };
+    case "pooled":
+      return {
+        title: "Your application is being kept for other roles",
+        detail: `${capitalise(company)} will not be taking your application for ${opening} further for now and, as you agreed, will keep your details for other openings until ${formatNoticeDay(n.keptUntil ?? "", language)}. After that they are removed.`,
+        href: null,
+      };
+    case "offer":
+      return {
+        title: `Good news about your application${suffix}`,
+        detail: `${capitalise(company)} would like to make you an offer for ${opening}. ${capitalise(company)} will contact you with the details.`,
+        href: null,
+      };
+  }
+}
 
 function capitalise(s: string): string {
   return s.length === 0 ? s : `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
@@ -856,6 +917,11 @@ export interface ApplicantContentOptions {
   readonly withdrawalLink: (tenantId: string, candidateId: string) => Promise<string | null>;
   /** The company's time zone (`defaults.timezone`), or null. */
   readonly timeZone: (tenantId: string) => Promise<string | null>;
+  /**
+   * Where one interview happens, read from its record at send time (ADR-0573). Absent, or a read that
+   * fails, costs the place and never the message: the email then says the company will send it.
+   */
+  readonly interviewPlace?: (tenantId: string, interviewId: string) => Promise<InterviewPlace | null>;
 }
 
 /**
@@ -925,10 +991,17 @@ async function applicantContent(
   }
   // A zone that cannot be read costs the zone, never the message: the time is then written in UTC.
   const timeZone = await opts.timeZone(dispatch.tenantId).catch((): string | null => null);
+  const interviewId =
+    dispatch.templateId === APPLICANT_NOTICE_TEMPLATES.interview ? (parseInterview(dispatch.correlationId)?.interviewId ?? null) : null;
+  const interviewPlace =
+    interviewId !== null && opts.interviewPlace !== undefined
+      ? await opts.interviewPlace(dispatch.tenantId, interviewId).catch((): InterviewPlace | null => null)
+      : null;
   const text = kind.read(dispatch.correlationId, language, {
     jobName: () => null,
     companyName: sender.fromName,
     timeZone,
+    interviewPlace,
   });
   if (text === null) return { kind: "not_rendered", reason: "template_unreadable" };
   let withdrawal: { readonly link: string | null } | null = null;

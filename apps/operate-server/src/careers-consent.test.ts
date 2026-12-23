@@ -43,11 +43,21 @@ describe("consent-withdrawal tokens (ADR-0570)", () => {
 
   it("build the console path and an absolute link", () => {
     const token = signConsentWithdrawalToken(RING, TENANT, "rec_1");
-    expect(careersWithdrawalPath("acme", "rec_1", token)).toBe(`/careers/acme/withdraw?c=rec_1&t=${token}`);
+    expect(careersWithdrawalPath("acme", "rec_1", token)).toBe(`/careers/acme/withdraw#c=rec_1&t=${token}`);
     expect(careersWithdrawalLink({ origin: "https://app.example.com/", slug: "acme", tenantId: TENANT, candidateId: "rec_1", ring: RING })).toBe(
-      `https://app.example.com/careers/acme/withdraw?c=rec_1&t=${token}`,
+      `https://app.example.com/careers/acme/withdraw#c=rec_1&t=${token}`,
     );
     expect(() => careersWithdrawalLink({ origin: "app.example.com", slug: "acme", tenantId: TENANT, candidateId: "rec_1", ring: RING })).toThrow();
     expect(() => careersWithdrawalPath("Not A Slug", "rec_1", token)).toThrow();
+  });
+
+  it("carry the candidate and the token in the fragment, which no server receives (ADR-0573)", () => {
+    const token = signConsentWithdrawalToken(RING, TENANT, "rec_1");
+    const link = new URL(careersWithdrawalLink({ origin: "https://app.example.com", slug: "acme", tenantId: TENANT, candidateId: "rec_1", ring: RING }));
+    // What a proxy logs is the path and the query: neither holds the token or the candidate.
+    expect(link.search).toBe("");
+    expect(`${link.pathname}${link.search}`).toBe("/careers/acme/withdraw");
+    expect(new URLSearchParams(link.hash.slice(1)).get("t")).toBe(token);
+    expect(new URLSearchParams(link.hash.slice(1)).get("c")).toBe("rec_1");
   });
 });
