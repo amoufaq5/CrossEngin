@@ -85,6 +85,14 @@ describe("sign-out outcome (ADR-0478)", () => {
     expect(signOutDestination({ ok: true, ended: null })).toBe(LOGIN_PATH);
   });
 
+  it("goes to the identity provider after a SAML single logout ended the sessions (ADR-0581)", () => {
+    const url = "https://idp.example.test/slo?SAMLRequest=abc&SigAlg=x&Signature=y";
+    expect(signOutDestination({ ok: true, ended: true, identityProviderUrl: url })).toBe(url);
+    // Not without `ended: true`, and never a non-web scheme.
+    expect(signOutDestination({ ok: true, ended: false, identityProviderUrl: url })).toContain(LOGIN_PATH);
+    expect(signOutDestination({ ok: true, ended: true, identityProviderUrl: "javascript:alert(1)" })).toBe(LOGIN_PATH);
+  });
+
   it("claims nothing from a body it cannot read", () => {
     for (const body of [null, undefined, "x", 1, {}, { ended: "false" }, { ended: 0 }]) {
       expect(signOutDestination(body)).toBe(LOGIN_PATH);

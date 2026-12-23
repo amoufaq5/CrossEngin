@@ -10,3 +10,6 @@ export * from "./saml-xml.js";
 export * from "./saml-signature.js";
 export * from "./saml-response.js";
 export * from "./saml-messages.js";
+export * from "./saml-certificate.js";
+export * from "./saml-encryption.js";
+export * from "./saml-logout.js";

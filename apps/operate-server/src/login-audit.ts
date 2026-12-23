@@ -16,6 +16,11 @@ export const LOGIN_AUDIT_OPERATIONS = {
   oidcSucceeded: "auth.login_oidc",
   /** A sign-in completed through a tenant's SAML identity provider (ADR-0576). */
   samlSucceeded: "auth.login_saml",
+  /**
+   * A person's sessions ended by SAML Single Logout (ADR-0581) — by their identity provider's
+   * `LogoutRequest`, or by signing out here with a request sent on to the identity provider.
+   */
+  samlLoggedOut: "auth.logout_saml",
 } as const;
 
 export interface LoginAuditSink {
@@ -140,6 +145,19 @@ export function buildSamlLoginAuditRecorder(
           entity: "user",
           entityId: input.userId,
           after: { roles: [...input.roles], method: "saml", idpEntityId: input.idpEntityId },
+        }),
+      ),
+    loggedOut: (input) =>
+      sink.emit(
+        auditEntry({
+          id: newId(),
+          tenantId: input.tenantId,
+          occurredAt: now().toISOString(),
+          actor: auditActor({ kind: "user", userId: input.userId }),
+          operation: LOGIN_AUDIT_OPERATIONS.samlLoggedOut,
+          entity: "user",
+          entityId: input.userId,
+          after: { method: "saml", idpEntityId: input.idpEntityId, initiatedBy: input.initiatedBy },
         }),
       ),
   };

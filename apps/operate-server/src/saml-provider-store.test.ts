@@ -20,6 +20,20 @@ interface RequestRow {
   consumedAt: Date | null;
 }
 
+const KEY_COLUMNS = [
+  "sp_signing_certificate",
+  "sp_signing_key_sealed",
+  "sp_encryption_certificate",
+  "sp_encryption_key_sealed",
+  "sp_previous_encryption_certificate",
+  "sp_previous_encryption_key_sealed",
+  "sp_keys_generated_at",
+] as const;
+
+function keysOf(row: Record<string, unknown> | undefined): Record<string, unknown> {
+  return Object.fromEntries(KEY_COLUMNS.map((c) => [c, row?.[c] ?? null]));
+}
+
 /**
  * Models the three tables' isolation policy rather than recording blindly: a statement issued with
  * no tenant context, or another tenant's, sees no row and may write none — what the confined serving
@@ -28,7 +42,14 @@ interface RequestRow {
 function fakeConn(now: () => Date = () => new Date("2026-12-23T12:00:00Z")) {
   const contexts: (string | null)[] = [];
   const providers = new Map<string, Record<string, unknown>>();
-  const links: { tenant: string; idp: string; nameId: string; user: string }[] = [];
+  const links: {
+    tenant: string;
+    idp: string;
+    nameId: string;
+    user: string;
+    format?: unknown;
+    sessionIndex?: unknown;
+  }[] = [];
   const requests: RequestRow[] = [];
   let context: string | null = null;
   const query = async <T,>(text: string, params: readonly unknown[] = []) => {
@@ -40,14 +61,63 @@ function fakeConn(now: () => Date = () => new Date("2026-12-23T12:00:00Z")) {
     }
     contexts.push(context);
     const visible = context === params[0];
+    if (/^UPDATE meta\.tenant_saml_providers SET idp_entity_id/.test(text)) {
+      const row = visible ? providers.get(String(params[0])) : undefined;
+      if (row === undefined) return out([]);
+      if (params[7] === true && row["sp_encryption_key_sealed"] == null) throw new Error("23514 encryption_needs_key_check");
+      Object.assign(row, {
+        idp_entity_id: params[1], sso_url: params[2], certificates: params[3], allowed_email_domains: params[4],
+        enabled: params[5], updated_by: params[6], require_encrypted_assertions: params[7], slo_url: params[8], updated_at: now(),
+      });
+      return out([row]);
+    }
     if (/^INSERT INTO meta\.tenant_saml_providers/.test(text)) {
       if (!visible) throw new Error("42501 new row violates row-level security policy");
+      // Postgres checks a table CHECK against the proposed INSERT row before ON CONFLICT resolves it,
+      // and that row names no keys — modelled, because a fake that skipped it hid a live 500.
+      if (params[7] === true) throw new Error("23514 encryption_needs_key_check");
       const row = {
         tenant_id: params[0], idp_entity_id: params[1], sso_url: params[2], certificates: params[3],
         allowed_email_domains: params[4], enabled: params[5], updated_at: now(), updated_by: params[6],
+        require_encrypted_assertions: params[7], slo_url: params[8],
+        // ON CONFLICT keeps the keys: carried over from the stored row.
+        ...keysOf(providers.get(String(params[0]))),
       };
       providers.set(String(params[0]), row);
       return out([row]);
+    }
+    if (/^UPDATE meta\.tenant_saml_providers SET sp_previous_encryption_certificate = COALESCE/.test(text)) {
+      const row = visible ? providers.get(String(params[0])) : undefined;
+      if (row === undefined) return out([]);
+      row["sp_previous_encryption_certificate"] = row["sp_encryption_certificate"] ?? row["sp_previous_encryption_certificate"] ?? null;
+      row["sp_previous_encryption_key_sealed"] = row["sp_encryption_key_sealed"] ?? row["sp_previous_encryption_key_sealed"] ?? null;
+      row["sp_signing_certificate"] = params[1];
+      row["sp_signing_key_sealed"] = params[2];
+      row["sp_encryption_certificate"] = params[3];
+      row["sp_encryption_key_sealed"] = params[4];
+      row["sp_keys_generated_at"] = now();
+      return out([row]);
+    }
+    if (/^UPDATE meta\.tenant_saml_providers SET sp_previous_encryption_certificate = NULL/.test(text)) {
+      const row = visible ? providers.get(String(params[0])) : undefined;
+      if (row === undefined) return out([]);
+      row["sp_previous_encryption_certificate"] = null;
+      row["sp_previous_encryption_key_sealed"] = null;
+      return out([row]);
+    }
+    if (/^UPDATE meta\.tenant_saml_subjects SET name_id_format/.test(text)) {
+      const hit = visible
+        ? links.find((l) => l.tenant === params[0] && l.idp === params[1] && l.nameId === params[2] && l.user === params[3])
+        : undefined;
+      if (hit !== undefined) {
+        hit.format = params[4];
+        hit.sessionIndex = params[5];
+      }
+      return out([], hit === undefined ? 0 : 1);
+    }
+    if (/^SELECT name_id, name_id_format, session_index FROM meta\.tenant_saml_subjects/.test(text)) {
+      const hit = visible ? links.find((l) => l.tenant === params[0] && l.idp === params[1] && l.user === params[2]) : undefined;
+      return out(hit === undefined ? [] : [{ name_id: hit.nameId, name_id_format: hit.format ?? null, session_index: hit.sessionIndex ?? null }]);
     }
     if (/^SELECT tenant_id, idp_entity_id/.test(text)) {
       const row = visible ? providers.get(String(params[0])) : undefined;
@@ -123,7 +193,17 @@ const write = {
   allowedEmailDomains: ["example.test"],
   enabled: true,
   updatedBy: USER_A,
+  requireEncryptedAssertions: false,
+  sloUrl: null,
 };
+
+const keysWrite = (tag: string) => ({
+  spSigningCertificate: `sign-cert-${tag}`,
+  spSigningKeySealed: `sign-key-${tag}`,
+  spEncryptionCertificate: `enc-cert-${tag}`,
+  spEncryptionKeySealed: `enc-key-${tag}`,
+  updatedBy: USER_A,
+});
 
 describe("PostgresSamlProviderStore (ADR-0576)", () => {
   it("writes and reads under the row's own tenant context, never unscoped", async () => {
@@ -135,6 +215,42 @@ describe("PostgresSamlProviderStore (ADR-0576)", () => {
     expect(await store.remove(TENANT)).toBe(true);
     expect(await store.get(TENANT)).toBeNull();
     expect(f.contexts.every((c) => c === TENANT || c === OTHER)).toBe(true);
+  });
+
+  it("stores service-provider keys, keeps one previous encryption key on rotation, and keeps keys across a PUT (ADR-0581)", async () => {
+    const f = fakeConn();
+    const store = new PostgresSamlProviderStore(f.conn);
+    expect(await store.setSpKeys(TENANT, keysWrite("1"))).toBeNull();
+    await store.put(write);
+    expect((await store.get(TENANT))?.spKeys).toBeNull();
+    const first = await store.setSpKeys(TENANT, keysWrite("1"));
+    expect(first?.spKeys).toMatchObject({ spEncryptionCertificate: "enc-cert-1", spPreviousEncryptionCertificate: null });
+    const second = await store.setSpKeys(TENANT, keysWrite("2"));
+    expect(second?.spKeys).toMatchObject({
+      spSigningCertificate: "sign-cert-2",
+      spEncryptionCertificate: "enc-cert-2",
+      spPreviousEncryptionCertificate: "enc-cert-1",
+      spPreviousEncryptionKeySealed: "enc-key-1",
+    });
+    // Requiring encryption on an existing row with keys: an INSERT … ON CONFLICT would be refused by the
+    // CHECK against its proposed row, so the store updates in place.
+    const reconfigured = await store.put({ ...write, requireEncryptedAssertions: true, sloUrl: "https://idp.example.test/slo" });
+    expect(reconfigured).toMatchObject({ requireEncryptedAssertions: true, sloUrl: "https://idp.example.test/slo" });
+    expect(reconfigured.spKeys?.spEncryptionCertificate).toBe("enc-cert-2");
+    const retired = await store.retirePreviousEncryptionKey(TENANT, USER_A);
+    expect(retired?.spKeys?.spPreviousEncryptionCertificate).toBeNull();
+    expect(f.contexts.every((c) => c === TENANT)).toBe(true);
+  });
+
+  it("records and reads a subject's session for the link's own user only", async () => {
+    const store = new PostgresSamlProviderStore(fakeConn().conn);
+    await store.linkSubject(TENANT, IDP, "nid-1", USER_A);
+    await store.recordSubjectSession({ tenantId: TENANT, idpEntityId: IDP, nameId: "nid-1", userId: USER_B, nameIdFormat: "x", sessionIndex: "s0" });
+    expect(await store.subjectSession(TENANT, IDP, USER_A)).toEqual({ nameId: "nid-1", nameIdFormat: null, sessionIndex: null });
+    await store.recordSubjectSession({ tenantId: TENANT, idpEntityId: IDP, nameId: "nid-1", userId: USER_A, nameIdFormat: "fmt", sessionIndex: "s1" });
+    expect(await store.subjectSession(TENANT, IDP, USER_A)).toEqual({ nameId: "nid-1", nameIdFormat: "fmt", sessionIndex: "s1" });
+    expect(await store.subjectSession(OTHER, IDP, USER_A)).toBeNull();
+    expect(await store.subjectSession(TENANT, IDP, USER_B)).toBeNull();
   });
 
   it("links a NameID once and refuses a second NameID for the same user", async () => {

@@ -10,7 +10,7 @@ import { HEALTH_PATHS } from "./health.js";
 import { UNSUBSCRIBE_PATH } from "./notification-unsubscribe.js";
 import { OIDC_CALLBACK_PATH, OIDC_START_PATH } from "./oidc-login-route.js";
 import { SCIM_BASE_PATH } from "./scim-protocol.js";
-import { SAML_ACS_PATH, SAML_METADATA_PATH_PREFIX, SAML_START_PATH } from "./saml-login-route.js";
+import { SAML_ACS_PATH, SAML_METADATA_PATH_PREFIX, SAML_SLO_PATH_PREFIX, SAML_START_PATH } from "./saml-login-route.js";
 
 /**
  * `POST /v1/webhooks/stripe`.
@@ -35,6 +35,7 @@ export const OUT_OF_REGISTRY_SURFACE_KINDS = [
   "saml_start",
   "saml_acs",
   "saml_metadata",
+  "saml_slo",
   "careers_listing",
   "careers_application",
   "careers_consent_withdrawal",
@@ -223,7 +224,22 @@ export const OUT_OF_REGISTRY_SURFACES: Readonly<
     mountedBy: "--saml-sso",
     mountSymbol: "buildSamlLoginInterceptor",
     describable: true,
-    note: "Unauthenticated: the tenant's SP metadata (entity ID and ACS URL), XML, for an IdP to import.",
+    note:
+      "Unauthenticated: the tenant's SP metadata (entity ID, ACS URL and, since ADR-0581, its signing and " +
+      "encryption certificates and SingleLogoutService), XML, for an IdP to import.",
+  },
+  saml_slo: {
+    methods: ["GET"],
+    path: SAML_SLO_PATH_PREFIX,
+    pathKind: "prefix",
+    mountedBy: "--saml-sso",
+    mountSymbol: "buildSamlLoginInterceptor",
+    describable: true,
+    note:
+      "Unauthenticated (ADR-0581): `{tenantId}?<HTTP-Redirect query>`, relayed by the web app's " +
+      "SingleLogoutService. An identity provider's signed LogoutRequest ends the named person's sessions " +
+      "and is answered with a signed LogoutResponse URL; its LogoutResponse to a logout this service " +
+      "provider started is read and reported. Every refusal is one 401; no keys or no logout URL, one 404.",
   },
   careers_listing: {
     methods: ["GET"],

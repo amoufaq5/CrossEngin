@@ -14774,7 +14774,16 @@ export const META_SAVED_REPORTS: TableDefinition = {
  * identity provider share no field but the allowed domains, and a tenant may hold both.
  *
  * `certificates` is the DER of each certificate as base64, the form SAML metadata carries it in.
- * Nothing secret is stored: the service provider signs nothing and decrypts nothing.
+ *
+ * Since ADR-0581 the row also holds this tenant's **service-provider** credentials: a signing key (its
+ * logout messages are signed with it) and an encryption key (an identity provider encrypts assertions
+ * to it), each a self-signed certificate published in the SP metadata beside a private key sealed with
+ * AES-256-GCM under a key derived per tenant from `SAML_SSO_SECRET` (the use and the tenant in the
+ * associated data, so a sealed value copied between columns or rows does not open). During a rotation
+ * the previous encryption key is kept, so assertions an identity provider still encrypts to the old
+ * certificate decrypt until an administrator retires it. They live on the provider row, not a table of
+ * their own: removing the provider removes them, which is the stated cost. `require_encrypted_assertions`
+ * refuses an assertion sent in the clear, and cannot be set without an encryption key.
  */
 export const META_TENANT_SAML_PROVIDERS: TableDefinition = {
   schema: "meta",
@@ -14817,8 +14826,72 @@ export const META_TENANT_SAML_PROVIDERS: TableDefinition = {
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     // An actor column: TEXT with no reference (ADR-0335).
     { name: "updated_by", type: "TEXT", check: "char_length(updated_by) BETWEEN 1 AND 200" },
+    // ADR-0581: Single Logout and encrypted assertions.
+    { name: "require_encrypted_assertions", type: "BOOLEAN", notNull: true, default: "false" },
+    {
+      name: "slo_url",
+      type: "TEXT",
+      check: "char_length(slo_url) BETWEEN 8 AND 2048 AND slo_url ~ '^https?://'",
+    },
+    {
+      name: "sp_signing_certificate",
+      type: "TEXT",
+      check: "char_length(sp_signing_certificate) BETWEEN 100 AND 16384 AND sp_signing_certificate ~ '^[A-Za-z0-9+/]+={0,2}$'",
+    },
+    {
+      name: "sp_signing_key_sealed",
+      type: "TEXT",
+      check: "char_length(sp_signing_key_sealed) BETWEEN 100 AND 16384 AND sp_signing_key_sealed ~ '^[A-Za-z0-9_-]+$'",
+    },
+    {
+      name: "sp_encryption_certificate",
+      type: "TEXT",
+      check:
+        "char_length(sp_encryption_certificate) BETWEEN 100 AND 16384 AND sp_encryption_certificate ~ '^[A-Za-z0-9+/]+={0,2}$'",
+    },
+    {
+      name: "sp_encryption_key_sealed",
+      type: "TEXT",
+      check: "char_length(sp_encryption_key_sealed) BETWEEN 100 AND 16384 AND sp_encryption_key_sealed ~ '^[A-Za-z0-9_-]+$'",
+    },
+    {
+      name: "sp_previous_encryption_certificate",
+      type: "TEXT",
+      check:
+        "char_length(sp_previous_encryption_certificate) BETWEEN 100 AND 16384" +
+        " AND sp_previous_encryption_certificate ~ '^[A-Za-z0-9+/]+={0,2}$'",
+    },
+    {
+      name: "sp_previous_encryption_key_sealed",
+      type: "TEXT",
+      check:
+        "char_length(sp_previous_encryption_key_sealed) BETWEEN 100 AND 16384" +
+        " AND sp_previous_encryption_key_sealed ~ '^[A-Za-z0-9_-]+$'",
+    },
+    { name: "sp_keys_generated_at", type: "TIMESTAMPTZ" },
   ],
   primaryKey: ["id"],
+  constraints: [
+    {
+      kind: "check",
+      // Each certificate travels with its sealed key, the signing and encryption pairs are generated
+      // together (and stamped), and a previous encryption key exists only beside a current one.
+      name: "tenant_saml_providers_sp_key_pairs_check",
+      expression:
+        "(sp_signing_certificate IS NULL) = (sp_signing_key_sealed IS NULL)" +
+        " AND (sp_encryption_certificate IS NULL) = (sp_encryption_key_sealed IS NULL)" +
+        " AND (sp_previous_encryption_certificate IS NULL) = (sp_previous_encryption_key_sealed IS NULL)" +
+        " AND (sp_signing_certificate IS NULL) = (sp_encryption_certificate IS NULL)" +
+        " AND (sp_keys_generated_at IS NULL) = (sp_signing_certificate IS NULL)" +
+        " AND (sp_previous_encryption_certificate IS NULL OR sp_encryption_certificate IS NOT NULL)",
+    },
+    {
+      kind: "check",
+      // Requiring encryption with no key to decrypt would refuse every sign-in.
+      name: "tenant_saml_providers_encryption_needs_key_check",
+      expression: "NOT require_encrypted_assertions OR sp_encryption_key_sealed IS NOT NULL",
+    },
+  ],
   rls: {
     enabled: true,
     policies: [{ name: "tenant_saml_providers_tenant_isolation", using: TENANT_ISOLATION_USING }],
@@ -14851,6 +14924,10 @@ export const META_TENANT_SAML_SUBJECTS: TableDefinition = {
     },
     { name: "user_id", type: "UUID", notNull: true, references: USER_OWNED_FK },
     { name: "linked_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    // ADR-0581: what the latest sign-in asserted, which a LogoutRequest to the IdP must name.
+    { name: "name_id_format", type: "TEXT", check: "char_length(name_id_format) BETWEEN 1 AND 1024" },
+    { name: "session_index", type: "TEXT", check: "char_length(session_index) BETWEEN 1 AND 1024" },
+    { name: "last_signed_in_at", type: "TIMESTAMPTZ" },
   ],
   primaryKey: ["id"],
   uniqueConstraints: [

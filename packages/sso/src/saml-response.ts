@@ -1,9 +1,15 @@
-import type { X509Certificate } from "node:crypto";
+import type { KeyObject, X509Certificate } from "node:crypto";
 
-import type { XmlElement } from "@crossengin/xml";
+import { canonicalize, escapeAttribute, parseXml, XmlParseError, type XmlElement, type XmlNode } from "@crossengin/xml";
 
+import {
+  decryptSamlAssertion,
+  readEncryptedAssertion,
+  type SamlEncryptionRefusal,
+} from "./saml-encryption.js";
 import { verifyEnvelopedSignature, type SamlSignatureRefusal } from "./saml-signature.js";
 import {
+  SAML_MAX_XML_DEPTH,
   SAML_NS,
   SamlXmlRefused,
   attribute,
@@ -42,9 +48,31 @@ import {
  *
  * Every signature present must verify; at least one must cover the assertion.
  *
- * Encrypted assertions are refused by name (`assertion_encrypted`): decrypting one needs a private key
- * per tenant that this deployment would have to hold and publish, which is a decision ADR-0576 does
- * not take.
+ * ## Encrypted assertions (ADR-0581)
+ *
+ * The one assertion may instead arrive as one `EncryptedAssertion`, a direct child of the root. It is
+ * decrypted with the tenant's service-provider keys and the decrypted `Assertion` takes its place, and
+ * the document is then held to every rule above a second time — one assertion, unique IDs, signatures
+ * only where a signature may be. What the two signatures cover is the subtle part, and decides
+ * everything:
+ *
+ * - a **`Response` signature covers the ciphertext**, not the plaintext. It is verified over the
+ *   document as received, *before* decrypting. Because the plaintext is a function of the signed
+ *   ciphertext and this service provider's private key, a verified `Response` signature also
+ *   authenticates the decrypted assertion — and it is the only thing that can, if the assertion
+ *   inside carries no signature of its own. Once decrypted, that signature no longer matches the
+ *   document (the bytes it signed are gone), so it is not verified again and never counts twice.
+ * - an **`Assertion` signature is inside the ciphertext** and is verified over the decrypted
+ *   assertion, against the configured certificates, exactly as an unencrypted one.
+ * - anyone can encrypt anything to this service provider: its encryption certificate is published in
+ *   its metadata. So encryption is never evidence of who wrote an assertion; with neither signature
+ *   the response is `signature_absent`, as it would be unencrypted.
+ * - **AES-CBC is decrypted only under a verified `Response` signature** (`encryption_unauthenticated`
+ *   otherwise), so a modified CBC ciphertext is refused before any key touches it — CBC's
+ *   malleability is the padding oracle that broke XML Encryption. GCM authenticates itself.
+ *
+ * A tenant that requires encryption refuses an unencrypted assertion (`assertion_not_encrypted`), and
+ * one that holds no decryption key refuses an encrypted one (`assertion_encrypted`).
  */
 
 export const SAML_STATUS_SUCCESS = "urn:oasis:names:tc:SAML:2.0:status:Success";
@@ -99,6 +127,12 @@ export const SAML_RESPONSE_REFUSALS = [
   "name_id_transient",
   "authn_statement_absent",
   "assertion_too_old",
+  "assertion_not_encrypted",
+  "encryption_unauthenticated",
+  "encryption_malformed",
+  "encryption_algorithm_refused",
+  "key_transport_refused",
+  "decryption_failed",
 ] as const;
 export type SamlResponseRefusal = (typeof SAML_RESPONSE_REFUSALS)[number];
 
@@ -106,6 +140,9 @@ export type SamlResponseRefusal = (typeof SAML_RESPONSE_REFUSALS)[number];
 type _SignatureRefusalsCovered = SamlSignatureRefusal extends SamlResponseRefusal ? true : never;
 const _signatureRefusalsCovered: _SignatureRefusalsCovered = true;
 void _signatureRefusalsCovered;
+type _EncryptionRefusalsCovered = SamlEncryptionRefusal extends SamlResponseRefusal ? true : never;
+const _encryptionRefusalsCovered: _EncryptionRefusalsCovered = true;
+void _encryptionRefusalsCovered;
 
 export interface SamlExpectations {
   /** The identity provider's entity ID, which the assertion's `Issuer` must equal exactly. */
@@ -127,6 +164,13 @@ export interface SamlVerifyInput {
   readonly clockSkewSeconds: number;
   /** How old the assertion's `IssueInstant` may be. */
   readonly maxAssertionAgeSeconds: number;
+  /**
+   * This tenant's service-provider decryption keys, current first. Empty is the claim that the tenant
+   * holds none, and an encrypted assertion is then refused (`assertion_encrypted`).
+   */
+  readonly decryptionKeys: readonly KeyObject[];
+  /** The tenant requires encrypted assertions: an unencrypted one is refused (`assertion_not_encrypted`). */
+  readonly requireEncryptedAssertion: boolean;
 }
 
 export interface SamlAssertedIdentity {
@@ -138,6 +182,8 @@ export interface SamlAssertedIdentity {
   readonly sessionIndex: string | null;
   /** Which element the accepted signature covered. */
   readonly signedBy: "response" | "assertion";
+  /** The content encryption algorithm URI when the assertion arrived encrypted, else `null`. */
+  readonly encryptedWith: string | null;
 }
 
 export type SamlResponseVerification =
@@ -183,7 +229,12 @@ function emailFrom(doc: SamlDocument, assertion: XmlElement, nameId: string, for
   return null;
 }
 
-function verifyStructure(doc: SamlDocument): SamlResponseVerification | XmlElement {
+/** What the structural pass found: the one assertion, in the clear or encrypted. */
+type Structure =
+  | { readonly kind: "plain"; readonly assertion: XmlElement }
+  | { readonly kind: "encrypted"; readonly encrypted: XmlElement };
+
+function verifyStructure(doc: SamlDocument): SamlResponseVerification | Structure {
   const root = doc.root;
   if (!isElement(doc, root, SAML_NS.protocol, "Response")) return no("not_a_response", "the document is not a samlp:Response");
   if (attribute(root, "Version") !== "2.0") return no("version_unsupported", "the Response is not SAML 2.0");
@@ -200,16 +251,17 @@ function verifyStructure(doc: SamlDocument): SamlResponseVerification | XmlEleme
     }
   }
 
-  const encrypted = doc.elements.filter((n) => isElement(doc, n, SAML_NS.assertion, "EncryptedAssertion"));
-  if (encrypted.length > 0) {
-    return no("assertion_encrypted", "encrypted assertions are not accepted; configure the identity provider to sign without encrypting");
-  }
-  const assertions = doc.elements.filter((n) => isElement(doc, n, SAML_NS.assertion, "Assertion"));
-  const assertion = assertions[0];
-  if (assertions.length !== 1 || assertion === undefined || doc.parentOf(assertion) !== root) {
+  // Exactly one assertion in the whole document — in the clear or encrypted, never both and never two
+  // — and it is a direct child of the root. Counting the two kinds together is what stops a signed
+  // plaintext assertion riding beside an encrypted one the reader would decrypt and believe.
+  const assertions = doc.elements.filter(
+    (n) => isElement(doc, n, SAML_NS.assertion, "Assertion") || isElement(doc, n, SAML_NS.assertion, "EncryptedAssertion"),
+  );
+  const only = assertions[0];
+  if (assertions.length !== 1 || only === undefined || doc.parentOf(only) !== root) {
     return no(
       "assertion_count",
-      `a Response must carry exactly one Assertion, as a direct child; this one carries ${assertions.length.toString()}`,
+      `a Response must carry exactly one Assertion or EncryptedAssertion, as a direct child; this one carries ${assertions.length.toString()}`,
     );
   }
 
@@ -219,7 +271,9 @@ function verifyStructure(doc: SamlDocument): SamlResponseVerification | XmlEleme
     : [];
   const code = statusCode.length === 1 && statusCode[0] !== undefined ? attribute(statusCode[0], "Value") : null;
   if (code !== SAML_STATUS_SUCCESS) return no("status_not_success", `the Response status is ${code ?? "(absent)"}`);
-  return assertion;
+  return isElement(doc, only, SAML_NS.assertion, "EncryptedAssertion")
+    ? { kind: "encrypted", encrypted: only }
+    : { kind: "plain", assertion: only };
 }
 
 /** Verifies a SAML `Response`. Never throws for anything in the document. */
@@ -240,25 +294,7 @@ export function verifySamlResponse(input: SamlVerifyInput): SamlResponseVerifica
   }
 }
 
-function verifyParsed(doc: SamlDocument, input: SamlVerifyInput): SamlResponseVerification {
-  const structure = verifyStructure(doc);
-  if (!("kind" in structure)) return structure;
-  const assertion = structure;
-  const root = doc.root;
-  const { expected } = input;
-
-  // ---- signatures ---------------------------------------------------------------------------------
-  const signatures = doc.elements.filter((n) => isElement(doc, n, SAML_NS.dsig, "Signature"));
-  if (signatures.length === 0) return no("signature_absent", "neither the Response nor the Assertion is signed");
-  for (const sig of signatures) {
-    const parent = doc.parentOf(sig);
-    if (parent !== root && parent !== assertion) {
-      return no("signature_misplaced", "a Signature appears somewhere other than the Response or its Assertion");
-    }
-  }
-  if (signatures.filter((s) => doc.parentOf(s) === root).length > 1 || signatures.filter((s) => doc.parentOf(s) === assertion).length > 1) {
-    return no("signature_misplaced", "an element carries more than one Signature");
-  }
+function idIndexOf(doc: SamlDocument): Map<string, XmlElement> {
   const idIndex = new Map<string, XmlElement>();
   for (const node of doc.elements) {
     for (const name of ID_ATTRIBUTES) {
@@ -266,15 +302,176 @@ function verifyParsed(doc: SamlDocument, input: SamlVerifyInput): SamlResponseVe
       if (v !== null) idIndex.set(v, node);
     }
   }
-  let coversAssertion: "response" | "assertion" | null = null;
+  return idIndex;
+}
+
+/**
+ * The signatures of `doc` that may be present, each verified. `allowedParents` is where a signature
+ * may sit; `skip` is a signature already verified elsewhere (the `Response` signature over the
+ * ciphertext, in a decrypted document) and not verified again. Answers which elements the verified
+ * signatures covered.
+ */
+function verifySignatures(
+  doc: SamlDocument,
+  allowedParents: readonly XmlElement[],
+  certificates: readonly X509Certificate[],
+  skip: (parent: XmlElement) => boolean,
+): SamlResponseVerification | Set<XmlElement> {
+  const signatures = doc.elements.filter((n) => isElement(doc, n, SAML_NS.dsig, "Signature"));
+  const byParent = new Map<XmlElement, number>();
   for (const sig of signatures) {
-    const verified = verifyEnvelopedSignature({ doc, signature: sig, idIndex, certificates: input.certificates });
-    if (!verified.ok) return no(verified.refusal, verified.detail);
-    if (verified.signedElement === root) coversAssertion = coversAssertion ?? "response";
-    else if (verified.signedElement === assertion) coversAssertion = "assertion";
-    else return no("reference_invalid", "a signature covers neither the Response nor its Assertion");
+    const parent = doc.parentOf(sig);
+    if (parent === null || !allowedParents.includes(parent)) {
+      return no("signature_misplaced", "a Signature appears somewhere other than the Response or its Assertion");
+    }
+    byParent.set(parent, (byParent.get(parent) ?? 0) + 1);
   }
-  if (coversAssertion === null) return no("signature_absent", "no signature covers the Assertion");
+  if ([...byParent.values()].some((n) => n > 1)) return no("signature_misplaced", "an element carries more than one Signature");
+  const idIndex = idIndexOf(doc);
+  const covered = new Set<XmlElement>();
+  for (const sig of signatures) {
+    const parent = doc.parentOf(sig);
+    if (parent === null || skip(parent)) continue;
+    const verified = verifyEnvelopedSignature({ doc, signature: sig, idIndex, certificates });
+    if (!verified.ok) return no(verified.refusal, verified.detail);
+    if (verified.signedElement !== parent) return no("reference_invalid", "a signature does not cover the element it is enveloped in");
+    covered.add(verified.signedElement);
+  }
+  return covered;
+}
+
+/** The namespace bindings in scope **at** `node`: its parent's, then its own declarations. */
+function scopeAt(doc: SamlDocument, node: XmlElement): Map<string, string> {
+  const scope = new Map(doc.inheritedScopeOf(node));
+  for (const a of node.attributes) {
+    if (a.name === "xmlns") scope.set("", a.value);
+    else if (a.name.startsWith("xmlns:")) scope.set(a.name.slice(6), a.value);
+  }
+  return scope;
+}
+
+/**
+ * The document with the `EncryptedAssertion` replaced by the decrypted element, re-parsed, so the
+ * second pass reads a document like any other. The plaintext is parsed in the namespace context the
+ * `EncryptedAssertion` had (XML Encryption's decrypt-and-replace), by the same strict reader, and the
+ * declarations that context held are carried onto the element so its prefixes still resolve after
+ * the splice. Exclusive C14N renders a namespace where it is used, not where it is declared, so the
+ * carried declarations do not change what the assertion's own signature covers.
+ */
+function spliceDecrypted(doc: SamlDocument, encrypted: XmlElement, plaintext: string): SamlDocument | SamlResponseVerification {
+  const scope = scopeAt(doc, encrypted);
+  scope.delete("xml");
+  const decls = [...scope.entries()]
+    .map(([p, uri]) => `${p === "" ? "xmlns" : `xmlns:${p}`}="${escapeAttribute(uri)}"`)
+    .join(" ");
+  let wrapper: XmlElement;
+  try {
+    wrapper = parseXml(`<w ${decls}>${plaintext}</w>`, { maxDepth: SAML_MAX_XML_DEPTH + 1 });
+  } catch (err) {
+    if (err instanceof XmlParseError || err instanceof RangeError) {
+      return no("decryption_failed", `the decrypted content is not one well-formed element: ${err.message}`);
+    }
+    throw err;
+  }
+  const kids = wrapper.children.filter((c) => c.kind === "element" || c.value.trim() !== "");
+  const element = kids[0];
+  if (kids.length !== 1 || element === undefined || element.kind !== "element") {
+    return no("decryption_failed", "the decrypted content is not exactly one element");
+  }
+  const own = new Set(element.attributes.filter((a) => a.name === "xmlns" || a.name.startsWith("xmlns:")).map((a) => a.name));
+  const carried = [...scope.entries()]
+    .map(([p, uri]) => ({ name: p === "" ? "xmlns" : `xmlns:${p}`, value: uri }))
+    .filter((a) => !own.has(a.name));
+  const decrypted: XmlElement = { ...element, attributes: [...carried, ...element.attributes] };
+  const replace = (n: XmlElement): XmlElement => ({
+    ...n,
+    children: n.children.map((c): XmlNode => (c === encrypted ? decrypted : c.kind === "element" ? replace(c) : c)),
+  });
+  const spliced = replace(doc.root);
+  try {
+    return parseSamlDocument(canonicalize(spliced, "inclusive"));
+  } catch (err) {
+    if (err instanceof SamlXmlRefused) return no("decryption_failed", `the decrypted assertion could not be read: ${err.detail}`);
+    if (err instanceof Error) return no("decryption_failed", `the decrypted assertion could not be read: ${err.message}`);
+    throw err;
+  }
+}
+
+function verifyParsed(doc: SamlDocument, input: SamlVerifyInput): SamlResponseVerification {
+  const structure = verifyStructure(doc);
+  if (!("kind" in structure)) return structure;
+  const root = doc.root;
+
+  if (structure.kind === "plain") {
+    if (input.requireEncryptedAssertion) {
+      return no("assertion_not_encrypted", "this workspace requires encrypted assertions; the identity provider sent one in the clear");
+    }
+    const assertion = structure.assertion;
+    const signatures = doc.elements.filter((n) => isElement(doc, n, SAML_NS.dsig, "Signature"));
+    if (signatures.length === 0) return no("signature_absent", "neither the Response nor the Assertion is signed");
+    const covered = verifySignatures(doc, [root, assertion], input.certificates, () => false);
+    if (!(covered instanceof Set)) return covered;
+    const signedBy = covered.has(assertion) ? "assertion" : covered.has(root) ? "response" : null;
+    if (signedBy === null) return no("signature_absent", "no signature covers the Assertion");
+    return verifyClaims(doc, assertion, signedBy, null, input);
+  }
+
+  // ---- encrypted: authenticate what can be authenticated before decrypting -----------------------
+  if (input.decryptionKeys.length === 0) {
+    return no(
+      "assertion_encrypted",
+      "the assertion is encrypted and this workspace holds no service-provider decryption key; generate the keys, or configure the identity provider not to encrypt",
+    );
+  }
+  // In the document as received, the only place a signature may be is the root: the assertion is
+  // ciphertext, and a signature inside the EncryptedAssertion's clear structure covers nothing.
+  const outer = verifySignatures(doc, [root], input.certificates, () => false);
+  if (!(outer instanceof Set)) return outer;
+  const responseSigned = outer.has(root);
+
+  const read = readEncryptedAssertion(doc, structure.encrypted);
+  if (!read.ok) return no(read.refusal, read.detail);
+  if (read.parts.content.mode === "cbc" && !responseSigned) {
+    return no(
+      "encryption_unauthenticated",
+      "AES-CBC is accepted only when the Response is signed, so a modified ciphertext is refused before it is decrypted; sign the response, or encrypt with AES-GCM",
+    );
+  }
+  const decrypted = decryptSamlAssertion({ parts: read.parts, keys: input.decryptionKeys, ciphertextAuthenticated: responseSigned });
+  if (!decrypted.ok) return no(decrypted.refusal, decrypted.detail);
+
+  // ---- the second pass, over the decrypted document ----------------------------------------------
+  const inner = spliceDecrypted(doc, structure.encrypted, decrypted.plaintext);
+  if ("ok" in inner) return inner;
+  const second = verifyStructure(inner);
+  if (!("kind" in second)) return second;
+  if (second.kind !== "plain") return no("assertion_count", "the decrypted content is itself encrypted");
+  const assertion = second.assertion;
+  const innerRoot = inner.root;
+  // The Response signature was verified over the ciphertext; over the decrypted bytes it cannot match,
+  // so it is skipped here — it already counted. A Response that was unsigned cannot gain a root
+  // signature by decryption, since the root is outside the ciphertext.
+  const covered = verifySignatures(inner, [innerRoot, assertion], input.certificates, (parent) => parent === innerRoot);
+  if (!(covered instanceof Set)) return covered;
+  const signedBy = covered.has(assertion) ? "assertion" : responseSigned ? "response" : null;
+  if (signedBy === null) {
+    return no(
+      "signature_absent",
+      "neither the Response nor the decrypted Assertion is signed; an encrypted assertion proves nothing about its author",
+    );
+  }
+  return verifyClaims(inner, assertion, signedBy, read.parts.contentAlgorithm, input);
+}
+
+function verifyClaims(
+  doc: SamlDocument,
+  assertion: XmlElement,
+  coversAssertion: "response" | "assertion",
+  encryptedWith: string | null,
+  input: SamlVerifyInput,
+): SamlResponseVerification {
+  const root = doc.root;
+  const { expected } = input;
 
   // ---- from here on the assertion is the signed object, and its contents are believed ------------
   const nowMs = input.now.getTime();
@@ -383,5 +580,6 @@ function verifyParsed(doc: SamlDocument, input: SamlVerifyInput): SamlResponseVe
     assertionId,
     sessionIndex: attribute(firstAuthn, "SessionIndex"),
     signedBy: coversAssertion,
+    encryptedWith,
   };
 }

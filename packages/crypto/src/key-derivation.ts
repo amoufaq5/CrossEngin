@@ -895,3 +895,46 @@ export function derivePhoneVerificationKey(pepper: Uint8Array, userId: string): 
     ),
   );
 }
+
+/**
+ * The info string for the key a tenant's SAML service-provider private keys are sealed under at rest
+ * (ADR-0581): the key this deployment signs a logout message with and the key an identity provider
+ * encrypts an assertion to. Its own label and its own deployment secret (`SAML_SSO_SECRET`) for
+ * `EINVOICE_SEALING_KEY_DERIVATION_INFO`'s reason: rotating an unrelated variable must not make every
+ * tenant's decryption key unreadable, which would refuse every encrypted sign-in at once.
+ *
+ * No generation suffix: a rotation is generating new service-provider keys, which re-seals them.
+ */
+export const SAML_SP_KEY_SEALING_DERIVATION_INFO = "crossengin.saml-sp-key.v1";
+
+const SAML_SSO_SECRET_LABEL = "SAML single sign-on secret (SAML_SSO_SECRET)";
+
+/**
+ * The same validation for the SAML deployment secret, naming its own variable.
+ *
+ * @throws ColumnSecretRefused `unreplaced_placeholder`, `too_short` or `too_uniform`.
+ */
+export function parseSamlSsoSecret(raw: string): Uint8Array {
+  const bytes = new TextEncoder().encode(raw);
+  refuseWeakSecret(bytes, SAML_SSO_SECRET_LABEL);
+  return bytes;
+}
+
+/**
+ * HKDF-SHA256(ikm = secret, salt = tenantId utf8, info = `SAML_SP_KEY_SEALING_DERIVATION_INFO`,
+ * `AEAD_KEY_BYTES`) — tenant-salted, so one tenant's sealed decryption key does not open under another
+ * tenant's key even when a row is copied between them.
+ */
+export function deriveSamlSpKeySealingKey(secret: Uint8Array, tenantId: string): Uint8Array {
+  refuseWeakSecret(secret, SAML_SSO_SECRET_LABEL);
+  requireDerivationArguments(tenantId, DEFAULT_KEY_GENERATION);
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      secret,
+      new TextEncoder().encode(tenantId),
+      new TextEncoder().encode(SAML_SP_KEY_SEALING_DERIVATION_INFO),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}

@@ -495,7 +495,8 @@ import { formatOidcLogin, resolveOidcLogin } from "./oidc-env.js";
 import { buildOidcLoginInterceptor, isOidcPath, OIDC_CALLBACK_PATH } from "./oidc-login-route.js";
 import { PostgresOidcProviderStore } from "./oidc-provider-store.js";
 import { buildSamlAdminRoutes } from "./saml-admin-routes.js";
-import { formatSamlLogin, resolveSamlServiceProvider } from "./saml-env.js";
+import { formatSamlKeySealing, formatSamlLogin, resolveSamlKeySealing, resolveSamlServiceProvider } from "./saml-env.js";
+import { buildSamlLogoutRoutes } from "./saml-logout-route.js";
 import { buildSamlLoginInterceptor, isSamlPath, SAML_ACS_PATH } from "./saml-login-route.js";
 import { PostgresSamlProviderStore } from "./saml-provider-store.js";
 import { deriveAccessRequestContactKey, hashPassword, pepperRingOf } from "@crossengin/crypto";
@@ -2177,6 +2178,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     console.error(`[auth] saml login: refused — ${samlSp.detail}`);
     throw new Error(`--saml-sso cannot be served: ${samlSp.detail}`);
   }
+  // ADR-0581: the service provider's own keys are sealed under SAML_SSO_SECRET (environment only,
+  // ADR-0301). Absent degrades (no keys, no decryption, local sign-out) and is said; weak refuses.
+  const samlKeySealing = samlSp?.ok === true ? resolveSamlKeySealing(process.env) : null;
+  if (samlKeySealing !== null) {
+    if (samlKeySealing.kind === "refused") {
+      console.error(`[auth] ${formatSamlKeySealing(samlKeySealing)}`);
+      throw new Error(`--saml-sso cannot be served: ${samlKeySealing.detail}`);
+    }
+    console.info(`[auth] ${formatSamlKeySealing(samlKeySealing)}`);
+  }
+  const samlKeySecret = samlKeySealing?.kind === "present" ? samlKeySealing.secret : null;
   // ADR-0369. Said after the credential line because that one is about *whether* a token can be
   // minted and this one about *what* one carries, which only matters once it can.
   // `externalJwks` is any of the three static/remote JWKS flags: `--credential-login` refuses
@@ -5565,6 +5577,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ...buildSamlAdminRoutes({
         sp: samlSp.sp,
         providers: new PostgresSamlProviderStore(conn, schemaOpt),
+        keySealing: samlKeySecret,
         principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
         adminRoles: new Set(options.samlAdminRoles),
         // Filed under the tenant whose sign-in it changes, by the person who changed it.
@@ -5582,6 +5595,24 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             }),
           );
         },
+      }),
+    );
+  }
+  // Service-provider-initiated Single Logout (ADR-0581): the web app's sign-out asks this first, and
+  // it answers `redirectUrl: null` (ending nothing) wherever logout cannot reach the identity provider.
+  if (samlSp?.ok === true && conn !== undefined && credentialStore !== null) {
+    extraRouteList.push(
+      ...buildSamlLogoutRoutes({
+        sp: samlSp.sp,
+        providers: new PostgresSamlProviderStore(conn, schemaOpt),
+        keySealing: samlKeySecret,
+        endSessions: async (userId): Promise<boolean> => {
+          const epoch = await credentialStore.endSessions(userId);
+          sessionStandingDirectory?.forget(userId);
+          return epoch !== null;
+        },
+        audit: auditEmitter !== null ? buildSamlLoginAuditRecorder(auditEmitter) : null,
+        onError: (err) => console.error("[auth] saml logout failure", err),
       }),
     );
   }
@@ -9403,6 +9434,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         resolveTenant: (ref) => credentialStore.resolveTenant(ref),
         tenantBlocksAccess: loginTenantBlocksAccess,
         providers: new PostgresSamlProviderStore(conn, schemaOpt),
+        keySealing: samlKeySecret,
+        endSessions: async (userId): Promise<boolean> => {
+          const epoch = await credentialStore.endSessions(userId);
+          sessionStandingDirectory?.forget(userId);
+          return epoch !== null;
+        },
         findUserByEmail: async (email) => samlUser(await credentialStore.findByEmail(email)),
         findUserById: async (userId) => samlUser(await credentialStore.findById(userId)),
         roleFor: roleForMembership,
@@ -9415,15 +9452,18 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // The detail can quote the posted document (an Issuer, an Audience), so it is logged as a JSON
         // string: a newline in it cannot forge a second log line.
         onRefusal: (info) => console.info(`[auth] saml sign-in refused ${info.refusal}: ${JSON.stringify(info.detail)}`),
+        onLogoutRefusal: (info) =>
+          console.info(`[auth] saml logout message refused ${info.refusal}: ${JSON.stringify(info.detail)}`),
         onError: (err) => console.error("[auth] saml sign-in failure", err),
       });
       mountedOutOfRegistry.add("saml_start");
       mountedOutOfRegistry.add("saml_acs");
       mountedOutOfRegistry.add("saml_metadata");
+      mountedOutOfRegistry.add("saml_slo");
       const inner = dispatchTarget;
       dispatchTarget = {
         dispatch: async (raw, body): Promise<RawHttpResponse> => {
-          // All three are unauthenticated and start writes a row, so all are counted by the
+          // All four are unauthenticated and start writes a row, so all are counted by the
           // pre-authentication bound the login uses — once, and marked.
           if (preAuthLimiter !== undefined && isSamlPath(raw.url)) {
             const decision = preAuthLimiter.check(raw);
@@ -9433,7 +9473,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           return (await saml(raw, body)) ?? (await inner.dispatch(raw, body));
         },
       };
-      console.info(`[auth] ${formatSamlLogin(samlSp.sp, options.samlAdminRoles)}`);
+      console.info(`[auth] ${formatSamlLogin(samlSp.sp, options.samlAdminRoles, samlKeySealing ?? { kind: "absent" })}`);
       console.info(
         `[auth] saml ${SAML_ACS_PATH}: each response answers one recorded request once, assertions` +
           " accepted within 60s of clock skew and 600s of issue",

@@ -7,10 +7,13 @@ import { explainRefusal } from "@/lib/refusal-explain";
 import { ApiError, classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
 import {
   deleteSamlProvider,
+  generateSamlSpKeys,
   getSamlProvider,
   getSamlServiceProvider,
   parseDomainList,
   putSamlProvider,
+  retirePreviousSamlEncryptionKey,
+  type SamlCertificateView,
   type SamlProviderView,
   type SamlServiceProviderUrls,
 } from "@/lib/saml-admin";
@@ -19,7 +22,9 @@ import { tr, uiIntlTag } from "@/lib/i18n";
 // Settings → SAML sign-in (ADR-0576). A workspace administrator holding `--saml-admin-role` gives
 // their identity provider the two URLs shown here, then pastes that provider's metadata (or its three
 // facts). What is accepted — certificates, metadata, the SSO URL — is the server's judgement; this
-// page shows its answers.
+// page shows its answers. ADR-0581: the service provider's own signing and encryption keys are
+// generated and sealed by the server (this page sees only their certificates), a workspace may refuse
+// assertions sent in the clear, and sign-out reaches the identity provider when it has a logout URL.
 
 function sentence(err: unknown): string {
   const explained = explainRefusal(err);
@@ -40,6 +45,12 @@ function UrlRow({ label, value }: { label: string; value: string }) {
   );
 }
 
+function certificateLine(c: SamlCertificateView): string {
+  return "unusable" in c
+    ? tr("adminSaml.certificateUnusable", { reason: c.unusable })
+    : tr("adminSaml.certificateLine", { fingerprint: c.sha256Fingerprint, until: when(c.notAfter) });
+}
+
 function CurrentProvider({ provider }: { provider: SamlProviderView }) {
   return (
     <div className="space-y-3 rounded-xl border border-line bg-white p-4">
@@ -51,9 +62,7 @@ function CurrentProvider({ provider }: { provider: SamlProviderView }) {
         <ul className="mt-1 space-y-1">
           {provider.certificates.map((c, i) => (
             <li key={i} className="break-all font-mono text-xs text-ink">
-              {"unusable" in c
-                ? tr("adminSaml.certificateUnusable", { reason: c.unusable })
-                : tr("adminSaml.certificateLine", { fingerprint: c.sha256Fingerprint, until: when(c.notAfter) })}
+              {certificateLine(c)}
             </li>
           ))}
         </ul>
@@ -61,9 +70,78 @@ function CurrentProvider({ provider }: { provider: SamlProviderView }) {
       <div className="text-sm text-ink">
         <span className="font-semibold">{tr("adminSaml.allowedDomains")}:</span> {provider.allowedEmailDomains.join(", ")}
       </div>
+      {provider.sloUrl != null && <UrlRow label={tr("adminSaml.idpSloUrl")} value={provider.sloUrl} />}
+      <div className="text-sm text-ink">
+        {provider.requireEncryptedAssertions === true ? tr("adminSaml.encryptionRequired") : tr("adminSaml.encryptionOptional")}
+      </div>
       <div className="text-sm text-ink-muted">
         {provider.enabled ? tr("adminSaml.enabled") : tr("adminSaml.disabled")}
         {provider.updatedAt !== null && <> · {tr("adminSaml.updated", { when: when(provider.updatedAt) })}</>}
+      </div>
+    </div>
+  );
+}
+
+function ServiceProviderKeys({ provider, onChanged }: { provider: SamlProviderView; onChanged: (msg: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const keys = provider.spKeys ?? null;
+  const act = (run: () => Promise<unknown>, done: string): void => {
+    setBusy(true);
+    setError(null);
+    run()
+      .then(() => onChanged(done))
+      .catch((e: unknown) => setError(sentence(e)))
+      .finally(() => setBusy(false));
+  };
+  const generate = (): void => {
+    if (keys !== null && !window.confirm(tr("adminSaml.rotateConfirm"))) return;
+    act(generateSamlSpKeys, keys === null ? tr("adminSaml.keysGenerated") : tr("adminSaml.keysRotated"));
+  };
+  const retire = (): void => {
+    if (!window.confirm(tr("adminSaml.retireConfirm"))) return;
+    act(retirePreviousSamlEncryptionKey, tr("adminSaml.previousRetired"));
+  };
+  return (
+    <div className="space-y-3 rounded-xl border border-line bg-white p-4">
+      <div className="text-sm font-semibold text-ink">{tr("adminSaml.keysHeading")}</div>
+      <p className="text-xs text-ink-muted">{tr("adminSaml.keysIntro")}</p>
+      {keys === null ? (
+        <p className="text-sm text-ink-muted">{tr("adminSaml.keysNone")}</p>
+      ) : (
+        <ul className="space-y-1 break-all font-mono text-xs text-ink">
+          <li>
+            <span className="font-sans font-semibold">{tr("adminSaml.keySigning")}:</span> {certificateLine(keys.signing)}
+          </li>
+          <li>
+            <span className="font-sans font-semibold">{tr("adminSaml.keyEncryption")}:</span> {certificateLine(keys.encryption)}
+          </li>
+          {keys.previousEncryption !== null && (
+            <li>
+              <span className="font-sans font-semibold">{tr("adminSaml.keyPreviousEncryption")}:</span>{" "}
+              {certificateLine(keys.previousEncryption)}
+            </li>
+          )}
+        </ul>
+      )}
+      {keys !== null && keys.previousEncryption !== null && (
+        <p className="text-xs text-ink-muted">{tr("adminSaml.previousNote")}</p>
+      )}
+      {error !== null && <p className="text-sm text-red-700">{error}</p>}
+      <div className="flex flex-wrap gap-3">
+        <button
+          type="button"
+          disabled={busy}
+          className="rounded-lg bg-brand px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+          onClick={generate}
+        >
+          {keys === null ? tr("adminSaml.generateKeys") : tr("adminSaml.rotateKeys")}
+        </button>
+        {keys !== null && keys.previousEncryption !== null && (
+          <button type="button" disabled={busy} className="text-sm font-medium text-red-700 underline" onClick={retire}>
+            {tr("adminSaml.retirePrevious")}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -77,6 +155,9 @@ function ConfigureForm({ provider, onSaved }: { provider: SamlProviderView | nul
   const [certificate, setCertificate] = useState("");
   const [domains, setDomains] = useState(provider?.allowedEmailDomains.join(", ") ?? "");
   const [enabled, setEnabled] = useState(provider?.enabled ?? true);
+  const [requireEncrypted, setRequireEncrypted] = useState(provider?.requireEncryptedAssertions === true);
+  const [sloUrl, setSloUrl] = useState(provider?.sloUrl ?? "");
+  const hasKeys = (provider?.spKeys ?? null) !== null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -90,10 +171,23 @@ function ConfigureForm({ provider, onSaved }: { provider: SamlProviderView | nul
     setBusy(true);
     setError(null);
     const allowedEmailDomains = parseDomainList(domains);
+    // A blank logout URL keeps whatever the metadata declares; by hand, blank clears it.
+    const logout = sloUrl.trim();
+    const options = {
+      requireEncryptedAssertions: requireEncrypted,
+      ...(logout !== "" ? { sloUrl: logout } : mode === "manual" ? { sloUrl: null } : {}),
+    };
     const body =
       mode === "metadata"
-        ? { metadataXml, allowedEmailDomains, enabled }
-        : { idpEntityId: idpEntityId.trim(), ssoUrl: ssoUrl.trim(), certificates: [certificate.trim()], allowedEmailDomains, enabled };
+        ? { metadataXml, allowedEmailDomains, enabled, ...options }
+        : {
+            idpEntityId: idpEntityId.trim(),
+            ssoUrl: ssoUrl.trim(),
+            certificates: [certificate.trim()],
+            allowedEmailDomains,
+            enabled,
+            ...options,
+          };
     putSamlProvider(body)
       .then(() => {
         setMetadataXml("");
@@ -144,9 +238,27 @@ function ConfigureForm({ provider, onSaved }: { provider: SamlProviderView | nul
         <input className={`${field} font-mono`} dir="ltr" value={domains} onChange={(e) => setDomains(e.target.value)} />
         <span className="text-xs text-ink-muted">{tr("adminSaml.domainsHint")}</span>
       </label>
+      <label className="block text-sm">
+        <span className="label">{tr("adminSaml.idpSloUrl")}</span>
+        <input className={`${field} font-mono`} dir="ltr" value={sloUrl} onChange={(e) => setSloUrl(e.target.value)} />
+        <span className="text-xs text-ink-muted">{tr("adminSaml.sloUrlHint")}</span>
+      </label>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
         {tr("adminSaml.enableCheckbox")}
+      </label>
+      <label className="flex items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={requireEncrypted}
+          disabled={!hasKeys && !requireEncrypted}
+          onChange={(e) => setRequireEncrypted(e.target.checked)}
+        />
+        <span>
+          {tr("adminSaml.requireEncryptionCheckbox")}
+          {!hasKeys && <span className="block text-xs text-ink-muted">{tr("adminSaml.requireEncryptionNeedsKeys")}</span>}
+        </span>
       </label>
       {error !== null && <p className="text-sm text-red-700">{error}</p>}
       <button
@@ -211,6 +323,9 @@ export default function SamlSettingsPage() {
               <UrlRow label={tr("adminSaml.spEntityId")} value={sp.entityId} />
               <UrlRow label={tr("adminSaml.spAcsUrl")} value={sp.acsUrl} />
               <UrlRow label={tr("adminSaml.spMetadataUrl")} value={sp.metadataUrl} />
+              {sp.sloUrl !== undefined && (provider?.spKeys ?? null) !== null && (
+                <UrlRow label={tr("adminSaml.spSloUrl")} value={sp.sloUrl} />
+              )}
               <p className="text-xs text-ink-muted">{tr("adminSaml.spNote")}</p>
             </div>
             {provider === null ? (
@@ -218,13 +333,21 @@ export default function SamlSettingsPage() {
             ) : (
               <>
                 <CurrentProvider provider={provider} />
+                <ServiceProviderKeys
+                  provider={provider}
+                  onChanged={(msg) => {
+                    setNotice(msg);
+                    setVersion((v) => v + 1);
+                    load();
+                  }}
+                />
                 <button type="button" className="text-sm font-medium text-red-700 underline" onClick={remove}>
                   {tr("adminSaml.remove")}
                 </button>
               </>
             )}
             <ConfigureForm
-              key={`${version}:${provider?.updatedAt ?? "none"}`}
+              key={`${version}:${provider?.updatedAt ?? "none"}:${provider?.spKeys?.generatedAt ?? "nokeys"}`}
               provider={provider}
               onSaved={(msg) => {
                 setNotice(msg);

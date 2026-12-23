@@ -43,8 +43,20 @@ describe("parseSamlIdpMetadata", () => {
         entityId: "https://sts.example.test/tenant/",
         ssoUrl: "https://sts.example.test/saml2?tenant=x",
         certificates: [keys.certificate],
+        sloUrl: null,
       },
     });
+  });
+
+  it("reads the HTTP-Redirect SingleLogoutService, ignoring a POST one (ADR-0581)", () => {
+    const withSlo = idpMetadata(
+      [keys.certificate],
+      `<SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://sts.example.test/slo-post"/>` +
+        `<SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://sts.example.test/slo"/>`,
+    ).replace(/(<SingleSignOnService)/, "$1");
+    // SingleLogoutService precedes SingleSignOnService in the schema; the reader does not depend on order.
+    const parsed = parseSamlIdpMetadata(withSlo);
+    expect(parsed.ok && parsed.metadata.sloUrl).toBe("https://sts.example.test/slo");
   });
 
   it("refuses metadata without a redirect binding, without a signing certificate, or with a DTD", () => {
@@ -116,5 +128,50 @@ describe("the SP's own messages", () => {
     const reread = parseSamlIdpMetadata(xml);
     // It is SP metadata, so the IdP reader refuses it — and does not throw.
     expect(reread.ok).toBe(false);
+    // With no keys the metadata names no key, no ds namespace and no logout service.
+    expect(xml).not.toContain("KeyDescriptor");
+    expect(xml).not.toContain("SingleLogoutService");
+  });
+
+  it("publishes the SP's signing and encryption keys and its logout service when it holds keys (ADR-0581)", () => {
+    const enc = createTestIdpKeys().certificate;
+    const prev = createTestIdpKeys().certificate;
+    const xml = buildSamlSpMetadata({
+      entityId: "https://app.example.test/m/t1",
+      acsUrl: "https://app.example.test/acs/t1",
+      signingCertificate: keys.certificate,
+      encryptionCertificates: [enc, prev],
+      sloUrl: "https://app.example.test/slo/t1",
+    });
+    const tree = parseXml(xml);
+    const sp = tree.children.find((c) => c.kind === "element");
+    const kids = sp !== undefined && sp.kind === "element" ? sp.children.filter((c) => c.kind === "element").map((c) => (c.kind === "element" ? c.name : "")) : [];
+    // Schema order: KeyDescriptor*, SingleLogoutService*, NameIDFormat*, AssertionConsumerService+.
+    expect(kids).toEqual([
+      "md:KeyDescriptor",
+      "md:KeyDescriptor",
+      "md:KeyDescriptor",
+      "md:SingleLogoutService",
+      "md:NameIDFormat",
+      "md:NameIDFormat",
+      "md:AssertionConsumerService",
+    ]);
+    expect(xml).toContain('use="signing"');
+    expect(xml.match(/use="encryption"/g)?.length).toBe(2);
+    expect(xml).toContain(enc);
+    expect(xml).toContain(prev);
+    expect(xml).toContain('Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://app.example.test/slo/t1"');
+    expect(xml).toContain("http://www.w3.org/2009/xmlenc11#aes256-gcm");
+  });
+
+  it("publishes no logout service without a signing key, even when a URL is given", () => {
+    const xml = buildSamlSpMetadata({
+      entityId: "https://app.example.test/m/t1",
+      acsUrl: "https://app.example.test/acs/t1",
+      encryptionCertificates: [keys.certificate],
+      sloUrl: "https://app.example.test/slo/t1",
+    });
+    expect(xml).not.toContain("SingleLogoutService");
+    expect(xml).toContain('use="encryption"');
   });
 });

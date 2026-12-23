@@ -49,6 +49,8 @@ function verify(xml: string, extra: Partial<SamlVerifyInput> = {}): ReturnType<t
     now: NOW,
     clockSkewSeconds: 60,
     maxAssertionAgeSeconds: 600,
+    decryptionKeys: [],
+    requireEncryptedAssertion: false,
     ...extra,
   });
 }
@@ -138,6 +140,8 @@ describe("verifySamlResponse — accepted", () => {
         now: new Date(fixture.now),
         clockSkewSeconds: 60,
         maxAssertionAgeSeconds: 600,
+        decryptionKeys: [],
+        requireEncryptedAssertion: false,
       });
       expect([label, result.ok ? "ok" : `${result.refusal}: ${result.detail}`]).toEqual([label, "ok"]);
       // The KeyInfo in the fixture names a nonsense certificate; it is never read.
@@ -147,7 +151,7 @@ describe("verifySamlResponse — accepted", () => {
     const tampered = (fixture.documents["assertion_sha256"] ?? "").replace("u-7f3a9c", "u-7f3a9d");
     expect(
       refusalOf(
-        verifySamlResponse({ xml: tampered, certificates, expected, now: new Date(fixture.now), clockSkewSeconds: 60, maxAssertionAgeSeconds: 600 }),
+        verifySamlResponse({ xml: tampered, certificates, expected, now: new Date(fixture.now), clockSkewSeconds: 60, maxAssertionAgeSeconds: 600, decryptionKeys: [], requireEncryptedAssertion: false }),
       ),
     ).toBe("digest_mismatch");
   });
@@ -259,9 +263,15 @@ describe("verifySamlResponse — signature wrapping", () => {
     expect(refusalOf(verify(serializeTestResponse(withObject)))).toBe("signature_malformed");
   });
 
-  it("refuses an encrypted assertion by name", () => {
-    const tree = response();
+  it("refuses an EncryptedAssertion riding beside a plaintext Assertion (ADR-0581: one assertion, either kind)", () => {
+    const tree = signTestElement(response(), isAssertion, keys.privateKey);
     const kids = [...tree.children, el("saml:EncryptedAssertion", null)];
+    expect(refusalOf(verify(serializeTestResponse({ ...tree, children: kids })))).toBe("assertion_count");
+  });
+
+  it("refuses an encrypted assertion by name when the workspace holds no decryption key", () => {
+    const tree = response();
+    const kids = tree.children.map((c) => (c.kind === "element" && c.name === "saml:Assertion" ? el("saml:EncryptedAssertion", null) : c));
     expect(refusalOf(verify(serializeTestResponse({ ...tree, children: kids })))).toBe("assertion_encrypted");
   });
 });
