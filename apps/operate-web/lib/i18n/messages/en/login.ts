@@ -4,6 +4,7 @@ export const login = {
   "login.noWorkspaceYet": "No workspace yet? {link}",
   "login.password": "Password {span}",
   "login.redirecting": "Redirecting…",
+  "login.signSaml": "Sign in with SAML",
   "login.signing": "Signing in…",
   "login.signSingleSign": "Sign in with single sign-on",
   "login.singleSignCouldNotStarted": "Single sign-on could not be started.",

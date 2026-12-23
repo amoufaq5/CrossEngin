@@ -100,8 +100,8 @@ not the same as served:
   nothing imports the package) + `forensics` (legal hold).
 - **Access control.** `auth` (RBAC/ABAC) + `sso` (federation —
   OIDC sign-in is served, off by default, through the ID-token
-  verifier `operate-server` imports; SAML and SCIM are contracts
-  only, so no deployment offers either) +
+  verifier `operate-server` imports, and so is SAML 2.0 behind
+  `--saml-sso`; SCIM is contracts only, so no deployment offers it) +
   `access-reviews` (SOC 2 CC6.3 periodic attestation).
 - **Runtime safety.** `feature-flags` (kill switches +
   gradual rollout) + `rate-limiting` (admission control) +

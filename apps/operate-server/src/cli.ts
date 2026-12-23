@@ -519,6 +519,16 @@ export interface ServeOptions {
   /** Roles permitted to configure a tenant's provider. Fail-closed: empty mounts no route. */
   readonly oidcAdminRoles: readonly string[];
   /**
+   * Mount SAML 2.0 sign-in (ADR-0576): `GET /v1/auth/saml/start`, `POST /v1/auth/saml/acs` and
+   * `GET /v1/auth/saml/metadata/{tenantId}`, which exchange a verified signed assertion for this
+   * deployment's own session token. Requires `--credential-login` and `--saml-sp-base-url`.
+   */
+  readonly samlSso: boolean;
+  /** The web app's origin, from which every tenant's SP entity ID and ACS URL are derived. */
+  readonly samlSpBaseUrl: string | null;
+  /** Roles permitted to configure their own tenant's SAML provider. Fail-closed: empty mounts no route. */
+  readonly samlAdminRoles: readonly string[];
+  /**
    * Mount the public access-request intake and the operator's approval routes (ADR-0464). Refused
    * at parse without every grant an approval needs, because an approval creates a tenant,
    * provisions a user and sets a password, and a queue nobody can approve is a promise to customers
@@ -1129,6 +1139,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let oidcLogin = false;
   let oidcRedirectUri: string | null = null;
   const oidcAdminRoles: string[] = [];
+  let samlSso = false;
+  let samlSpBaseUrl: string | null = null;
+  const samlAdminRoles: string[] = [];
   let accessRequestRoutes = false;
   let careers = false;
   let accessRequestMaxPending: number | null = null;
@@ -1740,6 +1753,19 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--oidc-admin-role" || arg.startsWith("--oidc-admin-role=")) {
       oidcAdminRoles.push(takeValue(arg, next, "--oidc-admin-role"));
+      i += consumed();
+    } else if (arg === "--saml-sso") {
+      samlSso = true;
+    } else if (arg === "--saml-sp-base-url" || arg.startsWith("--saml-sp-base-url=")) {
+      // Refused when repeated rather than last-wins: every tenant's identity provider is configured
+      // with URLs derived from this value.
+      if (samlSpBaseUrl !== null) {
+        throw new CliUsageError("--saml-sp-base-url was given twice; pass the web app's origin once");
+      }
+      samlSpBaseUrl = takeValue(arg, next, "--saml-sp-base-url");
+      i += consumed();
+    } else if (arg === "--saml-admin-role" || arg.startsWith("--saml-admin-role=")) {
+      samlAdminRoles.push(takeValue(arg, next, "--saml-admin-role"));
       i += consumed();
     } else if (arg === "--access-request-routes") {
       accessRequestRoutes = true;
@@ -3137,6 +3163,29 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         " would be a grant to change something nothing reads",
     );
   }
+  // SAML sign-in is exchanged for the login's token exactly as OIDC is (ADR-0576), and its two
+  // satellite flags configure nothing without it.
+  if (samlSso && !credentialLogin) {
+    throw new CliUsageError(
+      "--saml-sso requires --credential-login: a SAML sign-in is exchanged for the session token the" +
+        " login mints, for a user the login's store resolves",
+    );
+  }
+  if (samlSso && samlSpBaseUrl === null) {
+    throw new CliUsageError(
+      "--saml-sso requires --saml-sp-base-url: the web app's origin, from which every tenant's SP entity" +
+        " ID and ACS URL are derived and which is never taken from a request",
+    );
+  }
+  if (!samlSso && samlSpBaseUrl !== null) {
+    throw new CliUsageError("--saml-sp-base-url requires --saml-sso, or it configures nothing");
+  }
+  if (!samlSso && samlAdminRoles.length > 0) {
+    throw new CliUsageError(
+      "--saml-admin-role requires --saml-sso: a provider configured with no sign-in route mounted would" +
+        " be a grant to change something nothing reads",
+    );
+  }
   if (credentialAdminRoles.length > 0 && !credentialLogin) {
     throw new CliUsageError(
       "--credential-admin-role requires --credential-login: the credential routes hash under the" +
@@ -3629,6 +3678,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     oidcLogin,
     oidcRedirectUri,
     oidcAdminRoles,
+    samlSso,
+    samlSpBaseUrl,
+    samlAdminRoles,
     accessRequestRoutes,
     careers,
     accessRequestMaxPending: accessRequestMaxPending ?? 200,
@@ -4568,7 +4620,7 @@ Options:
                        an existing active user (by a recorded link, else by an email_verified
                        address in the tenant's allowed domains) with an active membership. Requires
                        --credential-login, --oidc-redirect-uri and OIDC_SSO_SECRET in the
-                       environment (never argv). SAML and SCIM are not built
+                       environment (never argv). SAML is --saml-sso; SCIM is not built
   --oidc-redirect-uri <url>  The web app's SSO callback, e.g.
                        https://app.example.com/api/auth/oidc/callback — register exactly this at
                        every tenant's IdP. https, or http only to a loopback host
@@ -4577,6 +4629,20 @@ Options:
                        fail-closed: with no role no route is mounted). Its own grant: whoever
                        controls a tenant's issuer can sign in as any member it vouches for.
                        Requires --oidc-login
+  --saml-sso           Mount SAML 2.0 single sign-on (SP-initiated, HTTP-Redirect request,
+                       HTTP-POST response): GET /v1/auth/saml/start, POST /v1/auth/saml/acs and
+                       GET /v1/auth/saml/metadata/{tenantId}. A signed assertion (RSA-SHA256/512,
+                       Exclusive C14N; SHA-1 and encrypted assertions refused) answering a request
+                       this server issued is accepted once and exchanged for THIS deployment's own
+                       session token. Nobody is provisioned by a sign-in. Requires
+                       --credential-login and --saml-sp-base-url
+  --saml-sp-base-url <url>  The web app's origin, e.g. https://app.example.com. Each tenant's SP
+                       entity ID is <url>/api/auth/saml/metadata/<tenantId> and its ACS
+                       <url>/api/auth/saml/acs/<tenantId>. https, or http only to a loopback host
+  --saml-admin-role <role>  Role permitted to configure its OWN tenant's SAML identity provider
+                       over GET/PUT/DELETE /v1/admin/saml-provider (repeatable, fail-closed: with
+                       no role no route is mounted). Whoever controls the configured identity
+                       provider can sign in as any member it vouches for. Requires --saml-sso
   --access-request-routes  Mount the public access-request intake (POST /v1/public/access-requests
                        and GET /v1/public/access-requests/terms, unauthenticated) and the operator's
                        routes under /v1/platform/access-requests. A request creates NOTHING; an

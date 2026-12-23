@@ -23,7 +23,7 @@ export default function LoginPage(): ReactElement {
   const [error, setError] = useState<string | null>(null);
   // Read after mount, from `window.location`, for the same static-prerender reason as `next` below.
   const [signedOutNotice, setSignedOutNotice] = useState<string | null>(null);
-  const [ssoBusy, setSsoBusy] = useState(false);
+  const [ssoBusy, setSsoBusy] = useState<"oidc" | "saml" | null>(null);
   useEffect(() => {
     setSignedOutNotice(signOutNotice(window.location.search) ?? ssoNotice(window.location.search));
   }, []);
@@ -31,17 +31,18 @@ export default function LoginPage(): ReactElement {
   // Single sign-on (ADR-0490). Needs only the workspace: the API answers that workspace's identity
   // provider, and this page then hands the whole browser to it. A deployment that does not serve
   // SSO answers "not available" here, which is the one round trip a person pays to learn it.
-  async function startSso(): Promise<void> {
-    if (ssoBusy || busy) return;
+  // SAML (ADR-0576) starts the same way at its own route, which answers the same `authorizationUrl`.
+  async function startSso(kind: "oidc" | "saml"): Promise<void> {
+    if (ssoBusy !== null || busy) return;
     if (tenant.trim() === "") {
       setError(tr("login.enterWorkspaceFirstThenChoose"));
       return;
     }
-    setSsoBusy(true);
+    setSsoBusy(kind);
     setError(null);
     try {
       const params = new URLSearchParams(window.location.search);
-      const res = await fetch("/api/auth/oidc/start", {
+      const res = await fetch(`/api/auth/${kind}/start`, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json" },
         body: JSON.stringify({ tenant, next: safeNextPath(params.get(NEXT_PARAM)) }),
@@ -55,7 +56,7 @@ export default function LoginPage(): ReactElement {
     } catch {
       setError(tr("common.couldNotReachServerCheck"));
     }
-    setSsoBusy(false);
+    setSsoBusy(null);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -178,11 +179,19 @@ export default function LoginPage(): ReactElement {
           </button>
           <button
             type="button"
-            disabled={busy || ssoBusy}
-            onClick={() => void startSso()}
+            disabled={busy || ssoBusy !== null}
+            onClick={() => void startSso("oidc")}
             className="btn-ghost mt-3 w-full"
           >
-            {ssoBusy ? tr("login.redirecting") : tr("login.signSingleSign")}
+            {ssoBusy === "oidc" ? tr("login.redirecting") : tr("login.signSingleSign")}
+          </button>
+          <button
+            type="button"
+            disabled={busy || ssoBusy !== null}
+            onClick={() => void startSso("saml")}
+            className="btn-ghost mt-2 w-full"
+          >
+            {ssoBusy === "saml" ? tr("login.redirecting") : tr("login.signSaml")}
           </button>
           <p className="mt-1 text-center text-xs text-ink-faint">{tr("login.usesOnlyWorkspaceAbove")}</p>
         </form>

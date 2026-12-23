@@ -23,6 +23,9 @@
     "test:watch": "vitest",
     "clean": "rm -rf dist"
   },
+  "dependencies": {
+    "@crossengin/xml": "workspace:*"
+  },
   "devDependencies": {
     "@crossengin/config": "workspace:*",
     "@crossengin/testing": "workspace:*",

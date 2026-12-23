@@ -7,6 +7,7 @@ export const login: TranslationOf<typeof en> = {
   "login.noWorkspaceYet": "ليست لديك مساحة عمل بعد؟ {link}",
   "login.password": "كلمة المرور {span}",
   "login.redirecting": "جارٍ التحويل…",
+  "login.signSaml": "الدخول عبر SAML",
   "login.signing": "جارٍ تسجيل الدخول…",
   "login.signSingleSign": "الدخول بالدخول الموحّد",
   "login.singleSignCouldNotStarted": "تعذّر بدء الدخول الموحّد.",

@@ -503,5 +503,6 @@ So you can answer customers honestly:
   or emailed, you add every user, and every tenant gets the whole product. Data comes in by hand,
   through the API, or as CSV through the console's **Import** page (ADR-0497).
 - **Single sign-on** — OIDC is built but off by default (README "Single sign-on (OIDC)": one secret, three
-  flags and a per-tenant provider); SAML and SCIM are not built, and a sign-in never creates an account.
+  flags and a per-tenant provider), and so is SAML (README "Single sign-on (SAML)": two flags and a
+  provider each workspace configures itself); SCIM is not built, and a sign-in never creates an account.
 - **File attachments** — no object storage is configured.

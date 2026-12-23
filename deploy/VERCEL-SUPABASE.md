@@ -295,8 +295,9 @@ Single sign-on over OpenID Connect is the federated route, and it is off by defa
 `OIDC_SSO_SECRET` beside the other secrets, add `--oidc-login`, `--oidc-redirect-uri
 https://<your Vercel domain>/api/auth/oidc/callback` and `--oidc-admin-role` to the command, and
 configure each tenant's provider — the single-VM guide's
-[Single sign-on (OIDC)](./README.md#single-sign-on-oidc) has the steps. SAML and SCIM are not
-built.
+[Single sign-on (OIDC)](./README.md#single-sign-on-oidc) has the steps. SAML is the other route,
+with `--saml-sso` and `--saml-sp-base-url https://<your Vercel domain>`
+([Single sign-on (SAML)](./README.md#single-sign-on-saml)). SCIM is not built.
 
 ---
 

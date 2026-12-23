@@ -314,6 +314,16 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.tenant_oidc_subjects.issuer",
       "meta.tenant_oidc_subjects.subject",
     ]);
+    // ADR-0576's SAML tables, for the same reason: length bounds and array cardinalities.
+    const samlChecks = unclassified.filter((d) => d.table.startsWith("meta.tenant_saml_"));
+    expect(samlChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
+      "meta.tenant_saml_providers.allowed_email_domains",
+      "meta.tenant_saml_providers.certificates",
+      "meta.tenant_saml_providers.idp_entity_id",
+      "meta.tenant_saml_providers.updated_by",
+      "meta.tenant_saml_subjects.idp_entity_id",
+      "meta.tenant_saml_subjects.name_id",
+    ]);
     // ADR-0501/ADR-0502's agent tables: length bounds, array cardinalities and JSON shapes, named
     // for the same reason (they landed without this line, so the fence was red until ADR-0504).
     const agentChecks = unclassified.filter(
@@ -425,6 +435,7 @@ describe("declaredAdmissionChecks over the real catalog", () => {
         deletionRequestLengths.length -
         incidentAttestationLengths.length -
         ssoChecks.length -
+        samlChecks.length -
         agentChecks.length -
         packChecks.length -
         moduleBillingChecks.length,

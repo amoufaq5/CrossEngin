@@ -39,6 +39,10 @@ export const ROLE_OPTION_IS_PLATFORM_AUTHORITY: Readonly<Record<RoleListOption, 
     incidentRoles: true,
     // Configuring a tenant's identity provider decides who can sign in as any of its members.
     oidcAdminRoles: true,
+    // ADR-0576: configures the caller's OWN tenant's identity provider. Who controls it can sign in
+    // as any member of that tenant, which is a tenant-scoped power (recorded as that ADR's risk),
+    // not a grant over the deployment; a role also named by a platform flag is still caught there.
+    samlAdminRoles: false,
     platformAdminRoles: true,
     designReviewRoles: true,
     integrityVerdictPlatformRoles: true,

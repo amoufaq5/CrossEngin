@@ -14381,6 +14381,153 @@ export const META_CHAT_MESSAGES: TableDefinition = {
 
 // ── Team chat ── end ─────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * A tenant's SAML 2.0 identity provider (ADR-0576): the entity ID its assertions must be issued by,
+ * the HTTP-Redirect single sign-on URL a browser is sent to, and the signing certificates an
+ * assertion's XML Signature must verify under. One row per tenant, configured by the tenant's own
+ * administrators (`--saml-admin-role`).
+ *
+ * Not `meta.sso_providers`, for ADR-0490's reasons — that table's `created_by` references
+ * `meta.users ON DELETE RESTRICT` (ADR-0335's actor class) and its contract requires a JIT policy this
+ * design refuses. And not a column set on `meta.tenant_oidc_providers`: an OIDC client and a SAML
+ * identity provider share no field but the allowed domains, and a tenant may hold both.
+ *
+ * `certificates` is the DER of each certificate as base64, the form SAML metadata carries it in.
+ * Nothing secret is stored: the service provider signs nothing and decrypts nothing.
+ */
+export const META_TENANT_SAML_PROVIDERS: TableDefinition = {
+  schema: "meta",
+  name: "tenant_saml_providers",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    {
+      name: "tenant_id",
+      type: "UUID",
+      notNull: true,
+      references: TENANT_FK,
+      unique: { constraintName: "tenant_saml_providers_tenant_id_key" },
+    },
+    {
+      name: "idp_entity_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(idp_entity_id) BETWEEN 1 AND 1024",
+    },
+    {
+      name: "sso_url",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(sso_url) BETWEEN 8 AND 2048 AND sso_url ~ '^https?://'",
+    },
+    {
+      name: "certificates",
+      type: "TEXT[]",
+      notNull: true,
+      check: "cardinality(certificates) BETWEEN 1 AND 8",
+    },
+    {
+      name: "allowed_email_domains",
+      type: "TEXT[]",
+      notNull: true,
+      check: "cardinality(allowed_email_domains) BETWEEN 1 AND 64",
+    },
+    { name: "enabled", type: "BOOLEAN", notNull: true, default: "true" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    // An actor column: TEXT with no reference (ADR-0335).
+    { name: "updated_by", type: "TEXT", check: "char_length(updated_by) BETWEEN 1 AND 200" },
+  ],
+  primaryKey: ["id"],
+  rls: {
+    enabled: true,
+    policies: [{ name: "tenant_saml_providers_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * Which `meta.users` row a SAML subject signed in as, per tenant and identity provider (ADR-0576) —
+ * `meta.tenant_oidc_subjects`' rule for SAML's stable identifier, the `NameID`. The address an
+ * assertion carries enrols a `NameID` once; every later sign-in by that `NameID` is resolved through
+ * this row, and a second `NameID` presenting the address of a user already linked is refused.
+ */
+export const META_TENANT_SAML_SUBJECTS: TableDefinition = {
+  schema: "meta",
+  name: "tenant_saml_subjects",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "idp_entity_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(idp_entity_id) BETWEEN 1 AND 1024",
+    },
+    {
+      name: "name_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(name_id) BETWEEN 1 AND 1024",
+    },
+    { name: "user_id", type: "UUID", notNull: true, references: USER_OWNED_FK },
+    { name: "linked_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["id"],
+  uniqueConstraints: [
+    { name: "tenant_saml_subjects_name_id_key", columns: ["tenant_id", "idp_entity_id", "name_id"] },
+    { name: "tenant_saml_subjects_user_key", columns: ["tenant_id", "idp_entity_id", "user_id"] },
+  ],
+  indexes: [{ name: "idx_tenant_saml_subjects_user", columns: ["user_id"] }],
+  rls: {
+    enabled: true,
+    policies: [{ name: "tenant_saml_subjects_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * Every `AuthnRequest` this deployment issued, until it is answered or expires (ADR-0576).
+ *
+ * OIDC needs no such table (ADR-0490): its code is single-use at the provider and bound by PKCE to a
+ * verifier only this server holds. A SAML `Response` has neither property — it is a signed document a
+ * browser carries, and replaying it is replaying a valid signature — so the one-time use has to be
+ * enforced here. An assertion is accepted only as the answer to a row in this table (`InResponseTo`),
+ * and `consumed_at` is set by a conditional `UPDATE` before a session is minted, so a response answers
+ * one request once. The row also holds the browser binding's digest (login CSRF) and a fingerprint of
+ * the provider the request was sent to.
+ *
+ * Rows are swept per tenant a day after they expire, by the start route that writes the next one.
+ */
+export const META_TENANT_SAML_REQUESTS: TableDefinition = {
+  schema: "meta",
+  name: "tenant_saml_requests",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "request_id", type: "TEXT", notNull: true, check: "request_id ~ '^_[0-9a-f]{40}$'" },
+    {
+      name: "binding_hash",
+      type: "TEXT",
+      notNull: true,
+      check: "binding_hash ~ '^[A-Za-z0-9_-]{43}$'",
+    },
+    {
+      name: "provider_fingerprint",
+      type: "TEXT",
+      notNull: true,
+      check: "provider_fingerprint ~ '^[0-9a-f]{64}$'",
+    },
+    { name: "expires_at", type: "TIMESTAMPTZ", notNull: true },
+    { name: "consumed_at", type: "TIMESTAMPTZ" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["id"],
+  uniqueConstraints: [{ name: "tenant_saml_requests_request_key", columns: ["tenant_id", "request_id"] }],
+  indexes: [{ name: "idx_tenant_saml_requests_expiry", columns: ["tenant_id", "expires_at"] }],
+  rls: {
+    enabled: true,
+    policies: [{ name: "tenant_saml_requests_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -14543,6 +14690,9 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_CHAT_CHANNELS,
   META_CHAT_MEMBERS,
   META_CHAT_MESSAGES,
+  META_TENANT_SAML_PROVIDERS,
+  META_TENANT_SAML_SUBJECTS,
+  META_TENANT_SAML_REQUESTS,
 ];
 
 /**

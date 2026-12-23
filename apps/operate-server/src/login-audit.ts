@@ -5,6 +5,7 @@ import type { AuditLogEntry } from "@crossengin/auth";
 import { auditActor, auditEntry } from "./audit-log-store.js";
 import type { CountedLoginAttempt, LoginAuditRecorder } from "./auth-token-route.js";
 import type { OidcLoginAudit } from "./oidc-login-route.js";
+import type { SamlLoginAudit } from "./saml-login-route.js";
 
 /** The operations a sign-in is recorded under, one spelling each. */
 export const LOGIN_AUDIT_OPERATIONS = {
@@ -13,6 +14,8 @@ export const LOGIN_AUDIT_OPERATIONS = {
   locked: "auth.account_locked",
   /** A sign-in completed through a tenant's OpenID Connect provider (ADR-0490). */
   oidcSucceeded: "auth.login_oidc",
+  /** A sign-in completed through a tenant's SAML identity provider (ADR-0576). */
+  samlSucceeded: "auth.login_saml",
 } as const;
 
 export interface LoginAuditSink {
@@ -110,6 +113,33 @@ export function buildOidcLoginAuditRecorder(
           entity: "user",
           entityId: input.userId,
           after: { roles: [...input.roles], method: "oidc", issuer: input.issuer },
+        }),
+      ),
+  };
+}
+
+/**
+ * A SAML sign-in, recorded like the OIDC one (ADR-0576): the identity provider's entity ID is kept,
+ * and the `NameID` and the assertion are not, for the same reason the OIDC subject is not.
+ */
+export function buildSamlLoginAuditRecorder(
+  sink: LoginAuditSink,
+  opts: { readonly now?: () => Date; readonly newId?: () => string } = {},
+): SamlLoginAudit {
+  const now = opts.now ?? (() => new Date());
+  const newId = opts.newId ?? randomUUID;
+  return {
+    succeeded: (input) =>
+      sink.emit(
+        auditEntry({
+          id: newId(),
+          tenantId: input.tenantId,
+          occurredAt: now().toISOString(),
+          actor: auditActor({ kind: "user", userId: input.userId }),
+          operation: LOGIN_AUDIT_OPERATIONS.samlSucceeded,
+          entity: "user",
+          entityId: input.userId,
+          after: { roles: [...input.roles], method: "saml", idpEntityId: input.idpEntityId },
         }),
       ),
   };
