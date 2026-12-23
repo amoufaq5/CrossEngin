@@ -1,10 +1,10 @@
 # ADR index
 
-565 records. Generated from the ADR files themselves — regenerate rather than
+573 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 486  **Proposed:** 79
+- **Accepted:** 494  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -577,3 +577,11 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0569](0569-own-notification-settings-and-phone.md) | A person chooses how they are notified, and can give a phone number | — | Accepted | 2026-12-21 |
 | [0570](0570-recruiters-hear-of-applications-applicants-withdraw-consent.md) | Recruiters hear of applications, applicants can withdraw their consent, and one company cannot crowd out another's careers page | — | Accepted | 2026-12-21 |
 | [0571](0571-an-applicant-hears-from-the-company-by-email.md) | An applicant hears from the company by email | — | Accepted | 2026-12-21 |
+| [0572](0572-notification-follow-ups-language-phone-unsubscribe-read-state.md) | Notification follow-ups — a person's language, a confirmed phone, one-click unsubscribe, read state for everyone | — | Accepted | 2026-12-23 |
+| [0573](0573-recruiting-follow-ups.md) | Where an interview happens, what a rejection cancels, and what an applicant's export holds | — | Accepted | 2026-12-23 |
+| [0574](0574-integrations-and-chat-follow-ups.md) | Integrations and chat follow-ups — platform events, ordered delivery, retention, Arabic messages, indexed chat search | — | Accepted | 2026-12-23 |
+| [0575](0575-scim-user-provisioning.md) | SCIM 2.0 user provisioning, per company | — | Accepted | 2026-12-23 |
+| [0576](0576-saml-sign-in-exchanged-for-this-deployments-own-session.md) | SAML sign-in is a signed assertion exchanged for this deployment's own session | — | Accepted | 2026-12-23 |
+| [0577](0577-a-supplier-e-invoice-becomes-a-draft-bill.md) | A supplier's e-invoice becomes a draft bill | — | Accepted | 2026-12-23 |
+| [0578](0578-a-person-builds-and-saves-a-report.md) | A person builds and saves a report | — | Accepted | 2026-12-23 |
+| [0579](0579-push-notifications-to-the-installed-console.md) | Notices reach the installed console as push notifications, without Firebase | — | Accepted | 2026-12-23 |

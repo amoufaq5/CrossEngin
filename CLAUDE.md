@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**90 packages + 3 apps, 161 meta-schema tables, 31,728 tests**, all green, no
+**91 packages + 3 apps, 171 meta-schema tables, 32,500 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (92 of the 93
@@ -14028,7 +14028,8 @@ three make the rest honest, cheap or verifiable.
    points at the **approaching** case as the escalatable one — exactly what `daysUntilDeadline`
    computes and nothing calls.
 9. **OIDC is served since ADR-0490** (authorization code + PKCE, per-tenant providers, exchanged for
-   this deployment's own session; no just-in-time provisioning). **SAML and SCIM are still not built**;
+   this deployment's own session; no just-in-time provisioning). **SAML sign-in (ADR-0576) and SCIM
+   provisioning (ADR-0575) are served since; SCIM groups and SAML encrypted assertions are not**;
    the entry below predates that. **SAML, OIDC and SCIM are contracts-only**: `@crossengin/sso` has zero importers, no runtime or
    pg sibling, five tables declared `unbuilt_subsystem`, and the gateway's auth schemes do not
    include `saml` or `oidc`, so there is no pipeline position for one. Normally a procurement gate.
@@ -14045,7 +14046,9 @@ three make the rest honest, cheap or verifiable.
    now passes `--credential-login` and both secrets. The `sso` storeless declarations are corrected
    too — `meta.users` has had a writer since ADR-0335, and *"nothing can be revoked centrally"* is
    true of a *federated* session only.
-10. **No outbound webhook delivery**, so a tenant cannot subscribe to any platform event — and with
+10. **Outbound delivery exists since ADR-0567 and 11 of the 18 `WEBHOOK_EVENTS` have a producer since
+    ADR-0574** (the other seven are declared without one, each with its reason). The entry below is history:
+    **No outbound webhook delivery**, so a tenant cannot subscribe to any platform event — and with
     the signal bridge unregistered the platform has neither event ingress nor egress. Cheapest item
     in the tier: the HMAC primitive exists and the drain loop is the mechanism.
     **Both reasons are corrected by ADR-0417.** *"Neither ingress nor egress"* is true of the shipped
@@ -17426,6 +17429,82 @@ following the emailed link anonymises the candidate. Open (in the ADRs): no per-
 code to confirm a phone number, no location field on an interview, applicant messages not in
 subject-access exports, the read-state routes still a role list, and RFC 8058 one-click unsubscribe.
 
+**Eight slices on what was left buildable: notifications, recruiting, integrations, SCIM, SAML,
+supplier e-invoices, a report builder and Web Push (ADR-0572 – ADR-0579).** Built in parallel worktrees
+from `a8ac818a` and merged by hand.
+
+- **ADR-0572, notification follow-ups.** A person's language (`meta.users.preferred_locale`,
+  `GET|PUT /v1/account/language`, saved when they switch the console's language) decides the language
+  of their emails and texts, then the tenant's. A phone number is texted only once confirmed by a
+  six-digit code (`meta.user_phone_verifications`, code hashed under the credential pepper; 10 minutes,
+  5 tries, one send a minute and five a day): **every number already on record becomes unconfirmed on
+  upgrade**, so SMS copies reach nobody until the person confirms. RFC 8058 one-click unsubscribe
+  (`POST /v1/public/notifications/unsubscribe`, a sealed per-person-category-channel token, one 200 for
+  every token; a GET never acts). `--read-state-any-person` (on in the compose, replacing the role
+  list) gives every signed-in person their own inbox.
+- **ADR-0573, recruiting follow-ups.** `Interview.location` and `meeting_link` (decided by the mode;
+  an https link), named in the invitation and new-time emails. Rejecting an application or moving it to
+  the talent pool cancels its future interviews in the same transaction, and the one decision email
+  says so. Subject access exports (`crossengin.subject-access.v2`) add the emails sent to the applicant
+  and staff discussions on their records. The withdrawal token moved to the URL fragment; old query
+  links still work.
+- **ADR-0574, integrations and chat search.** 11 of the 18 `WEBHOOK_EVENTS` now have a producer
+  (tenant status, design proposed/applied, four Stripe billing events), each queued in its act's own
+  transaction; a Stripe retry queues nothing new. Delivery is in creation order per endpoint, delivered
+  and dead rows are swept after `--integrations-retention-days` (default 30, floor 7), and Slack/Teams
+  text follows `defaults.locale`. Chat search reads `meta.chat_message_terms` (folded words stored as
+  bytes, because the operators trigram and full-text indexes need are not LEAKPROOF and so are skipped
+  under row security): 351.7 ms → 1.3 ms for a rare word as the confined role, slower for very common
+  words, and a one-word search now matches the start of a word only.
+- **ADR-0575, SCIM 2.0** behind `--scim` and `--scim-admin-role`: a company's token (hashed, shown
+  once) provisions people with a default role the admin holds (never a platform role), and
+  `active:false` revokes that company's membership only; an address belonging to another company is
+  refused 409; groups are not provisioned. Served ahead of the gateway, because providers send a Bearer
+  token the gateway would read as a JWT. Two tables.
+- **ADR-0576, SAML 2.0 sign-in** behind `--saml-sso`, `--saml-sp-base-url` and `--saml-admin-role`:
+  SP-initiated, one signed Assertion, RSA-SHA256/512 only, checked against configured certificates
+  only, every issued request consumed once, a per-tenant SP entity ID, no just-in-time provisioning,
+  and this deployment's own session minted. The XML code moved to a new package, `@crossengin/xml`
+  (einvoicing re-exports it unchanged), which added exclusive C14N. Encrypted assertions are refused by
+  name. Three tables.
+- **ADR-0577, a supplier's e-invoice becomes a draft bill** behind `--einvoicing`: ZATCA UBL, PINT AE
+  or ETA JSON read strictly (no DTD or entities, size and element caps), ZATCA's hash, signature and QR
+  checked and ETA's signature checked, totals reconciled at the currency's minor unit, the buyer must be
+  this company, and a duplicate is refused. The proposal writes nothing; submitting writes the bill, its
+  lines and the original in one transaction as the person. The original is kept in
+  `meta.received_einvoices` under the format's statutory retention. UAE B2C is not specified in PINT AE
+  1.0.4, so it is not built.
+- **ADR-0578, the report builder** behind `--report-builder` (on in the compose): one entity, columns
+  with one reference hop, filters in the list grammar, up to two groups, totals with money summed per
+  currency, run as the viewer through the entity's own list handler so a field they cannot read is
+  withheld and named. Saved and shared in `meta.saved_reports` (sharing never widens what a reader
+  sees), CSV export. Totals are computed in the server, so both stores agree by construction; SQL
+  pushdown is open.
+- **ADR-0579, Web Push for the installed console**, no Firebase: VAPID and RFC 8291 with
+  `node:crypto` (matching the RFC's test vector), one environment key
+  (`WEB_PUSH_VAPID_PRIVATE_KEY`, public key derived), subscriptions in
+  `meta.notification_push_subscriptions`, and a fixed line ("You have a new notification in
+  CrossEngin.") plus a console link as the whole payload. Not tried against a real push service.
+
+**Merging found three things no slice had.** Several slices raised the same table and surface counts
+to the same figure, so Git took the identical edits as agreement and the merged pins were wrong; they
+were re-derived, and the out-of-registry interceptor count is now derived from its declared list rather
+than written by hand. An automatic merge interleaved two new catalog tables into one broken definition,
+caught by the pre-commit workspace rules; the catalog was rebuilt from the last good version each time.
+And a combined comment in `cli.ts` lost its opener, caught only by the full typecheck.
+
+**Verified after the merge**: the full sweep green (build, typecheck and **32,500** tests). Live on
+PG 16 in compose order (the app role holds DML on 145 of 171 tables), the API as `crossengin_app` with
+the shipped compose command plus `--scim`, `--saml-sso`, `--einvoicing` and `--integrations`: every new
+feature announced itself at boot, the API description built with 389 paths, and a smoke run passed
+every check across the eight slices (an `hr_manager` reading their own inbox, a refused and a stored
+language, an unconfirmed phone and a wrong code, SCIM create / filter / Entra-style deactivate and a bad
+token, the SAML SP details, a report preview and save, the push key, a DTD in a supplier file refused,
+the interview fields, the integrations list). Each slice's deeper flows were verified live by that slice
+before the merge and are in its ADR. Open (in the ADRs): voice confirmation for numbers that cannot
+receive texts, SCIM groups, SAML encrypted assertions and Single Logout, ETA amounts finer than two
+places, report SQL pushdown and scheduling, and push on the per-kind preferences grid.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -17449,7 +17528,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 565 records; 486 Accepted, 79 Proposed (the
+title or status change cannot drift. 573 records; 494 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 
