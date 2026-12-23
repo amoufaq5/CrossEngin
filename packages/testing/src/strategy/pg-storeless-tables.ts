@@ -623,15 +623,15 @@ export const STORELESS_TABLES: readonly StorelessDeclaration[] = Object.freeze([
     reason: "unbuilt_subsystem",
     owner: "sso",
     consequence:
-      "No SAML provider can be configured, and this table's model of an OIDC one is unused: OIDC sign-in (ADR-0490) stores a tenant's provider in meta.tenant_oidc_providers instead, so a row here configures nothing. Nobody is provisioned by any sign-in, so meta.users is still populated only by --platform-user-routes' operator provisioning (PostgresUserStore, ADR-0335). Four catalogued tables carry a RESTRICT foreign key into this one.",
-    note: "ADR-0490 measured three reasons OIDC could not live here: `client_secret_sha256` is a digest while a confidential client must send its secret; `created_by` is `UUID NOT NULL REFERENCES meta.users ON DELETE RESTRICT` (ADR-0335's actor class, so a principal naming no user row cannot write it, and dropping the reference is `--allow-loosening` on every deployment); and its config contract stores endpoints statically and requires a JIT policy, where the sign-in discovers endpoints and refuses JIT by construction. So this is a second model of one concept (register P3.2), kept because SAML is the part it would still serve.",
+      "A row here configures nothing: OIDC sign-in (ADR-0490) stores a tenant's provider in meta.tenant_oidc_providers and SAML sign-in (ADR-0576) in meta.tenant_saml_providers. Nobody is provisioned by any sign-in, so meta.users is still populated only by --platform-user-routes' operator provisioning (PostgresUserStore, ADR-0335). Four catalogued tables carry a RESTRICT foreign key into this one.",
+    note: "ADR-0490 measured three reasons OIDC could not live here: `client_secret_sha256` is a digest while a confidential client must send its secret; `created_by` is `UUID NOT NULL REFERENCES meta.users ON DELETE RESTRICT` (ADR-0335's actor class, so a principal naming no user row cannot write it, and dropping the reference is `--allow-loosening` on every deployment); and its config contract stores endpoints statically and requires a JIT policy, where the sign-in discovers endpoints and refuses JIT by construction. So this is a second model of one concept (register P3.2). ADR-0576 did not use it for SAML either, for the same `created_by` and JIT reasons and because it has no column for a replay record, so it is now a third model of one concept with no remaining protocol it would serve.",
   },
   {
     table: "meta.sso_logins",
     reason: "unbuilt_subsystem",
     owner: "sso",
     consequence:
-      "No row is written here. An OIDC sign-in (ADR-0490) is recorded in meta.audit_log as `auth.login_oidc` instead, and a refused one only on the operator's log line, as a refused password login is.",
+      "No row is written here. An OIDC sign-in (ADR-0490) is recorded in meta.audit_log as `auth.login_oidc` instead, and a SAML one (ADR-0576) as `auth.login_saml`, and a refused one only on the operator's log line, as a refused password login is.",
     note: "`provider_id` references meta.sso_providers, which OIDC sign-in does not use, so this table cannot record a sign-in through meta.tenant_oidc_providers without a schema change.",
   },
   {

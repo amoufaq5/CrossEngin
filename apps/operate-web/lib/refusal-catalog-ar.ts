@@ -839,6 +839,9 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
   "issuer_not_acceptable": badInput("عنوان مزوّد تسجيل الدخول هذا غير مقبول (يجب أن يكون عنوان https)."),
   "discovery_failed": badInput("تعذّر جلب إعدادات مزوّد تسجيل الدخول من ذلك العنوان."),
   "client_secret_required": badInput("تغيير المزوّد أو العميل يتطلب إدخال سر العميل مجددًا."),
+  "metadata_unreadable": badInput("تعذّرت قراءة بيانات مزوّد الهوية الوصفية؛ تحقق من أنها ملف SAML الوصفي للمزوّد."),
+  "certificate_unusable": badInput("إحدى شهادات التوقيع منتهية الصلاحية، أو ليست RSA بطول 2048 بت على الأقل، أو ليست شهادة."),
+  "sso_url_not_acceptable": badInput("عنوان الدخول الموحّد هذا غير مقبول (يجب أن يكون عنوان https)."),
 
   // ---- the console's own proxy ----------------------------------------------------------------
   "upstream_unreachable": unavailable("الخادم"),

@@ -864,6 +864,9 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "issuer_not_acceptable": badInput("That sign-in provider address is not acceptable (it must be an https address)."),
   "discovery_failed": badInput("The sign-in provider's settings could not be fetched from that address."),
   "client_secret_required": badInput("Changing the provider or client needs the client secret again."),
+  "metadata_unreadable": badInput("That identity provider metadata could not be read; check it is the provider's SAML metadata XML."),
+  "certificate_unusable": badInput("A signing certificate is expired, not RSA of at least 2048 bits, or not a certificate."),
+  "sso_url_not_acceptable": badInput("That single sign-on address is not acceptable (it must be an https address)."),
 
   // ---- the console's own proxy ----------------------------------------------------------------
   "upstream_unreachable": unavailable("The server"),

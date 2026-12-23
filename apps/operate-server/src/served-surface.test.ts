@@ -35,8 +35,8 @@ const route = (operationId: string, segs: RouteDefinition["pathSegments"]): Rout
 });
 
 describe("OUT_OF_REGISTRY_SURFACES", () => {
-  it("declares all fourteen kinds, with a method, a path and a mount symbol each", () => {
-    expect(OUT_OF_REGISTRY_SURFACE_KINDS).toHaveLength(13);
+  it("declares all seventeen kinds, with a method, a path and a mount symbol each", () => {
+    expect(OUT_OF_REGISTRY_SURFACE_KINDS).toHaveLength(17);
     for (const kind of OUT_OF_REGISTRY_SURFACE_KINDS) {
       const s = OUT_OF_REGISTRY_SURFACES[kind];
       expect(s.methods.length, kind).toBeGreaterThan(0);
@@ -46,11 +46,11 @@ describe("OUT_OF_REGISTRY_SURFACES", () => {
     }
   });
 
-  it("yields nineteen (method, path) pairs when every surface is mounted", () => {
-    // Thirteen surfaces, nineteen pairs: the two health probes answer GET and HEAD alike, and SCIM
+  it("yields twenty-three (method, path) pairs when every surface is mounted", () => {
+    // Seventeen surfaces, twenty-three pairs: the two health probes answer GET and HEAD alike, SAML (ADR-0576) serves three paths, and SCIM
     // (ADR-0575) answers five methods under its prefix.
     const all = mountedOutOfRegistryPaths(new Set(OUT_OF_REGISTRY_SURFACE_KINDS));
-    expect(all).toHaveLength(20);
+    expect(all).toHaveLength(23);
     expect(all.filter((p) => p.method === "HEAD")).toHaveLength(2);
     expect(all.map((p) => p.path)).toContain(STRIPE_WEBHOOK_PATH);
   });
@@ -72,15 +72,15 @@ describe("auditOutOfRegistrySurfaces", () => {
     // If the spelling it counts ever stopped being the spelling, every count would read 0 and the
     // fence would fire — which is the safe direction, but the floor makes the reason legible rather
     // than leaving a reader to wonder whether three findings mean three new interceptors.
-    expect(NODE_TS.split("inner.dispatch(raw, body)").length - 1).toBe(7);
+    expect(NODE_TS.split("inner.dispatch(raw, body)").length - 1).toBe(9);
     expect(NODE_TS.split("webhookRoute = {").length - 1).toBe(1);
   });
 
-  it("reports an eighth interceptor, which is a path no registry holds", () => {
+  it("reports a tenth interceptor, which is a path no registry holds", () => {
     const withAnother = `${NODE_TS}\n// (await x(raw, body)) ?? (await inner.dispatch(raw, body))\n`;
     const found = auditOutOfRegistrySurfaces({ nodeTs: withAnother, serverTs: SERVER_TS });
     expect(found.map((f) => f.kind)).toEqual(["interceptor_count_changed"]);
-    expect(found[0]?.detail).toContain("8 times");
+    expect(found[0]?.detail).toContain("10 times");
   });
 
   it("reports a second webhook route, which bypasses auth as well as the document", () => {

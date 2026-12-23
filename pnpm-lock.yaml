@@ -1212,6 +1212,10 @@ importers:
         version: 2.1.9(@types/node@22.19.19)
 
   packages/einvoicing:
+    dependencies:
+      '@crossengin/xml':
+        specifier: workspace:*
+        version: link:../xml
     devDependencies:
       '@crossengin/config':
         specifier: workspace:*
@@ -2536,6 +2540,9 @@ importers:
 
   packages/sso:
     dependencies:
+      '@crossengin/xml':
+        specifier: workspace:*
+        version: link:../xml
       zod:
         specifier: ^3.23.0
         version: 3.25.76
@@ -2809,6 +2816,24 @@ importers:
         version: 2.1.9(@types/node@22.19.19)
 
   packages/workflow-worker:
+    devDependencies:
+      '@crossengin/config':
+        specifier: workspace:*
+        version: link:../config
+      '@crossengin/testing':
+        specifier: workspace:*
+        version: link:../testing
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.19
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.0
+        version: 2.1.9(@types/node@22.19.19)
+
+  packages/xml:
     devDependencies:
       '@crossengin/config':
         specifier: workspace:*

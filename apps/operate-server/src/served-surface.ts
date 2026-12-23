@@ -10,6 +10,7 @@ import { HEALTH_PATHS } from "./health.js";
 import { UNSUBSCRIBE_PATH } from "./notification-unsubscribe.js";
 import { OIDC_CALLBACK_PATH, OIDC_START_PATH } from "./oidc-login-route.js";
 import { SCIM_BASE_PATH } from "./scim-protocol.js";
+import { SAML_ACS_PATH, SAML_METADATA_PATH_PREFIX, SAML_START_PATH } from "./saml-login-route.js";
 
 /**
  * `POST /v1/webhooks/stripe`.
@@ -31,6 +32,9 @@ export const OUT_OF_REGISTRY_SURFACE_KINDS = [
   "access_request_intake",
   "oidc_start",
   "oidc_callback",
+  "saml_start",
+  "saml_acs",
+  "saml_metadata",
   "careers_listing",
   "careers_application",
   "careers_consent_withdrawal",
@@ -189,6 +193,38 @@ export const OUT_OF_REGISTRY_SURFACES: Readonly<
       "Unauthenticated: exchanges the code, verifies the ID token and answers this deployment's own " +
       "session token, the login's body. Every refusal is one 401.",
   },
+  saml_start: {
+    methods: ["GET"],
+    path: SAML_START_PATH,
+    pathKind: "exact",
+    mountedBy: "--saml-sso",
+    mountSymbol: "buildSamlLoginInterceptor",
+    describable: true,
+    note:
+      "Unauthenticated: records an AuthnRequest and answers the tenant's IdP URL with it deflated in " +
+      "(HTTP-Redirect). An unknown tenant and one with no provider answer one 404. Mounted by the same " +
+      "interceptor as the ACS and the metadata.",
+  },
+  saml_acs: {
+    methods: ["POST"],
+    path: SAML_ACS_PATH,
+    pathKind: "exact",
+    mountedBy: "--saml-sso",
+    mountSymbol: "buildSamlLoginInterceptor",
+    describable: true,
+    note:
+      "Unauthenticated: verifies a signed SAML Response answering a recorded request, consumes the " +
+      "request, and answers this deployment's own session token, the login's body. Every refusal is one 401.",
+  },
+  saml_metadata: {
+    methods: ["GET"],
+    path: SAML_METADATA_PATH_PREFIX,
+    pathKind: "prefix",
+    mountedBy: "--saml-sso",
+    mountSymbol: "buildSamlLoginInterceptor",
+    describable: true,
+    note: "Unauthenticated: the tenant's SP metadata (entity ID and ACS URL), XML, for an IdP to import.",
+  },
   careers_listing: {
     methods: ["GET"],
     path: CAREERS_PATH_PREFIX,
@@ -346,8 +382,8 @@ export const auditOutOfRegistrySurfaces = (sources: {
 
 /**
  * The interceptor-mounted kinds, one per wrapper, which is what `EXPECTED_INTERCEPTORS` counts. The
- * access-request intake and single sign-on each serve two paths through one wrapper, so each is
- * named once.
+ * access-request intake and OIDC sign-on each serve two paths through one wrapper, and SAML sign-on
+ * three, so each is named once.
  */
 const INTERCEPTOR_KINDS: readonly OutOfRegistrySurfaceKind[] = [
   "bounce_webhook",
@@ -355,11 +391,14 @@ const INTERCEPTOR_KINDS: readonly OutOfRegistrySurfaceKind[] = [
   "liveness",
   "access_request_intake",
   "oidc_callback",
+  "saml_acs",
   "careers_application",
   "notification_unsubscribe",
   "scim",
 ];
-const EXPECTED_INTERCEPTORS = 7;
+// Derived rather than restated: three slices each added a wrapper and each raised a hand-written
+// count to the same figure, which a merge then took as agreement.
+const EXPECTED_INTERCEPTORS = INTERCEPTOR_KINDS.length;
 const EXPECTED_WEBHOOK_ROUTES = 1;
 
 export interface ServedSurface {

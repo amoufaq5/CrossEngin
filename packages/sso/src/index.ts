@@ -6,3 +6,7 @@ export * from "./mapping.js";
 export * from "./sessions.js";
 export * from "./audit.js";
 export * from "./id-token-verify.js";
+export * from "./saml-xml.js";
+export * from "./saml-signature.js";
+export * from "./saml-response.js";
+export * from "./saml-messages.js";

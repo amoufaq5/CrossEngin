@@ -326,8 +326,8 @@ describe("no table carries the permissive platform arm any more", () => {
 });
 
 describe("META_TABLES", () => {
-  it("contains 165 tables", () => {
-    expect(META_TABLES).toHaveLength(165);
+  it("contains 168 tables", () => {
+    expect(META_TABLES).toHaveLength(168);
   });
 
   it("each table is in the meta schema with a unique name", () => {
@@ -488,6 +488,9 @@ describe("META_TABLES", () => {
       "tenant_oidc_providers",
       "tenant_oidc_subjects",
       "tenant_residency_profiles",
+      "tenant_saml_providers",
+      "tenant_saml_requests",
+      "tenant_saml_subjects",
       "tenant_storage_usage",
       "tenant_tombstones",
       "tenant_unit_economics",

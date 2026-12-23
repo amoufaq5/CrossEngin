@@ -294,6 +294,10 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [{ kind: "vocabulary", file: `${SERVER}/oidc-admin-routes.ts`, constant: "OIDC_ADMIN_REFUSALS", take: "members" }],
   },
+  [`${SERVER}/saml-admin-routes.ts::refusal`]: {
+    occurrences: 1,
+    sources: [{ kind: "vocabulary", file: `${SERVER}/saml-admin-routes.ts`, constant: "SAML_ADMIN_REFUSALS", take: "members" }],
+  },
   [`${SERVER}/platform-users.ts::error`]: {
     occurrences: 1,
     sources: [

@@ -1633,7 +1633,22 @@ describe("single sign-on is documented as what the binary serves (ADR-0490)", ()
       existsSync(resolve(here, "../../operate-web/app/api/auth/oidc/callback/route.ts")),
       "README points the redirect URI at a web route that does not exist",
     ).toBe(true);
-    expect(readme).toContain("SAML and SCIM are not built");
+    expect(readme).toContain("**SCIM is not built**");
+  });
+
+  it("names the SAML flags the CLI parses and the web routes the identity provider is given (ADR-0576)", () => {
+    const cli = readFileSync(resolve(here, "./cli.ts"), "utf8");
+    for (const flag of ["--saml-sso", "--saml-sp-base-url", "--saml-admin-role"]) {
+      expect(cli).toContain(`arg === "${flag}"`);
+      expect(readme, `README never names ${flag}`).toContain(flag);
+    }
+    for (const route of ["acs/[tenant]", "metadata/[tenant]", "start"]) {
+      expect(
+        existsSync(resolve(here, `../../operate-web/app/api/auth/saml/${route}/route.ts`)),
+        `README points the identity provider at a web route that does not exist: ${route}`,
+      ).toBe(true);
+    }
+    expect(readme).toContain("/api/auth/saml/acs/<tenant-id>");
   });
 
   it("warns that a provider omitting email_verified is refused, because the verifier requires true", () => {

@@ -371,7 +371,7 @@ import { AmbientTransactions } from "./ambient-transaction.js";
 import { buildEntityAuditRecorder, type EntityAuditRecorder } from "./entity-audit-recorder.js";
 import { buildSubjectAccessOptions } from "./subject-access-recorder.js";
 import { formatTenantSchemaRefusal } from "./tenant-schema-refusal-log.js";
-import { buildLoginAuditRecorder, buildOidcLoginAuditRecorder } from "./login-audit.js";
+import { buildLoginAuditRecorder, buildOidcLoginAuditRecorder, buildSamlLoginAuditRecorder } from "./login-audit.js";
 import {
   TENANT_SCOPE_DENIED_OPERATION,
   TENANT_SCOPE_GRANTED_OPERATION,
@@ -493,6 +493,10 @@ import { OidcIssuerDirectory } from "./oidc-client.js";
 import { formatOidcLogin, resolveOidcLogin } from "./oidc-env.js";
 import { buildOidcLoginInterceptor, isOidcPath, OIDC_CALLBACK_PATH } from "./oidc-login-route.js";
 import { PostgresOidcProviderStore } from "./oidc-provider-store.js";
+import { buildSamlAdminRoutes } from "./saml-admin-routes.js";
+import { formatSamlLogin, resolveSamlServiceProvider } from "./saml-env.js";
+import { buildSamlLoginInterceptor, isSamlPath, SAML_ACS_PATH } from "./saml-login-route.js";
+import { PostgresSamlProviderStore } from "./saml-provider-store.js";
 import { deriveAccessRequestContactKey, hashPassword, pepperRingOf } from "@crossengin/crypto";
 import {
   AccessRequestSweeper,
@@ -2158,6 +2162,14 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // discovery document fetched to validate a PUT is the one the next sign-in uses.
   const oidcIssuers =
     oidcLogin?.ok === true ? new OidcIssuerDirectory({ fetch: (url, init) => fetch(url, init) }) : null;
+  // SAML single sign-on (ADR-0576), refused at boot for OIDC's reason when its base URL cannot be
+  // served. The CLI already refused `--saml-sso` without `--credential-login` and the base URL.
+  const samlSp =
+    options.samlSso && options.samlSpBaseUrl !== null ? resolveSamlServiceProvider(options.samlSpBaseUrl) : null;
+  if (samlSp !== null && !samlSp.ok) {
+    console.error(`[auth] saml login: refused — ${samlSp.detail}`);
+    throw new Error(`--saml-sso cannot be served: ${samlSp.detail}`);
+  }
   // ADR-0369. Said after the credential line because that one is about *whether* a token can be
   // minted and this one about *what* one carries, which only matters once it can.
   // `externalJwks` is any of the three static/remote JWKS flags: `--credential-login` refuses
@@ -5419,6 +5431,33 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               occurredAt: new Date().toISOString(),
               operation: event.operation,
               entity: "TenantOidcProvider",
+              entityId: event.tenantId,
+              actor: auditActor({ userId: event.principalId }),
+              after: { roles: event.roles, ...event.detail },
+            }),
+          );
+        },
+      }),
+    );
+  }
+  // The tenant's own SAML configuration routes (ADR-0576), behind `--saml-admin-role`.
+  if (samlSp?.ok === true && conn !== undefined && credentialStore !== null) {
+    const emitter = requireEmitter("--saml-admin-role");
+    extraRouteList.push(
+      ...buildSamlAdminRoutes({
+        sp: samlSp.sp,
+        providers: new PostgresSamlProviderStore(conn, schemaOpt),
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        adminRoles: new Set(options.samlAdminRoles),
+        // Filed under the tenant whose sign-in it changes, by the person who changed it.
+        audit: async (event): Promise<void> => {
+          await emitter.emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: event.tenantId,
+              occurredAt: new Date().toISOString(),
+              operation: event.operation,
+              entity: "TenantSamlProvider",
               entityId: event.tenantId,
               actor: auditActor({ userId: event.principalId }),
               after: { roles: event.roles, ...event.detail },
@@ -9205,6 +9244,52 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       console.info(
         `[auth] single sign-on callback ${OIDC_CALLBACK_PATH}: at most 16 code exchanges at once,` +
           " ID tokens accepted within 60s of clock skew and 600s of issue",
+      );
+    }
+    // SAML sign-in (ADR-0576), inside the login's block for OIDC's reason: the same mint, the same
+    // membership reader, the same user store.
+    if (samlSp?.ok === true) {
+      const samlUser = (r: { readonly userId: string; readonly status: string; readonly sessionEpoch: number } | null) =>
+        r === null ? null : { userId: r.userId, status: r.status, sessionEpoch: r.sessionEpoch };
+      const saml = buildSamlLoginInterceptor({
+        sp: samlSp.sp,
+        resolveTenant: (ref) => credentialStore.resolveTenant(ref),
+        tenantBlocksAccess: loginTenantBlocksAccess,
+        providers: new PostgresSamlProviderStore(conn, schemaOpt),
+        findUserByEmail: async (email) => samlUser(await credentialStore.findByEmail(email)),
+        findUserById: async (userId) => samlUser(await credentialStore.findById(userId)),
+        roleFor: roleForMembership,
+        mint: mintLoginSession,
+        onSuccess: (userId) => credentialStore.recordFederatedLogin(userId),
+        audit: auditEmitter !== null ? buildSamlLoginAuditRecorder(auditEmitter) : null,
+        clock: () => new Date(),
+        clockSkewSeconds: 60,
+        maxAssertionAgeSeconds: 600,
+        // The detail can quote the posted document (an Issuer, an Audience), so it is logged as a JSON
+        // string: a newline in it cannot forge a second log line.
+        onRefusal: (info) => console.info(`[auth] saml sign-in refused ${info.refusal}: ${JSON.stringify(info.detail)}`),
+        onError: (err) => console.error("[auth] saml sign-in failure", err),
+      });
+      mountedOutOfRegistry.add("saml_start");
+      mountedOutOfRegistry.add("saml_acs");
+      mountedOutOfRegistry.add("saml_metadata");
+      const inner = dispatchTarget;
+      dispatchTarget = {
+        dispatch: async (raw, body): Promise<RawHttpResponse> => {
+          // All three are unauthenticated and start writes a row, so all are counted by the
+          // pre-authentication bound the login uses — once, and marked.
+          if (preAuthLimiter !== undefined && isSamlPath(raw.url)) {
+            const decision = preAuthLimiter.check(raw);
+            markPreAuthCounted(raw);
+            if (!decision.allowed) return preAuthLimitedResponse(decision.retryAfterSeconds);
+          }
+          return (await saml(raw, body)) ?? (await inner.dispatch(raw, body));
+        },
+      };
+      console.info(`[auth] ${formatSamlLogin(samlSp.sp, options.samlAdminRoles)}`);
+      console.info(
+        `[auth] saml ${SAML_ACS_PATH}: each response answers one recorded request once, assertions` +
+          " accepted within 60s of clock skew and 600s of issue",
       );
     }
   }

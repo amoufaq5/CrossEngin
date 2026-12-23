@@ -554,7 +554,7 @@ meet:
 **A tenant's people can sign in with their own identity provider over OpenID Connect** (ADR-0490).
 The provider is asked who the person is, once; the API verifies the ID token it returns and then
 mints **its own** session token through the same mint the password login uses, so nothing on the
-request path ever trusts a provider's token. **SAML and SCIM are not built**, and neither is
+request path ever trusts a provider's token. SAML is the next section; **SCIM is not built**, and neither is
 sign-up by SSO: a sign-in reaches only a person you have already provisioned with an active
 membership (the five bootstrap calls), matched by the **verified** email address the provider
 asserts. Off by default; three flags and one secret turn it on.
@@ -636,6 +636,48 @@ as `userName`. What happens:
 Every provisioning write is an audit row in the company's scope (`scim.user_*`), naming fields and
 never addresses. A provisioned person signs in through the company's single sign-on (above), which
 needs exactly the membership provisioning creates, or with a password an operator sets.
+
+### Single sign-on (SAML)
+
+**A workspace can also sign its people in through a SAML 2.0 identity provider** (ADR-0576):
+service-provider-initiated, the request sent by HTTP-Redirect and the response posted back by
+HTTP-POST. As with OIDC, the API verifies the signed assertion and then mints **its own** session
+token through the login's mint; nobody is created by a sign-in, and a person must already be
+provisioned with an active membership. Off by default; no secret, two flags, and one optional grant.
+
+1. **The flags, on the `api` command**: `--saml-sso` and `--saml-sp-base-url https://<your
+   domain>` — the **web app's** origin, the `{$DOMAIN}` site and not `api.` (plain `http` only on a
+   loopback address). Add `--saml-admin-role erp_admin` (or whichever tenant role should manage
+   it) so each workspace's own administrator can configure its identity provider; with no role, no
+   configuration route is mounted. `--saml-sso` needs `--credential-login`, which the shipped command
+   has. The boot log says `[auth] saml login: serving …`.
+2. **Give the identity provider the service provider's details.** Each workspace has its own:
+   entity ID `https://<domain>/api/auth/saml/metadata/<tenant-id>` (also the metadata URL, which
+   serves the SP metadata XML for import) and ACS URL `https://<domain>/api/auth/saml/acs/<tenant-id>`,
+   HTTP-POST. Settings → **SAML sign-in** shows both. Ask the provider to **sign the assertion** with
+   RSA-SHA256 (or SHA-512), to send a persistent or email-address NameID and an email attribute (or
+   an email NameID), and **not to encrypt the assertion**.
+3. **Configure the workspace's provider** on Settings → SAML sign-in, by pasting the provider's
+   metadata XML or entering its entity ID, its HTTP-Redirect single sign-on URL and its signing
+   certificate, plus the email domains allowed to sign in. Certificates that are expired or not RSA
+   of at least 2048 bits are refused when saved and skipped when verifying. Every change is audited
+   in the workspace's trail. Over the API: `GET`/`PUT`/`DELETE /v1/admin/saml-provider` with a
+   session holding the granted role.
+4. **People sign in** on `/login` → *Sign in with SAML*, with the workspace slug. The browser must
+   accept a `SameSite=None; Secure` cookie on `/api/auth/saml` (it carries only the sign-in's browser
+   binding, for ten minutes), because the identity provider returns the person with a cross-site POST.
+
+What is refused, with one identical 401 (the reason is in the API's log): a response that is not
+signed, signed with SHA-1 or a key the workspace did not configure, or whose signature covers
+anything other than the one assertion it carries (signature-wrapping); a document carrying a
+DOCTYPE, a comment or an entity; an encrypted assertion; a response that answers no request this
+server issued, answers one already used or expired (ten minutes), or arrives in another browser; a
+wrong `Destination`, `Recipient`, `Audience` or `Issuer`; an assertion outside its validity window
+(60 seconds of clock skew) or issued more than ten minutes ago; a transient NameID; an address
+outside the allowed domains, a person with no account or membership, and an identity-provider
+account whose NameID differs from the one already linked to that person. **Whoever controls the
+configured identity provider can sign in as any member of that workspace whose address it
+asserts**, which is why configuring it is its own grant.
 
 See `operate-server --help` for the full flag surface (SLO enforcement, audit chain,
 checkpoints, billing, marketplace, etc.) — add the flags you want to the `api` command.

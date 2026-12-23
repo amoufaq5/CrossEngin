@@ -10,6 +10,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./test-support": {
+      "types": "./dist/test-saml-idp.d.ts",
+      "import": "./dist/test-saml-idp.js"
     }
   },
   "files": [
@@ -24,6 +28,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
+    "@crossengin/xml": "workspace:*",
     "zod": "^3.23.0"
   },
   "devDependencies": {
