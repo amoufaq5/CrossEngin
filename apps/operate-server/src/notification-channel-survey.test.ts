@@ -105,6 +105,7 @@ describe("surveyNotificationChannels", () => {
     expect(out).toContain("linking to the console page it is about");
     expect(out).toContain("voice_call: a sender is registered and no message will ever be sent");
     expect(out).toContain("every dispatch this binary writes is on email, sms, push_mobile, in_app");
+    expect(out).toContain("reads a phone confirmation code out to a person who asks for a call");
   });
 
   it("names a missing --console-url when copies are delivered without links", () => {

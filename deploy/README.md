@@ -898,7 +898,7 @@ and what is not:
 | **AI Studio** (`/setup`) | Describe a business in prose and have the Architect design a manifest for it. Activating one **merges it over this deployment's pack** — before ADR-0368 it replaced the pack outright, so a design with four entities took the other forty-seven away from that tenant. Activation now requires a platform reviewer's approval. It does **not** create typed Postgres tables on `--store pg`; the new entities live in the shared JSONB record table. |
 | **Notifications** (`/notifications`) | Every in-app notice this deployment delivered to you, each marked read, unread or **Unknown**, with per-notice and mark-all-read. The sidebar badge points here and nowhere else — it used to hang off AI Studio, which renders only review decisions and digests, so a badge counting every unread notice led to a page showing a subset of them. A digest's rendered body and a decision's notes are still read in AI Studio; this page links there. |
 | **/account** | Change your own password. Needs the current one, so it is the one credential act that needs no grant. |
-| **/account/notifications** | Choose which notices reach you in the app, by email and by text message, return any choice to its default, and set or remove the phone number text messages go to (ADR-0569). Channels this server has no sender for are named as not set up yet; your choice is kept for when they are. |
+| **/account/notifications** | Choose which notices reach you in the app, by email and by text message, return any choice to its default, and set or remove the phone number text messages go to (ADR-0569), confirmed by a texted code or a call that reads it out (ADR-0583); a push column appears once push is on in a browser. Channels this server has no sender for are named as not set up yet; your choice is kept for when they are. |
 
 Six things it does **not** do, so you know where the edges are — the first four by design, the
 last two because the surface is unbuilt:
@@ -2709,6 +2709,17 @@ language they chose in the console (the workspace's language when they chose non
 email's `List-Unsubscribe` is an RFC 8058 one-click link for that person and that kind of notice
 when `--console-url` and `--credential-login` are both set — the `[unsubscribe]` boot line says so.
 
+A number that cannot receive texts — a landline, or a deployment with Twilio Voice and no SMS
+sender — can be confirmed by a call instead (ADR-0583): set `TWILIO_VOICE_FROM_NUMBER` (a
+voice-capable caller id; the SMS account and credential are shared unless the `TWILIO_VOICE_*`
+ones name their own) and the page offers **Call me instead**, which reads the same six-digit code
+out twice in the person's language. Saving a number never rings it by itself. Texts and calls share
+one limit — one code a minute and five a day across both — and the `[preferences]` boot line names
+the channels a code can go by. Where Web Push is configured (ADR-0579), the settings page also
+shows a **Push notification** column once the person has turned push on in a browser, and a push
+copy of a notice honours that column like the other three; security alerts and messages about
+something the person did stay locked on.
+
 This section used to promise the opposite twice: it showed an email-and-SMS channel line as the
 check to run after configuring the providers, and it said an email or SMS dispatch made before a
 channel was configured is retried until one is, so "configuring a channel later delivers the
@@ -2781,8 +2792,9 @@ The routes are `GET /v1/notifications/preferences`,
 somebody else is refused rather than ignored. Every change is recorded in the audit trail;
 setting a phone number is recorded **before** it lands (an unrecordable one is refused), and
 the row never carries the number itself, because `meta.audit_log` outlives a tenant's
-erasure. **Nothing confirms the number**: there is no code sent to it, so a mistyped number
-receives that person's text messages, security alerts included. The page says so.
+erasure. A number is used only once confirmed by a six-digit code sent to it by text or, where
+Twilio Voice is configured, read out by a call (ADR-0572, ADR-0583); until then nothing is sent to
+it, and the page says so.
 `--preference-admin-role` is additive and mounts one further route
 (`PUT /v1/notifications/preferences/users/{userId}/{category}/{channel}`) for support staff;
 it is recorded before the write, so an unrecordable on-behalf change is refused, and it is

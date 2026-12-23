@@ -320,6 +320,15 @@ services:
       TWILIO_MESSAGING_SERVICE_SID: ${TWILIO_MESSAGING_SERVICE_SID:-}
       TWILIO_STATUS_CALLBACK_URL: ${TWILIO_STATUS_CALLBACK_URL:-}
       TWILIO_BASE_URL: ${TWILIO_BASE_URL:-}
+      # Twilio Voice (ADR-0583): a voice-capable caller id lets a person confirm a landline by a call
+      # that reads the code out. Shares the account and credential above unless these name their own.
+      TWILIO_VOICE_FROM_NUMBER: ${TWILIO_VOICE_FROM_NUMBER:-}
+      TWILIO_VOICE_ACCOUNT_SID: ${TWILIO_VOICE_ACCOUNT_SID:-}
+      TWILIO_VOICE_API_KEY_SID: ${TWILIO_VOICE_API_KEY_SID:-}
+      TWILIO_VOICE_API_KEY_SECRET: ${TWILIO_VOICE_API_KEY_SECRET:-}
+      TWILIO_VOICE_AUTH_TOKEN: ${TWILIO_VOICE_AUTH_TOKEN:-}
+      TWILIO_VOICE_STATUS_CALLBACK_URL: ${TWILIO_VOICE_STATUS_CALLBACK_URL:-}
+      TWILIO_VOICE_BASE_URL: ${TWILIO_VOICE_BASE_URL:-}
       NOTIFICATION_BOUNCE_SECRET: ${NOTIFICATION_BOUNCE_SECRET:-}
       # Push notifications to the installed console (ADR-0579): the VAPID private key (a credential,
       # so here and never in `command:`) and a mailto:/https: contact. Both empty means no push.

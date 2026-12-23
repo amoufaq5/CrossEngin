@@ -38,7 +38,11 @@ type State =
       readonly keyChanged: boolean;
     };
 
-export function DevicePushPanel() {
+/**
+ * `onChange` is told after a browser is turned on or off, so the page around it can show or hide the
+ * push column of the per-kind settings (ADR-0583) without a reload.
+ */
+export function DevicePushPanel({ onChange }: { readonly onChange?: () => void } = {}) {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -106,6 +110,7 @@ export function DevicePushPanel() {
       else setBrowserFailure(err instanceof Error ? `${err.name}: ${err.message}` : String(err));
     } finally {
       await reload();
+      onChange?.();
       setBusy(false);
     }
   }
@@ -123,6 +128,7 @@ export function DevicePushPanel() {
       else setBrowserFailure(err instanceof Error ? `${err.name}: ${err.message}` : String(err));
     } finally {
       await reload();
+      onChange?.();
       setBusy(false);
     }
   }

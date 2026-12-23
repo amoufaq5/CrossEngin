@@ -29,13 +29,33 @@ export const SETTINGS_CATEGORIES = [
 export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
 
 /**
- * The channels the page lists. Three of the contract's six: push needs a device registration this
- * console cannot make, a webhook is an integration rather than a person's choice, and a voice call is
- * reserved for paging. They still exist in the grid the server serves; the page simply does not
- * offer them.
+ * The channels the page always lists. Three of the contract's six: a webhook is an integration
+ * rather than a person's choice, a voice call is reserved for paging, and push is a fourth column
+ * shown only where it can mean something (`PUSH_SETTINGS_CHANNEL`). They all exist in the grid the
+ * server serves; the page simply does not offer the rest.
  */
 export const SETTINGS_CHANNELS = ["in_app", "email", "sms"] as const;
-export type SettingsChannel = (typeof SETTINGS_CHANNELS)[number];
+
+/**
+ * Push to the installed console (ADR-0579), as a column (ADR-0583): shown only when this server has
+ * Web Push configured and the person has turned it on in at least one browser, because a choice about
+ * a channel that cannot reach them is a choice about nothing. The server applies it through the same
+ * eligibility check as the other three, so security alerts and messages about something they did
+ * stay locked on.
+ */
+export const PUSH_SETTINGS_CHANNEL = "push_mobile" as const;
+
+export type SettingsChannel = (typeof SETTINGS_CHANNELS)[number] | typeof PUSH_SETTINGS_CHANNEL;
+
+/** Whether the page shows the push column, from `GET /v1/account/push`. */
+export function pushColumnShown(push: { readonly configured: boolean; readonly subscriptions: number } | null): boolean {
+  return push !== null && push.configured && push.subscriptions > 0;
+}
+
+/** The columns, in order: the three always shown, then push when it is shown. */
+export function settingsChannelsFor(pushShown: boolean): readonly SettingsChannel[] {
+  return pushShown ? [...SETTINGS_CHANNELS, PUSH_SETTINGS_CHANNEL] : SETTINGS_CHANNELS;
+}
 
 export interface ResolvedPreference {
   readonly category: string;
@@ -133,25 +153,39 @@ export function clearPreference(
   return call("DELETE", `${PREFERENCES}/${category}/${channel}`);
 }
 
+/** How a confirmation code can reach a number: a text, or a call that reads it out (ADR-0583). */
+export type PhoneCodeChannel = "sms" | "voice";
+
 /**
  * The caller's number as the server sees it (ADR-0572): whether it is confirmed, whether a code is
- * waiting, and why a number cannot be confirmed on this deployment when it cannot. Texts go only to
- * a confirmed number.
+ * waiting, why a number cannot be confirmed on this deployment when it cannot, and which channels a
+ * code can be sent by. Texts and calls go only to a confirmed number.
  */
 export interface OwnPhone {
   readonly phoneE164: string | null;
   readonly confirmed: boolean;
   readonly pendingCode: { readonly expiresAt: string; readonly attemptsLeft: number } | null;
-  readonly verification: "available" | "sms_not_configured" | "unavailable";
+  readonly verification: "available" | "no_sender_configured" | "unavailable";
+  /** Absent from a server older than ADR-0583, which could only text a code. */
+  readonly codeChannels?: readonly PhoneCodeChannel[];
+}
+
+/** The channels a code can be sent by, reading an older server's answer as "a text, if available". */
+export function codeChannelsOf(own: OwnPhone): readonly PhoneCodeChannel[] {
+  if (own.codeChannels !== undefined) return own.codeChannels;
+  return own.verification === "available" ? ["sms"] : [];
 }
 
 /** What sending a code came to, as the set route reports it. */
 export type CodeSend =
-  | { readonly state: "sent"; readonly expiresAt: string }
+  | { readonly state: "sent"; readonly channel?: PhoneCodeChannel; readonly expiresAt: string }
   | { readonly state: "rate_limited"; readonly retryAfterSeconds: number }
   | { readonly state: "already_confirmed" }
-  | { readonly state: "not_available"; readonly reason: "sms_not_configured" | "unavailable" }
-  | { readonly state: "send_failed"; readonly errorCode: string | null };
+  | {
+      readonly state: "not_available";
+      readonly reason: "sms_not_configured" | "voice_not_configured" | "unavailable";
+    }
+  | { readonly state: "send_failed"; readonly channel?: PhoneCodeChannel; readonly errorCode: string | null };
 
 export function getOwnPhone(): Promise<OwnPhone> {
   return call("GET", PHONE);
@@ -165,12 +199,14 @@ export function setOwnPhone(
   return call("PUT", PHONE, { phoneE164, expected });
 }
 
-/** Asks for a new confirmation code for the number on record. */
-export function sendPhoneCode(): Promise<{ readonly state: "sent"; readonly expiresAt: string }> {
-  return call("POST", `${PHONE}/code`, {});
+/** Asks for a new confirmation code for the number on record, by a text or by a call. */
+export function sendPhoneCode(
+  channel: PhoneCodeChannel = "sms",
+): Promise<{ readonly state: "sent"; readonly channel: PhoneCodeChannel; readonly expiresAt: string }> {
+  return call("POST", `${PHONE}/code`, { channel });
 }
 
-/** Confirms the number on record with the code a text carried. */
+/** Confirms the number on record with the code a text or a call carried. */
 export function confirmPhone(code: string): Promise<OwnPhone> {
   return call("POST", `${PHONE}/confirmation`, { code });
 }

@@ -10,32 +10,37 @@ import { backArrow, tr, uiIntlTag, type MessageKey } from "@/lib/i18n";
 import { LOCALE_INFO, LOCALES, isLocale } from "@/lib/i18n/locale";
 import {
   SETTINGS_CATEGORIES,
-  SETTINGS_CHANNELS,
   categoryLocked,
   cellOf,
   channelConfigured,
   clearPreference,
+  codeChannelsOf,
   confirmPhone,
   expectationOf,
   getOwnLanguage,
   getOwnPhone,
   getPreferenceGrid,
+  pushColumnShown,
   sendPhoneCode,
   setOwnLanguage,
   setOwnPhone,
   setPreference,
+  settingsChannelsFor,
   type CodeSend,
   type OwnPhone,
+  type PhoneCodeChannel,
   type PreferenceGrid,
   type ResolvedPreference,
   type SettingsCategory,
   type SettingsChannel,
 } from "@/lib/notification-settings";
+import { getPushConfig } from "@/lib/pwa/web-push";
 import { ApiError, detailNamesNoRoute } from "@/lib/request-failure";
 
 /**
  * A person's own notification settings (ADR-0569): per kind of notice, whether it reaches them in the
- * app, by email and by text message, and the number a text message goes to.
+ * app, by email, by text message and — where it can reach them (ADR-0583) — as a push notification on
+ * the installed console, and the number a text message goes to.
  *
  * Everything shown is the server's answer: the current value, whether it is the default or the
  * person's own choice, and whether the category can be switched off at all. The page holds no copy of
@@ -69,6 +74,7 @@ const CHANNEL_LABEL: Readonly<Record<SettingsChannel, MessageKey>> = {
   in_app: "notificationSettings.channelInApp",
   email: "notificationSettings.channelEmail",
   sms: "notificationSettings.channelSms",
+  push_mobile: "notificationSettings.channelPush",
 };
 
 type Load =
@@ -92,8 +98,11 @@ function timeOf(iso: string): string {
   return new Date(iso).toLocaleTimeString(uiIntlTag(), { hour: "2-digit", minute: "2-digit" });
 }
 
-/** What the page says after a number was saved, from what sending its code came to (ADR-0572). */
-function codeSendNotice(code: CodeSend | undefined): string {
+/**
+ * What the page says after a number was saved, from what sending its code came to (ADR-0572). Saving
+ * never places a call (ADR-0583), so with no SMS sender and a voice one the page points at the call.
+ */
+function codeSendNotice(code: CodeSend | undefined, channels: readonly PhoneCodeChannel[]): string {
   if (code === undefined) return tr("notificationSettings.phoneSaved");
   switch (code.state) {
     case "sent":
@@ -103,9 +112,10 @@ function codeSendNotice(code: CodeSend | undefined): string {
     case "already_confirmed":
       return tr("notificationSettings.phoneConfirmed");
     case "not_available":
-      return code.reason === "sms_not_configured"
-        ? tr("notificationSettings.phoneSmsNotConfigured")
-        : tr("notificationSettings.phoneVerificationUnavailable");
+      if (code.reason === "unavailable") return tr("notificationSettings.phoneVerificationUnavailable");
+      return channels.includes("voice")
+        ? tr("notificationSettings.phoneSavedCallOffered")
+        : tr("notificationSettings.phoneNoSender");
     case "send_failed":
       return tr("notificationSettings.phoneCodeNotSentYet");
   }
@@ -132,6 +142,7 @@ export default function NotificationSettingsPage() {
   const [phoneFailure, setPhoneFailure] = useState<Failure | null>(null);
   const [phoneNotice, setPhoneNotice] = useState<string | null>(null);
   const [codeInput, setCodeInput] = useState("");
+  const [pushShown, setPushShown] = useState(false);
 
   const [language, setLanguage] = useState<Language>({ kind: "loading" });
   const [languageBusy, setLanguageBusy] = useState(false);
@@ -156,6 +167,16 @@ export default function NotificationSettingsPage() {
     }
   }, []);
 
+  // Whether the push column is shown: only with Web Push configured and a browser subscribed. A read
+  // that fails hides it, which loses a column and never offers a choice that reaches nobody.
+  const reloadPush = useCallback(async (): Promise<void> => {
+    try {
+      setPushShown(pushColumnShown(await getPushConfig()));
+    } catch {
+      setPushShown(false);
+    }
+  }, []);
+
   const reloadLanguage = useCallback(async (): Promise<void> => {
     try {
       const { locale } = await getOwnLanguage();
@@ -169,7 +190,8 @@ export default function NotificationSettingsPage() {
     void reloadGrid();
     void reloadPhone();
     void reloadLanguage();
-  }, [reloadGrid, reloadPhone, reloadLanguage]);
+    void reloadPush();
+  }, [reloadGrid, reloadPhone, reloadLanguage, reloadPush]);
 
   async function saveLanguage(next: string | null): Promise<void> {
     setLanguageBusy(true);
@@ -186,13 +208,15 @@ export default function NotificationSettingsPage() {
     }
   }
 
-  async function resendCode(): Promise<void> {
+  async function resendCode(channel: PhoneCodeChannel): Promise<void> {
     setPhoneBusy(true);
     setPhoneFailure(null);
     setPhoneNotice(null);
     try {
-      await sendPhoneCode();
-      setPhoneNotice(tr("notificationSettings.phoneCodeResent"));
+      await sendPhoneCode(channel);
+      setPhoneNotice(
+        channel === "voice" ? tr("notificationSettings.phoneCallPlaced") : tr("notificationSettings.phoneCodeResent"),
+      );
     } catch (err) {
       setPhoneFailure({ err, operation: "POST /v1/account/phone/code" });
     } finally {
@@ -269,7 +293,7 @@ export default function NotificationSettingsPage() {
           ? tr("notificationSettings.phoneRemoved")
           : result.outcome === "unchanged"
             ? tr("notificationSettings.phoneUnchanged")
-            : codeSendNotice(result.code),
+            : codeSendNotice(result.code, codeChannelsOf(result)),
       );
     } catch (err) {
       if (err instanceof ApiError && err.code === "phone_number_changed") {
@@ -284,7 +308,9 @@ export default function NotificationSettingsPage() {
   }
 
   const grid = load.kind === "loaded" ? load.grid : null;
-  const unconfigured = grid === null ? [] : SETTINGS_CHANNELS.filter((c) => channelConfigured(grid, c) === false);
+  const channels = settingsChannelsFor(pushShown);
+  const unconfigured = grid === null ? [] : channels.filter((c) => channelConfigured(grid, c) === false);
+  const codeChannels = phone.kind === "loaded" ? codeChannelsOf(phone.own) : [];
   const channelsUnknown = grid !== null && grid.configuredChannels === null;
   const smsWanted =
     grid !== null && SETTINGS_CATEGORIES.some((category) => cellOf(grid, category, "sms")?.optedIn === true);
@@ -353,8 +379,8 @@ export default function NotificationSettingsPage() {
                         <div className="mt-0.5 text-xs text-ink-muted">{tr(CATEGORY_LABEL[category].about)}</div>
                         {locked && <div className="mt-1 text-xs text-ink-faint">{tr("notificationSettings.locked")}</div>}
                       </div>
-                      <div className="grid grid-cols-3 gap-2">
-                        {SETTINGS_CHANNELS.map((channel) => {
+                      <div className={`grid gap-2 ${pushShown ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"}`}>
+                        {channels.map((channel) => {
                           const cell = cellOf(grid, category, channel);
                           if (cell === null) return <div key={channel} />;
                           const key = `${category}:${channel}`;
@@ -403,7 +429,7 @@ export default function NotificationSettingsPage() {
           )}
         </div>
 
-        <DevicePushPanel />
+        <DevicePushPanel onChange={() => void reloadPush()} />
 
         <div className="mt-5 rounded-xl border border-line bg-white p-6">
           <h2 className="text-sm font-bold tracking-tight text-ink">{tr("notificationSettings.phoneTitle")}</h2>
@@ -443,8 +469,8 @@ export default function NotificationSettingsPage() {
                 >
                   {phone.own.confirmed
                     ? tr("notificationSettings.phoneConfirmed")
-                    : phone.own.verification === "sms_not_configured"
-                      ? tr("notificationSettings.phoneSmsNotConfigured")
+                    : phone.own.verification === "no_sender_configured"
+                      ? tr("notificationSettings.phoneNoSender")
                       : phone.own.verification === "unavailable"
                         ? tr("notificationSettings.phoneVerificationUnavailable")
                         : tr("notificationSettings.phoneNotConfirmed")}
@@ -460,7 +486,7 @@ export default function NotificationSettingsPage() {
               )}
               {phone.own.phoneE164 !== null &&
                 !phone.own.confirmed &&
-                (phone.own.verification === "available" || phone.own.pendingCode !== null) && (
+                (codeChannels.length > 0 || phone.own.pendingCode !== null) && (
                 <div className="mt-4 max-w-md rounded-lg border border-line px-4 py-3">
                   {phone.own.pendingCode !== null && (
                     <p className="text-xs text-ink-muted">
@@ -490,14 +516,30 @@ export default function NotificationSettingsPage() {
                     >
                       {tr("notificationSettings.phoneCodeConfirm")}
                     </button>
-                    <button
-                      onClick={() => void resendCode()}
-                      disabled={phoneBusy || phone.own.verification !== "available"}
-                      className="rounded-lg border border-line px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface-soft disabled:opacity-60"
-                    >
-                      {tr("notificationSettings.phoneCodeResend")}
-                    </button>
+                    {codeChannels.includes("sms") && (
+                      <button
+                        onClick={() => void resendCode("sms")}
+                        disabled={phoneBusy}
+                        className="rounded-lg border border-line px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface-soft disabled:opacity-60"
+                      >
+                        {tr("notificationSettings.phoneCodeResend")}
+                      </button>
+                    )}
+                    {codeChannels.includes("voice") && (
+                      <button
+                        onClick={() => void resendCode("voice")}
+                        disabled={phoneBusy}
+                        className="rounded-lg border border-line px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface-soft disabled:opacity-60"
+                      >
+                        {codeChannels.includes("sms")
+                          ? tr("notificationSettings.phoneCallInstead")
+                          : tr("notificationSettings.phoneCallMe")}
+                      </button>
+                    )}
                   </div>
+                  {codeChannels.includes("voice") && (
+                    <p className="mt-2 text-xs text-ink-faint">{tr("notificationSettings.phoneCallHint")}</p>
+                  )}
                 </div>
               )}
               <div className="mt-4 max-w-md">
