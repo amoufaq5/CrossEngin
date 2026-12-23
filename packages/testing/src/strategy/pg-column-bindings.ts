@@ -1358,6 +1358,16 @@ export const BINDING_GAPS: readonly BindingGap[] = [
     note: "the INSERT's VALUES list is in a separate template literal from its column list.",
   },
   {
+    file: "apps/operate-server/src/integrations-store.ts",
+    table: "webhook_deliveries",
+    kind: "value_not_a_parameter",
+    note:
+      "`releaseClaims` gives back a claimed delivery the drain did not attempt because an earlier " +
+      "one to the same endpoint is still owed (ADR-0574): `status = CASE WHEN attempt = 0 THEN " +
+      "'pending' ELSE 'retrying' END` puts it back in the state it was claimed from, which the " +
+      "database decides from the row's own attempt count rather than the process binding it.",
+  },
+  {
     file: "apps/operate-server/src/digest-store.ts",
     table: "notification_digests",
     kind: "value_not_a_parameter",

@@ -1,14 +1,28 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
 import type { WriteEffect } from "@crossengin/operate-runtime";
+import { SUBSCRIPTION_TENANT_METADATA_KEYS, type SubscriptionUpsertRow } from "@crossengin/operate-runtime-pg";
 
 import type { AmbientTransactions } from "./ambient-transaction.js";
 import { integrationsEffect } from "./integrations-effect.js";
-import { INTEGRATIONS_SECRET_VAR, resolveIntegrationsSecret, type UrlPolicy } from "./integrations-model.js";
-import { membershipEventPublisher } from "./integrations-platform-events.js";
-import { IntegrationService, type DrainReport } from "./integrations-service.js";
+import { INTEGRATIONS_SECRET_VAR, PRODUCED_PLATFORM_EVENTS, resolveIntegrationsSecret, type UrlPolicy } from "./integrations-model.js";
+import {
+  manifestEventPublishers,
+  membershipEventPublisher,
+  stripeInvoiceEvent,
+  subscriptionChangedEvent,
+  tenantStatusEventPublisher,
+} from "./integrations-platform-events.js";
+import {
+  DEFAULT_DELIVERY_RETENTION_DAYS,
+  IntegrationService,
+  type DrainReport,
+  type SweepReport,
+} from "./integrations-service.js";
 import { PostgresIntegrationStore } from "./integrations-store.js";
 import { nodeOutboundSender, type OutboundSender } from "./integrations-transport.js";
+import type { PlatformAdminContext } from "./platform-admin.js";
 import type { PostgresUserStoreOptions } from "./platform-users.js";
+import type { PostgresTenantManifestStoreOptions } from "./tenant-manifests.js";
 
 /**
  * `--integrations` (ADR-0567): the store, the service, the write effect that queues record events in
@@ -24,6 +38,14 @@ export interface IntegrationsWiring {
   readonly policy: UrlPolicy;
   readonly effect: WriteEffect;
   readonly onMembershipWritten: NonNullable<PostgresUserStoreOptions["onMembershipWritten"]>;
+  /** The console transition hook: `tenant.suspended` / `tenant.updated` (ADR-0574). */
+  readonly onTenantStatusChanged: NonNullable<PlatformAdminContext["onStatusChanged"]>;
+  /** The design store's hooks: `manifest.proposed` / `manifest.applied` (ADR-0574). */
+  readonly manifestHooks: Required<Pick<PostgresTenantManifestStoreOptions, "onProposed" | "onActivated">>;
+  /** In the Stripe webhook's subscription transaction: `billing.subscription_changed` (ADR-0574). */
+  readonly onSubscriptionWritten: (tx: PgConnection, row: SubscriptionUpsertRow, eventId: string | null) => Promise<void>;
+  /** A verified Stripe event that is not a subscription event: the three `billing.invoice_*` (ADR-0574). */
+  readonly onStripeEvent: (event: Readonly<Record<string, unknown>>) => Promise<void>;
   readonly scheduler: IntegrationsDrainScheduler;
 }
 
@@ -40,6 +62,8 @@ export function buildIntegrations(deps: {
   readonly ambient: AmbientTransactions | undefined;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly drainMs: number;
+  /** Days a finished delivery stays in the log (ADR-0574); the default when omitted. */
+  readonly retentionDays?: number;
   readonly allowLoopback: boolean;
   readonly consoleUrl: string | null;
   readonly send?: OutboundSender;
@@ -65,20 +89,60 @@ export function buildIntegrations(deps: {
     policy,
     effect: integrationsEffect(service, () => ambient.current()),
     onMembershipWritten: membershipEventPublisher(service),
-    scheduler: new IntegrationsDrainScheduler(service, deps.drainMs, log),
+    onTenantStatusChanged: tenantStatusEventPublisher(service),
+    manifestHooks: manifestEventPublishers(service),
+    onSubscriptionWritten: async (tx, row, eventId) => {
+      await service.publish(subscriptionChangedEvent(row, eventId, new Date().toISOString()), tx);
+    },
+    onStripeEvent: async (event) => {
+      const outbound = stripeInvoiceEvent(event, SUBSCRIPTION_TENANT_METADATA_KEYS, new Date());
+      if (outbound !== null) await service.publish(outbound, undefined);
+    },
+    scheduler: new IntegrationsDrainScheduler(service, deps.drainMs, log, deps.retentionDays ?? DEFAULT_DELIVERY_RETENTION_DAYS),
   };
 }
 
-/** The drain, on a timer. One pass at a time; each row is held by a claim token, so replicas send each delivery once. */
+/** How often finished deliveries older than the retention are swept (ADR-0574). */
+export const DELIVERY_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+
+/**
+ * The drain, on a timer, and the retention sweep on another. One pass of each at a time; each row is
+ * held by a claim token, so replicas send each delivery once, and a sweep only deletes finished rows,
+ * so two replicas sweeping at once delete nothing twice.
+ */
 export class IntegrationsDrainScheduler {
   private timer: ReturnType<typeof setInterval> | null = null;
+  private sweepTimer: ReturnType<typeof setInterval> | null = null;
   private running = false;
+  private sweeping = false;
 
   constructor(
     private readonly service: IntegrationService,
     private readonly intervalMs: number,
     private readonly log: (line: string) => void,
+    readonly retentionDays: number = DEFAULT_DELIVERY_RETENTION_DAYS,
   ) {}
+
+  async sweepOnce(): Promise<readonly SweepReport[]> {
+    if (this.sweeping) return [];
+    this.sweeping = true;
+    try {
+      const reports = await this.service.sweepAll(this.retentionDays, (tenantId, err) =>
+        this.log(`[integrations] delivery-log sweep failed for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`),
+      );
+      for (const r of reports) {
+        console.info(
+          `[integrations] tenant ${r.tenantId}: ${String(r.deleted)} finished deliveries older than ${String(this.retentionDays)} days deleted${r.more ? "; more remain for the next sweep" : ""}`,
+        );
+      }
+      return reports;
+    } catch (err) {
+      this.log(`[integrations] delivery-log sweep failed: ${err instanceof Error ? err.message : String(err)}`);
+      return [];
+    } finally {
+      this.sweeping = false;
+    }
+  }
 
   async runOnce(): Promise<readonly DrainReport[]> {
     if (this.running) return [];
@@ -89,7 +153,8 @@ export class IntegrationsDrainScheduler {
       );
       for (const r of reports) {
         console.info(
-          `[integrations] tenant ${r.tenantId}: ${String(r.claimed)} sent — delivered ${String(r.delivered)}, retrying ${String(r.retrying)}, failed ${String(r.failed)}, dropped ${String(r.dropped)}`,
+          `[integrations] tenant ${r.tenantId}: ${String(r.claimed - r.held)} sent — delivered ${String(r.delivered)}, retrying ${String(r.retrying)}, failed ${String(r.failed)}, dropped ${String(r.dropped)}` +
+            (r.held > 0 ? `; ${String(r.held)} held back behind an earlier delivery to the same endpoint` : ""),
         );
       }
       return reports;
@@ -105,18 +170,46 @@ export class IntegrationsDrainScheduler {
     if (this.timer !== null) return;
     this.timer = setInterval(() => void this.runOnce(), this.intervalMs);
     this.timer.unref();
+    this.sweepTimer = setInterval(() => void this.sweepOnce(), DELIVERY_SWEEP_INTERVAL_MS);
+    this.sweepTimer.unref();
   }
 
   stop(): void {
     if (this.timer !== null) clearInterval(this.timer);
+    if (this.sweepTimer !== null) clearInterval(this.sweepTimer);
     this.timer = null;
+    this.sweepTimer = null;
   }
 }
 
+/**
+ * Which platform events this deployment's wiring can produce (ADR-0574): the membership events always
+ * (a Postgres store has the user store), and each other family only when the surface that performs
+ * its act is mounted — so a tenant cannot subscribe to an event that cannot fire here.
+ */
+export function producedPlatformEventsFor(mounted: {
+  readonly tenantConsole: boolean;
+  readonly designs: boolean;
+  readonly stripeWebhook: boolean;
+}): ReadonlySet<string> {
+  return new Set(
+    PRODUCED_PLATFORM_EVENTS.filter((e) =>
+      e.startsWith("tenant.") ? mounted.tenantConsole : e.startsWith("manifest.") ? mounted.designs : e.startsWith("billing.") ? mounted.stripeWebhook : true,
+    ),
+  );
+}
+
 /** The boot line: what is connected, and what is not. */
-export function formatIntegrations(drainMs: number, roles: readonly string[], allowLoopback: boolean, consoleUrl: string | null): string {
+export function formatIntegrations(
+  drainMs: number,
+  roles: readonly string[],
+  allowLoopback: boolean,
+  consoleUrl: string | null,
+  retentionDays: number = DEFAULT_DELIVERY_RETENTION_DAYS,
+): string {
   return (
-    `[integrations] outbound webhooks, Slack and Microsoft Teams on: record events and user.invited/activated/deactivated are queued in the write's own transaction, drained every ${String(drainMs)} ms;` +
+    `[integrations] outbound webhooks, Slack and Microsoft Teams on: record events and the platform events of the mounted surfaces (user, tenant status, designs, Stripe billing) are queued in the act's own transaction, drained every ${String(drainMs)} ms, in order per endpoint;` +
+    ` finished deliveries kept ${String(retentionDays)} days;` +
     ` routes /v1/admin/integrations for ${roles.join(", ")}; secrets sealed by ${INTEGRATIONS_SECRET_VAR}.` +
     (consoleUrl === null ? " No --console-url, so Slack and Teams messages carry no link back to the record." : ` Links point at ${consoleUrl}.`) +
     (allowLoopback ? " --integrations-allow-loopback is ON: http and loopback receivers are admitted — development only." : "")

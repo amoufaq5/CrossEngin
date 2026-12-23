@@ -666,3 +666,21 @@ describe("the console's lifecycle trail", () => {
     expect(sql.toUpperCase()).not.toContain("DO UPDATE");
   });
 });
+
+describe("a console transition queues its outbound event in its own transaction (ADR-0574)", () => {
+  it("hands the hook the transition, inside the transaction, and rolls the status back when it throws", async () => {
+    const seen: { status: string; previous: string }[] = [];
+    const ctx = { ...makeCtx(), onStatusChanged: async (_tx: PgConnection, t: { tenant: { status: string }; previousStatus: string }) => void seen.push({ status: t.tenant.status, previous: t.previousStatus }) };
+    const id = await createdId(ctx, "acme");
+    const ok = (await findHandler(ctx, "platform.tenants.suspend")(input("platform_admin", { params: { id }, body: { reason: "operator request" } }))) as JsonOut;
+    expect(ok.status).toBe(200);
+    expect(seen).toEqual([{ status: "suspended", previous: "active" }]);
+
+    const failing = { ...makeCtx(), onStatusChanged: async () => {
+      throw new Error("outbox unreachable");
+    } };
+    const other = await createdId(failing, "beta");
+    await expect(findHandler(failing, "platform.tenants.suspend")(input("platform_admin", { params: { id: other }, body: { reason: "x" } }))).rejects.toThrow("outbox unreachable");
+    expect((await failing.store.getById(other))?.status).toBe("active");
+  });
+});

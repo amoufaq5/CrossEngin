@@ -613,3 +613,28 @@ describe("tenant-manifests — store construction", () => {
     expect(captured).toHaveLength(0);
   });
 });
+
+describe("tenant-manifests — outbound hooks in the act's own transaction (ADR-0574)", () => {
+  it("runs onProposed for a stored design and onActivated for a design made live", async () => {
+    const { conn } = fakeManifestDb();
+    const seen: string[] = [];
+    const store = new PostgresTenantManifestStore(conn, {
+      onProposed: async (_tx, r) => void seen.push(`proposed:${r.id}`),
+      onActivated: async (_tx, r) => void seen.push(`activated:${r.id}:${r.status}`),
+    });
+    const a = await store.create(TENANT_A, proposalInput());
+    await store.activate(TENANT_A, a.id);
+    await store.setStatus(TENANT_A, a.id, "archived");
+    expect(seen).toEqual([`proposed:${a.id}`, `activated:${a.id}:active`]);
+  });
+
+  it("fails the act when the hook throws", async () => {
+    const { conn } = fakeManifestDb();
+    const store = new PostgresTenantManifestStore(conn, {
+      onProposed: async () => {
+        throw new Error("outbox unreachable");
+      },
+    });
+    await expect(store.create(TENANT_A, proposalInput())).rejects.toThrow("outbox unreachable");
+  });
+});

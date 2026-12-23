@@ -268,6 +268,7 @@ export class PostgresTenantStore {
     id: string,
     to: TenantStatus,
     from: readonly TenantStatus[],
+    within?: (tx: PgConnection, transition: TenantTransition) => Promise<void>,
   ): Promise<TenantTransition | null> {
     if (from.length === 0) return null;
     const placeholders = from.map((_s, i) => `$${(i + 3).toString()}`).join(", ");
@@ -295,7 +296,12 @@ export class PostgresTenantStore {
             " TENANT_STATUSES member — the column's CHECK is wider than the contract",
         );
       }
-      return { tenant: this.rowToTenant(row), previousStatus: previousStatus as TenantStatus };
+      const transition: TenantTransition = { tenant: this.rowToTenant(row), previousStatus: previousStatus as TenantStatus };
+      // In the transition's own transaction (ADR-0574): an outbound `tenant.suspended` or
+      // `tenant.updated` commits with the status it reports, and a failure to queue it rolls the
+      // status back rather than leaving a change a subscriber is owed and nothing remembers.
+      if (within !== undefined) await within(tx, transition);
+      return transition;
     });
   }
 
@@ -392,6 +398,12 @@ export interface PlatformAdminContext {
    * an unrecordable privileged write is refused rather than performed unrecorded.
    */
   readonly recordCreation: (tx: PgConnection, event: TenantCreationEvent) => Promise<void>;
+  /**
+   * Runs inside a console transition's transaction, after the status moved (ADR-0574): outbound
+   * integrations queue `tenant.suspended` / `tenant.updated` for the company's own subscribers here.
+   * A throw rolls the transition back.
+   */
+  readonly onStatusChanged?: (tx: PgConnection, transition: TenantTransition) => Promise<void>;
 }
 
 /** What a tenant's creation record carries: the row as inserted and who inserted it. */
@@ -608,7 +620,10 @@ function buildTransitionHandler(ctx: PlatformAdminContext, target: TenantStatus)
     // write let two consoles race: an archive landing between this read and the write was
     // overwritten by a reactivation `canTransitionTenant` had approved for the state the tenant was
     // no longer in, and the trail recorded a `fromState` the row never held.
-    const moved = await ctx.store.transitionStatus(id, target, [current.status]);
+    const moved =
+      ctx.onStatusChanged === undefined
+        ? await ctx.store.transitionStatus(id, target, [current.status])
+        : await ctx.store.transitionStatus(id, target, [current.status], ctx.onStatusChanged);
     if (moved === null) {
       const now = await ctx.store.getById(id);
       if (now === null) return json(404, { error: "tenant_not_found", detail: id });

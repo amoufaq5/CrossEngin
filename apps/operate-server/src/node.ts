@@ -645,7 +645,7 @@ import {
 } from "./platform-users.js";
 import { formatUserFkReadiness, surveyUserFkReadiness } from "./user-fk-readiness.js";
 import { buildIncidentRoutes } from "./incident-routes.js";
-import { buildIntegrations, formatIntegrations } from "./integrations-wiring.js";
+import { buildIntegrations, formatIntegrations, producedPlatformEventsFor } from "./integrations-wiring.js";
 import { buildIntegrationRoutes } from "./integrations-routes.js";
 import { buildTrackTrace, formatTrackTrace } from "./track-trace-wiring.js"; // Drug track-and-trace (ADR-0543)
 import { buildTrackTraceRoutes, TRACK_TRACE_REQUEUED_OPERATION } from "./track-trace-routes.js"; // Drug track-and-trace (ADR-0543)
@@ -835,7 +835,7 @@ import {
   type ReportBuilderServerWiring,
   type WebhookRoute,
 } from "./server.js";
-import { PostgresTeamChatStore } from "./team-chat-store.js";
+import { backfillChatSearchIndex, PostgresTeamChatStore } from "./team-chat-store.js";
 import { PostgresSavedReportStore } from "./report-builder-store.js";
 import { chatNoticeContent } from "./team-chat-model.js";
 import { finalizeOuterResponse, pathOfUrl, payloadTooLargeResponse } from "./outer-response.js";
@@ -2556,6 +2556,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // Module lines are resolved only under --module-billing, so a deployment without it keeps
           // writing single-plan snapshots exactly as before (ADR-0524).
           ...(moduleBilling !== null ? { moduleCatalog: moduleBilling.catalog } : {}),
+          // billing.subscription_changed in the row's transaction; billing.invoice_* from invoice
+          // events (ADR-0574). Read at request time, after `integrations` is built further down.
+          ...(integrations !== null
+            ? { onSubscriptionWritten: integrations.onSubscriptionWritten, onOtherEvent: integrations.onStripeEvent }
+            : {}),
         });
         // A change Stripe reports may move a band or the AI ceiling; recount after it lands.
         if (result.ok && result.applied && result.written) moduleBilling?.onCompanyChanged(result.tenantId);
@@ -2667,13 +2672,16 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ambient,
         env: process.env,
         drainMs: options.integrationsDrainMs,
+        retentionDays: options.integrationsRetentionDays, // ADR-0574
         allowLoopback: options.integrationsAllowLoopback,
         consoleUrl: options.consoleUrl,
       })
     : null;
   if (integrations !== null) {
     additionalWriteEffects.push(integrations.effect);
-    console.info(formatIntegrations(options.integrationsDrainMs, options.adminRoles, options.integrationsAllowLoopback, options.consoleUrl));
+    console.info(
+      formatIntegrations(options.integrationsDrainMs, options.adminRoles, options.integrationsAllowLoopback, options.consoleUrl, options.integrationsRetentionDays),
+    );
   }
   const userStoreOptions = integrations !== null ? { ...schemaOpt, onMembershipWritten: integrations.onMembershipWritten } : schemaOpt;
   // ── Outbound integrations ── end
@@ -3045,6 +3053,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         onLifecycleError: (err, action) =>
           console.error(`[lifecycle] console ${action} not recorded`, err),
         recordCreation: recordTenantCreation,
+        // tenant.suspended / tenant.updated queued in the transition's own transaction (ADR-0574).
+        ...(integrations !== null ? { onStatusChanged: integrations.onTenantStatusChanged } : {}),
       }),
       ...buildStarterChartRoutes({
         tenants: new PostgresTenantStore(conn),
@@ -3487,7 +3497,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       options.readStateRoutes) &&
     conn !== undefined
   ) {
-    manifestStore = new PostgresTenantManifestStore(conn, schemaOpt);
+    // manifest.proposed / manifest.applied queued in the design's own transaction (ADR-0574).
+    manifestStore = new PostgresTenantManifestStore(conn, integrations !== null ? { ...schemaOpt, ...integrations.manifestHooks } : schemaOpt);
     notificationStore = new PostgresNotificationStore(conn, { ...schemaOpt, copies: noticeCopies });
     digestReadStore = new PostgresDigestStore(conn, schemaOpt);
     templateStore = new PostgresTemplateStore(conn, schemaOpt);
@@ -3500,12 +3511,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   let teamChat: TeamChatServerWiring | undefined;
   if (options.teamChat && conn !== undefined) {
     const chatNotices = automationNoticeStore();
+    const chatStore = new PostgresTeamChatStore(conn, {
+      ...schemaOpt,
+      onUnreadable: (row) =>
+        console.warn(`[chat] a chat row could not be read (${row.identity ?? "unidentified"}): ${row.detail}`),
+    });
+    // Messages posted before the search index existed are indexed once, in the background (ADR-0574).
+    void backfillChatSearchIndex(chatStore, (line) => console.info(line));
     teamChat = {
-      store: new PostgresTeamChatStore(conn, {
-        ...schemaOpt,
-        onUnreadable: (row) =>
-          console.warn(`[chat] a chat row could not be read (${row.identity ?? "unidentified"}): ${row.detail}`),
-      }),
+      store: chatStore,
       // A mention is an in-app notice in the notification ledger, delivered by the drain like every
       // other notice; the store is constructed here when nothing above needed one.
       ...(chatNotices !== null ? { notices: chatNotices } : {}),
@@ -5254,6 +5268,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         secret: integrations.secret,
         policy: integrations.policy,
         recordEvents: producibleEntityEventNames(manifest),
+        platformEvents: producedPlatformEventsFor({
+          tenantConsole: options.platformAdmin && conn !== undefined,
+          designs: manifestStore !== null,
+          stripeWebhook: webhookRoute !== undefined,
+        }),
         consoleUrl: options.consoleUrl,
         principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
         roles: new Set(options.adminRoles),

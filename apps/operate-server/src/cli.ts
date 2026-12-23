@@ -732,6 +732,8 @@ export interface ServeOptions {
    */
   readonly integrations: boolean;
   readonly integrationsDrainMs: number;
+  /** Days a finished delivery stays in the log before the hourly sweep deletes it (ADR-0574). */
+  readonly integrationsRetentionDays: number;
   readonly integrationsAllowLoopback: boolean;
   readonly consoleUrl: string | null;
   /** Model override for the AI designer (defaults per provider). */
@@ -1226,6 +1228,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let trackTraceDrainMs = 60_000; // Drug track-and-trace (ADR-0543)
   let integrations = false; // Outbound integrations (ADR-0567)
   let integrationsDrainMs = 5_000; // Outbound integrations (ADR-0567)
+  let integrationsRetentionDays = 30; // Delivery-log retention (ADR-0574)
   let integrationsAllowLoopback = false; // Outbound integrations (ADR-0567)
   let consoleUrl: string | null = null; // Outbound integrations (ADR-0567)
   let aiModel: string | null = null;
@@ -2095,6 +2098,16 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         throw new CliUsageError(`invalid --integrations-drain-ms: ${raw} (1000..3600000)`);
       }
       integrationsDrainMs = n;
+      i += consumed();
+    } else if (arg === "--integrations-retention-days" || arg.startsWith("--integrations-retention-days=")) {
+      const raw = takeValue(arg, next, "--integrations-retention-days"); // ADR-0574
+      const n = Number(raw);
+      // Seven days is the floor: a Stripe event retried for up to three days must still find the
+      // delivery it queued, or its repeat would queue a second one.
+      if (!Number.isInteger(n) || n < 7 || n > 3650) {
+        throw new CliUsageError(`invalid --integrations-retention-days: ${raw} (7..3650)`);
+      }
+      integrationsRetentionDays = n;
       i += consumed();
     } else if (arg === "--console-url" || arg.startsWith("--console-url=")) {
       const raw = takeValue(arg, next, "--console-url"); // Outbound integrations (ADR-0567)
@@ -3813,6 +3826,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     trackTraceDrainMs,
     integrations,
     integrationsDrainMs,
+    integrationsRetentionDays,
     integrationsAllowLoopback,
     consoleUrl,
     aiModel,
@@ -5176,10 +5190,12 @@ Options:
   --track-trace-drain-ms <ms>  How often due events are submitted (default 60000, 1000..86400000)
   --integrations       Outbound integrations: signed webhooks, Slack and Microsoft Teams connections
                        under Settings → Integrations (/v1/admin/integrations, --admin-role). Record
-                       events and user.invited/activated/deactivated are queued in the write's own
-                       transaction and delivered with retries. Needs a Postgres store and
-                       WEBHOOK_SECRET (ADR-0567)
+                       events and the platform events (user, tenant status, designs, Stripe billing)
+                       are queued in the act's own transaction and delivered in order per endpoint,
+                       with retries. Needs a Postgres store and WEBHOOK_SECRET (ADR-0567, ADR-0574)
   --integrations-drain-ms <ms>  How often queued deliveries are sent (default 5000, 1000..3600000)
+  --integrations-retention-days <n>  Days a delivered, failed or dropped delivery stays in the log
+                       before the hourly sweep deletes it (default 30, 7..3650; ADR-0574)
   --integrations-allow-loopback  Development only: admit http and loopback receivers
   --console-url <url>  The console's public URL, for links in Slack and Teams messages and in the
                        email and text copies of notices (ADR-0568); unset, those carry no link

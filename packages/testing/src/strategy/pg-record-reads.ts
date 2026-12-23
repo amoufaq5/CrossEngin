@@ -628,6 +628,31 @@ export const RECORD_READ_DIVERGENCES: readonly RecordReadDivergence[] = Object.f
       "ordering, so the round trip closes on the value. The one-letter key keeps an opaque token " +
       "short; it names the same instant the column holds (ADR-0464).",
   },
+  {
+    file: "apps/operate-server/src/integrations-platform-events.ts",
+    field: "subscriptionId",
+    column: "stripeSubscriptionId",
+    kind: "qualifier_differs",
+    note:
+      "`subscriptionChangedEvent` copies the stored `meta.billing_subscriptions` snapshot's " +
+      "`stripeSubscriptionId` into an outbound webhook's `data.subscriptionId`. The event is about " +
+      "billing and the id is Stripe's (the payload is under `billing.subscription_changed`, beside " +
+      "`stripeInvoiceEvent`'s `subscriptionId` read straight off the Stripe invoice), so dropping " +
+      "the `stripe` qualifier does not change which fact it is (ADR-0574).",
+  },
+  {
+    file: "apps/operate-server/src/integrations-platform-events.ts",
+    field: "sourceId",
+    column: "stripeSubscriptionId",
+    kind: "record_vocabulary",
+    note:
+      "`OutboundEvent.sourceId` is the outbound outbox's own vocabulary — every event names the " +
+      "record it came from as `{sourceEntity, sourceId}` and the delivery row stores it as " +
+      "`source_id` — and for a subscription event that record is the Stripe subscription, whose id " +
+      "is the snapshot's `stripeSubscriptionId` (`sourceEntity` stays null, because it names a " +
+      "manifest entity and a Stripe subscription is not one). Same fact, the delivery log's word for " +
+      "it (ADR-0574).",
+  },
   /* ------------------------------------------------- nested_record (6) */
   {
     file: ACCESS_REVIEWS,

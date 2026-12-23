@@ -4,7 +4,9 @@ import { DELIVERY_HEADER_NAME, EVENT_HEADER_NAME, signWebhookDelivery } from "@c
 import {
   canonicalJson,
   checkEndpointUrl,
+  idempotentDeliveryId,
   isRetryableStatus,
+  messageLanguageOf,
   newDeliveryId,
   openIntegrationValue,
   retryDelayMs,
@@ -14,6 +16,7 @@ import {
   teamsMessage,
   webhookBody,
   type EventSummary,
+  type MessageLanguage,
   type OutboundEvent,
   type UrlPolicy,
 } from "./integrations-model.js";
@@ -39,7 +42,26 @@ export type IntegrationStorePort = Pick<
   | "recordOutcome"
   | "endpoint"
   | "tenantIds"
+  | "tenantLocale"
+  | "releaseClaims"
+  | "sweepFinished"
 >;
+
+/** How long a finished delivery (delivered, failed, dropped) stays in the log by default (ADR-0574). */
+export const DEFAULT_DELIVERY_RETENTION_DAYS = 30;
+/** The floor: a Stripe event Stripe retries for up to three days must still find its row to stay one delivery. */
+export const MIN_DELIVERY_RETENTION_DAYS = 7;
+export const MAX_DELIVERY_RETENTION_DAYS = 3650;
+/** Rows one sweep statement deletes, and the most batches one tenant is given per pass. */
+export const SWEEP_BATCH = 1000;
+export const SWEEP_MAX_BATCHES_PER_TENANT = 50;
+
+export interface SweepReport {
+  readonly tenantId: string;
+  readonly deleted: number;
+  /** True when the per-pass batch ceiling stopped the sweep with more to delete; the next pass continues. */
+  readonly more: boolean;
+}
 
 export interface DrainReport {
   readonly tenantId: string;
@@ -48,6 +70,8 @@ export interface DrainReport {
   readonly retrying: number;
   readonly failed: number;
   readonly dropped: number;
+  /** Claimed with an earlier delivery to the same endpoint that went back to waiting, so given back unsent. */
+  readonly held: number;
 }
 
 /**
@@ -80,11 +104,15 @@ export class IntegrationService {
     this.now = deps.now ?? ((): Date => new Date());
   }
 
-  /** Builds the rows for one event and every endpoint subscribed to it. Pure: no store call. */
-  rowsFor(e: OutboundEvent, endpoints: readonly WebhookEndpoint[], isTest = false): readonly WebhookDeliveryInsert[] {
+  /**
+   * Builds the rows for one event and every endpoint subscribed to it, a Slack or Teams message in
+   * `language`. Pure: no store call. An event carrying an idempotency key gets derived delivery ids,
+   * so a repeat of it queues nothing.
+   */
+  rowsFor(e: OutboundEvent, endpoints: readonly WebhookEndpoint[], isTest = false, language: MessageLanguage = "en"): readonly WebhookDeliveryInsert[] {
     return endpoints.map((ep) => {
-      const deliveryId = newDeliveryId();
-      const payload = this.payloadFor(ep, deliveryId, e);
+      const deliveryId = e.idempotencyKey !== undefined ? idempotentDeliveryId(e.tenantId, ep.endpointId, e.event, e.idempotencyKey) : newDeliveryId();
+      const payload = this.payloadFor(ep, deliveryId, e, language);
       return {
         tenantId: e.tenantId,
         deliveryId,
@@ -100,10 +128,19 @@ export class IntegrationService {
     });
   }
 
-  private payloadFor(ep: WebhookEndpoint, deliveryId: string, e: OutboundEvent): Record<string, unknown> {
-    if (ep.kind === "slack") return slackMessage(e.summary, e.event, this.deps.consoleUrl);
-    if (ep.kind === "teams") return teamsMessage(e.summary, e.event, this.deps.consoleUrl);
+  private payloadFor(ep: WebhookEndpoint, deliveryId: string, e: OutboundEvent, language: MessageLanguage): Record<string, unknown> {
+    if (ep.kind === "slack") return slackMessage(e.summary, e.event, this.deps.consoleUrl, language);
+    if (ep.kind === "teams") return teamsMessage(e.summary, e.event, this.deps.consoleUrl, language);
     return webhookBody(deliveryId, e);
+  }
+
+  /**
+   * The language a message to these endpoints is written in: read only when one of them is a Slack or
+   * Teams connection (a webhook body is English), from the tenant's settings in the same transaction.
+   */
+  private async languageFor(tenantId: string, endpoints: readonly WebhookEndpoint[], tx: PgConnection | undefined): Promise<MessageLanguage> {
+    if (!endpoints.some((ep) => ep.kind !== "webhook")) return "en";
+    return messageLanguageOf(await this.deps.store.tenantLocale(tenantId, tx));
   }
 
   /**
@@ -113,12 +150,19 @@ export class IntegrationService {
   async publish(e: OutboundEvent, tx: PgConnection | undefined): Promise<number> {
     const endpoints = await this.deps.store.subscribers(e.tenantId, e.event, tx);
     if (endpoints.length === 0) return 0;
-    return this.deps.store.enqueue(this.rowsFor(e, endpoints), e.tenantId, tx);
+    const language = await this.languageFor(e.tenantId, endpoints, tx);
+    return this.deps.store.enqueue(this.rowsFor(e, endpoints, false, language), e.tenantId, tx);
   }
 
   /** The test event for one endpoint, queued like any other so it shows in the delivery log. */
   async queueTest(endpoint: WebhookEndpoint, principalId: string): Promise<string> {
-    const summary: EventSummary = { title: "Test message", recordLabel: null, what: "from CrossEngin: this connection works.", path: null };
+    const summary: EventSummary = {
+      title: "Test message",
+      recordLabel: null,
+      what: "from CrossEngin: this connection works.",
+      path: null,
+      ar: { title: "رسالة اختبار", what: "من CrossEngin: هذا الاتصال يعمل." },
+    };
     const e: OutboundEvent = {
       event: TEST_EVENT,
       occurredAt: this.now().toISOString(),
@@ -128,7 +172,7 @@ export class IntegrationService {
       summary,
       data: { requestedBy: principalId },
     };
-    const rows = this.rowsFor(e, [endpoint], true);
+    const rows = this.rowsFor(e, [endpoint], true, await this.languageFor(endpoint.tenantId, [endpoint], undefined));
     await this.deps.store.enqueue(rows, endpoint.tenantId, undefined);
     return rows[0]?.deliveryId ?? "";
   }
@@ -195,19 +239,65 @@ export class IntegrationService {
     return { ...base, signature, signedAt, responseStatus: result.status, responseBodySha256: result.bodySha256, status: "failed", failureReason: `the receiver answered ${String(result.status)}, which is not retried` };
   }
 
+  /**
+   * One pass over a tenant's due deliveries, **in order per endpoint** (ADR-0574). The claim takes each
+   * endpoint's run from its oldest owed delivery; within the pass, once a delivery goes back to waiting
+   * (retried, or its claim lost to another drainer), the later deliveries to that endpoint claimed with
+   * it are given back unsent, with no attempt counted. A delivered, failed or dropped one holds back
+   * nothing.
+   */
   async drainTenant(tenantId: string, limit = 50, leaseMs = 60_000): Promise<DrainReport> {
     const claims = await this.deps.store.claimDue(tenantId, limit, leaseMs);
-    const report = { tenantId, claimed: claims.length, delivered: 0, retrying: 0, failed: 0, dropped: 0 };
+    const report = { tenantId, claimed: claims.length, delivered: 0, retrying: 0, failed: 0, dropped: 0, held: 0 };
     const endpoints = new Map<string, WebhookEndpoint | null>();
+    const waiting = new Set<string>();
+    const giveBack = new Map<string, string[]>();
     for (const { delivery, claimToken } of claims) {
+      if (waiting.has(delivery.endpointId)) {
+        const ids = giveBack.get(claimToken) ?? [];
+        ids.push(delivery.deliveryId);
+        giveBack.set(claimToken, ids);
+        report.held += 1;
+        continue;
+      }
       if (!endpoints.has(delivery.endpointId)) endpoints.set(delivery.endpointId, await this.deps.store.endpoint(tenantId, delivery.endpointId));
       const outcome = await this.attempt(delivery, endpoints.get(delivery.endpointId) ?? null);
       const recorded = await this.deps.store.recordOutcome(tenantId, delivery.deliveryId, claimToken, outcome);
+      if (!recorded || outcome.status === "retrying") waiting.add(delivery.endpointId);
       if (recorded && (outcome.status === "delivered" || outcome.status === "retrying" || outcome.status === "failed" || outcome.status === "dropped")) {
         report[outcome.status] += 1;
       }
     }
+    for (const [claimToken, ids] of giveBack) await this.deps.store.releaseClaims(tenantId, ids, claimToken);
     return report;
+  }
+
+  /**
+   * Deletes a tenant's finished deliveries older than the retention, in batches, at most
+   * {@link SWEEP_MAX_BATCHES_PER_TENANT} per pass so one tenant's backlog cannot hold the others.
+   */
+  async sweepTenant(tenantId: string, retentionDays: number): Promise<SweepReport> {
+    const cutoff = new Date(this.now().getTime() - retentionDays * 86_400_000).toISOString();
+    let deleted = 0;
+    for (let i = 0; i < SWEEP_MAX_BATCHES_PER_TENANT; i += 1) {
+      const n = await this.deps.store.sweepFinished(tenantId, cutoff, SWEEP_BATCH);
+      deleted += n;
+      if (n < SWEEP_BATCH) return { tenantId, deleted, more: false };
+    }
+    return { tenantId, deleted, more: true };
+  }
+
+  async sweepAll(retentionDays: number, onError: (tenantId: string, err: unknown) => void): Promise<readonly SweepReport[]> {
+    const reports: SweepReport[] = [];
+    for (const tenantId of await this.deps.store.tenantIds()) {
+      try {
+        const r = await this.sweepTenant(tenantId, retentionDays);
+        if (r.deleted > 0) reports.push(r);
+      } catch (err) {
+        onError(tenantId, err);
+      }
+    }
+    return reports;
   }
 
   async drainAll(onError: (tenantId: string, err: unknown) => void): Promise<readonly DrainReport[]> {

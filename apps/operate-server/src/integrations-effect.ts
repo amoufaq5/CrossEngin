@@ -1,7 +1,18 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
 import { resolvedFields } from "@crossengin/kernel/ddl";
-import { ENTITY_EVENT_VERBS, entityEventName, eventNameSegment, type Manifest } from "@crossengin/kernel/manifest";
-import { manifestScopedEffect, resourceSlug, type WriteEffect, type WriteEffectInput } from "@crossengin/operate-runtime";
+import {
+  ENTITY_EVENT_VERBS,
+  entityEventName,
+  entitySingularKey,
+  eventNameSegment,
+  localeBase,
+  manifestLabel,
+  pickManifestLocale,
+  titleCaseIdentifier,
+  valueLabelKeys,
+  type Manifest,
+} from "@crossengin/kernel/manifest";
+import { lifecycleStateField, manifestScopedEffect, resourceSlug, type WriteEffect, type WriteEffectInput } from "@crossengin/operate-runtime";
 import { isSensitiveDataClass, type DataClassification } from "@crossengin/types/meta-schema";
 
 import type { EventSummary, OutboundEvent } from "./integrations-model.js";
@@ -26,6 +37,10 @@ import type { IntegrationService } from "./integrations-service.js";
  */
 export interface EntityEventShape {
   readonly title: string;
+  /** The entity's singular label in Arabic, from the manifest's `i18n` bundle; the English words when it has none. */
+  readonly titleAr: string;
+  /** A lifecycle state's Arabic label (`moved to …`), the state's own English words when the bundle has none. */
+  readonly stateAr: (state: string) => string;
   /** Field names a webhook body may carry. */
   readonly shareable: ReadonlySet<string>;
   /** The unclassified fields a message may name the record by, best first; the first with a value wins. */
@@ -55,10 +70,31 @@ export function entityEventShapes(manifest: Manifest): ReadonlyMap<string, Entit
       ...unclassified.filter((n) => n !== own && n.endsWith("_number")),
       ...LABEL_NAMES.filter((n) => unclassified.includes(n)),
     ];
-    out.set(entity.name, { title: words(entity.name), shareable, labelFields });
+    const title = words(entity.name);
+    const stateField = lifecycleStateField(manifest, entity.name);
+    out.set(entity.name, {
+      title,
+      titleAr: arLabel(manifest, [entitySingularKey(entity.name)], title),
+      stateAr: (state) => arLabel(manifest, stateField === null ? [`value.${state}`] : valueLabelKeys(entity.name, stateField, state), titleCaseIdentifier(state)),
+      shareable,
+      labelFields,
+    });
   }
   return out;
 }
+
+/** A label from the manifest's Arabic bundle, or `fallback` when it carries none (ADR-0532's lookup). */
+function arLabel(manifest: Manifest, keys: readonly string[], fallback: string): string {
+  const locale = pickManifestLocale(manifest, "ar");
+  return localeBase(locale) === "ar" ? manifestLabel(manifest, locale, keys, fallback) : fallback;
+}
+
+/** What happened, in Arabic: a phrase after the record's name, so no grammatical gender is guessed. */
+const WHAT_AR: Readonly<Record<"create" | "update" | "delete", string>> = {
+  create: "— تم الإنشاء",
+  update: "— تم التحديث",
+  delete: "— تم الحذف",
+};
 
 function verbFor(input: WriteEffectInput): string {
   if (input.operation === "transition") return eventNameSegment(input.transitionTo ?? "transitioned");
@@ -85,11 +121,19 @@ export function recordEvent(input: WriteEffectInput, shape: EntityEventShape | u
       break;
     }
   }
+  const toState = input.transitionTo ?? null;
   const summary: EventSummary = {
     title: shape?.title ?? input.entity,
     recordLabel,
-    what: input.operation === "transition" ? `moved to ${input.transitionTo ?? "a new state"}` : WHAT[input.operation],
+    what: input.operation === "transition" ? `moved to ${toState ?? "a new state"}` : WHAT[input.operation],
     path: input.operation === "delete" || recordId === null ? null : `/e/${resourceSlug(input.entity)}/${encodeURIComponent(recordId)}`,
+    ar: {
+      title: shape?.titleAr ?? input.entity,
+      what:
+        input.operation === "transition"
+          ? `— انتقل إلى ${toState === null ? "حالة جديدة" : (shape?.stateAr(toState) ?? titleCaseIdentifier(toState))}`
+          : WHAT_AR[input.operation],
+    },
   };
   return {
     event,

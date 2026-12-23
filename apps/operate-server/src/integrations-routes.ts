@@ -90,6 +90,13 @@ export interface IntegrationRoutesContext {
   readonly policy: UrlPolicy;
   /** The record events this deployment's manifest can produce (`producibleEntityEventNames`). */
   readonly recordEvents: ReadonlySet<string>;
+  /**
+   * The platform events this deployment's wiring produces (ADR-0574): `PRODUCED_PLATFORM_EVENTS`
+   * narrowed to the surfaces that are mounted — no `billing.*` without the Stripe webhook, no
+   * `manifest.*` without the design store, no `tenant.*` without the platform console. All of them
+   * when omitted.
+   */
+  readonly platformEvents?: ReadonlySet<string>;
   readonly consoleUrl: string | null;
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
   /** `--admin-role`. Empty ⇒ nobody, and `buildIntegrationRoutes` refuses it. */
@@ -191,7 +198,8 @@ export function buildIntegrationRoutes(ctx: IntegrationRoutesContext): readonly 
     throw new Error("integration routes require at least one --admin-role: with none, every request is refused");
   }
   const now = (): Date => (ctx.clock ?? ((): Date => new Date()))();
-  const subscribable = new Set<string>([...PRODUCED_PLATFORM_EVENTS, ...ctx.recordEvents]);
+  const platformEvents = PRODUCED_PLATFORM_EVENTS.filter((e) => ctx.platformEvents === undefined || ctx.platformEvents.has(e));
+  const subscribable = new Set<string>([...platformEvents, ...ctx.recordEvents]);
 
   type Gate = { readonly ok: true; readonly tenantId: string; readonly userId: string | null } | { readonly ok: false; readonly out: HandlerOutput };
   const gate = (principal: ResolvedPrincipal | null): Gate => {
@@ -237,7 +245,7 @@ export function buildIntegrationRoutes(ctx: IntegrationRoutesContext): readonly 
     const recordEvents = [...ctx.recordEvents].sort();
     return json(200, {
       data: endpoints.map(endpointView),
-      events: { platform: [...PRODUCED_PLATFORM_EVENTS], records: recordEvents },
+      events: { platform: platformEvents, records: recordEvents },
       consoleLinks: ctx.consoleUrl !== null,
       maxEndpoints: MAX_ENDPOINTS_PER_TENANT,
     });

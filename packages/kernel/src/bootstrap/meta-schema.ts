@@ -14392,6 +14392,38 @@ export const META_CHAT_MESSAGES: TableDefinition = {
   },
 };
 
+/**
+ * The words of each live message, the index chat search reads (ADR-0574). A row is one distinct word
+ * of one message, folded (lowercased, combining marks and tatweel removed) and stored as its UTF-8
+ * **bytes**, because the bytea comparisons are LEAKPROOF and byte order makes a prefix a range: so
+ * `term >= $w AND term < succ($w)` is an index condition for the confined serving role, under RLS.
+ * A trigram GIN index on `chat_messages.body` would be read by nothing in a deployment that serves as
+ * a non-owner: `texticlike` (ILIKE), `ts_match_vq` and `arraycontains` are not LEAKPROOF, so the
+ * planner may not evaluate them before the isolation policy and falls back to a sequential scan
+ * (ADR-0472's measurement on the column store, repeated here). Written in the message's own
+ * transaction on post and edit, emptied on delete, and gone with the message by its cascade.
+ */
+export const META_CHAT_MESSAGE_TERMS: TableDefinition = {
+  schema: "meta",
+  name: "chat_message_terms",
+  columns: [
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "message_id",
+      type: "UUID",
+      notNull: true,
+      references: { schema: "meta", table: "chat_messages", column: "id", onDelete: "CASCADE" },
+    },
+    { name: "term", type: "BYTEA", notNull: true, check: "octet_length(term) BETWEEN 1 AND 128" },
+  ],
+  primaryKey: ["message_id", "term"],
+  indexes: [{ name: "idx_chat_message_terms_term", columns: ["tenant_id", "term"] }],
+  rls: {
+    enabled: true,
+    policies: [{ name: "chat_message_terms_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
 // ── Team chat ── end ─────────────────────────────────────────────────────────────────────────────────
 
 
@@ -14920,6 +14952,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_CHAT_CHANNELS,
   META_CHAT_MEMBERS,
   META_CHAT_MESSAGES,
+  META_CHAT_MESSAGE_TERMS,
   META_USER_PHONE_VERIFICATIONS,
   META_SCIM_CONNECTIONS,
   META_SCIM_USERS,

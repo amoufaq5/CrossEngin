@@ -206,3 +206,72 @@ export function chatNoticeContent(templateId: string, correlationId: string | nu
     href: `/chat?channel=${channelId}&message=${messageId}`,
   };
 }
+
+/* ---------------------------------------------------------------- search terms (ADR-0574) */
+
+/**
+ * The longest stored word, in characters. A longer word is stored by its first 32 characters, and a
+ * longer search word is looked up by the same prefix: the body is re-checked with the whole term, so
+ * truncation costs precision of the index and never an answer.
+ */
+export const CHAT_TERM_MAX_CHARS = 32;
+
+/**
+ * The form a word is stored and looked up in: NFKD, combining marks (Latin accents, Arabic harakat)
+ * and the Arabic tatweel removed, lowercased. Folding only ever **widens** the candidates the index
+ * returns; the message body is re-checked with the term exactly as typed, so the answer is what the
+ * unindexed search answered.
+ */
+export function foldChatText(text: string): string {
+  // Final sigma folds to sigma: JavaScript lowercases a word-final capital sigma to "ς" while a
+  // lowercase prefix someone types carries "σ", and the database's ILIKE equates the two.
+  return text.normalize("NFKD").replace(/[\p{M}\u0640]/gu, "").toLowerCase().replace(/ς/gu, "σ");
+}
+
+/** The distinct folded words of a text, each truncated to {@link CHAT_TERM_MAX_CHARS} characters. */
+export function chatWords(text: string): readonly string[] {
+  const out = new Set<string>();
+  for (const m of foldChatText(text).matchAll(/[\p{L}\p{N}]+/gu)) {
+    const word = [...m[0]].slice(0, CHAT_TERM_MAX_CHARS).join("");
+    if (word !== "") out.add(word);
+  }
+  return [...out];
+}
+
+/** The rows a message's body is indexed by: its distinct words as UTF-8 bytes. */
+export function chatMessageTerms(body: string): readonly Buffer[] {
+  return chatWords(body).map((w) => Buffer.from(w, "utf8"));
+}
+
+/**
+ * The byte range `[lo, hi)` every stored word starting with `prefix` falls in. UTF-8 never contains
+ * the byte 0xFF, so incrementing the last byte of a non-empty encoding never carries.
+ */
+export function chatTermRange(prefix: string): { readonly lo: Buffer; readonly hi: Buffer } {
+  const lo = Buffer.from(prefix, "utf8");
+  const hi = Buffer.from(lo);
+  const last = hi.length - 1;
+  hi[last] = (hi[last] ?? 0) + 1;
+  return { lo, hi };
+}
+
+/**
+ * The word a search is looked up by, or `null` when the term has none the index can answer for.
+ *
+ * If a term occurs in a body, every word of it **after the first** begins at a word boundary of the
+ * body (it follows a separator in the term, so it follows one in the body), so a body word starts
+ * with it. The first word may begin mid-word (`voice` inside `invoice`). So the longest word after
+ * the first is used; a one-word term uses its only word, which finds the word at a word's start and
+ * not inside one — the one narrowing of the indexed search, stated in ADR-0574.
+ */
+export function chatSearchWord(term: string): string | null {
+  const folded = foldChatText(term);
+  const words = [...folded.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => [...m[0]].slice(0, CHAT_TERM_MAX_CHARS).join(""));
+  if (words.length === 0) return null;
+  // A term that starts with a separator puts its first word at a word boundary too.
+  const firstAtBoundary = !/^[\p{L}\p{N}]/u.test(folded);
+  const candidates = words.length > 1 && !firstAtBoundary ? words.slice(1) : words;
+  let best = candidates[0] ?? null;
+  for (const w of candidates) if ([...w].length > [...(best ?? "")].length) best = w;
+  return best;
+}

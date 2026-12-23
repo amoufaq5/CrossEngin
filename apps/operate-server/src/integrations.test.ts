@@ -6,7 +6,9 @@ import { recordEvent, entityEventShapes } from "./integrations-effect.js";
 import {
   canonicalJson,
   checkEndpointUrl,
+  idempotentDeliveryId,
   isForbiddenAddress,
+  messageLanguageOf,
   openIntegrationValue,
   PRODUCED_PLATFORM_EVENTS,
   resolveIntegrationsSecret,
@@ -15,10 +17,18 @@ import {
   teamsMessage,
   type OutboundEvent,
 } from "./integrations-model.js";
-import { membershipEvent } from "./integrations-platform-events.js";
+import {
+  invoiceTenantId,
+  manifestEvent,
+  membershipEvent,
+  stripeInvoiceEvent,
+  subscriptionChangedEvent,
+  tenantStatusEvent,
+} from "./integrations-platform-events.js";
 import { buildIntegrationRoutes, INTEGRATION_ROUTE_REFUSALS } from "./integrations-routes.js";
-import { IntegrationService, PREVIOUS_SIGNATURE_HEADER_NAME } from "./integrations-service.js";
-import type { WebhookDelivery, WebhookEndpoint } from "./integrations-store.js";
+import { IntegrationService, PREVIOUS_SIGNATURE_HEADER_NAME, SWEEP_BATCH, SWEEP_MAX_BATCHES_PER_TENANT } from "./integrations-service.js";
+import type { WebhookClaim, WebhookDelivery, WebhookDeliveryInsert, WebhookDeliveryOutcome, WebhookEndpoint } from "./integrations-store.js";
+import { producedPlatformEventsFor } from "./integrations-wiring.js";
 import { safeLookup, type OutboundRequest, type OutboundResult } from "./integrations-transport.js";
 
 const SECRET = new TextEncoder().encode("integration-test-deployment-secret-0123456789abcdefXYZ");
@@ -172,12 +182,12 @@ describe("the three platform events", () => {
     expect(membershipEvent(m("active"), "transitioned", "x")?.event).toBe("user.activated");
     expect(membershipEvent(m("revoked"), "transitioned", "x")?.event).toBe("user.deactivated");
     expect(membershipEvent(m("revoked"), "granted", "x")).toBeNull();
-    expect(PRODUCED_PLATFORM_EVENTS).toEqual(["user.invited", "user.activated", "user.deactivated"]);
+    expect([...PRODUCED_PLATFORM_EVENTS].filter((e) => e.startsWith("user."))).toEqual(["user.invited", "user.activated", "user.deactivated"]);
   });
 });
 
 describe("Slack and Teams messages", () => {
-  const summary = { title: "Invoice", recordLabel: "INV-<42>&", what: "moved to sent", path: "/e/invoices/inv_1" };
+  const summary = { title: "Invoice", recordLabel: "INV-<42>&", what: "moved to sent", path: "/e/invoices/inv_1", ar: { title: "فاتورة", what: "— انتقل إلى مرسلة" } };
   it("escapes mrkdwn and links back to the console", () => {
     const s = slackMessage(summary, "invoice.sent", "https://app.example.com/");
     const text = JSON.stringify(s);
@@ -368,7 +378,7 @@ describe("the routes", () => {
 
   it("refuses an event no producer makes, a credential naming nobody, and an unrecordable change", async () => {
     const r = routes();
-    expect(await call(r, "admin.integrations.create", { kind: "webhook", url: "https://r.example.com/h", events: ["billing.invoice_paid"] })).toMatchObject({ status: 422, body: { error: "integration_events_invalid" } });
+    expect(await call(r, "admin.integrations.create", { kind: "webhook", url: "https://r.example.com/h", events: ["deployment.succeeded"] })).toMatchObject({ status: 422, body: { error: "integration_events_invalid" } });
     expect(await call(r, "admin.integrations.create", { kind: "webhook", url: "https://r.example.com/h", events: ["invoice.sent"] }, principal(null))).toMatchObject({ status: 403, body: { error: "principal_names_no_person" } });
     const failing = routes(fakeStore(), async () => {
       throw new Error("down");
@@ -393,7 +403,7 @@ describe("fan-out", () => {
       tenantId: T,
       sourceEntity: "Invoice",
       sourceId: "inv_1",
-      summary: { title: "Invoice", recordLabel: "INV-1", what: "moved to sent", path: null },
+      summary: { title: "Invoice", recordLabel: "INV-1", what: "moved to sent", path: null, ar: { title: "فاتورة", what: "— انتقل إلى مرسلة" } },
       data: {},
     };
     const rows = s.rowsFor(e, [endpoint(), endpoint({ endpointId: "whk_slack000", kind: "slack" })]);
@@ -422,5 +432,270 @@ describe("the node sender", () => {
     expect(second).toMatchObject({ kind: "answered", status: 202 });
     const refused = await nodeOutboundSender({ allowLoopback: false })({ url: new URL(`http://localhost:${String(port)}/x`), headers: {}, body: "{}" });
     expect(refused.kind).toBe("refused_address");
+  });
+});
+
+/* ---------------------------------------------------------------- ADR-0574 */
+
+describe("the platform events produced beyond the user events (ADR-0574)", () => {
+  const tenant = {
+    id: T,
+    slug: "acme",
+    name: "Acme Ltd",
+    status: "suspended",
+    tier: "small",
+    region: "eu",
+    schemaName: "t_x",
+    searchLocale: "en",
+    createdAt: "2026-12-21T00:00:00.000Z",
+    updatedAt: "2026-12-21T00:00:00.000Z",
+  } as const;
+  it("is eleven of the eighteen, each a declared WEBHOOK_EVENT", () => {
+    expect(PRODUCED_PLATFORM_EVENTS).toHaveLength(11);
+    expect(new Set(PRODUCED_PLATFORM_EVENTS).size).toBe(11);
+  });
+
+  it("tells a company its own status change, without the operator's note", () => {
+    const suspended = tenantStatusEvent({ tenant, previousStatus: "active" } as never, "2026-12-21T00:00:00.000Z");
+    expect(suspended.event).toBe("tenant.suspended");
+    expect(suspended.tenantId).toBe(T);
+    expect(suspended.data).toEqual({ tenantId: T, slug: "acme", name: "Acme Ltd", status: "suspended", previousStatus: "active" });
+    const archived = tenantStatusEvent({ tenant: { ...tenant, status: "archived" }, previousStatus: "suspended" } as never, "x");
+    expect(archived.event).toBe("tenant.updated");
+    expect(tenantStatusEvent({ tenant: { ...tenant, status: "active" }, previousStatus: "archived" } as never, "x").event).toBe("tenant.updated");
+    expect(archived.summary.ar.title).toBe("مساحة العمل");
+  });
+
+  it("reports a stored and an activated design by id and hash, not the manifest", () => {
+    const record = {
+      id: "11111111-1111-4111-8111-111111111111",
+      tenantId: T,
+      name: "Clinic design",
+      description: "",
+      manifest: { huge: "x".repeat(1000) },
+      manifestHash: "h".repeat(64),
+      status: "draft",
+      source: "ai",
+      providerLabel: null,
+      designedBy: "u1",
+      createdAt: "2026-12-21T00:00:00.000Z",
+      updatedAt: "2026-12-21T00:00:00.000Z",
+      activatedAt: null,
+      reviewStatus: "pending",
+      reviewNotes: null,
+      reviewedAt: null,
+      revisesId: null,
+    } as never;
+    const proposed = manifestEvent(record, "manifest.proposed", "x");
+    expect(proposed.event).toBe("manifest.proposed");
+    expect(JSON.stringify(proposed)).not.toContain("xxxxxxxxxx");
+    expect(manifestEvent(record, "manifest.applied", "x").event).toBe("manifest.applied");
+  });
+
+  it("keys a Stripe-derived event on the Stripe event id, so a retried event names the same delivery", () => {
+    const row = { tenantId: T, planId: "p", status: "active", currentPeriodEnd: null, trialEnd: null, maxRecordsPerEntity: null, features: null, stripeSubscriptionId: "sub_1", stripeCustomerId: "cus_1", lines: null, lapsedAt: null, stripeEventAt: null, aiByok: false } as never;
+    const a = subscriptionChangedEvent(row, "evt_1", "x");
+    expect(a.idempotencyKey).toBe("stripe:evt_1");
+    expect(JSON.stringify(a.data)).not.toContain("cus_1");
+    expect(subscriptionChangedEvent(row, null, "x").idempotencyKey).toBeUndefined();
+    expect(idempotentDeliveryId(T, "whk_abcdefgh", "billing.subscription_changed", "stripe:evt_1")).toMatch(/^whd_[0-9a-f]{32}$/);
+    expect(idempotentDeliveryId(T, "whk_abcdefgh", "billing.subscription_changed", "stripe:evt_1")).toBe(
+      idempotentDeliveryId(T, "whk_abcdefgh", "billing.subscription_changed", "stripe:evt_1"),
+    );
+    expect(idempotentDeliveryId(T, "whk_other000", "billing.subscription_changed", "stripe:evt_1")).not.toBe(
+      idempotentDeliveryId(T, "whk_abcdefgh", "billing.subscription_changed", "stripe:evt_1"),
+    );
+  });
+
+  it("maps Stripe's invoice events, attributed by the subscription metadata, without the hosted link", () => {
+    const keys = ["tenant_id", "erp_tenant_id", "crm_tenant_id"];
+    const evt = (type: string, invoice: Record<string, unknown>) => ({ id: "evt_9", type, created: 1766300000, data: { object: invoice } });
+    const invoice = {
+      id: "in_1",
+      number: "CE-0001",
+      status: "paid",
+      currency: "usd",
+      amount_due: 4900,
+      amount_paid: 4900,
+      hosted_invoice_url: "https://invoice.stripe.com/i/secret",
+      parent: { subscription_details: { subscription: "sub_1", metadata: { tenant_id: T } } },
+    };
+    const paid = stripeInvoiceEvent(evt("invoice.paid", invoice), keys, new Date());
+    expect(paid?.event).toBe("billing.invoice_paid");
+    expect(paid?.tenantId).toBe(T);
+    expect(paid?.data).toMatchObject({ invoiceId: "in_1", number: "CE-0001", amountPaid: 4900, subscriptionId: "sub_1" });
+    expect(JSON.stringify(paid)).not.toContain("invoice.stripe.com");
+    expect(paid?.idempotencyKey).toBe("stripe:evt_9");
+    expect(stripeInvoiceEvent(evt("invoice.payment_failed", invoice), keys, new Date())?.event).toBe("billing.invoice_failed");
+    expect(stripeInvoiceEvent(evt("invoice.finalized", invoice), keys, new Date())?.event).toBe("billing.invoice_issued");
+    expect(stripeInvoiceEvent(evt("invoice.voided", invoice), keys, new Date())).toBeNull();
+    expect(stripeInvoiceEvent(evt("invoice.paid", { ...invoice, parent: null }), keys, new Date())).toBeNull();
+    // The older placement, and two keys naming different companies: nobody is told.
+    expect(invoiceTenantId({ subscription_details: { metadata: { erp_tenant_id: T } } }, keys)).toBe(T);
+    expect(invoiceTenantId({ metadata: { tenant_id: T, crm_tenant_id: "00000000-0000-4000-8000-000000000002" } }, keys)).toBeNull();
+    expect(invoiceTenantId({ metadata: { tenant_id: "not-a-uuid" } }, keys)).toBeNull();
+  });
+
+  it("narrows what a tenant may subscribe to to the surfaces mounted", () => {
+    const none = producedPlatformEventsFor({ tenantConsole: false, designs: false, stripeWebhook: false });
+    expect([...none]).toEqual(["user.invited", "user.activated", "user.deactivated"]);
+    expect(producedPlatformEventsFor({ tenantConsole: true, designs: true, stripeWebhook: true }).size).toBe(11);
+  });
+});
+
+describe("Slack and Teams in the tenant's language (ADR-0574)", () => {
+  const summary = { title: "Invoice", recordLabel: "INV-1", what: "moved to sent", path: "/e/invoices/inv_1", ar: { title: "فاتورة", what: "— انتقل إلى مرسلة" } };
+  it("reads a locale's language, English for anything but Arabic", () => {
+    expect(messageLanguageOf("ar")).toBe("ar");
+    expect(messageLanguageOf("ar-AE")).toBe("ar");
+    expect(messageLanguageOf("en-GB")).toBe("en");
+    expect(messageLanguageOf("fr")).toBe("en");
+    expect(messageLanguageOf(null)).toBe("en");
+  });
+  it("writes the Slack message and its link in Arabic", () => {
+    const text = JSON.stringify(slackMessage(summary, "invoice.sent", "https://app.example.com", "ar"));
+    expect(text).toContain("فاتورة INV-1");
+    expect(text).toContain("افتح في CrossEngin");
+    expect(text).not.toContain("Open in CrossEngin");
+    expect(text).toContain("invoice.sent");
+  });
+  it("lays a Teams card out right to left in Arabic, and keeps English at 1.4", () => {
+    const ar = teamsMessage(summary, "invoice.sent", "https://app.example.com", "ar") as { attachments: { content: Record<string, unknown> }[] };
+    expect(ar.attachments[0]?.content).toMatchObject({ version: "1.5", rtl: true });
+    expect(JSON.stringify(ar)).toContain("افتح في CrossEngin");
+    const en = teamsMessage(summary, "invoice.sent", null) as { attachments: { content: Record<string, unknown> }[] };
+    expect(en.attachments[0]?.content["version"]).toBe("1.4");
+    expect(en.attachments[0]?.content["rtl"]).toBeUndefined();
+  });
+  it("labels a record event in Arabic from the manifest's bundle, falling back to the English words", () => {
+    const withAr = {
+      entities: (manifest as { entities: unknown[] }).entities,
+      i18n: { defaultLocale: "en", translations: { en: {}, ar: { "entity.Invoice.singular": "فاتورة", "value.sent": "مرسلة" } } },
+      workflows: { inv: { kind: "entityLifecycle", entity: "Invoice", stateField: "state" } },
+    } as never;
+    const shapes = entityEventShapes(withAr);
+    const e = recordEvent(
+      { operation: "transition", transitionTo: "sent", entity: "Invoice", tenantId: T, id: "inv_1", before: null, after: { id: "inv_1" }, store: {} as never },
+      shapes.get("Invoice"),
+      "x",
+    );
+    expect(e.summary.ar).toEqual({ title: "فاتورة", what: "— انتقل إلى مرسلة" });
+    const plain = recordEvent(
+      { operation: "create", entity: "Invoice", tenantId: T, id: "inv_1", before: null, after: { id: "inv_1" }, store: {} as never },
+      entityEventShapes(manifest).get("Invoice"),
+      "x",
+    );
+    expect(plain.summary.ar).toEqual({ title: "Invoice", what: "— تم الإنشاء" });
+  });
+  it("reads the tenant's locale only when a Slack or Teams connection is among the subscribers", async () => {
+    let asked = 0;
+    const inserted: WebhookDeliveryInsert[] = [];
+    const make = (endpoints: WebhookEndpoint[]) =>
+      new IntegrationService({
+        store: {
+          subscribers: async () => endpoints,
+          tenantLocale: async () => {
+            asked += 1;
+            return "ar-SA";
+          },
+          enqueue: async (rows: readonly WebhookDeliveryInsert[]) => {
+            inserted.push(...rows);
+            return rows.length;
+          },
+        } as never,
+        secret: SECRET,
+        send: async () => ({ kind: "answered", status: 200, bodySha256: "" }),
+        policy: STRICT,
+        consoleUrl: null,
+      });
+    const e: OutboundEvent = { event: "invoice.sent", occurredAt: "x", tenantId: T, sourceEntity: null, sourceId: null, summary, data: {} };
+    await make([endpoint()]).publish(e, undefined);
+    expect(asked).toBe(0);
+    await make([endpoint({ endpointId: "whk_slack000", kind: "slack" })]).publish(e, undefined);
+    expect(asked).toBe(1);
+    expect(JSON.stringify(inserted[1]?.payload)).toContain("فاتورة");
+  });
+});
+
+describe("delivery in order per endpoint (ADR-0574)", () => {
+  function claim(id: string, endpointId: string, token = "tok1"): WebhookClaim {
+    return { delivery: delivery({ deliveryId: `whd_${id.padStart(32, "0")}`, endpointId }), claimToken: token };
+  }
+  it("gives back a later delivery to an endpoint whose earlier one went back to waiting, unattempted", async () => {
+    const sent: string[] = [];
+    const released: { ids: readonly string[]; token: string }[] = [];
+    const recorded: { id: string; status: string }[] = [];
+    const claims = [claim("1", "whk_aaaaaaaa"), claim("2", "whk_bbbbbbbb"), claim("3", "whk_aaaaaaaa"), claim("4", "whk_bbbbbbbb")];
+    const svc = new IntegrationService({
+      store: {
+        claimDue: async () => claims,
+        endpoint: async (_t: string, id: string) => endpoint({ endpointId: id }),
+        recordOutcome: async (_t: string, id: string, _tok: string, o: WebhookDeliveryOutcome) => {
+          recorded.push({ id, status: o.status });
+          return true;
+        },
+        releaseClaims: async (_t: string, ids: readonly string[], token: string) => {
+          released.push({ ids, token });
+          return ids.length;
+        },
+      } as never,
+      secret: SECRET,
+      send: async (req) => {
+        sent.push(req.url.toString());
+        return req.headers["CrossEngin-Delivery"]?.endsWith("1") === true
+          ? { kind: "answered", status: 503, bodySha256: "" }
+          : { kind: "answered", status: 200, bodySha256: "" };
+      },
+      policy: STRICT,
+      consoleUrl: null,
+      now: () => new Date("2026-12-21T10:00:00.000Z"),
+    });
+    const r = await svc.drainTenant(T);
+    expect(r).toMatchObject({ claimed: 4, retrying: 1, delivered: 2, held: 1 });
+    expect(recorded.map((x) => x.id.slice(-1))).toEqual(["1", "2", "4"]);
+    expect(released).toEqual([{ ids: [`whd_${"3".padStart(32, "0")}`], token: "tok1" }]);
+  });
+  it("lets a failed delivery hold back nothing", async () => {
+    const claims = [claim("1", "whk_aaaaaaaa"), claim("2", "whk_aaaaaaaa")];
+    const svc = new IntegrationService({
+      store: {
+        claimDue: async () => claims,
+        endpoint: async (_t: string, id: string) => endpoint({ endpointId: id }),
+        recordOutcome: async () => true,
+        releaseClaims: async () => 0,
+      } as never,
+      secret: SECRET,
+      send: async (req) =>
+        req.headers["CrossEngin-Delivery"]?.endsWith("1") === true ? { kind: "answered", status: 400, bodySha256: "" } : { kind: "answered", status: 200, bodySha256: "" },
+      policy: STRICT,
+      consoleUrl: null,
+    });
+    expect(await svc.drainTenant(T)).toMatchObject({ failed: 1, delivered: 1, held: 0 });
+  });
+});
+
+describe("the delivery-log retention (ADR-0574)", () => {
+  it("sweeps in batches until one comes back short, and stops at the per-pass ceiling", async () => {
+    const cutoffs: string[] = [];
+    let left = SWEEP_BATCH * 2 + 7;
+    const svc = new IntegrationService({
+      store: {
+        sweepFinished: async (_t: string, cutoff: string, batch: number) => {
+          cutoffs.push(cutoff);
+          const n = Math.min(batch, left);
+          left -= n;
+          return n;
+        },
+      } as never,
+      secret: SECRET,
+      send: async () => ({ kind: "answered", status: 200, bodySha256: "" }),
+      policy: STRICT,
+      consoleUrl: null,
+      now: () => new Date("2026-12-31T00:00:00.000Z"),
+    });
+    expect(await svc.sweepTenant(T, 30)).toEqual({ tenantId: T, deleted: SWEEP_BATCH * 2 + 7, more: false });
+    expect(cutoffs[0]).toBe("2026-12-01T00:00:00.000Z");
+    left = SWEEP_BATCH * (SWEEP_MAX_BATCHES_PER_TENANT + 1);
+    expect(await svc.sweepTenant(T, 30)).toMatchObject({ deleted: SWEEP_BATCH * SWEEP_MAX_BATCHES_PER_TENANT, more: true });
   });
 });
