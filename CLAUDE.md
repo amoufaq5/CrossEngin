@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**90 packages + 3 apps, 161 meta-schema tables, 31,489 tests**, all green, no
+**90 packages + 3 apps, 161 meta-schema tables, 31,728 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (92 of the 93
@@ -17375,6 +17375,57 @@ notices and an applicant's own withdrawal of pool consent, per-company rate limi
 intake, chat search without an index and chat in subject-access exports, webhook ordering and
 retention, and Slack/Teams text in English only.
 
+**Notices by email and text, notification settings, and recruiting notices: four slices merged
+(ADR-0568 – ADR-0571).** Three built in parallel worktrees from `78a59906`, the fourth after the
+first merged.
+
+- **ADR-0568, notices reach people by email and text.** Every notice was `in_app` only.
+  `builtin-notice-content.ts` is one table over the built-in template ids (adding a kind without its
+  entry does not compile) rendering email (subject, plain, escaped HTML) and SMS in English or Arabic
+  from the dispatch's own fields, through the inbox's own parsers. `PostgresNotificationStore` writes
+  the copies in the in-app notice's transaction, only for a channel with a registered sender and a
+  running drain; every kind is copied to email, and only e-invoice rejections and pharmacovigilance
+  deadlines to SMS. Consent is the existing per-recipient eligibility check. From name is
+  `notifications.emailFromName`, else the company name; `notifications.emailReplyTo` is optional;
+  suppressible notices carry `List-Unsubscribe`. Links need `--console-url` (on in the compose). A
+  deployment that already set SES variables starts sending email for every built-in notice on
+  upgrade.
+- **ADR-0569, a person's own notification settings and phone.** `/account/notifications` shows every
+  category × in-app/email/SMS from the server's answer (security alerts and transactional locked),
+  and sets the person's own phone through `GET|PUT /v1/account/phone` (`{phoneE164, expected}`,
+  normalised, conditional on the number on record, audited without the digits). The compose passes
+  `--preference-routes --preference-any-person` (every signed-in person, never a bare api-key or an
+  agent; exclusive with `--preference-role`), closing register P0.3's "blocked on a surface" for
+  that flag. The preference GET answers `configuredChannels`.
+- **ADR-0570, recruiters hear about applications; applicants withdraw consent; per-company limit.**
+  A new application through the careers page is one in-app (and, with ADR-0568, email) notice to
+  `recruiter` holders, naming the opening and never the applicant (the compose grants `recruiter` the
+  inbox). A signed link (HKDF of `CREDENTIAL_PEPPER`, no expiry) and
+  `POST /v1/public/careers/<slug>/consent-withdrawals` anonymise the candidate as the expiry job
+  does, answering the same 202 whatever the token; recruiters can fetch the link and record a
+  withdrawal. 20 submissions a minute per company inside the 60 overall.
+- **ADR-0571, an applicant hears from the company by email.** An audience naming a candidate record,
+  resolved at send time, so no applicant address enters the ledger; an anonymised candidate is
+  `dropped` (`applicant_anonymised`). An acknowledgement with the withdrawal link at intake, interview
+  invitation / new time / cancellation, and a decision (rejected, talent pool, offer) **only when a
+  person acts** — the intake's automatic screening sends none. Recorded in the write's own
+  transaction, English or Arabic, per company behind `recruiting.applicantEmails` (off unless set).
+- Merging added the careers notice to the email table and the channel survey (the two slices ran in
+  parallel), and resolved two conflicts (the sender registry built earlier; the compose's
+  `--read-state-role recruiter` beside the preference flags).
+
+**Verified after the merge**: the full sweep green (build, typecheck and **31,728** tests). Live on
+PG 16 in compose order, the API as `crossengin_app` with the shipped compose `command:` and SES and
+Twilio pointed at a local stand-in, 26 of 26 checks: an `hr_manager` (on no role list) reads and
+changes their own settings, sets a phone (`+971 50 123 4567` stored as `+971501234567`, a national
+number refused), and opts out of system notices by email; an api-key cannot set a phone; an
+application gets the applicant an acknowledgement naming the opening and carrying the withdrawal
+link, the recruiter boss an email with no applicant details, the opted-out recruiter none, and both
+the in-app notice; a duplicate application sends nothing; a person's rejection sends a decision; and
+following the emailed link anonymises the candidate. Open (in the ADRs): no per-user language, no
+code to confirm a phone number, no location field on an interview, applicant messages not in
+subject-access exports, the read-state routes still a role list, and RFC 8058 one-click unsubscribe.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -17398,7 +17449,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 561 records; 482 Accepted, 79 Proposed (the
+title or status change cannot drift. 565 records; 486 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

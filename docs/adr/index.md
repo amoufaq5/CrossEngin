@@ -1,10 +1,10 @@
 # ADR index
 
-561 records. Generated from the ADR files themselves — regenerate rather than
+565 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 482  **Proposed:** 79
+- **Accepted:** 486  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -573,3 +573,7 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0565](0565-a-general-crm-activities-pipeline-board-forecast-and-lead-conversion.md) | A general CRM: activities, a pipeline board, a forecast and lead conversion | — | Accepted | 2026-12-21 |
 | [0566](0566-built-in-team-chat.md) | Built-in team chat, with a discussion on every record | — | Accepted | 2026-12-21 |
 | [0567](0567-outbound-webhooks-slack-and-teams.md) | Outbound webhooks, Slack and Microsoft Teams | — | Accepted | 2026-12-21 |
+| [0568](0568-notices-by-email-and-text.md) | Notices reach people by email and text, not only in the console | — | Accepted | 2026-12-21 |
+| [0569](0569-own-notification-settings-and-phone.md) | A person chooses how they are notified, and can give a phone number | — | Accepted | 2026-12-21 |
+| [0570](0570-recruiters-hear-of-applications-applicants-withdraw-consent.md) | Recruiters hear of applications, applicants can withdraw their consent, and one company cannot crowd out another's careers page | — | Accepted | 2026-12-21 |
+| [0571](0571-an-applicant-hears-from-the-company-by-email.md) | An applicant hears from the company by email | — | Accepted | 2026-12-21 |
