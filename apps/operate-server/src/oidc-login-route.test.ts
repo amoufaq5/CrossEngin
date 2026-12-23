@@ -130,6 +130,7 @@ function context(w: World): OidcLoginRouteContext {
     findUserByEmail: async (email) => w.users.get(email) ?? null,
     findUserById: async (id) => [...w.users.values()].find((u) => u.userId === id) ?? null,
     roleFor: async (tenantId, userId) => w.memberships.get(`${tenantId}:${userId}`) ?? null,
+    platformAuthorityRoles: new Set(["platform_admin"]),
     mint: (o) => ({ token: `minted:${o.userId}:${o.tenantId}:${o.sessionEpoch.toString()}`, expiresAt: "2026-12-12T13:00:00.000Z" }),
     onSuccess: async (userId) => {
       w.stamped.push(userId);
@@ -318,6 +319,8 @@ describe("POST /v1/auth/oidc/callback — refusals", () => {
     ["a suspended user", (w: World) => ({ ...w, users: new Map([["ada@example.test", { userId: USER, status: "suspended", sessionEpoch: 0, email: "ada@example.test" }]]) }), {}, "user_not_active"],
     ["a user with no membership", (w: World) => ({ ...w, memberships: new Map() }), {}, "no_active_membership"],
     ["a role the scope cannot carry", (w: World) => ({ ...w, memberships: new Map([[`${TENANT}:${USER}`, { primaryRole: "hr manager", secondaryRoles: [] }]]) }), {}, "membership_role_unusable"],
+    ["a membership carrying platform authority as its primary role", (w: World) => ({ ...w, memberships: new Map([[`${TENANT}:${USER}`, { primaryRole: "platform_admin", secondaryRoles: [] }]]) }), {}, "platform_authority_not_federated"],
+    ["a membership carrying platform authority as a secondary role", (w: World) => ({ ...w, memberships: new Map([[`${TENANT}:${USER}`, { primaryRole: "erp_admin", secondaryRoles: ["platform_admin"] }]]) }), {}, "platform_authority_not_federated"],
   ] as const)("refuses %s", async (_label, shape, overrides, refusal) => {
     const w = shape(world()) as World;
     w.refusals = [];
@@ -331,6 +334,18 @@ describe("POST /v1/auth/oidc/callback — refusals", () => {
     w.links.set("original-subject", USER);
     expect(await refusalOf(w)).toBe("subject_conflict");
     expect(w.links.get("idp-subject-1")).toBeUndefined();
+  });
+
+  it("refuses platform authority even through a subject linked before, and links nothing new (ADR-0590)", async () => {
+    // A company's identity provider can assert a subject linked earlier as easily as an address, so
+    // the rule holds for a returning subject too, and a refused first sign-in links nothing.
+    const linked = world({ memberships: new Map([[`${TENANT}:${USER}`, { primaryRole: "erp_admin", secondaryRoles: ["platform_admin"] }]]) });
+    linked.links.set("idp-subject-1", USER);
+    expect(await refusalOf(linked)).toBe("platform_authority_not_federated");
+    const fresh = world({ memberships: new Map([[`${TENANT}:${USER}`, { primaryRole: "platform_admin", secondaryRoles: [] }]]) });
+    expect(await refusalOf(fresh)).toBe("platform_authority_not_federated");
+    expect(fresh.links.size).toBe(0);
+    expect(fresh.stamped).toEqual([]);
   });
 
   it("links a subject only after every check admitted the person", async () => {
@@ -371,7 +386,7 @@ describe("POST /v1/auth/oidc/callback — refusals", () => {
       "malformed_request", "state_invalid", "binding_mismatch", "provider_changed", "code_refused",
       "id_token_refused", "email_unverified", "email_domain_not_allowed", "user_unknown",
       "user_not_active", "subject_conflict", "no_active_membership", "membership_role_unusable",
-      "tenant_unknown", "tenant_blocks_access", "provider_absent",
+      "platform_authority_not_federated", "tenant_unknown", "tenant_blocks_access", "provider_absent",
     ];
     expect([...covered].sort()).toEqual([...OIDC_SIGNIN_REFUSALS].sort());
   });

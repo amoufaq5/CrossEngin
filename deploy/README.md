@@ -595,8 +595,11 @@ What is refused, all with one identical 401 so the response says nothing about w
 `email_verified: true`; a domain not in `allowedEmailDomains`; a person with no `meta.users` row or
 no active membership in that tenant (nobody is created by a sign-in); and a provider account that
 asserts an address already linked to a **different** account at the same issuer, because an address
-reassigned at the provider must not hand over the account. An unknown workspace, one with no
-provider, and a deleted one all answer the same 404 at the start.
+reassigned at the provider must not hand over the account. A person whose membership carries a
+platform role (on the shipped stack, `platform_admin`) is refused too, every time: whoever runs the
+company's identity provider could assert the operator's address, so single sign-on confers tenant
+roles only and the operator signs in with their password (ADR-0590, the rule ADR-0589 set for SAML).
+An unknown workspace, one with no provider, and a deleted one all answer the same 404 at the start.
 
 Provider notes, from each one's documentation and **not tested against them here** — the live run
 used a local provider:

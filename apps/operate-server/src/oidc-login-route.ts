@@ -82,6 +82,7 @@ export const OIDC_SIGNIN_REFUSALS = [
   "subject_conflict",
   "no_active_membership",
   "membership_role_unusable",
+  "platform_authority_not_federated",
 ] as const;
 export type OidcSignInRefusal = (typeof OIDC_SIGNIN_REFUSALS)[number];
 
@@ -135,6 +136,12 @@ export interface OidcLoginRouteContext {
   readonly findUserByEmail: (email: string) => Promise<OidcUserRecord | null>;
   readonly findUserById: (userId: string) => Promise<OidcUserRecord | null>;
   readonly roleFor: MembershipRoleResolver;
+  /**
+   * The roles this deployment's flags hand a platform authority (`platformAuthorityRoles`, H-04).
+   * Required: a sign-in vouched for by a company's own identity provider confers tenant authority
+   * only (ADR-0589's SAML rule, applied here by ADR-0590).
+   */
+  readonly platformAuthorityRoles: ReadonlySet<string>;
   readonly mint: (outcome: OidcSignedIn) => MintedToken;
   /**
    * Stamps `last_login_at`. Deliberately not the password login's `recordSuccess`, which also
@@ -303,6 +310,19 @@ async function decideCallback(
     return no(
       "membership_role_unusable",
       `user ${user.userId}'s membership names role ${JSON.stringify(unusable)}, which the scope claim cannot carry`,
+    );
+  }
+  // The identity provider is the company's own: whoever runs it can assert any verified address,
+  // the platform operator's included, so it vouches for tenant authority only (ADR-0589, ADR-0590).
+  // Checked on every sign-in, a linked subject included, and refused rather than stripped: a session
+  // quietly missing roles the membership grants would read as a broken grant. Platform work signs in
+  // with the password.
+  const platformRoles = [roles.primaryRole, ...roles.secondaryRoles].filter((r) => ctx.platformAuthorityRoles.has(r));
+  if (platformRoles.length > 0) {
+    return no(
+      "platform_authority_not_federated",
+      `user ${user.userId}'s membership in tenant ${tenant.tenantId} carries platform authority (${[...new Set(platformRoles)].sort().join(", ")}),` +
+        " which a company's identity provider cannot confer; sign in with the password",
     );
   }
   // Enrolled last, once everything else has admitted the person: a link is a statement that this
