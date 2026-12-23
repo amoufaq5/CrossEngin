@@ -28,6 +28,12 @@ export interface ResolvedRecipient {
   readonly email: string;
   /** `meta.users.phone_e164`; `null` is a user with no phone on record, who no SMS or call can reach. */
   readonly phoneE164: string | null;
+  /**
+   * Whether the person has turned push notifications on in at least one browser in this tenant
+   * (`meta.notification_push_subscriptions`, ADR-0579). Absent is no: only a resolver built with
+   * `pushSubscriptions` reads the table.
+   */
+  readonly pushSubscribed?: boolean;
   readonly displayName: string | null;
   readonly primaryRole: string;
   readonly secondaryRoles: readonly string[];
@@ -57,6 +63,12 @@ export interface RecipientResolverOptions {
    * nobody, which would complete the dispatch with nothing on record about why nothing was sent.
    */
   readonly applicants?: ApplicantAddressSource;
+  /**
+   * Whether to read who has a Web Push subscription (ADR-0579). On only where the Web Push sender is
+   * registered, so a deployment that never configured push never reads a table it may not have
+   * applied yet — the recipient query is on every notice's path.
+   */
+  readonly pushSubscriptions?: boolean;
 }
 
 export const DEFAULT_ADMIN_ROLES: readonly string[] = [
@@ -142,6 +154,7 @@ function rowToRecipient(row: Record<string, unknown>): ResolvedRecipient | null 
     userId,
     email,
     phoneE164: phoneOf(row["phone_e164"]),
+    ...(row["push_subscribed"] === true ? { pushSubscribed: true } : {}),
     displayName: typeof displayName === "string" ? displayName : null,
     primaryRole: typeof primaryRole === "string" ? primaryRole : "",
     secondaryRoles: toStringArray(row["secondary_roles"]),
@@ -240,6 +253,7 @@ export class PostgresRecipientResolver {
   private readonly schema: string;
   private readonly adminRoles: readonly string[];
   private readonly applicants: ApplicantAddressSource | undefined;
+  private readonly pushSubscriptions: boolean;
 
   constructor(conn: PgConnection, opts: RecipientResolverOptions = {}) {
     const schema = opts.schema ?? "meta";
@@ -250,6 +264,11 @@ export class PostgresRecipientResolver {
     this.schema = schema;
     this.adminRoles = opts.adminRoles ?? DEFAULT_ADMIN_ROLES;
     this.applicants = opts.applicants;
+    this.pushSubscriptions = opts.pushSubscriptions === true;
+  }
+
+  private get pushSubscriptionsTable(): string {
+    return `${this.schema}.notification_push_subscriptions`;
   }
 
   private get membershipTable(): string {
@@ -314,8 +333,14 @@ export class PostgresRecipientResolver {
       params.push(plan.userId);
       conditions.push(`m.user_id = $${params.length}::uuid`);
     }
+    // Whether the person has a Web Push subscription here (ADR-0579), as one EXISTS beside the row
+    // rather than a second query per recipient; the subscription table is tenant-isolated like the
+    // membership it is joined to, so the same tenant context answers both.
+    const push = this.pushSubscriptions
+      ? `, EXISTS (SELECT 1 FROM ${this.pushSubscriptionsTable} p WHERE p.tenant_id = m.tenant_id AND p.user_id = m.user_id) AS push_subscribed`
+      : "";
     const sql =
-      `SELECT ${RECIPIENT_COLUMNS} FROM ${this.membershipTable} m` +
+      `SELECT ${RECIPIENT_COLUMNS}${push} FROM ${this.membershipTable} m` +
       ` JOIN ${this.usersTable} u ON u.id = m.user_id` +
       ` WHERE ${conditions.join(" AND ")}` +
       " ORDER BY u.email, m.user_id";

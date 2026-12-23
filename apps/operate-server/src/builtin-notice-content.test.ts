@@ -206,7 +206,7 @@ describe("the built-in notice kinds", () => {
     const applicant = BUILTIN_NOTICE_TEMPLATE_IDS.filter((id) => BUILTIN_NOTICE_KINDS[id].reader.kind === "applicant").sort();
     expect(applicant).toEqual(Object.values(APPLICANT_NOTICE_TEMPLATES).sort());
     for (const id of applicant) {
-      expect(BUILTIN_NOTICE_KINDS[id].copies).toEqual({ email: false, sms: false });
+      expect(BUILTIN_NOTICE_KINDS[id].copies).toEqual({ email: false, sms: false, push_mobile: false });
       expect(BUILTIN_NOTICE_KINDS[id].producer).toBe("careers_applicant");
     }
   });
@@ -311,8 +311,14 @@ describe("builtinNoticeContent", () => {
   it("falls through for a template it does not know, and declines a channel it does not render", async () => {
     const tenant = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { templateId: "tenant.welcome", channel: "email" });
     expect(await source(tenant)).toBeNull();
+    const voice = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { channel: "voice_call" });
+    expect(await source(voice)).toEqual({ kind: "not_rendered", reason: "channel_not_rendered_here" });
+    // A push copy renders as the fixed notice (ADR-0579), never the mention's own text.
     const push = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { channel: "push_mobile" });
-    expect(await source(push)).toEqual({ kind: "not_rendered", reason: "channel_not_rendered_here" });
+    const pushed = await source(push);
+    expect(pushed?.kind).toBe("rendered");
+    expect(pushed?.kind === "rendered" ? pushed.content.body : "").toBe("You have a new notification in CrossEngin.");
+    expect(pushed?.kind === "rendered" ? pushed.content.push?.openPath : null).toMatch(/^\/chat/);
     const combined = builtinFirst(source, async () => ({ kind: "not_rendered", reason: "no_approved_template" }));
     expect(await combined(tenant)).toEqual({ kind: "not_rendered", reason: "no_approved_template" });
   });

@@ -14381,6 +14381,53 @@ export const META_CHAT_MESSAGES: TableDefinition = {
 
 // ── Team chat ── end ─────────────────────────────────────────────────────────────────────────────────
 
+// ── Web Push (ADR-0579) ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Each browser a person turned push notifications on in, per tenant: the `PushSubscription` the
+ * browser handed over (its push service endpoint, its P-256 public key and its 16-byte authentication
+ * secret). Not sealed: every subscription is made with this deployment's VAPID public key, so a push
+ * service accepts a message for it only under a JWT signed with the matching private key, which lives
+ * in the environment and never here. One endpoint per tenant — a browser shared by two people in turn
+ * follows whoever turned notifications on in it last.
+ */
+export const META_NOTIFICATION_PUSH_SUBSCRIPTIONS: TableDefinition = {
+  schema: "meta",
+  name: "notification_push_subscriptions",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      /** The person's own device, so it goes when they do (ADR-0335's `USER_OWNED_FK`). */
+      name: "user_id",
+      type: "UUID",
+      notNull: true,
+      references: USER_OWNED_FK,
+    },
+    { name: "endpoint", type: "TEXT", notNull: true, check: "char_length(endpoint) BETWEEN 1 AND 2048" },
+    { name: "p256dh", type: "TEXT", notNull: true, check: "p256dh ~ '^[A-Za-z0-9_-]{87}$'" },
+    { name: "auth_secret", type: "TEXT", notNull: true, check: "auth_secret ~ '^[A-Za-z0-9_-]{22}$'" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["id"],
+  uniqueConstraints: [
+    { name: "notification_push_subscriptions_tenant_endpoint_key", columns: ["tenant_id", "endpoint"] },
+  ],
+  indexes: [
+    { name: "idx_notification_push_subscriptions_person", columns: ["tenant_id", "user_id"] },
+    { name: "idx_notification_push_subscriptions_user", columns: ["user_id"] },
+  ],
+  rls: {
+    enabled: true,
+    policies: [
+      { name: "notification_push_subscriptions_tenant_isolation", using: TENANT_ISOLATION_USING },
+    ],
+  },
+};
+
+// ── Web Push ── end ─────────────────────────────────────────────────────────────────────────────────
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -14543,6 +14590,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_CHAT_CHANNELS,
   META_CHAT_MEMBERS,
   META_CHAT_MESSAGES,
+  META_NOTIFICATION_PUSH_SUBSCRIPTIONS,
 ];
 
 /**

@@ -90,6 +90,7 @@ export type PrincipalReadiness = (typeof PRINCIPAL_READINESS)[number];
 export const LIVE_USER_FK_WRITERS: readonly string[] = Object.freeze([
   "notification_digests",
   "notification_preferences",
+  "notification_push_subscriptions",
   "notification_read_states",
   "notification_read_watermarks",
   "tenant_oidc_subjects",

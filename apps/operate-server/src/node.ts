@@ -345,7 +345,7 @@ import {
 import { DeliveryScheduler } from "./delivery-scheduler.js";
 import { PostgresDeliveryStore } from "./delivery-store.js";
 import { PostgresRecipientResolver } from "./recipient-resolver.js";
-import { buildSenderRegistryFromEnv } from "./delivery-senders-env.js";
+import { buildSenderRegistryFromEnv, deliverableChannels } from "./delivery-senders-env.js";
 import {
   formatNotificationChannelSurvey,
   surveyNotificationChannels,
@@ -650,6 +650,12 @@ import {
   describeSelfGrant,
 } from "./preference-routes.js";
 import { buildAccountPhoneRoutes } from "./account-phone-routes.js";
+import { buildPushSubscriptionRoutes } from "./push-subscription-routes.js";
+import { PostgresPushSubscriptionStore } from "./push-subscription-store.js";
+import { WebPushClient } from "@crossengin/notification-providers";
+import { noticeLanguageOf } from "./builtin-notice-content.js";
+import { fanOutWebPush } from "./web-push-sender.js";
+import { webPushPayload } from "./web-push-notice.js";
 import { PostgresNotificationPreferenceStore } from "./preference-store.js";
 import { buildFlagRoutes, formatFlagSurface } from "./flag-routes.js";
 import {
@@ -2440,9 +2446,25 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // nothing is queued that can only be retried and dropped, or sent weeks late (ADR-0568). One
   // policy, passed to every notification store that records a producer's notice; the digest
   // assembler's store gets none, since a digest summary re-emits a channel already chosen.
-  const senderWiring = buildSenderRegistryFromEnv();
+  // Web Push (ADR-0579) keeps each person's browser subscriptions in Postgres; the sender reads them
+  // per push and removes the ones a push service calls gone. Built on any Postgres store, so the
+  // device routes can say "not configured" rather than not exist when the VAPID key is unset.
+  const pushSubscriptionStore =
+    conn !== undefined
+      ? new PostgresPushSubscriptionStore(conn, {
+          ...schemaOpt,
+          onUnreadable: (row) =>
+            console.error(`[web-push] a push subscription row could not be read and was not sent to: ${row.detail}`),
+        })
+      : undefined;
+  const senderWiring = buildSenderRegistryFromEnv(process.env, {
+    ...(pushSubscriptionStore !== undefined ? { webPushSubscriptions: pushSubscriptionStore } : {}),
+    onPushRemoveFailed: (err) =>
+      console.error("[web-push] a subscription its push service called gone could not be removed", err),
+  });
   const noticeCopies = buildChannelCopyPlanner({
-    registeredChannels: senderWiring.registry.channels(),
+    // `push_mobile` only under the Web Push sender: an FCM sender has no device-token table (ADR-0579).
+    registeredChannels: deliverableChannels(senderWiring.registry),
     drainMounted: options.notificationDrainMs !== null && conn !== undefined,
     // A copy is written in the tenant's own language where the platform has its notices in it.
     localeFor: async (tenantId) => (await settingsStore.get(tenantId)).defaults?.locale ?? null,
@@ -4720,6 +4742,62 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           },
         }),
       );
+      // Notifications on this device (ADR-0579), on the same page and under the same grant. Turning a
+      // browser on is recorded before it lands and turning one off after; the endpoint, which
+      // identifies one browser, is not in the row — only the push service it is on.
+      if (pushSubscriptionStore !== undefined) {
+        const webPush = senderWiring.report.webPush;
+        const pushUsers = new PostgresUserStore(conn, userStoreOptions);
+        const pushStore = pushSubscriptionStore;
+        const testClient = webPush !== null ? new WebPushClient({ keys: webPush.keys, subject: webPush.subject }) : null;
+        extraRouteList.push(
+          ...buildPushSubscriptionRoutes({
+            store: pushStore,
+            principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+            allowedRoles: selfGrant,
+            applicationServerKey: webPush?.keys.publicKey ?? null,
+            allowLoopbackEndpoints: webPush?.allowLoopbackEndpoints ?? false,
+            userStatus: async (userId) => (await pushUsers.getById(userId))?.status ?? null,
+            audit: async (event): Promise<void> => {
+              await requireEmitter("--preference-routes").emit(
+                auditEntry({
+                  id: randomUUID(),
+                  tenantId: event.tenantId,
+                  occurredAt: event.at,
+                  operation: event.operation,
+                  entity: "User",
+                  entityId: event.userId,
+                  actor: auditActor({ userId: event.userId }),
+                  after: { roles: event.roles, pushService: event.pushService },
+                }),
+              );
+            },
+            testSend:
+              webPush !== null && testClient !== null
+                ? async (tenantId, userId, locale) => {
+                    const subscriptions = await pushStore.listFor(tenantId, userId);
+                    const fan = await fanOutWebPush(
+                      {
+                        transport: testClient,
+                        subscriptions: pushStore,
+                        allowLoopbackEndpoints: webPush.allowLoopbackEndpoints,
+                      },
+                      tenantId,
+                      subscriptions,
+                      webPushPayload(noticeLanguageOf(locale) ?? "en", "/account/notifications"),
+                      "normal",
+                    );
+                    return {
+                      devices: subscriptions.length,
+                      delivered: fan.delivered,
+                      gone: fan.gone,
+                      failed: fan.retryable + fan.rejected,
+                    };
+                  }
+                : null,
+          }),
+        );
+      }
       if (options.preferenceAdminRoles.length === 0) {
         // Not a refusal — the self-service surface is the point and works without it — but worth one
         // line, because a deployment expecting support staff to fix somebody's preferences gets a
@@ -6159,6 +6237,20 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   for (const skipped of senderWiring.report.skipped) {
     console.warn(`[notify] ${skipped}`);
   }
+  // ADR-0579: say either way whether a push can reach the installed console, because the device
+  // toggle on the notification settings page is the only other place that answers it.
+  const webPushConfig = senderWiring.report.webPush;
+  console.info(
+    webPushConfig !== null
+      ? `[web-push] push notifications to the console: configured (VAPID subject ${webPushConfig.subject},` +
+          ` public key ${webPushConfig.keys.publicKey.slice(0, 12)}…); a browser turns them on under` +
+          " Account → Notification settings" +
+          (webPushConfig.allowLoopbackEndpoints
+            ? "; loopback push endpoints are admitted (WEB_PUSH_ALLOW_LOOPBACK, development only)"
+            : "")
+      : "[web-push] push notifications to the console: not configured (set WEB_PUSH_VAPID_PRIVATE_KEY and" +
+          " WEB_PUSH_VAPID_SUBJECT to turn them on)",
+  );
   // The same two conjuncts the scheduler is built from below, spelled out here rather than hoisted
   // into a `deliveryEnabled` boolean so the interval narrows to a number in this branch.
   if (options.notificationDrainMs !== null && conn !== undefined) {
@@ -7692,7 +7784,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   }
   for (const { level, line } of formatNotificationChannelSurvey(
     surveyNotificationChannels({
-      registeredChannels: senderWiring.registry.channels(),
+      registeredChannels: deliverableChannels(senderWiring.registry),
       // The producers that originate a dispatch: the design-review notifier, wired inside
       // `options.designReview && conn !== undefined` and only when the notification store exists,
       // and ADR-0500's two notices, exactly when their scheduler was built with them. The digest
@@ -8229,6 +8321,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         resolver: new PostgresRecipientResolver(conn, {
           ...schemaOpt,
           adminRoles: options.notificationAdminRoles,
+          // Who has a browser subscribed to push (ADR-0579), read only where Web Push is registered.
+          pushSubscriptions: senderWiring.report.webPush !== null,
           // An applicant's address, read now from the tenant's own served store (ADR-0571) — never
           // from the ledger, so a candidate anonymised since their message was queued has none.
           applicants: async (tenantId, candidateId) => {

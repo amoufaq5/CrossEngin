@@ -29,11 +29,16 @@ import type { DispatchInput } from "./notification-store.js";
  */
 
 /** The channels a built-in notice may be copied to. */
-export const NOTICE_COPY_CHANNELS = ["email", "sms"] as const satisfies readonly NotificationChannel[];
+export const NOTICE_COPY_CHANNELS = ["email", "sms", "push_mobile"] as const satisfies readonly NotificationChannel[];
 export type NoticeCopyChannel = (typeof NOTICE_COPY_CHANNELS)[number];
 
 export interface ChannelCopyPolicyOptions {
-  /** The channels with a registered sender (`SenderRegistry.channels()`). */
+  /**
+   * The channels with a registered sender that can reach a recipient (`deliverableChannels` in
+   * `delivery-senders-env.ts`): every registered channel, except that `push_mobile` counts only when
+   * its sender is Web Push (ADR-0579) — an FCM sender has no device-token table to address, so a push
+   * copy written for it could only be recorded unaddressable.
+   */
   readonly registeredChannels: readonly NotificationChannel[];
   /** Whether a delivery drain runs in this process (`--notification-drain-ms`). */
   readonly drainMounted: boolean;

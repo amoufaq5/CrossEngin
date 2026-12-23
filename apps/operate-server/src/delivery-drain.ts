@@ -179,9 +179,9 @@ export const DEFAULT_DRAIN_BATCH_SIZE = 25;
  * It answered the e-mail address for every channel but `in_app` and `push_mobile`, so an SMS or a
  * voice call was handed an e-mail address as its destination, and push was handed a user id —
  * which FCM refuses, and which ADR-0310's sender refuses before FCM sees it. A phone channel now
- * reads `meta.users.phone_e164`; push answers `null` because **no table in this platform holds a
- * device registration token**, so there is nothing a push could be addressed to until one exists;
- * a webhook is addressed to an endpoint and not to a person, so a person-audience has none.
+ * reads `meta.users.phone_e164`; push answers the user id only for a person with at least one Web
+ * Push subscription (ADR-0579), and the Web Push sender resolves that to their browsers; a webhook is
+ * addressed to an endpoint and not to a person, so a person-audience has none.
  */
 export function addressFor(
   channel: NotificationChannel,
@@ -202,6 +202,10 @@ export function addressFor(
     case "voice_call":
       return recipient.phoneE164;
     case "push_mobile":
+      // A person, not a device (ADR-0579): the Web Push sender fans out to every browser they turned
+      // notifications on in, so the attempt is one per person like every other channel's. A person
+      // with no subscription has no push address, and is recorded unaddressable rather than handed on.
+      return recipient.pushSubscribed === true ? recipient.userId : null;
     case "webhook":
       return null;
   }
