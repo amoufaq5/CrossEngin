@@ -336,8 +336,9 @@ describe("the erasable set is derived, the retention set is named", () => {
     // and messages are the company's own conversations, erased with it. 137 since ADR-0577's received supplier e-invoices (statutorily retained), ADR-0574's chat search words, ADR-0579's push subscriptions, ADR-0575's SCIM, ADR-0578's saved reports and ADR-0576's SAML; the SCIM
     // connection and provisioning links, the report definitions, and SAML sign-in's provider,
     // subject links and issued requests all go with the tenant.
-    expect(tenantScoped).toHaveLength(137);
-    expect(partition.erasable).toHaveLength(137 - RETAINED_SHARED_TABLES.length);
+    // 140 since ADR-0582's saved-report schedules, runs and deliveries, the company's own and erased with it.
+    expect(tenantScoped).toHaveLength(140);
+    expect(partition.erasable).toHaveLength(140 - RETAINED_SHARED_TABLES.length);
     expect(partition.retained).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 

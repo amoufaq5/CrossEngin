@@ -1,0 +1,554 @@
+import { randomUUID } from "node:crypto";
+
+import type { ResolvedPrincipal } from "@crossengin/api-gateway";
+
+import {
+  buildReportDeliveredDispatch,
+  buildReportRunRefusedDispatch,
+  type NoticeRecorder,
+} from "./automation-notices.js";
+import type { ReportBuilderRunner } from "./report-builder-routes.js";
+import type { SavedReport, SavedReportStorePort } from "./report-builder-store.js";
+import {
+  REPORT_DELIVERY_MAX_BYTES,
+  boundedDetail,
+  distinctRecipients,
+  nextRunAfter,
+  type ReportDeliverySkipReason,
+  type ReportRunTrigger,
+} from "./report-schedule-model.js";
+import type { ReportRun, ReportSchedule, ReportScheduleStorePort } from "./report-schedule-store.js";
+
+/**
+ * Running a saved report on its schedule (ADR-0582).
+ *
+ * ## Whose authority a run carries
+ *
+ * A run is the **owner's**. It is run first as the owner, with the roles the owner's membership holds
+ * at the moment it runs — not the ones they held when they set the schedule — and if the owner is
+ * suspended, has left the company, may no longer list the entity, or the report no longer plans for
+ * them, the run is **refused**: it is recorded, the owner is told, and nothing is sent to anyone. A
+ * schedule cannot outlive the authority of the person who made it.
+ *
+ * ## What each recipient receives
+ *
+ * Each recipient gets **their own** result, computed in the same run under **their own** current
+ * roles — never the owner's rows and columns. The owner's view is the owner's: handing it to a
+ * colleague would let a schedule widen what that colleague may read, which sharing a report never
+ * does (ADR-0578). So a recipient who may not read a column does not get it, a recipient whose row
+ * policies filter the entity gets their filtered rows, and a recipient who may no longer see the report
+ * at all is skipped and recorded. The cost is one full run per recipient, which is why a schedule sends
+ * to at most `REPORT_SCHEDULE_MAX_RECIPIENTS` people.
+ *
+ * A delivery is a snapshot as of the run. When its recipient opens it later, the routes check again
+ * that they may still see the report and that every column it shows is one they may still read; a
+ * narrower access since the run refuses the snapshot rather than showing it.
+ */
+
+/** A person's standing in a company at this moment: active with their roles, or why not. */
+export type PersonStanding =
+  | {
+      readonly kind: "active";
+      readonly primaryRole: string;
+      readonly secondaryRoles: readonly string[];
+      /** The person's own language (`meta.users.preferred_locale`), or null. */
+      readonly locale: string | null;
+    }
+  | { readonly kind: "user_not_active" }
+  | { readonly kind: "not_member" };
+
+export interface ReportPerson {
+  readonly userId: string;
+  readonly displayName: string | null;
+  readonly email: string;
+  readonly primaryRole: string;
+  readonly secondaryRoles: readonly string[];
+}
+
+export interface ReportPeoplePort {
+  standing(tenantId: string, userId: string): Promise<PersonStanding>;
+  /** The company's active people, at most `limit`. */
+  activeMembers(tenantId: string, limit: number): Promise<readonly ReportPerson[]>;
+}
+
+/** The in-process principal a run reads as: a person, with the roles they hold now. */
+export function personPrincipal(
+  tenantId: string,
+  userId: string,
+  standing: Extract<PersonStanding, { kind: "active" }>,
+  now: Date,
+): ResolvedPrincipal {
+  return {
+    principalId: userId,
+    tenantId,
+    principalKind: "user",
+    // In-process: no credential crossed the wire for this principal, which `anonymous` records.
+    authScheme: "anonymous",
+    grantedScopes: [standing.primaryRole, ...standing.secondaryRoles.filter((r) => r !== standing.primaryRole)],
+    mfaProofAgeSeconds: null,
+    resolvedAt: now.toISOString(),
+  };
+}
+
+export type ReportRunnerResolution =
+  | { readonly kind: "runner"; readonly runner: ReportBuilderRunner }
+  | { readonly kind: "unavailable"; readonly reason: string };
+
+export const REPORT_RUN_AUDIT_OPERATIONS = ["report.run_started", "report.run_finished", "report.schedule_changed"] as const;
+export type ReportRunAuditOperation = (typeof REPORT_RUN_AUDIT_OPERATIONS)[number];
+
+export interface ReportRunAuditEvent {
+  readonly operation: ReportRunAuditOperation;
+  readonly tenantId: string;
+  readonly reportId: string;
+  readonly runId: string | null;
+  /** The person who acted; null for a scheduled run, which the system starts on the owner's behalf. */
+  readonly personId: string | null;
+  readonly after: Readonly<Record<string, unknown>>;
+  readonly at: string;
+}
+
+export interface ReportScheduleRunnerDeps {
+  readonly reports: SavedReportStorePort;
+  readonly schedules: ReportScheduleStorePort;
+  readonly people: ReportPeoplePort;
+  readonly runnerFor: (tenantId: string) => Promise<ReportRunnerResolution>;
+  readonly notices: NoticeRecorder;
+  /** Written before a run starts and after it ends; a run whose start cannot be recorded does not start. */
+  readonly audit: (event: ReportRunAuditEvent) => Promise<void>;
+  readonly retentionDays: number;
+  /** The manifest's default language, for a person who set none. */
+  readonly defaultLocale: string;
+  readonly now?: () => Date;
+  readonly newId?: () => string;
+}
+
+export interface ReportRunOutcome {
+  readonly kind: "ran";
+  readonly runId: string;
+  readonly status: "delivered" | "refused" | "failed";
+  readonly code: string | null;
+  readonly delivered: number;
+  readonly skipped: number;
+}
+
+export type ReportRunBeginOutcome =
+  | ReportRunOutcome
+  | { readonly kind: "already_running" }
+  | { readonly kind: "report_gone" }
+  | { readonly kind: "audit_unavailable" };
+
+function addDays(at: Date, days: number): string {
+  return new Date(at.getTime() + days * 86_400_000).toISOString();
+}
+
+/**
+ * One run of one report: the owner's run, then each recipient's, each delivery recorded and each
+ * recorded result announced. Never throws for a refusal; a throw from the stores is recorded as a
+ * failed run (when the run row exists) and rethrown for the caller's log.
+ */
+export async function runSavedReport(
+  deps: ReportScheduleRunnerDeps,
+  input: {
+    readonly tenantId: string;
+    readonly reportId: string;
+    readonly trigger: ReportRunTrigger;
+    readonly scheduledFor: string;
+    readonly requestedBy: string | null;
+    /** The schedule's recipients as they were read; a manual run reads the stored schedule. */
+    readonly recipients: readonly string[];
+  },
+): Promise<ReportRunBeginOutcome> {
+  const now = deps.now ?? ((): Date => new Date());
+  const newId = deps.newId ?? randomUUID;
+  const { tenantId, reportId } = input;
+  const report = await deps.reports.get(tenantId, reportId);
+  if (report === null) return { kind: "report_gone" };
+  const runId = newId();
+  const begun = await deps.schedules.beginRun(tenantId, {
+    id: runId,
+    reportId,
+    trigger: input.trigger,
+    scheduledFor: input.scheduledFor,
+    ownerId: report.ownerId,
+    requestedBy: input.requestedBy,
+  });
+  if (begun.kind === "already_running") return { kind: "already_running" };
+
+  const finish = async (
+    status: "delivered" | "refused" | "failed",
+    code: string | null,
+    detail: string | null,
+    delivered: number,
+    skipped: number,
+  ): Promise<ReportRunOutcome> => {
+    await deps.schedules.finishRun(tenantId, runId, {
+      status,
+      refusalCode: code,
+      refusalDetail: detail === null ? null : boundedDetail(detail),
+      recipientsDelivered: delivered,
+      recipientsSkipped: skipped,
+    });
+    if (status !== "delivered" && code !== null && isUserId(report.ownerId)) {
+      await deps.notices.record(
+        buildReportRunRefusedDispatch(tenantId, { reportId, runId, ownerId: report.ownerId, code }, now().toISOString()),
+      );
+    }
+    await deps.audit({
+      operation: "report.run_finished",
+      tenantId,
+      reportId,
+      runId,
+      personId: input.requestedBy,
+      after: { status, code, recipientsDelivered: delivered, recipientsSkipped: skipped, ownerId: report.ownerId, trigger: input.trigger },
+      at: now().toISOString(),
+    });
+    return { kind: "ran", runId, status, code, delivered, skipped };
+  };
+
+  try {
+    await deps.audit({
+      operation: "report.run_started",
+      tenantId,
+      reportId,
+      runId,
+      personId: input.requestedBy,
+      after: { ownerId: report.ownerId, trigger: input.trigger, scheduledFor: input.scheduledFor },
+      at: now().toISOString(),
+    });
+  } catch {
+    // A run that leaves no record of starting does not run (ADR-0313's ordering).
+    await deps.schedules.finishRun(tenantId, runId, {
+      status: "failed",
+      refusalCode: "report_run_failed",
+      refusalDetail: "the run's start could not be recorded in the audit trail, so it did not run",
+      recipientsDelivered: 0,
+      recipientsSkipped: 0,
+    });
+    return { kind: "audit_unavailable" };
+  }
+
+  try {
+    const resolved = await deps.runnerFor(tenantId);
+    if (resolved.kind === "unavailable") {
+      return await finish("failed", "report_gateway_unavailable", resolved.reason, 0, 0);
+    }
+    const runner = resolved.runner;
+    const ownerStanding = await deps.people.standing(tenantId, report.ownerId);
+    if (ownerStanding.kind !== "active") {
+      return await finish(
+        "refused",
+        ownerStanding.kind === "user_not_active" ? "report_owner_not_active" : "report_owner_not_member",
+        ownerStanding.kind === "user_not_active" ? "the owner's account is suspended or retired" : "the owner holds no active membership here",
+        0,
+        0,
+      );
+    }
+    const ownerRun = await runner.runForDelivery(
+      personPrincipal(tenantId, report.ownerId, ownerStanding, now()),
+      report,
+      requestIdFor(runId, 0),
+      ownerStanding.locale ?? deps.defaultLocale,
+    );
+    if (ownerRun.kind === "unavailable") return await finish("failed", "report_gateway_unavailable", ownerRun.detail, 0, 0);
+    if (ownerRun.kind === "refused") return await finish("refused", ownerRun.code, ownerRun.detail, 0, 0);
+
+    let delivered = 0;
+    let skipped = 0;
+    const deliver = async (
+      recipientId: string,
+      locale: string,
+      result: Extract<Awaited<ReturnType<ReportBuilderRunner["runForDelivery"]>>, { kind: "ran" }>,
+    ): Promise<void> => {
+      const id = newId();
+      const tooLarge = Buffer.byteLength(result.csv, "utf8") > REPORT_DELIVERY_MAX_BYTES;
+      await deps.schedules.recordDelivery(tenantId, {
+        id,
+        runId,
+        reportId,
+        recipientId,
+        status: tooLarge ? "too_large" : "delivered",
+        skipReason: null,
+        csvBody: tooLarge ? null : result.csv,
+        rowsTotal: result.rowsTotal,
+        truncated: result.truncated,
+        columnsShown: result.shownKeys,
+        columnsWithheld: result.withheldKeys,
+        locale,
+        expiresAt: addDays(now(), deps.retentionDays),
+      });
+      delivered += 1;
+      if (isUserId(recipientId)) {
+        await deps.notices.record(
+          buildReportDeliveredDispatch(
+            tenantId,
+            { reportId, deliveryId: id, recipientId, state: tooLarge ? "too_large" : "delivered" },
+            now().toISOString(),
+          ),
+        );
+      }
+    };
+    const skip = async (recipientId: string, reason: ReportDeliverySkipReason, locale: string): Promise<void> => {
+      await deps.schedules.recordDelivery(tenantId, {
+        id: newId(),
+        runId,
+        reportId,
+        recipientId,
+        status: "skipped",
+        skipReason: reason,
+        csvBody: null,
+        rowsTotal: null,
+        truncated: false,
+        columnsShown: [],
+        columnsWithheld: [],
+        locale,
+        expiresAt: addDays(now(), deps.retentionDays),
+      });
+      skipped += 1;
+    };
+
+    await deliver(report.ownerId, ownerStanding.locale ?? deps.defaultLocale, ownerRun);
+    let n = 0;
+    for (const recipientId of distinctRecipients(input.recipients, report.ownerId)) {
+      n += 1;
+      const standing = await deps.people.standing(tenantId, recipientId);
+      if (standing.kind !== "active") {
+        await skip(recipientId, "recipient_not_active", deps.defaultLocale);
+        continue;
+      }
+      const locale = standing.locale ?? deps.defaultLocale;
+      const principal = personPrincipal(tenantId, recipientId, standing, now());
+      if (runner.canView(principal, report) !== true) {
+        await skip(recipientId, "recipient_cannot_view", locale);
+        continue;
+      }
+      const result = await runner.runForDelivery(principal, report, requestIdFor(runId, n), locale);
+      if (result.kind !== "ran") {
+        await skip(recipientId, result.kind === "refused" && result.code === "report_not_found" ? "recipient_cannot_view" : "recipient_plan_refused", locale);
+        continue;
+      }
+      await deliver(recipientId, locale, result);
+    }
+    return await finish("delivered", null, null, delivered, skipped);
+  } catch (err) {
+    await deps.schedules
+      .finishRun(tenantId, runId, {
+        status: "failed",
+        refusalCode: "report_run_failed",
+        refusalDetail: boundedDetail(err instanceof Error ? err.message : "the run failed"),
+        recipientsDelivered: 0,
+        recipientsSkipped: 0,
+      })
+      .catch(() => undefined);
+    throw err;
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isUserId(id: string): boolean {
+  return UUID.test(id);
+}
+
+function requestIdFor(runId: string, n: number): string {
+  return `req_report_${runId.replace(/-/g, "").slice(0, 16)}_${n.toString()}`;
+}
+
+/** Who may receive a report on a schedule now: an active person, other than its owner, who may see it. */
+export async function ineligibleRecipients(
+  deps: Pick<ReportScheduleRunnerDeps, "people"> & { readonly now?: () => Date },
+  runner: ReportBuilderRunner,
+  tenantId: string,
+  report: SavedReport,
+  recipients: readonly string[],
+): Promise<readonly string[]> {
+  const now = deps.now ?? ((): Date => new Date());
+  const out: string[] = [];
+  for (const id of distinctRecipients(recipients, report.ownerId)) {
+    const standing = await deps.people.standing(tenantId, id);
+    if (standing.kind !== "active" || runner.canView(personPrincipal(tenantId, id, standing, now()), report) !== true) out.push(id);
+  }
+  return out;
+}
+
+// ── The scheduler ────────────────────────────────────────────────────────────────────────────────
+
+export const REPORT_SCHEDULE_TICK_MS = 60_000;
+/** Due schedules started per tenant per tick; the rest start on the next tick. */
+export const REPORT_SCHEDULE_BATCH = 20;
+/** How often a tenant's expired deliveries are swept, at most. */
+export const REPORT_SWEEP_EVERY_MS = 60 * 60 * 1000;
+
+export interface ReportScheduleSchedulerOptions {
+  readonly deps: ReportScheduleRunnerDeps;
+  readonly tenants: { activeTenantIds(): Promise<readonly string[]> };
+  readonly intervalMs?: number;
+  readonly onRun?: (event: { readonly tenantId: string; readonly reportId: string; readonly outcome: ReportRunBeginOutcome }) => void;
+  readonly onSweep?: (event: { readonly tenantId: string; readonly removed: number }) => void;
+  /** Required: a scheduler that fails in silence is a report nobody receives and nobody is told about. */
+  readonly onError: (err: unknown, where: { readonly tenantId: string | null; readonly reportId: string | null }) => void;
+}
+
+/**
+ * Starts each due schedule's run. One tick at a time and one run after another within it, so a slow
+ * report cannot stack ticks. Across replicas a due slot is **claimed** before it runs: the claim moves
+ * `next_run_at` on in an `UPDATE` that re-asserts the value read, so exactly one replica's claim lands,
+ * and the run's own one-running-row index stops a manual run and a scheduled one overlapping.
+ *
+ * A slot missed while no replica ran — a restart across the due time — runs once when the scheduler
+ * next ticks, and the schedule moves to its next future slot: a report is not sent once per missed day.
+ */
+export class ReportScheduleScheduler {
+  private handle: ReturnType<typeof setInterval> | null = null;
+  private inFlight = false;
+  private readonly lastSweep = new Map<string, number>();
+
+  constructor(private readonly opts: ReportScheduleSchedulerOptions) {}
+
+  start(): void {
+    if (this.handle !== null) return;
+    this.handle = setInterval(() => void this.tick(), this.opts.intervalMs ?? REPORT_SCHEDULE_TICK_MS);
+    (this.handle as { unref?: () => void }).unref?.();
+  }
+
+  stop(): void {
+    if (this.handle === null) return;
+    clearInterval(this.handle);
+    this.handle = null;
+  }
+
+  async tick(): Promise<void> {
+    if (this.inFlight) return;
+    this.inFlight = true;
+    try {
+      let tenantIds: readonly string[];
+      try {
+        tenantIds = await this.opts.tenants.activeTenantIds();
+      } catch (err) {
+        this.opts.onError(err, { tenantId: null, reportId: null });
+        return;
+      }
+      for (const tenantId of tenantIds) {
+        try {
+          await this.tickTenant(tenantId);
+        } catch (err) {
+          this.opts.onError(err, { tenantId, reportId: null });
+        }
+      }
+    } finally {
+      this.inFlight = false;
+    }
+  }
+
+  private async tickTenant(tenantId: string): Promise<void> {
+    const deps = this.opts.deps;
+    const now = (deps.now ?? ((): Date => new Date()))();
+    const last = this.lastSweep.get(tenantId);
+    if (last === undefined || now.getTime() - last >= REPORT_SWEEP_EVERY_MS) {
+      this.lastSweep.set(tenantId, now.getTime());
+      const removed = await deps.schedules.sweep(tenantId, now.toISOString(), deps.retentionDays);
+      if (removed > 0) this.opts.onSweep?.({ tenantId, removed });
+    }
+    const due = await deps.schedules.due(tenantId, now.toISOString(), REPORT_SCHEDULE_BATCH);
+    for (const schedule of due) {
+      try {
+        await this.runDue(tenantId, schedule, now);
+      } catch (err) {
+        this.opts.onError(err, { tenantId, reportId: schedule.reportId });
+      }
+    }
+  }
+
+  private async runDue(tenantId: string, schedule: ReportSchedule, now: Date): Promise<void> {
+    const seen = schedule.nextRunAt;
+    if (seen === null) return;
+    const next = nextRunAfter(schedule.rule, now);
+    const claimed = await this.opts.deps.schedules.claim(tenantId, schedule.id, seen, next === null ? null : next.toISOString(), now.toISOString());
+    if (!claimed) return;
+    const outcome = await runSavedReport(this.opts.deps, {
+      tenantId,
+      reportId: schedule.reportId,
+      trigger: "schedule",
+      scheduledFor: seen,
+      requestedBy: null,
+      recipients: schedule.recipients,
+    });
+    this.opts.onRun?.({ tenantId, reportId: schedule.reportId, outcome });
+  }
+}
+
+/** A run as the console lists it. */
+export function runView(run: ReportRun): Record<string, unknown> {
+  return {
+    id: run.id,
+    trigger: run.trigger,
+    scheduledFor: run.scheduledFor,
+    status: run.status,
+    code: run.refusalCode,
+    detail: run.refusalDetail,
+    recipientsDelivered: run.recipientsDelivered,
+    recipientsSkipped: run.recipientsSkipped,
+    startedAt: run.startedAt,
+    finishedAt: run.finishedAt,
+  };
+}
+
+/** The reads a people directory needs, which `PostgresUserStore` answers with no SQL of its own here. */
+export interface ReportPeopleSource {
+  getById(id: string): Promise<{ readonly id: string; readonly email: string; readonly displayName: string | null; readonly status: string } | null>;
+  membershipFor(
+    tenantId: string,
+    userId: string,
+  ): Promise<{ readonly status: string; readonly primaryRole: string; readonly secondaryRoles: readonly string[] } | null>;
+  membershipsForTenant(
+    tenantId: string,
+    query: { readonly status?: "active"; readonly limit?: number; readonly cursor?: string },
+  ): Promise<{
+    readonly data: readonly { readonly userId: string; readonly primaryRole: string; readonly secondaryRoles: readonly string[] }[];
+    readonly nextCursor: string | null;
+  }>;
+  preferredLocaleOf(id: string): Promise<string | null | undefined>;
+}
+
+/**
+ * A person's standing, read every time a run needs it: their user's status, their membership here
+ * and its roles, and their language. Not cached, so a role taken away is honoured by the next run.
+ */
+export class ReportPeopleDirectory implements ReportPeoplePort {
+  constructor(private readonly source: ReportPeopleSource) {}
+
+  async standing(tenantId: string, userId: string): Promise<PersonStanding> {
+    if (!isUserId(userId)) return { kind: "not_member" };
+    const user = await this.source.getById(userId);
+    if (user === null) return { kind: "not_member" };
+    if (user.status !== "active") return { kind: "user_not_active" };
+    const membership = await this.source.membershipFor(tenantId, userId);
+    if (membership === null || membership.status !== "active") return { kind: "not_member" };
+    const locale = await this.source.preferredLocaleOf(userId);
+    return {
+      kind: "active",
+      primaryRole: membership.primaryRole,
+      secondaryRoles: membership.secondaryRoles,
+      locale: typeof locale === "string" ? locale : null,
+    };
+  }
+
+  async activeMembers(tenantId: string, limit: number): Promise<readonly ReportPerson[]> {
+    const out: ReportPerson[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: Awaited<ReturnType<ReportPeopleSource["membershipsForTenant"]>> = await this.source.membershipsForTenant(tenantId, {
+        status: "active",
+        limit: 200,
+        ...(cursor !== null ? { cursor } : {}),
+      });
+      for (const m of page.data) {
+        if (out.length >= limit) return out;
+        const user = await this.source.getById(m.userId);
+        if (user === null || user.status !== "active") continue;
+        out.push({ userId: m.userId, displayName: user.displayName, email: user.email, primaryRole: m.primaryRole, secondaryRoles: m.secondaryRoles });
+      }
+      cursor = page.nextCursor;
+    } while (cursor !== null && out.length < limit);
+    return out;
+  }
+}

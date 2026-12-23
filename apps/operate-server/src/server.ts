@@ -34,8 +34,9 @@ import { buildCrmRoutes, crmRoutesWired } from "./crm-routes.js";
 import { buildRecruitingRoutes, type RecruitingCareersWiring } from "./recruiting-routes.js";
 import { buildEinvoiceRoutes, type EinvoiceRoutesWiring } from "./einvoice-routes.js";
 import { buildTeamChatRoutes, type ChatNoticeSink } from "./team-chat-routes.js";
-import { buildReportBuilderRoutes, type ReportBuilderGatewayFacts } from "./report-builder-routes.js";
+import { buildReportBuilder, type ReportBuilderGatewayFacts, type ReportBuilderRunner } from "./report-builder-routes.js";
 import type { SavedReportStorePort } from "./report-builder-store.js";
+import { buildReportScheduleRoutes, type ReportScheduleRoutesWiring } from "./report-schedule-routes.js";
 import type { TeamChatStorePort } from "./team-chat-store.js";
 import { buildOperationDispatcher, type OperationDispatcher } from "./operation-dispatch.js";
 import {
@@ -231,6 +232,8 @@ export interface OperateHttpServerOptions {
    * operations and a dispatcher over its decorated handlers. Built by `buildOperateHttpServer`.
    */
   readonly agentFacts?: AgentProposalGatewayFacts;
+  /** This gateway's report engine (ADR-0582), for scheduled runs. Built by `buildOperateHttpServer`. */
+  readonly reportBuilderRunner?: ReportBuilderRunner;
 }
 
 // The registry's entry (ADR-0473's review): this spelled `/problems/method-not-allowed`, the one 405
@@ -261,6 +264,7 @@ export class OperateHttpServer {
   constructor(opts: OperateHttpServerOptions) {
     this.gateway = opts.gateway;
     this.agentFactsValue = opts.agentFacts ?? null;
+    this.reportBuilderRunnerValue = opts.reportBuilderRunner ?? null;
     this.webhookRoute = opts.webhookRoute ?? null;
     this.regionGuard = opts.regionGuard ?? null;
     this.scheme = opts.defaultScheme ?? "http";
@@ -283,6 +287,15 @@ export class OperateHttpServer {
   }
 
   private readonly agentFactsValue: AgentProposalGatewayFacts | null;
+  private readonly reportBuilderRunnerValue: ReportBuilderRunner | null;
+
+  /**
+   * This gateway's saved-report engine (ADR-0582), for the reason `agentFacts` is exposed: a scheduled
+   * run for a tenant serving its own activated manifest plans and reads through that tenant's gateway.
+   */
+  get reportBuilderRunner(): ReportBuilderRunner | null {
+    return this.reportBuilderRunnerValue;
+  }
 
   /**
    * This gateway's facts for agent proposals and runs (ADR-0502), for the same reason as
@@ -539,6 +552,8 @@ function problem(status: number, type: string, title: string, detail: string): R
 /** What `--report-builder` hands each gateway (ADR-0578): the company's saved-report catalog. */
 export interface ReportBuilderServerWiring {
   readonly store: SavedReportStorePort;
+  /** Scheduled runs (ADR-0582): the routes that set a schedule, run it now and open a delivery. */
+  readonly schedules?: ReportScheduleRoutesWiring;
 }
 
 /** What `--team-chat` hands each gateway (ADR-0566). */
@@ -1047,9 +1062,9 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
   // The report builder (ADR-0578), reading this gateway's list handlers and redaction registry through
   // a cell filled once the gateway exists, for the proposal routes' reason.
   const reportFactsCell: { value: ReportBuilderGatewayFacts | null } = { value: null };
-  const reportBuilderRoutes =
+  const reportBuilderBuilt =
     options.reportBuilder !== undefined
-      ? buildReportBuilderRoutes(
+      ? buildReportBuilder(
           {
             store: options.reportBuilder.store,
             manifest: options.manifest,
@@ -1058,7 +1073,18 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
           },
           () => reportFactsCell.value,
         )
-      : [];
+      : null;
+  // Scheduled runs of saved reports (ADR-0582), over this gateway's own report engine, so a tenant
+  // serving its own activated manifest schedules and opens reports against that manifest.
+  const reportBuilderRoutes =
+    reportBuilderBuilt === null
+      ? []
+      : [
+          ...reportBuilderBuilt.routes,
+          ...(options.reportBuilder?.schedules !== undefined
+            ? buildReportScheduleRoutes(options.reportBuilder.schedules, reportBuilderBuilt.runner)
+            : []),
+        ];
   // Recruiting (ADR-0564) ── begin: an override and a hire are several writes as the caller, so they
   // dispatch into this gateway's handlers through the same cell the bank routes read.
   const recruitingRoutes = recruitingWired(options.manifest)
@@ -1240,6 +1266,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     ...(options.onExecution !== undefined ? { onExecution: options.onExecution } : {}),
     ...(options.preAuthLimiter !== undefined ? { preAuthLimiter: options.preAuthLimiter } : {}),
     agentFacts,
+    ...(reportBuilderBuilt !== null ? { reportBuilderRunner: reportBuilderBuilt.runner } : {}),
   });
   return { httpServer, gateway };
 }

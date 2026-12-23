@@ -1,3 +1,9 @@
+import {
+  DEFAULT_REPORT_RUN_RETENTION_DAYS,
+  MAX_REPORT_RUN_RETENTION_DAYS,
+  MIN_REPORT_RUN_RETENTION_DAYS,
+  isReportRunRetentionDaysInRange,
+} from "./report-schedule-model.js";
 import { DOCUMENT_EXTRACTION_VENDOR_FLAG } from "./ai-document-extraction.js";
 import {
   isUnusualEntriesScanHoursInRange,
@@ -597,6 +603,15 @@ export interface ServeOptions {
    * each viewer. Needs a Postgres store.
    */
   readonly reportBuilder: boolean;
+  /**
+   * Runs saved reports on their schedules (ADR-0582): each due schedule runs as its owner and sends
+   * each recipient a result computed under the recipient's own access. Needs --report-builder.
+   */
+  readonly reportSchedules: boolean;
+  /** Days a scheduled report's delivery is kept before it is swept (ADR-0582). */
+  readonly reportRunRetentionDays: number;
+  /** How often the report scheduler looks for due schedules, in ms; null is once a minute (ADR-0582). */
+  readonly reportScheduleTickMs: number | null;
   /** Hours an agent's proposal waits for a person before it expires (ADR-0502). */
   readonly agentProposalTtlHours: number;
   /** Path to a marketplace pack-catalog JSON ({packs:[...]}) — enables the /v1/admin/packs routes (needs pg). */
@@ -1183,6 +1198,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let scim = false;
   const scimAdminRoles: string[] = [];
   let reportBuilder = false;
+  let reportSchedules = false;
+  let reportRunRetentionDays: number | null = null;
+  let reportScheduleTickMs: number | null = null;
   let agentProposalTtlHours = 168;
   let tenantStatusGateFlag: "on" | "off" | null = null;
   let tenantStatusTtlMs: number | null = null;
@@ -1881,6 +1899,26 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--report-builder") {
       reportBuilder = true;
+    } else if (arg === "--report-schedules") {
+      reportSchedules = true;
+    } else if (arg === "--report-run-retention-days" || arg.startsWith("--report-run-retention-days=")) {
+      const raw = takeValue(arg, next, "--report-run-retention-days");
+      const n = Number(raw);
+      if (!isReportRunRetentionDaysInRange(n)) {
+        throw new CliUsageError(
+          `--report-run-retention-days must be an integer between ${MIN_REPORT_RUN_RETENTION_DAYS.toString()} and ${MAX_REPORT_RUN_RETENTION_DAYS.toString()}, got '${raw}'`,
+        );
+      }
+      reportRunRetentionDays = n;
+      i += consumed();
+    } else if (arg === "--report-schedule-tick-ms" || arg.startsWith("--report-schedule-tick-ms=")) {
+      const raw = takeValue(arg, next, "--report-schedule-tick-ms");
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1000 || n > 3_600_000) {
+        throw new CliUsageError(`--report-schedule-tick-ms must be an integer between 1000 and 3600000, got '${raw}'`);
+      }
+      reportScheduleTickMs = n;
+      i += consumed();
     } else if (arg === "--agent-proposal-ttl-hours" || arg.startsWith("--agent-proposal-ttl-hours=")) {
       const raw = takeValue(arg, next, "--agent-proposal-ttl-hours");
       const n = Number(raw);
@@ -2730,6 +2768,15 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     throw new CliUsageError(
       "--report-builder requires --store pg or pg-columns: saved reports are kept in meta.saved_reports",
     );
+  }
+  if (reportSchedules && !reportBuilder) {
+    throw new CliUsageError("--report-schedules does nothing without --report-builder: it runs saved reports");
+  }
+  if (reportScheduleTickMs !== null && !reportSchedules) {
+    throw new CliUsageError("--report-schedule-tick-ms does nothing without --report-schedules");
+  }
+  if (reportRunRetentionDays !== null && !reportSchedules) {
+    throw new CliUsageError("--report-run-retention-days does nothing without --report-schedules");
   }
   if (teamChat && store === "memory") {
     throw new CliUsageError(
@@ -3776,6 +3823,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     scim,
     scimAdminRoles,
     reportBuilder,
+    reportSchedules,
+    reportRunRetentionDays: reportRunRetentionDays ?? DEFAULT_REPORT_RUN_RETENTION_DAYS,
+    reportScheduleTickMs,
     agentProposalTtlHours,
     tenantStatusGate,
     tenantStatusGateSource,
@@ -4806,6 +4856,14 @@ Options:
                        viewer, through the viewer's own grants: a field they may not read is withheld
                        and named, and a report cannot filter, group or sort by it. Needs --store
                        pg|pg-columns
+  --report-schedules   Run saved reports on their schedules (ADR-0582): daily, weekly or monthly at a
+                       local time in a time zone. Each run is its owner's, with the owner's roles at the
+                       moment it runs — an owner who lost access gets a refused run and a notice, and
+                       nothing is sent — and each recipient gets a result computed under their own
+                       access, kept as a CSV and announced in their inbox. Needs --report-builder
+  --report-run-retention-days <n>  Days a scheduled report's result is kept (1-365; default 30)
+  --report-schedule-tick-ms <n>  How often due schedules are looked for (1000-3600000 ms; default
+                       60000). A slot is a minute, so a shorter tick only runs a due report sooner
   --agent-proposal-ttl-hours <n>  Hours an agent's proposal waits for a person before it expires
                        (1-720; default 168)
   --tenant-status-gate  Enforce meta.tenants.status on EVERY request: a suspended, archived or

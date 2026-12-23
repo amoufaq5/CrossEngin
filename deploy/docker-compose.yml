@@ -786,6 +786,14 @@ services:
       # field redaction, it writes nothing but its own catalog table, and it does no background work.
       # Remove this line and /v1/report-builder answers 404 and the console hides the builder.
       - --report-builder
+      # Saved reports on a schedule (ADR-0582): an owner may have a report run daily, weekly or
+      # monthly and sent to people who can already see it. Each run is the owner's, with the owner's
+      # roles as they are when it runs, and each recipient's copy is computed under that recipient's
+      # own roles, so a schedule never shows anyone more than they could see themselves. Results are
+      # in-app notices (and email copies where email is configured) delivered by the drain below,
+      # and stored results are deleted after 30 days. Remove this line and a schedule runs only when
+      # its owner presses Run now.
+      - --report-schedules
       # The public careers pages and their application intake (ADR-0564). Mounting the routes
       # publishes nothing: each workspace's page stays dark until an administrator ticks "Publish
       # the careers page" under Recruiting, and an unknown or unpublished company answers the same

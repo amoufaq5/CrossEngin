@@ -2052,6 +2052,20 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "report_catalog_full": e("Your company keeps as many saved reports as it may.", "Delete a report nobody uses, then save again."),
   "report_sharing_invalid": e("The report's sharing is not complete: choose at least one role, and only roles this system has.", "Choose the roles again, or share it another way."),
   "report_person_required": e("Only a signed-in person can keep a saved report.", "Sign in as yourself and save it again."),
+  // ── scheduled reports (ADR-0582) ──
+  "report_schedule_not_found": e("This report has no schedule.", "Set a schedule first."),
+  "report_schedule_version_conflict": e("Someone changed this report's schedule after you opened it.", "Reload the page, then make your change again."),
+  "report_schedule_recipient_ineligible": e(
+    "A person you chose cannot receive this report: they are not active here, or the report's sharing does not let them see it.",
+    "Remove them, or share the report with them first.",
+  ),
+  "report_run_already_running": e("This report is already running.", "Wait a moment, then look at its run history."),
+  "report_delivery_not_found": e("There is no such scheduled result for you. It may have expired or the report was deleted.", "Open the report and run it yourself."),
+  "report_delivery_access_narrowed": e(
+    "Your access has narrowed since this result was produced, so it shows something you may no longer read.",
+    "Run the report yourself to see what you may read now.",
+  ),
+  "report_audit_unavailable": e("The change could not be recorded in the audit trail, so it was not made.", "Try again in a moment. If it keeps happening, tell your administrator."),
   // ── recruiting (ADR-0564) ──
   "careers_application_too_large": e(
     "The application is larger than the careers page accepts.",

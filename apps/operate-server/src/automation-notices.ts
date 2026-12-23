@@ -32,6 +32,8 @@ export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
   pvDeadline: "automation.pv_deadline",
   lotBalanceDrift: "automation.lot_balance_drift",
   activityDue: "automation.activity_due",
+  reportDelivered: "automation.report_delivered",
+  reportRunRefused: "automation.report_run_refused",
 } as const);
 
 export type AutomationNoticeTemplate =
@@ -397,6 +399,68 @@ function bandWords(band: string): string {
   return band === "quoted" ? "a quoted plan" : `the ${band.slice(1)}-user band`;
 }
 
+/**
+ * A scheduled saved report's result for one person (ADR-0582). The correlation id carries the report,
+ * the delivery and whether its result was kept — ids and a state, never the report's name, which is
+ * free text a person typed. The inbox links to the report page, which opens the delivery only for its
+ * recipient and only while they may still read the report.
+ */
+export const REPORT_DELIVERY_NOTICE_STATES = ["delivered", "too_large"] as const;
+export type ReportDeliveryNoticeState = (typeof REPORT_DELIVERY_NOTICE_STATES)[number];
+
+export function buildReportDeliveredDispatch(
+  tenantId: string,
+  notice: { readonly reportId: string; readonly deliveryId: string; readonly recipientId: string; readonly state: ReportDeliveryNoticeState },
+  now: string,
+): DispatchInput {
+  if (!RUN_ID.test(notice.reportId) || !RUN_ID.test(notice.deliveryId) || !RUN_ID.test(notice.recipientId)) {
+    throw new Error("a report delivery notice needs the report's, the delivery's and the recipient's ids");
+  }
+  return baseDispatch({
+    tenantId,
+    templateId: AUTOMATION_NOTICE_TEMPLATES.reportDelivered,
+    idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.reportDelivered}:${notice.deliveryId}`,
+    correlationId: `${notice.reportId}:${notice.deliveryId}:${notice.state}`,
+    audience: { kind: "specific_user", userId: notice.recipientId },
+    priority: "normal",
+    queuedAt: now,
+  });
+}
+
+/** A scheduled run its owner's authority did not carry, or that failed: told to the owner only. */
+export function buildReportRunRefusedDispatch(
+  tenantId: string,
+  notice: { readonly reportId: string; readonly runId: string; readonly ownerId: string; readonly code: string },
+  now: string,
+): DispatchInput {
+  if (!RUN_ID.test(notice.reportId) || !RUN_ID.test(notice.runId) || !RUN_ID.test(notice.ownerId)) {
+    throw new Error("a report run notice needs the report's, the run's and the owner's ids");
+  }
+  return baseDispatch({
+    tenantId,
+    templateId: AUTOMATION_NOTICE_TEMPLATES.reportRunRefused,
+    idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.reportRunRefused}:${notice.runId}`,
+    correlationId: `${notice.reportId}:${notice.runId}:${displayableFailureCode(notice.code)}`,
+    audience: { kind: "specific_user", userId: notice.ownerId },
+    priority: "high",
+    queuedAt: now,
+  });
+}
+
+/** What the owner is told about each way a scheduled run can stop; any other code is a plan refusal. */
+export const REPORT_RUN_REFUSAL_SENTENCES: Readonly<Record<string, string>> = Object.freeze({
+  report_owner_not_active:
+    "Your scheduled report did not run because your account is not active. Nothing was sent to anyone.",
+  report_owner_not_member:
+    "Your scheduled report did not run because you no longer have an active membership in this company. Nothing was sent to anyone.",
+  report_entity_not_listable:
+    "Your scheduled report did not run because your roles no longer let you list the records it reports on. Nothing was sent to anyone.",
+  report_gateway_unavailable:
+    "Your scheduled report did not run because the server could not serve this company's system at the time. It runs again at its next scheduled time.",
+  report_run_failed:
+    "Your scheduled report did not run because of an error on the server's side. It runs again at its next scheduled time.",
+});
+
 // ── What a reader is shown ────────────────────────────────────────────────────────────────────────
 
 export interface AutomationNoticeContent {
@@ -566,6 +630,38 @@ export function automationNoticeContent(
           detail: `An activity you own is due today (${dueOn}). Open it to log the outcome when it is done.`,
           href,
         };
+  }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.reportDelivered) {
+    if (parts.length !== 3) return null;
+    const [reportId, deliveryId, state] = parts as [string, string, string];
+    if (!RUN_ID.test(reportId) || !RUN_ID.test(deliveryId) || !(REPORT_DELIVERY_NOTICE_STATES as readonly string[]).includes(state)) {
+      return null;
+    }
+    const href = `/reports/builder/${reportId}?delivery=${deliveryId}`;
+    return state === "too_large"
+      ? {
+          title: "A scheduled report ran, and its result is too large to keep",
+          detail: "A saved report you receive on a schedule ran, and its result was larger than a delivery keeps. Open the report to run it yourself.",
+          href,
+        }
+      : {
+          title: "A scheduled report is ready",
+          detail:
+            "A saved report you receive on a schedule has run. Open it to see the result as your own access allowed when it ran; it is kept for a limited time.",
+          href,
+        };
+  }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.reportRunRefused) {
+    if (parts.length !== 3) return null;
+    const [reportId, runId, code] = parts as [string, string, string];
+    if (!RUN_ID.test(reportId) || !RUN_ID.test(runId) || !CODE.test(code)) return null;
+    return {
+      title: "Your scheduled report did not run",
+      detail:
+        REPORT_RUN_REFUSAL_SENTENCES[code] ??
+        `Your scheduled report did not run because it no longer runs for you ("${code}"). Open it to see why and edit it. Nothing was sent to anyone.`,
+      href: `/reports/builder/${reportId}`,
+    };
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift) {
     if (parts.length !== 2) return null;
