@@ -456,9 +456,25 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     // definition's JSON shape, named for the same reason.
     const savedReportChecks = unclassified.filter((d) => d.table === "meta.saved_reports");
     expect(savedReportChecks.map((d) => d.column).sort()).toEqual(["definition", "description", "name", "owner_id", "updated_by"]);
+    // ADR-0582's schedules, runs and deliveries: text bounds on the zone, the actors and the stored
+    // result, the recipient cap and the body's size, named for the same reason.
+    const reportScheduleChecks = unclassified.filter((d) => d.table.startsWith("meta.saved_report_"));
+    expect(reportScheduleChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
+      "meta.saved_report_deliveries.csv_body",
+      "meta.saved_report_deliveries.locale",
+      "meta.saved_report_deliveries.recipient_id",
+      "meta.saved_report_runs.owner_id",
+      "meta.saved_report_runs.refusal_detail",
+      "meta.saved_report_runs.requested_by",
+      "meta.saved_report_schedules.created_by",
+      "meta.saved_report_schedules.recipients",
+      "meta.saved_report_schedules.time_zone",
+      "meta.saved_report_schedules.updated_by",
+    ]);
     expect(
       unclassified.length -
         savedReportChecks.length -
+        reportScheduleChecks.length -
         integrationChecks.length -
         chatChecks.length -
         scimChecks.length -

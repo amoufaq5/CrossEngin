@@ -254,6 +254,11 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
       { kind: "vocabulary", file: `${SERVER}/report-builder-model.ts`, constant: "REPORT_PLAN_REFUSALS", take: "members" },
     ],
   },
+  // ADR-0582: a saved report's schedule, its runs and a person's delivery answer through `refuse`.
+  [`${SERVER}/report-schedule-routes.ts::error`]: {
+    occurrences: 1,
+    sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/report-schedule-routes.ts`] }],
+  },
   [`${SERVER}/crm-routes.ts::error`]: {
     occurrences: 1,
     sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/crm-routes.ts`] }],

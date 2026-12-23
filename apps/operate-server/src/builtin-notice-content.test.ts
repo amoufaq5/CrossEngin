@@ -9,6 +9,8 @@ import {
   buildJobFailureDispatch,
   buildLotBalanceDriftDispatches,
   buildPvDeadlineDispatches,
+  buildReportDeliveredDispatch,
+  buildReportRunRefusedDispatch,
   buildUnusualEntriesDispatch,
 } from "./automation-notices.js";
 import {
@@ -42,6 +44,8 @@ import {
 } from "./applicant-notices.js";
 import { CHAT_MENTION_TEMPLATE, buildMentionDispatch } from "./team-chat-model.js";
 
+const REPORT = "33333333-3333-4333-8333-333333333333";
+const DELIVERY = "44444444-4444-4444-8444-444444444444";
 const TENANT = "11111111-1111-4111-8111-111111111111";
 const USER = "22222222-2222-4222-8222-222222222222";
 const RUN = "33333333-3333-4333-8333-333333333333";
@@ -117,6 +121,16 @@ function samples(): Record<string, DispatchInput> {
     [AUTOMATION_NOTICE_TEMPLATES.activityDue]: buildActivityDueDispatch(
       TENANT,
       { stage: "overdue", activityId: "act_1", dueAt: "2026-12-20T10:00:00.000Z", ownerUserId: USER },
+      NOW,
+    ),
+    [AUTOMATION_NOTICE_TEMPLATES.reportDelivered]: buildReportDeliveredDispatch(
+      TENANT,
+      { reportId: REPORT, deliveryId: DELIVERY, recipientId: USER, state: "delivered" },
+      NOW,
+    ),
+    [AUTOMATION_NOTICE_TEMPLATES.reportRunRefused]: buildReportRunRefusedDispatch(
+      TENANT,
+      { reportId: REPORT, runId: DELIVERY, ownerId: USER, code: "report_owner_not_member" },
       NOW,
     ),
     [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: buildApplicationReceivedDispatches(

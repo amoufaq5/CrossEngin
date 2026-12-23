@@ -10,6 +10,7 @@ import { use, useEffect, useMemo, useState, type ReactElement, type ReactNode } 
 
 import { aggregateLabel, fieldLabel, ReportResultView } from "@/components/ReportResultView";
 import { RefusalNotice } from "@/components/RefusalNotice";
+import { ReportSchedulePanel } from "@/components/ReportSchedulePanel";
 import { Topbar } from "@/components/Topbar";
 import { backArrow, currentLocale, tr } from "@/lib/i18n";
 import {
@@ -258,6 +259,7 @@ export default function ReportBuilderPage({ params }: { params: Promise<{ id: st
           </div>
         )}
         {result !== null && <ReportResultView schema={schema} result={result} />}
+        {saved !== null && <ReportSchedulePanel reportId={saved.id} />}
         {!isNew && saved === null && failure === null && <p className="text-sm text-ink-muted">{tr("common.loading")}</p>}
       </div>
     </>

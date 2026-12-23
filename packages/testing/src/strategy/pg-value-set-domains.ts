@@ -755,6 +755,11 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
   { table: "chat_members", column: "role", link: "mirrors", ref: "@crossengin/operate-server:CHAT_MEMBER_ROLES" },
   // The report builder (ADR-0578).
   { table: "saved_reports", column: "sharing", link: "mirrors", ref: "@crossengin/operate-server:SAVED_REPORT_SHARINGS" },
+  // ADR-0582: a saved report's schedule, its runs and each person's delivery.
+  { table: "saved_report_schedules", column: "frequency", link: "mirrors", ref: "@crossengin/operate-server:REPORT_SCHEDULE_FREQUENCIES" },
+  { table: "saved_report_runs", column: "trigger", link: "mirrors", ref: "@crossengin/operate-server:REPORT_RUN_TRIGGERS" },
+  { table: "saved_report_runs", column: "status", link: "mirrors", ref: "@crossengin/operate-server:REPORT_RUN_STATUSES" },
+  { table: "saved_report_deliveries", column: "status", link: "mirrors", ref: "@crossengin/operate-server:REPORT_DELIVERY_STATUSES" },
   {
     table: "tenant_industry_packs",
     column: "status",

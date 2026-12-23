@@ -206,10 +206,69 @@ function blankToNull(value: string | null | undefined): string | null {
   return value === undefined || value === null || value.trim() === "" ? null : value.trim();
 }
 
+/**
+ * What a run of a saved report left for one person (ADR-0582): its result as a CSV body, written in
+ * their language, and the columns it shows and withheld — or the refusal that stopped it.
+ */
+export type ReportDeliveryRun =
+  | {
+      readonly kind: "ran";
+      readonly csv: string;
+      readonly rowsTotal: number;
+      readonly truncated: boolean;
+      readonly shownKeys: readonly string[];
+      readonly withheldKeys: readonly string[];
+    }
+  | { readonly kind: "refused"; readonly status: number; readonly code: string; readonly detail: string }
+  | { readonly kind: "unavailable"; readonly detail: string };
+
+/** Which columns a report shows a person now, or why it does not run for them now. */
+export type ReportShownNow =
+  | { readonly kind: "shown"; readonly keys: ReadonlySet<string> }
+  | { readonly kind: "refused"; readonly code: string }
+  | { readonly kind: "unavailable" };
+
+/**
+ * The report builder's engine for one gateway, as background work uses it (ADR-0582): the same
+ * visibility rule, plan, list drain and CSV the routes answer with, for a principal the caller built.
+ * A scheduled run reaches a tenant's own activated manifest through that tenant's gateway, so the
+ * engine is exposed per gateway rather than built once for the deployment.
+ */
+export interface ReportBuilderRunner {
+  readonly manifest: Manifest;
+  /** Whether this principal, with the roles they hold now, may open the saved report; null before the gateway is built. */
+  canView(principal: ResolvedPrincipal, saved: SavedReport): boolean | null;
+  /** Runs the saved report as this principal and renders its CSV in `locale`. */
+  runForDelivery(principal: ResolvedPrincipal, saved: SavedReport, requestId: string, locale: string | null): Promise<ReportDeliveryRun>;
+  /** The keys the report shows this principal now: the planned columns, groups and totals. */
+  shownNow(principal: ResolvedPrincipal, saved: SavedReport): ReportShownNow;
+  /** The roles the deployment's principal wiring reads off a principal. */
+  rolesOf(principal: ResolvedPrincipal): ReadonlySet<string>;
+}
+
+/**
+ * The keys a plan shows its reader: the columns and totals not withheld from them, each group, and a
+ * group's label (`<key>#label`) where the label read through its reference is not withheld.
+ */
+export function shownKeysOf(p: ReportPlan): readonly string[] {
+  return [
+    ...p.columns.filter((c) => c.withheld === null).map((c) => c.key),
+    ...p.groups.flatMap((g) => (g.via !== null && g.labelWithheld === null ? [g.key, `${g.key}#label`] : [g.key])),
+    ...p.aggregates.filter((a) => a.withheld === null).map((a) => a.key),
+  ];
+}
+
 export function buildReportBuilderRoutes(
   wiring: ReportBuilderWiring,
   factsOf: () => ReportBuilderGatewayFacts | null,
 ): readonly ExtraGatewayRoute[] {
+  return buildReportBuilder(wiring, factsOf).routes;
+}
+
+export function buildReportBuilder(
+  wiring: ReportBuilderWiring,
+  factsOf: () => ReportBuilderGatewayFacts | null,
+): { readonly routes: readonly ExtraGatewayRoute[]; readonly runner: ReportBuilderRunner } {
   const now = wiring.now ?? (() => new Date());
   const manifest = wiring.manifest;
   const declaredRoles = new Set(Object.keys(manifest.roles ?? {}));
@@ -516,16 +575,9 @@ export function buildReportBuilderRoutes(
     return json(200, { ...body, report: view(c, saved) });
   });
 
-  const exportSaved: Handler = guarded(async (input) => {
-    const c = callerOf(input.principal, input.request.id);
-    if ("kind" in c) return c;
-    const saved = await visible(c, input.params["reportId"] ?? "");
-    const p = plan(c, saved.definition);
-    if ("kind" in p) return p;
-    const result = await run(c, p);
-    const raw = input.request.query["locale"];
-    const requested = Array.isArray(raw) ? raw[0] : raw;
-    const locale = pickManifestLocale(manifest, typeof requested === "string" ? requested : null);
+  /** The CSV of one run, headed in `requestedLocale` (the manifest's default when it names none it carries). */
+  const csvOf = (p: ReportPlan, result: Awaited<ReturnType<typeof run>>, requestedLocale: string | null): string => {
+    const locale = pickManifestLocale(manifest, requestedLocale);
     const words = AGGREGATE_WORDS[locale.toLowerCase().startsWith("ar") ? "ar" : "en"]!;
     const label = (entity: string, field: string): string =>
       field === "id" ? words["id"]! : manifestLabel(manifest, locale, fieldLabelKeys(entity, field), titleCaseIdentifier(field));
@@ -539,7 +591,19 @@ export function buildReportBuilderRoutes(
       total: words["total"]!,
       functionalCurrency: words["functional"]!,
     };
-    const csv = reportCsv(p, result.finished, result.computed.totals, headings);
+    return reportCsv(p, result.finished, result.computed.totals, headings);
+  };
+
+  const exportSaved: Handler = guarded(async (input) => {
+    const c = callerOf(input.principal, input.request.id);
+    if ("kind" in c) return c;
+    const saved = await visible(c, input.params["reportId"] ?? "");
+    const p = plan(c, saved.definition);
+    if ("kind" in p) return p;
+    const result = await run(c, p);
+    const raw = input.request.query["locale"];
+    const requested = Array.isArray(raw) ? raw[0] : raw;
+    const csv = csvOf(p, result, typeof requested === "string" ? requested : null);
     const fileName = `${saved.name.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "report"}.csv`;
     return {
       kind: "bytes",
@@ -554,10 +618,75 @@ export function buildReportBuilderRoutes(
     };
   });
 
+  // ---- the engine as background work uses it (ADR-0582) ------------------------------------------
+
+  /** A caller for a principal background work built, with the refusal a request would have had. */
+  const backgroundCaller = (principal: ResolvedPrincipal, requestId: string): Caller | null => {
+    const c = callerOf(principal, requestId);
+    return "kind" in c ? null : c;
+  };
+
+  const refusalOf = (out: HandlerOutput): { status: number; code: string; detail: string } => {
+    const body = out.kind === "json" && typeof out.body === "object" && out.body !== null ? (out.body as Record<string, unknown>) : {};
+    return {
+      status: out.kind === "json" ? out.status : 500,
+      code: typeof body["error"] === "string" ? body["error"] : "report_run_failed",
+      detail: typeof body["detail"] === "string" ? body["detail"] : "the report did not run",
+    };
+  };
+
+  const runner: ReportBuilderRunner = {
+    manifest,
+    canView: (principal, saved) => {
+      const c = backgroundCaller(principal, "req_report_visibility");
+      return c === null ? null : canView(c, saved);
+    },
+    runForDelivery: async (principal, saved, requestId, locale) => {
+      const c = backgroundCaller(principal, requestId);
+      if (c === null) return { kind: "unavailable", detail: "this gateway is not ready to answer" };
+      if (!canView(c, saved)) return { kind: "refused", status: 404, code: "report_not_found", detail: "the report is not shared with this person" };
+      const p = plan(c, saved.definition);
+      if ("kind" in p) return { kind: "refused", ...refusalOf(p) };
+      try {
+        const result = await run(c, p);
+        return {
+          kind: "ran",
+          csv: `${csvOf(p, result, locale)}\r\n`,
+          rowsTotal: result.computed.rowsTotal,
+          truncated: result.computed.truncated || !result.body.scan.complete,
+          // A target the reader may not read is found only by running, so its columns leave the shown set here.
+          shownKeys: shownKeysOf(p).filter((k) => !result.body.withheld.some((w) => w.key === k || `${w.key}#label` === k)),
+          withheldKeys: [...new Set(result.body.withheld.map((w) => w.key))],
+        };
+      } catch (err) {
+        if (err instanceof Answered) return { kind: "refused", ...refusalOf(err.output) };
+        throw err;
+      }
+    },
+    shownNow: (principal, saved) => {
+      const c = backgroundCaller(principal, "req_report_shown");
+      if (c === null) return { kind: "unavailable" };
+      if (!canView(c, saved)) return { kind: "refused", code: "report_not_found" };
+      const p = plan(c, saved.definition);
+      if ("kind" in p) return { kind: "refused", code: refusalOf(p).code };
+      // A column read through a reference is only shown while the target is still listable for them:
+      // the snapshot holds the label the target answered at run time.
+      const unreadableTargets = new Set([
+        ...p.columns.filter((x) => x.via !== null && x.target !== null && !listable(c, x.target)).map((x) => x.key),
+        ...p.groups.filter((x) => x.via !== null && x.target !== null && !listable(c, x.target)).map((x) => `${x.key}#label`),
+      ]);
+      return { kind: "shown", keys: new Set(shownKeysOf(p).filter((k) => !unreadableTargets.has(k))) };
+    },
+    rolesOf: (principal) => {
+      const r = wiring.principalRoles(principal);
+      return new Set<string>([r.primaryRole, ...(r.secondaryRoles ?? [])]);
+    },
+  };
+
   const O = REPORT_BUILDER_OPERATIONS;
   const R = REPORT_BUILDER_ROUTE_REFUSALS;
   const base = ["v1", "report-builder"] as const;
-  return [
+  const routes: readonly ExtraGatewayRoute[] = [
     { route: route(O.preview, "POST", [...base, "preview"]), handler: preview, refusals: R.preview },
     { route: route(O.listSaved, "GET", [...base, "reports"]), handler: listSaved, refusals: R.listSaved },
     { route: route(O.save, "POST", [...base, "reports"]), handler: save, refusals: R.save },
@@ -567,4 +696,5 @@ export function buildReportBuilderRoutes(
     { route: route(O.runSaved, "GET", [...base, "reports", { param: "reportId" }, "run"]), handler: runSaved, refusals: R.runSaved },
     { route: route(O.exportSaved, "GET", [...base, "reports", { param: "reportId" }, "export"]), handler: exportSaved, refusals: R.exportSaved },
   ];
+  return { routes, runner };
 }

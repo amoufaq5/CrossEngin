@@ -64,7 +64,8 @@ export type NoticeProducer =
   | "einvoice_rejection"
   | "scheduled_job_notice"
   | "careers_application"
-  | "careers_applicant";
+  | "careers_applicant"
+  | "scheduled_report";
 
 /*
  * The design-review ids are spelled out because `DESIGN_NOTIFICATION_TEMPLATES` is typed `string`,
@@ -85,6 +86,8 @@ export const BUILTIN_NOTICE_TEMPLATE_IDS = [
   AUTOMATION_NOTICE_TEMPLATES.pvDeadline,
   AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift,
   AUTOMATION_NOTICE_TEMPLATES.activityDue,
+  AUTOMATION_NOTICE_TEMPLATES.reportDelivered,
+  AUTOMATION_NOTICE_TEMPLATES.reportRunRefused,
   RECRUITING_NOTICE_TEMPLATES.applicationReceived,
   APPLICANT_NOTICE_TEMPLATES.acknowledgement,
   APPLICANT_NOTICE_TEMPLATES.interview,
@@ -383,6 +386,58 @@ const ACTIVITY_DUE_KIND: BuiltinNoticeKind = {
 };
 
 /**
+ * A scheduled saved report's result (ADR-0582). Email and in-app, no push: a report is something a
+ * person reads when they choose to, not something that asks them to act.
+ */
+const REPORT_DELIVERED_KIND: BuiltinNoticeKind = {
+  producer: "scheduled_report",
+  reader: MEMBER,
+  copies: { email: true, sms: false, push_mobile: false },
+  read: (correlationId, language, ctx) => {
+    const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.reportDelivered, correlationId, ctx);
+    if (en === null || language === "en") return en;
+    const [, , state = ""] = parts(correlationId);
+    return state === "too_large"
+      ? {
+          title: "شُغّل تقرير مجدول ونتيجته أكبر من أن تُحفظ",
+          detail: "شُغّل تقرير محفوظ تتلقاه وفق جدول، وكانت نتيجته أكبر مما يُحفظ. افتح التقرير لتشغيله بنفسك.",
+          href: en.href,
+        }
+      : {
+          title: "تقرير مجدول جاهز",
+          detail: "شُغّل تقرير محفوظ تتلقاه وفق جدول. افتحه لترى النتيجة كما سمحت بها صلاحياتك عند تشغيله؛ تُحفظ النتيجة مدة محدودة.",
+          href: en.href,
+        };
+  },
+};
+
+/** A scheduled run that did not deliver, told to its owner (ADR-0582): it asks them to act, so it is pushed. */
+const REPORT_RUN_REFUSED_KIND: BuiltinNoticeKind = {
+  producer: "scheduled_report",
+  reader: MEMBER,
+  copies: { email: true, sms: false, push_mobile: true },
+  read: (correlationId, language, ctx) => {
+    const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.reportRunRefused, correlationId, ctx);
+    if (en === null || language === "en") return en;
+    const [, , code = ""] = parts(correlationId);
+    const sentences: Readonly<Record<string, string>> = {
+      report_owner_not_active: "لم يُشغَّل تقريرك المجدول لأن حسابك غير نشط. لم يُرسَل شيء إلى أحد.",
+      report_owner_not_member: "لم يُشغَّل تقريرك المجدول لأنك لم تعد عضوًا نشطًا في هذه الشركة. لم يُرسَل شيء إلى أحد.",
+      report_entity_not_listable: "لم يُشغَّل تقريرك المجدول لأن أدوارك لم تعد تسمح لك بعرض السجلات التي يتناولها. لم يُرسَل شيء إلى أحد.",
+      report_gateway_unavailable: "لم يُشغَّل تقريرك المجدول لأن الخادم لم يتمكن من خدمة نظام هذه الشركة حينها. سيُشغَّل في موعده التالي.",
+      report_run_failed: "لم يُشغَّل تقريرك المجدول بسبب خطأ في الخادم. سيُشغَّل في موعده التالي.",
+    };
+    return {
+      title: "لم يُشغَّل تقريرك المجدول",
+      detail:
+        sentences[code] ??
+        `لم يُشغَّل تقريرك المجدول لأنه لم يعد يعمل لك ("${code}"). افتحه لمعرفة السبب وتعديله. لم يُرسَل شيء إلى أحد.`,
+      href: en.href,
+    };
+  },
+};
+
+/**
  * A new application through the public careers page (ADR-0570). Email only: an applicant waits days,
  * not hours, so a text message would interrupt a recruiter for something an inbox carries as well.
  * The copy names the opening and never the applicant, exactly as the inbox does.
@@ -671,6 +726,8 @@ export const BUILTIN_NOTICE_KINDS: Readonly<Record<BuiltinNoticeTemplateId, Buil
   [AUTOMATION_NOTICE_TEMPLATES.pvDeadline]: PV_DEADLINE_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift]: LOT_DRIFT_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.activityDue]: ACTIVITY_DUE_KIND,
+  [AUTOMATION_NOTICE_TEMPLATES.reportDelivered]: REPORT_DELIVERED_KIND,
+  [AUTOMATION_NOTICE_TEMPLATES.reportRunRefused]: REPORT_RUN_REFUSED_KIND,
   [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: APPLICATION_RECEIVED_KIND,
   [APPLICANT_NOTICE_TEMPLATES.acknowledgement]: ACKNOWLEDGEMENT_KIND,
   [APPLICANT_NOTICE_TEMPLATES.interview]: INTERVIEW_KIND,

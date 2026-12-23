@@ -2821,6 +2821,15 @@ describe("rotation, the subscription gate and backups are documented where an op
     expect(valuesAfter(args, "--store")).not.toContain("memory");
   });
 
+  it("runs saved reports on their schedules, delivered by the drain (ADR-0582)", () => {
+    // The scheduler needs the report builder it runs, and its results are notices the drain
+    // delivers; without the drain a schedule would run and nobody would hear of it.
+    const args = apiCommandArgs();
+    expect(args).toContain("--report-schedules");
+    expect(args).toContain("--report-builder");
+    expect(args).toContain("--notification-drain-ms");
+  });
+
   it("serves the careers pages, whose talent-pool expiry runs where jobs run (ADR-0564)", () => {
     // The flag publishes no company: each workspace's page is dark until its administrator
     // publishes it. The talent-pool consent expiry is a job, so it needs the scheduler and the

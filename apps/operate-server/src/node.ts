@@ -844,6 +844,13 @@ import {
 } from "./server.js";
 import { backfillChatSearchIndex, PostgresTeamChatStore } from "./team-chat-store.js";
 import { PostgresSavedReportStore } from "./report-builder-store.js";
+import { PostgresReportScheduleStore } from "./report-schedule-store.js";
+import {
+  REPORT_SCHEDULE_TICK_MS,
+  ReportPeopleDirectory,
+  ReportScheduleScheduler,
+  type ReportRunAuditEvent,
+} from "./report-schedule-runner.js";
 import { chatNoticeContent } from "./team-chat-model.js";
 import { finalizeOuterResponse, pathOfUrl, payloadTooLargeResponse } from "./outer-response.js";
 import { JobScheduler, PostgresTenantSource, StaticTenantSource, type TenantSource } from "./scheduler.js";
@@ -3581,12 +3588,51 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // Report builder (ADR-0578) ── begin
   let reportBuilder: ReportBuilderServerWiring | undefined;
   if (options.reportBuilder && conn !== undefined) {
+    const savedReports = new PostgresSavedReportStore(conn, {
+      ...schemaOpt,
+      onUnreadable: (row) =>
+        console.warn(`[report-builder] a saved report could not be read (${row.identity ?? "unidentified"}): ${row.detail}`),
+    });
+    // Scheduled runs (ADR-0582): the schedule, its runs and each person's delivery. The routes are
+    // mounted with the report builder; whether anything runs them on their own is --report-schedules.
+    const scheduleStore = new PostgresReportScheduleStore(conn, {
+      ...schemaOpt,
+      onUnreadable: (row) =>
+        console.warn(`[report-schedules] a schedule, run or delivery could not be read (${row.identity ?? "unidentified"}): ${row.detail}`),
+    });
+    const reportAudit = (e: ReportRunAuditEvent): Promise<void> =>
+      requireEmitter("--report-builder")
+        .emit(
+          auditEntry({
+            id: randomUUID(),
+            tenantId: e.tenantId,
+            occurredAt: e.at,
+            operation: e.operation,
+            entity: "SavedReport",
+            entityId: e.reportId,
+            actor: e.personId !== null ? auditActor({ userId: e.personId }) : auditActor({ kind: "system" }),
+            after: { ...e.after, ...(e.runId !== null ? { runId: e.runId } : {}) },
+            ...(e.personId === null ? { reason: `report_schedule:${e.reportId}` } : {}),
+          }),
+        )
+        .then(() => undefined);
     reportBuilder = {
-      store: new PostgresSavedReportStore(conn, {
-        ...schemaOpt,
-        onUnreadable: (row) =>
-          console.warn(`[report-builder] a saved report could not be read (${row.identity ?? "unidentified"}): ${row.detail}`),
-      }),
+      store: savedReports,
+      schedules: {
+        reports: savedReports,
+        schedules: scheduleStore,
+        people: new ReportPeopleDirectory(new PostgresUserStore(conn, schemaOpt)),
+        run: {
+          reports: savedReports,
+          schedules: scheduleStore,
+          people: new ReportPeopleDirectory(new PostgresUserStore(conn, schemaOpt)),
+          notices: automationNoticeStore()!, // conn is defined here, so this is never null
+          audit: reportAudit,
+          retentionDays: options.reportRunRetentionDays,
+          defaultLocale: manifest.i18n?.defaultLocale ?? "en",
+        },
+        schedulerRunning: options.reportSchedules,
+      },
     };
   }
   console.info(
@@ -3594,6 +3640,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ? "[report-builder] saved reports mounted at /v1/report-builder: every run reads as its viewer, through the viewer's own entity grants and field redaction — so the [reports] comparison of fixed role lists does not apply to it — and totals money per currency"
       : "[report-builder] not mounted (--report-builder): there is no report builder; the server-side reports above are the only reports",
   );
+  if (reportBuilder !== undefined) {
+    const line = options.reportSchedules
+      ? `[report-schedules] saved reports run on their schedules (checked every ${((options.reportScheduleTickMs ?? REPORT_SCHEDULE_TICK_MS) / 1000).toString()}s), each as its owner with the owner's current roles, and each recipient's result under their own access, kept ${options.reportRunRetentionDays.toString()} day(s)`
+      : "[report-schedules] schedules can be saved and run by hand, and nothing runs them on their own (no --report-schedules)";
+    if (options.reportSchedules && options.notificationDrainMs === null) {
+      console.warn(`${line}; no --notification-drain-ms, so the notices that announce each result are recorded and never delivered`);
+    } else if (options.reportSchedules) console.info(line);
+    else console.warn(line);
+  }
   // Report builder ── end
   // ---- Industry packs per company (ADR-0523) -------------------------------------------------
   // One answer to "what is this company served", read by the gateway cache, the role directory, the
@@ -7316,6 +7371,46 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     ...(idempotencyStore !== undefined ? { idempotencyStore } : {}),
   });
   agentBootFacts.value = httpServer.agentFacts;
+  // Scheduled saved reports (ADR-0582): a tenant serving its own activated manifest runs its reports
+  // through its own gateway's engine, the agent runner's reason.
+  let reportScheduleScheduler: ReportScheduleScheduler | null = null;
+  if (options.reportSchedules && reportBuilder?.schedules !== undefined && conn !== undefined) {
+    const bootRunner = httpServer.reportBuilderRunner;
+    reportScheduleScheduler = new ReportScheduleScheduler({
+      deps: {
+        ...reportBuilder.schedules.run,
+        runnerFor: async (tenantId) => {
+          const cache = gatewayCache;
+          if (cache !== null) {
+            const served = await cache.serverFor(tenantId);
+            if (served.kind === "server") {
+              const runner = served.server.reportBuilderRunner;
+              return runner === null ? { kind: "unavailable", reason: "this tenant's gateway has no report builder" } : { kind: "runner", runner };
+            }
+            if (served.kind !== "none") {
+              return { kind: "unavailable", reason: `this tenant's own activated manifest cannot be served (${served.reason})` };
+            }
+          }
+          return bootRunner === null ? { kind: "unavailable", reason: "the gateway has no report builder" } : { kind: "runner", runner: bootRunner };
+        },
+      },
+      tenants: new PostgresTenantSource(conn, schemaOpt),
+      ...(options.reportScheduleTickMs !== null ? { intervalMs: options.reportScheduleTickMs } : {}),
+      onRun: (e) =>
+        console.log(
+          `[report-schedules] report ${e.reportId} (tenant ${e.tenantId}): ` +
+            (e.outcome.kind === "ran"
+              ? `run ${e.outcome.runId} ${e.outcome.status}${e.outcome.code !== null ? ` (${e.outcome.code})` : ""}, ${e.outcome.delivered.toString()} delivered, ${e.outcome.skipped.toString()} skipped`
+              : e.outcome.kind),
+        ),
+      onSweep: (e) => console.log(`[report-schedules] tenant ${e.tenantId}: swept ${e.removed.toString()} expired run record(s)`),
+      onError: (err, where) =>
+        console.error(
+          `[report-schedules] pass failed${where.tenantId !== null ? ` for tenant ${where.tenantId}` : ""}${where.reportId !== null ? ` (report ${where.reportId})` : ""}`,
+          err,
+        ),
+    });
+  }
   // The run loop's scheduler (ADR-0502). Built only when asked for and when an agent can exist; a
   // task still runs when a person presses Run without it. Said either way, so an operator who set a
   // schedule on an agent can tell from the log whether anything will honour it.
@@ -7998,6 +8093,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ...(options.careers && conn !== undefined ? (["careers_application"] as const) : []),
         // An applicant's own email (ADR-0571), whenever its effect is recorded.
         ...(applicantNoticesMounted ? (["careers_applicant"] as const) : []),
+        // A scheduled saved report's result or refusal (ADR-0582), whenever its scheduler runs.
+        ...(reportScheduleScheduler !== null ? (["scheduled_report"] as const) : []),
       ]),
       drainMounted: options.notificationDrainMs !== null && conn !== undefined,
       storeKind: options.store,
@@ -9767,6 +9864,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   pruneScheduler?.start();
   automationNotices?.start();
   agentRunScheduler?.start();
+  reportScheduleScheduler?.start();
   trackTrace?.scheduler.start(); // Drug track-and-trace (ADR-0543)
   integrations?.scheduler.start(); // Outbound integrations (ADR-0567)
   idempotencyPrune?.start();
@@ -9827,6 +9925,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         pruneScheduler?.stop();
         automationNotices?.stop();
         agentRunScheduler?.stop();
+        reportScheduleScheduler?.stop();
         trackTrace?.scheduler.stop(); // Drug track-and-trace (ADR-0543)
         integrations?.scheduler.stop(); // Outbound integrations (ADR-0567)
         idempotencyPrune?.stop();

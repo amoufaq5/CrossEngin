@@ -14909,6 +14909,213 @@ export const META_TENANT_SAML_REQUESTS: TableDefinition = {
   },
 };
 
+/**
+ * A saved report's schedule (ADR-0582): when it runs — daily, on a weekday, or on a day of the month,
+ * at a local time in an IANA time zone — and who besides its owner is sent the result. One per
+ * report, removed with it. `next_run_at` is the instant the next run is due, computed from the rule in
+ * the server; a replica claims a due run by advancing it in a conditional `UPDATE`, so two replicas
+ * cannot both run one slot. `recipients` are `meta.users` ids with no reference (ADR-0335): a person
+ * leaving the company is skipped at run time, not a constraint on removing them. Actor columns carry
+ * no reference either.
+ */
+export const META_SAVED_REPORT_SCHEDULES: TableDefinition = {
+  schema: "meta",
+  name: "saved_report_schedules",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "report_id",
+      type: "UUID",
+      notNull: true,
+      references: { schema: "meta", table: "saved_reports", column: "id", onDelete: "CASCADE" },
+      unique: { constraintName: "saved_report_schedules_report_id_key" },
+    },
+    {
+      name: "frequency",
+      type: "TEXT",
+      notNull: true,
+      check: "frequency IN ('daily', 'weekly', 'monthly')",
+    },
+    { name: "weekday", type: "INTEGER", check: "weekday BETWEEN 0 AND 6" },
+    { name: "day_of_month", type: "INTEGER", check: "day_of_month BETWEEN 1 AND 28" },
+    {
+      name: "local_time",
+      type: "TEXT",
+      notNull: true,
+      check: "local_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'",
+    },
+    { name: "time_zone", type: "TEXT", notNull: true, check: "char_length(time_zone) BETWEEN 1 AND 64" },
+    {
+      name: "recipients",
+      type: "TEXT[]",
+      notNull: true,
+      default: "ARRAY[]::TEXT[]",
+      check: "cardinality(recipients) <= 25",
+    },
+    { name: "enabled", type: "BOOLEAN", notNull: true, default: "true" },
+    { name: "next_run_at", type: "TIMESTAMPTZ" },
+    { name: "last_run_at", type: "TIMESTAMPTZ" },
+    { name: "version", type: "INTEGER", notNull: true, default: "1", check: "version >= 1" },
+    { name: "created_by", type: "TEXT", notNull: true, check: "char_length(created_by) BETWEEN 1 AND 200" },
+    { name: "updated_by", type: "TEXT", notNull: true, check: "char_length(updated_by) BETWEEN 1 AND 200" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["id"],
+  constraints: [
+    {
+      // A weekday names the weekly rule and only it; a day of the month names the monthly rule and only it.
+      kind: "check",
+      name: "saved_report_schedules_weekday_pair",
+      expression: "(frequency = 'weekly') = (weekday IS NOT NULL)",
+    },
+    {
+      kind: "check",
+      name: "saved_report_schedules_day_pair",
+      expression: "(frequency = 'monthly') = (day_of_month IS NOT NULL)",
+    },
+    {
+      // A disabled schedule is due never; an enabled one always names when.
+      kind: "check",
+      name: "saved_report_schedules_due_pair",
+      expression: "enabled = (next_run_at IS NOT NULL)",
+    },
+  ],
+  indexes: [{ name: "idx_saved_report_schedules_due", columns: ["tenant_id", "next_run_at"] }],
+  rls: {
+    enabled: true,
+    policies: [{ name: "saved_report_schedules_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * One run of a saved report (ADR-0582), scheduled or started by its owner: when it was due, who it
+ * ran as (the owner, with the owner's roles at the moment it ran), and how it ended — `delivered`,
+ * `refused` (the owner may no longer run it, so nothing was sent to anyone) or `failed`. A partial
+ * unique index holds one `running` row per report, so two replicas cannot run one report at once;
+ * a run that died with its process is failed after an hour so it cannot block the report for ever.
+ */
+export const META_SAVED_REPORT_RUNS: TableDefinition = {
+  schema: "meta",
+  name: "saved_report_runs",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "report_id",
+      type: "UUID",
+      notNull: true,
+      references: { schema: "meta", table: "saved_reports", column: "id", onDelete: "CASCADE" },
+    },
+    { name: "trigger", type: "TEXT", notNull: true, check: "trigger IN ('schedule', 'manual')" },
+    { name: "scheduled_for", type: "TIMESTAMPTZ", notNull: true },
+    { name: "owner_id", type: "TEXT", notNull: true, check: "char_length(owner_id) BETWEEN 1 AND 200" },
+    { name: "requested_by", type: "TEXT", check: "char_length(requested_by) BETWEEN 1 AND 200" },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      check: "status IN ('running', 'delivered', 'refused', 'failed')",
+    },
+    { name: "refusal_code", type: "TEXT", check: "refusal_code ~ '^[a-z][a-z0-9_]{0,63}$'" },
+    { name: "refusal_detail", type: "TEXT", check: "char_length(refusal_detail) BETWEEN 1 AND 500" },
+    { name: "recipients_delivered", type: "INTEGER", notNull: true, default: "0", check: "recipients_delivered >= 0" },
+    { name: "recipients_skipped", type: "INTEGER", notNull: true, default: "0", check: "recipients_skipped >= 0" },
+    { name: "started_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "finished_at", type: "TIMESTAMPTZ" },
+  ],
+  primaryKey: ["id"],
+  constraints: [
+    {
+      // A finished run says when; a running one has not finished.
+      kind: "check",
+      name: "saved_report_runs_finished_pair",
+      expression: "(status = 'running') = (finished_at IS NULL)",
+    },
+  ],
+  indexes: [
+    { name: "idx_saved_report_runs_report", columns: ["tenant_id", "report_id", "started_at"] },
+    {
+      name: "saved_report_runs_one_running",
+      columns: ["report_id"],
+      unique: true,
+      where: "status = 'running'",
+    },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "saved_report_runs_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
+/**
+ * What one run left for one person (ADR-0582): the report's result as that person was allowed to see
+ * it when it ran — computed under **their own** roles, never the owner's, so sharing a schedule widens
+ * nothing — as a CSV body of bounded size, with the columns it shows and the ones it withheld. Only
+ * that person opens it, and only while they may still read the report. Swept after the deployment's
+ * retention period (`expires_at`), and removed with the report.
+ */
+export const META_SAVED_REPORT_DELIVERIES: TableDefinition = {
+  schema: "meta",
+  name: "saved_report_deliveries",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "run_id",
+      type: "UUID",
+      notNull: true,
+      references: { schema: "meta", table: "saved_report_runs", column: "id", onDelete: "CASCADE" },
+    },
+    {
+      name: "report_id",
+      type: "UUID",
+      notNull: true,
+      references: { schema: "meta", table: "saved_reports", column: "id", onDelete: "CASCADE" },
+    },
+    { name: "recipient_id", type: "TEXT", notNull: true, check: "char_length(recipient_id) BETWEEN 1 AND 200" },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      check: "status IN ('delivered', 'too_large', 'skipped')",
+    },
+    { name: "skip_reason", type: "TEXT", check: "skip_reason ~ '^[a-z][a-z0-9_]{0,63}$'" },
+    { name: "csv_body", type: "TEXT", check: "octet_length(csv_body) <= 4194304" },
+    { name: "rows_total", type: "INTEGER", check: "rows_total >= 0" },
+    { name: "truncated", type: "BOOLEAN", notNull: true, default: "false" },
+    { name: "columns_shown", type: "TEXT[]", notNull: true, default: "ARRAY[]::TEXT[]" },
+    { name: "columns_withheld", type: "TEXT[]", notNull: true, default: "ARRAY[]::TEXT[]" },
+    { name: "locale", type: "TEXT", notNull: true, check: "char_length(locale) BETWEEN 2 AND 35" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "expires_at", type: "TIMESTAMPTZ", notNull: true },
+  ],
+  primaryKey: ["id"],
+  constraints: [
+    {
+      // A delivered result carries its body; a result too large to keep, or a skipped person, carries none.
+      kind: "check",
+      name: "saved_report_deliveries_body_pair",
+      expression: "(status = 'delivered') = (csv_body IS NOT NULL)",
+    },
+    {
+      kind: "check",
+      name: "saved_report_deliveries_skip_pair",
+      expression: "(status = 'skipped') = (skip_reason IS NOT NULL)",
+    },
+  ],
+  uniqueConstraints: [{ name: "saved_report_deliveries_run_recipient_key", columns: ["run_id", "recipient_id"] }],
+  indexes: [
+    { name: "idx_saved_report_deliveries_recipient", columns: ["tenant_id", "recipient_id", "created_at"] },
+    { name: "idx_saved_report_deliveries_expiry", columns: ["tenant_id", "expires_at"] },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "saved_report_deliveries_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -15081,6 +15288,9 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_TENANT_SAML_SUBJECTS,
   META_TENANT_SAML_REQUESTS,
   META_NOTIFICATION_PUSH_SUBSCRIPTIONS,
+  META_SAVED_REPORT_SCHEDULES,
+  META_SAVED_REPORT_RUNS,
+  META_SAVED_REPORT_DELIVERIES,
 ];
 
 /**

@@ -49,6 +49,7 @@ const PRODUCER_DESCRIPTION: Readonly<Record<DispatchProducer, string>> = {
     "an applicant's own email (acknowledgement, interview, decision), mounted by --careers for a company that turns on recruiting.applicantEmails (ADR-0571)",
   scheduled_job_notice:
     "a job that raises a notice (a pharmacovigilance deadline, a batch-balance drift, an activity due), mounted by --workflow-workers",
+  scheduled_report: "a scheduled saved report's result or refusal, mounted by --report-schedules (ADR-0582)",
 };
 
 /** The channels a notice is copied to, rather than originally written on (ADR-0568). */
