@@ -6,6 +6,7 @@ import {
   DEFAULT_SUBJECT_ACCESS_CEILING,
   type SubjectAccessExportEvent,
   type SubjectAccessOptions,
+  type SubjectAccessSupplementSource,
 } from "@crossengin/operate-runtime";
 
 import { auditActor, auditEntry } from "./audit-log-store.js";
@@ -19,6 +20,8 @@ export interface SubjectAccessWiring {
   /** The credential pepper ring; the current pepper keys the identifier digest. */
   readonly pepper: PepperRing;
   readonly emit: (entry: AuditLogEntry) => Promise<void>;
+  /** What the export holds beside the records (ADR-0573): an applicant's emails, record discussions. */
+  readonly supplements?: SubjectAccessSupplementSource;
 }
 
 /**
@@ -34,6 +37,7 @@ export interface SubjectAccessWiring {
 export function buildSubjectAccessOptions(wiring: SubjectAccessWiring): SubjectAccessOptions {
   const pepperBytes = new TextEncoder().encode(wiring.pepper.pepper);
   return {
+    ...(wiring.supplements !== undefined ? { supplements: wiring.supplements } : {}),
     roles: new Set(wiring.roles),
     ceiling: wiring.ceiling ?? DEFAULT_SUBJECT_ACCESS_CEILING,
     digestIdentifier: (tenantId, entity, field, value) =>
@@ -54,6 +58,7 @@ export function buildSubjectAccessOptions(wiring: SubjectAccessWiring): SubjectA
             recordCount: event.recordCount,
             complete: event.complete,
             sections: event.sections,
+            ...(event.supplements !== undefined ? { supplements: event.supplements } : {}),
           },
         }),
       );

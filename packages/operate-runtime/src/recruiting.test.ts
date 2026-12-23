@@ -6,7 +6,9 @@ import { describe, expect, it } from "vitest";
 import { compileOperateServer } from "./compile.js";
 import {
   addMonths,
+  interviewsCancelledBy,
   listEntries,
+  meetingLinkProblem,
   publicScreeningQuestions,
   RECRUITING_EFFECT_STAMPS,
   recruitingWired,
@@ -15,6 +17,7 @@ import {
   screenApplication,
 } from "./recruiting.js";
 import { InMemorySettingsStore } from "./settings.js";
+import type { WriteEffect } from "./write-effects.js";
 import { InMemoryEntityStore, type EntityRecord } from "./store.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
@@ -141,7 +144,7 @@ function principal(role: string, id = "00000000-0000-4000-8000-0000000000a1"): R
   };
 }
 
-function harness() {
+function harness(extraEffects: readonly WriteEffect[] = []) {
   const store = new InMemoryEntityStore();
   const settingsStore = new InMemorySettingsStore();
   void settingsStore.put(TENANT, { recruiting: { talentPoolMonths: 6 } });
@@ -150,6 +153,7 @@ function harness() {
     clock: { now: () => new Date(AT) },
     settingsStore,
     principalRoles: (p) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous" }),
+    additionalWriteEffects: extraEffects,
   });
   const call = async (opId: string, body: Record<string, unknown> | null, params: Record<string, string> = {}, role = "recruiter"): Promise<HandlerOutput> => {
     const route = server.routes.list().find((r) => r.operationId === opId);
@@ -256,5 +260,98 @@ describe("recruiting through the handlers", () => {
     const c = await h.ok("candidate.create", { given_name: "Di", family_name: "Ko" });
     const out = await h.call("candidate.add_to_pool", {}, { id: String(c["id"]) });
     expect(out.kind === "json" && (out.body as { error: string }).error).toBe("recruiting_pool_consent_required");
+  });
+
+  it("refuses an interview place its mode does not use, and a link that is not https (ADR-0573)", async () => {
+    const h = harness();
+    const opening = await h.ok("jobOpening.create", { title: "Designer", auto_screening: false });
+    await h.ok("jobOpening.publish", {}, { id: String(opening["id"]) });
+    const c = await h.ok("candidate.create", { given_name: "Eli", family_name: "Ma" });
+    const a = await h.ok("jobApplication.create", { opening_id: opening["id"], candidate_id: c["id"] });
+    const base = { application_id: a["id"], interview_at: "2026-06-20T10:00:00.000Z", interview_status: "scheduled" };
+    const refusal = async (body: Record<string, unknown>): Promise<string | null> => {
+      const out = await h.call("interview.create", { ...base, ...body });
+      return out.kind === "json" && out.status >= 400 ? (out.body as { error: string }).error : null;
+    };
+    expect(await refusal({ interview_mode: "video", meeting_link: "http://meet.example.com/x" })).toBe("recruiting_interview_link_invalid");
+    expect(await refusal({ interview_mode: "video", meeting_link: "javascript:alert(1)" })).toBe("recruiting_interview_link_invalid");
+    expect(await refusal({ interview_mode: "video", meeting_link: "https://u:p@meet.example.com/x" })).toBe("recruiting_interview_link_invalid");
+    expect(await refusal({ interview_mode: "in_person", meeting_link: "https://meet.example.com/x" })).toBe("recruiting_interview_place_mismatch");
+    expect(await refusal({ interview_mode: "video", location: "Floor 3" })).toBe("recruiting_interview_place_mismatch");
+    expect(await refusal({ interview_mode: "phone_call", location: "Floor 3" })).toBe("recruiting_interview_place_mismatch");
+    expect(await refusal({ interview_mode: "video", meeting_link: "https://meet.example.com/abc-def" })).toBeNull();
+    expect(await refusal({ interview_mode: "in_person", location: "Tower 2, Floor 3, Dubai" })).toBeNull();
+    expect(meetingLinkProblem("https://meet.example.com/x y")).not.toBeNull();
+    expect(meetingLinkProblem(`https://meet.example.com/${"a".repeat(2100)}`)).not.toBeNull();
+  });
+
+  it("a rejection cancels the application's future interviews and leaves past and finished ones (ADR-0573)", async () => {
+    const h = harness();
+    const opening = await h.ok("jobOpening.create", { title: "Buyer", auto_screening: false });
+    await h.ok("jobOpening.publish", {}, { id: String(opening["id"]) });
+    const c = await h.ok("candidate.create", { given_name: "Fa", family_name: "Lo" });
+    const a = await h.ok("jobApplication.create", { opening_id: opening["id"], candidate_id: c["id"] });
+    const other = await h.ok("candidate.create", { given_name: "Gi", family_name: "Po" });
+    const b = await h.ok("jobApplication.create", { opening_id: opening["id"], candidate_id: other["id"] });
+    const book = (app: EntityRecord, at: string, status = "scheduled") =>
+      h.ok("interview.create", { application_id: app["id"], interview_at: at, interview_status: status, interview_mode: "phone_call" });
+    const future = await book(a, "2026-06-20T10:00:00.000Z");
+    const future2 = await book(a, "2026-06-22T10:00:00.000Z");
+    const past = await book(a, "2026-06-10T10:00:00.000Z");
+    const done = await book(a, "2026-06-21T10:00:00.000Z", "completed");
+    const othersInterview = await book(b, "2026-06-20T11:00:00.000Z");
+    await h.ok("jobApplication.reject", {}, { id: String(a["id"]) });
+    const status = async (iv: EntityRecord) => (await h.get("Interview", String(iv["id"])))["interview_status"];
+    expect(await status(future)).toBe("cancelled");
+    expect(await status(future2)).toBe("cancelled");
+    expect(await status(past)).toBe("scheduled");
+    expect(await status(done)).toBe("completed");
+    expect(await status(othersInterview)).toBe("scheduled");
+    // The talent pool ends them too; an offer does not.
+    const late = await book(b, "2026-06-25T10:00:00.000Z");
+    await h.ok("jobApplication.shortlist", {}, { id: String(b["id"]) });
+    await h.ok("jobApplication.make_offer", {}, { id: String(b["id"]) });
+    expect(await status(late)).toBe("scheduled");
+    await h.ok("jobApplication.move_to_pool", {}, { id: String(b["id"]) });
+    expect(await status(late)).toBe("cancelled");
+    expect(await status(othersInterview)).toBe("cancelled");
+  });
+
+  it("tells a later effect on the same write which interviews it cancelled (ADR-0573)", async () => {
+    const seen: string[][] = [];
+    const h = harness([
+      async (input) => {
+        if (input.entity === "JobApplication" && input.operation === "transition") seen.push([...interviewsCancelledBy(input)]);
+      },
+    ]);
+    const opening = await h.ok("jobOpening.create", { title: "Clerk", auto_screening: false });
+    await h.ok("jobOpening.publish", {}, { id: String(opening["id"]) });
+    const c = await h.ok("candidate.create", { given_name: "Ia", family_name: "Ru" });
+    const a = await h.ok("jobApplication.create", { opening_id: opening["id"], candidate_id: c["id"] });
+    const iv = await h.ok("interview.create", {
+      application_id: a["id"],
+      interview_at: "2026-06-20T10:00:00.000Z",
+      interview_mode: "phone_call",
+    });
+    await h.ok("jobApplication.shortlist", {}, { id: String(a["id"]) });
+    await h.ok("jobApplication.reject", {}, { id: String(a["id"]) });
+    // The shortlist cancelled nothing; the rejection cancelled the one booked interview.
+    expect(seen).toEqual([[], [String(iv["id"])]]);
+  });
+
+  it("blanks a video interview's link when its candidate is anonymised (ADR-0573)", async () => {
+    const h = harness();
+    const opening = await h.ok("jobOpening.create", { title: "Ops", auto_screening: false });
+    await h.ok("jobOpening.publish", {}, { id: String(opening["id"]) });
+    const c = await h.ok("candidate.create", { given_name: "Ha", family_name: "Qi" });
+    const a = await h.ok("jobApplication.create", { opening_id: opening["id"], candidate_id: c["id"] });
+    const iv = await h.ok("interview.create", {
+      application_id: a["id"],
+      interview_at: "2026-06-10T10:00:00.000Z",
+      interview_mode: "video",
+      meeting_link: "https://meet.example.com/ha-qi",
+    });
+    await h.ok("candidate.anonymise", {}, { id: String(c["id"]) });
+    expect((await h.get("Interview", String(iv["id"])))["meeting_link"] ?? null).toBeNull();
   });
 });

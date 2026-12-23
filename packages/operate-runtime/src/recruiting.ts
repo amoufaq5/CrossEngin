@@ -510,8 +510,76 @@ function candidateGuard(): WriteGuard {
   };
 }
 
+/** The longest meeting link accepted: a URL is sent in an email, and a mail client wraps past this. */
+export const MAX_MEETING_LINK_LENGTH = 2048;
+
+/**
+ * Where an interview happens follows how (ADR-0573): an address for an in-person interview, a link for
+ * a video call, neither for a phone call. A place the mode does not use is refused rather than kept,
+ * because the applicant's email writes the place the mode names and a stored one it ignores would be a
+ * value the recruiter believes was sent and was not.
+ */
+export const INTERVIEW_PLACE_FIELD_BY_MODE = Object.freeze({
+  in_person: "location",
+  video: "meeting_link",
+  phone_call: null,
+} as const satisfies Readonly<Record<string, "location" | "meeting_link" | null>>);
+
+/**
+ * Whether a meeting link is one an applicant can be sent: an absolute `https:` URL with a host and no
+ * credentials in it. Exported for the tests and the console's own pre-check.
+ */
+export function meetingLinkProblem(value: string): string | null {
+  if (value.length > MAX_MEETING_LINK_LENGTH) return `at most ${MAX_MEETING_LINK_LENGTH.toString()} characters`;
+  if (/\s/.test(value)) return "a link holds no spaces";
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return "an absolute https:// link is required";
+  }
+  if (url.protocol !== "https:") return "only an https:// link is sent to an applicant";
+  if (url.hostname === "") return "the link names no host";
+  if (url.username !== "" || url.password !== "") return "a link carrying a user name or password is refused";
+  return null;
+}
+
+function placeValue(record: EntityRecord, field: string): string | null {
+  const v = record[field];
+  return typeof v === "string" && v.trim() !== "" ? v : null;
+}
+
+function interviewGuard(): WriteGuard {
+  return async (input) => {
+    if (input.entity !== RECRUITING_ENTITY.interview) return null;
+    if (input.operation !== "create" && input.operation !== "update") return null;
+    const link = placeValue(input.after, "meeting_link");
+    if (link !== null) {
+      const problem = meetingLinkProblem(link.trim());
+      if (problem !== null) {
+        return { status: 422, error: "recruiting_interview_link_invalid", detail: `meeting_link: ${problem}` };
+      }
+    }
+    const mode = text(input.after, "interview_mode") ?? "video";
+    const wants = (INTERVIEW_PLACE_FIELD_BY_MODE as Readonly<Record<string, string | null>>)[mode] ?? null;
+    for (const field of ["location", "meeting_link"]) {
+      if (field !== wants && placeValue(input.after, field) !== null) {
+        return {
+          status: 422,
+          error: "recruiting_interview_place_mismatch",
+          detail:
+            wants === null
+              ? `a ${mode.replace("_", " ")} interview has no ${field.replace("_", " ")}; clear it`
+              : `a ${mode.replace("_", " ")} interview's place is its ${wants.replace("_", " ")}, not a ${field.replace("_", " ")}; clear it`,
+        };
+      }
+    }
+    return null;
+  };
+}
+
 export function recruitingGuards(): readonly WriteGuard[] {
-  return [openingGuard(), applicationGuard(), candidateGuard()];
+  return [openingGuard(), applicationGuard(), candidateGuard(), interviewGuard()];
 }
 
 // ---- effects ----------------------------------------------------------------------------------
@@ -595,6 +663,58 @@ function applicationStageEffect(config: RecruitingConfig): WriteEffect {
   };
 }
 
+/**
+ * The interviews one write cancelled, by the write's own input (ADR-0573). Read by the applicant
+ * notice effect, which runs after the recruiting effects on the same input object and folds the
+ * cancellation into the decision it sends — so the applicant gets one email, not a decision and a
+ * cancellation per interview. A `WeakMap`, so nothing outlives the write.
+ */
+const CANCELLED_BY_WRITE = new WeakMap<object, readonly string[]>();
+
+/** The ids of the interviews this write's decision cancelled; empty when it cancelled none. */
+export function interviewsCancelledBy(input: WriteEffectInput): readonly string[] {
+  return CANCELLED_BY_WRITE.get(input) ?? [];
+}
+
+/** The application stages that end its interviews: it is no longer going forward for this opening. */
+export const STAGES_ENDING_INTERVIEWS: readonly string[] = Object.freeze(["rejected", "talent_pool"]);
+
+/**
+ * A person rejecting an application, or moving it to the talent pool, cancels every interview still
+ * booked for it in the future, in the same transaction (ADR-0573). The applicant has been told they
+ * are not going forward; an invitation left standing would contradict it and the interviewer would
+ * keep a slot for nobody. A past interview still `scheduled` is left alone — whether it happened is
+ * the recruiter's to record — and a reopened application gets its interviews booked again, which
+ * sends a fresh invitation.
+ *
+ * Through the store, as the other recruiting effects write, so no interview write's own effects run:
+ * the applicant's email for the decision says the interviews are cancelled, rather than a separate
+ * cancellation following it. The cancelled interview is attributed to the person who decided.
+ */
+function interviewCancellationEffect(config: RecruitingConfig): WriteEffect {
+  return async (input) => {
+    if (input.entity !== RECRUITING_ENTITY.application || input.operation !== "transition" || input.id === null) return;
+    if (!STAGES_ENDING_INTERVIEWS.some((stage) => entered(input, "stage", stage))) return;
+    const now = (config.clock?.now() ?? new Date()).getTime();
+    const actor = text(input.after, "updated_by");
+    const cancelled: string[] = [];
+    for (const interview of await allOf(input.store, input.tenantId, RECRUITING_ENTITY.interview, [
+      { field: "application_id", op: "eq", value: input.id },
+    ])) {
+      const interviewId = text(interview, "id");
+      if (interviewId === null || text(interview, "interview_status") !== "scheduled") continue;
+      const at = Date.parse(text(interview, "interview_at") ?? "");
+      if (!Number.isFinite(at) || at <= now) continue;
+      await input.store.update(input.tenantId, RECRUITING_ENTITY.interview, interviewId, {
+        interview_status: "cancelled",
+        ...(actor !== null ? { updated_by: actor } : {}),
+      });
+      cancelled.push(interviewId);
+    }
+    if (cancelled.length > 0) CANCELLED_BY_WRITE.set(input, cancelled);
+  };
+}
+
 /** An opening's first publication is its posting date. */
 function openingEffect(config: RecruitingConfig): WriteEffect {
   return async (input) => {
@@ -659,7 +779,14 @@ function anonymiseEffect(config: RecruitingConfig): WriteEffect {
       ])) {
         const interviewId = text(i, "id");
         if (interviewId !== null) {
-          await input.store.update(input.tenantId, RECRUITING_ENTITY.interview, interviewId, blanked(ANONYMISED_FIELDS.Interview));
+          // A video call's link is blanked too when the record carries one (ADR-0573): a link a
+          // scheduling service minted for this applicant can name them. Only when present, because a
+          // manifest serving an older Interview declares no such field and the store would refuse it.
+          const link = typeof i["meeting_link"] === "string" ? { meeting_link: null } : {};
+          await input.store.update(input.tenantId, RECRUITING_ENTITY.interview, interviewId, {
+            ...blanked(ANONYMISED_FIELDS.Interview),
+            ...link,
+          });
         }
       }
     }
@@ -684,6 +811,7 @@ export function recruitingEffects(config: RecruitingConfig = {}): readonly Write
   return [
     screeningEffect(config),
     applicationStageEffect(config),
+    interviewCancellationEffect(config),
     openingEffect(config),
     manualPoolEffect(config),
     anonymiseEffect(config),

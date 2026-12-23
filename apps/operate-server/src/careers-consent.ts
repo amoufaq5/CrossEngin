@@ -62,10 +62,17 @@ export function verifyConsentWithdrawalToken(ring: PepperRing, tenantId: string,
   return presented.length === expected.length && timingSafeEqual(presented, expected);
 }
 
-/** The console path the link opens: the careers app's withdrawal page for one company. */
+/**
+ * The console path the link opens: the careers app's withdrawal page for one company, with the
+ * candidate and the token in the URL's **fragment** (ADR-0573). A browser never sends a fragment to a
+ * server — not in the request line, not in a `Referer` — so neither part reaches an edge proxy's
+ * access log, a CDN's log or the console's own; the page reads them in the browser and posts them in a
+ * body. ADR-0570's links put both in the query, and those are in emails already sent: the page still
+ * reads `?c=&t=`, so they keep working, and only new links use the fragment.
+ */
 export function careersWithdrawalPath(slug: string, candidateId: string, token: string): string {
   if (!SLUG.test(slug)) throw new Error("a withdrawal link needs the workspace's slug");
-  return `/careers/${slug}/withdraw?c=${encodeURIComponent(candidateId)}&t=${encodeURIComponent(token)}`;
+  return `/careers/${slug}/withdraw#c=${encodeURIComponent(candidateId)}&t=${encodeURIComponent(token)}`;
 }
 
 /**

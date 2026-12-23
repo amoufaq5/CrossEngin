@@ -21,6 +21,7 @@ import {
   fetchWithdrawalLink,
   hireApplication,
   INTERVIEW_SLUG,
+  interviewPlaceBody,
   isApplicationStage,
   movesFrom,
   OPENING_SLUG,
@@ -71,6 +72,8 @@ export default function ApplicationPage({ params }: { params: Promise<{ id: stri
   const [hired, setHired] = useState<string | null>(null);
   const [interviewAt, setInterviewAt] = useState("");
   const [interviewMode, setInterviewMode] = useState("video");
+  // Where it happens (ADR-0573): an address in person, a link by video, nothing by phone.
+  const [interviewPlace, setInterviewPlace] = useState("");
   const [withdrawalConfirmed, setWithdrawalConfirmed] = useState(false);
   const [linkNote, setLinkNote] = useState<string | null>(null);
 
@@ -177,9 +180,11 @@ export default function ApplicationPage({ params }: { params: Promise<{ id: stri
         interview_at: new Date(interviewAt).toISOString(),
         interview_mode: interviewMode,
         interview_status: "scheduled",
+        ...interviewPlaceBody(interviewMode, interviewPlace),
       }),
     );
     setInterviewAt("");
+    setInterviewPlace("");
   }
 
   return (
@@ -359,6 +364,7 @@ export default function ApplicationPage({ params }: { params: Promise<{ id: stri
             {interviews.map((iv) => (
               <li key={text(iv, "id")}>
                 {localizeDigits(new Date(text(iv, "interview_at")).toLocaleString())} · {codeLabel(text(iv, "interview_mode"))} · {codeLabel(text(iv, "interview_status"))}
+                {(text(iv, "location") || text(iv, "meeting_link")) && <> · <bdi>{text(iv, "location") || text(iv, "meeting_link")}</bdi></>}
               </li>
             ))}
           </ul>
@@ -367,11 +373,34 @@ export default function ApplicationPage({ params }: { params: Promise<{ id: stri
               <span className="mb-1 text-xs text-ink-muted">{tr("recruiting.when")}</span>
               <input type="datetime-local" value={interviewAt} onChange={(e) => setInterviewAt(e.target.value)} className="rounded-lg border border-line px-2 py-1.5" />
             </label>
-            <select value={interviewMode} onChange={(e) => setInterviewMode(e.target.value)} aria-label={tr("recruiting.mode")} className="rounded-lg border border-line px-2 py-1.5">
+            <select
+              value={interviewMode}
+              onChange={(e) => {
+                setInterviewMode(e.target.value);
+                setInterviewPlace("");
+              }}
+              aria-label={tr("recruiting.mode")}
+              className="rounded-lg border border-line px-2 py-1.5"
+            >
               <option value="in_person">{tr("recruiting.modeInPerson")}</option>
               <option value="video">{tr("recruiting.modeVideo")}</option>
               <option value="phone_call">{tr("recruiting.modePhone")}</option>
             </select>
+            {interviewMode !== "phone_call" && (
+              <label className="flex flex-col">
+                <span className="mb-1 text-xs text-ink-muted">
+                  {interviewMode === "video" ? tr("recruiting.interviewMeetingLink") : tr("recruiting.interviewLocation")}
+                </span>
+                <input
+                  type={interviewMode === "video" ? "url" : "text"}
+                  value={interviewPlace}
+                  onChange={(e) => setInterviewPlace(e.target.value)}
+                  placeholder={interviewMode === "video" ? "https://" : ""}
+                  maxLength={interviewMode === "video" ? 2048 : 300}
+                  className="rounded-lg border border-line px-2 py-1.5"
+                />
+              </label>
+            )}
             <button type="submit" disabled={busy || interviewAt === ""} className="rounded-lg border border-line px-3 py-1.5 font-medium disabled:opacity-50">
               {tr("recruiting.scheduleInterview")}
             </button>

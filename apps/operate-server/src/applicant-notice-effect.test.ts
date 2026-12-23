@@ -1,5 +1,12 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
-import { resolveManifestScopedEffects, type EntityStore, type TenantSettings, type WriteEffectInput } from "@crossengin/operate-runtime";
+import {
+  recruitingEffects,
+  resolveManifestScopedEffects,
+  runWriteEffects,
+  type EntityStore,
+  type TenantSettings,
+  type WriteEffectInput,
+} from "@crossengin/operate-runtime";
 import { buildErpCorePack } from "@crossengin/pack-erp-core";
 import { describe, expect, it } from "vitest";
 
@@ -149,9 +156,77 @@ describe("planApplicantNotice: an interview", () => {
     ).toBeNull();
   });
 
+  it("tells of a changed place once per place, and never of a place changed with the time as two (ADR-0573)", async () => {
+    const VIDEO: Row = { ...SCHEDULED, interview_mode: "video" };
+    const linked = await planApplicantNotice(
+      iv({ operation: "update", before: VIDEO, after: { ...VIDEO, meeting_link: "https://meet.example.com/a", updated_by: RECRUITER } }),
+      NOW,
+    );
+    expect(parseInterview(linked?.correlationId ?? null)).toMatchObject({ stage: "updated", mode: "video" });
+    expect(linked?.idempotencyKey).toMatch(/:rec_int1:updated:[0-9a-f]{16}$/);
+    const relinked = await planApplicantNotice(
+      iv({
+        operation: "update",
+        before: { ...VIDEO, meeting_link: "https://meet.example.com/a" },
+        after: { ...VIDEO, meeting_link: "https://meet.example.com/b", updated_by: RECRUITER },
+      }),
+      NOW,
+    );
+    expect(relinked?.idempotencyKey).not.toBe(linked?.idempotencyKey);
+    // The link itself never enters the correlation id: the drain reads it from the record when it sends.
+    expect(linked?.correlationId).not.toContain("meet.example.com");
+    const both = await planApplicantNotice(
+      iv({
+        operation: "update",
+        before: VIDEO,
+        after: { ...VIDEO, interview_at: "2026-12-25T11:00:00.000Z", meeting_link: "https://meet.example.com/a", updated_by: RECRUITER },
+      }),
+      NOW,
+    );
+    expect(parseInterview(both?.correlationId ?? null)?.stage).toBe("moved");
+    const same = await planApplicantNotice(
+      iv({ operation: "update", before: { ...VIDEO, meeting_link: "https://x.example/a" }, after: { ...VIDEO, meeting_link: " https://x.example/a ", updated_by: RECRUITER } }),
+      NOW,
+    );
+    expect(same).toBeNull();
+  });
+
   it("says nothing for an application that did not come through the careers page", async () => {
     const rows = baseRows({ "JobApplication:rec_app1": { ...APPLICATION, source: "agency" } });
     expect(await planApplicantNotice(input({ entity: "Interview", id: "rec_int1", operation: "create", after: { ...SCHEDULED, created_by: RECRUITER } }, rows), NOW)).toBeNull();
+  });
+});
+
+describe("a rejection that cancels booked interviews (ADR-0573)", () => {
+  it("is one decision naming the cancelled interviews, and no cancellation of its own", async () => {
+    const interviews: Row[] = [
+      { id: "rec_int1", application_id: "rec_app1", interview_at: FUTURE, interview_status: "scheduled", interview_mode: "video" },
+      { id: "rec_int2", application_id: "rec_app1", interview_at: "2026-12-01T10:00:00.000Z", interview_status: "scheduled", interview_mode: "video" },
+    ];
+    const updates: Array<{ entity: string; id: string; patch: Row }> = [];
+    const store = {
+      get: async (_t: string, entity: string, id: string) => baseRows()[`${entity}:${id}`] ?? null,
+      listPage: async (_t: string, entity: string) => ({ records: entity === "Interview" ? interviews : [], nextCursor: null }),
+      update: async (_t: string, entity: string, id: string, patch: Row) => {
+        updates.push({ entity, id, patch });
+        return { id, ...patch };
+      },
+    } as unknown as EntityStore;
+    const write: WriteEffectInput = {
+      tenantId: TENANT,
+      id: "rec_app1",
+      operation: "transition",
+      entity: "JobApplication",
+      before: APPLICATION,
+      after: { ...APPLICATION, stage: "rejected", updated_by: RECRUITER },
+      store,
+    };
+    await runWriteEffects(recruitingEffects({ clock: { now: () => NOW } }), write);
+    expect(updates).toEqual([{ entity: "Interview", id: "rec_int1", patch: { interview_status: "cancelled", updated_by: RECRUITER } }]);
+    const p = await planApplicantNotice(write, NOW);
+    expect(parseDecision(p?.correlationId ?? null)).toMatchObject({ decision: "not_selected", interviewsCancelled: 1 });
+    // The key is the decision's own, so the same decision told again is still told once.
+    expect(p?.idempotencyKey).toBe(`${APPLICANT_NOTICE_TEMPLATES.decision}:rec_app1:not_selected`);
   });
 });
 

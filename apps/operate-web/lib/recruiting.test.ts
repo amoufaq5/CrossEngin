@@ -13,6 +13,8 @@ import {
   readFitReasons,
   transitionBetween,
   WITHDRAWAL_LINK_UNAVAILABLE,
+  interviewPlaceBody,
+  withdrawalLinkFromAddress,
   withdrawalLinkParams,
 } from "./recruiting";
 
@@ -111,5 +113,20 @@ describe("taking back consent (ADR-0570)", () => {
     expect(withdrawalLinkParams(new URLSearchParams(`c=rec_1`))).toBeNull();
     expect(withdrawalLinkParams(new URLSearchParams(`c=rec 1&t=${token}`))).toBeNull();
     expect(withdrawalLinkParams(new URLSearchParams(`c=rec_1&t=2.short`))).toBeNull();
+    // A new link carries both in the fragment (ADR-0573); one sent before carries them in the query.
+    expect(withdrawalLinkFromAddress("", `#c=rec_1&t=${token}`)).toEqual({ candidateId: "rec_1", token });
+    expect(withdrawalLinkFromAddress(`?c=rec_1&t=${token}`, "")).toEqual({ candidateId: "rec_1", token });
+    expect(withdrawalLinkFromAddress(`?c=rec_2&t=${token}`, `#c=rec_1&t=${token}`)).toEqual({ candidateId: "rec_1", token });
+    expect(withdrawalLinkFromAddress(`?c=rec_2&t=${token}`, "#c=rec_1")).toEqual({ candidateId: "rec_2", token });
+    expect(withdrawalLinkFromAddress("", "")).toBeNull();
+  });
+});
+
+describe("interviewPlaceBody (ADR-0573)", () => {
+  it("sends the address in person, the link by video, and nothing by phone or when blank", () => {
+    expect(interviewPlaceBody("in_person", " Tower 2 ")).toEqual({ location: "Tower 2" });
+    expect(interviewPlaceBody("video", "https://meet.example.com/a")).toEqual({ meeting_link: "https://meet.example.com/a" });
+    expect(interviewPlaceBody("phone_call", "x")).toEqual({});
+    expect(interviewPlaceBody("video", "  ")).toEqual({});
   });
 });

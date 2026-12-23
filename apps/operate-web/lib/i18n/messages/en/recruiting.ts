@@ -117,6 +117,8 @@ export const recruiting = {
   "recruiting.noInterviews": "No interviews scheduled.",
   "recruiting.when": "When",
   "recruiting.mode": "Mode",
+  "recruiting.interviewLocation": "Address",
+  "recruiting.interviewMeetingLink": "Meeting link (https)",
   "recruiting.modeInPerson": "In person",
   "recruiting.modeVideo": "Video",
   "recruiting.modePhone": "Phone",

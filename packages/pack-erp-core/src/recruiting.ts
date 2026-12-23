@@ -181,6 +181,12 @@ export const INTERVIEW_ENTITY: Entity = {
       required: true,
       default: { kind: "literal", value: "scheduled" },
     },
+    // Where it happens (ADR-0573), and the one place the applicant's emails say so: an address for
+    // an in-person interview, an https link for a video call, neither for a phone call — the
+    // recruiting guard refuses the other combinations and a link that is not https. The company's
+    // own premises or meeting room, so unclassified; `notes` stays the only private field here.
+    { name: "location", type: { kind: "text", maxLength: 300 } },
+    { name: "meeting_link", type: { kind: "url" } },
     { name: "rating", type: { kind: "integer", min: 1, max: 5 } },
     { name: "notes", type: { kind: "long_text" }, classification: "pii" },
   ],
@@ -593,6 +599,7 @@ export const RECRUITING_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "field.interviewer_id": "المُحاوِر",
   "field.interview_mode": "طريقة المقابلة",
   "field.interview_status": "حالة المقابلة",
+  "field.meeting_link": "رابط الاجتماع",
   "field.rating": "التقييم",
   // values
   "value.on_site": "في الموقع",

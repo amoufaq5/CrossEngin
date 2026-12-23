@@ -2649,7 +2649,13 @@ only for a channel this deployment can send on — a registered sender (the SES 
   rejects the application, keeps it in the talent pool or makes an offer. These go to the address
   the applicant gave, read from their candidate record when the message is sent — an applicant who
   has withdrawn their consent since is recorded `dropped` and sent nothing — and never to anybody
-  who applied any other way.
+  who applied any other way. Since ADR-0573 an interview email says **where**: the address of an
+  in-person interview or the `https://` link of a video call, read from the interview when the email
+  is sent, and adding or changing either sends one "details of your interview" email. Rejecting an
+  application or moving it to the talent pool cancels its interviews still booked in the future, and
+  the decision email says so rather than a cancellation following it. The withdrawal link carries
+  the candidate and the token after `#`, so neither reaches a proxy's or server's access log; a link
+  sent before then, with `?c=…&t=…`, still works.
 
 The `[notify]` boot line says, per channel, which of these write on it, and the `[careers]` line
 says whether applicant emails can be sent on this deployment at all.

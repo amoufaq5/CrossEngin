@@ -2044,6 +2044,14 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Ask the candidate for their consent and record it on their profile first.",
   ),
   "recruiting_refused": e("The recruiting change was refused and nothing was recorded.", RETRY),
+  "recruiting_interview_link_invalid": e(
+    "The interview's meeting link is not one an applicant can be sent.",
+    "Enter the full https:// link of the video call, with no spaces and no user name or password in it.",
+  ),
+  "recruiting_interview_place_mismatch": e(
+    "The interview's place does not match how it happens: an address is for an in-person interview, a link for a video call, and a phone call has neither.",
+    "Clear the field the interview's mode does not use, or change the mode, and save again.",
+  ),
   "recruiting_screening_rules_invalid": e(
     "The opening's screening questions are not valid.",
     "Check each question has a key, a kind and, for a choice, its options, then save again.",

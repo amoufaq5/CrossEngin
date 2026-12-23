@@ -1,6 +1,8 @@
+import { sha256 } from "@crossengin/crypto";
 import type { PgConnection } from "@crossengin/kernel-pg";
 import {
   applicantEmailsOn,
+  interviewsCancelledBy,
   manifestScopedEffect,
   RECRUITING_ENTITY,
   recruitingWired,
@@ -90,6 +92,15 @@ const INTERVIEW_MODE_OF: Readonly<Record<string, ApplicantInterviewMode>> = Obje
   Object.fromEntries(Object.keys(APPLICANT_INTERVIEW_MODES).map((m) => [m, m as ApplicantInterviewMode])),
 );
 
+/** An interview's place as one comparable string: the address and the link, as the email would read them. */
+function placeOf(record: EntityRecord | null): string {
+  const value = (field: string): string => {
+    const v = record?.[field];
+    return typeof v === "string" ? v.trim() : "";
+  };
+  return JSON.stringify([value("location"), value("meeting_link")]);
+}
+
 /** What one write asks to be sent, before the company's switch is read. */
 interface Planned {
   readonly candidateId: string;
@@ -158,6 +169,9 @@ async function planDecision(input: WriteEffectInput): Promise<Planned | null> {
       decision: decided.decision,
       keptUntil: decided.keptUntil,
       openingTitle: await openingTitleOf(input, application),
+      // The recruiting effects ran first and cancelled the interviews still booked for this
+      // application (ADR-0573); the decision says so, and no separate cancellation follows it.
+      ...(decided.decision !== "offer" ? { interviewsCancelled: interviewsCancelledBy(input).length } : {}),
     }),
     idempotencyKey: applicantNoticeKey(APPLICANT_NOTICE_TEMPLATES.decision, input.id, decided.decision),
   };
@@ -194,6 +208,12 @@ async function planInterview(input: WriteEffectInput, now: Date): Promise<Planne
   } else if (wasScheduled && (input.operation === "delete" || text(current, "interview_status") === "cancelled")) {
     stage = "cancelled";
     qualifier = "cancelled";
+  } else if (input.operation === "update" && wasScheduled && isScheduled && placeOf(before) !== placeOf(current)) {
+    // The address or the link changed with the time unchanged (ADR-0573): an invitation that said the
+    // company would send the link is followed by the link. Keyed by the new place, so each change is
+    // told once and changing it back is told again.
+    stage = "updated";
+    qualifier = `updated:${sha256(placeOf(current)).slice(0, 16)}`;
   }
   if (stage === null) return null;
   const atMs = Date.parse(at);

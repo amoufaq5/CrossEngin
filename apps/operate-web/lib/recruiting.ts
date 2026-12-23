@@ -490,6 +490,20 @@ export function withdrawalLinkParams(search: URLSearchParams): { readonly candid
   return { candidateId, token };
 }
 
+/**
+ * What a withdrawal link carries, read from the page's address (ADR-0573): the fragment first —
+ * `#c=…&t=…`, which a browser never sends to a server, so the token reaches no access log — then the
+ * query, which is where ADR-0570's links put both and where links in emails already sent still do.
+ * A fragment that names a complete link wins; an incomplete one falls back to the query.
+ */
+export function withdrawalLinkFromAddress(
+  search: string,
+  hash: string,
+): { readonly candidateId: string; readonly token: string } | null {
+  const fromFragment = withdrawalLinkParams(new URLSearchParams(hash.startsWith("#") ? hash.slice(1) : hash));
+  return fromFragment ?? withdrawalLinkParams(new URLSearchParams(search));
+}
+
 /** Sends a withdrawal. The server answers one "received" whether or not the link named anybody. */
 export async function submitConsentWithdrawal(slug: string, candidateId: string, token: string): Promise<SubmissionOutcome> {
   let res: Response;
@@ -532,4 +546,17 @@ export function withdrawalMessage(code: string): string {
     default:
       return tr("careers.withdrawTryAgain");
   }
+}
+
+/**
+ * The place fields an interview is created with (ADR-0573): the address for an in-person interview,
+ * the meeting link for a video call, nothing for a phone call or a blank entry. The server refuses the
+ * other combinations; sending only the one the mode uses keeps a switched mode from carrying a stale value.
+ */
+export function interviewPlaceBody(mode: string, place: string): Record<string, string> {
+  const value = place.trim();
+  if (value === "") return {};
+  if (mode === "in_person") return { location: value };
+  if (mode === "video") return { meeting_link: value };
+  return {};
 }

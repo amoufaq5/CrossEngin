@@ -370,6 +370,7 @@ import { PostgresAuditEmitter, auditActor, auditEntry } from "./audit-log-store.
 import { AmbientTransactions } from "./ambient-transaction.js";
 import { buildEntityAuditRecorder, type EntityAuditRecorder } from "./entity-audit-recorder.js";
 import { buildSubjectAccessOptions } from "./subject-access-recorder.js";
+import { buildSubjectAccessSupplements, PostgresSubjectAccessSupplementReads } from "./subject-access-supplements.js";
 import { formatTenantSchemaRefusal } from "./tenant-schema-refusal-log.js";
 import { buildLoginAuditRecorder, buildOidcLoginAuditRecorder, buildSamlLoginAuditRecorder } from "./login-audit.js";
 import {
@@ -522,7 +523,7 @@ import {
 } from "./careers.js";
 import { careersWithdrawalLink, signConsentWithdrawalToken, verifyConsentWithdrawalToken } from "./careers-consent.js";
 import { applicantNoticeEffect } from "./applicant-notice-effect.js";
-import { APPLICANT_WITHHELD_CODES, applicantAddressOf } from "./applicant-notices.js";
+import { APPLICANT_WITHHELD_CODES, applicantAddressOf, interviewPlaceOf } from "./applicant-notices.js";
 import {
   buildApplicationReceivedDispatches,
   formatCareersFollowUp,
@@ -3202,6 +3203,26 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ceiling: options.subjectAccessCeiling,
       pepper: credentialAuth.material.pepper,
       emit: (entry) => emitter.emit(entry),
+      // An applicant's emails and the discussions of the subject's own records (ADR-0573).
+      ...(conn !== undefined
+        ? {
+            supplements: buildSubjectAccessSupplements({
+              reads: new PostgresSubjectAccessSupplementReads(conn, schemaOpt),
+              chat: options.teamChat,
+              render: {
+                companyName: async (tenantId) => {
+                  const settings = await settingsStore.get(tenantId);
+                  return senderIdentityFrom({
+                    emailFromName: settings.notifications?.emailFromName ?? null,
+                    companyName: settings.company?.name ?? null,
+                    tenantName: (await new PostgresTenantStore(conn, schemaOpt).getById(tenantId))?.name ?? null,
+                  }).fromName;
+                },
+                timeZone: async (tenantId) => (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
+              },
+            }),
+          }
+        : {}),
     });
     console.info(
       `[subject-access] POST /v1/meta/subject-access/export for roles: ${options.subjectAccessRoles.join(", ")};` +
@@ -8461,6 +8482,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 return careersWithdrawalLink({ origin: options.consoleUrl, slug, tenantId, candidateId, ring: withdrawalPepper });
               },
               timeZone: async (tenantId) => (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
+              // Where an interview happens, read from its record as the message is sent (ADR-0573),
+              // through the tenant's own served store like the address; a read that fails costs the
+              // place and never the message.
+              interviewPlace: async (tenantId, interviewId) => {
+                const served = await resolveTenantServing(tenantId);
+                if (served.kind !== "access") return null;
+                const access = served.access.forTenant(tenantId, {
+                  roles: options.jobActorRoles,
+                  origin: { kind: "intake", operation: "applicant_notice", intakeId: randomUUID() },
+                  standing: systemWriteStanding,
+                });
+                return interviewPlaceOf(await access.read("Interview", interviewId));
+              },
             },
           }),
           templateContentSource(new PostgresTemplateStore(conn, schemaOpt)),

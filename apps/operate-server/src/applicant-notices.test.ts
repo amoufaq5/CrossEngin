@@ -13,6 +13,7 @@ import {
   buildApplicantDispatch,
   decisionCorrelation,
   interviewCorrelation,
+  interviewPlaceOf,
   parseAcknowledgement,
   parseDecision,
   parseInterview,
@@ -50,7 +51,7 @@ describe("the correlation grammar", () => {
   });
 
   it("round-trips each interview stage and mode", () => {
-    for (const stage of ["invited", "moved", "cancelled"] as const) {
+    for (const stage of ["invited", "moved", "cancelled", "updated"] as const) {
       for (const mode of ["video", "phone_call", "in_person"] as const) {
         const c = interviewCorrelation({ interviewId: "rec_i1", stage, mode, at: "2026-12-24T10:30:00.000Z", openingTitle: "Clerk" });
         const p = parseInterview(c);
@@ -68,9 +69,29 @@ describe("the correlation grammar", () => {
       decision: "pooled",
       keptUntil: "2027-12-21",
       openingTitle: null,
+      interviewsCancelled: 0,
     });
     expect(parseDecision(decisionCorrelation({ applicationId: "rec_a1", decision: "not_selected", keptUntil: "2027-12-21", openingTitle: "X" }))?.keptUntil).toBeNull();
     expect(() => decisionCorrelation({ applicationId: "rec_a1", decision: "pooled", keptUntil: null, openingTitle: null })).toThrow(/kept until/);
+  });
+
+  it("carries the interviews a decision cancelled, and reads an id recorded before as none (ADR-0573)", () => {
+    const c = decisionCorrelation({ applicationId: "rec_a1", decision: "not_selected", keptUntil: null, openingTitle: "Clerk", interviewsCancelled: 2 });
+    expect(c.startsWith("rec_a1:not_selected::x2:")).toBe(true);
+    expect(parseDecision(c)).toMatchObject({ decision: "not_selected", interviewsCancelled: 2, openingTitle: "Clerk" });
+    // No interview cancelled: the four-part id every decision recorded before this carried.
+    const none = decisionCorrelation({ applicationId: "rec_a1", decision: "not_selected", keptUntil: null, openingTitle: "Clerk", interviewsCancelled: 0 });
+    expect(none.split(":")).toHaveLength(4);
+    expect(parseDecision(none)?.interviewsCancelled).toBe(0);
+    const pooled = decisionCorrelation({ applicationId: "rec_a1", decision: "pooled", keptUntil: "2027-12-21", openingTitle: null, interviewsCancelled: 1 });
+    expect(parseDecision(pooled)).toMatchObject({ decision: "pooled", keptUntil: "2027-12-21", interviewsCancelled: 1 });
+    expect(() => decisionCorrelation({ applicationId: "rec_a1", decision: "offer", keptUntil: null, openingTitle: null, interviewsCancelled: 1 })).toThrow();
+    expect(parseDecision("rec_a1:offer::x1:")).toBeNull();
+    expect(parseDecision("rec_a1:not_selected::x0:")).toBeNull();
+    expect(parseDecision("rec_a1:not_selected::y1:")).toBeNull();
+    expect(
+      decisionCorrelation({ applicationId: "rec_a1", decision: "pooled", keptUntil: "2027-12-21", openingTitle: "x".repeat(500), interviewsCancelled: 99 }).length,
+    ).toBeLessThanOrEqual(128);
   });
 
   it("keeps every correlation id within the ledger's 128 characters, cutting the title", () => {
@@ -127,6 +148,17 @@ describe("buildApplicantDispatch", () => {
       now: "2026-12-22T00:00:00.000Z",
     });
     expect(again.id).toBe(dispatch.id);
+  });
+});
+
+describe("interviewPlaceOf", () => {
+  it("answers the address and an https link, and never another link (ADR-0573)", () => {
+    expect(interviewPlaceOf(null)).toBeNull();
+    expect(interviewPlaceOf({ location: "  Tower 2  " })).toEqual({ location: "Tower 2", meetingLink: null });
+    expect(interviewPlaceOf({ meeting_link: "https://meet.example.com/a" })).toEqual({ location: null, meetingLink: "https://meet.example.com/a" });
+    expect(interviewPlaceOf({ meeting_link: "javascript:alert(1)" })?.meetingLink).toBeNull();
+    expect(interviewPlaceOf({ meeting_link: "http://meet.example.com/a" })?.meetingLink).toBeNull();
+    expect(interviewPlaceOf({ location: "", meeting_link: 7 })).toEqual({ location: null, meetingLink: null });
   });
 });
 
