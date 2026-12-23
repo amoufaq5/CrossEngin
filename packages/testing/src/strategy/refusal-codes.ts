@@ -105,6 +105,13 @@ const POSTING_REFUSED: RefusalCodeSource = {
   },
 };
 
+/** ADR-0577: the codes a received e-invoice's reading, buyer and content refusals carry. */
+const RECEIVED_EINVOICE_SOURCES: readonly RefusalCodeSource[] = [
+  { kind: "vocabulary", file: `${RUNTIME}/received-einvoice.ts`, constant: "RECEIVED_EINVOICE_REQUEST_INVALID", take: "members" },
+  { kind: "vocabulary", file: `${RUNTIME}/received-einvoice.ts`, constant: "RECEIVED_EINVOICE_PARSE_REFUSAL_STATUS", take: "keys" },
+  { kind: "vocabulary", file: `${RUNTIME}/received-einvoice.ts`, constant: "RECEIVED_EINVOICE_REFUSAL_CODES", take: "values" },
+];
+
 /**
  * Every computed `error` value in a refusal body, keyed `<file>::<expression>`, and where its codes
  * come from. The expression is the source text with whitespace collapsed; a shorthand property is
@@ -235,6 +242,24 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
   [`${SERVER}/crm-routes.ts::error`]: {
     occurrences: 1,
     sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/crm-routes.ts`] }],
+  },
+  // ADR-0577: reading a supplier's e-invoice. The read route and the submission answer a reading or
+  // a buyer refusal as the `{status, code, detail}` the runtime's helpers return.
+  [`${RUNTIME}/received-einvoice.ts::r.code`]: {
+    occurrences: 1,
+    sources: RECEIVED_EINVOICE_SOURCES,
+  },
+  [`${SERVER}/received-einvoice-routes.ts::r.code`]: {
+    occurrences: 1,
+    sources: RECEIVED_EINVOICE_SOURCES,
+  },
+  [`${SERVER}/received-einvoice-routes.ts::error`]: {
+    occurrences: 1,
+    sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/received-einvoice-routes.ts`] }],
+  },
+  [`${SERVER}/received-einvoice-routes.ts::err.refusal.code`]: {
+    occurrences: 1,
+    sources: [{ kind: "forwarded", reason: "the refused bill or bill line write's own code, relayed by the submission inside its transaction" }],
   },
   // ADR-0511: a combine refused inside its transaction answers the refused handler's own code, which
   // that handler's site declares.

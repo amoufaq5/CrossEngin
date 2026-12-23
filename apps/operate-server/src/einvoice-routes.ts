@@ -7,6 +7,7 @@ import { scalarText, statusAdmitsSending, type EinvoiceDocument } from "./einvoi
 import { qrModuleRows, type EinvoiceService } from "./einvoice-service.js";
 import type { EinvoiceStorePort } from "./einvoice-store.js";
 import { refusalOf, type OperationDispatcher } from "./operation-dispatch.js";
+import { buildReceivedEinvoiceRoutes, type ReceivedEinvoiceRoutesWiring } from "./received-einvoice-routes.js";
 
 /**
  * E-invoicing's routes (ADR-0530, ADR-0531). Every read of an ERP record and the `send` transition run
@@ -151,6 +152,8 @@ export interface EinvoiceRoutesWiring {
   readonly service: EinvoiceService;
   readonly settings: Pick<SettingsStore, "get">;
   readonly now?: () => Date;
+  /** Supplier e-invoices received and recorded as bills (ADR-0577); absent mounts none of its routes. */
+  readonly received?: ReceivedEinvoiceRoutesWiring;
 }
 
 export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: () => OperationDispatcher | null): readonly ExtraGatewayRoute[] {
@@ -446,5 +449,6 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
       route: route(EINVOICE_OPERATIONS.unitRead, "GET", ["v1", "einvoicing", "unit"]),
       handler: (input) => unitRead(input.principal, input.request.id),
     },
+    ...(wiring.received !== undefined ? buildReceivedEinvoiceRoutes(wiring.received, dispatcherOf) : []),
   ];
 }

@@ -79,6 +79,7 @@ import { teamChat } from "./teamChat";
 import { crm } from "./crm";
 import { recruiting } from "./recruiting";
 import { careers } from "./careers";
+import { receivedEinvoice } from "./receivedEinvoice";
 
 export const AR: Readonly<Record<keyof typeof EN, Message>> = {
   ...pharma,
@@ -89,6 +90,7 @@ export const AR: Readonly<Record<keyof typeof EN, Message>> = {
   ...crm,
   ...recruiting,
   ...careers,
+  ...receivedEinvoice,
   ...einvoicePanel,
   ...einvoicing,
   ...moduleBilling,

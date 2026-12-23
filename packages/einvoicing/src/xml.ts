@@ -405,6 +405,7 @@ export function parseXml(input: string): XmlElement {
       if (i >= src.length) throw new XmlParseError(`unterminated element ${name}`, i);
       if (src.startsWith("</", i)) {
         const end = src.indexOf(">", i);
+        if (end < 0) throw new XmlParseError(`unterminated end tag for ${name}`, i);
         const closing = src.slice(i + 2, end).trim();
         if (closing !== name) throw new XmlParseError(`mismatched end tag ${closing} for ${name}`, i);
         i = end + 1;

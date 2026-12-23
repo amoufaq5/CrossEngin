@@ -739,6 +739,10 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
   { table: "einvoice_documents", column: "document_kind", link: "mirrors", ref: "@crossengin/operate-server:EINVOICE_DOCUMENT_KINDS" },
   { table: "einvoice_documents", column: "document_type", link: "mirrors", ref: "@crossengin/operate-server:EINVOICE_DOCUMENT_TYPES" },
   { table: "einvoice_documents", column: "status", link: "mirrors", ref: "@crossengin/operate-server:EINVOICE_DOCUMENT_STATUSES" },
+  // Received supplier e-invoices (ADR-0577).
+  { table: "received_einvoices", column: "document_format", link: "mirrors", ref: "@crossengin/einvoicing:RECEIVED_EINVOICE_FORMATS" },
+  { table: "received_einvoices", column: "document_type", link: "mirrors", ref: "@crossengin/einvoicing:RECEIVED_EINVOICE_DOCUMENT_TYPES" },
+  { table: "received_einvoices", column: "content_media_type", link: "mirrors", ref: "@crossengin/einvoicing:RECEIVED_EINVOICE_MEDIA_TYPES" },
   // Drug track-and-trace reporting (ADR-0543).
   { table: "track_trace_connections", column: "authority", link: "mirrors", ref: "@crossengin/operate-server:TRACK_TRACE_AUTHORITIES" },
   { table: "track_trace_connections", column: "environment", link: "mirrors", ref: "@crossengin/operate-server:TRACK_TRACE_ENVIRONMENTS" },

@@ -1127,6 +1127,10 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     ...(options.unusualEntries !== undefined ? { unusualEntries: options.unusualEntries } : {}),
     ...(options.recordImport !== undefined ? { recordImport: options.recordImport } : {}),
     ...(options.billExtraction !== undefined ? { billExtraction: options.billExtraction } : {}),
+    // A supplier's e-invoice read into a proposed bill (ADR-0577), mounted with e-invoicing.
+    ...(options.einvoicing?.received !== undefined
+      ? { receivedEinvoices: { findReceived: options.einvoicing.received.store.find.bind(options.einvoicing.received.store) } }
+      : {}),
     ...(options.files !== undefined ? { files: options.files } : {}),
     ...(options.abac !== undefined ? { abacEvaluator: options.abac.evaluator } : {}),
     ...(options.abac?.evaluateBatch !== undefined

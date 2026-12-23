@@ -8,6 +8,7 @@ import { ActivityTimeline } from "@/components/ActivityTimeline";
 import { Badge } from "@/components/Badge";
 import { ConvertLeadPanel } from "@/components/ConvertLeadPanel";
 import { EinvoicePanel } from "@/components/EinvoicePanel";
+import { ReceivedEinvoiceRecord } from "@/components/ReceivedEinvoiceRecord";
 import { FieldInput } from "@/components/FieldInput";
 import { ReferenceLabel } from "@/components/ReferenceLabel";
 import { Topbar } from "@/components/Topbar";
@@ -345,6 +346,8 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
         {record !== null && !editing && entity.name === "Invoice" && (
           <EinvoicePanel invoiceId={id} invoiceState={currentState} onChanged={load} />
         )}
+
+        {record !== null && !editing && entity.name === "Bill" && <ReceivedEinvoiceRecord billId={id} />}
 
         {record !== null && !editing && activityField !== undefined && (
           <ActivityTimeline entityName={entity.name} recordId={id} record={record} />

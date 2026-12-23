@@ -12,3 +12,4 @@ export * from "./fake-ca.js";
 export * from "./eta-json.js";
 export * from "./eta-document.js";
 export * from "./eta-cades.js";
+export * from "./received.js";

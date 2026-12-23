@@ -156,11 +156,13 @@ export const EXPECTED_PLATFORM_RECORD_TABLES: readonly string[] = Object.freeze(
  * retaining `invoices` while `tenant_credits` goes leaves a retained record that **overstates** the
  * tax charged, which that set's own comment calls a worse outcome than keeping neither. So a diff
  * removing one of those two is the shape to look at hardest. `einvoice_documents` (ADR-0538) is the
- * tenant's issued e-invoices, kept under the Saudi and UAE tax-record rules per row.
+ * tenant's issued e-invoices, kept under the Saudi and UAE tax-record rules per row, and
+ * `received_einvoices` (ADR-0577) its suppliers' e-invoices, kept by the same rules.
  */
 export const EXPECTED_STATUTORY_RETENTION_TABLES: readonly string[] = Object.freeze([
   "einvoice_documents",
   "invoices",
+  "received_einvoices",
   "tenant_credits",
 ]);
 

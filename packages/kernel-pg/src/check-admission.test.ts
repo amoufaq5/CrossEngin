@@ -379,6 +379,19 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.einvoice_units.egs_serial",
       "meta.einvoice_units.endpoint",
     ]);
+    // ADR-0577's received supplier e-invoices: text-length bounds and the checks array shape, named
+    // for the same reason.
+    const receivedChecks = unclassified.filter((d) => d.table === "meta.received_einvoices");
+    expect(receivedChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
+      "meta.received_einvoices.bill_id",
+      "meta.received_einvoices.checks",
+      "meta.received_einvoices.content",
+      "meta.received_einvoices.document_number",
+      "meta.received_einvoices.document_uuid",
+      "meta.received_einvoices.received_by",
+      "meta.received_einvoices.supplier_name",
+      "meta.received_einvoices.supplier_tax_id",
+    ]);
     // ADR-0543's track-and-trace tables: text-length bounds and the messages array shape, named for
     // the same reason.
     const trackTraceChecks = unclassified.filter((d) => d.table.startsWith("meta.track_trace_"));
@@ -419,6 +432,7 @@ describe("declaredAdmissionChecks over the real catalog", () => {
         chatChecks.length -
         trackTraceChecks.length -
         einvoiceChecks.length -
+        receivedChecks.length -
         instantRanges.length -
         fileOwnerLengths.length -
         accessRequestLengths.length -

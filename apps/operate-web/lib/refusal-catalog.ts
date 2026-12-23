@@ -1250,6 +1250,49 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "ETA needs a reason to cancel a document.",
     "Write the reason for cancelling, then cancel again.",
   ),
+  // ── Received supplier e-invoices (ADR-0577) ── begin
+  "received_einvoice_request_invalid": e(
+    "The upload is not one e-invoice file, or the submission named something that cannot be chosen.",
+    "Choose the supplier's XML or JSON file again. Only the vendor, a missing due date, and each line's item and tax code can be chosen; the figures come from the document.",
+  ),
+  "received_einvoice_unreadable": e(
+    "The file is not an XML or JSON document this system reads. Files with a DTD, entity declarations, CDATA or processing instructions are refused for safety.",
+    "Ask the supplier for the e-invoice file exactly as it was issued (not a PDF or a re-saved copy).",
+  ),
+  "received_einvoice_too_large": e("The file is larger than the 2 MB that is read.", "Ask the supplier for the e-invoice file itself; an e-invoice is much smaller than that."),
+  "received_einvoice_format_unknown": e(
+    "The file is not a Saudi (ZATCA), UAE (PINT AE) or Egyptian (ETA) e-invoice.",
+    "Check that you chose the e-invoice file. For any other kind of bill, use Read a bill or enter it by hand.",
+  ),
+  "received_einvoice_incomplete": e(
+    (fields) =>
+      `The e-invoice does not state something a bill needs${Array.isArray(fields["missing"]) ? `: ${(fields["missing"] as unknown[]).join(", ")}` : ""}.`,
+    "Ask the supplier for a complete e-invoice, or enter the bill by hand.",
+  ),
+  "received_einvoice_too_many_lines": e("The e-invoice has more than 500 lines.", "Enter the bill by hand, or ask the supplier to split the invoice."),
+  "received_einvoice_buyer_unknown": e(
+    "This workspace's own VAT number (or Egyptian registration number) is not set, so the e-invoice's buyer cannot be checked.",
+    `Ask ${ADMIN} to set it under Administration → Settings → E-invoicing.`,
+  ),
+  "received_einvoice_buyer_mismatch": e(
+    "The e-invoice is not addressed to this company: the buyer's tax number on it is not this workspace's, or it names no buyer.",
+    "Check that the supplier invoiced the right company. If they did not, ask them for a corrected e-invoice.",
+  ),
+  "received_einvoice_integrity_failed": e(
+    "A check that proves the e-invoice is the one the supplier issued failed: its content was changed after signing, its signature or QR code does not match, or its totals do not add up.",
+    "Do not record it. Ask the supplier to send the e-invoice again; the checks on the page say which one failed.",
+  ),
+  "received_einvoice_credit_note_unsupported": e(
+    "The document is a supplier credit note, which a bill cannot hold.",
+    "Record the credit by hand against the supplier's original bill.",
+  ),
+  "received_einvoice_duplicate": e(
+    "This supplier's document with this number has already been recorded as a bill.",
+    "Open the existing bill instead of recording it again.",
+  ),
+  "received_einvoice_not_found": e("No e-invoice was recorded for this bill.", "This bill was entered another way; there is no original e-invoice to show."),
+  "received_einvoice_unavailable": e("The e-invoice could not be read or recorded just now.", RETRY),
+  // ── Received supplier e-invoices ── end
   // ── Drug track-and-trace and pack serialisation (ADR-0543) ── begin
   "pharma_serial_not_serialised": e(
     "This product is not tracked by pack serial, so packs of it are not recorded one by one.",

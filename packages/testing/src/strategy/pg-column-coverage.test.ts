@@ -696,8 +696,9 @@ describe("the real workspace", () => {
     // 105 since ADR-0523 added `meta.tenant_industry_packs`, which pack a company is served.
     // 107 since ADR-0530 added `meta.einvoice_units` and `meta.einvoice_documents`. 109 since
     // ADR-0543 added `meta.track_trace_connections` and `meta.track_trace_events`. 112 since ADR-0566
-    // added team chat's channels, members and messages.
-    expect(byTarget.get("meta.tenants.id")).toBe(112);
+    // added team chat's channels, members and messages. 113 since ADR-0577 added
+    // `meta.received_einvoices`, the originals of the supplier e-invoices a tenant billed.
+    expect(byTarget.get("meta.tenants.id")).toBe(113);
     // 96 and not 97 since ADR-0370 dropped `notification_templates.approved_by`'s, which is this
     // assertion doing its job rather than a figure to carry: the edit that removed the reference
     // failed here, naming the count, before anything else in the sweep noticed. 96: ADR-0490 added

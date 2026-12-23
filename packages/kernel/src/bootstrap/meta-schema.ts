@@ -14099,6 +14099,78 @@ export const META_EINVOICE_DOCUMENTS: TableDefinition = {
   },
 };
 
+/**
+ * A supplier's e-invoice this tenant received and recorded as a bill (ADR-0577): the original document
+ * exactly as it arrived, the facts that identify it, the result of every check run on it, and the bill
+ * it became. One row per supplier document — the unique key is the format, the supplier's tax number,
+ * the document type and the supplier's own number — so the same document cannot be billed twice, and
+ * the row is written in the bill's own transaction, so a bill recorded from an e-invoice always has its
+ * original beside it.
+ *
+ * **Statutorily retained**, like the e-invoices this tenant issues (ADR-0538): a received tax invoice
+ * is the buyer's evidence for deducting its input VAT, and the Saudi, UAE and Egyptian rules keep it
+ * for the same periods as an issued one, so it outlives an Article 17 erasure under the obligation its
+ * format names and a tenant may not delete it either.
+ */
+export const META_RECEIVED_EINVOICES: TableDefinition = {
+  schema: "meta",
+  name: "received_einvoices",
+  columns: [
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "received_id", type: "TEXT", notNull: true, check: "received_id ~ '^rein_[0-9a-f]{32}$'" },
+    { name: "document_format", type: "TEXT", notNull: true, check: "document_format IN ('zatca', 'pint_ae', 'eta')" },
+    {
+      name: "document_type",
+      type: "TEXT",
+      notNull: true,
+      check: "document_type IN ('invoice', 'credit_note', 'debit_note')",
+    },
+    { name: "supplier_tax_id", type: "TEXT", notNull: true, check: "char_length(supplier_tax_id) BETWEEN 1 AND 64" },
+    { name: "supplier_name", type: "TEXT", check: "char_length(supplier_name) BETWEEN 1 AND 500" },
+    { name: "document_number", type: "TEXT", notNull: true, check: "char_length(document_number) BETWEEN 1 AND 200" },
+    { name: "document_uuid", type: "TEXT", check: "char_length(document_uuid) BETWEEN 1 AND 64" },
+    { name: "issue_date", type: "TEXT", notNull: true, check: "issue_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'" },
+    { name: "currency", type: "TEXT", notNull: true, check: "currency ~ '^[A-Z]{3}$'" },
+    { name: "content_sha256", type: "TEXT", notNull: true, check: "content_sha256 ~ '^[0-9a-f]{64}$'" },
+    { name: "content", type: "TEXT", notNull: true, check: "char_length(content) >= 1" },
+    {
+      name: "content_media_type",
+      type: "TEXT",
+      notNull: true,
+      check: "content_media_type IN ('application/xml', 'application/json')",
+    },
+    {
+      name: "checks",
+      type: "JSONB",
+      notNull: true,
+      default: "'[]'::jsonb",
+      check: "jsonb_typeof(checks) = 'array'",
+    },
+    { name: "bill_id", type: "TEXT", notNull: true, check: "char_length(bill_id) BETWEEN 1 AND 200" },
+    // Who recorded it: a record of the past, so no foreign key (ADR-0335).
+    { name: "received_by", type: "TEXT", notNull: true, check: "char_length(received_by) BETWEEN 1 AND 200" },
+    { name: "received_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["tenant_id", "received_id"],
+  indexes: [
+    {
+      name: "uq_received_einvoices_document",
+      columns: ["tenant_id", "document_format", "supplier_tax_id", "document_type", "document_number"],
+      unique: true,
+    },
+    { name: "idx_received_einvoices_bill", columns: ["tenant_id", "bill_id"] },
+  ],
+  rls: {
+    enabled: true,
+    policies: [
+      { name: "received_einvoices_tenant_isolation", using: TENANT_ISOLATION_USING },
+      // Retained under the tax-record rules (ADR-0577, ADR-0538's fence): a tenant may not delete the
+      // original of a bill it recorded.
+      retainedRecordNoTenantDelete("received_einvoices"),
+    ],
+  },
+};
+
 // ── E-invoicing ── end ───────────────────────────────────────────────────────────────────────────
 
 // ── Drug track-and-trace reporting (ADR-0543) ── begin ──────────────────────────────────────────────
@@ -14543,6 +14615,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_CHAT_CHANNELS,
   META_CHAT_MEMBERS,
   META_CHAT_MESSAGES,
+  META_RECEIVED_EINVOICES,
 ];
 
 /**

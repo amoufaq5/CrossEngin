@@ -189,7 +189,8 @@ export interface BillExtractionOptions {
   readonly readDocument: (input: BillDocumentReadInput) => Promise<BillDocumentRead>;
 }
 
-export type BillExtractionContext = Pick<
+/** What proposing a bill needs from the compiled server: the person's grants and the store (ADR-0577 reuses it). */
+export type BillProposalContext = Pick<
   HandlerContext,
   | "store"
   | "permissions"
@@ -203,6 +204,9 @@ export type BillExtractionContext = Pick<
   | "writeSurfaces"
 > & {
   readonly manifest: Manifest;
+};
+
+export type BillExtractionContext = BillProposalContext & {
   readonly options: BillExtractionOptions;
 };
 
@@ -283,7 +287,7 @@ function json(status: number, body: unknown): HandlerOutput {
 }
 
 /** The read value as the wire carries a field: trimmed text, or a number's own spelling. */
-function wireValue(value: unknown): string | null {
+export function billWireValue(value: unknown): string | null {
   if (typeof value === "number") return Number.isFinite(value) ? String(value) : null;
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
@@ -300,12 +304,12 @@ export function normaliseTaxId(value: string): string {
   return value.normalize("NFKC").toUpperCase().replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
-interface EntityShape {
+export interface BillEntityShape {
   readonly fields: ReadonlyMap<string, Field>;
   readonly requiredNoDefault: readonly string[];
 }
 
-function entityShape(manifest: Manifest, name: string): EntityShape | null {
+export function billEntityShape(manifest: Manifest, name: string): BillEntityShape | null {
   const entity = (manifest.entities ?? []).find((e) => e.name === name);
   if (entity === undefined) return null;
   const fields = resolvedFields(entity, manifest.traits ?? []);
@@ -317,11 +321,11 @@ function entityShape(manifest: Manifest, name: string): EntityShape | null {
 
 /** Whether the route has a manifest to answer for: a Bill and a BillLine. */
 export function manifestServesBillExtraction(manifest: Manifest): boolean {
-  return entityShape(manifest, BILL_EXTRACTION_BILL_ENTITY) !== null && entityShape(manifest, BILL_EXTRACTION_LINE_ENTITY) !== null;
+  return billEntityShape(manifest, BILL_EXTRACTION_BILL_ENTITY) !== null && billEntityShape(manifest, BILL_EXTRACTION_LINE_ENTITY) !== null;
 }
 
-interface Proposer {
-  readonly ctx: BillExtractionContext;
+export interface BillProposer {
+  readonly ctx: BillProposalContext;
   readonly principal: Principal;
   readonly withheld: BillWithheldValue[];
   readonly issues: BillValueIssue[];
@@ -332,16 +336,16 @@ interface Proposer {
  * write it on a create, and is it a legal value. The same three questions the person's own create
  * will ask, in the same order, so a proposal never carries a field that create would refuse.
  */
-function propose(
-  p: Proposer,
+export function proposeBillField(
+  p: BillProposer,
   entity: string,
-  shape: EntityShape,
+  shape: BillEntityShape,
   field: string,
   raw: unknown,
   into: Record<string, string>,
   line?: number,
 ): void {
-  const value = wireValue(raw);
+  const value = billWireValue(raw);
   if (value === null) return;
   const at = line !== undefined ? { line } : {};
   const def = shape.fields.get(field);
@@ -378,10 +382,10 @@ function propose(
   into[field] = value;
 }
 
-function stillRequired(
-  ctx: BillExtractionContext,
+export function billStillRequired(
+  ctx: BillProposalContext,
   entity: string,
-  shape: EntityShape,
+  shape: BillEntityShape,
   fields: Readonly<Record<string, string>>,
   except: ReadonlySet<string>,
 ): string[] {
@@ -392,7 +396,7 @@ function stillRequired(
 }
 
 function decimalOf(value: unknown): ExactDecimal | null {
-  const text = wireValue(value);
+  const text = billWireValue(value);
   return text === null ? null : parseDecimal(text);
 }
 
@@ -451,16 +455,16 @@ export function checkBillFigures(doc: BillDocument): BillCheckResult[] {
  * their grants redact (a tax id, say) is not compared. A tax id that matches decides; a name decides
  * only when no tax id does. Nothing is created.
  */
-async function matchVendor(
-  ctx: BillExtractionContext,
+export async function matchBillVendor(
+  ctx: BillProposalContext,
   tenantId: string,
   principal: Principal,
-  doc: BillDocument,
+  doc: Pick<BillDocument, "vendorName" | "vendorTaxId">,
 ): Promise<BillExtractionAnswer["vendor"]> {
-  const name = wireValue(doc.vendorName);
-  const taxId = wireValue(doc.vendorTaxId);
+  const name = billWireValue(doc.vendorName);
+  const taxId = billWireValue(doc.vendorTaxId);
   if (name === null && taxId === null) return { status: "not_searched", reason: "the document names no vendor" };
-  const shape = entityShape(ctx.manifest, BILL_EXTRACTION_VENDOR_ENTITY);
+  const shape = billEntityShape(ctx.manifest, BILL_EXTRACTION_VENDOR_ENTITY);
   if (shape === null) return { status: "not_searched", reason: "this manifest has no Vendor entity" };
   const abac = {
     ...(ctx.abacEvaluator !== undefined ? { abacEvaluator: ctx.abacEvaluator } : {}),
@@ -564,8 +568,8 @@ function parseRequest(body: Record<string, unknown> | null): { document: unknown
  * create grant on Bill, and the body's shape.
  */
 export function buildBillExtractionHandler(ctx: BillExtractionContext): Handler {
-  const bill = entityShape(ctx.manifest, BILL_EXTRACTION_BILL_ENTITY);
-  const lineShape = entityShape(ctx.manifest, BILL_EXTRACTION_LINE_ENTITY);
+  const bill = billEntityShape(ctx.manifest, BILL_EXTRACTION_BILL_ENTITY);
+  const lineShape = billEntityShape(ctx.manifest, BILL_EXTRACTION_LINE_ENTITY);
   if (bill === null || lineShape === null) {
     throw new Error("buildBillExtractionHandler: the manifest declares no Bill and BillLine");
   }
@@ -621,16 +625,16 @@ export function buildBillExtractionHandler(ctx: BillExtractionContext): Handler 
       });
     }
     const doc = parsed.data;
-    const p: Proposer = { ctx, principal: who, withheld: [], issues: [] };
+    const p: BillProposer = { ctx, principal: who, withheld: [], issues: [] };
 
     const billFields: Record<string, string> = {};
     // An ISO 4217 code is upper case; a receipt printing "usd" means the same currency, so it is
     // normalised before the field is asked whether it can hold it.
     const header = { ...doc, currency: typeof doc.currency === "string" ? doc.currency.toUpperCase() : doc.currency };
-    for (const [field, source] of BILL_FIELD_SOURCES) propose(p, BILL_EXTRACTION_BILL_ENTITY, bill, field, header[source], billFields);
+    for (const [field, source] of BILL_FIELD_SOURCES) proposeBillField(p, BILL_EXTRACTION_BILL_ENTITY, bill, field, header[source], billFields);
 
-    const vendor = await matchVendor(ctx, tenantId, who, doc);
-    if (vendor.status === "matched") propose(p, BILL_EXTRACTION_BILL_ENTITY, bill, "vendor_id", vendor.vendorId, billFields);
+    const vendor = await matchBillVendor(ctx, tenantId, who, doc);
+    if (vendor.status === "matched") proposeBillField(p, BILL_EXTRACTION_BILL_ENTITY, bill, "vendor_id", vendor.vendorId, billFields);
 
     const lineCreate = rbacCheck({
       principal: who,
@@ -644,8 +648,8 @@ export function buildBillExtractionHandler(ctx: BillExtractionContext): Handler 
     const lines = lineCreate.allowed
       ? (doc.lines ?? []).map((line, i) => {
           const fields: Record<string, string> = {};
-          for (const [field, source] of LINE_FIELD_SOURCES) propose(p, BILL_EXTRACTION_LINE_ENTITY, lineShape, field, line[source], fields, i);
-          return { fields, stillRequired: stillRequired(ctx, BILL_EXTRACTION_LINE_ENTITY, lineShape, fields, except) };
+          for (const [field, source] of LINE_FIELD_SOURCES) proposeBillField(p, BILL_EXTRACTION_LINE_ENTITY, lineShape, field, line[source], fields, i);
+          return { fields, stillRequired: billStillRequired(ctx, BILL_EXTRACTION_LINE_ENTITY, lineShape, fields, except) };
         })
       : null;
 
@@ -653,11 +657,11 @@ export function buildBillExtractionHandler(ctx: BillExtractionContext): Handler 
       format: BILL_EXTRACTION_FORMAT,
       created: false,
       provider: read.provider,
-      bill: { fields: billFields, stillRequired: stillRequired(ctx, BILL_EXTRACTION_BILL_ENTITY, bill, billFields, new Set()) },
+      bill: { fields: billFields, stillRequired: billStillRequired(ctx, BILL_EXTRACTION_BILL_ENTITY, bill, billFields, new Set()) },
       lines,
       linesWithheld: lines === null ? `you may not create a ${BILL_EXTRACTION_LINE_ENTITY}: ${lineCreate.reason ?? "refused"}` : null,
       vendor,
-      documentReference: wireValue(doc.documentNumber),
+      documentReference: billWireValue(doc.documentNumber),
       checks: checkBillFigures(doc),
       withheld: p.withheld,
       issues: p.issues,

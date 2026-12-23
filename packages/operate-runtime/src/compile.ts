@@ -214,6 +214,14 @@ import {
   type BillExtractionOptions,
 } from "./bill-extraction.js";
 import {
+  buildReceivedEinvoiceReadHandler,
+  manifestServesReceivedEinvoices,
+  RECEIVED_EINVOICE_READ_OPERATION_ID,
+  RECEIVED_EINVOICE_READ_PATH_SEGMENTS,
+  RECEIVED_EINVOICE_READ_REFUSALS,
+  type ReceivedEinvoiceReadOptions,
+} from "./received-einvoice.js";
+import {
   buildSubjectAccessHandler,
   SUBJECT_ACCESS_OPERATION_ID,
   SUBJECT_ACCESS_PATH_SEGMENTS,
@@ -460,6 +468,13 @@ export interface OperateRuntimeOptions {
    * manifest, store and grants — so a tenant serving its own activated manifest is answered from it.
    */
   readonly billExtraction?: BillExtractionOptions;
+  /**
+   * Reading a supplier's e-invoice into a proposed draft Bill (ADR-0577): when set, and when the
+   * manifest declares a Bill, a BillLine and a Vendor, registers `POST /v1/einvoicing/received/read`
+   * over this compile's own manifest, store and grants. The submit route lives with the e-invoicing
+   * routes, which hold the store the original is kept in.
+   */
+  readonly receivedEinvoices?: ReceivedEinvoiceReadOptions;
   /**
    * Roles permitted to call `POST /v1/meta/jobs/invoke`. When set, the endpoint is role-gated
    * (fail-closed); omit to leave it open to any authenticated tenant principal.
@@ -1704,6 +1719,7 @@ export function compileOperateServer(
   // Decided here rather than at registration so the API description below can declare the route's
   // refusals exactly when it is mounted (ADR-0498).
   const billExtractionMounted = options.billExtraction !== undefined && manifestServesBillExtraction(manifest);
+  const receivedEinvoicesMounted = options.receivedEinvoices !== undefined && manifestServesReceivedEinvoices(manifest);
   const ctx: HandlerContext = {
     store,
     permissions: manifest.permissions ?? {},
@@ -1880,6 +1896,7 @@ export function compileOperateServer(
               )
             : []),
           ...(billExtractionMounted ? [[BILL_EXTRACTION_OPERATION_ID, BILL_EXTRACTION_REFUSALS] as const] : []),
+          ...(receivedEinvoicesMounted ? [[RECEIVED_EINVOICE_READ_OPERATION_ID, RECEIVED_EINVOICE_READ_REFUSALS] as const] : []),
           // The settings write's own refusals (ADR-0553), declared exactly when the route is mounted,
           // and its 422 exactly when the handler checks jurisdictions — the same predicate below.
           ...(options.settingsStore !== undefined
@@ -2108,6 +2125,31 @@ export function compileOperateServer(
           : {}),
         manifest,
         options: options.billExtraction,
+      }),
+    );
+  }
+
+  // A supplier's e-invoice read into a proposed draft Bill (ADR-0577). Proposes and never writes.
+  if (receivedEinvoicesMounted && options.receivedEinvoices !== undefined) {
+    routes.register(literalRoute(RECEIVED_EINVOICE_READ_OPERATION_ID, "POST", [...RECEIVED_EINVOICE_READ_PATH_SEGMENTS]));
+    handlers.register(
+      RECEIVED_EINVOICE_READ_OPERATION_ID,
+      buildReceivedEinvoiceReadHandler({
+        store,
+        permissions: ctx.permissions,
+        roles,
+        principalRoles: options.principalRoles,
+        classifiedFields: classifiedFieldIndex,
+        writeMaskMode: ctx.writeMaskMode ?? "explicit_only",
+        writeSurfaces,
+        ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
+        ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
+        ...(options.abacBatchEvaluator !== undefined
+          ? { abacBatchEvaluator: options.abacBatchEvaluator }
+          : {}),
+        manifest,
+        options: options.receivedEinvoices,
+        settings: options.settingsStore,
       }),
     );
   }

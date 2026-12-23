@@ -326,8 +326,8 @@ describe("no table carries the permissive platform arm any more", () => {
 });
 
 describe("META_TABLES", () => {
-  it("contains 161 tables", () => {
-    expect(META_TABLES).toHaveLength(161);
+  it("contains 162 tables", () => {
+    expect(META_TABLES).toHaveLength(162);
   });
 
   it("each table is in the meta schema with a unique name", () => {
@@ -460,6 +460,7 @@ describe("META_TABLES", () => {
       "rate_limit_decisions",
       "rate_limit_exceptions",
       "rate_limit_policies",
+      "received_einvoices",
       "regions",
       "report_runs",
       "scheduled_exports",

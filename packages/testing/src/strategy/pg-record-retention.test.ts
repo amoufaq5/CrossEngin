@@ -57,7 +57,7 @@ describe("the DELETE fence half (ADR-0400, widened in ADR-0401)", () => {
         ...TENANT_UNDELETABLE_TABLES.map((d) => d.table),
       ].sort(),
     );
-    expect(fenced).toHaveLength(25);
+    expect(fenced).toHaveLength(26);
     // The halves are disjoint and both non-empty, so the union is not one of them wearing the
     // other's name — which is what would make the equality above look stronger than it is.
     expect(
@@ -72,7 +72,7 @@ describe("the DELETE fence half (ADR-0400, widened in ADR-0401)", () => {
     expect([...readStatutoryRetentionTables()].sort()).toEqual([
       ...EXPECTED_STATUTORY_RETENTION_TABLES,
     ]);
-    expect([...readRetainedTables()]).toHaveLength(19);
+    expect([...readRetainedTables()]).toHaveLength(20);
     // Same failure-mode argument as the fence parse: a reader answering "no statutory tables" for a
     // renamed constant would report both as unretained, so the fence on them would read as
     // `fenced_table_not_protected` — the rule inverting itself rather than going quiet.

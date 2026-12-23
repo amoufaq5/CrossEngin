@@ -1907,6 +1907,9 @@ importers:
       '@crossengin/crypto':
         specifier: workspace:*
         version: link:../crypto
+      '@crossengin/einvoicing':
+        specifier: workspace:*
+        version: link:../einvoicing
       '@crossengin/files':
         specifier: workspace:*
         version: link:../files
