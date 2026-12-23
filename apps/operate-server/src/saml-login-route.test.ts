@@ -25,7 +25,7 @@ import {
 import type { RawHttpRequest } from "./http.js";
 import { bindingHashOf } from "./oidc-state.js";
 import { resolveSamlServiceProvider } from "./saml-env.js";
-import { sealSpPrivateKey } from "./saml-sp-keys.js";
+import { SamlSpKeyUnopenable, openSpPrivateKey, sealSpPrivateKey } from "./saml-sp-keys.js";
 import {
   SAML_ACS_PATH,
   SAML_LOGOUT_ROUTE_REFUSALS,
@@ -158,6 +158,7 @@ function context(w: World, clock: () => Date = () => NOW): SamlLoginRouteContext
     findUserByEmail: async (email) => w.users.get(email) ?? null,
     findUserById: async (id) => [...w.users.values()].find((u) => u.userId === id) ?? null,
     roleFor: async () => w.membership,
+    platformAuthorityRoles: new Set(["platform_admin", "deletion_verifier"]),
     mint: () => {
       w.minted += 1;
       return { token: "session-token", expiresAt: "2026-12-23T13:00:00.000Z" };
@@ -623,6 +624,126 @@ describe("SAML single logout (ADR-0581)", () => {
   it("refuses anything but GET", async () => {
     const res = await buildSamlLoginInterceptor(context(keyedWorld()))(req("POST", `/v1/auth/saml/slo/${TENANT}`), null);
     expect(res?.status).toBe(405);
+  });
+});
+
+describe("SAML security review (ADR-0589)", () => {
+  it("FIXED: refuses a sign-in whose session would carry a platform authority, linking nobody and minting nothing", async () => {
+    // Whoever holds --saml-admin-role (a tenant's own erp_admin by default) points the tenant at an
+    // identity provider they control and names any domain as allowed, so the provider can assert any
+    // member's address. Before the fix a member whose membership in this tenant carried a platform
+    // role — the operator's, in the operator's own tenant — was signed in with it: tenant
+    // administration became tenant provisioning and deletion.
+    const memberships = [
+      { primaryRole: "erp_admin", secondaryRoles: ["platform_admin"] },
+      { primaryRole: "platform_admin", secondaryRoles: ["erp_admin"] },
+      { primaryRole: "erp_viewer", secondaryRoles: ["deletion_verifier"] },
+    ];
+    for (const membership of memberships) {
+      const w = world({ membership });
+      const { binding, handle, requestId } = await startFlow(w);
+      const res = await acs(handle, { tenantId: TENANT, samlResponse: signedResponse(requestId), relayState: requestId, binding });
+      expect(res.status).toBe(401);
+      expect(res.body["token"]).toBeUndefined();
+      expect(w.refusals.at(-1)?.refusal).toBe("platform_authority_not_federated");
+      expect(w.links.size).toBe(0);
+      expect(w.minted).toBe(0);
+      expect(w.audited).toEqual([]);
+      expect(w.sessions).toEqual([]);
+    }
+    // The control: the same flow for a member with tenant roles only signs in.
+    const ordinary = world({ membership: { primaryRole: "erp_admin", secondaryRoles: ["hr_manager"] } });
+    const flow = await startFlow(ordinary);
+    const ok = await acs(flow.handle, {
+      tenantId: TENANT,
+      samlResponse: signedResponse(flow.requestId),
+      relayState: flow.requestId,
+      binding: flow.binding,
+    });
+    expect(ok.status).toBe(200);
+  });
+
+  it("refuses an already-linked NameID too, once the member holds a platform authority", async () => {
+    const w = world({ links: new Map([["nid-ada", USER]]), membership: { primaryRole: "erp_admin", secondaryRoles: ["platform_admin"] } });
+    const { binding, handle, requestId } = await startFlow(w);
+    const res = await acs(handle, { tenantId: TENANT, samlResponse: signedResponse(requestId), relayState: requestId, binding });
+    expect(res.status).toBe(401);
+    expect(w.refusals.at(-1)?.refusal).toBe("platform_authority_not_federated");
+  });
+
+  it("answers every ACS refusal with one body that quotes nothing from the posted document", async () => {
+    const w = world();
+    const { binding, handle, requestId } = await startFlow(w);
+    const res = await acs(handle, {
+      tenantId: TENANT,
+      samlResponse: signedResponse(requestId, { idpEntityId: "https://evil.example/<script>" }),
+      relayState: requestId,
+      binding,
+    });
+    expect(res.status).toBe(401);
+    expect(JSON.stringify(res.body)).not.toContain("evil");
+    expect(w.refusals.at(-1)?.refusal).toBe("response_refused");
+  });
+
+  it("echoes a LogoutRequest's RelayState only into a redirect to the configured logout URL (no open redirect)", async () => {
+    const w = keyedWorld({ links: new Map([["nid-ada", USER]]) });
+    const xml = buildSamlLogoutRequestXml({
+      requestId: `_${"d".repeat(40)}`,
+      issueInstant: NOW,
+      issuer: IDP,
+      destination: SP.sloUrlFor(TENANT),
+      nameId: "nid-ada",
+      nameIdFormat: null,
+      sessionIndex: null,
+    });
+    const query = sloQueryOf(
+      buildSignedRedirectUrl({ endpoint: IDP_SLO, parameter: "SAMLRequest", xml, relayState: "https://evil.example/x", signingKey: keys.privateKey }),
+    );
+    const res = await buildSamlLoginInterceptor(context(w))(req("GET", `/v1/auth/saml/slo/${TENANT}?${query}`), null);
+    expect(res?.status).toBe(200);
+    const url = new URL(String(dec(res?.body ?? null)["redirectUrl"]));
+    expect(url.origin + url.pathname).toBe(IDP_SLO);
+    expect(url.searchParams.get("RelayState")).toBe("https://evil.example/x");
+  });
+
+  it("refuses a LogoutRequest carried with its signature moved to a different SigAlg or a re-ordered, re-encoded query", async () => {
+    const w = keyedWorld({ links: new Map([["nid-ada", USER]]) });
+    const query = idpLogoutRequest();
+    const downgraded = query.replace(/SigAlg=[^&]+/, `SigAlg=${encodeURIComponent("http://www.w3.org/2000/09/xmldsig#rsa-sha1")}`);
+    const withoutRelay = query.replace(/&RelayState=[^&]+/, "");
+    for (const q of [downgraded, withoutRelay]) {
+      const res = await buildSamlLoginInterceptor(context(w))(req("GET", `/v1/auth/saml/slo/${TENANT}?${q}`), null);
+      expect(res?.status).toBe(401);
+    }
+    expect(w.ended).toEqual([]);
+  });
+});
+
+describe("SAML security review (ADR-0589): logout bounds and sealed keys", () => {
+  it("refuses a captured LogoutRequest replayed after its ten-minute window, ending nothing", async () => {
+    const w = keyedWorld({ links: new Map([["nid-ada", USER]]) });
+    const query = idpLogoutRequest();
+    const later = () => new Date(NOW.getTime() + 11 * 60_000);
+    const res = await buildSamlLoginInterceptor(context(w, later))(req("GET", `/v1/auth/saml/slo/${TENANT}?${query}`), null);
+    expect(res?.status).toBe(401);
+    expect(w.ended).toEqual([]);
+    expect(w.logoutRefusals.at(-1)?.detail).toMatch(/^(message_too_old|expired):/);
+  });
+
+  it("does not open a tenant's sealed key as another tenant's, nor under the other use", () => {
+    const other = "0190f000-0000-7000-8000-0000000000ff";
+    expect(() => openSpPrivateKey(SECRET, other, "signing", SP_KEYS.spSigningKeySealed)).toThrow(SamlSpKeyUnopenable);
+    expect(() => openSpPrivateKey(SECRET, TENANT, "encryption", SP_KEYS.spSigningKeySealed)).toThrow(SamlSpKeyUnopenable);
+    let message = "";
+    try {
+      openSpPrivateKey(new Uint8Array(randomBytes(32)), TENANT, "signing", SP_KEYS.spSigningKeySealed);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    // The refusal names the remedy and never the sealed value or the key.
+    expect(message).toContain("SAML_SSO_SECRET");
+    expect(message).not.toContain(SP_KEYS.spSigningKeySealed.slice(0, 16));
+    expect(message).not.toContain("PRIVATE KEY");
   });
 });
 

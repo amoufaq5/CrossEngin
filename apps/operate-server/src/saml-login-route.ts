@@ -61,7 +61,9 @@ import { dedupedSessionRoles, roleNameIsScopeSafe } from "./token-mint.js";
  * one is matched once through the address the assertion carries, which must be in the tenant's
  * allowed domains, and the user must be active with an active membership. SAML has no
  * `email_verified`: an assertion's address is the identity provider's statement, and the tenant chose
- * to trust that identity provider and named the domains it may speak for.
+ * to trust that identity provider and named the domains it may speak for. That trust reaches only
+ * the tenant's own authority: a member whose membership carries a platform-authority role is refused
+ * (ADR-0589), since the provider is configured by the tenant's administrators and could assert them.
  *
  * Every refusal of the ACS is one 401 body, the reason in the log.
  */
@@ -96,6 +98,7 @@ export const SAML_SIGNIN_REFUSALS = [
   "subject_conflict",
   "no_active_membership",
   "membership_role_unusable",
+  "platform_authority_not_federated",
 ] as const;
 export type SamlSignInRefusal = (typeof SAML_SIGNIN_REFUSALS)[number];
 
@@ -172,6 +175,14 @@ export interface SamlLoginRouteContext {
   readonly findUserByEmail: (email: string) => Promise<SamlUserRecord | null>;
   readonly findUserById: (userId: string) => Promise<SamlUserRecord | null>;
   readonly roleFor: MembershipRoleResolver;
+  /**
+   * The roles this deployment's flags hand a platform authority (`platformAuthorityRoles`, H-04).
+   * Required: a SAML sign-in whose session would carry one is refused (ADR-0589), because the
+   * identity provider is configured by the tenant's own `--saml-admin-role` holders, who could
+   * otherwise assert the address of any member — the operator's included — and receive their
+   * platform authority. Empty is the claim that no role is a platform authority here.
+   */
+  readonly platformAuthorityRoles: ReadonlySet<string>;
   readonly mint: (outcome: SamlSignedIn) => MintedToken;
   /** Stamps `last_login_at` only — a federated sign-in says nothing about password guessing. */
   readonly onSuccess: (userId: string) => Promise<void>;
@@ -356,6 +367,19 @@ async function decideAcs(ctx: SamlLoginRouteContext, body: AcsBody): Promise<Dec
   const unusable = [roles.primaryRole, ...roles.secondaryRoles].find((r) => !roleNameIsScopeSafe(r));
   if (unusable !== undefined) {
     return no("membership_role_unusable", `user ${user.userId}'s membership names role ${JSON.stringify(unusable)}`);
+  }
+  // A tenant-configured identity provider vouches only for tenant authority (ADR-0589). Checked on
+  // every sign-in, a linked NameID included: whoever controls the provider can assert the NameID a
+  // member linked earlier as easily as their address. Refused rather than stripped, because a session
+  // quietly missing roles the membership grants would look like a broken grant; the person signs in
+  // with their password for platform work.
+  const platformRoles = [roles.primaryRole, ...roles.secondaryRoles].filter((r) => ctx.platformAuthorityRoles.has(r));
+  if (platformRoles.length > 0) {
+    return no(
+      "platform_authority_not_federated",
+      `user ${user.userId}'s membership in tenant ${tenant.tenantId} carries platform authority (${[...new Set(platformRoles)].sort().join(", ")}),` +
+        " which a tenant-configured identity provider cannot confer; sign in with the password",
+    );
   }
   // Enrolled last, once everything else admitted the person (ADR-0490's ordering).
   if (linkedUserId === null) {

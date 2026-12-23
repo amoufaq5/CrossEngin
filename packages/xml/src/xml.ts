@@ -363,6 +363,30 @@ export class XmlParseError extends Error {
 
 const NAME_RE = /^[A-Za-z_][\w.\-:]*/;
 
+/**
+ * XML 1.0's `Char` production (§2.2): TAB, LF, CR, and everything from U+0020 except the surrogates,
+ * U+FFFE and U+FFFF. A character reference to anything else is not well-formed, and refusing it is
+ * not pedantry: a lone surrogate is encoded as U+FFFD when the canonical form is hashed as UTF-8, so
+ * two different documents would have one digest — a signature over one would verify the other
+ * (ADR-0589).
+ */
+function isXmlChar(cp: number): boolean {
+  return (
+    cp === 0x9 ||
+    cp === 0xa ||
+    cp === 0xd ||
+    (cp >= 0x20 && cp <= 0xd7ff) ||
+    (cp >= 0xe000 && cp <= 0xfffd) ||
+    (cp >= 0x10000 && cp <= 0x10ffff)
+  );
+}
+
+/** A raw character outside `Char`: C0 controls other than TAB/LF/CR, U+FFFE/U+FFFF, a lone surrogate. */
+const NON_XML_CHAR_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDFFF]/u;
+
+/** Namespaces in XML §3: the two reserved namespace names, which no other prefix may be bound to. */
+const XMLNS_NAMESPACE = "http://www.w3.org/2000/xmlns/";
+
 function decodeEntities(s: string, offset: number): string {
   if (/&(?!(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);)/.test(s)) {
     throw new XmlParseError("bare ampersand or unknown entity", offset);
@@ -374,16 +398,39 @@ function decodeEntities(s: string, offset: number): string {
     if (e === "quot") return '"';
     if (e === "apos") return "'";
     const cp = e.startsWith("#x") ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-    if (!Number.isFinite(cp)) throw new XmlParseError("bad character reference", offset);
+    if (!Number.isFinite(cp) || !isXmlChar(cp)) throw new XmlParseError("character reference to a character XML does not allow", offset);
     return String.fromCodePoint(cp);
   });
+}
+
+/**
+ * A namespace declaration Namespaces in XML forbids (§3): `xml` bound to anything but its own name,
+ * `xmlns` declared at all, either reserved name bound to another prefix, an empty prefix after
+ * `xmlns:`, and a prefix undeclared to the empty string. Refused rather than read, because the
+ * canonical forms never render an `xml` declaration — so a rebinding could be added to a signed
+ * document without changing its digest while changing what its `xml:` names resolve to (ADR-0589).
+ */
+function namespaceDeclarationRefusal(name: string, value: string): string | null {
+  if (name === "xmlns") {
+    return value === XML_NAMESPACE || value === XMLNS_NAMESPACE ? "the default namespace may not be a reserved name" : null;
+  }
+  if (!name.startsWith("xmlns:")) return null;
+  const prefix = name.slice("xmlns:".length);
+  if (prefix === "") return "a namespace declaration with an empty prefix";
+  if (prefix === "xmlns") return "the xmlns prefix may not be declared";
+  if (prefix === "xml") return value === XML_NAMESPACE ? null : "the xml prefix may not be bound to another namespace";
+  if (value === "") return `prefix ${prefix} may not be undeclared`;
+  if (value === XML_NAMESPACE || value === XMLNS_NAMESPACE) return `prefix ${prefix} may not be bound to a reserved namespace`;
+  return null;
 }
 
 /**
  * Parses the XML this package exchanges: one root element, attributes, text, entity and character
  * references. Line endings are normalised to LF and attribute whitespace (TAB/LF/CR) to spaces, as
  * an XML processor must, so a parsed document canonicalises the way the verifier's does. Comments,
- * processing instructions (other than the declaration), DTDs and CDATA are refused.
+ * processing instructions (other than the declaration), DTDs and CDATA are refused, and so are a
+ * character outside XML's `Char` production (raw or by reference) and a namespace declaration
+ * Namespaces in XML forbids.
  */
 export interface ParseXmlOptions {
   /**
@@ -397,6 +444,8 @@ export function parseXml(input: string, options: ParseXmlOptions = {}): XmlEleme
   const maxDepth = options.maxDepth ?? Number.POSITIVE_INFINITY;
   let depth = 0;
   const src = input.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  const badChar = NON_XML_CHAR_RE.exec(src);
+  if (badChar !== null) throw new XmlParseError("a character XML does not allow", badChar.index);
   let i = 0;
   const skipWs = (): void => {
     while (i < src.length && /\s/.test(src[i] ?? "")) i++;
@@ -450,7 +499,10 @@ export function parseXml(input: string, options: ParseXmlOptions = {}): XmlEleme
       if (attributes.some((a) => a.name === am[0])) {
         throw new XmlParseError(`duplicate attribute ${am[0]} on ${name}`, i);
       }
-      attributes.push({ name: am[0], value: decodeEntities(raw, i) });
+      const value = decodeEntities(raw, i);
+      const nsRefusal = namespaceDeclarationRefusal(am[0], value);
+      if (nsRefusal !== null) throw new XmlParseError(nsRefusal, i);
+      attributes.push({ name: am[0], value });
       i = end + 1;
     }
     const children: XmlNode[] = [];

@@ -9545,6 +9545,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         findUserByEmail: async (email) => samlUser(await credentialStore.findByEmail(email)),
         findUserById: async (userId) => samlUser(await credentialStore.findById(userId)),
         roleFor: roleForMembership,
+        platformAuthorityRoles: platformAuthorityRoles(options),
         mint: mintLoginSession,
         onSuccess: (userId) => credentialStore.recordFederatedLogin(userId),
         audit: auditEmitter !== null ? buildSamlLoginAuditRecorder(auditEmitter) : null,

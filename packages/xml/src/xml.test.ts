@@ -68,4 +68,29 @@ describe("parseXml — refusals of untrusted input", () => {
     // is why a reader of untrusted input passes a bound.
     expect(() => parseXml(nested(5000), { maxDepth: 64 })).toThrow(XmlParseError);
   });
+
+  it("refuses a character XML does not allow, raw or by reference (ADR-0589)", () => {
+    // A lone surrogate hashes as U+FFFD in UTF-8, so accepting one made two documents share a digest.
+    expect(() => parseXml("<R>&#xD800;</R>")).toThrow(XmlParseError);
+    expect(() => parseXml('<R a="&#55296;"/>')).toThrow(XmlParseError);
+    expect(() => parseXml("<R>&#0;</R>")).toThrow(XmlParseError);
+    expect(() => parseXml("<R>&#xFFFE;</R>")).toThrow(XmlParseError);
+    expect(() => parseXml("<R>\u0001</R>")).toThrow(XmlParseError);
+    expect(() => parseXml("<R>\uD800</R>")).toThrow(XmlParseError);
+    // The characters XML does allow still read, a supplementary one included.
+    expect(parseXml("<R>&#9;&#xA;&#x1F600;\u00e9\uD83D\uDE00</R>").children[0]).toEqual({
+      kind: "text",
+      value: "\t\n\u{1F600}\u00e9\u{1F600}",
+    });
+  });
+
+  it("refuses a namespace declaration Namespaces in XML forbids (ADR-0589)", () => {
+    expect(() => parseXml('<R xmlns:xml="urn:other"/>')).toThrow(/xml prefix/);
+    expect(() => parseXml('<R xmlns:xmlns="urn:x"/>')).toThrow(/xmlns prefix/);
+    expect(() => parseXml('<R xmlns:="urn:x"/>')).toThrow(/empty prefix/);
+    expect(() => parseXml('<R xmlns:p=""/>')).toThrow(/undeclared/);
+    expect(() => parseXml('<R xmlns:p="http://www.w3.org/XML/1998/namespace"/>')).toThrow(/reserved/);
+    expect(() => parseXml('<R xmlns="http://www.w3.org/2000/xmlns/"/>')).toThrow(/reserved/);
+    expect(() => parseXml('<R xmlns:xml="http://www.w3.org/XML/1998/namespace" xmlns=""/>')).not.toThrow();
+  });
 });
