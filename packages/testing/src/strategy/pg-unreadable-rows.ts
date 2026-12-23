@@ -1841,6 +1841,15 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
   },
   /* --------------------------- throwing is the answer this read owes (6) */
   {
+    file: "apps/operate-server/src/team-chat-store.ts",
+    scope: "indexUnindexed",
+    conversion: "<inline>",
+    reason: "page_is_indivisible",
+    consumedBy: "backfillChatSearchIndex",
+    note:
+      "Not a page of records but one backfill batch of the chat search index (ADR-0574): every message's words are written by one INSERT in the batch's transaction, so a body the folding refused fails the batch, the backfill logs it and leaves that tenant for the next boot, and the store never marks its index complete — search keeps the unindexed scan in this process, so nothing is missed.",
+  },
+  {
     file: "apps/operate-server/src/design-review-store.ts",
     scope: "counts",
     conversion: "<inline>",

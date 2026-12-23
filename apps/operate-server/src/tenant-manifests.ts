@@ -144,6 +144,14 @@ export interface TenantManifestSource {
 
 export interface PostgresTenantManifestStoreOptions {
   readonly schema?: string;
+  /**
+   * Run in the transaction that stores a new design (`create`) or makes one live (`activate`, or a
+   * `setStatus` to `active`), with the row as it now stands (ADR-0574): outbound integrations queue
+   * `manifest.proposed` / `manifest.applied` here, so the event commits with the act and a failure to
+   * queue it rolls the act back.
+   */
+  readonly onProposed?: (tx: PgConnection, record: TenantManifestRecord) => Promise<void>;
+  readonly onActivated?: (tx: PgConnection, record: TenantManifestRecord) => Promise<void>;
 }
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
@@ -204,6 +212,8 @@ function manifestOf(value: unknown): Record<string, unknown> {
 export class PostgresTenantManifestStore implements TenantManifestSource {
   private readonly conn: PgConnection;
   private readonly schema: string;
+  private readonly onProposed: PostgresTenantManifestStoreOptions["onProposed"];
+  private readonly onActivated: PostgresTenantManifestStoreOptions["onActivated"];
 
   constructor(conn: PgConnection, opts: PostgresTenantManifestStoreOptions = {}) {
     const schema = opts.schema ?? "meta";
@@ -212,6 +222,8 @@ export class PostgresTenantManifestStore implements TenantManifestSource {
     }
     this.conn = conn;
     this.schema = schema;
+    this.onProposed = opts.onProposed;
+    this.onActivated = opts.onActivated;
   }
 
   private get table(): string {
@@ -261,7 +273,9 @@ export class PostgresTenantManifestStore implements TenantManifestSource {
       ]);
       const row = result.rows[0];
       if (row === undefined) throw new Error("INSERT did not return a row");
-      return this.rowToRecord(row);
+      const record = this.rowToRecord(row);
+      if (this.onProposed !== undefined) await this.onProposed(tx, record);
+      return record;
     });
   }
 
@@ -314,7 +328,10 @@ export class PostgresTenantManifestStore implements TenantManifestSource {
         [tenantId, id, status],
       );
       const row = result.rows[0];
-      return row === undefined ? null : this.rowToRecord(row);
+      if (row === undefined) return null;
+      const record = this.rowToRecord(row);
+      if (status === "active" && this.onActivated !== undefined) await this.onActivated(tx, record);
+      return record;
     });
   }
 
@@ -337,7 +354,10 @@ export class PostgresTenantManifestStore implements TenantManifestSource {
         [tenantId, id],
       );
       const row = result.rows[0];
-      return row === undefined ? null : this.rowToRecord(row);
+      if (row === undefined) return null;
+      const record = this.rowToRecord(row);
+      if (this.onActivated !== undefined) await this.onActivated(tx, record);
+      return record;
     });
   }
 

@@ -193,3 +193,42 @@ describe("PostgresSubscriptionStore", () => {
     expect(await new PostgresSubscriptionStore(conn).resolveCustomerId(TENANT)).toBeNull();
   });
 });
+
+describe("work in the write's own transaction (ADR-0574)", () => {
+  const row = {
+    tenantId: TENANT,
+    planId: "p",
+    status: "active",
+    currentPeriodEnd: null,
+    trialEnd: null,
+    maxRecordsPerEntity: null,
+    features: null,
+    stripeSubscriptionId: "sub_1",
+    stripeCustomerId: null,
+    ...NO_LINES,
+  } as const;
+  function connAnswering(rowCount: number): PgConnection {
+    const conn: PgConnection = {
+      query: (async (sql: string) => (sql.includes("set_config") ? { rows: [], rowCount: 0 } : { rows: [], rowCount })) as PgConnection["query"],
+      transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
+      withAdvisoryLock: async <T,>(_k: bigint, fn: () => Promise<T>) => fn(),
+      close: async () => undefined,
+    };
+    return conn;
+  }
+  it("runs `within` on the same connection, and only when the row was written", async () => {
+    const seen: PgConnection[] = [];
+    const conn = connAnswering(1);
+    expect(await new PostgresSubscriptionStore(conn).insert(row, async (tx) => void seen.push(tx))).toBe(true);
+    expect(seen).toEqual([conn]);
+    expect(await new PostgresSubscriptionStore(connAnswering(0)).insert(row, async (tx) => void seen.push(tx))).toBe(false);
+    expect(seen).toHaveLength(1);
+  });
+  it("lets a throw from `within` fail the write", async () => {
+    await expect(
+      new PostgresSubscriptionStore(connAnswering(1)).insert(row, async () => {
+        throw new Error("could not queue");
+      }),
+    ).rejects.toThrow("could not queue");
+  });
+});

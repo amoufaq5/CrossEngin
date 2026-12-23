@@ -19,16 +19,36 @@ export function isIntegrationEndpointKind(value: unknown): value is IntegrationE
 }
 
 /**
- * The platform events (the sdk's `WEBHOOK_EVENTS`) this deployment actually produces, each from the
- * transaction of the membership write that caused it. The other fifteen of the eighteen are events no
- * route produces — billing of the tenant, deployments, the Architect — and an endpoint may not
- * subscribe to one, because a subscription to an event that never fires reads as a quiet integration
- * rather than a dead one.
+ * The platform events (the sdk's `WEBHOOK_EVENTS`) this deployment actually produces, each queued in
+ * the transaction of the act it reports (ADR-0567, ADR-0574):
+ *
+ * - `user.*` — a membership granted, activated or revoked;
+ * - `tenant.suspended` / `tenant.updated` — the platform console moving the company's own status
+ *   (suspend; archive or reactivate);
+ * - `manifest.proposed` / `manifest.applied` — a design stored, a design made live;
+ * - `billing.subscription_changed` — the stored Stripe subscription changed; `billing.invoice_issued`,
+ *   `billing.invoice_paid`, `billing.invoice_failed` — Stripe's `invoice.finalized`, `invoice.paid`
+ *   and `invoice.payment_failed`, attributed to the company by the same metadata keys as a
+ *   subscription.
+ *
+ * The other seven are events nothing here performs for a tenant subscriber — a tenant cannot have an
+ * endpoint before it exists (`tenant.created`), deployments and the CLI Architect are not tenant acts,
+ * nothing defines a "high-severity" audit event, and nothing writes a compliance attestation — and an
+ * endpoint may not subscribe to one, because a subscription to an event that never fires reads as a
+ * quiet integration rather than a dead one.
  */
 export const PRODUCED_PLATFORM_EVENTS = [
+  "tenant.updated",
+  "tenant.suspended",
+  "manifest.applied",
+  "manifest.proposed",
   "user.invited",
   "user.activated",
   "user.deactivated",
+  "billing.invoice_issued",
+  "billing.invoice_paid",
+  "billing.invoice_failed",
+  "billing.subscription_changed",
 ] as const satisfies readonly WebhookEvent[];
 export type ProducedPlatformEvent = (typeof PRODUCED_PLATFORM_EVENTS)[number];
 
@@ -92,6 +112,16 @@ export function newEndpointId(): string {
 
 export function newDeliveryId(): string {
   return `whd_${randomBytes(16).toString("hex")}`;
+}
+
+/**
+ * The delivery id of an event that can arrive twice — a Stripe event Stripe retries — derived from
+ * the tenant, the endpoint, the event name and the source's own idempotency key, so the second arrival
+ * names the row the first one wrote and `ON CONFLICT (delivery_id) DO NOTHING` keeps one (ADR-0574).
+ */
+export function idempotentDeliveryId(tenantId: string, endpointId: string, event: string, idempotencyKey: string): string {
+  const digest = createHash("sha256").update(JSON.stringify(["crossengin.webhook-delivery.v1", tenantId, endpointId, event, idempotencyKey])).digest("hex");
+  return `whd_${digest.slice(0, 32)}`;
 }
 
 /**
@@ -279,6 +309,29 @@ export function displayUrl(url: URL): string {
 
 /* ---------------------------------------------------------------- the event and its messages */
 
+/* ---------------------------------------------------------------- languages (ADR-0574) */
+
+/**
+ * The languages a Slack or Teams message is written in: the console's two (ADR-0532). The tenant's
+ * `defaults.locale` setting picks one; anything else, or none, is English. The webhook body is a
+ * machine document and stays English whatever the setting.
+ */
+export const MESSAGE_LANGUAGES = ["en", "ar"] as const;
+export type MessageLanguage = (typeof MESSAGE_LANGUAGES)[number];
+
+/** A locale's language as a message is written: its primary subtag when it is one of the two, else English. */
+export function messageLanguageOf(locale: string | null | undefined): MessageLanguage {
+  if (typeof locale !== "string") return "en";
+  const primary = locale.trim().toLowerCase().split(/[-_]/)[0] ?? "";
+  return (MESSAGE_LANGUAGES as readonly string[]).includes(primary) ? (primary as MessageLanguage) : "en";
+}
+
+/** The fixed words a message carries besides the event's own summary, in both languages. */
+export const INTEGRATION_MESSAGE_COPY: Readonly<Record<MessageLanguage, { readonly open: string }>> = Object.freeze({
+  en: { open: "Open in CrossEngin" },
+  ar: { open: "افتح في CrossEngin" },
+});
+
 /** What a write produced, before it is fanned out to endpoints. */
 export interface OutboundEvent {
   readonly event: string;
@@ -290,13 +343,30 @@ export interface OutboundEvent {
   readonly summary: EventSummary;
   /** The webhook body's `data`: only fields no classification marks sensitive. */
   readonly data: Readonly<Record<string, unknown>>;
+  /**
+   * Set when the act can be reported twice (a Stripe event Stripe delivers again): each endpoint's
+   * delivery id is derived from it, so a repeat queues nothing (ADR-0574). Absent for an act this
+   * process performs once.
+   */
+  readonly idempotencyKey?: string;
 }
 
 export interface EventSummary {
+  /** English: the webhook body's summary, and a message's text when the tenant's language is English. */
   readonly title: string;
   readonly recordLabel: string | null;
   readonly what: string;
   readonly path: string | null;
+  /**
+   * The same summary in Arabic. **Required**, so a producer cannot add an event a tenant reading the
+   * console in Arabic would receive in English: every producer writes both (ADR-0574).
+   */
+  readonly ar: { readonly title: string; readonly what: string };
+}
+
+/** The summary's text in one language. */
+export function summaryText(s: EventSummary, language: MessageLanguage): { readonly title: string; readonly what: string } {
+  return language === "ar" ? s.ar : { title: s.title, what: s.what };
 }
 
 /** JSON with keys sorted at every level, so the bytes signed are the bytes stored and the bytes sent. */
@@ -332,20 +402,22 @@ function slackEscape(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-function headline(s: EventSummary): string {
-  return s.recordLabel !== null ? `${s.title} ${s.recordLabel}` : s.title;
+function headline(title: string, recordLabel: string | null): string {
+  return recordLabel !== null ? `${title} ${recordLabel}` : title;
 }
 
 /**
- * A Slack incoming-webhook message: a fallback `text` plus Block Kit blocks. Every value is escaped
- * for mrkdwn, and the record label is a number or name the classification marks as nothing.
+ * A Slack incoming-webhook message: a fallback `text` plus Block Kit blocks, in the tenant's language.
+ * Every value is escaped for mrkdwn, and the record label is a number or name the classification marks
+ * as nothing.
  */
-export function slackMessage(summary: EventSummary, event: string, consoleUrl: string | null): Record<string, unknown> {
+export function slackMessage(summary: EventSummary, event: string, consoleUrl: string | null, language: MessageLanguage = "en"): Record<string, unknown> {
   const href = link(consoleUrl, summary.path);
-  const head = slackEscape(headline(summary));
-  const body = `*${head}* ${slackEscape(summary.what)}${href !== null ? `\n<${href}|Open in CrossEngin>` : ""}`;
+  const text = summaryText(summary, language);
+  const head = slackEscape(headline(text.title, summary.recordLabel));
+  const body = `*${head}* ${slackEscape(text.what)}${href !== null ? `\n<${href}|${slackEscape(INTEGRATION_MESSAGE_COPY[language].open)}>` : ""}`;
   return {
-    text: `${headline(summary)} ${summary.what}`,
+    text: `${headline(text.title, summary.recordLabel)} ${text.what}`,
     blocks: [
       { type: "section", text: { type: "mrkdwn", text: body } },
       { type: "context", elements: [{ type: "mrkdwn", text: slackEscape(event) }] },
@@ -358,8 +430,11 @@ export function slackMessage(summary: EventSummary, event: string, consoleUrl: s
  * is received" flow: an `attachments` array carrying one Adaptive Card. The legacy Office 365
  * connector accepts the same envelope.
  */
-export function teamsMessage(summary: EventSummary, event: string, consoleUrl: string | null): Record<string, unknown> {
+export function teamsMessage(summary: EventSummary, event: string, consoleUrl: string | null, language: MessageLanguage = "en"): Record<string, unknown> {
   const href = link(consoleUrl, summary.path);
+  const text = summaryText(summary, language);
+  // Arabic is laid out right to left: `rtl` is an Adaptive Card 1.5 property, which Teams renders.
+  const direction = language === "ar" ? { version: "1.5", rtl: true } : { version: "1.4" };
   return {
     type: "message",
     attachments: [
@@ -368,13 +443,13 @@ export function teamsMessage(summary: EventSummary, event: string, consoleUrl: s
         content: {
           $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
           type: "AdaptiveCard",
-          version: "1.4",
+          ...direction,
           body: [
-            { type: "TextBlock", text: headline(summary), weight: "Bolder", size: "Medium", wrap: true },
-            { type: "TextBlock", text: summary.what, wrap: true },
+            { type: "TextBlock", text: headline(text.title, summary.recordLabel), weight: "Bolder", size: "Medium", wrap: true },
+            { type: "TextBlock", text: text.what, wrap: true },
             { type: "TextBlock", text: event, isSubtle: true, size: "Small", wrap: true },
           ],
-          ...(href !== null ? { actions: [{ type: "Action.OpenUrl", title: "Open in CrossEngin", url: href }] } : {}),
+          ...(href !== null ? { actions: [{ type: "Action.OpenUrl", title: INTEGRATION_MESSAGE_COPY[language].open, url: href }] } : {}),
         },
       },
     ],

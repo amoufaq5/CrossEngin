@@ -4,6 +4,7 @@ import {
   type StripeSubscription,
   type StripeWebhookReason,
 } from "@crossengin/billing-stripe";
+import type { PgConnection } from "@crossengin/kernel-pg";
 import { industryPackNamedBy, type ModuleCatalog, type PlanLimitsLookup, type SubscriptionLine } from "@crossengin/operate-runtime";
 
 import type { PostgresSubscriptionStore, SubscriptionUpsertRow } from "./subscription-store.js";
@@ -243,6 +244,18 @@ export interface IngestStripeWebhookInput {
   readonly moduleCatalog?: ModuleCatalog;
   readonly now?: Date;
   readonly toleranceSeconds?: number;
+  /**
+   * Runs in the transaction that wrote the subscription row, and only when it did, with the row and
+   * the Stripe event's id — so an outbound `billing.subscription_changed` is queued exactly when the
+   * stored subscription changed (ADR-0574). A throw rolls the row back and the webhook answers an
+   * error, so Stripe retries.
+   */
+  readonly onSubscriptionWritten?: (tx: PgConnection, row: SubscriptionUpsertRow, eventId: string | null) => Promise<void>;
+  /**
+   * Called with a verified event that is not a subscription event (an `invoice.*`, say), before the
+   * answer is given. A throw is an error answer, so Stripe retries the event (ADR-0574).
+   */
+  readonly onOtherEvent?: (event: Readonly<Record<string, unknown>>) => Promise<void>;
 }
 
 export type IngestStripeWebhookResult =
@@ -286,6 +299,10 @@ export async function ingestStripeWebhook(input: IngestStripeWebhookInput): Prom
     input.now ?? new Date(),
   );
   if (row === null) {
+    if (input.onOtherEvent !== undefined && isRecord(verified.event)) {
+      const type = asString(verified.event["type"]);
+      if (type === null || !type.startsWith("customer.subscription.")) await input.onOtherEvent(verified.event);
+    }
     const meta = subscriptionMetadataOf(verified.event);
     const attribution = meta === null ? null : subscriptionTenantAttribution(meta, input.tenantMetadataKey);
     return attribution?.kind === "disagrees"
@@ -293,6 +310,9 @@ export async function ingestStripeWebhook(input: IngestStripeWebhookInput): Prom
       : { ok: true, applied: false };
   }
 
-  const written = await input.store.insert(row);
+  const onWritten = input.onSubscriptionWritten;
+  const eventId = isRecord(verified.event) ? asString(verified.event["id"]) : null;
+  const written =
+    onWritten === undefined ? await input.store.insert(row) : await input.store.insert(row, (tx) => onWritten(tx, row, eventId));
   return { ok: true, applied: true, tenantId: row.tenantId, status: row.status, written, lines: row.lines ?? [] };
 }

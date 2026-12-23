@@ -288,3 +288,49 @@ describe("which company a subscription names (ADR-0527)", () => {
     expect(subscriptionTenantAttribution({ acct: TENANT, tenant_id: OTHER }, "acct")).toEqual({ kind: "tenant", tenantId: TENANT });
   });
 });
+
+describe("hooks for outbound events (ADR-0574)", () => {
+  const signed = (payload: string): string => computeStripeSignatureHeader(payload, SECRET, TS);
+  it("hands the written row and the event id to the subscription hook, in the store's transaction", async () => {
+    const payload = JSON.stringify({ ...JSON.parse(subscriptionEvent()), id: "evt_42" });
+    const calls: { row: SubscriptionUpsertRow; eventId: string | null; tx: unknown }[] = [];
+    const store = {
+      insert: async (_row: SubscriptionUpsertRow, within?: (tx: never) => Promise<void>) => {
+        await within?.("TX" as never);
+        return true;
+      },
+    };
+    await ingestStripeWebhook({
+      payload,
+      signatureHeader: signed(payload),
+      secret: SECRET,
+      store,
+      now: NOW,
+      onSubscriptionWritten: async (tx, row, eventId) => void calls.push({ row, eventId, tx }),
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ eventId: "evt_42", tx: "TX", row: { tenantId: TENANT, status: "active" } });
+  });
+  it("passes a verified non-subscription event to the other-event hook, and never an unverified one", async () => {
+    const seen: string[] = [];
+    const payload = JSON.stringify({ id: "evt_1", type: "invoice.paid", data: { object: { id: "in_1" } } });
+    const result = await ingestStripeWebhook({
+      payload,
+      signatureHeader: signed(payload),
+      secret: SECRET,
+      store: new FakeStore(),
+      now: NOW,
+      onOtherEvent: async (e) => void seen.push(String(e["type"])),
+    });
+    expect(result).toEqual({ ok: true, applied: false });
+    expect(seen).toEqual(["invoice.paid"]);
+    await ingestStripeWebhook({ payload, signatureHeader: "t=1,v1=bad", secret: SECRET, store: new FakeStore(), now: NOW, onOtherEvent: async () => void seen.push("x") });
+    expect(seen).toEqual(["invoice.paid"]);
+  });
+  it("does not hand an unattributable subscription event to the other-event hook", async () => {
+    const seen: string[] = [];
+    const payload = JSON.stringify({ type: "customer.subscription.updated", data: { object: { id: "sub_x", status: "active", metadata: {} } } });
+    await ingestStripeWebhook({ payload, signatureHeader: signed(payload), secret: SECRET, store: new FakeStore(), now: NOW, onOtherEvent: async () => void seen.push("x") });
+    expect(seen).toEqual([]);
+  });
+});

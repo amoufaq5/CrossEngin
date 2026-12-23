@@ -1403,20 +1403,33 @@ sealed at rest like the signing secrets and never shown again; the page shows on
 
 **What is sent.** An endpoint subscribes to events from two lists. *Records*: every
 `<entity>.<verb>` this deployment's manifest produces — `invoice.created`, `invoice.sent`,
-`payment.completed`, `salesorder.placed` and so on, one per transition target. *People*:
+`payment.completed`, `salesorder.placed` and so on, one per transition target. *Platform*:
 `user.invited`, `user.activated` and `user.deactivated`, from a membership being granted, turned on
-or revoked. An event is queued in the **same transaction** as the write that caused it, so a write
+or revoked; `tenant.suspended` and `tenant.updated` when the platform console suspends, archives or
+reactivates the workspace (with `--platform-admin`); `manifest.proposed` and `manifest.applied` when a
+design is stored or made live (with the design store); and `billing.subscription_changed`,
+`billing.invoice_issued`, `billing.invoice_paid` and `billing.invoice_failed` from the Stripe webhook
+(with `STRIPE_WEBHOOK_SECRET`; Stripe must send `invoice.finalized`, `invoice.paid` and
+`invoice.payment_failed` to it, and the subscription's metadata must name the company as for
+`customer.subscription.*`). An event a surface that is not mounted would produce cannot be subscribed
+to. An event is queued in the **same transaction** as the act that caused it, so an act
 that is refused or rolled back sends nothing, and one that commits is sent exactly once per
 connection. A Slack or Teams message names the record by its number or name and links back to it
 (set `--console-url https://<your console>` for the link); it never carries a field the manifest
-classifies `pii`, `phi`, `regulated` or `commercial_sensitive`. A webhook body carries the record's
-other fields under `data.record`.
+classifies `pii`, `phi`, `regulated` or `commercial_sensitive`. It is written in the workspace's
+language — Arabic when its settings' `defaults.locale` is Arabic, English otherwise — with the entity
+and state names from the manifest's Arabic labels. A webhook body carries the record's other fields
+under `data.record`, and stays English.
 
 **Delivery.** The drain (`--integrations-drain-ms`, default 5 s) sends due deliveries, retries a
 network error, a 408, a 429 or a 5xx after 1 s, 2 s, 4 s … and gives up after 8 attempts (shown as
 *Failed*, and *Send again* queues it once more). Any other 4xx fails at once. A redirect is never
-followed. The delivery log on the page shows every attempt's answer; *Send a test* queues a test
-message.
+followed. Deliveries to one connection arrive **in the order they were queued**: one still waiting
+on a retry holds back the later ones to that connection (and only that one) until it is delivered or
+fails; a failed one holds back nothing. The delivery log on the page shows every attempt's answer;
+*Send a test* queues a test message. Delivered, failed and dropped deliveries are deleted after
+`--integrations-retention-days` (default 30, at least 7) by an hourly sweep; one still owed is never
+deleted.
 
 **Addresses that are refused**, when saved and again before every delivery: anything not `https`,
 an address carrying a user name or password, a name that is not public (`localhost`, `*.internal`,

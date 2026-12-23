@@ -70,7 +70,12 @@ export class PostgresSubscriptionStore {
    * `lapsed_at` keeps the **earliest** lapse while the subscription stays lapsed and clears when it
    * recovers, so the read-only grace is counted from when access first stopped (ADR-0524).
    */
-  async insert(row: SubscriptionUpsertRow): Promise<boolean> {
+  /**
+   * `within` runs in the same transaction, after the row was written and only when it was (an older
+   * snapshot that changed nothing calls nothing), so an event queued for the change commits or rolls
+   * back with it (ADR-0574's `billing.subscription_changed`). A throw from it rolls the row back.
+   */
+  async insert(row: SubscriptionUpsertRow, within?: (tx: PgConnection) => Promise<void>): Promise<boolean> {
     return withTenantContext(this.conn, row.tenantId, async (tx) => {
       const result = await tx.query(
         `INSERT INTO ${this.schema}.billing_subscriptions
@@ -112,7 +117,9 @@ export class PostgresSubscriptionStore {
           row.aiByok,
         ],
       );
-      return (result.rowCount ?? 0) > 0;
+      const written = (result.rowCount ?? 0) > 0;
+      if (written && within !== undefined) await within(tx);
+      return written;
     });
   }
 

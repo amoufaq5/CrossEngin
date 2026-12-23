@@ -268,6 +268,7 @@ export class PostgresIntegrationStore {
   private readonly endpoints: string;
   private readonly deliveries: string;
   private readonly tenants: string;
+  private readonly settings: string;
   private readonly onUnreadable: (row: UnreadableRow) => void;
 
   constructor(
@@ -279,6 +280,7 @@ export class PostgresIntegrationStore {
     this.endpoints = `${schema}.webhook_endpoints`;
     this.deliveries = `${schema}.webhook_deliveries`;
     this.tenants = `${schema}.tenants`;
+    this.settings = `${schema}.operate_tenant_settings`;
     this.onUnreadable = options.onUnreadable ?? ((): void => undefined);
   }
 
@@ -416,7 +418,8 @@ export class PostgresIntegrationStore {
              (tenant_id, delivery_id, endpoint_id, event, payload, payload_sha256, source_entity, source_id,
               is_test, status, attempt, max_attempts, created_at)
            VALUES ($1::uuid, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, 'pending', 0, $10,
-                   date_trunc('milliseconds', clock_timestamp()))`,
+                   date_trunc('milliseconds', clock_timestamp()))
+           ON CONFLICT (delivery_id) DO NOTHING`,
           [
             d.tenantId,
             d.deliveryId,
@@ -438,10 +441,36 @@ export class PostgresIntegrationStore {
   }
 
   /**
-   * Claims up to `limit` due deliveries for one tenant: pending or retrying, past their retry time,
-   * and not held by a live lease — or `delivering` with a lapsed lease (a drainer that died
-   * mid-request). A fresh token and a lease; `FOR UPDATE SKIP LOCKED` under a per-tenant lock, so two
-   * replicas draining at once send each delivery once.
+   * The tenant's language for a Slack or Teams message (ADR-0574): its `defaults.locale` setting, read
+   * in the caller's transaction when given, so the fan-out reads one snapshot. `null` when unset or the
+   * tenant has no settings row; the caller reads that as English.
+   */
+  async tenantLocale(tenantId: string, tx: PgConnection | undefined): Promise<string | null> {
+    const read = async (c: PgConnection): Promise<string | null> => {
+      if (tx !== undefined) await setTenantContextWithin(c, tenantId);
+      const r = await c.query<{ locale: unknown }>(
+        `SELECT settings->'defaults'->>'locale' AS locale FROM ${this.settings} WHERE tenant_id = $1::uuid`,
+        [tenantId],
+      );
+      const locale = r.rows[0]?.locale;
+      return typeof locale === "string" && locale !== "" ? locale : null;
+    };
+    return tx !== undefined ? read(tx) : withTenantContext(this.conn, tenantId, read);
+  }
+
+  /**
+   * Claims up to `limit` due deliveries for one tenant, **in order per endpoint** (ADR-0574): a
+   * delivery is claimable — pending or retrying past its retry time, or `delivering` with a lapsed
+   * lease (a drainer that died mid-request) — only while no **earlier** delivery to the same endpoint
+   * is still owed and not claimable now: waiting on its backoff, or held by another drainer's live
+   * lease. So one delivery retrying holds back every later one to its endpoint, and to its endpoint
+   * only; the claim takes, per endpoint, the run from the oldest owed delivery. A `delivered`, `failed`
+   * or `dropped` delivery holds back nothing — a failed one waits for a person to send it again, and a
+   * resent one takes its turn among what is still owed. "Earlier" is the drain's own order: queued
+   * time, then id.
+   *
+   * A fresh token and a lease; the per-tenant lock makes two claims, and a claim and an outcome being
+   * recorded, take turns, so the hold always reads what the other committed.
    */
   async claimDue(tenantId: string, limit: number, leaseMs: number): Promise<readonly WebhookClaim[]> {
     const claimToken = randomBytes(16).toString("hex");
@@ -456,6 +485,12 @@ export class PostgresIntegrationStore {
              WHERE d.tenant_id = $1::uuid
                AND ((d.status IN ('pending', 'retrying') AND (d.next_retry_at IS NULL OR d.next_retry_at <= now()))
                     OR (d.status = 'delivering' AND d.claimed_until < now()))
+               AND NOT EXISTS (
+                 SELECT 1 FROM ${this.deliveries} p
+                  WHERE p.tenant_id = d.tenant_id AND p.endpoint_id = d.endpoint_id
+                    AND (p.created_at, p.delivery_id) < (d.created_at, d.delivery_id)
+                    AND ((p.status IN ('pending', 'retrying') AND p.next_retry_at > now())
+                         OR (p.status = 'delivering' AND p.claimed_until >= now())))
              ORDER BY d.created_at, d.delivery_id
              LIMIT $4
              FOR UPDATE SKIP LOCKED)
@@ -468,6 +503,50 @@ export class PostgresIntegrationStore {
       .slice()
       .sort((a, b) => (a.createdAt === b.createdAt ? (a.deliveryId < b.deliveryId ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1))
       .map((delivery) => ({ delivery, claimToken }));
+  }
+
+  /**
+   * Gives back claimed deliveries unattempted (ADR-0574): an earlier delivery to the same endpoint in
+   * this pass went back to waiting, so the later ones are not sent now. No attempt is counted; the row
+   * returns to what it was (`pending` before its first attempt, `retrying` after). Guarded by the claim
+   * token, so a row another drainer has since taken is not touched.
+   */
+  async releaseClaims(tenantId: string, deliveryIds: readonly string[], claimToken: string): Promise<number> {
+    if (deliveryIds.length === 0) return 0;
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      await tx.query(CLAIM_LOCK_SQL, [tenantId]);
+      const r = await tx.query(
+        `UPDATE ${this.deliveries}
+            SET status = CASE WHEN attempt = 0 THEN 'pending' ELSE 'retrying' END,
+                claim_token = NULL, claimed_until = NULL
+          WHERE tenant_id = $1::uuid AND claim_token = $2 AND status = 'delivering' AND delivery_id = ANY($3::text[])`,
+        [tenantId, claimToken, [...deliveryIds]],
+      );
+      return r.rowCount ?? 0;
+    });
+  }
+
+  /**
+   * Deletes up to `batch` finished deliveries — `delivered`, `failed` or `dropped` — that finished
+   * before `cutoff` (ADR-0574's retention). One batch per call and one transaction per batch, under the
+   * tenant's context, so a sweep of a large log never holds a long lock. An owed delivery is never
+   * deleted, whatever its age.
+   */
+  async sweepFinished(tenantId: string, cutoff: string, batch: number): Promise<number> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const r = await tx.query(
+        `DELETE FROM ${this.deliveries}
+          WHERE tenant_id = $1::uuid AND delivery_id IN (
+            SELECT d.delivery_id FROM ${this.deliveries} d
+             WHERE d.tenant_id = $1::uuid
+               AND d.status IN ('delivered', 'failed', 'dropped')
+               AND COALESCE(d.delivered_at, d.failed_at, d.created_at) < $2::timestamptz
+             ORDER BY d.created_at, d.delivery_id
+             LIMIT $3)`,
+        [tenantId, cutoff, batch],
+      );
+      return r.rowCount ?? 0;
+    });
   }
 
   /**
