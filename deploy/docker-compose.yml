@@ -321,6 +321,10 @@ services:
       TWILIO_STATUS_CALLBACK_URL: ${TWILIO_STATUS_CALLBACK_URL:-}
       TWILIO_BASE_URL: ${TWILIO_BASE_URL:-}
       NOTIFICATION_BOUNCE_SECRET: ${NOTIFICATION_BOUNCE_SECRET:-}
+      # Push notifications to the installed console (ADR-0579): the VAPID private key (a credential,
+      # so here and never in `command:`) and a mailto:/https: contact. Both empty means no push.
+      WEB_PUSH_VAPID_PRIVATE_KEY: ${WEB_PUSH_VAPID_PRIVATE_KEY:-}
+      WEB_PUSH_VAPID_SUBJECT: ${WEB_PUSH_VAPID_SUBJECT:-}
       # The S3-compatible bucket behind /v1/files and the Article 17 object erasure (ADR-0487). In the
       # environment and never in `command:`, because two of these are a credential. All empty means
       # no object storage; a partial set refuses to boot. README "Object storage" has the endpoints.

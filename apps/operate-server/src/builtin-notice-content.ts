@@ -19,6 +19,7 @@ import type { ContentRecipient, DispatchContentResolution, DispatchContentSource
 import type { DispatchContent } from "./delivery-senders.js";
 import { RECRUITING_NOTICE_TEMPLATES, recruitingNoticeContent } from "./recruiting-notices.js";
 import { CHAT_MENTION_TEMPLATE, chatNoticeContent } from "./team-chat-model.js";
+import { WEB_PUSH_NOTICE } from "./web-push-notice.js";
 
 /*
  * What an email or a text message says for a notice the platform itself raises (ADR-0568).
@@ -145,8 +146,16 @@ export interface BuiltinNoticeKind {
    * a few hours matter and a person may not be at a screen — a regulatory reporting deadline and a
    * tax authority's rejection of an e-invoice — because a message costs money per segment and an
    * interruption on a phone is a stronger claim on someone's attention than an inbox line.
+   *
+   * A push notification (ADR-0579) for the kinds that ask something of the person who receives it —
+   * a decision on their design, a mention, a stopped job, a rejected e-invoice, a reporting deadline,
+   * a batch-balance drift, an activity due — and not for the ones that only report (a billing band,
+   * the daily unusual-entries summary) or that wait days (a new application). It costs nothing per
+   * message, but every push buzzes a device the person chose to be interrupted on, and a device that
+   * buzzes for summaries teaches its owner to switch it off. It reaches only browsers the person
+   * turned notifications on in, and it never says what the notice is (`web-push-notice.ts`).
    */
-  readonly copies: { readonly email: boolean; readonly sms: boolean };
+  readonly copies: { readonly email: boolean; readonly sms: boolean; readonly push_mobile: boolean };
   /** The notice in a language, from its correlation id; null when the id does not parse. */
   readonly read: (
     correlationId: string | null,
@@ -175,7 +184,7 @@ function designKind(decision: "approved" | "rejected"): BuiltinNoticeKind {
   return {
     producer: "design_review_decision",
     reader: MEMBER,
-    copies: { email: true, sms: false },
+    copies: { email: true, sms: false, push_mobile: true },
     read: (correlationId, language) => {
       if (correlationId === null || correlationId.length === 0) return null;
       if (language === "ar") {
@@ -209,7 +218,7 @@ function designKind(decision: "approved" | "rejected"): BuiltinNoticeKind {
 const CHAT_MENTION_KIND: BuiltinNoticeKind = {
   producer: "team_chat_mention",
   reader: MEMBER,
-  copies: { email: true, sms: false },
+  copies: { email: true, sms: false, push_mobile: true },
   read: (correlationId, language) => {
     const en = chatNoticeContent(CHAT_MENTION_TEMPLATE, correlationId);
     if (en === null || language === "en") return en;
@@ -222,7 +231,7 @@ const CHAT_MENTION_KIND: BuiltinNoticeKind = {
 const JOB_FAILED_KIND: BuiltinNoticeKind = {
   producer: "job_failure",
   reader: MEMBER,
-  copies: { email: true, sms: false },
+  copies: { email: true, sms: false, push_mobile: true },
   read: (correlationId, language, ctx) => {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.jobFailed, correlationId, ctx);
     if (en === null || language === "en") return en;
@@ -239,7 +248,7 @@ const JOB_FAILED_KIND: BuiltinNoticeKind = {
 const UNUSUAL_ENTRIES_KIND: BuiltinNoticeKind = {
   producer: "unusual_entries_scan",
   reader: MEMBER,
-  copies: { email: true, sms: false },
+  copies: { email: true, sms: false, push_mobile: false },
   read: (correlationId, language, ctx) => {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.unusualEntries, correlationId, ctx);
     if (en === null || language === "en") return en;
@@ -262,7 +271,7 @@ const BILLING_MODULE_AR: Readonly<Record<string, string>> = {
 const BILLING_BAND_KIND: BuiltinNoticeKind = {
   producer: "billing_band",
   reader: MEMBER,
-  copies: { email: true, sms: false },
+  copies: { email: true, sms: false, push_mobile: false },
   read: (correlationId, language, ctx) => {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.billingBand, correlationId, ctx);
     if (en === null || language === "en") return en;
@@ -285,7 +294,7 @@ const BILLING_BAND_KIND: BuiltinNoticeKind = {
 const EINVOICE_REJECTED_KIND: BuiltinNoticeKind = {
   producer: "einvoice_rejection",
   reader: MEMBER,
-  copies: { email: true, sms: true },
+  copies: { email: true, sms: true, push_mobile: true },
   read: (correlationId, language, ctx) => {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.einvoiceRejected, correlationId, ctx);
     if (en === null || language === "en") return en;
@@ -301,7 +310,7 @@ const EINVOICE_REJECTED_KIND: BuiltinNoticeKind = {
 const PV_DEADLINE_KIND: BuiltinNoticeKind = {
   producer: "scheduled_job_notice",
   reader: MEMBER,
-  copies: { email: true, sms: true },
+  copies: { email: true, sms: true, push_mobile: true },
   read: (correlationId, language, ctx) => {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.pvDeadline, correlationId, ctx);
     if (en === null || language === "en") return en;
@@ -337,7 +346,7 @@ const PV_DEADLINE_KIND: BuiltinNoticeKind = {
 const LOT_DRIFT_KIND: BuiltinNoticeKind = {
   producer: "scheduled_job_notice",
   reader: MEMBER,
-  copies: { email: true, sms: false },
+  copies: { email: true, sms: false, push_mobile: true },
   read: (correlationId, language, ctx) => {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift, correlationId, ctx);
     if (en === null || language === "en") return en;
@@ -354,7 +363,7 @@ const LOT_DRIFT_KIND: BuiltinNoticeKind = {
 const ACTIVITY_DUE_KIND: BuiltinNoticeKind = {
   producer: "scheduled_job_notice",
   reader: MEMBER,
-  copies: { email: true, sms: false },
+  copies: { email: true, sms: false, push_mobile: true },
   read: (correlationId, language, ctx) => {
     const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.activityDue, correlationId, ctx);
     if (en === null || language === "en") return en;
@@ -381,7 +390,7 @@ const ACTIVITY_DUE_KIND: BuiltinNoticeKind = {
 const APPLICATION_RECEIVED_KIND: BuiltinNoticeKind = {
   producer: "careers_application",
   reader: MEMBER,
-  copies: { email: true, sms: false },
+  copies: { email: true, sms: false, push_mobile: false },
   read: (correlationId, language) => {
     const en = recruitingNoticeContent(RECRUITING_NOTICE_TEMPLATES.applicationReceived, correlationId);
     if (en === null) return null;
@@ -471,7 +480,7 @@ function openingOf(title: string | null, language: BuiltinNoticeLanguage): strin
 const ACKNOWLEDGEMENT_KIND: BuiltinNoticeKind = {
   producer: "careers_applicant",
   reader: { kind: "applicant", offersWithdrawal: () => true },
-  copies: { email: false, sms: false },
+  copies: { email: false, sms: false, push_mobile: false },
   read: (correlationId, language, ctx) => {
     const n = parseAcknowledgement(correlationId);
     if (n === null) return null;
@@ -495,7 +504,7 @@ const ACKNOWLEDGEMENT_KIND: BuiltinNoticeKind = {
 const INTERVIEW_KIND: BuiltinNoticeKind = {
   producer: "careers_applicant",
   reader: { kind: "applicant", offersWithdrawal: () => false },
-  copies: { email: false, sms: false },
+  copies: { email: false, sms: false, push_mobile: false },
   read: (correlationId, language, ctx) => {
     const n = parseInterview(correlationId);
     if (n === null) return null;
@@ -566,7 +575,7 @@ const DECISION_KIND: BuiltinNoticeKind = {
   // An offer is the one decision after which the company is about to employ them; a link that removes
   // their details then would be an odd thing to hand them, and the hire keeps the record regardless.
   reader: { kind: "applicant", offersWithdrawal: (correlationId) => parseDecision(correlationId)?.decision !== "offer" },
-  copies: { email: false, sms: false },
+  copies: { email: false, sms: false, push_mobile: false },
   read: (correlationId, language, ctx) => {
     const n = parseDecision(correlationId);
     if (n === null) return null;
@@ -985,6 +994,7 @@ export function builtinNoticeContent(
   };
   return async (dispatch, recipient) => {
     if (!isBuiltinNoticeTemplate(dispatch.templateId)) return null;
+    if (dispatch.channel === "push_mobile") return pushContent(dispatch, opts.jobName);
     if (dispatch.channel !== "email" && dispatch.channel !== "sms") {
       return { kind: "not_rendered", reason: "channel_not_rendered_here" };
     }
@@ -1084,6 +1094,34 @@ async function applicantContent(
     withdrawal = { link };
   }
   return { kind: "rendered", content: composeApplicantEmail({ text, language, sender, withdrawal }) };
+}
+
+/**
+ * A push copy (ADR-0579): never the notice's words. The content carries the fixed notice in the
+ * dispatch's language (`web-push-notice.ts`, which the sender writes again itself) and the console
+ * page the notice is about as the path the notification opens — read through the same parser the
+ * inbox uses, so a correlation id this build cannot read opens the inbox rather than a guessed page.
+ * Urgency is `high` for the kinds a text message is sent for, whose clock is measured in hours.
+ * An applicant has no console and no browser subscribed to it, so their kinds are never rendered here.
+ */
+function pushContent(
+  dispatch: NotificationDispatch,
+  jobName: (jobId: string) => string | null,
+): DispatchContentResolution {
+  if (!isBuiltinNoticeTemplate(dispatch.templateId)) return { kind: "not_rendered", reason: "channel_not_rendered_here" };
+  const kind = BUILTIN_NOTICE_KINDS[dispatch.templateId];
+  if (kind.reader.kind !== "member") return { kind: "not_rendered", reason: "channel_not_rendered_here" };
+  const text = kind.read(dispatch.correlationId, "en", { jobName, companyName: null, timeZone: null });
+  const notice = WEB_PUSH_NOTICE[noticeLanguageOf(dispatch.locale) ?? "en"];
+  return {
+    kind: "rendered",
+    content: {
+      subject: notice.title,
+      body: notice.body,
+      htmlBody: null,
+      push: { openPath: text?.href ?? null, urgency: kind.copies.sms ? "high" : "normal" },
+    },
+  };
 }
 
 /** The built-in notices first, then whatever source rendered everything else before. */

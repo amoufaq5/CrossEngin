@@ -696,9 +696,9 @@ describe("the real workspace", () => {
     // 105 since ADR-0523 added `meta.tenant_industry_packs`, which pack a company is served.
     // 107 since ADR-0530 added `meta.einvoice_units` and `meta.einvoice_documents`. 109 since
     // ADR-0543 added `meta.track_trace_connections` and `meta.track_trace_events`. 112 since ADR-0566
-    // added team chat's channels, members and messages. 119 since ADR-0574's chat search words, ADR-0575's SCIM connection and links,
+    // added team chat's channels, members and messages. 120 since ADR-0574's chat search words, ADR-0579's push subscriptions, ADR-0575's SCIM connection and links,
     // ADR-0578's saved reports and ADR-0576's SAML providers, subject links and issued requests.
-    expect(byTarget.get("meta.tenants.id")).toBe(119);
+    expect(byTarget.get("meta.tenants.id")).toBe(120);
     // 96 and not 97 since ADR-0370 dropped `notification_templates.approved_by`'s, which is this
     // assertion doing its job rather than a figure to carry: the edit that removed the reference
     // failed here, naming the count, before anything else in the sweep noticed. 96: ADR-0490 added
@@ -706,8 +706,9 @@ describe("the real workspace", () => {
     // dropped `files.uploaded_by`'s on ADR-0335's actor rule (an api-key upload names no person).
     // 95: ADR-0567 dropped `webhook_endpoints.created_by`'s on the same rule, when the table got a writer.
     // 97: ADR-0572 added `user_phone_verifications.user_id`, a person's own row (`USER_OWNED_FK`), and
-    // ADR-0576 `tenant_saml_subjects.user_id`, OIDC's link one protocol over.
-    expect(byTarget.get("meta.users.id")).toBe(97);
+    // ADR-0576 `tenant_saml_subjects.user_id`, OIDC's link one protocol over. 98: ADR-0579's
+    // `notification_push_subscriptions.user_id`, a person's own browsers.
+    expect(byTarget.get("meta.users.id")).toBe(98);
     expect(byTarget.get("meta.sso_providers.id")).toBe(4);
     expect(catalog.every((t) => t.columns.every((c) => c.type !== null))).toBe(true);
     // A column-level `unique` is how this catalog marks a row's own business key; a table-level

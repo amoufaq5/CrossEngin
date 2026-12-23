@@ -592,6 +592,7 @@ export interface ServeOptions {
   readonly scim: boolean;
   /** Roles that may choose a company's SCIM default role and issue or revoke its token (ADR-0575). */
   readonly scimAdminRoles: readonly string[];
+  /**
    * The report builder (ADR-0578): saved, shared tabular reports under /v1/report-builder, run as
    * each viewer. Needs a Postgres store.
    */

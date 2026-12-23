@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
+import { DevicePushPanel } from "@/components/DevicePushPanel";
 import { RefusalNotice } from "@/components/RefusalNotice";
 import { Topbar } from "@/components/Topbar";
 import { backArrow, tr, uiIntlTag, type MessageKey } from "@/lib/i18n";
@@ -401,6 +402,8 @@ export default function NotificationSettingsPage() {
             </>
           )}
         </div>
+
+        <DevicePushPanel />
 
         <div className="mt-5 rounded-xl border border-line bg-white p-6">
           <h2 className="text-sm font-bold tracking-tight text-ink">{tr("notificationSettings.phoneTitle")}</h2>

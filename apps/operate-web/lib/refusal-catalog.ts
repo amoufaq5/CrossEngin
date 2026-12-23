@@ -684,6 +684,20 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Try again later, or turn the notice off yourself under Account → Notification settings.",
   ),
   "account_unavailable": unavailable("Your account"),
+  // Push notifications on a device (ADR-0579).
+  "web_push_not_configured": e(
+    "Push notifications are not set up on this server.",
+    "An operator sets WEB_PUSH_VAPID_PRIVATE_KEY and WEB_PUSH_VAPID_SUBJECT and restarts the server.",
+  ),
+  "push_subscription_invalid": e(
+    "Your browser handed over a push subscription this server cannot use.",
+    "Turn notifications off and on again for this device; if it keeps happening, try another browser.",
+  ),
+  "push_endpoint_refused": e(
+    "Your browser's push service is not one this server sends to.",
+    "Use a recent Chrome, Edge, Firefox or Safari, which use their vendors' push services.",
+  ),
+  "push_test_too_soon": e("A test notification was sent a moment ago.", "Wait half a minute and send another."),
   "self_not_permitted": e("You cannot reset your own password from the administration page.", "Use Account → Change password instead."),
   "confirm_mismatch": badInput("The confirmation does not match the user you are changing."),
   "current_password_wrong": e("Your current password was not correct.", "Enter your current password again."),

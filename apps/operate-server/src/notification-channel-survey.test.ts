@@ -79,10 +79,12 @@ describe("surveyNotificationChannels", () => {
     // so they are said, at info, rather than left silent or called a backlog.
     expect(v.email).toBe("copies_withheld");
     expect(v.sms).toBe("copies_withheld");
-    for (const c of ["push_mobile", "webhook", "voice_call"] as const) expect(v[c]).toBe("not_registered");
+    // ADR-0579: push copies have producers too, and with no Web Push sender none is written.
+    expect(v.push_mobile).toBe("copies_withheld");
+    for (const c of ["webhook", "voice_call"] as const) expect(v[c]).toBe("not_registered");
     expect(levels(SHIPPED)).toEqual(["info"]);
     expect(text(SHIPPED)).toBe(
-      "[notify] channels — email, sms: nothing is written on it, because a copy or an applicant's message is recorded on a " +
+      "[notify] channels — email, sms, push_mobile: nothing is written on it, because a copy or an applicant's message is recorded on a " +
         "channel only when it has a sender and a running drain; in_app: delivers to the recipients each audience resolves to",
     );
   });
@@ -102,7 +104,7 @@ describe("surveyNotificationChannels", () => {
     expect(out).toContain("[notify] email, sms: each in-app notice the platform raises is copied here");
     expect(out).toContain("linking to the console page it is about");
     expect(out).toContain("voice_call: a sender is registered and no message will ever be sent");
-    expect(out).toContain("every dispatch this binary writes is on email, sms, in_app");
+    expect(out).toContain("every dispatch this binary writes is on email, sms, push_mobile, in_app");
   });
 
   it("names a missing --console-url when copies are delivered without links", () => {
@@ -220,18 +222,23 @@ describe("the address source map (H-31)", () => {
       primaryRole: "erp_admin",
       secondaryRoles: [],
     };
+    // A push address exists for a person with a subscribed browser (ADR-0579), so `r` carries one.
+    const withPush = { ...r, pushSubscribed: true };
     for (const channel of NOTIFICATION_CHANNELS) {
-      expect(addressFor(channel, r) === null, channel).toBe(CHANNEL_ADDRESS_SOURCE[channel] === null);
+      expect(addressFor(channel, withPush) === null, channel).toBe(CHANNEL_ADDRESS_SOURCE[channel] === null);
     }
+    expect(addressFor("push_mobile", r)).toBeNull();
   });
 
-  it("warns that a registered push sender can address nobody, and says nothing for an unregistered one", () => {
+  it("says a delivering push channel carries only the fixed line, and warns of no unaddressable channel", () => {
     const withPush = { ...SHIPPED, registeredChannels: ["in_app", "push_mobile"] } as const;
-    expect(text(withPush)).toContain(
-      "[notify] push_mobile: no device-token table exists, so no push recipient has an address",
-    );
-    expect(text(withPush)).toContain("recorded dropped (recipient_unaddressable), never sent");
-    expect(text(SHIPPED)).not.toContain("recipient_unaddressable");
+    expect(verdicts(withPush).push_mobile).toBe("delivers");
+    expect(text(withPush)).toContain("[notify] push_mobile: each in-app notice of a kind that waits on its recipient is pushed");
+    expect(text(withPush)).toContain("never the notice's own text");
+    expect(text({ ...withPush, consoleLinks: false })).not.toContain("--console-url");
+    expect(text(withPush)).not.toContain("recipient_unaddressable");
+    const withWebhook = { ...SHIPPED, registeredChannels: ["in_app", "webhook"] } as const;
+    expect(text(withWebhook)).toContain("recorded dropped (recipient_unaddressable), never sent");
   });
 });
 

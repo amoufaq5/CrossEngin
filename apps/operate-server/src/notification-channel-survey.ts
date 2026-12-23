@@ -75,7 +75,7 @@ const CHANNEL_DISPATCH_PRODUCERS: Readonly<
   in_app: producersOf((k) => k.reader.kind === "member"),
   email: producersOf((k) => k.copies.email || k.reader.kind === "applicant"),
   sms: producersOf((k) => k.copies.sms),
-  push_mobile: [],
+  push_mobile: producersOf((k) => k.copies.push_mobile),
   webhook: [],
   voice_call: [],
 };
@@ -92,7 +92,7 @@ export const CHANNEL_ADDRESS_SOURCE: Readonly<Record<NotificationChannel, string
   email: "meta.users.email",
   sms: "meta.users.phone_e164",
   voice_call: "meta.users.phone_e164",
-  push_mobile: null,
+  push_mobile: "meta.notification_push_subscriptions (each browser a person turned notifications on in)",
   webhook: null,
 };
 
@@ -101,7 +101,7 @@ const NO_ADDRESS_REASON: Readonly<Record<NotificationChannel, string>> = {
   email: "",
   sms: "",
   voice_call: "",
-  push_mobile: "no device-token table exists, so no push recipient has an address",
+  push_mobile: "",
   webhook: "no per-recipient webhook endpoint is modelled",
 };
 
@@ -147,6 +147,10 @@ const VERDICT_PHRASE: Readonly<Record<NotificationChannelVerdict, string>> = {
 };
 
 export interface NotificationChannelSurveyInput {
+  /**
+   * The channels with a sender that can reach a recipient — `deliverableChannels`, which leaves out
+   * an FCM sender on `push_mobile` because no table holds an FCM device token (ADR-0579).
+   */
   readonly registeredChannels: readonly NotificationChannel[];
   /** The empty set is the claim that nothing here writes a dispatch, not a default. */
   readonly mountedProducers: ReadonlySet<DispatchProducer>;
@@ -277,8 +281,10 @@ export function formatNotificationChannelSurvey(
     });
   }
 
+  // Push is said on its own line: it carries no message text and opens a console path, which needs no
+  // --console-url, so the sentence below would be wrong about it either way (ADR-0579).
   const copied = survey.channels
-    .filter((c) => COPY_CHANNELS.has(c.channel) && c.verdict === "delivers")
+    .filter((c) => COPY_CHANNELS.has(c.channel) && c.channel !== "push_mobile" && c.verdict === "delivers")
     .map((c) => c.channel);
   if (copied.length > 0) {
     lines.push({
@@ -289,6 +295,16 @@ export function formatNotificationChannelSurvey(
         (survey.consoleLinks
           ? ", linking to the console page it is about"
           : " — with no link, because --console-url is not set (add it so a message can link to the console page it is about)"),
+    });
+  }
+
+  if (survey.channels.some((c) => c.channel === "push_mobile" && c.verdict === "delivers")) {
+    lines.push({
+      level: "info",
+      line:
+        "[notify] push_mobile: each in-app notice of a kind that waits on its recipient is pushed, to every browser" +
+        " they turned notifications on in, as one fixed line (\"You have a new notification in CrossEngin.\") that" +
+        " opens the console page it is about — never the notice's own text",
     });
   }
 

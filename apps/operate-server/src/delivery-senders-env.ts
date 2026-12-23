@@ -7,6 +7,7 @@ import {
   ServiceAccountFcmTokenProvider,
   TwilioSmsSender,
   TwilioVoiceSender,
+  WebPushClient,
   defaultEmailComposer,
   defaultSmsComposer,
   defaultVoiceComposer,
@@ -18,12 +19,17 @@ import {
   type VoiceComposer,
 } from "@crossengin/notification-providers";
 
+import type { NotificationChannel } from "@crossengin/notifications";
+
 import {
   InAppSender,
   SenderRegistry,
   dispatchContentOf,
   type ChannelSender,
 } from "./delivery-senders.js";
+import type { PushSubscriptionSource } from "./push-subscription-store.js";
+import { resolveWebPushConfig, type WebPushConfig } from "./web-push-env.js";
+import { WEB_PUSH_PROVIDER, WebPushChannelSender } from "./web-push-sender.js";
 
 /**
  * The composers every provider is built with: the dispatch's rendered template when the drain could
@@ -73,6 +79,12 @@ export interface SenderWiringReport {
   readonly channels: readonly string[];
   /** Why a channel the operator plainly meant to configure was not registered. */
   readonly skipped: readonly string[];
+  /**
+   * Web Push's configuration when its sender is registered on `push_mobile` (ADR-0579), which is
+   * what the subscription routes hand a browser (the public key) and the boot line names; null when
+   * Web Push is not configured or could not be registered.
+   */
+  readonly webPush: WebPushConfig | null;
 }
 
 export interface BuiltSenderRegistry {
@@ -167,11 +179,11 @@ const TWILIO_VOICE_VARS = [
  * credential takes down the whole API at boot, when the notification stack is not what the API is
  * for. So a refused sender costs that channel and nothing else, and the reason is reported.
  */
-function construct(
+function construct<T>(
   label: string,
   skipped: string[],
-  build: () => ChannelSender,
-): ChannelSender | null {
+  build: () => T,
+): T | null {
   try {
     return build();
   } catch (error) {
@@ -621,8 +633,18 @@ function buildServiceAccountTokens(input: {
  * The registry the server actually delivers through: in-app always, plus whichever real channels the
  * environment fully configures.
  */
+export interface SenderRegistryOptions {
+  /**
+   * Where Web Push reads a person's subscriptions and removes the ones a push service calls gone. A
+   * Postgres store only: with none, Web Push is skipped with the reason even when it is configured.
+   */
+  readonly webPushSubscriptions?: PushSubscriptionSource;
+  readonly onPushRemoveFailed?: (err: unknown) => void;
+}
+
 export function buildSenderRegistryFromEnv(
   env: NodeJS.ProcessEnv = process.env,
+  opts: SenderRegistryOptions = {},
 ): BuiltSenderRegistry {
   const skipped: string[] = [];
   const senders: ChannelSender[] = [new InAppSender()];
@@ -632,8 +654,63 @@ export function buildSenderRegistryFromEnv(
   if (twilio !== null) senders.push(twilio);
   const voice = buildTwilioVoice(env, skipped);
   if (voice !== null) senders.push(voice);
+  const webPush = buildWebPush(env, opts, skipped);
   const fcm = buildFcm(env, skipped);
-  if (fcm !== null) senders.push(fcm);
+  if (webPush !== null) {
+    senders.push(webPush.sender);
+    if (fcm !== null) {
+      // One sender per channel. Web Push wins because it is the one with an address source: no table
+      // here holds an FCM device registration token, so an FCM sender on `push_mobile` could only
+      // ever be handed a person's user id and refuse it.
+      skipped.push(
+        "push_mobile (FCM): configured, and not registered because Web Push takes push_mobile — no table" +
+          " holds an FCM device token, so FCM could reach nobody; unset the FCM_* variables to silence this",
+      );
+    }
+  } else if (fcm !== null) {
+    senders.push(fcm);
+  }
   const registry = new SenderRegistry(senders);
-  return { registry, report: { channels: registry.channels(), skipped } };
+  return { registry, report: { channels: registry.channels(), skipped, webPush: webPush?.config ?? null } };
+}
+
+/**
+ * The channels a notice copy may be written on (ADR-0568, ADR-0579): every registered channel, with
+ * `push_mobile` only when its sender is Web Push. An FCM sender registered there has no device-token
+ * table behind it, so a push copy would be a dispatch every recipient of which is recorded
+ * unaddressable.
+ */
+export function deliverableChannels(registry: SenderRegistry): readonly NotificationChannel[] {
+  return registry
+    .channels()
+    .filter((c) => c !== "push_mobile" || registry.for(c)?.provider === WEB_PUSH_PROVIDER);
+}
+
+function buildWebPush(
+  env: NodeJS.ProcessEnv,
+  opts: SenderRegistryOptions,
+  skipped: string[],
+): { readonly sender: ChannelSender; readonly config: WebPushConfig } | null {
+  const resolved = resolveWebPushConfig(env);
+  if (resolved.kind === "absent") return null;
+  if (resolved.kind === "refused") {
+    skipped.push(`push_mobile (Web Push): ${resolved.reason}`);
+    return null;
+  }
+  if (opts.webPushSubscriptions === undefined) {
+    skipped.push(
+      "push_mobile (Web Push): configured, and needs a Postgres store to keep browser subscriptions in (--store pg or pg-columns)",
+    );
+    return null;
+  }
+  const config = resolved.config;
+  return construct("push_mobile (Web Push)", skipped, () => ({
+    config,
+    sender: new WebPushChannelSender({
+      transport: new WebPushClient({ keys: config.keys, subject: config.subject }),
+      subscriptions: opts.webPushSubscriptions as PushSubscriptionSource,
+      allowLoopbackEndpoints: config.allowLoopbackEndpoints,
+      ...(opts.onPushRemoveFailed !== undefined ? { onRemoveFailed: opts.onPushRemoveFailed } : {}),
+    }),
+  }));
 }

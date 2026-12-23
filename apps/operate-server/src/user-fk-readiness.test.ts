@@ -165,6 +165,7 @@ describe("LIVE_USER_FK_WRITERS", () => {
     expect(onDelete.get("notification_read_states")).toBe("CASCADE");
     expect(onDelete.get("notification_read_watermarks")).toBe("CASCADE");
     expect(onDelete.get("notification_digests")).toBe("CASCADE");
+    expect(onDelete.get("notification_push_subscriptions")).toBe("CASCADE");
     expect(onDelete.get("notification_preferences")).toBe("RESTRICT");
     expect(onDelete.get("user_tenant_membership")).toBe("RESTRICT");
   });

@@ -30,6 +30,15 @@ export interface DispatchContent {
   readonly sender?: { readonly fromName: string | null; readonly replyTo: string | null };
   /** Extra email headers — `List-Unsubscribe` pointing at the person's notification settings. */
   readonly headers?: readonly { readonly name: string; readonly value: string }[];
+  /**
+   * For a push notification (ADR-0579): the console path it opens and how urgently the push service
+   * should deliver it. Never text — the push sender writes the fixed notice itself, so `subject` and
+   * `body` are not what a lock screen shows.
+   */
+  readonly push?: {
+    readonly openPath: string | null;
+    readonly urgency: "very-low" | "low" | "normal" | "high";
+  };
 }
 
 /**
