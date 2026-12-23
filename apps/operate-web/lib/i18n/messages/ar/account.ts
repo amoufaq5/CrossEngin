@@ -31,4 +31,6 @@ export const account: TranslationOf<typeof en> = {
   "account.yourNameEmailCouldNot": "تعذّر تحديد اسمك وبريدك الإلكتروني، فدليل المستخدمين في هذا النشر لم يستجب. الأدوار أعلاه مأخوذة من جلستك وهي صحيحة في الحالتين.",
   "account.yourOwn": "حسابك",
   "account.youSignedMachineCredentialApi": "سجّلت الدخول ببيانات دخول آلية (مفتاح API) لا تحدد شخصًا، فلا يوجد اسم أو بريد إلكتروني لعرضه. الأدوار أعلاه هي ما تحمله بيانات الدخول هذه.",
+  "account.notificationSettings": "إعدادات الإشعارات",
+  "account.notificationSettingsHint": "اختر الإشعارات التي تصلك داخل التطبيق وبالبريد الإلكتروني وبالرسائل النصية، وأضف الرقم الذي تُرسل إليه الرسائل النصية.",
 };

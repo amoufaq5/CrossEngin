@@ -389,6 +389,28 @@ describe("the default that was withdrawn and is now earned", () => {
   });
 });
 
+describe("each person's own notification settings (ADR-0569)", () => {
+  const args = apiCommandArgs();
+
+  it("mounts the preference routes, now that a page can set what they store", () => {
+    // Withheld until ADR-0569 for the read-state routes' own reason: operate-web had no page that
+    // could set a preference. `/account/notifications` is that page, and with no stored row every
+    // person keeps the built-in defaults, so mounting changes no delivery by itself.
+    expect(args).toContain("--preference-routes");
+  });
+
+  it("grants every signed-in person rather than a role list", () => {
+    // A role list here is the read-state list's maintenance cost on a grant that gates a person's
+    // access to their own consent: a person whose role is missing could not unsubscribe at all.
+    expect(args).toContain("--preference-any-person");
+    expect(valuesAfter(args, "--preference-role")).toEqual([]);
+  });
+
+  it("does not grant changing somebody else's consent", () => {
+    expect(args).not.toContain("--preference-admin-role");
+  });
+});
+
 describe("the two defaults this increment measured", () => {
   const args = apiCommandArgs();
 

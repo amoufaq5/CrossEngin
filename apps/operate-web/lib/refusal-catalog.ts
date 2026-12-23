@@ -641,7 +641,17 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "membership_exists": e("That user already belongs to this workspace.", "Edit their existing membership instead."),
   "membership_not_found": notFound("membership"),
   "membership_page_unreadable": unreadable("membership on this page"),
-  "not_a_person": badInput("Passwords are set for people, not for shared service credentials."),
+  "not_a_person": e(
+    "Passwords, sessions and contact details belong to people, not to shared service credentials or agents.",
+    "Sign in as yourself to do this.",
+  ),
+  // ADR-0569: a person's own phone number for text messages.
+  "phone_number_invalid": e(
+    "That is not a phone number in international form.",
+    "Type + then the country code and the number, for example +971 50 123 4567.",
+  ),
+  "phone_number_changed": conflict("Your phone number was changed somewhere else after this page loaded, so this change was not saved."),
+  "account_unavailable": unavailable("Your account"),
   "self_not_permitted": e("You cannot reset your own password from the administration page.", "Use Account → Change password instead."),
   "confirm_mismatch": badInput("The confirmation does not match the user you are changing."),
   "current_password_wrong": e("Your current password was not correct.", "Enter your current password again."),

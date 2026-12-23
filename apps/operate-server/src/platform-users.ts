@@ -693,6 +693,33 @@ export class PostgresUserStore {
     return row === undefined ? null : this.rowToUser(row);
   }
 
+  /**
+   * A person's own phone number, set or cleared on the premise of what they last saw (ADR-0569).
+   *
+   * The premise is re-asserted inside the `UPDATE` predicate — the row is the lock (ADR-0321) — and
+   * it is the value the caller believes it is replacing plus `status = 'active'`, so a write that
+   * lands after somebody else changed the number, or after the person was suspended, matches no row
+   * rather than overwriting. `null` is that: the caller re-reads to say which premise failed.
+   * `IS NOT DISTINCT FROM` because both sides may be NULL; the cast names the type a bare NULL
+   * parameter cannot infer. `meta.users` carries no RLS and no `tenant_id`, so there is no context
+   * to set — the predicate on `id` is the whole of the confinement, and the route supplies the id
+   * from the credential and never from the request.
+   */
+  async setPhoneIfUnchanged(
+    id: string,
+    expected: string | null,
+    phoneE164: string | null,
+  ): Promise<UserRecord | null> {
+    const result = await this.conn.query<Record<string, unknown>>(
+      `UPDATE ${this.users} SET phone_e164 = $2::text, updated_at = now()` +
+        ` WHERE id = $1::uuid AND status = 'active' AND phone_e164 IS NOT DISTINCT FROM $3::text` +
+        ` RETURNING ${USER_COLUMNS}`,
+      [id, phoneE164, expected],
+    );
+    const row = result.rows[0];
+    return row === undefined ? null : this.rowToUser(row);
+  }
+
   async counts(): Promise<UserStatusCounts> {
     const result = await this.conn.query<Record<string, unknown>>(
       `SELECT status, COUNT(*)::int AS count FROM ${this.users} GROUP BY status`,

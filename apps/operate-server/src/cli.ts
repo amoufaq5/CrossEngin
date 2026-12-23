@@ -544,6 +544,11 @@ export interface ServeOptions {
   readonly preferenceRoutes: boolean;
   /** Roles permitted to read and set one's own preferences. Fail-closed on empty. */
   readonly preferenceRoles: readonly string[];
+  /**
+   * Grant the own-preference routes (and the own-phone route) to every principal that names a
+   * person, whatever role it holds (ADR-0569). Mutually exclusive with `preferenceRoles`.
+   */
+  readonly preferenceAnyPerson: boolean;
   /** Additive grant for setting another user's preferences, recorded before the write. */
   readonly preferenceAdminRoles: readonly string[];
   /** Mount the feature-flag routes: evaluation, and (under `flagAdminRoles`) authoring (ADR-0489). */
@@ -1131,6 +1136,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let accessRequestRole: string | null = null;
   let preferenceRoutes = false;
   const preferenceRoles: string[] = [];
+  let preferenceAnyPerson = false;
   const preferenceAdminRoles: string[] = [];
   let flagRoutes = false;
   let flagEnvironment: ServeOptions["flagEnvironment"] = null;
@@ -1782,6 +1788,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--preference-routes") {
       preferenceRoutes = true;
+    } else if (arg === "--preference-any-person") {
+      preferenceAnyPerson = true;
     } else if (arg === "--preference-role" || arg.startsWith("--preference-role=")) {
       preferenceRoles.push(takeValue(arg, next, "--preference-role"));
       i += consumed();
@@ -3198,6 +3206,20 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         " inert",
     );
   }
+  if (preferenceAnyPerson && !preferenceRoutes) {
+    throw new CliUsageError(
+      "--preference-any-person requires --preference-routes: a grant with no surface mounted is" +
+        " silently inert",
+    );
+  }
+  if (preferenceAnyPerson && preferenceRoles.length > 0) {
+    // Refused rather than merged: a role list beside a grant to every person narrows nothing, so it
+    // would read as a restriction this deployment does not have.
+    throw new CliUsageError(
+      "--preference-any-person and --preference-role are mutually exclusive: the first grants every" +
+        " signed-in person, so a role list beside it would restrict nothing",
+    );
+  }
   if (preferenceAdminRoles.length > 0 && !preferenceRoutes) {
     throw new CliUsageError(
       "--preference-admin-role requires --preference-routes: it is additive on --preference-role",
@@ -3614,6 +3636,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     accessRequestRole: accessRequestRole ?? "erp_admin",
     preferenceRoutes,
     preferenceRoles,
+    preferenceAnyPerson,
     preferenceAdminRoles,
     flagRoutes,
     flagEnvironment,
@@ -4584,6 +4607,9 @@ Options:
                        computeDispatchEligibility was unreachable. Needs --store pg|pg-columns
   --preference-role <role>  Role permitted to read and set one's OWN preferences (repeatable,
                        fail-closed). A body naming another user is refused, not ignored
+  --preference-any-person  Grant one's OWN preferences, and one's own phone number for SMS, to
+                       every signed-in person whatever role they hold; a credential naming nobody
+                       (a bare api-key, an agent) is still refused. Exclusive with --preference-role
   --preference-admin-role <role>  Additive on --preference-role: may set another user's preference,
                        recorded before the write so an unrecordable privileged write is refused
   --flag-routes        Mount the feature-flag routes (ADR-0489): POST /v1/meta/flags/evaluate, which

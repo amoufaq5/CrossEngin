@@ -16,4 +16,5 @@ export const sidebar: TranslationOf<typeof en> = {
   "sidebar.pharmaDistribution": "توزيع الأدوية",
   "sidebar.trackTrace": "التتبع والتعقب",
   "sidebar.pharmacovigilance": "اليقظة الدوائية",
+  "sidebar.notificationSettings": "إعدادات الإشعارات",
 };

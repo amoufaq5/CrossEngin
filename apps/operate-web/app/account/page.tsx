@@ -211,6 +211,18 @@ export default function AccountPage() {
 
         <DisplayPreferences />
 
+        {/* ADR-0569: which notices reach this person and on which channel, and the number an SMS
+            goes to. A credential naming nobody has no settings of its own, so the link is a person's. */}
+        {viewerIsPerson(schema) && (
+          <Link
+            href="/account/notifications"
+            className="mb-4 block rounded-xl border border-line bg-white p-5 transition hover:border-brand-200"
+          >
+            <span className="text-sm font-bold tracking-tight text-ink">{tr("account.notificationSettings")}</span>
+            <span className="mt-1 block text-sm text-ink-muted">{tr("account.notificationSettingsHint")}</span>
+          </Link>
+        )}
+
         <div className="rounded-xl border border-line bg-white p-6">
           <h2 className="text-sm font-bold tracking-tight text-ink">{tr("common.signed")}</h2>
           {loading ? (

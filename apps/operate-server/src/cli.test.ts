@@ -2171,6 +2171,25 @@ describe("--preference-routes", () => {
     expect(o.preferenceAdminRoles).toEqual(["tenant_admin"]);
   });
 
+  it("grants every signed-in person on its own flag, refusing a role list beside it (ADR-0569)", () => {
+    expect(parseServeArgs([...PG]).preferenceAnyPerson).toBe(false);
+    const o = parseServeArgs([...PG, "--preference-routes", "--preference-any-person"]);
+    expect(o.preferenceAnyPerson).toBe(true);
+    expect(o.preferenceRoles).toEqual([]);
+    expect(() =>
+      parseServeArgs([
+        ...PG,
+        "--preference-routes",
+        "--preference-any-person",
+        "--preference-role",
+        "erp_user",
+      ]),
+    ).toThrow(/mutually exclusive/);
+    expect(() => parseServeArgs([...PG, "--preference-any-person"])).toThrow(
+      /--preference-any-person requires --preference-routes/,
+    );
+  });
+
   it("refuses either grant with no surface mounted", () => {
     expect(() => parseServeArgs([...PG, "--preference-role", "erp_user"])).toThrow(
       /--preference-role requires --preference-routes/,

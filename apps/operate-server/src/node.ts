@@ -627,13 +627,17 @@ import { buildIntegrations, formatIntegrations } from "./integrations-wiring.js"
 import { buildIntegrationRoutes } from "./integrations-routes.js";
 import { buildTrackTrace, formatTrackTrace } from "./track-trace-wiring.js"; // Drug track-and-trace (ADR-0543)
 import { buildTrackTraceRoutes, TRACK_TRACE_REQUEUED_OPERATION } from "./track-trace-routes.js"; // Drug track-and-trace (ADR-0543)
+import type { NotificationChannel } from "@crossengin/notifications";
 import {
+  EVERY_PERSON,
   PREFERENCE_ADMIN_OPERATION,
   PREFERENCE_CLEARED_OPERATION,
   PREFERENCE_DENIED_OPERATION,
   PREFERENCE_SET_OPERATION,
   buildPreferenceRoutes,
+  describeSelfGrant,
 } from "./preference-routes.js";
+import { buildAccountPhoneRoutes } from "./account-phone-routes.js";
 import { PostgresNotificationPreferenceStore } from "./preference-store.js";
 import { buildFlagRoutes, formatFlagSurface } from "./flag-routes.js";
 import {
@@ -4549,12 +4553,16 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // drained dispatch and written by nothing, so every user's preferences were the built-in defaults
   // for ever and `isPreferenceOptedIn` could only ever answer from an absent entry — which made the
   // whole consent half of `computeDispatchEligibility` unreachable by construction.
+  // The channels a sender is configured for, filled in once the sender registry is built further
+  // down. Read when a person loads their preferences, which is after the listener is up, so the cell
+  // is always set by then; `null` before that is the honest "not known yet".
+  let configuredNotificationChannels: readonly NotificationChannel[] | null = null;
   if (options.preferenceRoutes) {
     if (conn === undefined) {
       console.warn(
         "[preferences] --preference-routes requires a Postgres store (--store pg); skipping",
       );
-    } else if (options.preferenceRoles.length === 0) {
+    } else if (!options.preferenceAnyPerson && options.preferenceRoles.length === 0) {
       // Fail-closed and said out loud: the routes would mount and refuse everything, which reads as
       // the feature being broken rather than as ungranted.
       console.warn(
@@ -4562,12 +4570,21 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           " refused",
       );
     } else {
+      // ADR-0569: a role list or every person. The boot line names which, because a person whose
+      // role is not on a list cannot unsubscribe from anything and would otherwise find out by trying.
+      const selfGrant = options.preferenceAnyPerson
+        ? EVERY_PERSON
+        : new Set(options.preferenceRoles);
+      console.info(
+        `[preferences] own notification settings and phone number: ${describeSelfGrant(selfGrant)}`,
+      );
       extraRouteList.push(
         ...buildPreferenceRoutes({
           store: new PostgresNotificationPreferenceStore(conn, schemaOpt),
           principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
-          allowedRoles: new Set(options.preferenceRoles),
+          allowedRoles: selfGrant,
           adminRoles: new Set(options.preferenceAdminRoles),
+          configuredChannels: () => configuredNotificationChannels,
           // Every preference write is recorded, which is where this parts company with read state.
           // ADR-0331 refused an audit row for a per-notice mark because the row *is* the record;
           // that is true here too but not sufficient — the row holds only the **current** value, so
@@ -4600,6 +4617,32 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                   granted: event.granted,
                   roles: event.roles,
                 },
+              }),
+            );
+          },
+        }),
+      );
+      // The one destination a person can give for SMS (ADR-0569), on the same page and under the same
+      // grant. Setting a number is recorded before it lands and clearing one after; the number itself
+      // is not in the row, which outlives an Article 17 erasure. `meta.users` is not cached by the
+      // identity resolver beyond name and email, and the recipient resolver reads the phone per
+      // drain, so there is nothing to evict.
+      extraRouteList.push(
+        ...buildAccountPhoneRoutes({
+          store: new PostgresUserStore(conn, userStoreOptions),
+          principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+          allowedRoles: selfGrant,
+          audit: async (event): Promise<void> => {
+            await requireEmitter("--preference-routes").emit(
+              auditEntry({
+                id: randomUUID(),
+                tenantId: event.tenantId,
+                occurredAt: event.at,
+                operation: event.operation,
+                entity: "User",
+                entityId: event.userId,
+                actor: auditActor({ userId: event.userId }),
+                after: { roles: event.roles, hadNumber: event.hadNumber },
               }),
             );
           },
@@ -6037,6 +6080,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // hand it on. An unrouted delivery is retried on the drain's ladder and then recorded `dropped`,
   // so a sender configured later does not deliver the backlog (ADR-0274's retryability, bounded).
   const senderWiring = buildSenderRegistryFromEnv();
+  configuredNotificationChannels = senderWiring.registry.channels();
   // The channel survey is printed further down, once the job registry and ADR-0500's notice producers
   // are known: a producer counted before it is known to be mounted is ADR-0413's reassuring answer.
   for (const skipped of senderWiring.report.skipped) {

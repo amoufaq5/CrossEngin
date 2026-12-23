@@ -112,14 +112,53 @@ export const PREFERENCE_CLEARED_OPERATION = "notifications.preference_cleared";
 export const PREFERENCE_ADMIN_OPERATION = "notifications.preference_set_on_behalf";
 export const PREFERENCE_DENIED_OPERATION = "notifications.preference_denied";
 
+/**
+ * The self-service grant that names no role (ADR-0569): every principal that names a person.
+ *
+ * A preference is the person's own consent, and the routes already refuse every credential that
+ * names nobody (`resolveSubject`), so a role list in front of them gates a person's access to their
+ * **own** row — ADR-0364's argument for `/v1/account/password` needing no grant, at a second surface.
+ * A role list is also a maintained list: the shipped compose would have to name every role any pack
+ * declares, and a person whose membership carries a role not on it could not unsubscribe from
+ * anything. So the grant can be "any person", spelled as its own value rather than as an empty set,
+ * because an empty set is the fail-closed "nobody" and must stay that.
+ */
+export const EVERY_PERSON = "every_person" as const;
+
+/** Who may read and set their own preferences: a role list, or every person. */
+export type PreferenceSelfGrant = ReadonlySet<string> | typeof EVERY_PERSON;
+
+/** Whether this principal passes the self-service grant. Whether it names a person is asked after. */
+export function selfGranted(
+  grant: PreferenceSelfGrant,
+  roles: readonly string[],
+): boolean {
+  return grant === EVERY_PERSON ? true : hasAnyRole(roles, grant);
+}
+
+/** The grant as the boot line says it. */
+export function describeSelfGrant(grant: PreferenceSelfGrant): string {
+  if (grant === EVERY_PERSON) return "every signed-in person";
+  return grant.size === 0 ? "nobody" : [...grant].sort().join(", ");
+}
+
 export interface PreferenceRoutesContext {
   readonly store: PreferenceStoreLike;
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
   /**
-   * Roles permitted to read and set their **own** preferences. Fail-closed: empty ⇒ nobody.
-   * Managing one's own consent is not privileged, but an unconfigured grant must not read as open.
+   * Who may read and set their **own** preferences: a role list (fail-closed: empty ⇒ nobody) or
+   * `EVERY_PERSON`. Managing one's own consent is not privileged, but an unconfigured grant must not
+   * read as open, which is why "every person" is a value of its own rather than the empty set.
    */
-  readonly allowedRoles: ReadonlySet<string>;
+  readonly allowedRoles: PreferenceSelfGrant;
+  /**
+   * The channels this deployment has a sender configured for, read when the grid is served, or
+   * `null` when the deployment does not say. A **sender** is the last hop of a delivery and not the
+   * whole of it (something must also write a dispatch on the channel), so this is reported as
+   * "configured" and never as "delivers": a console can tell a person that SMS is not set up here,
+   * which is true, and must not tell them it works, which this cannot know.
+   */
+  readonly configuredChannels?: () => readonly NotificationChannel[] | null;
   /**
    * Roles permitted to set another user's preference (`?userId=` on the admin surface) and to
    * assert `source: "admin_set"`. Fail-closed: absent or empty ⇒ nobody, and the admin routes are
@@ -223,7 +262,7 @@ export function resolveSubject(
   if (principal === null) {
     return { ok: false, denial: json(401, { error: "authentication_required" }) };
   }
-  if (!hasAnyRole(rolesOf(ctx, principal), ctx.allowedRoles)) {
+  if (!selfGranted(ctx.allowedRoles, rolesOf(ctx, principal))) {
     return {
       ok: false,
       denial: json(403, {
@@ -377,8 +416,14 @@ export function optedOutOfNonSuppressible(
   return !optedIn && !isCategorySuppressible(category);
 }
 
-/** The full matrix plus the default for every pair the subject has not stored one for. */
-export function matrixResponse(matrix: UserPreferenceMatrix): Record<string, unknown> {
+/**
+ * The full matrix plus the default for every pair the subject has not stored one for, and which
+ * channels this deployment has a sender configured for (`null` when it does not say).
+ */
+export function matrixResponse(
+  matrix: UserPreferenceMatrix,
+  configuredChannels: readonly NotificationChannel[] | null = null,
+): Record<string, unknown> {
   const resolved: Record<string, unknown>[] = [];
   for (const category of CONTENT_CATEGORIES) {
     for (const channel of NOTIFICATION_CHANNELS) {
@@ -402,6 +447,10 @@ export function matrixResponse(matrix: UserPreferenceMatrix): Record<string, unk
     updatedAt: matrix.updatedAt,
     stored: matrix.entries,
     resolved,
+    configuredChannels:
+      configuredChannels === null
+        ? null
+        : NOTIFICATION_CHANNELS.filter((c) => configuredChannels.includes(c)),
   };
 }
 
@@ -462,7 +511,13 @@ function buildGetHandler(ctx: PreferenceRoutesContext): Handler {
       return resolved.denial ?? json(403, { error: "forbidden" });
     }
     try {
-      return json(200, matrixResponse(await ctx.store.matrixFor(resolved.subject)));
+      return json(
+        200,
+        matrixResponse(
+          await ctx.store.matrixFor(resolved.subject),
+          ctx.configuredChannels?.() ?? null,
+        ),
+      );
     } catch (err) {
       return (
         unreadableResponse(err) ??
@@ -605,7 +660,11 @@ function buildSetHandler(ctx: PreferenceRoutesContext, onBehalf: boolean): Handl
       );
     }
 
-    if (!attempt.onBehalf) {
+    if (!attempt.onBehalf && result.outcome !== "conflict") {
+      // Not on a conflict (ADR-0569): the precondition failed, so nothing was written, and a
+      // `preference_set` row saying the person opted in would be a consent history the table never
+      // held — found live, a stale opt-in from a second tab was recorded as though it had landed.
+      //
       // Best-effort, and after the write rather than before. A person withdrawing consent must not
       // be left subscribed because the audit log is down — the row they just wrote is the operative
       // record either way, and the audit entry is the *history* this table cannot hold.

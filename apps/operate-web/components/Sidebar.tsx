@@ -22,6 +22,7 @@ import {
   groupByModule,
   roleLabel,
   useSchema,
+  viewerIsPerson,
   viewerLabel,
   viewerName,
 } from "@/lib/schema";
@@ -183,6 +184,17 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
           </Link>
           {viewerName(schema) !== null && (
             <div className="text-[11px] text-ink-faint">{roleLabel(schema, primaryRole)}</div>
+          )}
+          {/* A person's own notification settings (ADR-0569). A credential naming nobody has none. */}
+          {viewerIsPerson(schema) && (
+            <Link
+              href="/account/notifications"
+              className={`mt-1 block text-[11px] font-medium transition ${
+                pathname === "/account/notifications" ? "text-brand-700" : "text-ink-faint hover:text-brand-700"
+              }`}
+            >
+              {tr("sidebar.notificationSettings")}
+            </Link>
           )}
         </div>
       ) : (

@@ -420,6 +420,23 @@ describe("PostgresUserStore — users", () => {
     expect(db.captured[0]?.params).toEqual([USER, "suspended", "active"]);
   });
 
+  it("sets a phone only on the number the caller was shown and only for an active user (ADR-0569)", async () => {
+    const db = fakeDb([[userRow({ phone_e164: "+971501234567" })]]);
+    const store = new PostgresUserStore(db.conn);
+    const user = await store.setPhoneIfUnchanged(USER, null, "+971501234567");
+    expect(user?.phoneE164).toBe("+971501234567");
+    expect(db.captured[0]?.sql).toMatch(
+      /SET phone_e164 = \$2::text, updated_at = now\(\) WHERE id = \$1::uuid AND status = 'active' AND phone_e164 IS NOT DISTINCT FROM \$3::text/,
+    );
+    expect(db.captured[0]?.params).toEqual([USER, "+971501234567", null]);
+  });
+
+  it("answers null when the premise matched no row", async () => {
+    const db = fakeDb([[]]);
+    const store = new PostgresUserStore(db.conn);
+    expect(await store.setPhoneIfUnchanged(USER, "+971501234567", null)).toBeNull();
+  });
+
   it("refuses to issue an UPDATE with an empty source set", async () => {
     const db = fakeDb([[userRow()]]);
     const store = new PostgresUserStore(db.conn);
