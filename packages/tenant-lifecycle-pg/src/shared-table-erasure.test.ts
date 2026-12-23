@@ -333,9 +333,10 @@ describe("the erasable set is derived, the retention set is named", () => {
     // the derived one below and not a second figure. 125 since ADR-0543's two track-and-trace
     // tables: the connection and the reporting outbox are the tenant's own, and the authority keeps
     // the official copy of every event reported. 128 since ADR-0566's team chat: channels, members
-    // and messages are the company's own conversations, erased with it.
-    expect(tenantScoped).toHaveLength(128);
-    expect(partition.erasable).toHaveLength(128 - RETAINED_SHARED_TABLES.length);
+    // and messages are the company's own conversations, erased with it. 129 since ADR-0578's saved
+    // reports: a company's report definitions are its own, and hold no figures.
+    expect(tenantScoped).toHaveLength(129);
+    expect(partition.erasable).toHaveLength(129 - RETAINED_SHARED_TABLES.length);
     expect(partition.retained).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 

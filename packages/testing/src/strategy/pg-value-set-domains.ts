@@ -749,6 +749,8 @@ export const VALUE_SET_DOMAINS: readonly ValueSetDomainDeclaration[] = [
   // Team chat (ADR-0566).
   { table: "chat_channels", column: "kind", link: "mirrors", ref: "@crossengin/operate-server:CHAT_CHANNEL_KINDS" },
   { table: "chat_members", column: "role", link: "mirrors", ref: "@crossengin/operate-server:CHAT_MEMBER_ROLES" },
+  // The report builder (ADR-0578).
+  { table: "saved_reports", column: "sharing", link: "mirrors", ref: "@crossengin/operate-server:SAVED_REPORT_SHARINGS" },
   {
     table: "tenant_industry_packs",
     column: "status",

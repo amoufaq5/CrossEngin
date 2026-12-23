@@ -389,9 +389,20 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
           );
         })}
 
-        {showReports && (
+        {(showReports || viewerRoleList !== undefined) && (
           <div className="mt-5 border-t border-line pt-3">
             <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">{tr("sidebar.reports")}</div>
+            {/* The report builder (ADR-0578) is for anyone signed in: a report runs under the reader's
+                own grants, so the link widens nothing. The finance reports below stay finance's. */}
+            <Link
+              href="/reports/builder"
+              className={`block rounded-lg px-3 py-1.5 text-sm transition ${
+                pathname.startsWith("/reports/builder")
+                  ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                  : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+              }`}
+            >{tr("reportBuilder.navLink")}</Link>
+            {showReports && (<>
             <Link
               href="/reports/aging"
               className={`block rounded-lg px-3 py-1.5 text-sm transition ${
@@ -428,6 +439,7 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                 }`}
               >{tr("sidebar.withholdingTax")}</Link>
             )}
+            </>)}
           </div>
         )}
 

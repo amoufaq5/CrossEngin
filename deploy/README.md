@@ -1155,6 +1155,28 @@ store and is refused under `--store memory`; there is no other setting.
 Search reads the person's own conversations by substring and has no index; on a company with very
 large channels it is a scan of those channels.
 
+## The report builder (ADR-0578)
+
+`--report-builder` (on in the compose) lets anyone signed in build a tabular report over one kind of
+record — columns (one step through a reference, such as an invoice's customer name), the record
+list's own filters, up to two groups (a date by day, month or year) and totals (count, sum, average,
+lowest, highest) — preview it, save it, share it and export it as CSV, under **Reports → Report
+builder**. It needs a Postgres store and is refused under `--store memory`; saved reports are kept in
+`meta.saved_reports`, so an upgraded database needs `crossengin apply` once.
+
+- **Every run reads as its viewer.** A report shared with a colleague is answered from what the
+  colleague may see, through the same list the console uses: their entity grant, their row filtering
+  and their field redaction. A field they may not read is left out and **named** ("Not shown to
+  you"); a report cannot filter, group or sort by one, and says so. Sharing widens nothing.
+- **Money is totalled per currency** and never converted, so a sum over invoices in three currencies
+  is three figures.
+- **A report says how far it looked.** It reads at most 20,000 records and says when it stopped, and
+  it shows at most 5,000 rows (the totals still cover every record it read).
+- **Sharing** is "only me", "everyone who can see these records" or named roles; only the owner edits
+  or deletes a report, and an edit is refused when someone changed the report after you opened it.
+- **Export** is CSV with headings in the reader's language; a cell a spreadsheet would run as a
+  formula is made inert, and a column withheld from the reader is not in the file.
+
 ## Recruiting and the careers page (ADR-0564)
 
 ERP Core includes an applicant tracking system: job openings with screening rules, applications

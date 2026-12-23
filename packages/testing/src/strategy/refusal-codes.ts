@@ -232,6 +232,21 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/team-chat-routes.ts`] }],
   },
+  // ADR-0578: the report builder answers its own codes through `refuse`, and a plan's refusal is
+  // forwarded from the model's vocabulary.
+  [`${SERVER}/report-builder-routes.ts::error`]: {
+    occurrences: 1,
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refuse",
+        argument: 1,
+        files: [`${SERVER}/report-builder-routes.ts`],
+        forwarding: { "planned.code": "`REPORT_PLAN_REFUSALS`, the plan's refusal vocabulary, in report-builder-model.ts" },
+      },
+      { kind: "vocabulary", file: `${SERVER}/report-builder-model.ts`, constant: "REPORT_PLAN_REFUSALS", take: "members" },
+    ],
+  },
   [`${SERVER}/crm-routes.ts::error`]: {
     occurrences: 1,
     sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/crm-routes.ts`] }],

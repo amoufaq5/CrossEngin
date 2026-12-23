@@ -1,0 +1,195 @@
+// The report builder's client (ADR-0578): the definition a person builds, the saved-report catalog,
+// and the result a run returns. Every run is answered by the server under the viewer's own grants,
+// so this module never decides what a person may see — it renders what the server says, including
+// what it withheld and why.
+
+import { ApiError } from "@/lib/request-failure";
+import { handleUnauthorized } from "@/lib/unauthorized";
+import type { UiEntitySchema, UiFieldSchema } from "@/lib/schema";
+
+export const AGGREGATE_FNS = ["count", "sum", "min", "max", "avg"] as const;
+export type AggregateFn = (typeof AGGREGATE_FNS)[number];
+export const DATE_BUCKETS = ["day", "month", "year"] as const;
+export type DateBucket = (typeof DATE_BUCKETS)[number];
+export const FILTER_OPS = ["eq", "ne", "gt", "gte", "lt", "lte", "in", "contains"] as const;
+export type FilterOp = (typeof FILTER_OPS)[number];
+export const SHARINGS = ["private", "entity_readers", "roles"] as const;
+export type Sharing = (typeof SHARINGS)[number];
+export const ROW_LIMIT_MAX = 5000;
+
+export interface ReportDefinition {
+  readonly entity: string;
+  readonly columns: readonly { readonly field: string; readonly via?: string }[];
+  readonly filters: readonly { readonly field: string; readonly op: FilterOp; readonly value: string }[];
+  readonly groupBy: readonly { readonly field: string; readonly via?: string; readonly bucket?: DateBucket }[];
+  readonly aggregates: readonly { readonly fn: AggregateFn; readonly field?: string }[];
+  readonly sort: readonly { readonly key: string; readonly direction: "asc" | "desc" }[];
+  readonly limit: number;
+}
+
+export function emptyDefinition(entity: string): ReportDefinition {
+  return { entity, columns: [], filters: [], groupBy: [], aggregates: [], sort: [], limit: 500 };
+}
+
+export type Scalar = string | number | boolean | null;
+
+export type AggregateValue =
+  | { readonly count: number }
+  | { readonly value: string | null }
+  | { readonly byCurrency: readonly { readonly currency: string | null; readonly value: string }[] };
+
+export type WithheldReason = "field_not_readable" | "target_field_not_readable" | "target_not_readable" | "currency_not_readable";
+
+export interface ReportResult {
+  readonly entity: string;
+  readonly mode: "detail" | "grouped" | "totals";
+  readonly columns: readonly { readonly key: string; readonly field: string; readonly via: string | null; readonly kind: string; readonly target: string | null; readonly withheld: WithheldReason | null }[];
+  readonly groups: readonly { readonly key: string; readonly field: string; readonly via: string | null; readonly bucket: DateBucket | null; readonly kind: string; readonly target: string | null; readonly labelWithheld: WithheldReason | null }[];
+  readonly aggregates: readonly { readonly key: string; readonly fn: AggregateFn; readonly field: string | null; readonly measure: "count" | "number" | "money" | "temporal"; readonly withheld: WithheldReason | null }[];
+  readonly rows: readonly (
+    | { readonly id: string | null; readonly cells: Readonly<Record<string, Scalar>> }
+    | { readonly keys: Readonly<Record<string, Scalar>>; readonly labels: Readonly<Record<string, Scalar>>; readonly values: Readonly<Record<string, AggregateValue>> }
+  )[];
+  readonly totals: Readonly<Record<string, AggregateValue>>;
+  readonly rowsShown: number;
+  readonly rowsTotal: number;
+  readonly truncated: boolean;
+  readonly scan: { readonly recordsRead: number; readonly complete: boolean; readonly ceiling: number };
+  readonly hops: { readonly unread: number; readonly ceiling: number };
+  readonly withheld: readonly { readonly key: string; readonly entity: string; readonly field: string; readonly reason: WithheldReason }[];
+  readonly unreadableValues: number;
+  readonly runAt: string;
+}
+
+export interface SavedReport {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string | null;
+  readonly entity: string;
+  readonly ownerId: string;
+  readonly sharing: Sharing;
+  readonly sharedRoles: readonly string[];
+  readonly definition: ReportDefinition;
+  readonly version: number;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly updatedBy: string;
+  readonly canEdit: boolean;
+}
+
+export interface SavedReportInput {
+  readonly name: string;
+  readonly description: string | null;
+  readonly sharing: Sharing;
+  readonly sharedRoles: readonly string[];
+  readonly definition: ReportDefinition;
+}
+
+async function failure(res: Response): Promise<never> {
+  handleUnauthorized(res);
+  let text: string;
+  try {
+    text = await res.text();
+  } catch {
+    text = res.statusText;
+  }
+  throw new ApiError(res.status, text);
+}
+
+const BASE = "/api/v1/report-builder";
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    ...init,
+    headers: { accept: "application/json", ...(init?.body !== undefined ? { "content-type": "application/json" } : {}) },
+  });
+  if (!res.ok) return failure(res);
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+export function previewReport(definition: ReportDefinition): Promise<ReportResult> {
+  return call<ReportResult>("/preview", { method: "POST", body: JSON.stringify({ definition }) });
+}
+
+export async function listSavedReports(): Promise<readonly SavedReport[]> {
+  return (await call<{ data: SavedReport[] }>("/reports")).data;
+}
+
+export function getSavedReport(id: string): Promise<SavedReport> {
+  return call<SavedReport>(`/reports/${encodeURIComponent(id)}`);
+}
+
+export function saveReport(input: SavedReportInput): Promise<SavedReport> {
+  return call<SavedReport>("/reports", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function editReport(id: string, expectedVersion: number, input: SavedReportInput): Promise<SavedReport> {
+  return call<SavedReport>(`/reports/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ ...input, expectedVersion }) });
+}
+
+export function deleteReport(id: string): Promise<void> {
+  return call<void>(`/reports/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export function runSavedReport(id: string): Promise<ReportResult & { readonly report: SavedReport }> {
+  return call<ReportResult & { readonly report: SavedReport }>(`/reports/${encodeURIComponent(id)}/run`);
+}
+
+/** Where the browser downloads a saved report's CSV, with headings in the page's language. */
+export function exportHref(id: string, locale: string): string {
+  return `${BASE}/reports/${encodeURIComponent(id)}/export?locale=${encodeURIComponent(locale)}`;
+}
+
+// ---- what a field may be used for, as the console offers it ---------------------------------------
+// The server is the authority and refuses anything else by name; these only decide what is offered.
+
+export function isNumericField(f: UiFieldSchema): boolean {
+  return f.input === "number";
+}
+
+export function isDateField(f: UiFieldSchema): boolean {
+  return f.input === "date" || f.input === "datetime";
+}
+
+export function isGroupableField(f: UiFieldSchema): boolean {
+  return f.decimal === undefined && f.input !== "textarea";
+}
+
+/** The functions offered for a field: numbers take all four, dates only the lowest and highest. */
+export function aggregateFnsFor(f: UiFieldSchema): readonly AggregateFn[] {
+  if (isNumericField(f)) return ["sum", "avg", "min", "max"];
+  if (isDateField(f)) return ["min", "max"];
+  return [];
+}
+
+export function columnKey(field: string, via: string | undefined): string {
+  return via === undefined ? field : `${field}.${via}`;
+}
+
+export function groupKey(field: string, via: string | undefined, bucket: DateBucket | undefined): string {
+  return `${columnKey(field, via)}${bucket === undefined ? "" : `:${bucket}`}`;
+}
+
+export function aggregateKey(fn: AggregateFn, field: string | undefined): string {
+  return fn === "count" ? "count" : `${fn}:${field ?? ""}`;
+}
+
+/** The keys a definition may be sorted by, as the server will accept them. */
+export function sortKeys(d: ReportDefinition): readonly string[] {
+  if (d.groupBy.length > 0) {
+    return [...d.groupBy.map((g) => groupKey(g.field, g.via, g.bucket)), ...d.aggregates.map((a) => aggregateKey(a.fn, a.field))];
+  }
+  return d.columns.filter((c) => c.via === undefined).map((c) => c.field);
+}
+
+/** Drops parts of a definition that no longer apply after its shape changed (a sort on a removed column). */
+export function tidyDefinition(d: ReportDefinition): ReportDefinition {
+  const keys = new Set(sortKeys(d));
+  return { ...d, columns: d.groupBy.length > 0 ? [] : d.columns, sort: d.sort.filter((s) => keys.has(s.key)) };
+}
+
+/** The fields of a referenced entity a column may be read through, the same ones the server allows. */
+export function viaFields(target: UiEntitySchema | undefined): readonly UiFieldSchema[] {
+  return target === undefined ? [] : target.fields.filter((f) => f.input !== "textarea");
+}

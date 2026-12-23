@@ -34,6 +34,8 @@ import { buildCrmRoutes, crmRoutesWired } from "./crm-routes.js";
 import { buildRecruitingRoutes, type RecruitingCareersWiring } from "./recruiting-routes.js";
 import { buildEinvoiceRoutes, type EinvoiceRoutesWiring } from "./einvoice-routes.js";
 import { buildTeamChatRoutes, type ChatNoticeSink } from "./team-chat-routes.js";
+import { buildReportBuilderRoutes, type ReportBuilderGatewayFacts } from "./report-builder-routes.js";
+import type { SavedReportStorePort } from "./report-builder-store.js";
 import type { TeamChatStorePort } from "./team-chat-store.js";
 import { buildOperationDispatcher, type OperationDispatcher } from "./operation-dispatch.js";
 import {
@@ -534,6 +536,11 @@ function problem(status: number, type: string, title: string, detail: string): R
   };
 }
 
+/** What `--report-builder` hands each gateway (ADR-0578): the company's saved-report catalog. */
+export interface ReportBuilderServerWiring {
+  readonly store: SavedReportStorePort;
+}
+
 /** What `--team-chat` hands each gateway (ADR-0566). */
 export interface TeamChatServerWiring {
   readonly store: TeamChatStorePort;
@@ -688,6 +695,11 @@ export interface BuildOperateHttpServerOptions {
    * the record's `read` through *this* gateway's handlers.
    */
   readonly teamChat?: TeamChatServerWiring;
+  /**
+   * The report builder (ADR-0578): saved, shared tabular reports under `/v1/report-builder`. Built per
+   * gateway, because a run reads as the viewer through *this* gateway's list handlers and redaction.
+   */
+  readonly reportBuilder?: ReportBuilderServerWiring;
   /**
    * Recruiting's careers link (ADR-0564): the workspace's slug and whether this deployment serves the
    * public careers page. The override and hire routes are built per gateway from the manifest alone.
@@ -1032,6 +1044,21 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
           ...(options.now !== undefined ? { now: options.now } : {}),
         })
       : [];
+  // The report builder (ADR-0578), reading this gateway's list handlers and redaction registry through
+  // a cell filled once the gateway exists, for the proposal routes' reason.
+  const reportFactsCell: { value: ReportBuilderGatewayFacts | null } = { value: null };
+  const reportBuilderRoutes =
+    options.reportBuilder !== undefined
+      ? buildReportBuilderRoutes(
+          {
+            store: options.reportBuilder.store,
+            manifest: options.manifest,
+            principalRoles: wiring.principalRoles,
+            ...(options.now !== undefined ? { now: options.now } : {}),
+          },
+          () => reportFactsCell.value,
+        )
+      : [];
   // Recruiting (ADR-0564) ── begin: an override and a hire are several writes as the caller, so they
   // dispatch into this gateway's handlers through the same cell the bank routes read.
   const recruitingRoutes = recruitingWired(options.manifest)
@@ -1051,6 +1078,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     crmRoutes.length > 0 ||
     einvoiceRoutes.length > 0 ||
     teamChatRoutes.length > 0 ||
+    reportBuilderRoutes.length > 0 ||
     recruitingRoutes.length > 0
       ? [
           ...(options.extraRoutes ?? []),
@@ -1059,6 +1087,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
           ...crmRoutes,
           ...einvoiceRoutes,
           ...teamChatRoutes,
+          ...reportBuilderRoutes,
           ...recruitingRoutes,
         ]
       : undefined;
@@ -1172,6 +1201,11 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     applyLapsedPackGate(gateway.handlers, gateway.routeSpecs, options.lapsedIndustryPack);
   }
   bankDispatcherCell.value = agentFacts.dispatcher;
+  reportFactsCell.value = {
+    dispatcher: agentFacts.dispatcher,
+    redaction: gateway.redactionRegistry,
+    recordQuery: gateway.recordQuery,
+  };
   if (options.tenantStatusGate !== undefined) {
     tenantStatusDeclaration = tenantStatusOpenApiDeclaration(
       applyTenantStatusGate(gateway.handlers, options.tenantStatusGate),

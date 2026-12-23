@@ -2823,6 +2823,13 @@ describe("rotation, the subscription gate and backups are documented where an op
     expect(valuesAfter(args, "--notification-drain-ms").length).toBeGreaterThan(0);
   });
 
+  it("serves the report builder, which reads as each viewer (ADR-0578)", () => {
+    // It needs a Postgres store, which the compose always has; it starts no background work.
+    const args = apiCommandArgs();
+    expect(args).toContain("--report-builder");
+    expect(valuesAfter(args, "--store")).not.toContain("memory");
+  });
+
   it("serves the careers pages, whose talent-pool expiry runs where jobs run (ADR-0564)", () => {
     // The flag publishes no company: each workspace's page is dark until its administrator
     // publishes it. The talent-pool consent expiry is a job, so it needs the scheduler and the
