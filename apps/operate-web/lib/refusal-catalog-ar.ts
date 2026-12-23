@@ -588,7 +588,7 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
     `لا تعد المحاولة. أبلغ ${OPERATOR} ليطابق الوضع.`,
   ),
   "concurrent_modification": conflict("تغيّر طلب الحذف أثناء التنفيذ، فلم يُحذف شيء."),
-  "four_eyes_required": fourEyes("أنت من تحقق من هذا الطلب، فيجب أن ينفّذه شخص ثانٍ."),
+  "four_eyes_required": fourEyes("تحتاج هذه الخطوة إلى شخص ثانٍ: من اتخذ الخطوة السابقة لا يجوز له أن يتخذ هذه أيضًا."),
   "approver_is_the_verifier": badInput("يُسجَّل المعتمِد تلقائيًا على أنه الشخص الذي تحقق من الطلب."),
   "submitter_is_the_credential": badInput("يُسجَّل مقدّم الطلب تلقائيًا على أنه أنت؛ صِف كيف وصل الطلب في الملاحظات."),
   "invalid_verification_method": badInput("طريقة التحقق هذه ليست من الخيارات المسموحة."),

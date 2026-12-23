@@ -10,6 +10,7 @@ import { ConvertLeadPanel } from "@/components/ConvertLeadPanel";
 import { EinvoicePanel } from "@/components/EinvoicePanel";
 import { ReceivedEinvoiceRecord } from "@/components/ReceivedEinvoiceRecord";
 import { FieldInput } from "@/components/FieldInput";
+import { FileValue } from "@/components/FileField";
 import { ReferenceLabel } from "@/components/ReferenceLabel";
 import { Topbar } from "@/components/Topbar";
 import {
@@ -315,6 +316,7 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
                           field={f}
                           value={draft[f.name] ?? ""}
                           schema={schema}
+                          entityName={entity.name}
                           invalid={fieldErrors[f.name] !== undefined}
                           describedById={errId(f.name)}
                           onChange={(v) => {
@@ -709,6 +711,7 @@ function ReadValue({
   if (value === null || value === undefined || value === "") return <span className="text-ink-faint">—</span>;
   if (field.input === "select") return <Badge value={String(value)} label={enumLabel(field, String(value))} />;
   if (field.input === "boolean") return <span className="text-ink">{value === true ? tr("entityRecord.yes") : tr("entityRecord.no")}</span>;
+  if (field.input === "file") return <FileValue value={value} />;
   if (field.input === "reference" && field.referenceTarget) {
     const slug = slugForEntityName(schema, field.referenceTarget);
     if (slug) {

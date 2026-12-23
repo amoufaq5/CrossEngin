@@ -50,6 +50,7 @@ export const common = {
   "common.import": "Import",
   "common.incident": "Incident",
   "common.incidents": "Incidents",
+  "common.deletionRequests": "Deletion requests",
   "common.lastLogin": "Last login",
   "common.link": "Link",
   "common.loading": "Loading…",

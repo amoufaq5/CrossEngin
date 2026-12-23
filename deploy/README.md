@@ -906,11 +906,10 @@ last two because the surface is unbuilt:
   each with an `Idempotency-Key` derived from the file and the row — so the hazards in
   [Loading existing records](#loading-existing-records) apply to it as to any script, and closing
   the page mid-import leaves the rows already posted. There is no server-side batch endpoint.
-- **No file upload control.** A `file` field (an expense's receipt, say) holds the id of an
-  uploaded file, and with object storage configured the API serves the whole upload flow at
-  `/v1/files` — see [Object storage](#object-storage). The console has no upload button: on a
-  record form a `file` field is a text box that takes a file id, so attaching one from the UI means
-  uploading through the API first.
+- **One file per `file` field.** With object storage configured, a `file` field (an expense's
+  receipt, say) has an upload control on the record form: choose, replace or remove a file, and
+  download it from the record (ADR-0584) — see [Object storage](#object-storage) for the two
+  settings the browser upload needs. A field that holds a *list* of files is still a text box.
 
 Setting someone's password needs `--credential-admin-role` on the `api` command; the shipped
 compose grants it to `platform_admin`. Without it the panel says so and names
@@ -1671,6 +1670,18 @@ gives a short-lived URL that downloads as an attachment. Who may do each is the 
 uploading needs write access to the field, downloading needs read access to it. A field classified `phi` or `regulated` takes no upload (`422 file_classification_unsupported`): those fields are encrypted at rest under the tenant's key in Postgres, and a file in the bucket would be under the provider's encryption alone. Every upload,
 completion, download URL and deletion is recorded in the audit trail before it happens, and refused
 (503) if the record cannot be written — a presigned URL cannot be revoked once issued.
+
+**Uploading from the console** (ADR-0584) sends the bytes from the browser straight to the bucket,
+so two settings have to agree with each other and with the console's address:
+
+- `OPERATE_WEB_FILE_STORAGE_ORIGIN` on the `web` service names the origin a presigned upload goes to
+  — the endpoint for `path` addressing, `https://<bucket>.<host>` for `virtual_host`. It is added to
+  the page's `connect-src` and nothing else; a wildcard, a path or plain `http` (except a loopback
+  host) refuses to start. Unset, the console still shows the control but the browser blocks the
+  upload, and the form says the file did not reach storage.
+- The **bucket's CORS rule** must allow the console's origin (`https://$DOMAIN`) for `PUT` with the
+  `content-type` and `x-amz-checksum-sha256` headers. A download is a plain navigation and needs no
+  CORS rule.
 
 **Tenant deletion empties the tenant's objects.** Objects live under `t_<tenant id>/` in the bucket,
 and an Article 17 deletion lists and deletes that whole prefix and puts the count in the tombstone.

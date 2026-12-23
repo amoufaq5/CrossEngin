@@ -79,6 +79,8 @@ import { adminScim } from "./adminScim";
 import { reportBuilder } from "./reportBuilder";
 import { adminSaml } from "./adminSaml";
 import { receivedEinvoice } from "./receivedEinvoice";
+import { fileUpload } from "./fileUpload";
+import { deletionRequests } from "./deletionRequests";
 
 export const EN = {
   ...pharma,
@@ -93,6 +95,8 @@ export const EN = {
   ...reportBuilder,
   ...adminSaml,
   ...receivedEinvoice,
+  ...fileUpload,
+  ...deletionRequests,
   ...einvoicePanel,
   ...einvoicing,
   ...moduleBilling,

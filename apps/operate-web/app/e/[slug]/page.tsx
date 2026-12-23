@@ -876,8 +876,12 @@ function CreateForm({
     <div className="mb-5 rounded-xl border border-line bg-white p-5">
       <h3 className="mb-4 text-sm font-semibold text-ink">{trn("entityList.new", { singular: entity.singular })}</h3>
       <div ref={fieldsRef} className="grid grid-cols-2 gap-4 lg:grid-cols-3">
-        {editable.map((f) => (
-          <label key={f.name} className="block">
+        {editable.map((f) => {
+          // A file field's control holds buttons of its own; wrapped in a <label>, a click on its
+          // caption would open the file chooser through the hidden input. So it gets a plain wrapper.
+          const Wrap = f.input === "file" ? "div" : "label";
+          return (
+          <Wrap key={f.name} className="block">
             <span className="mb-1 flex items-center gap-1 text-xs font-medium text-ink-muted">
               {f.label}
               {f.required && <span className="text-brand-600">*</span>}
@@ -889,6 +893,7 @@ function CreateForm({
               field={f}
               value={values[f.name] ?? (f.input === "boolean" ? false : "")}
               schema={schema}
+              entityName={entity.name}
               invalid={fieldErrors[f.name] !== undefined}
               describedById={errId(f.name)}
               onChange={(v) => {
@@ -901,8 +906,9 @@ function CreateForm({
                 {fieldErrors[f.name]}
               </span>
             )}
-          </label>
-        ))}
+          </Wrap>
+          );
+        })}
       </div>
       {error && (
         <div className="mt-3 text-sm text-brand-600">

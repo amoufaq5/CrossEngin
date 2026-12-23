@@ -16,7 +16,11 @@ function fn<T>(mod: Record<string, unknown>, name: string): T {
 }
 
 const headersModule = await load("./security-headers.mjs");
-const contentSecurityPolicy = fn<(opts: { development: boolean }) => string>(headersModule, "contentSecurityPolicy");
+const contentSecurityPolicy = fn<(opts: { development: boolean; fileStorageOrigins?: string[] }) => string>(
+  headersModule,
+  "contentSecurityPolicy",
+);
+const parseFileStorageOrigins = fn<(raw: string | undefined) => string[]>(headersModule, "parseFileStorageOrigins");
 const securityHeaders = fn<(opts: { development: boolean }) => Array<{ key: string; value: string }>>(
   headersModule,
   "securityHeaders",
@@ -74,5 +78,34 @@ describe("operate-web page security headers (M-07)", () => {
     const served = rules[0]?.headers as Array<{ key: string; value: string }>;
     expect(served.find((h) => h.key === "Content-Security-Policy")?.value).toContain("frame-ancestors 'none'");
   });
-});
 
+  it("adds a configured file-storage origin to connect-src alone, and nothing when none is configured (ADR-0584)", () => {
+    const withStorage = directives(contentSecurityPolicy({ development: false, fileStorageOrigins: ["https://files.example.com"] }));
+    expect(withStorage.get("connect-src")).toEqual(["'self'", "https://files.example.com"]);
+    expect(withStorage.get("img-src")).toEqual(["'self'"]);
+    expect(withStorage.get("script-src")).toEqual(["'self'", "'unsafe-inline'"]);
+    expect(contentSecurityPolicy({ development: false, fileStorageOrigins: [] })).toBe(contentSecurityPolicy({ development: false }));
+  });
+
+  it("parses the storage origin variable into exact origins and refuses anything wider", () => {
+    expect(parseFileStorageOrigins(undefined)).toEqual([]);
+    expect(parseFileStorageOrigins("  ")).toEqual([]);
+    expect(parseFileStorageOrigins("https://files.example.com/, http://localhost:45715,https://files.example.com")).toEqual([
+      "https://files.example.com",
+      "http://localhost:45715",
+    ]);
+    expect(parseFileStorageOrigins("https://Files.Example.com")).toEqual(["https://files.example.com"]);
+    for (const bad of [
+      "*",
+      "https://*.example.com",
+      "http://files.example.com",
+      "https://files.example.com/bucket",
+      "https://user:pass@files.example.com",
+      "https://files.example.com?x=1",
+      "files.example.com",
+      "ftp://files.example.com",
+    ]) {
+      expect(() => parseFileStorageOrigins(bad), bad).toThrow(/OPERATE_WEB_FILE_STORAGE_ORIGIN/);
+    }
+  });
+});

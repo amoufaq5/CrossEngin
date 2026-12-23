@@ -15,7 +15,9 @@ export type UiInputType =
   | "date"
   | "datetime"
   | "select"
-  | "reference";
+  | "reference"
+  /** The id of an uploaded file (ADR-0487); rendered as an upload control (ADR-0584). */
+  | "file";
 
 export interface UiFieldSchema {
   readonly name: string;

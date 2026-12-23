@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { fetchAccessRequestCounts } from "@/lib/access-requests";
 import { listAgentRequests } from "@/lib/agent-requests";
+import { deletionRequestsReachable } from "@/lib/deletion-requests";
 import { FINANCE_ROLES } from "@/lib/aging";
 import { useInbox } from "@/lib/inbox";
 import {
@@ -45,7 +46,15 @@ const PLATFORM_LINKS: ReadonlyArray<{ href: string; label: string }> = [
   { href: "/platform/reviews", label: tr("common.designReviews") },
   { href: "/platform/access-requests", label: tr("common.accessRequests") },
   { href: "/platform/incidents", label: tr("common.incidents") },
+  { href: "/platform/deletion-requests", label: tr("common.deletionRequests") },
 ];
+
+/**
+ * Shown only when the deletion-request routes answer this person (ADR-0584): a deployment without
+ * `--deletion-request-routes` does not mount them, and a role granted none of them is refused, and
+ * neither should lead to a page that can only fail.
+ */
+const DELETION_REQUESTS_HREF = "/platform/deletion-requests";
 
 /** The one platform link that carries a count: the requests a customer is waiting on. */
 const ACCESS_REQUESTS_HREF = "/platform/access-requests";
@@ -158,6 +167,17 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
     listAgentRequests("pending")
       .then((r) => alive && setAgentRequests(r.length))
       .catch(() => alive && setAgentRequests(null));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const [deletionRequestsShown, setDeletionRequestsShown] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    deletionRequestsReachable()
+      .then((shown) => alive && setDeletionRequestsShown(shown))
+      .catch(() => alive && setDeletionRequestsShown(false));
     return () => {
       alive = false;
     };
@@ -507,7 +527,7 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
 
         <div className="mt-5 border-t border-line pt-3">
           <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">{tr("common.platform2")}</div>
-          {PLATFORM_LINKS.map((link) => (
+          {PLATFORM_LINKS.filter((link) => link.href !== DELETION_REQUESTS_HREF || deletionRequestsShown).map((link) => (
             <Link
               key={link.href}
               href={link.href}

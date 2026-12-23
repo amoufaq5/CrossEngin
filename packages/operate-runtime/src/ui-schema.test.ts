@@ -55,6 +55,27 @@ describe("buildUiSchema", () => {
     expect(acct?.referenceTarget).toBe("Account");
   });
 
+  it("maps a file field to the upload input and leaves an array of files a text input (ADR-0584)", () => {
+    const m = {
+      entities: [
+        {
+          name: "Claim",
+          fields: [
+            { name: "receipt", type: { kind: "file" } },
+            { name: "photos", type: { kind: "array", element: { kind: "file" } } },
+          ],
+        },
+      ],
+    } as unknown as Manifest;
+    const fields = buildUiSchema(m, new Date("2026-06-20T00:00:00Z")).entities[0]!.fields;
+    expect(fields.find((f) => f.name === "receipt")?.input).toBe("file");
+    expect(fields.find((f) => f.name === "photos")?.input).toBe("text");
+  });
+
+  it("serves the core pack's one file field, Expense.receipt, as the upload input", () => {
+    expect(entity("Expense").fields.find((f) => f.name === "receipt")?.input).toBe("file");
+  });
+
   it("flags sequence-defaulted fields read-only", () => {
     const num = entity("Invoice").fields.find((f) => f.name === "invoice_number");
     expect(num?.readOnly).toBe(true);

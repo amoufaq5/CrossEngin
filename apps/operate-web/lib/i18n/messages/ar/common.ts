@@ -53,6 +53,7 @@ export const common: TranslationOf<typeof en> = {
   "common.import": "استيراد",
   "common.incident": "الحادثة",
   "common.incidents": "الحوادث",
+  "common.deletionRequests": "طلبات الحذف",
   "common.lastLogin": "آخر دخول",
   "common.link": "ربط",
   "common.loading": "جارٍ التحميل…",

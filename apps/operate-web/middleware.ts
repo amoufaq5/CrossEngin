@@ -2,6 +2,36 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { LOGIN_PATH, NEXT_PARAM, SESSION_COOKIE, safeNextPath } from "@/lib/session";
 
+import { FILE_STORAGE_ORIGIN_ENV, contentSecurityPolicy, parseFileStorageOrigins } from "./security-headers.mjs";
+
+/**
+ * The page CSP with the file-storage origin added to `connect-src`, or null when none is configured
+ * (ADR-0584). `next.config.mjs`'s `headers()` is evaluated at **build** time and baked into the
+ * routes manifest, so a bucket named only at start-up could never reach it; this runs per request
+ * and replaces that header on the pages behind the session gate, which are the only pages that
+ * upload. A malformed value is refused at start-up by `instrumentation.ts`; here it falls back to no
+ * extra origin, the closed direction.
+ */
+function storageAwarePolicy(): string | null {
+  let origins: string[];
+  try {
+    origins = parseFileStorageOrigins(process.env[FILE_STORAGE_ORIGIN_ENV]);
+  } catch {
+    return null;
+  }
+  if (origins.length === 0) return null;
+  return contentSecurityPolicy({ development: process.env.NODE_ENV !== "production", fileStorageOrigins: origins });
+}
+
+const STORAGE_AWARE_POLICY = storageAwarePolicy();
+
+/** `NextResponse.next()`, carrying the storage-aware CSP when one is configured. */
+function next(): NextResponse {
+  const res = NextResponse.next();
+  if (STORAGE_AWARE_POLICY !== null) res.headers.set("Content-Security-Policy", STORAGE_AWARE_POLICY);
+  return res;
+}
+
 /**
  * The gate in front of every page and in front of the `/api` proxy.
  *
@@ -27,11 +57,11 @@ export function middleware(req: NextRequest): NextResponse {
   // Excluding the path would make the second arm unreachable from here; the loop the
   // exclusion would prevent is closed by this branch returning before the redirect below.
   if (pathname === LOGIN_PATH) {
-    if (!authenticated) return NextResponse.next();
+    if (!authenticated) return next();
     return NextResponse.redirect(new URL(safeNextPath(req.nextUrl.searchParams.get(NEXT_PARAM)), req.url));
   }
 
-  if (authenticated) return NextResponse.next();
+  if (authenticated) return next();
 
   if (pathname.startsWith("/api/")) {
     // A JSON 401 and not a redirect. Every caller here is a `fetch`, which follows a redirect

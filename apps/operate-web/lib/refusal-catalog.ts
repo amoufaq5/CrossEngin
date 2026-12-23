@@ -611,7 +611,7 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     `Do not retry. Tell ${OPERATOR}, who will reconcile it.`,
   ),
   "concurrent_modification": conflict("The deletion request changed while this was running; nothing was deleted."),
-  "four_eyes_required": fourEyes("You verified this request, so a second person has to carry it out."),
+  "four_eyes_required": fourEyes("This step needs a second person: whoever took the earlier step cannot also take this one."),
   "approver_is_the_verifier": badInput("The approver is recorded automatically as the person who verified the request."),
   "submitter_is_the_credential": badInput("The submitter is recorded automatically as you; describe how the request arrived in the notes."),
   "invalid_verification_method": badInput("That verification method is not one of the allowed options."),

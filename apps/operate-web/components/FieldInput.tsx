@@ -2,6 +2,7 @@
 
 import { enumLabel } from "@/lib/schema";
 import { tr } from "@/lib/i18n";
+import { FileField } from "@/components/FileField";
 import { ReferencePicker } from "@/components/ReferencePicker";
 import type { UiFieldSchema, UiSchema } from "@/lib/schema";
 
@@ -21,6 +22,7 @@ export function FieldInput({
   invalid,
   describedById,
   schema,
+  entityName,
 }: {
   field: UiFieldSchema;
   value: string | boolean;
@@ -30,6 +32,8 @@ export function FieldInput({
   /** id of the element describing this field's error, for aria-describedby when invalid. */
   describedById?: string;
   schema?: UiSchema | null;
+  /** The entity the record belongs to; a `file` field uploads for this entity and field. */
+  entityName?: string;
 }) {
   const ro = disabled === true || field.readOnly === true;
   const INPUT_CLASS = `${INPUT_BASE} ${invalid === true ? "border-red-400 focus:border-red-500" : "border-line focus:border-brand"}`;
@@ -48,6 +52,20 @@ export function FieldInput({
         disabled={ro}
         required={field.required}
         schema={schema}
+      />
+    );
+  }
+
+  if (field.input === "file" && entityName !== undefined) {
+    return (
+      <FileField
+        field={field}
+        entityName={entityName}
+        value={typeof value === "string" ? value : ""}
+        onChange={onChange}
+        disabled={ro}
+        invalid={invalid}
+        describedById={describedById}
       />
     );
   }

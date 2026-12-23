@@ -967,6 +967,9 @@ services:
       # variable is gone rather than defaulted, because `?? "devkey"` meant deleting it did not
       # fail closed.
       OPERATE_API_URL: http://api:8787
+      # The bucket origin a file field's upload goes to, straight from the browser (ADR-0584). Read
+      # at start-up into the page's `connect-src`; empty leaves the policy at this origin only.
+      OPERATE_WEB_FILE_STORAGE_ORIGIN: ${OPERATE_WEB_FILE_STORAGE_ORIGIN:-}
     # next start binds 0.0.0.0:3000 by default; Caddy reaches it as web:3000.
     # `node` and the Next binary directly: the runtime image carries no pnpm (deploy/Dockerfile), so
     # the `pnpm --filter … start` this used to run would not start at all.

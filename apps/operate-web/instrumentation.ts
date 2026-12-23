@@ -1,5 +1,7 @@
 import { PROXY_LIMIT_ENV, proxyLimitsFromEnv } from "@/lib/proxy-guard";
 
+import { FILE_STORAGE_ORIGIN_ENV, parseFileStorageOrigins } from "./security-headers.mjs";
+
 /**
  * Runs once when the server starts, before the first request. Its one job is to validate and
  * announce the proxy's two declared limits: the route module reads them at import, so without this
@@ -13,5 +15,13 @@ export function register(): void {
     `[web] api proxy: request body cap ${limits.maxRequestBodyBytes.toString()} bytes ` +
       `(${PROXY_LIMIT_ENV.maxRequestBodyBytes}), upstream timeout ${limits.upstreamTimeoutMs.toString()} ms ` +
       `(${PROXY_LIMIT_ENV.upstreamTimeoutMs}); state-changing requests accepted from this origin only`,
+  );
+  // Throws on a malformed value, so the server refuses to start rather than serving a policy that
+  // names something other than what the operator meant (ADR-0584).
+  const storage = parseFileStorageOrigins(process.env[FILE_STORAGE_ORIGIN_ENV]);
+  console.log(
+    storage.length === 0
+      ? `[web] file uploads: no storage origin in ${FILE_STORAGE_ORIGIN_ENV}, so the page policy lets the browser send a file nowhere but this origin`
+      : `[web] file uploads: the page policy lets the browser send a file to ${storage.join(", ")} (${FILE_STORAGE_ORIGIN_ENV})`,
   );
 }

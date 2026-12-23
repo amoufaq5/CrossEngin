@@ -20,15 +20,20 @@
  * React `style=` rendered on the server are attributes in the HTML.
  *
  * Development adds `'unsafe-eval'` (React Refresh) and `ws:` (the HMR socket), and nothing else.
+ *
+ * `fileStorageOrigins` (ADR-0584) is the one foreign origin a page may `fetch`: the bucket a file
+ * field's upload is sent to straight from the browser, through a URL the API presigned. Each entry
+ * must already have passed `parseFileStorageOrigins`, so it is an exact origin and never a wildcard.
+ * Absent or empty, the policy is exactly what it was.
  */
-export function contentSecurityPolicy({ development }) {
+export function contentSecurityPolicy({ development, fileStorageOrigins = [] }) {
   const directives = [
     ["default-src", "'self'"],
     ["script-src", "'self'", "'unsafe-inline'", ...(development ? ["'unsafe-eval'"] : [])],
     ["style-src", "'self'", "'unsafe-inline'"],
     ["img-src", "'self'"],
     ["font-src", "'self'"],
-    ["connect-src", "'self'", ...(development ? ["ws:"] : [])],
+    ["connect-src", "'self'", ...fileStorageOrigins, ...(development ? ["ws:"] : [])],
     ["object-src", "'none'"],
     ["base-uri", "'self'"],
     ["form-action", "'self'"],
@@ -55,4 +60,43 @@ export function securityHeaders({ development }) {
   ];
   if (!development) headers.push({ key: "Strict-Transport-Security", value: "max-age=31536000" });
   return headers;
+}
+
+/** The environment variable naming the file-storage origin(s) the console may upload to (ADR-0584). */
+export const FILE_STORAGE_ORIGIN_ENV = "OPERATE_WEB_FILE_STORAGE_ORIGIN";
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * The origins in `OPERATE_WEB_FILE_STORAGE_ORIGIN`: comma-separated, each an exact
+ * `scheme://host[:port]` with no path, query, credentials or wildcard, and `https` unless the host is
+ * a loopback address (a development bucket). A malformed entry **throws** naming it, so the server
+ * refuses to start rather than serving a policy that names something other than what the operator
+ * meant — and a `*` can never widen `connect-src` to every origin.
+ */
+export function parseFileStorageOrigins(raw) {
+  if (raw === undefined || raw === null || raw.trim() === "") return [];
+  const origins = [];
+  for (const entry of raw.split(",")) {
+    const value = entry.trim();
+    if (value === "") continue;
+    if (value.includes("*")) {
+      throw new Error(`${FILE_STORAGE_ORIGIN_ENV} names a wildcard (${value}); name the bucket's exact origin`);
+    }
+    let url;
+    try {
+      url = new URL(value);
+    } catch {
+      throw new Error(`${FILE_STORAGE_ORIGIN_ENV} entry is not an origin: ${value}`);
+    }
+    const bare = `${url.protocol}//${url.host}`;
+    if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "" || (url.pathname !== "/" && url.pathname !== "") || value.replace(/\/$/, "").toLowerCase() !== bare.toLowerCase()) {
+      throw new Error(`${FILE_STORAGE_ORIGIN_ENV} entry must be scheme://host[:port] with nothing after it: ${value}`);
+    }
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname))) {
+      throw new Error(`${FILE_STORAGE_ORIGIN_ENV} entry must be https (http only for a loopback host): ${value}`);
+    }
+    if (!origins.includes(bare)) origins.push(bare);
+  }
+  return origins;
 }

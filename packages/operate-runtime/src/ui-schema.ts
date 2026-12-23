@@ -39,7 +39,13 @@ export type UiInputType =
   | "date"
   | "datetime"
   | "select"
-  | "reference";
+  | "reference"
+  /**
+   * A `file` field (ADR-0584): its value is the id of an uploaded file (ADR-0487), so a client
+   * offers an upload control rather than a text box. An `array` of files stays `text`: no control
+   * here edits a list of uploads.
+   */
+  | "file";
 
 export interface UiFieldSchema {
   readonly name: string;
@@ -272,6 +278,8 @@ function uiInput(field: Field): UiInputType {
       return "select";
     case "reference":
       return "reference";
+    case "file":
+      return "file";
     default:
       return "text";
   }
