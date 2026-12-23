@@ -266,6 +266,12 @@ export const CI_MEASURED_STEP_SECONDS: Readonly<Record<string, number | null>> =
   // image, then 34 s from `up` to every check passing — migrate, app-role, document-indexes, the
   // API's and the web UI's health checks, and the backup service's first dump and restore.
   "bash deploy/ci-smoke.sh": 152,
+  // ADR-0588, on a 4-vCPU host with a warm pnpm store: one full run reached its first judgement at
+  // 478 s — the head CLI's closure built (37 packages), the base ref checked out, installed (12 s)
+  // and its closure built (223 s) — and the database half took 38 s on a second run with both trees
+  // already built. Recorded as their sum, which overcounts the fresh apply once: the safe direction
+  // for a figure a budget is derived from.
+  "bash deploy/ci-migration-upgrade.sh": 516,
 });
 
 /**
@@ -352,6 +358,17 @@ const LINT_STEPS: readonly CiStep[] = [
 const DEPLOY_SMOKE_STEPS: readonly CiStep[] = [
   { kind: "action", uses: "actions/checkout@v4", with: {} },
   { kind: "command", run: "bash deploy/ci-smoke.sh" },
+];
+
+// The migration upgrade test (ADR-0588): the current catalog applied to an empty database, and a
+// database holding the previous main's catalog — applied by that ref's own CLI, built from a git
+// worktree, with rows in it — taken to this one by `crossengin apply`, both required to converge.
+// It needs the workspace installed (its builds) and a Postgres server, which the runner image ships
+// as binaries; the script starts a throwaway cluster on a private socket, so there is no
+// `services:` block.
+const MIGRATION_UPGRADE_STEPS: readonly CiStep[] = [
+  ...SETUP_STEPS,
+  { kind: "command", run: "bash deploy/ci-migration-upgrade.sh" },
 ];
 
 /**
@@ -487,6 +504,23 @@ export const CI_PIPELINE: CiPipeline = CiPipelineSchema.parse({
       targetMinutes: Math.ceil(measuredJobSeconds(DEPLOY_SMOKE_STEPS) / 60),
       timeoutMinutes: CI_JOB_TIMEOUT_MINUTES,
       steps: DEPLOY_SMOKE_STEPS,
+    },
+    {
+      id: "migration-upgrade",
+      /**
+       * `integration`: a real Postgres, the real applier and two real builds of the CLI. Its own
+       * job and not a step of `verify`, whose slack is 69.5 s against a script measured at 516.
+       */
+      runs: ["integration"],
+      triggers: ["pull_request", "push_main"],
+      /**
+       * Empty although the job runs Postgres: the cluster is started by the script from the
+       * runner's own server binaries, not by a `services:` block.
+       */
+      requiresServices: [],
+      targetMinutes: Math.ceil(measuredJobSeconds(MIGRATION_UPGRADE_STEPS) / 60),
+      timeoutMinutes: CI_JOB_TIMEOUT_MINUTES,
+      steps: MIGRATION_UPGRADE_STEPS,
     },
   ],
 });

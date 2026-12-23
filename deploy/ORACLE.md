@@ -646,9 +646,58 @@ not the only one there is.
 The compose stack also runs a `backup` service of its own ([README → Backups](./README.md#backups)):
 a custom-format dump every day that is **restored into a scratch database** and compared with the
 source before it is kept, which is the restore test the three commands above are not. Its dumps
-sit in a Docker volume on this VM's boot volume, so they survive nothing that loses the disk.
+sit in a Docker volume on this VM's boot volume, so on their own they survive nothing that loses
+the disk — which is what the next step is for.
+
+### 13a. Copy every backup off the VM, into Object Storage
+
+Always Free includes 20 GB of Object Storage, and the backup service can upload each verified dump
+there itself through Oracle's S3 compatibility API ([README → The off-host copy](./README.md#the-off-host-copy)).
+Four things to make in the console, then four lines in `.env`:
+
+1. *Storage → Buckets → Create Bucket*, e.g. `crossengin-backups`, Standard tier, in your home
+   region. Leave it private. Turn on **Object Versioning** if you want a deleted copy to be
+   recoverable, and add a lifecycle rule that deletes previous versions after, say, 30 days.
+2. Note the **namespace** on the bucket's page (or *Tenancy details → Object storage namespace*)
+   and your region identifier (`eu-frankfurt-1`, `us-ashburn-1`, …).
+3. *Profile → My profile → Customer secret keys → Generate secret key*. The secret is shown once;
+   copy it then. The access key is the long ID in the list. This is the S3 credential pair. A user
+   of its own, in a group whose policy allows only
+   `manage objects in compartment <yours> where target.bucket.name='crossengin-backups'`, is the
+   narrow form — the key can then write and delete that bucket's objects and nothing else.
+4. On your own machine (not the VM), make the encryption key pair and keep the private half safe:
+   `age-keygen -o crossengin-backup.key` (Ubuntu: `sudo apt install age`). The printed
+   `Public key: age1…` goes in `.env`; the file stays with you.
+
+```bash
+cd ~/crossengin/deploy
+cat >> .env <<'ENV'
+BACKUP_S3_ENDPOINT=https://<namespace>.compat.objectstorage.<region>.oraclecloud.com
+BACKUP_S3_REGION=<region>
+BACKUP_S3_BUCKET=crossengin-backups
+BACKUP_S3_ACCESS_KEY_ID=<the access key from step 3>
+BACKUP_S3_SECRET_ACCESS_KEY=<the secret from step 3>
+BACKUP_ENCRYPTION_RECIPIENT=<the age1… public key from step 4>
+ENV
+docker compose up -d backup
+docker compose logs -f backup    # "[backup] off-host: uploaded and verified crossengin/crossengin-….dump.age"
+```
+
+Leave `BACKUP_S3_CHECKSUM` at `md5` here: Oracle checks every request's `Content-MD5` but its ETags
+are not MD5 digests, so the service verifies a stored copy by its size and the SHA-256 it records
+on the object, and says nothing about the ETag. A copy that fails that check is deleted and the
+service turns **unhealthy** in `docker compose ps`, exactly as for a failed restore, retrying only
+the upload every ten minutes. It keeps the newest 30 copies (`BACKUP_S3_KEEP`) — at a daily dump,
+a month.
+
+**Restore from the bucket** — the procedure for the day this VM is gone — is in
+[README → Restoring from the bucket](./README.md#restoring-from-the-bucket): bring up `db` alone on
+the new VM, `crossengin-offsite fetch latest`, decrypt with the key you kept, `pg_restore`, then
+`docker compose up -d`. Try it once now on a second database, while nothing depends on it.
+
 Keep `~/backups/dump.sh` and its crontab line anyway if `~/backups` is where you copy from to
-somewhere off the VM — which is why its `pipefail` and its verify-before-prune are not fussiness.
+somewhere else of your own — which is why its `pipefail` and its verify-before-prune are not
+fussiness.
 
 ---
 

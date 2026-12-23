@@ -2415,6 +2415,142 @@ describe("the scheduled backup service (audit H-22)", () => {
   });
 });
 
+describe("the off-host backup copy (ADR-0588)", () => {
+  const OFFSITE = resolve(here, "../../../deploy/postgres/backup/offsite.sh");
+  const RUNNER = resolve(here, "../../../deploy/postgres/backup/run-backups.sh");
+  const DOCKERFILE = resolve(here, "../../../deploy/postgres/Dockerfile");
+  const live = (path: string): string =>
+    readFileSync(path, "utf8")
+      .split("\n")
+      .filter((l) => !l.trim().startsWith("#"))
+      .join("\n");
+  const offsite = live(OFFSITE);
+  const runner = live(RUNNER);
+  const backup = liveLines(composeService(COMPOSE, "backup"));
+  const env = readFileSync(resolve(here, "../../../deploy/.env.example"), "utf8");
+  /** Every BACKUP_S3_* / BACKUP_ENCRYPTION_* variable the script reads, from the script itself. */
+  const readVars = [...new Set([...offsite.matchAll(/\$\{(BACKUP_(?:S3|ENCRYPTION)_[A-Z0-9_]+)/g)].map((m) => m[1] ?? ""))].sort();
+
+  it("reads its configuration from variables the compose service passes and .env.example names, both ways", () => {
+    // Non-vacuity: the four required ones and the encryption key, at least.
+    expect(readVars.length).toBeGreaterThanOrEqual(5);
+    for (const v of ["BACKUP_S3_ENDPOINT", "BACKUP_S3_BUCKET", "BACKUP_S3_ACCESS_KEY_ID", "BACKUP_S3_SECRET_ACCESS_KEY", "BACKUP_ENCRYPTION_RECIPIENT"]) {
+      expect(readVars).toContain(v);
+    }
+    // A variable the script reads and compose does not pass is a setting an operator cannot make.
+    for (const v of readVars) {
+      expect(backup, `compose does not pass ${v} to the backup service`).toMatch(new RegExp(`\\b${v}: \\$\\{${v}:-`));
+    }
+    // And the reverse: compose passing one the script no longer reads is a dead setting.
+    const passed = [...backup.matchAll(/\b(BACKUP_(?:S3|ENCRYPTION)_[A-Z0-9_]+):/g)].map((m) => m[1] ?? "");
+    expect([...new Set(passed)].sort()).toEqual(readVars);
+    // The four an operator must set are documented where they set them.
+    for (const v of ["BACKUP_S3_ENDPOINT", "BACKUP_S3_BUCKET", "BACKUP_S3_ACCESS_KEY_ID", "BACKUP_S3_SECRET_ACCESS_KEY", "BACKUP_ENCRYPTION_RECIPIENT"]) {
+      expect(env, `.env.example does not name ${v}`).toMatch(new RegExp(`^#?${v}=`, "m"));
+    }
+  });
+
+  it("never puts a credential, or a key derived from one, on a command line", () => {
+    // ADR-0301: argv is readable by anyone who can run `ps`, from the host as well as the container.
+    expect(backup).not.toMatch(/command:[^\n]*BACKUP_S3/);
+    // `openssl dgst -hmac KEY` and `-macopt hexkey:KEY` both carry the key as an argument; the
+    // script builds HMAC from `openssl dgst -sha256` over stdin instead.
+    expect(offsite).not.toMatch(/-hmac\b/);
+    expect(offsite).not.toMatch(/hexkey:/);
+    expect(offsite).toMatch(/0x36/);
+    expect(offsite).toMatch(/0x5c/);
+    // The signed headers reach curl from a file, so the Authorization signature is not on argv.
+    expect(offsite).toContain('-H "@$header_file"');
+    expect(offsite).not.toMatch(/-H "Authorization/);
+  });
+
+  it("checks the body on upload and the stored copy after it, and removes a copy that does not match", () => {
+    expect(offsite).toContain("content-md5:");
+    expect(offsite).toContain("x-amz-checksum-sha256:");
+    const head = offsite.indexOf("verify_stored()");
+    expect(head).toBeGreaterThan(0);
+    const verify = offsite.slice(head);
+    expect(verify).toContain("content-length");
+    expect(verify).toContain("x-amz-meta-crossengin-sha256");
+    // A mismatched copy is deleted, so `fetch latest` cannot hand it to an operator.
+    expect(offsite).toMatch(/if ! verify_stored[^\n]*\n[\s\S]{0,400}s3_request DELETE "\$key"/);
+    // A multipart upload that fails part-way is aborted, and a 200 carrying <Error> is a failure.
+    expect(offsite).toContain("abort_upload");
+    expect(offsite).toContain("grep -q '<Error>'");
+  });
+
+  it("prunes the bucket only after a verified upload, and only keys of its own naming", () => {
+    const upload = offsite.slice(offsite.indexOf("upload() {"));
+    expect(upload.indexOf("verify_stored")).toBeGreaterThan(0);
+    expect(upload.indexOf("prune ||")).toBeGreaterThan(upload.indexOf("verify_stored"));
+    expect(offsite).toContain("crossengin-[0-9]{8}T[0-9]{6}Z");
+  });
+
+  it("refuses a half-configured copy at start and fails the health check on a failed upload", () => {
+    // Started before the loop, and a refusal is exit 2, like the runner's other configuration errors.
+    const check = runner.indexOf("crossengin-offsite check");
+    expect(check).toBeGreaterThan(0);
+    expect(check).toBeLessThan(runner.indexOf("while true"));
+    expect(offsite).toContain("partly configured");
+    // An upload failure is a failed run: .last-failed, which the health check reads.
+    expect(runner).toMatch(/offsite_sync \|\| failed=1/);
+    expect(runner).toContain('date +%s > "$dir/.last-failed"');
+    expect(backup).toContain("test ! -e /backups/.last-failed &&");
+    // A failed upload is retried on its own; a fresh dump waits until one is due.
+    expect(runner).toMatch(/dump_due/);
+    expect(runner).toContain(".offsite-uploaded");
+    // Unset is said, not silent.
+    expect(offsite).toContain("off-host copy: not configured");
+  });
+
+  it("is installed in the image with the four packages it needs", () => {
+    const docker = live(DOCKERFILE);
+    expect(docker).toContain("COPY backup/offsite.sh /usr/local/bin/crossengin-offsite");
+    for (const pkg of ["curl", "openssl", "ca-certificates", "age"]) {
+      expect(docker, `the Postgres image does not install ${pkg}`).toMatch(new RegExp(`\\b${pkg}\\b`));
+    }
+  });
+
+  it("documents the copy and a restore from the bucket in README and in the Oracle walkthrough", () => {
+    const readme = deployDoc(README);
+    const oracle = deployDoc(ORACLE);
+    expect(readme).toContain("#### The off-host copy");
+    expect(readme).toContain("#### Restoring from the bucket");
+    const restore = readme.slice(readme.indexOf("#### Restoring from the bucket"));
+    // The order a restore needs: the database alone, the copy fetched and verified, decrypted with a
+    // key read from stdin, restored without the grants a new cluster has no roles for, then the rest.
+    const order = [
+      "docker compose up -d db",
+      "crossengin-offsite backup",
+      "fetch latest",
+      "age -d -i -",
+      "pg_restore",
+      "--no-privileges",
+      "docker compose up -d                              # migrate reconciles",
+    ].map((needle) => restore.indexOf(needle));
+    for (const at of order) expect(at).toBeGreaterThanOrEqual(0);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // The private key is never put on the server or in the container's filesystem.
+    expect(restore).toContain("< crossengin-backup.key");
+    expect(oracle).toContain("### 13a. Copy every backup off the VM");
+    expect(oracle).toContain(".compat.objectstorage.");
+    expect(oracle).toContain("./README.md#restoring-from-the-bucket");
+    expect(oracle).toContain("Customer secret keys");
+  });
+});
+
+describe("the migration upgrade test is documented where an operator plans an upgrade (ADR-0588)", () => {
+  it("names the script, its seed and its allowed list, and all three exist", () => {
+    const readme = deployDoc(README);
+    const section = readme.slice(readme.indexOf("### Before an upgrade that changes the schema"));
+    expect(section).toContain("bash deploy/ci-migration-upgrade.sh <the commit you run today>");
+    for (const file of ["ci-migration-upgrade.sh", "migration-upgrade-seed.sql", "migration-upgrade-allowed.txt"]) {
+      expect(existsSync(resolve(here, "../../../deploy", file)), `deploy/${file} is missing`).toBe(true);
+    }
+    expect(section).toContain("deploy/migration-upgrade-allowed.txt");
+  });
+});
+
 /**
  * Five flags asked P0.3's per-flag question again — does it serve what it mounts, is what it
  * records a claim, does its failure reach anybody, does its concurrency forge a finding, can its

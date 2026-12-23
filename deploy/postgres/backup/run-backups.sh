@@ -8,9 +8,9 @@
 # `docker compose ps`, so a backup that has stopped working is a state the stack reports rather than
 # a log nobody reads.
 #
-# What it does not do: copy anything off the host. The dumps sit on the same disk as the database
-# they back up, so a lost disk loses both. BACKUP_DIR can name a host path that is itself a mount of
-# remote storage; nothing here does that for you (deploy/README.md, "Backups").
+# And, when BACKUP_S3_* is set, it copies the newest verified dump to an S3-compatible bucket off this
+# host (crossengin-offsite, ADR-0588), because dumps on the disk they protect survive nothing that
+# loses the disk. A failed upload fails the health check exactly as a failed restore does.
 set -euo pipefail
 
 dir=/backups
@@ -30,6 +30,15 @@ fi
 if [ ! -w "$dir" ]; then
   echo "[backup] $dir is not writable by uid $(id -u); a bind-mounted BACKUP_DIR must be owned by uid 999 (postgres)" >&2
   exit 2
+fi
+
+# Refuse a half-configured off-host copy at start, and say plainly when there is none.
+offsite_state=0
+crossengin-offsite check || offsite_state=$?
+if [ "$offsite_state" -ne 0 ]; then exit 2; fi
+offsite_on=0
+if [ -n "${BACKUP_S3_ENDPOINT:-}${BACKUP_S3_BUCKET:-}${BACKUP_S3_ACCESS_KEY_ID:-}${BACKUP_S3_SECRET_ACCESS_KEY:-}" ]; then
+  offsite_on=1
 fi
 
 drop_scratch() {
@@ -89,7 +98,6 @@ backup_once() {
     return 1
   fi
   date +%s > "$dir/.last-verified" || return 1
-  rm -f "$dir/.last-failed"
   echo "[backup] wrote $out ($(du -h "$out" | cut -f1))"
   # Only after a verified dump exists, and never the one just written: `-mtime +N` is strictly older
   # than N whole days. A leftover partial from a killed run is swept too.
@@ -97,13 +105,56 @@ backup_once() {
   find "$dir" -maxdepth 1 -name '.partial-*.dump' -mmin +60 -delete
 }
 
+# The newest verified dump, uploaded unless it is the one uploaded last. Keyed on the newest file
+# rather than on the dump just written, so an upload that failed is retried on its own every
+# BACKUP_RETRY_SECONDS without taking a fresh dump each time — a bucket that is down for a day must
+# not fill this disk with 144 copies of the database — and a dump the retention sweep has since
+# removed is simply superseded by the newer one.
+offsite_sync() {
+  local newest name
+  newest="$(find "$dir" -maxdepth 1 -name 'crossengin-*.dump' -printf '%f\n' | LC_ALL=C sort | tail -n1)"
+  [ -n "$newest" ] || return 0
+  name="$newest"
+  if [ "$(cat "$dir/.offsite-uploaded" 2>/dev/null || true)" = "$name" ]; then
+    return 0
+  fi
+  if ! crossengin-offsite upload "$dir/$name"; then
+    echo "[backup] off-host copy of $name FAILED; it stays here and is retried in ${retry}s" >&2
+    return 1
+  fi
+  printf '%s\n' "$name" > "$dir/.offsite-uploaded" || return 1
+}
+
+# A dump is due at start (as it always has been) and once the newest verified dump is an interval old.
+dump_due() {
+  local last
+  last="$(cat "$dir/.last-verified" 2>/dev/null || echo 0)"
+  case "$last" in ''|*[!0-9]*) last=0 ;; esac
+  [ $(($(date +%s) - last)) -ge "$interval" ]
+}
+
 echo "[backup] every ${interval}s into $dir, keeping ${retention_days} days, restore check: $restore_check"
+first=1
 while true; do
-  if backup_once; then
-    sleep "$interval"
+  failed=0
+  if [ "$first" = 1 ] || dump_due; then
+    backup_once || failed=1
+  fi
+  first=0
+  if [ "$offsite_on" = 1 ]; then
+    offsite_sync || failed=1
+  fi
+  if [ "$failed" = 0 ]; then
+    rm -f "$dir/.last-failed"
+    last="$(cat "$dir/.last-verified" 2>/dev/null || echo 0)"
+    case "$last" in ''|*[!0-9]*) last=0 ;; esac
+    wait_s=$((interval - ($(date +%s) - last)))
+    [ "$wait_s" -ge 60 ] || wait_s=60
+    sleep "$wait_s"
   else
     # Read by the health check, so a failed run is unhealthy at once and not only once the last
-    # good dump has aged past two intervals (up to two days at the default).
+    # good dump has aged past two intervals (up to two days at the default). A failed dump and a
+    # failed off-host copy are the same failure to the health check.
     date +%s > "$dir/.last-failed" || true
     echo "[backup] FAILED; the previous dumps are untouched, retrying in ${retry}s" >&2
     sleep "$retry"
