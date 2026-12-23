@@ -84,3 +84,22 @@ jobs:
         uses: actions/checkout@v4
       - name: Build and boot the compose stack
         run: bash deploy/ci-smoke.sh
+  migration-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Upgrade the previous catalog with rows in it
+        run: bash deploy/ci-migration-upgrade.sh

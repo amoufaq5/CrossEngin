@@ -1021,9 +1021,11 @@ services:
   # compared with the source before it is kept, so what this directory holds is a tested restore;
   # a failed run leaves the previous dumps untouched and the service unhealthy until the next one
   # succeeds. It runs as the owner, because the API's app role is confined by RLS and its dump would
-  # silently omit every tenant's rows. The dumps are on THIS host's disk: copy them somewhere else
-  # (deploy/README.md, "Backups"), because a backup on the disk it protects survives nothing that
-  # loses the disk.
+  # silently omit every tenant's rows. The dumps are on THIS host's disk, so with BACKUP_S3_* set it
+  # also copies each verified dump to an S3-compatible bucket (ADR-0588) — uploaded, checked once it
+  # is there, the bucket held to BACKUP_S3_KEEP copies — and a failed copy makes the service
+  # unhealthy exactly as a failed restore does. Unset, nothing leaves the host and the log says so
+  # (deploy/README.md, "Backups").
   backup:
     build:
       context: ./postgres
@@ -1036,6 +1038,21 @@ services:
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
       BACKUP_RETRY_SECONDS: ${BACKUP_RETRY_SECONDS:-600}
       BACKUP_RESTORE_CHECK: ${BACKUP_RESTORE_CHECK:-1}
+      # The off-host copy. Credentials in the environment, never in `command:` (ADR-0301). All four
+      # of endpoint, bucket and key pair, or none: a partial set refuses to start.
+      BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+      BACKUP_S3_REGION: ${BACKUP_S3_REGION:-us-east-1}
+      BACKUP_S3_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID:-}
+      BACKUP_S3_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_ACCESS_KEY:-}
+      BACKUP_S3_PREFIX: ${BACKUP_S3_PREFIX:-crossengin/}
+      BACKUP_S3_KEEP: ${BACKUP_S3_KEEP:-30}
+      BACKUP_S3_PART_SIZE_MB: ${BACKUP_S3_PART_SIZE_MB:-64}
+      BACKUP_S3_CHECKSUM: ${BACKUP_S3_CHECKSUM:-md5}
+      BACKUP_S3_ADDRESSING: ${BACKUP_S3_ADDRESSING:-path}
+      # An age public key (age1…). Set, each copy is encrypted before it leaves the host and only the
+      # holder of the matching private key — kept off this server — can read it.
+      BACKUP_ENCRYPTION_RECIPIENT: ${BACKUP_ENCRYPTION_RECIPIENT:-}
     user: postgres
     entrypoint: ["crossengin-backup"]
     volumes:

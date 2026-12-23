@@ -1886,10 +1886,10 @@ for one more copy of the database; on a database too large for that, set
 the archive is readable and not that it restores.
 
 **The dumps are on this host's disk.** A lost or corrupted disk takes the database and every
-dump with it, so a copy has to leave the host. Two ways that need nothing else from this repo:
-set `BACKUP_DIR` in `.env` to a host path that is itself a mount of remote storage (it must be
-owned by uid 999, the container's `postgres` user), or copy the volume's newest file off-host on
-your own schedule. Restore one into a fresh stack with:
+dump with it, so a copy has to leave the host. The service makes that copy itself when you give it
+a bucket (next section); otherwise set `BACKUP_DIR` in `.env` to a host path that is itself a mount
+of remote storage (owned by uid 999, the container's `postgres` user), or copy the volume's newest
+file off-host on your own schedule. Restore a local dump into a fresh stack with:
 
 ```sh
 docker compose cp backup:/backups/crossengin-<timestamp>.dump ./restore.dump
@@ -1898,6 +1898,78 @@ docker compose exec -T db pg_restore --clean --if-exists --no-owner \
   -d "$(grep '^POSTGRES_DB=' .env | cut -d= -f2-)" < ./restore.dump
 rm ./restore.dump    # it is inside the Docker build context; do not leave it there
 ```
+
+#### The off-host copy
+
+Set `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY_ID` and
+`BACKUP_S3_SECRET_ACCESS_KEY` in `.env` (the commented block at the end of `.env.example` lists every
+variable) and run `docker compose up -d backup`. Any S3-compatible store works: AWS S3, Cloudflare
+R2 (`BACKUP_S3_REGION=auto`), Oracle Object Storage's S3 API, Backblaze B2. After each dump has passed
+its restore check, the service:
+
+1. encrypts it with [age](https://age-encryption.org) when `BACKUP_ENCRYPTION_RECIPIENT` names a
+   public key — the server holds only the public half, so neither it nor anyone who takes it over
+   can read a copy in the bucket;
+2. uploads it under `BACKUP_S3_PREFIX` (`crossengin/`) as `crossengin-<UTC timestamp>.dump` (or
+   `.dump.age`), in one request up to `BACKUP_S3_PART_SIZE_MB` (64) and as a multipart upload above
+   it, every request carrying a `Content-MD5` the store checks the body against
+   (`BACKUP_S3_CHECKSUM=sha256` adds `x-amz-checksum-sha256`, for AWS S3 and R2);
+3. reads the stored object back with a `HEAD` and compares its size, its SHA-256 (stored as object
+   metadata) and, where the store's ETag is an MD5, its ETag — a copy that does not match is
+   deleted and the run fails;
+4. deletes the oldest copies beyond `BACKUP_S3_KEEP` (30). It deletes only keys of its own naming
+   pattern under the prefix, so other objects there are left alone.
+
+A failed upload makes the service unhealthy exactly as a failed restore does, the dump stays on
+the disk, and **only the upload** is retried every `BACKUP_RETRY_SECONDS` — not a fresh dump, so a
+bucket that is down for a day does not fill the disk with copies of the database. With the four
+variables unset the log's first line says `off-host copy: not configured`, and with some set and not
+all the service refuses to start, naming the ones missing. Check it is working with:
+
+```sh
+docker compose logs backup | grep off-host    # "uploaded and verified crossengin/crossengin-….dump"
+docker compose run --rm --no-deps --entrypoint crossengin-offsite backup list
+```
+
+Give the key permission to write, read, list and delete **in that bucket only**, and turn on the
+store's own protection where it has one (versioning or object lock on S3 and B2, R2's bucket lock):
+a key that can delete is a key that can delete every copy. With versioning on, the retention
+deletes leave noncurrent versions, so add a lifecycle rule that expires them after the window you
+want. Encryption needs the space of one more copy of the dump in the backup volume while it runs.
+
+Make the key pair once, on your own machine, and copy only the public key to the server:
+
+```sh
+age-keygen -o crossengin-backup.key    # prints "Public key: age1…" — that line goes in .env
+```
+
+Keep `crossengin-backup.key` somewhere that is not this server and not the bucket. Without it an
+encrypted copy cannot be restored.
+
+#### Restoring from the bucket
+
+On a new host after a disaster: clone, write `.env` (the same `POSTGRES_*` and `BACKUP_S3_*`
+values), then bring up the database alone and restore into it before anything else starts:
+
+```sh
+docker compose up -d db
+# Newest copy into the backup volume; size and SHA-256 are checked against the bucket's record.
+docker compose run --rm --no-deps --entrypoint crossengin-offsite backup \
+  fetch latest /backups/from-bucket.dump.age      # `.dump` if the copies are not encrypted
+# Only if encrypted: the private key goes in on stdin and is never written inside the container.
+docker compose run --rm --no-deps -T --entrypoint sh backup \
+  -c 'age -d -i - -o /backups/from-bucket.dump /backups/from-bucket.dump.age' < crossengin-backup.key
+docker compose run --rm --no-deps --entrypoint pg_restore backup \
+  --clean --if-exists --no-owner --no-privileges --exit-on-error -d "$(grep '^POSTGRES_DB=' .env | cut -d= -f2-)" \
+  /backups/from-bucket.dump
+docker compose up -d                              # migrate reconciles; the roles are re-granted
+```
+
+`fetch` takes a key from `list` instead of `latest` to restore an older copy. The backup service
+connects as the database owner, so `pg_restore` writes as that role, and the dump stays in the
+backup volume rather than in the Docker build context. `--no-privileges` because the app and
+deletion roles do not exist yet on a new cluster — their grants would stop an `--exit-on-error`
+restore — and the `app-role` and `eraser-role` steps grant them again on the `up` that follows.
 
 ### The image and the services' limits
 
@@ -2303,6 +2375,15 @@ and the 428 on `admin.settings.update`. The console sends its tag already and ne
   takes no lock a writer or a reader waits behind. (Before this, every plan and every `drift` added
   a `NOT VALID` constraint to the real table, which takes the strongest lock there is — measured on
   PG 16, a plain `SELECT` on `meta.audit_log` waited 6 s behind a plan.)
+- **Every change to the catalog is upgrade-tested before it merges** (ADR-0588). CI's
+  `migration-upgrade` job applies the previous main's catalog with its own CLI, writes rows into it
+  (`deploy/migration-upgrade-seed.sql`), runs this version's `apply`, and fails unless the re-plan is
+  empty — nothing left to apply, nothing it could not compare, and no unreconciled difference that
+  `deploy/migration-upgrade-allowed.txt` does not name and explain. To rehearse your own jump, from a
+  checkout of the new version: `bash deploy/ci-migration-upgrade.sh <the commit you run today>`
+  (as an ordinary user, with Postgres server binaries installed; it starts a throwaway cluster on a
+  private socket). It proves the path on seeded rows, not on yours — the dump above is still the
+  rollback.
 - **It runs beside the API that is still serving.** Each schema statement waits at most **5 s** for
   its table's lock, is retried twice after 1 s and 2 s, and may then run for at most **10 minutes**
   holding it. Without the first bound a statement queued behind one long-running read holds its

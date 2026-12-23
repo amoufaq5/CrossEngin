@@ -212,6 +212,25 @@ describe("the shipped workflow", () => {
   });
 });
 
+describe("the migration upgrade job (ADR-0588)", () => {
+  const parsed = readCiWorkflow();
+  it("installs the workspace and runs the upgrade script, which applies two catalogs and judges both", () => {
+    const job = parsed.jobs.find((j) => j.id === "migration-upgrade");
+    const steps = (job?.steps ?? []).map((s) => s.rendered);
+    expect(steps.indexOf("run pnpm install --frozen-lockfile")).toBeGreaterThanOrEqual(0);
+    expect(steps.at(-1)).toBe("run bash deploy/ci-migration-upgrade.sh");
+    const script = readFileSync(join(REPO_ROOT, "deploy", "ci-migration-upgrade.sh"), "utf8");
+    // The base ref's own CLI applies the base catalog, the seed writes rows, and the head CLI's
+    // re-plan is judged against the allowed list; each is named by the script, not implied.
+    expect(script).toContain('node "$base_cli" apply --confirm --format json');
+    expect(script).toContain("deploy/migration-upgrade-seed.sql");
+    expect(script).toContain("migration-upgrade-allowed.txt");
+    expect(script).toContain("still to apply");
+    expect(script).toContain("uncompared");
+    expect(script).toContain("git worktree remove --force");
+  });
+});
+
 describe("the declared pipeline", () => {
   it("fits the fast budget on the measured figures", () => {
     // Against the measurement and not against itself: a bare `toBe(9)` here was the declaration
@@ -233,7 +252,8 @@ describe("the declared pipeline", () => {
     // asserted exactly rather than as a superset.
     // Plus `integration` for `deploy-smoke`, which drives a real Postgres and real containers, and
     // nothing for `lint`, which runs no test.
-    expect(CI_PIPELINE.jobs.map((j) => j.runs)).toEqual([["unit"], [], ["integration"]]);
+    // And `integration` for `migration-upgrade`, which applies two catalogs to a real Postgres.
+    expect(CI_PIPELINE.jobs.map((j) => j.runs)).toEqual([["unit"], [], ["integration"], ["integration"]]);
   });
 
   it("claims no services, which is why the workflow needs no Postgres", () => {
@@ -241,8 +261,9 @@ describe("the declared pipeline", () => {
     // the 771 test files other than this one, so nothing in the sweep needs a database.
     // `deploy-smoke` runs Postgres as one of the stack's own containers, so no job needs the
     // runner's `services:` block, which the fence would report as an undeclared job key.
-    expect(CI_PIPELINE.jobs.map((j) => j.requiresServices)).toEqual([[], [], []]);
-    expect(CI_PIPELINE.jobs.map((j) => j.parallelism)).toEqual([1, 1, 1]);
+    // `migration-upgrade` starts its own cluster from the runner's server binaries, likewise.
+    expect(CI_PIPELINE.jobs.map((j) => j.requiresServices)).toEqual([[], [], [], []]);
+    expect(CI_PIPELINE.jobs.map((j) => j.parallelism)).toEqual([1, 1, 1, 1]);
   });
 
   it("cannot be emptied and stay a pipeline", () => {

@@ -37,9 +37,16 @@ FROM ${POSTGRES_IMAGE}
 #
 # $PG_MAJOR and not a pinned extension version: the .so must match the server's major ABI, which
 # the package name carries, and that is the only axis on which this can be incompatible.
+#
+# curl, openssl, ca-certificates and age are for the backup service's off-host copy (ADR-0588,
+# backup/offsite.sh): curl sends the requests, openssl computes the SigV4 signature and the MD5 and
+# SHA-256 digests, ca-certificates verifies the bucket's TLS certificate, and age encrypts a dump to a
+# public key when BACKUP_ENCRYPTION_RECIPIENT is set. Four small Debian packages rather than Node and
+# the workspace's own S3 client: this image has no Node, and pg_dump has to match the server.
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends "postgresql-${PG_MAJOR}-pg-uuidv7"; \
+    apt-get install -y --no-install-recommends "postgresql-${PG_MAJOR}-pg-uuidv7" \
+      curl openssl ca-certificates age; \
     rm -rf /var/lib/apt/lists/*
 
 # The `backup` service runs this image as `postgres` (so pg_dump matches the server's major exactly).
@@ -47,4 +54,5 @@ RUN set -eux; \
 # directory on first mount, ownership included; without it the volume is root's and the service
 # cannot write. A bind-mounted BACKUP_DIR has to be owned by uid 999 instead (deploy/README.md).
 COPY backup/run-backups.sh /usr/local/bin/crossengin-backup
+COPY backup/offsite.sh /usr/local/bin/crossengin-offsite
 RUN mkdir -p /backups && chown postgres:postgres /backups

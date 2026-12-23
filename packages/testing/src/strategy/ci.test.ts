@@ -100,6 +100,7 @@ describe("the measurement the budget is derived from", () => {
       ["verify", 9],
       ["lint", 5],
       ["deploy-smoke", Math.ceil((CI_MEASURED_STEP_SECONDS["bash deploy/ci-smoke.sh"] ?? 0) / 60)],
+      ["migration-upgrade", Math.ceil((CI_MEASURED_STEP_SECONDS["bash deploy/ci-migration-upgrade.sh"] ?? 0) / 60)],
     ]);
   });
 
