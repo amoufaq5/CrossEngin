@@ -1098,3 +1098,27 @@ describe("notification unsubscribe and phone verification keys (ADR-0572)", () =
     expect(() => derivePhoneVerificationKey(PEPPER, "")).toThrow();
   });
 });
+
+describe("SAML service-provider key sealing derivation (ADR-0581)", () => {
+  const SECRET_S = new TextEncoder().encode("crossengin-saml-sso-secret-0123456789abcdefXYZ");
+  const T1 = "00000000-0000-4000-8000-000000000001";
+  const T2 = "00000000-0000-4000-8000-000000000002";
+
+  it("is HKDF-SHA256 with the tenant as salt and its own label as info", async () => {
+    const { hkdfSync: hkdf } = await import("node:crypto");
+    const { deriveSamlSpKeySealingKey, SAML_SP_KEY_SEALING_DERIVATION_INFO } = await import("./key-derivation.js");
+    const expected = Buffer.from(
+      hkdf("sha256", SECRET_S, new TextEncoder().encode(T1), new TextEncoder().encode("crossengin.saml-sp-key.v1"), 32),
+    );
+    expect(SAML_SP_KEY_SEALING_DERIVATION_INFO).toBe("crossengin.saml-sp-key.v1");
+    expect(Buffer.from(deriveSamlSpKeySealingKey(SECRET_S, T1)).equals(expected)).toBe(true);
+    expect(Buffer.from(deriveSamlSpKeySealingKey(SECRET_S, T2)).equals(expected)).toBe(false);
+  });
+
+  it("refuses a weak or placeholder secret by the variable's name, and an empty tenant", async () => {
+    const { parseSamlSsoSecret, deriveSamlSpKeySealingKey } = await import("./key-derivation.js");
+    expect(() => parseSamlSsoSecret("short")).toThrow(/SAML_SSO_SECRET.*too_short/);
+    expect(() => parseSamlSsoSecret("REPLACE_WITH_32_PLUS_RANDOM_CHARS_xxxxx")).toThrow(/unreplaced_placeholder/);
+    expect(() => deriveSamlSpKeySealingKey(SECRET_S, "")).toThrow(/non-empty/);
+  });
+});

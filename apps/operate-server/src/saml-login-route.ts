@@ -1,11 +1,18 @@
-import { X509Certificate } from "node:crypto";
+import { X509Certificate, type KeyObject } from "node:crypto";
 
 import {
   SAML_REQUEST_ID_RE,
+  SAML_STATUS_SUCCESS_URI,
+  buildSamlLogoutResponseXml,
   buildSamlRedirectUrl,
   buildSamlSpMetadata,
+  buildSignedRedirectUrl,
   newSamlRequestId,
+  readRedirectQuery,
+  readSamlLogoutRequest,
+  readSamlLogoutResponse,
   strictBase64,
+  verifyRedirectSignature,
   verifySamlResponse,
 } from "@crossengin/sso";
 
@@ -15,6 +22,7 @@ import type { RawHttpRequest, RawHttpResponse } from "./http.js";
 import { BINDING_HASH_RE, BINDING_RE, bindingHashOf } from "./oidc-state.js";
 import type { PostgresSamlProviderStore, SamlProviderRecord } from "./saml-provider-store.js";
 import { samlProviderFingerprint, type SamlServiceProvider } from "./saml-env.js";
+import { SamlSpKeyUnopenable, openSpPrivateKey } from "./saml-sp-keys.js";
 import { dedupedSessionRoles, roleNameIsScopeSafe } from "./token-mint.js";
 
 /**
@@ -31,7 +39,13 @@ import { dedupedSessionRoles, roleNameIsScopeSafe } from "./token-mint.js";
  * - `POST /v1/auth/saml/acs {tenantId, samlResponse, relayState, binding}` is what the web app's ACS
  *   forwards after the identity provider posts to it. The response must answer a request this server
  *   recorded for that tenant, from the browser that started it, and is accepted once.
- * - `GET /v1/auth/saml/metadata/<tenantId>` is the SP metadata an identity provider imports.
+ * - `GET /v1/auth/saml/metadata/<tenantId>` is the SP metadata an identity provider imports — since
+ *   ADR-0581 with the tenant's signing and encryption certificates and its SingleLogoutService.
+ * - `GET /v1/auth/saml/slo/<tenantId>?<HTTP-Redirect query>` (ADR-0581) is what the web app's
+ *   SingleLogoutService relays: an identity provider's signed `LogoutRequest` ends the named person's
+ *   sessions and is answered with a signed `LogoutResponse` for the browser to carry back; an
+ *   identity provider's `LogoutResponse` to a logout this service provider started is read and
+ *   reported.
  *
  * ## One use per response
  *
@@ -55,6 +69,8 @@ import { dedupedSessionRoles, roleNameIsScopeSafe } from "./token-mint.js";
 export const SAML_START_PATH = "/v1/auth/saml/start";
 export const SAML_ACS_PATH = "/v1/auth/saml/acs";
 export const SAML_METADATA_PATH_PREFIX = "/v1/auth/saml/metadata/";
+/** ADR-0581: the identity provider's logout messages, relayed by the web app's SingleLogoutService. */
+export const SAML_SLO_PATH_PREFIX = "/v1/auth/saml/slo/";
 
 /** How long a sign-in may take between the redirect and the response. */
 export const SAML_REQUEST_TTL_SECONDS = 600;
@@ -82,6 +98,18 @@ export const SAML_SIGNIN_REFUSALS = [
   "membership_role_unusable",
 ] as const;
 export type SamlSignInRefusal = (typeof SAML_SIGNIN_REFUSALS)[number];
+
+/** Why a logout message to the SingleLogoutService was not acted on (ADR-0581). Logged; the client sees one 401. */
+export const SAML_LOGOUT_ROUTE_REFUSALS = [
+  "tenant_unknown",
+  "logout_not_configured",
+  "certificate_unusable",
+  "message_refused",
+] as const;
+export type SamlLogoutRouteRefusal = (typeof SAML_LOGOUT_ROUTE_REFUSALS)[number];
+
+/** A clock skew and an age for logout messages, the assertion's figures. */
+const LOGOUT_MAX_MESSAGE_AGE_SECONDS = 600;
 
 export const SAML_SIGNIN_REFUSED_PROBLEM = Object.freeze({
   type: "https://crossengin.io/errors/sso-refused",
@@ -112,6 +140,13 @@ export interface SamlLoginAudit {
     readonly roles: readonly string[];
     readonly idpEntityId: string;
   }): Promise<void>;
+  /** A person's sessions ended by Single Logout (ADR-0581). Recorded after the act and best-effort. */
+  loggedOut(input: {
+    readonly userId: string;
+    readonly tenantId: string;
+    readonly idpEntityId: string;
+    readonly initiatedBy: "identity_provider" | "service_provider";
+  }): Promise<void>;
 }
 
 export interface SamlLoginRouteContext {
@@ -121,8 +156,19 @@ export interface SamlLoginRouteContext {
   readonly tenantBlocksAccess: (status: string) => boolean;
   readonly providers: Pick<
     PostgresSamlProviderStore,
-    "get" | "linkedUser" | "linkSubject" | "recordRequest" | "issuedRequest" | "consumeRequest"
+    "get" | "linkedUser" | "linkSubject" | "recordRequest" | "issuedRequest" | "consumeRequest" | "recordSubjectSession"
   >;
+  /**
+   * `SAML_SSO_SECRET`, validated, or `null` when the deployment has none (ADR-0581): without it no
+   * service-provider key can be opened, so an encrypted assertion is refused and the SingleLogoutService
+   * answers "not available".
+   */
+  readonly keySealing: Uint8Array | null;
+  /**
+   * Ends every session the person holds — the password routes' `session_epoch` mechanism — and drops
+   * this process's cached standing. `false` when no user row matched.
+   */
+  readonly endSessions: (userId: string) => Promise<boolean>;
   readonly findUserByEmail: (email: string) => Promise<SamlUserRecord | null>;
   readonly findUserById: (userId: string) => Promise<SamlUserRecord | null>;
   readonly roleFor: MembershipRoleResolver;
@@ -136,6 +182,7 @@ export interface SamlLoginRouteContext {
   readonly maxAssertionAgeSeconds: number;
   readonly newRequestId?: () => string;
   readonly onRefusal?: (info: { readonly refusal: SamlSignInRefusal; readonly detail: string }) => void;
+  readonly onLogoutRefusal?: (info: { readonly refusal: SamlLogoutRouteRefusal; readonly detail: string }) => void;
   readonly onError?: (err: unknown) => void;
 }
 
@@ -169,7 +216,12 @@ const pathOf = (url: string): string => url.split("?")[0] ?? "";
 
 export function isSamlPath(url: string): boolean {
   const path = pathOf(url);
-  return path === SAML_START_PATH || path === SAML_ACS_PATH || path.startsWith(SAML_METADATA_PATH_PREFIX);
+  return (
+    path === SAML_START_PATH ||
+    path === SAML_ACS_PATH ||
+    path.startsWith(SAML_METADATA_PATH_PREFIX) ||
+    path.startsWith(SAML_SLO_PATH_PREFIX)
+  );
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -255,6 +307,7 @@ async function decideAcs(ctx: SamlLoginRouteContext, body: AcsBody): Promise<Dec
     return no("certificate_unusable", `every signing certificate configured for tenant ${tenant.tenantId} has expired or does not parse`);
   }
 
+  const decryptionKeys = decryptionKeysOf(ctx, provider);
   const verified = verifySamlResponse({
     xml: body.xml,
     certificates,
@@ -267,6 +320,8 @@ async function decideAcs(ctx: SamlLoginRouteContext, body: AcsBody): Promise<Dec
     now,
     clockSkewSeconds: ctx.clockSkewSeconds,
     maxAssertionAgeSeconds: ctx.maxAssertionAgeSeconds,
+    decryptionKeys,
+    requireEncryptedAssertion: provider.requireEncryptedAssertions,
   });
   if (!verified.ok) return no("response_refused", `${verified.refusal}: ${verified.detail}`);
 
@@ -313,11 +368,46 @@ async function decideAcs(ctx: SamlLoginRouteContext, body: AcsBody): Promise<Dec
       );
     }
   }
+  // What this sign-in asserted, for a LogoutRequest to name later (ADR-0581). Best-effort: a sign-in
+  // is not refused because the logout half could not be prepared — sign-out then stays local.
+  try {
+    await ctx.providers.recordSubjectSession({
+      tenantId: tenant.tenantId,
+      idpEntityId: provider.idpEntityId,
+      nameId: verified.nameId,
+      userId: user.userId,
+      nameIdFormat: verified.nameIdFormat,
+      sessionIndex: verified.sessionIndex,
+    });
+  } catch (err) {
+    ctx.onError?.(err);
+  }
   return {
     ok: true,
     idpEntityId: provider.idpEntityId,
     outcome: { ok: true, userId: user.userId, tenantId: tenant.tenantId, roles, rehash: null, sessionEpoch: user.sessionEpoch },
   };
+}
+
+/**
+ * This tenant's decryption keys, current first (ADR-0581). None when the tenant generated none or the
+ * deployment holds no `SAML_SSO_SECRET`; a sealed key that no longer opens is reported and skipped, so
+ * an unencrypted sign-in keeps working while an encrypted one is refused by name.
+ */
+function decryptionKeysOf(ctx: SamlLoginRouteContext, provider: SamlProviderRecord): KeyObject[] {
+  const keys = provider.spKeys;
+  if (keys === null || ctx.keySealing === null) return [];
+  const sealed = [keys.spEncryptionKeySealed, keys.spPreviousEncryptionKeySealed].filter((k): k is string => k !== null);
+  const out: KeyObject[] = [];
+  for (const value of sealed) {
+    try {
+      out.push(openSpPrivateKey(ctx.keySealing, provider.tenantId, "encryption", value));
+    } catch (err) {
+      if (!(err instanceof SamlSpKeyUnopenable)) throw err;
+      ctx.onError?.(err);
+    }
+  }
+  return out;
 }
 
 async function start(ctx: SamlLoginRouteContext, raw: RawHttpRequest): Promise<RawHttpResponse> {
@@ -366,7 +456,19 @@ async function metadata(ctx: SamlLoginRouteContext, path: string): Promise<RawHt
     // Served for any tenant that exists and is not deleted, provider or not: an administrator imports
     // the SP into their identity provider before they can upload that provider's metadata here.
     if (tenant === null || ctx.tenantBlocksAccess(tenant.status)) return json(404, SAML_NOT_AVAILABLE_PROBLEM);
-    const xml = buildSamlSpMetadata({ entityId: ctx.sp.entityIdFor(tenant.tenantId), acsUrl: ctx.sp.acsUrlFor(tenant.tenantId) });
+    const provider = await ctx.providers.get(tenant.tenantId);
+    const keys = provider?.spKeys ?? null;
+    const xml = buildSamlSpMetadata({
+      entityId: ctx.sp.entityIdFor(tenant.tenantId),
+      acsUrl: ctx.sp.acsUrlFor(tenant.tenantId),
+      signingCertificate: keys?.spSigningCertificate ?? null,
+      encryptionCertificates:
+        keys === null
+          ? []
+          : [keys.spEncryptionCertificate, ...(keys.spPreviousEncryptionCertificate === null ? [] : [keys.spPreviousEncryptionCertificate])],
+      // Logout is offered only where this server can sign its answer: keys, and the secret to open them.
+      sloUrl: keys !== null && ctx.keySealing !== null ? ctx.sp.sloUrlFor(tenant.tenantId) : null,
+    });
     return {
       status: 200,
       headers: { "content-type": "application/samlmetadata+xml; charset=utf-8", "cache-control": "public, max-age=300" },
@@ -378,7 +480,111 @@ async function metadata(ctx: SamlLoginRouteContext, path: string): Promise<RawHt
   }
 }
 
-/** The three interceptors, as one: answers for any SAML path, `null` for every other request. */
+type LogoutDecision =
+  | { readonly ok: true; readonly body: Record<string, unknown> }
+  | { readonly ok: false; readonly status: 401 | 404; readonly refusal: SamlLogoutRouteRefusal; readonly detail: string };
+
+async function decideLogout(ctx: SamlLoginRouteContext, tenantId: string, rawQuery: string): Promise<LogoutDecision> {
+  const refused = (refusal: SamlLogoutRouteRefusal, detail: string, status: 401 | 404 = 401): LogoutDecision => ({
+    ok: false,
+    status,
+    refusal,
+    detail,
+  });
+  const tenant = await ctx.resolveTenant(tenantId);
+  if (tenant === null) return refused("tenant_unknown", `tenant ${tenantId} does not exist`, 404);
+  // A blocked tenant can still be logged out of: ending a session is never something to refuse.
+  const provider = await ctx.providers.get(tenant.tenantId);
+  const keys = provider?.spKeys ?? null;
+  if (provider === null || keys === null || provider.sloUrl === null || ctx.keySealing === null) {
+    return refused(
+      "logout_not_configured",
+      `tenant ${tenant.tenantId} has no identity provider with a logout URL and service-provider keys, or SAML_SSO_SECRET is unset`,
+      404,
+    );
+  }
+  const now = ctx.clock();
+  const read = readRedirectQuery(rawQuery);
+  if (!read.ok) return refused("message_refused", `${read.refusal}: ${read.detail}`);
+  const certificates = usableCertificates(provider, now);
+  if (certificates.length === 0) {
+    return refused("certificate_unusable", `every signing certificate configured for tenant ${tenant.tenantId} has expired or does not parse`);
+  }
+  const signature = verifyRedirectSignature(read.message, certificates);
+  if (!signature.ok) return refused("message_refused", `${signature.refusal}: ${signature.detail}`);
+  const expected = {
+    idpEntityId: provider.idpEntityId,
+    destination: ctx.sp.sloUrlFor(tenant.tenantId),
+    now,
+    clockSkewSeconds: ctx.clockSkewSeconds,
+    maxMessageAgeSeconds: LOGOUT_MAX_MESSAGE_AGE_SECONDS,
+  };
+
+  if (read.message.parameter === "SAMLResponse") {
+    const response = readSamlLogoutResponse(read.message.xml, { ...expected, inResponseToPattern: SAML_REQUEST_ID_RE });
+    if (!response.ok) return refused("message_refused", `${response.refusal}: ${response.detail}`);
+    return { ok: true, body: { kind: "logout_response", completed: response.success, statusCode: response.statusCode } };
+  }
+
+  const request = readSamlLogoutRequest(read.message.xml, expected);
+  if (!request.ok) return refused("message_refused", `${request.refusal}: ${request.detail}`);
+  // Opened before anything is ended, so an unopenable key cannot leave sessions ended with no answer
+  // the identity provider would recognise; it surfaces as unavailable (`SamlSpKeyUnopenable` thrown).
+  const signingKey = openSpPrivateKey(ctx.keySealing, tenant.tenantId, "signing", keys.spSigningKeySealed);
+  const userId = await ctx.providers.linkedUser(tenant.tenantId, provider.idpEntityId, request.nameId);
+  let sessionsEnded = false;
+  if (userId !== null) {
+    // Every session the person holds ends (`session_epoch`), not only this tenant's or this
+    // SessionIndex's: a counter has no finer grain, the same stated cost as signing out here.
+    sessionsEnded = await ctx.endSessions(userId);
+    if (sessionsEnded && ctx.audit !== null) {
+      try {
+        await ctx.audit.loggedOut({ userId, tenantId: tenant.tenantId, idpEntityId: provider.idpEntityId, initiatedBy: "identity_provider" });
+      } catch (err) {
+        // The sessions have ended; a lost record must not turn that into a failure (the logout route's rule).
+        ctx.onError?.(err);
+      }
+    }
+  }
+  // A NameID linked to nobody here still answers Success: there is no session here to end, and a refusal
+  // would tell the sender which NameIDs are linked.
+  const xml = buildSamlLogoutResponseXml({
+    responseId: (ctx.newRequestId ?? newSamlRequestId)(),
+    issueInstant: now,
+    issuer: ctx.sp.entityIdFor(tenant.tenantId),
+    destination: provider.sloUrl,
+    inResponseTo: request.id,
+    statusCode: SAML_STATUS_SUCCESS_URI,
+  });
+  const redirectUrl = buildSignedRedirectUrl({
+    endpoint: provider.sloUrl,
+    parameter: "SAMLResponse",
+    xml,
+    relayState: read.message.relayState,
+    signingKey,
+  });
+  return { ok: true, body: { kind: "logout_request", redirectUrl, sessionsEnded } };
+}
+
+async function slo(ctx: SamlLoginRouteContext, raw: RawHttpRequest, path: string): Promise<RawHttpResponse> {
+  const tenantId = path.slice(SAML_SLO_PATH_PREFIX.length);
+  if (!UUID_RE.test(tenantId)) return json(404, SAML_NOT_AVAILABLE_PROBLEM);
+  const rawQuery = raw.url.includes("?") ? raw.url.slice(raw.url.indexOf("?") + 1) : "";
+  let decision: LogoutDecision;
+  try {
+    decision = await decideLogout(ctx, tenantId, rawQuery);
+  } catch (err) {
+    ctx.onError?.(err);
+    return unavailable("SAML single logout could not be completed. Retry shortly.");
+  }
+  if (!decision.ok) {
+    ctx.onLogoutRefusal?.({ refusal: decision.refusal, detail: decision.detail });
+    return json(decision.status, decision.status === 404 ? SAML_NOT_AVAILABLE_PROBLEM : SAML_SIGNIN_REFUSED_PROBLEM);
+  }
+  return json(200, decision.body);
+}
+
+/** The four interceptors, as one: answers for any SAML path, `null` for every other request. */
 export function buildSamlLoginInterceptor(
   ctx: SamlLoginRouteContext,
 ): (raw: RawHttpRequest, body: Uint8Array | null) => Promise<RawHttpResponse | null> {
@@ -388,6 +594,9 @@ export function buildSamlLoginInterceptor(
     if (path === SAML_START_PATH) return method === "GET" ? start(ctx, raw) : methodNotAllowed(path, "GET");
     if (path.startsWith(SAML_METADATA_PATH_PREFIX)) {
       return method === "GET" ? metadata(ctx, path) : methodNotAllowed(path, "GET");
+    }
+    if (path.startsWith(SAML_SLO_PATH_PREFIX)) {
+      return method === "GET" ? slo(ctx, raw, path) : methodNotAllowed(path, "GET");
     }
     if (path !== SAML_ACS_PATH) return null;
     if (method !== "POST") return methodNotAllowed(path, "POST");

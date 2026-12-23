@@ -316,7 +316,9 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.tenant_oidc_subjects.issuer",
       "meta.tenant_oidc_subjects.subject",
     ]);
-    // ADR-0576's SAML tables, for the same reason: length bounds and array cardinalities.
+    // ADR-0576's SAML tables, for the same reason: length bounds and array cardinalities. ADR-0581
+    // adds two more length bounds on the subject link (`name_id_format`, `session_index`); its
+    // service-provider key and logout-URL columns are patterns, so they are classified.
     const samlChecks = unclassified.filter((d) => d.table.startsWith("meta.tenant_saml_"));
     expect(samlChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
       "meta.tenant_saml_providers.allowed_email_domains",
@@ -325,6 +327,8 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.tenant_saml_providers.updated_by",
       "meta.tenant_saml_subjects.idp_entity_id",
       "meta.tenant_saml_subjects.name_id",
+      "meta.tenant_saml_subjects.name_id_format",
+      "meta.tenant_saml_subjects.session_index",
     ]);
     // ADR-0501/ADR-0502's agent tables: length bounds, array cardinalities and JSON shapes, named
     // for the same reason (they landed without this line, so the fence was red until ADR-0504).

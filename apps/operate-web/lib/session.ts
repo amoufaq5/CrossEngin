@@ -52,6 +52,12 @@ export const SIGNED_OUT_SESSION_OPEN_NOTICE =
  */
 export function signOutDestination(body: unknown): string {
   const ended = typeof body === "object" && body !== null && "ended" in body ? body.ended : undefined;
+  if (ended === true) {
+    // SAML single logout (ADR-0581): the sessions ended here, and the identity provider's own sign-out
+    // is a signed LogoutRequest it answers back to this app's SingleLogoutService.
+    const idp = typeof body === "object" && body !== null && "identityProviderUrl" in body ? body.identityProviderUrl : undefined;
+    if (typeof idp === "string" && /^https?:\/\//i.test(idp)) return idp;
+  }
   return ended === false ? `${LOGIN_PATH}?${SIGNED_OUT_PARAM}=${SIGNED_OUT_SESSION_OPEN}` : LOGIN_PATH;
 }
 

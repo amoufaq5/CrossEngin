@@ -881,6 +881,13 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "metadata_unreadable": badInput("That identity provider metadata could not be read; check it is the provider's SAML metadata XML."),
   "certificate_unusable": badInput("A signing certificate is expired, not RSA of at least 2048 bits, or not a certificate."),
   "sso_url_not_acceptable": badInput("That single sign-on address is not acceptable (it must be an https address)."),
+  "slo_url_not_acceptable": badInput("That logout address is not acceptable (it must be an https address)."),
+  "encryption_key_absent": e(
+    "Encrypted assertions cannot be required before this workspace has service-provider keys.",
+    "Generate the keys first, give the identity provider the new metadata, then require encryption.",
+  ),
+  "keys_unavailable": operatorOnly("This deployment cannot keep service-provider keys (SAML_SSO_SECRET is not set)."),
+  "previous_key_absent": e("There is no previous encryption key to retire.", "Reload the page; nothing needs doing."),
 
   // ---- the console's own proxy ----------------------------------------------------------------
   "upstream_unreachable": unavailable("The server"),

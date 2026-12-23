@@ -388,6 +388,11 @@ services:
       # sign-in state, both under a key derived per tenant. Here and never on argv. README "Single
       # sign-on (OIDC)" has the three flags and the per-tenant configuration call.
       OIDC_SSO_SECRET: ${OIDC_SSO_SECRET:-}
+      # SAML single sign-on's service-provider keys (ADR-0581), read only under `--saml-sso` (not on
+      # the command by default): it seals each tenant's SAML signing and encryption keys at rest under
+      # a key derived per tenant. Optional — without it a tenant cannot generate keys, so encrypted
+      # assertions are refused and sign-out stays local. Here and never on argv.
+      SAML_SSO_SECRET: ${SAML_SSO_SECRET:-}
       # E-invoicing (ADR-0530, ADR-0531), read only when `--einvoicing` is on the command (it is not,
       # by default): it seals each tenant's ZATCA signing key and CSIDs, or UAE ASP credentials, at
       # rest under a key derived per tenant. Here and never on argv. README "E-invoicing (Saudi

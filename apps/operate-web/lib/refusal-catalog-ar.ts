@@ -856,6 +856,13 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
   "metadata_unreadable": badInput("تعذّرت قراءة بيانات مزوّد الهوية الوصفية؛ تحقق من أنها ملف SAML الوصفي للمزوّد."),
   "certificate_unusable": badInput("إحدى شهادات التوقيع منتهية الصلاحية، أو ليست RSA بطول 2048 بت على الأقل، أو ليست شهادة."),
   "sso_url_not_acceptable": badInput("عنوان الدخول الموحّد هذا غير مقبول (يجب أن يكون عنوان https)."),
+  "slo_url_not_acceptable": badInput("عنوان تسجيل الخروج هذا غير مقبول (يجب أن يكون عنوان https)."),
+  "encryption_key_absent": e(
+    "لا يمكن اشتراط التأكيدات المشفّرة قبل أن تصبح لمساحة العمل هذه مفاتيح مزوّد الخدمة.",
+    "أنشئ المفاتيح أولًا، وأعطِ مزوّد الهوية البيانات الوصفية الجديدة، ثم اشترط التشفير.",
+  ),
+  "keys_unavailable": operatorOnly("لا يستطيع هذا النشر حفظ مفاتيح مزوّد الخدمة (لم يُعيَّن SAML_SSO_SECRET)."),
+  "previous_key_absent": e("لا يوجد مفتاح تشفير سابق لإيقافه.", "أعد تحميل الصفحة؛ لا يلزم أي إجراء."),
 
   // ---- the console's own proxy ----------------------------------------------------------------
   "upstream_unreachable": unavailable("الخادم"),

@@ -1,5 +1,8 @@
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { HandlerInput, HandlerOutput } from "@crossengin/api-gateway-runtime";
+import { randomBytes } from "node:crypto";
+
+import { generateSamlServiceProviderCredential } from "@crossengin/sso";
 import { createTestIdpKeys } from "@crossengin/sso/test-support";
 import { describe, expect, it } from "vitest";
 
@@ -8,12 +11,16 @@ import {
   SAML_ADMIN_REFUSAL_STATUS,
   SAML_PROVIDER_REMOVED_OPERATION,
   SAML_PROVIDER_SET_OPERATION,
+  SAML_SP_KEYS_GENERATED_OPERATION,
+  SAML_SP_KEY_RETIRED_OPERATION,
   buildSamlAdminRoutes,
+  spKeyCommonName,
   type SamlAdminAuditEvent,
   type SamlAdminRoutesContext,
 } from "./saml-admin-routes.js";
 import { resolveSamlServiceProvider } from "./saml-env.js";
-import type { SamlProviderRecord, SamlProviderWrite } from "./saml-provider-store.js";
+import type { SamlProviderRecord, SamlProviderWrite, SamlSpKeysWrite } from "./saml-provider-store.js";
+import { openSpPrivateKey } from "./saml-sp-keys.js";
 
 const TENANT = "0190f000-0000-7000-8000-000000000001";
 const PERSON = "0190f000-0000-7000-8000-0000000000aa";
@@ -26,7 +33,13 @@ const expiredKeys = createTestIdpKeys({ notBefore: new Date("2020-01-01T00:00:00
 const pem = (b64: string): string =>
   `-----BEGIN CERTIFICATE-----\n${(b64.match(/.{1,64}/g) ?? []).join("\n")}\n-----END CERTIFICATE-----\n`;
 
-function fixture(opts: { audit?: (e: SamlAdminAuditEvent) => Promise<void> } = {}) {
+const SECRET = new Uint8Array(randomBytes(32));
+// Generated once: RSA-2048 rather than production's 3072, so the suite does not wait on key generation.
+const credentials = [0, 1, 2, 3].map((i) =>
+  generateSamlServiceProviderCredential({ commonName: `sp ${String(i)}`, now: NOW, modulusLength: 2048 }),
+);
+
+function fixture(opts: { audit?: (e: SamlAdminAuditEvent) => Promise<void>; keySealing?: Uint8Array | null } = {}) {
   const rows = new Map<string, SamlProviderRecord>();
   const audited: SamlAdminAuditEvent[] = [];
   const ctx: SamlAdminRoutesContext = {
@@ -34,12 +47,48 @@ function fixture(opts: { audit?: (e: SamlAdminAuditEvent) => Promise<void> } = {
     providers: {
       get: async (t) => rows.get(t) ?? null,
       put: async (w: SamlProviderWrite) => {
-        const r: SamlProviderRecord = { ...w, updatedAt: NOW.toISOString() };
+        const r: SamlProviderRecord = { ...w, updatedAt: NOW.toISOString(), spKeys: rows.get(w.tenantId)?.spKeys ?? null };
         rows.set(w.tenantId, r);
         return r;
       },
       remove: async (t) => rows.delete(t),
+      setSpKeys: async (t, k: SamlSpKeysWrite) => {
+        const r = rows.get(t);
+        if (r === undefined) return null;
+        const next: SamlProviderRecord = {
+          ...r,
+          spKeys: {
+            spSigningCertificate: k.spSigningCertificate,
+            spSigningKeySealed: k.spSigningKeySealed,
+            spEncryptionCertificate: k.spEncryptionCertificate,
+            spEncryptionKeySealed: k.spEncryptionKeySealed,
+            spPreviousEncryptionCertificate: r.spKeys?.spEncryptionCertificate ?? null,
+            spPreviousEncryptionKeySealed: r.spKeys?.spEncryptionKeySealed ?? null,
+            spKeysGeneratedAt: NOW.toISOString(),
+          },
+        };
+        rows.set(t, next);
+        return next;
+      },
+      retirePreviousEncryptionKey: async (t) => {
+        const r = rows.get(t);
+        if (r === undefined) return null;
+        const next: SamlProviderRecord =
+          r.spKeys === null ? r : { ...r, spKeys: { ...r.spKeys, spPreviousEncryptionCertificate: null, spPreviousEncryptionKeySealed: null } };
+        rows.set(t, next);
+        return next;
+      },
     },
+    keySealing: opts.keySealing === undefined ? SECRET : opts.keySealing,
+    generateCredential: (() => {
+      let n = 0;
+      return () => {
+        const c = credentials[n % credentials.length];
+        n += 1;
+        if (c === undefined) throw new Error("fixture");
+        return c;
+      };
+    })(),
     principalRoles: (p) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous", secondaryRoles: [] }),
     adminRoles: new Set(["erp_admin"]),
     audit:
@@ -150,6 +199,76 @@ describe("SAML admin routes (ADR-0576)", () => {
     expect(f.rows.size).toBe(0);
   });
 
+  it("generates service-provider keys sealed under the secret, rotates and retires the previous one (ADR-0581)", async () => {
+    const f = fixture();
+    const gen = f.handler("admin.saml_provider.sp_keys.generate");
+    expect((await call(gen, person("erp_admin"))).body["error"]).toBe("provider_absent");
+    await call(f.handler("admin.saml_provider.set"), person("erp_admin"), { metadataXml: metadata, allowedEmailDomains: ["example.test"] });
+    const first = await call(gen, person("erp_admin"));
+    expect(first.status).toBe(200);
+    expect(f.audited.at(-1)).toMatchObject({ operation: SAML_SP_KEYS_GENERATED_OPERATION, detail: { rotation: false } });
+    const keysNow = f.rows.get(TENANT)?.spKeys;
+    if (keysNow == null) throw new Error("no keys");
+    // The private keys are stored sealed, open only under the secret and only for their own use.
+    expect(keysNow.spSigningKeySealed).not.toContain("PRIVATE KEY");
+    expect(() => openSpPrivateKey(SECRET, TENANT, "signing", keysNow.spSigningKeySealed)).not.toThrow();
+    expect(() => openSpPrivateKey(SECRET, TENANT, "encryption", keysNow.spSigningKeySealed)).toThrow();
+    // The description shows certificates and never a key.
+    expect(JSON.stringify(first.body)).not.toContain(keysNow.spSigningKeySealed);
+    expect(first.body["spKeys"]).toMatchObject({ previousEncryption: null });
+    const second = await call(gen, person("erp_admin"));
+    expect(f.audited.at(-1)).toMatchObject({ detail: { rotation: true } });
+    expect((second.body["spKeys"] as Record<string, unknown>)["previousEncryption"]).not.toBeNull();
+    const retire = f.handler("admin.saml_provider.sp_keys.retire_previous");
+    expect((await call(retire, person("erp_admin"))).status).toBe(200);
+    expect(f.audited.at(-1)?.operation).toBe(SAML_SP_KEY_RETIRED_OPERATION);
+    expect((await call(retire, person("erp_admin"))).body["error"]).toBe("previous_key_absent");
+  });
+
+  it("names a generated certificate within X.509's 64-character common-name bound, and the real generator accepts it", () => {
+    for (const use of ["signing", "encryption"] as const) {
+      const cn = spKeyCommonName(use, TENANT);
+      expect(cn.length).toBeLessThanOrEqual(64);
+      expect(() => generateSamlServiceProviderCredential({ commonName: cn, now: NOW, modulusLength: 2048 })).not.toThrow();
+    }
+  });
+
+  it("refuses to generate keys with no SAML_SSO_SECRET", async () => {
+    const f = fixture({ keySealing: null });
+    await call(f.handler("admin.saml_provider.set"), person("erp_admin"), { metadataXml: metadata, allowedEmailDomains: ["example.test"] });
+    const res = await call(f.handler("admin.saml_provider.sp_keys.generate"), person("erp_admin"));
+    expect(res.status).toBe(503);
+    expect(res.body["error"]).toBe("keys_unavailable");
+  });
+
+  it("refuses to require encryption before keys exist, and keeps the setting and logout URL across a PUT that omits them", async () => {
+    const f = fixture();
+    const set = f.handler("admin.saml_provider.set");
+    const base = { metadataXml: metadata, allowedEmailDomains: ["example.test"] };
+    expect((await call(set, person("erp_admin"), { ...base, requireEncryptedAssertions: true })).body["error"]).toBe(
+      "encryption_key_absent",
+    );
+    await call(set, person("erp_admin"), base);
+    await call(f.handler("admin.saml_provider.sp_keys.generate"), person("erp_admin"));
+    const on = await call(set, person("erp_admin"), { ...base, requireEncryptedAssertions: true, sloUrl: "https://idp.example.test/slo" });
+    expect(on.body).toMatchObject({ requireEncryptedAssertions: true, sloUrl: "https://idp.example.test/slo" });
+    const kept = await call(set, person("erp_admin"), { allowedEmailDomains: ["example.test"], idpEntityId: "https://idp.example.test/saml", ssoUrl: "https://idp.example.test/sso", certificates: [keys.certificate] });
+    expect(kept.body).toMatchObject({ requireEncryptedAssertions: true, sloUrl: "https://idp.example.test/slo" });
+    expect((await call(set, person("erp_admin"), { ...base, sloUrl: "http://idp.example.test/slo" })).body["error"]).toBe(
+      "slo_url_not_acceptable",
+    );
+  });
+
+  it("reads the logout URL from metadata that declares one", async () => {
+    const f = fixture();
+    const withSlo = metadata.replace(
+      "<md:SingleSignOnService",
+      '<md:SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://idp.example.test/slo"/>\n    <md:SingleSignOnService',
+    );
+    const res = await call(f.handler("admin.saml_provider.set"), person("erp_admin"), { metadataXml: withSlo, allowedEmailDomains: ["example.test"] });
+    expect(res.body["sloUrl"]).toBe("https://idp.example.test/slo");
+  });
+
   it("removes a provider, audited, and 404s when there is none", async () => {
     const f = fixture();
     await call(f.handler("admin.saml_provider.set"), person("erp_admin"), { metadataXml: metadata, allowedEmailDomains: ["example.test"] });
@@ -168,7 +287,16 @@ function fixtureCtx(): SamlAdminRoutesContext {
   if (!resolved.ok) throw new Error("fixture");
   return {
     sp: resolved.sp,
-    providers: { get: async () => null, put: async () => { throw new Error("x"); }, remove: async () => false },
+    providers: {
+      get: async () => null,
+      put: async () => {
+        throw new Error("x");
+      },
+      remove: async () => false,
+      setSpKeys: async () => null,
+      retirePreviousEncryptionKey: async () => null,
+    },
+    keySealing: null,
     principalRoles: () => ({ primaryRole: "erp_admin", secondaryRoles: [] }),
     adminRoles: new Set(["erp_admin"]),
     audit: async () => undefined,

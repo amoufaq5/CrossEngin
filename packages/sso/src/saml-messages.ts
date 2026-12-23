@@ -97,6 +97,8 @@ export interface SamlIdpMetadata {
   readonly ssoUrl: string;
   /** Signing certificates as base64 DER, in document order, de-duplicated. */
   readonly certificates: readonly string[];
+  /** The `SingleLogoutService` location for the HTTP-Redirect binding, or `null` when it offers none (ADR-0581). */
+  readonly sloUrl: string | null;
 }
 
 export type SamlIdpMetadataParse =
@@ -169,16 +171,65 @@ export function parseSamlIdpMetadata(xml: string): SamlIdpMetadataParse {
     }
   }
   if (certificates.length === 0) return { ok: false, detail: "the metadata names no signing certificate" };
-  return { ok: true, metadata: { entityId: entityId.trim(), ssoUrl, certificates } };
+  const sloService = childrenNamed(doc, idp, SAML_NS.metadata, "SingleLogoutService").find(
+    (s) => attribute(s, "Binding") === SAML_HTTP_REDIRECT_BINDING,
+  );
+  const sloLocation = sloService === undefined ? null : attribute(sloService, "Location");
+  return {
+    ok: true,
+    metadata: {
+      entityId: entityId.trim(),
+      ssoUrl,
+      certificates,
+      sloUrl: sloLocation === null || sloLocation === "" ? null : sloLocation,
+    },
+  };
 }
 
 // ---- this service provider ----------------------------------------------------------------------
 
+/** The content-encryption algorithms this SP decrypts, in the order it prefers them (ADR-0581). */
+export const SAML_SP_ENCRYPTION_METHODS: readonly string[] = [
+  "http://www.w3.org/2009/xmlenc11#aes256-gcm",
+  "http://www.w3.org/2009/xmlenc11#aes128-gcm",
+  "http://www.w3.org/2001/04/xmlenc#aes256-cbc",
+  "http://www.w3.org/2009/xmlenc11#rsa-oaep",
+  "http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p",
+];
+
+export interface SamlSpMetadataInput {
+  readonly entityId: string;
+  readonly acsUrl: string;
+  /** The SP's signing certificate (base64 DER), published with `use="signing"`; logout messages are signed with it. */
+  readonly signingCertificate?: string | null;
+  /**
+   * Encryption certificates, current first then the previous one during a rotation, each published
+   * with `use="encryption"`. An identity provider encrypts to whichever it imported; both still decrypt.
+   */
+  readonly encryptionCertificates?: readonly string[];
+  /** The SingleLogoutService URL, HTTP-Redirect; published only when the SP can sign its logout messages. */
+  readonly sloUrl?: string | null;
+}
+
+function keyDescriptor(use: "signing" | "encryption", certificate: string, withMethods: boolean): XmlElement {
+  return el(
+    "md:KeyDescriptor",
+    { use },
+    el("ds:KeyInfo", null, el("ds:X509Data", null, el("ds:X509Certificate", null, certificate))),
+    withMethods ? SAML_SP_ENCRYPTION_METHODS.map((alg) => el("md:EncryptionMethod", { Algorithm: alg })) : null,
+  );
+}
+
 /** This SP's metadata for one tenant, as an identity provider's administrator imports it. */
-export function buildSamlSpMetadata(input: { readonly entityId: string; readonly acsUrl: string }): string {
+export function buildSamlSpMetadata(input: SamlSpMetadataInput): string {
+  const signing = input.signingCertificate ?? null;
+  const encryption = input.encryptionCertificates ?? [];
+  const hasKeys = signing !== null || encryption.length > 0;
   const tree = el(
     "md:EntityDescriptor",
-    { "xmlns:md": SAML_NS.metadata, entityID: input.entityId },
+    hasKeys
+      ? { "xmlns:md": SAML_NS.metadata, "xmlns:ds": SAML_NS.dsig, entityID: input.entityId }
+      : { "xmlns:md": SAML_NS.metadata, entityID: input.entityId },
     el(
       "md:SPSSODescriptor",
       {
@@ -186,6 +237,11 @@ export function buildSamlSpMetadata(input: { readonly entityId: string; readonly
         WantAssertionsSigned: "true",
         protocolSupportEnumeration: SAML_NS.protocol,
       },
+      signing === null ? null : keyDescriptor("signing", signing, false),
+      encryption.map((c) => keyDescriptor("encryption", c, true)),
+      signing === null || input.sloUrl === undefined || input.sloUrl === null
+        ? null
+        : el("md:SingleLogoutService", { Binding: SAML_HTTP_REDIRECT_BINDING, Location: input.sloUrl }),
       el("md:NameIDFormat", null, SAML_NAMEID_PERSISTENT),
       el("md:NameIDFormat", null, SAML_NAMEID_EMAIL),
       el("md:AssertionConsumerService", {

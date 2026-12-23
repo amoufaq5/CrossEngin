@@ -1,6 +1,18 @@
-import { createHash, generateKeyPairSync, sign as cryptoSign, type KeyObject } from "node:crypto";
+import {
+  X509Certificate,
+  constants,
+  createCipheriv,
+  createHash,
+  generateKeyPairSync,
+  publicEncrypt,
+  randomBytes,
+  sign as cryptoSign,
+  type KeyObject,
+} from "node:crypto";
 
 import { canonicalize, el, namespaceScopes, type XmlElement, type XmlNode } from "@crossengin/xml";
+
+import { encodeSelfSignedCertificate } from "./saml-certificate.js";
 
 /**
  * A throwaway SAML identity provider for **tests and live verification only** (ADR-0576): an RSA key,
@@ -13,45 +25,7 @@ import { canonicalize, el, namespaceScopes, type XmlElement, type XmlNode } from
  * separately, by a fixture signed with libxml2's Exclusive C14N (`saml-fixtures/`).
  */
 
-// ---- a little DER, enough for one self-signed certificate ---------------------------------------
-
-function tlv(tag: number, content: Buffer): Buffer {
-  const len = content.length;
-  let header: Buffer;
-  if (len < 0x80) header = Buffer.from([tag, len]);
-  else {
-    const bytes: number[] = [];
-    for (let n = len; n > 0; n = Math.floor(n / 256)) bytes.unshift(n % 256);
-    header = Buffer.from([tag, 0x80 | bytes.length, ...bytes]);
-  }
-  return Buffer.concat([header, content]);
-}
-
-const seq = (...items: Buffer[]): Buffer => tlv(0x30, Buffer.concat(items));
-const nul = (): Buffer => Buffer.from([0x05, 0x00]);
-
-function oid(dotted: string): Buffer {
-  const parts = dotted.split(".").map(Number);
-  const [a = 0, b = 0, ...rest] = parts;
-  const out: number[] = [a * 40 + b];
-  for (const p of rest) {
-    const stack: number[] = [p & 0x7f];
-    for (let v = Math.floor(p / 128); v > 0; v = Math.floor(v / 128)) stack.unshift((v & 0x7f) | 0x80);
-    out.push(...stack);
-  }
-  return tlv(0x06, Buffer.from(out));
-}
-
-function utcTime(d: Date): Buffer {
-  const p = (n: number): string => String(n).padStart(2, "0");
-  const year = d.getUTCFullYear();
-  const body = `${p(year % 100)}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`;
-  // UTCTime covers 1950–2049; GeneralizedTime past that.
-  return year < 2050 ? tlv(0x17, Buffer.from(body)) : tlv(0x18, Buffer.from(`${String(year)}${body.slice(2)}`));
-}
-
-const name = (cn: string): Buffer => seq(tlv(0x31, seq(oid("2.5.4.3"), tlv(0x0c, Buffer.from(cn, "utf8")))));
-const SHA256_WITH_RSA = (): Buffer => seq(oid("1.2.840.113549.1.1.11"), nul());
+// ---- keys: the production certificate encoder (`saml-certificate.ts`) --------------------------
 
 export interface TestIdpKeys {
   readonly privateKey: KeyObject;
@@ -67,22 +41,15 @@ export function createTestIdpKeys(input: {
   readonly notAfter?: Date;
 } = {}): TestIdpKeys {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: input.modulusLength ?? 2048 });
-  const spki = publicKey.export({ type: "spki", format: "der" });
-  const notBefore = input.notBefore ?? new Date(Date.now() - 86_400_000);
-  const notAfter = input.notAfter ?? new Date(Date.now() + 365 * 86_400_000);
-  const subject = name(input.commonName ?? "CrossEngin Test IdP");
-  const tbs = seq(
-    tlv(0xa0, tlv(0x02, Buffer.from([0x02]))),
-    tlv(0x02, Buffer.from([0x01, 0x23, 0x45, 0x67])),
-    SHA256_WITH_RSA(),
-    subject,
-    seq(utcTime(notBefore), utcTime(notAfter)),
-    subject,
-    spki,
-  );
-  const signature = cryptoSign("sha256", tbs, privateKey);
-  const cert = seq(tbs, SHA256_WITH_RSA(), tlv(0x03, Buffer.concat([Buffer.from([0x00]), signature])));
-  return { privateKey, certificate: cert.toString("base64") };
+  const certificate = encodeSelfSignedCertificate({
+    privateKey,
+    publicKey,
+    commonName: input.commonName ?? "CrossEngin Test IdP",
+    notBefore: input.notBefore ?? new Date(Date.now() - 86_400_000),
+    notAfter: input.notAfter ?? new Date(Date.now() + 365 * 86_400_000),
+    serial: Buffer.from([0x01, 0x23, 0x45, 0x67]),
+  });
+  return { privateKey, certificate };
 }
 
 // ---- documents -----------------------------------------------------------------------------------
@@ -276,4 +243,147 @@ export function signTestElement(
 export function serializeTestResponse(root: XmlElement): string {
   // Inclusive, so every declaration stays on the element that carries it, as an IdP writes it.
   return canonicalize(root, "inclusive");
+}
+
+// ---- encryption (ADR-0581) -----------------------------------------------------------------------
+
+export const TEST_XENC = {
+  xenc: "http://www.w3.org/2001/04/xmlenc#",
+  xenc11: "http://www.w3.org/2009/xmlenc11#",
+} as const;
+
+export type TestContentAlgorithm = "aes128-gcm" | "aes256-gcm" | "aes256-cbc" | "aes128-cbc" | "tripledes-cbc";
+export type TestKeyTransport = "rsa-oaep-mgf1p" | "rsa-oaep" | "rsa-1_5";
+
+export interface EncryptOptions {
+  readonly content?: TestContentAlgorithm;
+  readonly transport?: TestKeyTransport;
+  readonly oaepDigest?: "sha1" | "sha256";
+  readonly mgfDigest?: "sha1" | "sha256";
+  /** Where the EncryptedKey sits: inside the EncryptedData's KeyInfo (most IdPs) or beside it. */
+  readonly keyPlacement?: "inside" | "sibling";
+  /** Replaces the plaintext (to encrypt something other than the assertion). */
+  readonly plaintext?: string;
+  /** Replaces the content key's ciphertext after encryption (to forge a bad key). */
+  readonly tamperKey?: boolean;
+  /** Flips a byte of the content ciphertext after encryption. */
+  readonly tamperContent?: boolean;
+}
+
+const CONTENT_URI: Readonly<Record<TestContentAlgorithm, string>> = {
+  "aes128-gcm": `${TEST_XENC.xenc11}aes128-gcm`,
+  "aes256-gcm": `${TEST_XENC.xenc11}aes256-gcm`,
+  "aes256-cbc": `${TEST_XENC.xenc}aes256-cbc`,
+  "aes128-cbc": `${TEST_XENC.xenc}aes128-cbc`,
+  "tripledes-cbc": `${TEST_XENC.xenc}tripledes-cbc`,
+};
+
+function testMgf1(seed: Buffer, length: number, hash: "sha1" | "sha256"): Buffer {
+  const out: Buffer[] = [];
+  for (let c = 0; Buffer.concat(out).length < length; c++) {
+    const counter = Buffer.alloc(4);
+    counter.writeUInt32BE(c);
+    out.push(createHash(hash).update(seed).update(counter).digest());
+  }
+  return Buffer.concat(out).subarray(0, length);
+}
+
+/** RSA-OAEP encryption written out, so a SHA-256 OAEP digest can be paired with an SHA-1 MGF1. */
+function oaepEncrypt(publicKey: KeyObject, message: Buffer, hash: "sha1" | "sha256", mgfHash: "sha1" | "sha256"): Buffer {
+  const k = (publicKey.asymmetricKeyDetails?.modulusLength ?? 2048) / 8;
+  const hLen = hash === "sha1" ? 20 : 32;
+  const lHash = createHash(hash).digest();
+  const ps = Buffer.alloc(k - message.length - 2 * hLen - 2);
+  const db = Buffer.concat([lHash, ps, Buffer.from([1]), message]);
+  const seed = randomBytes(hLen);
+  const dbMask = testMgf1(seed, db.length, mgfHash);
+  const maskedDb = Buffer.from(db.map((b, i) => b ^ (dbMask[i] ?? 0)));
+  const seedMask = testMgf1(maskedDb, hLen, mgfHash);
+  const maskedSeed = Buffer.from(seed.map((b, i) => b ^ (seedMask[i] ?? 0)));
+  const em = Buffer.concat([Buffer.from([0]), maskedSeed, maskedDb]);
+  return publicEncrypt({ key: publicKey, padding: constants.RSA_NO_PADDING }, em);
+}
+
+/**
+ * Returns a copy of `root` whose `saml:Assertion` is replaced by an `EncryptedAssertion` encrypted to
+ * the certificate (base64 DER) — the shapes ADFS, Entra ID, Shibboleth and Okta write.
+ */
+export function encryptTestAssertion(root: XmlElement, certificate: string, options: EncryptOptions = {}): XmlElement {
+  const content = options.content ?? "aes256-gcm";
+  const transport = options.transport ?? "rsa-oaep-mgf1p";
+  const scopes = namespaceScopes(root);
+  let assertion: XmlElement | null = null;
+  const find = (n: XmlElement): void => {
+    for (const c of n.children) {
+      if (c.kind !== "element") continue;
+      if (c.name === "saml:Assertion" && assertion === null) assertion = c;
+      find(c);
+    }
+  };
+  find(root);
+  if (assertion === null) throw new Error("no assertion to encrypt");
+  const target: XmlElement = assertion;
+  const publicKey = new X509Certificate(Buffer.from(certificate, "base64")).publicKey;
+  const plaintext = Buffer.from(
+    options.plaintext ?? canonicalize(target, "exclusive", new Map(scopes.get(root) ?? [])),
+    "utf8",
+  );
+  const keyBytes = content === "aes128-gcm" || content === "aes128-cbc" ? 16 : content === "tripledes-cbc" ? 24 : 32;
+  const cek = randomBytes(keyBytes);
+  let data: Buffer;
+  if (content.endsWith("gcm")) {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv(content === "aes128-gcm" ? "aes-128-gcm" : "aes-256-gcm", cek, iv, { authTagLength: 16 });
+    data = Buffer.concat([iv, cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
+  } else {
+    const iv = randomBytes(content === "tripledes-cbc" ? 8 : 16);
+    const name = content === "aes128-cbc" ? "aes-128-cbc" : content === "tripledes-cbc" ? "des-ede3-cbc" : "aes-256-cbc";
+    const c = createCipheriv(name, cek, iv);
+    data = Buffer.concat([iv, c.update(plaintext), c.final()]);
+  }
+  if (options.tamperContent === true) {
+    const i = Math.floor(data.length / 2);
+    data[i] = (data[i] ?? 0) ^ 0x01;
+  }
+  let wrapped: Buffer =
+    transport === "rsa-1_5"
+      ? publicEncrypt({ key: publicKey, padding: constants.RSA_PKCS1_PADDING }, cek)
+      : oaepEncrypt(publicKey, cek, options.oaepDigest ?? "sha1", transport === "rsa-oaep" ? (options.mgfDigest ?? "sha1") : "sha1");
+  if (options.tamperKey === true) wrapped = randomBytes(wrapped.length);
+  const transportUri = transport === "rsa-oaep" ? `${TEST_XENC.xenc11}rsa-oaep` : `${TEST_XENC.xenc}${transport}`;
+  const digestUri = options.oaepDigest === "sha256" ? `${TEST_XENC.xenc}sha256` : "http://www.w3.org/2000/09/xmldsig#sha1";
+  const encryptedKey = el(
+    "xenc:EncryptedKey",
+    { "xmlns:xenc": TEST_XENC.xenc, Id: "_ek1" },
+    el(
+      "xenc:EncryptionMethod",
+      { Algorithm: transportUri },
+      el("ds:DigestMethod", { "xmlns:ds": TEST_NS.ds, Algorithm: digestUri }),
+      transport === "rsa-oaep" && options.mgfDigest !== undefined
+        ? el("xenc11:MGF", { "xmlns:xenc11": TEST_XENC.xenc11, Algorithm: `${TEST_XENC.xenc11}mgf1${options.mgfDigest}` })
+        : null,
+    ),
+    el("ds:KeyInfo", { "xmlns:ds": TEST_NS.ds }, el("ds:X509Data", null, el("ds:X509Certificate", null, certificate))),
+    el("xenc:CipherData", null, el("xenc:CipherValue", null, wrapped.toString("base64"))),
+  );
+  const inside = (options.keyPlacement ?? "inside") === "inside";
+  const encryptedData = el(
+    "xenc:EncryptedData",
+    { "xmlns:xenc": TEST_XENC.xenc, Id: "_ed1", Type: `${TEST_XENC.xenc}Element` },
+    el("xenc:EncryptionMethod", { Algorithm: CONTENT_URI[content] }),
+    inside
+      ? el("ds:KeyInfo", { "xmlns:ds": TEST_NS.ds }, encryptedKey)
+      : el(
+          "ds:KeyInfo",
+          { "xmlns:ds": TEST_NS.ds },
+          el("ds:RetrievalMethod", { URI: "#_ek1", Type: `${TEST_XENC.xenc}EncryptedKey` }),
+        ),
+    el("xenc:CipherData", null, el("xenc:CipherValue", null, data.toString("base64"))),
+  );
+  const replacement = el("saml:EncryptedAssertion", null, encryptedData, inside ? null : encryptedKey);
+  const rebuild = (n: XmlElement): XmlElement => ({
+    ...n,
+    children: n.children.map((c) => (c === target ? replacement : c.kind === "element" ? rebuild(c) : c)),
+  });
+  return rebuild(root);
 }
