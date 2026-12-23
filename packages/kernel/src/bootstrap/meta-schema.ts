@@ -14554,6 +14554,63 @@ export const META_SCIM_USERS: TableDefinition = {
 
 // ── SCIM user provisioning ── end ──────────────────────────────────────────────────────────────────
 
+/**
+ * A person's saved report (ADR-0578): the definition of a tabular report over one entity, who owns
+ * it and who it is shared with. It stores **no figures** — every viewer runs it under their own
+ * grants, so a stored answer would be one person's view handed to another. `owner_id` and
+ * `updated_by` are actor columns and carry no reference (ADR-0335): a report outliving its author's
+ * removal is a record of who made it, not a constraint that makes the author undeletable. `version`
+ * is what an edit is conditional on, so a shared link keeps naming the same report across edits.
+ */
+export const META_SAVED_REPORTS: TableDefinition = {
+  schema: "meta",
+  name: "saved_reports",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "name", type: "TEXT", notNull: true, check: "char_length(name) BETWEEN 1 AND 200" },
+    { name: "description", type: "TEXT", check: "char_length(description) BETWEEN 1 AND 2000" },
+    { name: "entity", type: "TEXT", notNull: true, check: "entity ~ '^[A-Z][A-Za-z0-9]{0,99}$'" },
+    { name: "owner_id", type: "TEXT", notNull: true, check: "char_length(owner_id) BETWEEN 1 AND 200" },
+    {
+      name: "sharing",
+      type: "TEXT",
+      notNull: true,
+      check: "sharing IN ('private', 'entity_readers', 'roles')",
+    },
+    { name: "shared_roles", type: "TEXT[]", notNull: true, default: "ARRAY[]::TEXT[]" },
+    {
+      name: "definition",
+      type: "JSONB",
+      notNull: true,
+      check: "jsonb_typeof(definition) = 'object'",
+    },
+    { name: "version", type: "INTEGER", notNull: true, default: "1", check: "version >= 1" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    {
+      name: "updated_by",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(updated_by) BETWEEN 1 AND 200",
+    },
+  ],
+  primaryKey: ["id"],
+  constraints: [
+    {
+      // A report shared with named roles names at least one; any other sharing names none.
+      kind: "check",
+      name: "saved_reports_roles_pair",
+      expression: "(sharing = 'roles') = (cardinality(shared_roles) >= 1)",
+    },
+  ],
+  indexes: [{ name: "idx_saved_reports_tenant_updated", columns: ["tenant_id", "updated_at"] }],
+  rls: {
+    enabled: true,
+    policies: [{ name: "saved_reports_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -14719,6 +14776,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_USER_PHONE_VERIFICATIONS,
   META_SCIM_CONNECTIONS,
   META_SCIM_USERS,
+  META_SAVED_REPORTS,
 ];
 
 /**

@@ -828,9 +828,11 @@ import {
   internalErrorResponse,
   logServerError,
   type TeamChatServerWiring,
+  type ReportBuilderServerWiring,
   type WebhookRoute,
 } from "./server.js";
 import { PostgresTeamChatStore } from "./team-chat-store.js";
+import { PostgresSavedReportStore } from "./report-builder-store.js";
 import { chatNoticeContent } from "./team-chat-model.js";
 import { finalizeOuterResponse, pathOfUrl, payloadTooLargeResponse } from "./outer-response.js";
 import { JobScheduler, PostgresTenantSource, StaticTenantSource, type TenantSource } from "./scheduler.js";
@@ -3507,6 +3509,23 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     }
   }
   // Team chat ── end
+  // Report builder (ADR-0578) ── begin
+  let reportBuilder: ReportBuilderServerWiring | undefined;
+  if (options.reportBuilder && conn !== undefined) {
+    reportBuilder = {
+      store: new PostgresSavedReportStore(conn, {
+        ...schemaOpt,
+        onUnreadable: (row) =>
+          console.warn(`[report-builder] a saved report could not be read (${row.identity ?? "unidentified"}): ${row.detail}`),
+      }),
+    };
+  }
+  console.info(
+    reportBuilder !== undefined
+      ? "[report-builder] saved reports mounted at /v1/report-builder: every run reads as its viewer, through the viewer's own entity grants and field redaction — so the [reports] comparison of fixed role lists does not apply to it — and totals money per currency"
+      : "[report-builder] not mounted (--report-builder): there is no report builder; the server-side reports above are the only reports",
+  );
+  // Report builder ── end
   // ---- Industry packs per company (ADR-0523) -------------------------------------------------
   // One answer to "what is this company served", read by the gateway cache, the role directory, the
   // activation check, the designer's parent, the design diff and agent management. With no
@@ -7108,6 +7127,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     ...(additionalWriteEffects.length > 0 ? { additionalWriteEffects } : {}),
     ...(einvoicing !== null ? { additionalWriteGuards: [einvoicing.guard], einvoicing: einvoicing.routes } : {}), // E-invoicing
     ...(teamChat !== undefined ? { teamChat } : {}), // Team chat (ADR-0566)
+    ...(reportBuilder !== undefined ? { reportBuilder } : {}), // Report builder (ADR-0578)
     ...(jobInvoker !== undefined ? { jobInvoker } : {}),
     ...(jobInvoker !== undefined && options.jobInvokeRoles.length > 0
       ? { jobInvokeRoles: options.jobInvokeRoles }
@@ -8735,6 +8755,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ...(additionalWriteEffects.length > 0 ? { additionalWriteEffects } : {}),
           ...(einvoicing !== null ? { additionalWriteGuards: [einvoicing.guard], einvoicing: einvoicing.routes } : {}), // E-invoicing
           ...(teamChat !== undefined ? { teamChat } : {}), // Team chat (ADR-0566)
+          ...(reportBuilder !== undefined ? { reportBuilder } : {}), // Report builder (ADR-0578)
           ...(jobInvoker !== undefined ? { jobInvoker } : {}),
           ...(jobInvoker !== undefined && options.jobInvokeRoles.length > 0
             ? { jobInvokeRoles: options.jobInvokeRoles }

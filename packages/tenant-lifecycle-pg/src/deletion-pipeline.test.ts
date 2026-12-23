@@ -714,9 +714,9 @@ describe("deleteTenantAtomically", () => {
     // law keeps the invoice, so the erasure examines the unit (and its sealed key) and not them. 106
     // since ADR-0543's track-and-trace connection (sealed credentials, shredded with the tenant) and
     // its reporting outbox (the authority holds the official copy of what was reported). 109 since
-    // ADR-0566's team chat: a company's channels, members and messages are its own. 111 since
-    // ADR-0575's SCIM connection and provisioning links, which are the company's own.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(111);
+    // ADR-0566's team chat: a company's channels, members and messages are its own. 112 since
+    // ADR-0575's SCIM connection and provisioning links, which are the company's own; and ADR-0578's saved reports.
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(112);
     expect(out.erasedSharedTables.retainedTables).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 
@@ -1194,9 +1194,9 @@ describe("the boot-schema target seam", () => {
     );
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    // 111 catalogued (ADR-0538, ADR-0543, ADR-0566, ADR-0575) plus the two handed over, in deletion
+    // 112 catalogued (ADR-0538, ADR-0543, ADR-0566, ADR-0575, ADR-0578) plus the two handed over, in deletion
     // order — the only list in which a boot target this tenant had no rows in is visible at all.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(113);
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(114);
     expect(out.erasedSharedTables.examinedTables.slice(0, 2)).toEqual([
       "public.encounter",
       "public.patient",
@@ -1336,7 +1336,7 @@ describe("the boot-schema target seam", () => {
     if (!out.ok) return;
     // Identical to what a deployment with no entity tables of its own always got: 97 catalogued
     // tables examined and a scope naming only the catalogued rows and the dropped schema's.
-    expect(out.erasedSharedTables.examinedTables).toHaveLength(111);
+    expect(out.erasedSharedTables.examinedTables).toHaveLength(112);
     expect(out.stored.record.scope.tables).toEqual([
       "meta.operate_entity_records",
       "meta.operate_sequences",

@@ -427,8 +427,13 @@ describe("declaredAdmissionChecks over the real catalog", () => {
       "meta.scim_users.given_name",
       "meta.scim_users.user_name",
     ]);
+    // ADR-0578's saved reports: text-length bounds on the name, description and actors, and the
+    // definition's JSON shape, named for the same reason.
+    const savedReportChecks = unclassified.filter((d) => d.table === "meta.saved_reports");
+    expect(savedReportChecks.map((d) => d.column).sort()).toEqual(["definition", "description", "name", "owner_id", "updated_by"]);
     expect(
       unclassified.length -
+        savedReportChecks.length -
         integrationChecks.length -
         chatChecks.length -
         scimChecks.length -

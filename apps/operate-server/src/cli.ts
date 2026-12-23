@@ -582,6 +582,10 @@ export interface ServeOptions {
   readonly scim: boolean;
   /** Roles that may choose a company's SCIM default role and issue or revoke its token (ADR-0575). */
   readonly scimAdminRoles: readonly string[];
+   * The report builder (ADR-0578): saved, shared tabular reports under /v1/report-builder, run as
+   * each viewer. Needs a Postgres store.
+   */
+  readonly reportBuilder: boolean;
   /** Hours an agent's proposal waits for a person before it expires (ADR-0502). */
   readonly agentProposalTtlHours: number;
   /** Path to a marketplace pack-catalog JSON ({packs:[...]}) — enables the /v1/admin/packs routes (needs pg). */
@@ -1162,6 +1166,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let teamChat = false;
   let scim = false;
   const scimAdminRoles: string[] = [];
+  let reportBuilder = false;
   let agentProposalTtlHours = 168;
   let tenantStatusGateFlag: "on" | "off" | null = null;
   let tenantStatusTtlMs: number | null = null;
@@ -1844,6 +1849,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--scim-admin-role" || arg.startsWith("--scim-admin-role=")) {
       scimAdminRoles.push(takeValue(arg, next, "--scim-admin-role"));
       i += consumed();
+    } else if (arg === "--report-builder") {
+      reportBuilder = true;
     } else if (arg === "--agent-proposal-ttl-hours" || arg.startsWith("--agent-proposal-ttl-hours=")) {
       const raw = takeValue(arg, next, "--agent-proposal-ttl-hours");
       const n = Number(raw);
@@ -2679,6 +2686,11 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     throw new CliUsageError("--scim-admin-role does nothing without --scim");
   }
   // E-invoicing (ADR-0530, ADR-0531): its units, documents and chain heads are tables.
+  if (reportBuilder && store === "memory") {
+    throw new CliUsageError(
+      "--report-builder requires --store pg or pg-columns: saved reports are kept in meta.saved_reports",
+    );
+  }
   if (teamChat && store === "memory") {
     throw new CliUsageError(
       "--team-chat requires --store pg or pg-columns: channels and messages are kept in meta.chat_channels and meta.chat_messages",
@@ -3697,6 +3709,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     teamChat,
     scim,
     scimAdminRoles,
+    reportBuilder,
     agentProposalTtlHours,
     tenantStatusGate,
     tenantStatusGateSource,
@@ -4706,6 +4719,12 @@ Options:
                        and --scim-admin-role
   --scim-admin-role <role>  Role that may choose a company's SCIM default role and issue or revoke
                        its token (repeatable). Only a person, and only a role they hold
+  --report-builder     Saved, shared tabular reports (ADR-0578): one entity, columns (one step through
+                       a reference), the list's own filters, up to two groups and totals — money summed
+                       per currency, never across currencies — and CSV export. Every run reads as its
+                       viewer, through the viewer's own grants: a field they may not read is withheld
+                       and named, and a report cannot filter, group or sort by it. Needs --store
+                       pg|pg-columns
   --agent-proposal-ttl-hours <n>  Hours an agent's proposal waits for a person before it expires
                        (1-720; default 168)
   --tenant-status-gate  Enforce meta.tenants.status on EVERY request: a suspended, archived or
