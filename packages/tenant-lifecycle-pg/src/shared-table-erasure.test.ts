@@ -333,11 +333,11 @@ describe("the erasable set is derived, the retention set is named", () => {
     // the derived one below and not a second figure. 125 since ADR-0543's two track-and-trace
     // tables: the connection and the reporting outbox are the tenant's own, and the authority keeps
     // the official copy of every event reported. 128 since ADR-0566's team chat: channels, members
-    // and messages are the company's own conversations, erased with it. 136 since ADR-0574's chat search words, ADR-0579's push subscriptions, ADR-0575's SCIM, ADR-0578's saved reports and ADR-0576's SAML; the SCIM
+    // and messages are the company's own conversations, erased with it. 137 since ADR-0577's received supplier e-invoices (statutorily retained), ADR-0574's chat search words, ADR-0579's push subscriptions, ADR-0575's SCIM, ADR-0578's saved reports and ADR-0576's SAML; the SCIM
     // connection and provisioning links, the report definitions, and SAML sign-in's provider,
     // subject links and issued requests all go with the tenant.
-    expect(tenantScoped).toHaveLength(136);
-    expect(partition.erasable).toHaveLength(136 - RETAINED_SHARED_TABLES.length);
+    expect(tenantScoped).toHaveLength(137);
+    expect(partition.erasable).toHaveLength(137 - RETAINED_SHARED_TABLES.length);
     expect(partition.retained).toHaveLength(RETAINED_SHARED_TABLES.length);
   });
 
@@ -362,6 +362,7 @@ describe("the erasable set is derived, the retention set is named", () => {
       "forensic_chain_entries",
       "gdpr_deletion_requests",
       "invoices",
+      "received_einvoices",
       "tenant_credits",
       "tenant_lifecycle_events",
       "tenant_tombstones",
@@ -1507,6 +1508,14 @@ describe("the two retention sets", () => {
           },
         },
       },
+      {
+        table: "received_einvoices",
+        obligation: "ksa_vat_einvoices_6y",
+        obligationBy: {
+          column: "document_format",
+          byValue: { zatca: "ksa_vat_einvoices_6y", pint_ae: "uae_tax_records_5y", eta: "egy_tax_records_5y" },
+        },
+      },
     ]);
   });
 
@@ -1549,7 +1558,7 @@ describe("the two retention sets", () => {
       [...PLATFORM_RECORD_TABLES, ...STATUTORY_RETENTION_TABLES.map((r) => r.table)].sort(),
     );
     expect(PLATFORM_RECORD_TABLES).toHaveLength(16);
-    expect(STATUTORY_RETENTION_TABLES).toHaveLength(3);
+    expect(STATUTORY_RETENTION_TABLES).toHaveLength(4);
   });
 
   it("keeps the two sets disjoint in the live catalog", () => {
@@ -1582,8 +1591,12 @@ describe("the two retention sets", () => {
       "meta.invoices",
       "meta.tenant_credits",
       "meta.einvoice_documents",
+      "meta.received_einvoices",
     ]);
-    expect(statutory.filter((t) => t.table !== "einvoice_documents").every((t) => t.obligation === "tax_records_7y")).toBe(true);
+    expect(
+      statutory.filter((t) => t.table !== "einvoice_documents" && t.table !== "received_einvoices").every((t) => t.obligation === "tax_records_7y"),
+    ).toBe(true);
+    expect(statutory.find((t) => t.table === "received_einvoices")?.obligationBy?.column).toBe("document_format");
     expect(statutory.find((t) => t.table === "einvoice_documents")?.obligationBy?.column).toBe("document_kind");
   });
 

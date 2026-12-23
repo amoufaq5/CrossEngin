@@ -83,6 +83,7 @@ import { careers } from "./careers";
 import { adminScim } from "./adminScim";
 import { reportBuilder } from "./reportBuilder";
 import { adminSaml } from "./adminSaml";
+import { receivedEinvoice } from "./receivedEinvoice";
 
 export const AR: Readonly<Record<keyof typeof EN, Message>> = {
   ...pharma,
@@ -96,6 +97,7 @@ export const AR: Readonly<Record<keyof typeof EN, Message>> = {
   ...adminScim,
   ...reportBuilder,
   ...adminSaml,
+  ...receivedEinvoice,
   ...einvoicePanel,
   ...einvoicing,
   ...moduleBilling,

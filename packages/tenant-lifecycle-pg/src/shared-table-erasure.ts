@@ -236,6 +236,20 @@ export const STATUTORY_RETENTION_TABLES: readonly StatutoryRetentionRule[] = Obj
       }),
     }),
   }),
+  // A supplier's e-invoice this tenant received and billed (ADR-0577): the buyer's evidence for its
+  // input VAT, kept by the same rules and for the same periods as an issued one, chosen by its format.
+  Object.freeze({
+    table: "received_einvoices",
+    obligation: "ksa_vat_einvoices_6y" as const,
+    obligationBy: Object.freeze({
+      column: "document_format",
+      byValue: Object.freeze({
+        zatca: "ksa_vat_einvoices_6y" as const,
+        pint_ae: "uae_tax_records_5y" as const,
+        eta: "egy_tax_records_5y" as const,
+      }),
+    }),
+  }),
 ]);
 
 /**

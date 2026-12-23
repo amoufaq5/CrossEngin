@@ -8,6 +8,7 @@ import { EINVOICE_CERTIFICATE_WARN_DAYS, einvoiceCertificateStanding, resolveEin
 import type { EinvoiceRoutesWiring } from "./einvoice-routes.js";
 import { EinvoiceService } from "./einvoice-service.js";
 import { PostgresEinvoiceStore, type EinvoiceStorePort } from "./einvoice-store.js";
+import { PostgresReceivedEinvoiceStore } from "./received-einvoice-store.js";
 import { PostgresTenantSource } from "./scheduler.js";
 
 /**
@@ -86,11 +87,19 @@ export function buildEinvoicing(input: {
     "[einvoicing] on: invoices of a tenant with an active unit are sent only once their e-invoice allows it; " +
       "onboard a unit with 'operate-server einvoice onboard-zatca' (Saudi Arabia), 'register-asp' (UAE) or 'onboard-eta' (Egypt)",
   );
+  // Supplier e-invoices received (ADR-0577): the original is kept in the bill's own transaction, so the
+  // insert runs on the transaction the bill's create opened.
+  const received = new PostgresReceivedEinvoiceStore(input.conn, input.schemaOpt);
   return {
     service,
     store,
     guard: einvoiceGuard(store, () => input.ambient?.current()),
-    routes: { store, service, settings: input.settings },
+    routes: {
+      store,
+      service,
+      settings: input.settings,
+      received: { store: received, settings: input.settings, currentTx: () => input.ambient?.current() },
+    },
   };
 }
 

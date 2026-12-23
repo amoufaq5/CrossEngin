@@ -28,6 +28,7 @@
     "@crossengin/api-gateway-runtime": "workspace:*",
     "@crossengin/auth": "workspace:*",
     "@crossengin/crypto": "workspace:*",
+    "@crossengin/einvoicing": "workspace:*",
     "@crossengin/files": "workspace:*",
     "@crossengin/kernel": "workspace:*",
     "@crossengin/migration": "workspace:*",

@@ -8,6 +8,7 @@ import { RefusalNotice, type RefusalFailure } from "@/components/RefusalNotice";
 import { ColumnChooser } from "@/components/ColumnChooser";
 import { FieldInput } from "@/components/FieldInput";
 import { ReadBillPanel } from "@/components/ReadBillPanel";
+import { ReceiveEinvoicePanel } from "@/components/ReceiveEinvoicePanel";
 import { ReferenceLabel } from "@/components/ReferenceLabel";
 import { Topbar } from "@/components/Topbar";
 import { createRecord, deleteRecord, listRecords, runTransition, type ListResult } from "@/lib/api";
@@ -283,6 +284,7 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
   // `key` remounts the form so a second document replaces the first proposal rather than merging.
   const readsBills = entity.name === "Bill" && canCreate;
   const [showReadBill, setShowReadBill] = useState(false);
+  const [showReceiveEinvoice, setShowReceiveEinvoice] = useState(false);
   const [proposal, setProposal] = useState<{ readonly values: Record<string, string>; readonly n: number } | null>(null);
   // Seed the create form from query params matching field names (e.g. a "Raise WHT
   // certificate" link prefills invoice_id/account_id/currency). Generic across entities.
@@ -539,6 +541,14 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
               {showReadBill ? tr("entityList.closeReader") : tr("common.readBill")}
             </button>
           )}
+          {readsBills && (
+            <button
+              onClick={() => setShowReceiveEinvoice((s) => !s)}
+              className="rounded-lg border border-line px-4 py-2 text-sm font-medium text-ink hover:bg-surface-soft"
+            >
+              {showReceiveEinvoice ? tr("receivedEinvoice.close") : tr("receivedEinvoice.action")}
+            </button>
+          )}
           {canCreate && (
             <button
               onClick={() => setShowNew((s) => !s)}
@@ -558,6 +568,8 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
             }}
           />
         )}
+
+        {showReceiveEinvoice && readsBills && <ReceiveEinvoicePanel schema={schema} onRecorded={load} />}
 
         {showNew && canCreate && (
           <CreateForm

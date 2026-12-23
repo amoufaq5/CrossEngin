@@ -476,7 +476,8 @@ describe("policy role canonicalization", () => {
     // `tenant_industry_packs_platform_activation_read`, the activation poller's read of which pack each
     // company is served, on ADR-0409's grant and with no `INSERT` arm, for the reason above.
     // **110 since ADR-0538**: `einvoice_documents_no_tenant_delete`, the statutory retention fence.
-    expect(narrowed).toBe(110);
+    // **111 since ADR-0577**: `received_einvoices_no_tenant_delete`, the same fence on a received one.
+    expect(narrowed).toBe(111);
   });
 });
 
@@ -696,7 +697,7 @@ describe("declaredPolicyPermissive", () => {
     expect(declaredPolicyPermissive({ name: "p", using: "true", permissive: false })).toBe(false);
   });
 
-  it("answers restrictive for exactly the twenty-five DELETE fences, permissive for the rest", () => {
+  it("answers restrictive for exactly the twenty-six DELETE fences, permissive for the rest", () => {
     // Until ADR-0400 this read "leaves every policy in the real catalog permissive", and it was a
     // true statement about a mechanism with no producer: `permissive` was declared, emitted,
     // introspected, canonicalised here and diffed, and no table set it — so the only thing the
@@ -705,7 +706,7 @@ describe("declaredPolicyPermissive", () => {
     // a *nineteenth* restrictive policy nobody chose: `.toBe(true)` could not have seen one, and a
     // count would hide which table gained it. Eighteen since ADR-0401, twenty-four since the M-01
     // slice added six declared-undeletable tables, twenty-five since ADR-0538 retained
-    // `meta.einvoice_documents`.
+    // `meta.einvoice_documents`, twenty-six since ADR-0577 retained `meta.received_einvoices`.
     const restrictive: string[] = [];
     for (const t of META_TABLES) {
       for (const policy of t.rls?.policies ?? []) {
@@ -718,6 +719,6 @@ describe("declaredPolicyPermissive", () => {
         .map((t) => `${t}.${t}_no_tenant_delete`)
         .sort(),
     );
-    expect(restrictive).toHaveLength(25);
+    expect(restrictive).toHaveLength(26);
   });
 });

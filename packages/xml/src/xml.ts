@@ -458,6 +458,9 @@ export function parseXml(input: string, options: ParseXmlOptions = {}): XmlEleme
       if (i >= src.length) throw new XmlParseError(`unterminated element ${name}`, i);
       if (src.startsWith("</", i)) {
         const end = src.indexOf(">", i);
+        // With no `>`, `slice(i + 2, -1)` would read to the input's end and `end + 1` would restart
+        // the scan at 0 (ADR-0577).
+        if (end < 0) throw new XmlParseError(`unterminated end tag for ${name}`, i);
         const closing = src.slice(i + 2, end).trim();
         if (closing !== name) throw new XmlParseError(`mismatched end tag ${closing} for ${name}`, i);
         i = end + 1;
