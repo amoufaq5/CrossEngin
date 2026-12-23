@@ -2,6 +2,8 @@ import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengi
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 
+import { EVERY_PERSON, selfGranted, type PreferenceSelfGrant } from "./preference-routes.js";
+
 /**
  * Structural mirror of a persisted dispatch row. Declared here rather than imported so the
  * route layer stays decoupled from the dispatch store — the source itself is injected.
@@ -99,7 +101,7 @@ export interface NotificationRoutesContext {
    * tenant's, so a caller holding only this grant is **refused** there rather than handed the tenant
    * list (`self_scope_unavailable`).
    */
-  readonly selfRoles: ReadonlySet<string>;
+  readonly selfRoles: PreferenceSelfGrant;
   /** Resolves the human-readable content for a notification's correlated proposal. */
   readonly resolveProposal?: ProposalNoticeResolver;
   /** Renders the copy for a digest notification from the pool it correlates to. */
@@ -174,6 +176,18 @@ function holdsAny(
 }
 
 /**
+ * Whether the caller holds the own-inbox grant — a role list, or every person (ADR-0572). Under
+ * every person a credential naming nobody passes here and still reads nothing: the list is narrowed
+ * to the caller's own addresses, and a principal with no identity has none (`self_scope_unavailable`
+ * or an empty page, as for any caller the resolver cannot place).
+ */
+function holdsSelf(ctx: NotificationRoutesContext, principal: ResolvedPrincipal | null): boolean {
+  if (ctx.selfRoles === EVERY_PERSON) return principal !== null;
+  const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
+  return selfGranted(ctx.selfRoles, [primaryRole, ...(secondaryRoles ?? [])]);
+}
+
+/**
  * 401 when unauthenticated, 403 when the caller holds neither grant, else null (allowed).
  *
  * Either grant admits: the tenant-scope grant strictly widens the self one, so a caller holding
@@ -184,7 +198,7 @@ function guard(
   principal: ResolvedPrincipal | null,
 ): HandlerOutput | null {
   if (principal === null) return json(401, { error: "authentication_required" });
-  if (!holdsAny(ctx, principal, ctx.selfRoles) && !holdsAny(ctx, principal, ctx.tenantScopeRoles)) {
+  if (!holdsSelf(ctx, principal) && !holdsAny(ctx, principal, ctx.tenantScopeRoles)) {
     return json(403, { error: "forbidden", detail: "insufficient role" });
   }
   return null;
@@ -449,12 +463,24 @@ function route(
 }
 
 /** Which grant governs the self-scoped list, as the deployment wired it. */
-export const NOTIFICATION_LIST_GRANT_SOURCES = ["read_state", "ai_design"] as const;
+export const NOTIFICATION_LIST_GRANT_SOURCES = ["every_person", "read_state", "ai_design"] as const;
 export type NotificationListGrantSource = (typeof NOTIFICATION_LIST_GRANT_SOURCES)[number];
 
 export interface NotificationListGrant {
-  readonly roles: readonly string[];
+  /** The roles granted their own inbox, or `EVERY_PERSON` under `--read-state-any-person`. */
+  readonly roles: readonly string[] | typeof EVERY_PERSON;
   readonly source: NotificationListGrantSource;
+}
+
+/** The list grant as the routes take it. */
+export function notificationListSelfGrant(grant: NotificationListGrant): PreferenceSelfGrant {
+  return grant.roles === EVERY_PERSON ? EVERY_PERSON : new Set(grant.roles);
+}
+
+/** The grant as a boot line or a warning names it. */
+export function describeInboxGrant(roles: readonly string[] | typeof EVERY_PERSON): string {
+  if (roles === EVERY_PERSON) return "every signed-in person";
+  return roles.length > 0 ? roles.join(", ") : "nobody";
 }
 
 /**
@@ -468,7 +494,11 @@ export interface NotificationListGrant {
 export function notificationListGrant(
   readStateRoles: readonly string[],
   aiDesignRoles: readonly string[],
+  readStateAnyPerson = false,
 ): NotificationListGrant {
+  // `--read-state-any-person` (ADR-0572): the read state is every person's, so the list it counts is
+  // too — the two halves of one page still answer to one grant.
+  if (readStateAnyPerson) return { roles: EVERY_PERSON, source: "every_person" };
   return readStateRoles.length > 0
     ? { roles: [...readStateRoles], source: "read_state" }
     : { roles: [...aiDesignRoles], source: "ai_design" };
@@ -478,9 +508,15 @@ export function formatNotificationListGrant(
   grant: NotificationListGrant,
   tenantScopeRoles: readonly string[],
 ): { readonly level: "info" | "warn"; readonly line: string } {
-  const roles = grant.roles.length === 0 ? "(none: every request is refused)" : grant.roles.join(", ");
   const tenant =
     tenantScopeRoles.length === 0 ? "nobody" : tenantScopeRoles.join(", ");
+  if (grant.roles === EVERY_PERSON) {
+    return {
+      level: "info",
+      line: `[notifications] own-inbox list granted to every signed-in person (tenant-wide list: ${tenant})`,
+    };
+  }
+  const roles = grant.roles.length === 0 ? "(none: every request is refused)" : grant.roles.join(", ");
   if (grant.source === "read_state") {
     return {
       level: "info",

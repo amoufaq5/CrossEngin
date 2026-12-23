@@ -26,6 +26,7 @@ import {
   NOTIFICATION_LIST_MAX_LIMIT,
   parseNotificationListCursor,
 } from "./notification-store.js";
+import { selfGranted, type PreferenceSelfGrant } from "./preference-routes.js";
 
 /**
  * The three routes an inbox needs to say "I have seen this".
@@ -151,10 +152,13 @@ export interface ReadStateRoutesContext {
   readonly notices: InboxNoticeSourceLike;
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
   /**
-   * Roles permitted to record their own read state. Fail-closed: empty ⇒ nobody. Reading one's own
-   * inbox is not privileged, but an unconfigured grant must still not read as an open one.
+   * Who may record their own read state: a role list, or `EVERY_PERSON` (ADR-0572), the preference
+   * routes' own grant (ADR-0569). Fail-closed: an empty set ⇒ nobody. Reading one's own inbox is not
+   * privileged — the viewer is always the credential, so the grant gates a person's access to their
+   * own row — but an unconfigured grant must still not read as an open one, which is why "every
+   * person" is a value of its own. A credential naming nobody is refused either way, below.
    */
-  readonly allowedRoles: ReadonlySet<string>;
+  readonly allowedRoles: PreferenceSelfGrant;
   /**
    * Roles permitted to assert `system_backfill`, which marks a whole backlog read in one call.
    * Fail-closed: absent or empty ⇒ nobody. `buildReadStateRoutes` refuses to construct a non-empty
@@ -254,7 +258,7 @@ export function resolveViewer(
   if (principal === null) {
     return { ok: false, denial: json(401, { error: "authentication_required" }) };
   }
-  if (!hasAnyRole(rolesOf(ctx, principal), ctx.allowedRoles)) {
+  if (!selfGranted(ctx.allowedRoles, rolesOf(ctx, principal))) {
     return {
       ok: false,
       denial: json(403, { error: "forbidden", detail: "notification read state is not granted to this role" }),

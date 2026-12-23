@@ -1,6 +1,7 @@
 import { sha256 } from "@crossengin/crypto";
 
 import type { DispatchInput } from "./notification-store.js";
+import { EVERY_PERSON } from "./preference-routes.js";
 
 /*
  * The notice a recruiter gets when somebody applies through a company's public careers page
@@ -186,7 +187,7 @@ export interface CareersFollowUpSurvey {
   /** Whether `--notification-drain-ms` delivers what is recorded. */
   readonly drained: boolean;
   /** The roles granted their own inbox (`--read-state-role`, or the AI design grant when none is set). */
-  readonly inboxRoles: readonly string[];
+  readonly inboxRoles: readonly string[] | typeof EVERY_PERSON;
   /** Whether consent-withdrawal links can be signed and verified (the credential pepper is set). */
   readonly withdrawalLinks: boolean;
   /** The per-company and process-wide submission limits a minute. */
@@ -214,14 +215,15 @@ export function formatCareersFollowUp(survey: CareersFollowUpSurvey): readonly {
   if (!survey.noticeStore) {
     out.push({ level: "warn", line: `[careers] no notification store, so holders of ${roles} are not told of new applications` });
   } else {
-    const inbox = new Set(survey.inboxRoles);
-    const unreadable = RECRUITING_NOTICE_ROLES.filter((r) => !inbox.has(r));
+    const granted = survey.inboxRoles;
+    const unreadable =
+      granted === EVERY_PERSON ? [] : RECRUITING_NOTICE_ROLES.filter((r) => !granted.includes(r));
     if (unreadable.length > 0) {
       out.push({
         level: "warn",
         line:
           `[careers] a new application notifies ${roles}, and ${unreadable.join(", ")} ${unreadable.length === 1 ? "is" : "are"} not granted the inbox` +
-          ` (${survey.inboxRoles.length > 0 ? survey.inboxRoles.join(", ") : "nobody"}); add a --read-state-role for each`,
+          ` (${granted === EVERY_PERSON || granted.length === 0 ? "nobody" : granted.join(", ")}); add a --read-state-role for each`,
       });
     } else if (!survey.drained) {
       out.push({

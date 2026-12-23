@@ -16,7 +16,7 @@ export function LanguageSwitch({ className = "" }: { className?: string }): Reac
   return (
     <button
       type="button"
-      onClick={() => chooseLocale(other)}
+      onClick={() => void chooseLocale(other)}
       lang={info.code}
       dir={info.dir}
       title={tr("common.switchLanguage")}

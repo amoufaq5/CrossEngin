@@ -1027,6 +1027,7 @@ describe("the catalog's own emission is unchanged", () => {
       "notification_user_quiet_hours",
       "tenant_industry_packs",
       "tenant_tombstones",
+      "user_phone_verifications",
       "workflow_definitions",
       "workflow_timers",
     ]);

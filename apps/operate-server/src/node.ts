@@ -373,7 +373,9 @@ import {
   TENANT_SCOPE_DENIED_OPERATION,
   TENANT_SCOPE_GRANTED_OPERATION,
   formatNotificationListGrant,
+  describeInboxGrant,
   notificationListGrant,
+  notificationListSelfGrant,
 } from "./notification-routes.js";
 import { randomUUID } from "node:crypto";
 import { onceDigestOverrideReporter, renderDigest } from "./digest-template.js";
@@ -650,6 +652,15 @@ import {
   describeSelfGrant,
 } from "./preference-routes.js";
 import { buildAccountPhoneRoutes } from "./account-phone-routes.js";
+import { buildAccountLanguageRoutes } from "./account-language-routes.js";
+import { PostgresPhoneVerificationStore } from "./phone-verification.js";
+import {
+  UNSUBSCRIBE_PATH,
+  buildUnsubscribeInterceptor,
+  isUnsubscribePath,
+  sealUnsubscribeToken,
+  unsubscribeLink,
+} from "./notification-unsubscribe.js";
 import { PostgresNotificationPreferenceStore } from "./preference-store.js";
 import { buildFlagRoutes, formatFlagSurface } from "./flag-routes.js";
 import {
@@ -4699,9 +4710,27 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // is not in the row, which outlives an Article 17 erasure. `meta.users` is not cached by the
       // identity resolver beyond name and email, and the recipient resolver reads the phone per
       // drain, so there is nothing to evict.
+      // A number is confirmed by a code before anything is texted to it (ADR-0572): hashed under the
+      // credential pepper, so with no `--credential-login` no code can be made and numbers stay
+      // unconfirmed; texted through the registered SMS sender, so with none the same — both said.
+      const accountUsers = new PostgresUserStore(conn, userStoreOptions);
+      const phoneSms = senderWiring.registry.for("sms");
+      console.info(
+        withdrawalPepper === null
+          ? "[preferences] phone numbers cannot be confirmed: no --credential-login pepper to hash a code under, so no number is texted"
+          : phoneSms === null
+            ? "[preferences] phone numbers cannot be confirmed yet: no SMS sender is configured, so no number is texted until one is"
+            : "[preferences] a phone number is texted only once confirmed by a six-digit code sent to it",
+      );
       extraRouteList.push(
         ...buildAccountPhoneRoutes({
-          store: new PostgresUserStore(conn, userStoreOptions),
+          store: accountUsers,
+          verification: {
+            store: new PostgresPhoneVerificationStore(conn, schemaOpt),
+            ring: withdrawalPepper,
+            sms: () => phoneSms,
+            localeOf: async (userId) => (await accountUsers.preferredLocaleOf(userId)) ?? null,
+          },
           principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
           allowedRoles: selfGrant,
           audit: async (event): Promise<void> => {
@@ -4718,6 +4747,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               }),
             );
           },
+        }),
+      );
+      // The language a person's emails and texts are written in (ADR-0572), written by the console
+      // when they change its language; same page, same grant.
+      extraRouteList.push(
+        ...buildAccountLanguageRoutes({
+          store: accountUsers,
+          principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+          allowedRoles: selfGrant,
         }),
       );
       if (options.preferenceAdminRoles.length === 0) {
@@ -5440,7 +5478,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         "[read-state] --read-state-routes has a Postgres store but no notification source was " +
           "constructed; this is a wiring bug, not a configuration one — skipping",
       );
-    } else if (options.readStateRoles.length === 0) {
+    } else if (!options.readStateAnyPerson && options.readStateRoles.length === 0) {
       // Fail-closed and said out loud. The routes would mount and refuse every request, which reads
       // as the feature being broken rather than as ungranted.
       console.warn(
@@ -5453,7 +5491,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           store: new PostgresReadStateStore(conn, schemaOpt),
           notices,
           principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
-          allowedRoles: new Set(options.readStateRoles),
+          // A role list, or every person (ADR-0572): the inbox is a person's own rows, so a role list
+          // in front of it is a maintained list whose omissions are people refused their notices.
+          allowedRoles: options.readStateAnyPerson ? EVERY_PERSON : new Set(options.readStateRoles),
           backfillRoles: new Set(options.readStateBackfillRoles),
           // Per-recipient, the same resolver the inbox listing uses. Unwired, an unread count is
           // tenant-wide — exactly how the listing already behaves, so the two agree either way.
@@ -5507,7 +5547,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // because the grant is per role and the flag is repeatable: a console user whose membership
       // carries a role not on this line is silently on the approximation.
       console.info(
-        `[read-state] per-viewer notification read state mounted for roles: ${options.readStateRoles.join(", ")}` +
+        (options.readStateAnyPerson
+          ? "[read-state] per-viewer notification read state mounted for every signed-in person"
+          : `[read-state] per-viewer notification read state mounted for roles: ${options.readStateRoles.join(", ")}`) +
           (options.readStateBackfillRoles.length > 0
             ? ` (backfill: ${options.readStateBackfillRoles.join(", ")})`
             : ""),
@@ -5561,7 +5603,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // The own-inbox list is granted by the read-state roles — the page's badge is gated by them,
     // and the two halves of one page must not disagree about who may see it (ADR-0476). The
     // tenant-wide list keeps its own grant below.
-    const listGrant = notificationListGrant(options.readStateRoles, options.aiDesignRoles);
+    const listGrant = notificationListGrant(options.readStateRoles, options.aiDesignRoles, options.readStateAnyPerson);
     const listGrantLine = formatNotificationListGrant(listGrant, options.notificationAuditRoles);
     if (listGrantLine.level === "warn") console.warn(listGrantLine.line);
     else console.info(listGrantLine.line);
@@ -5580,7 +5622,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ...buildNotificationRoutes({
         source: notificationStore,
         principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
-        selfRoles: new Set(listGrant.roles),
+        selfRoles: notificationListSelfGrant(listGrant),
         digestTemplateId: DIGEST_TEMPLATE_ID,
         // A notice raised by background work carries its copy in its correlation id (ADR-0500);
         // the job's display name comes from this deployment's manifest and falls back to its id.
@@ -7658,7 +7700,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // warning about `tenant_admin` on an erp-core deployment, where nobody can hold it as an ERP
       // role, would teach people to ignore the line (found live).
       const declaredRoles = new Set(Object.keys(manifest.roles ?? {}));
-      const inboxRoles = notificationListGrant(options.readStateRoles, options.aiDesignRoles).roles;
+      const inboxRoles = notificationListGrant(options.readStateRoles, options.aiDesignRoles, options.readStateAnyPerson).roles;
       // The pharmacovigilance deadline job (ADR-0544) notifies its officers in every company that
       // runs it: the deployment's own manifest, or a sellable industry pack running per company
       // (ADR-0541). Counted when a manifest this deployment can serve declares both job and role.
@@ -7682,7 +7724,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       if (unreadable.length > 0) {
         console.warn(
           `[automation] ${unreadable.join(", ")} ${unreadable.length === 1 ? "is" : "are"} notified and not granted the` +
-            ` inbox (${inboxRoles.length > 0 ? inboxRoles.join(", ") : "nobody"}), so a person holding only` +
+            ` inbox (${describeInboxGrant(inboxRoles)}), so a person holding only` +
             ` ${unreadable.length === 1 ? "that role" : "those roles"} cannot open the notice; add a --read-state-role for each`,
         );
       }
@@ -8258,6 +8300,14 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           builtinNoticeContent({
             consoleUrl: options.consoleUrl,
             jobName: (jobId) => manifest.jobs?.[jobId]?.name ?? null,
+            // RFC 8058 one-click (ADR-0572): sealed here, at send time, per recipient, so the token never
+            // enters the ledger. Needs the console's origin and the credential pepper; with either
+            // missing, an email keeps ADR-0568's settings-page header.
+            unsubscribeLink: (target) => {
+              if (options.consoleUrl === null || withdrawalPepper === null) return null;
+              const token = sealUnsubscribeToken(withdrawalPepper, target);
+              return token === null ? null : unsubscribeLink(options.consoleUrl, token);
+            },
             senderIdentity: async (tenantId) => {
               const settings = await settingsStore.get(tenantId);
               const tenant = settings.notifications?.emailFromName !== undefined || settings.company?.name !== undefined
@@ -9184,7 +9234,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     for (const { level, line } of formatCareersFollowUp({
       noticeStore: careersNotices !== null,
       drained: options.notificationDrainMs !== null,
-      inboxRoles: notificationListGrant(options.readStateRoles, options.aiDesignRoles).roles,
+      inboxRoles: notificationListGrant(options.readStateRoles, options.aiDesignRoles, options.readStateAnyPerson).roles,
       withdrawalLinks: withdrawalPepper !== null,
       perCompany: CAREERS_SUBMISSIONS_PER_MINUTE_PER_COMPANY,
       ceiling: CAREERS_SUBMISSIONS_PER_MINUTE,
@@ -9205,6 +9255,64 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         return (await careersIntake(raw, body)) ?? (await inner.dispatch(raw, body));
       },
     };
+  }
+
+  // RFC 8058 one-click unsubscribe (ADR-0572), in front of the gateway: a mailbox provider POSTs the
+  // link an email carried with no account. Mounted wherever a link can be made — a Postgres store
+  // and the `--credential-login` pepper the token is sealed under — and whatever else is mounted,
+  // because the drain reads the preference it writes either way.
+  if (conn !== undefined && withdrawalPepper !== null) {
+    const unsubscribe = buildUnsubscribeInterceptor({
+      ring: withdrawalPepper,
+      store: new PostgresNotificationPreferenceStore(conn, schemaOpt),
+      // After the write and best-effort: an opt-out narrows delivery (ADR-0569's clearing rule).
+      ...(auditEmitter !== null
+        ? {
+            audit: async (event): Promise<void> => {
+              await auditEmitter.emit(
+                auditEntry({
+                  id: randomUUID(),
+                  tenantId: event.tenantId,
+                  occurredAt: event.at,
+                  operation: PREFERENCE_SET_OPERATION,
+                  entity: "NotificationPreference",
+                  entityId: event.userId,
+                  actor: auditActor({ userId: event.userId }),
+                  after: {
+                    category: event.category,
+                    channel: event.channel,
+                    optedIn: false,
+                    source: "user_set",
+                    via: "one_click_unsubscribe",
+                  },
+                }),
+              );
+            },
+          }
+        : {}),
+      onError: (err) => console.error("[unsubscribe] one-click unsubscribe failed", err),
+    });
+    mountedOutOfRegistry.add("notification_unsubscribe");
+    console.info(
+      options.consoleUrl !== null
+        ? `[unsubscribe] notice emails carry an RFC 8058 one-click unsubscribe link; POST ${UNSUBSCRIBE_PATH} acts on it`
+        : "[unsubscribe] notice emails point List-Unsubscribe at the settings page: one-click links need --console-url",
+    );
+    const inner = dispatchTarget;
+    dispatchTarget = {
+      dispatch: async (raw, body): Promise<RawHttpResponse> => {
+        if (preAuthLimiter !== undefined && raw.method.toUpperCase() === "POST" && isUnsubscribePath(raw.url)) {
+          const decision = preAuthLimiter.check(raw);
+          markPreAuthCounted(raw);
+          if (!decision.allowed) return preAuthLimitedResponse(decision.retryAfterSeconds);
+        }
+        return (await unsubscribe(raw, body)) ?? (await inner.dispatch(raw, body));
+      },
+    };
+  } else if (conn !== undefined) {
+    console.info(
+      "[unsubscribe] notice emails point List-Unsubscribe at the settings page: one-click links need the --credential-login pepper",
+    );
   }
 
   {

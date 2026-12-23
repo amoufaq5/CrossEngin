@@ -825,6 +825,12 @@ export interface ServeOptions {
   /** Roles permitted to record their own read state and read their own unread count (repeatable; default none ⇒ the routes refuse everyone). */
   readonly readStateRoles: readonly string[];
   /**
+   * Grant one's own read state, unread count and own-inbox list to every principal that names a
+   * person, whatever role it holds (ADR-0572) — the preference routes' `--preference-any-person`, for
+   * the inbox. Mutually exclusive with `readStateRoles`; mounts the read-state routes.
+   */
+  readonly readStateAnyPerson: boolean;
+  /**
    * Roles permitted to assert `source=system_backfill` on the watermark route (repeatable; default
    * none ⇒ nobody).
    *
@@ -1232,6 +1238,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let auditReadMaxRangeDays: number | null = null;
   let readStateRoutes = false;
   const readStateRoles: string[] = [];
+  let readStateAnyPerson = false;
   const readStateBackfillRoles: string[] = [];
   const subjectAccessRoles: string[] = [];
   let subjectAccessCeiling: number | null = null;
@@ -2300,6 +2307,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       readStateRoles.push(takeValue(arg, next, "--read-state-role"));
       i += consumed();
       readStateRoutes = true;
+    } else if (arg === "--read-state-any-person") {
+      readStateAnyPerson = true;
+      readStateRoutes = true;
     } else if (
       arg === "--read-state-backfill-role" ||
       arg.startsWith("--read-state-backfill-role=")
@@ -2744,7 +2754,15 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       "--read-state-routes requires a Postgres store (--store pg or pg-columns)",
     );
   }
-  if (readStateBackfillRoles.length > 0) {
+  if (readStateAnyPerson && readStateRoles.length > 0) {
+    // Refused rather than merged, as `--preference-any-person` is: a role list beside a grant to every
+    // person narrows nothing, so it would read as a restriction this deployment does not have.
+    throw new CliUsageError(
+      "--read-state-any-person and --read-state-role are mutually exclusive: the first grants every" +
+        " signed-in person their own inbox, so a role list beside it would restrict nothing",
+    );
+  }
+  if (readStateBackfillRoles.length > 0 && !readStateAnyPerson) {
     // `buildReadStateRoutes` already throws without an auditor, but the message it can give names a
     // constructor argument rather than the flag the operator typed. A backfill marks a whole backlog
     // read in one call and is recorded *before* the write, so an unrecordable one is refused — which
@@ -3741,6 +3759,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     auditReadMaxRangeDays,
     readStateRoutes,
     readStateRoles,
+    readStateAnyPerson,
     readStateBackfillRoles,
     subjectAccessRoles,
     subjectAccessCeiling,
@@ -4839,6 +4858,10 @@ Options:
                        one's OWN notices (GET /v1/meta/notifications), so the inbox and its badge
                        share one grant; with none given, that list falls back to --ai-design-role
                        and the boot line says so. The tenant-wide list stays --notification-audit-role
+  --read-state-any-person  Grant one's OWN read state, unread count and own-inbox list to every
+                       signed-in person whatever role they hold; a credential naming nobody (a bare
+                       api-key, an agent) is still refused. Mounts the read-state routes. Exclusive
+                       with --read-state-role. The tenant-wide list stays --notification-audit-role
   --read-state-backfill-role <r>  Role permitted to assert source=system_backfill on the watermark
                        route (repeatable). Default none ⇒ nobody. ADDITIVE on top of
                        --read-state-role, which is checked first. A backfill marks a whole backlog

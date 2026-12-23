@@ -1,4 +1,4 @@
-import type { ContentCategory, NotificationDispatch } from "@crossengin/notifications";
+import type { ContentCategory, NotificationChannel, NotificationDispatch } from "@crossengin/notifications";
 import { isCategorySuppressible } from "@crossengin/notifications";
 
 import {
@@ -14,7 +14,7 @@ import {
   parseInterview,
   type ApplicantInterviewMode,
 } from "./applicant-notices.js";
-import type { DispatchContentResolution, DispatchContentSource } from "./delivery-content.js";
+import type { ContentRecipient, DispatchContentResolution, DispatchContentSource } from "./delivery-content.js";
 import type { DispatchContent } from "./delivery-senders.js";
 import { RECRUITING_NOTICE_TEMPLATES, recruitingNoticeContent } from "./recruiting-notices.js";
 import { CHAT_MENTION_TEMPLATE, chatNoticeContent } from "./team-chat-model.js";
@@ -629,6 +629,12 @@ export interface NoticeMessageInput {
   /** `--console-url`, without a trailing slash; null leaves every link out rather than broken. */
   readonly consoleUrl: string | null;
   readonly sender: SenderIdentity;
+  /**
+   * The recipient's RFC 8058 one-click unsubscribe link for this category and channel (ADR-0572), or
+   * null when none can be made — no `--console-url`, no credential pepper, or a recipient who is not
+   * a person. Absent and null mean the same: the header then points at the settings page, as before.
+   */
+  readonly unsubscribeUrl?: string | null;
 }
 
 const FRAME: Readonly<
@@ -720,10 +726,31 @@ export function composeNoticeEmail(input: NoticeMessageInput): DispatchContent {
     body: plain,
     htmlBody: html,
     sender: input.sender,
-    ...(suppressible && settings !== null
-      ? { headers: [{ name: "List-Unsubscribe", value: `<${settings}>` }] }
-      : {}),
+    ...(suppressible ? unsubscribeHeaders(input.unsubscribeUrl ?? null, settings) : {}),
   };
+}
+
+/**
+ * The unsubscribe headers for a suppressible notice. With a one-click link (ADR-0572), RFC 8058's
+ * pair: `List-Unsubscribe` names **only** that HTTPS link — the RFC allows exactly one HTTPS URI in
+ * the header, and a provider would POST to whichever it found, so the settings page stays in the
+ * footer and not beside it — and `List-Unsubscribe-Post` says the link takes a one-click POST.
+ * Without one, ADR-0568's header pointing at the settings page, which a person can follow and a
+ * provider cannot act on; with neither, no header.
+ */
+export function unsubscribeHeaders(
+  oneClickUrl: string | null,
+  settingsUrl: string | null,
+): { readonly headers?: readonly { readonly name: string; readonly value: string }[] } {
+  if (oneClickUrl !== null && oneClickUrl.startsWith("https://")) {
+    return {
+      headers: [
+        { name: "List-Unsubscribe", value: `<${oneClickUrl}>` },
+        { name: "List-Unsubscribe-Post", value: "List-Unsubscribe=One-Click" },
+      ],
+    };
+  }
+  return settingsUrl !== null ? { headers: [{ name: "List-Unsubscribe", value: `<${settingsUrl}>` }] } : {};
 }
 
 /**
@@ -840,6 +867,17 @@ export interface BuiltinNoticeContentOptions {
    */
   readonly senderIdentity?: (tenantId: string) => Promise<SenderIdentity>;
   /**
+   * The one-click unsubscribe link for one recipient, category and channel (ADR-0572), signed here at
+   * send time so the token never enters the ledger; null when none can be made. Absent, every email
+   * keeps ADR-0568's settings-page header.
+   */
+  readonly unsubscribeLink?: (target: {
+    readonly tenantId: string;
+    readonly userId: string;
+    readonly category: ContentCategory;
+    readonly channel: NotificationChannel;
+  }) => string | null;
+  /**
    * What an applicant's message needs at send time (ADR-0571). Absent, an applicant's message is not
    * rendered — and the drain records it dropped rather than sending a provider's identifier-only
    * notice to someone outside the company.
@@ -864,22 +902,31 @@ export interface ApplicantContentOptions {
  */
 export function builtinNoticeContent(
   opts: BuiltinNoticeContentOptions,
-): (dispatch: NotificationDispatch) => Promise<DispatchContentResolution | null> {
-  return async (dispatch) => {
+): (dispatch: NotificationDispatch, recipient?: ContentRecipient) => Promise<DispatchContentResolution | null> {
+  // The sender identity is a settings read, and a dispatch is now rendered once per recipient (the
+  // language and the unsubscribe link are theirs): one read per dispatch object, not per recipient.
+  const senders = new WeakMap<NotificationDispatch, Promise<SenderIdentity>>();
+  const senderFor = (dispatch: NotificationDispatch): Promise<SenderIdentity> => {
+    const known = senders.get(dispatch);
+    if (known !== undefined) return known;
+    const lookup = opts.senderIdentity;
+    const pending =
+      lookup === undefined
+        ? Promise.resolve(NO_SENDER_IDENTITY)
+        : lookup(dispatch.tenantId).catch((): SenderIdentity => NO_SENDER_IDENTITY);
+    senders.set(dispatch, pending);
+    return pending;
+  };
+  return async (dispatch, recipient) => {
     if (!isBuiltinNoticeTemplate(dispatch.templateId)) return null;
     if (dispatch.channel !== "email" && dispatch.channel !== "sms") {
       return { kind: "not_rendered", reason: "channel_not_rendered_here" };
     }
     const kind = BUILTIN_NOTICE_KINDS[dispatch.templateId];
-    const language = noticeLanguageOf(dispatch.locale) ?? "en";
-    let sender = NO_SENDER_IDENTITY;
-    if (opts.senderIdentity !== undefined) {
-      try {
-        sender = await opts.senderIdentity(dispatch.tenantId);
-      } catch {
-        sender = NO_SENDER_IDENTITY;
-      }
-    }
+    // The recipient's own language first (ADR-0572), then the tenant's the dispatch was recorded in,
+    // then English: a person who chose a language reads it whichever company the notice is from.
+    const language = recipientLanguage(recipient, dispatch.locale);
+    const sender = await senderFor(dispatch);
     if (kind.reader.kind === "applicant") {
       return applicantContent(opts.applicant, dispatch, kind.reader, kind, language, sender);
     }
@@ -891,18 +938,44 @@ export function builtinNoticeContent(
     // A correlation id this build cannot read is sent as the provider's identifier-only notice, as
     // the inbox shows such a notice by its template name rather than guessing at it.
     if (text === null) return { kind: "not_rendered", reason: "template_unreadable" };
+    const unsubscribeUrl =
+      dispatch.channel === "email" && recipient?.userId !== undefined && recipient.userId !== null && opts.unsubscribeLink !== undefined
+        ? safeLink(() =>
+            opts.unsubscribeLink?.({
+              tenantId: dispatch.tenantId,
+              userId: recipient.userId ?? "",
+              category: dispatch.category,
+              channel: dispatch.channel,
+            }) ?? null,
+          )
+        : null;
     const input: NoticeMessageInput = {
       text,
       language,
       category: dispatch.category,
       consoleUrl: opts.consoleUrl,
       sender,
+      unsubscribeUrl,
     };
     return {
       kind: "rendered",
       content: dispatch.channel === "email" ? composeNoticeEmail(input) : composeNoticeSms(input),
     };
   };
+}
+
+/** A link that cannot be built costs the link, never the message. */
+function safeLink(build: () => string | null): string | null {
+  try {
+    return build();
+  } catch {
+    return null;
+  }
+}
+
+/** The language a notice is written in for one recipient: theirs, then the dispatch's, then English. */
+export function recipientLanguage(recipient: ContentRecipient | undefined, dispatchLocale: string): BuiltinNoticeLanguage {
+  return noticeLanguageOf(recipient?.locale) ?? noticeLanguageOf(dispatchLocale) ?? "en";
 }
 
 /**
@@ -942,10 +1015,10 @@ async function applicantContent(
 
 /** The built-in notices first, then whatever source rendered everything else before. */
 export function builtinFirst(
-  builtin: (dispatch: NotificationDispatch) => Promise<DispatchContentResolution | null>,
+  builtin: (dispatch: NotificationDispatch, recipient?: ContentRecipient) => Promise<DispatchContentResolution | null>,
   fallback: DispatchContentSource,
 ): DispatchContentSource {
-  return async (dispatch) => (await builtin(dispatch)) ?? fallback(dispatch);
+  return async (dispatch, recipient) => (await builtin(dispatch, recipient)) ?? fallback(dispatch, recipient);
 }
 
 /**

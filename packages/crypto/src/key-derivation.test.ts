@@ -8,6 +8,10 @@ import {
   ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO,
   CAREERS_CONSENT_WITHDRAWAL_DERIVATION_INFO,
   deriveCareersConsentWithdrawalKey,
+  NOTIFICATION_UNSUBSCRIBE_DERIVATION_INFO,
+  PHONE_VERIFICATION_DERIVATION_INFO,
+  deriveNotificationUnsubscribeKey,
+  derivePhoneVerificationKey,
   SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO,
   deriveSubjectAccessIdentifierKey,
   COLUMN_KEY_BYTES,
@@ -1039,5 +1043,58 @@ describe("deriveCareersConsentWithdrawalKey (ADR-0570)", () => {
   it("refuses a weak pepper and an empty tenant", () => {
     expect(() => deriveCareersConsentWithdrawalKey(new TextEncoder().encode("short"), TENANT_A)).toThrow(ColumnSecretRefused);
     expect(() => deriveCareersConsentWithdrawalKey(PEPPER, "")).toThrow();
+  });
+});
+
+describe("notification unsubscribe and phone verification keys (ADR-0572)", () => {
+  const PEPPER = parseCredentialPepper("pepper-for-unsubscribe-and-codes-0123456789abcdef");
+  const USER_A = "01890a5d-ac96-774b-bcce-b302099a8057";
+  const USER_B = "01890a5d-ac96-774b-bcce-b302099a8058";
+
+  it("pins both info strings, distinct from every other label over the pepper", () => {
+    expect(NOTIFICATION_UNSUBSCRIBE_DERIVATION_INFO).toBe("crossengin.notification.unsubscribe.v1");
+    expect(PHONE_VERIFICATION_DERIVATION_INFO).toBe("crossengin.phone-verification.v1");
+    expect(
+      new Set([
+        NOTIFICATION_UNSUBSCRIBE_DERIVATION_INFO,
+        PHONE_VERIFICATION_DERIVATION_INFO,
+        CAREERS_CONSENT_WITHDRAWAL_DERIVATION_INFO,
+        SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO,
+        ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO,
+      ]).size,
+    ).toBe(5);
+  });
+
+  it("derives the unsubscribe key as HKDF-SHA256 over the pepper, platform-salted, computed independently", () => {
+    const expected = new Uint8Array(
+      hkdfSync(
+        "sha256",
+        PEPPER,
+        new TextEncoder().encode(PLATFORM_COLUMN_KEY_SCOPE),
+        new TextEncoder().encode(NOTIFICATION_UNSUBSCRIBE_DERIVATION_INFO),
+        AEAD_KEY_BYTES,
+      ),
+    );
+    expect(deriveNotificationUnsubscribeKey(PEPPER)).toEqual(expected);
+  });
+
+  it("derives the phone key salted by the person, and apart from the careers key", () => {
+    const expected = new Uint8Array(
+      hkdfSync(
+        "sha256",
+        PEPPER,
+        new TextEncoder().encode(USER_A),
+        new TextEncoder().encode(PHONE_VERIFICATION_DERIVATION_INFO),
+        AEAD_KEY_BYTES,
+      ),
+    );
+    expect(derivePhoneVerificationKey(PEPPER, USER_A)).toEqual(expected);
+    expect(derivePhoneVerificationKey(PEPPER, USER_A)).not.toEqual(derivePhoneVerificationKey(PEPPER, USER_B));
+    expect(derivePhoneVerificationKey(PEPPER, USER_A)).not.toEqual(deriveCareersConsentWithdrawalKey(PEPPER, USER_A));
+  });
+
+  it("refuses a weak pepper and an empty person", () => {
+    expect(() => deriveNotificationUnsubscribeKey(new TextEncoder().encode("short"))).toThrow(ColumnSecretRefused);
+    expect(() => derivePhoneVerificationKey(PEPPER, "")).toThrow();
   });
 });

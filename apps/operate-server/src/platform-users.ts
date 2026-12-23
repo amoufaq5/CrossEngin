@@ -720,6 +720,37 @@ export class PostgresUserStore {
     return row === undefined ? null : this.rowToUser(row);
   }
 
+  /**
+   * The language this person reads their emails and texts in (ADR-0572): the stored tag, `null` when
+   * they never chose one, or `undefined` when no such user exists. Read alone rather than added to
+   * `USER_COLUMNS`, which feeds a `.strict()` record and every registry response — the column is the
+   * person's own setting and has no business in an operator's user listing.
+   */
+  async preferredLocaleOf(id: string): Promise<string | null | undefined> {
+    const result = await this.conn.query<Record<string, unknown>>(
+      `SELECT preferred_locale FROM ${this.users} WHERE id = $1::uuid`,
+      [id],
+    );
+    const row = result.rows[0];
+    if (row === undefined) return undefined;
+    const locale = row["preferred_locale"];
+    return typeof locale === "string" && locale.length > 0 ? locale : null;
+  }
+
+  /**
+   * Stores (or, with `null`, clears) this person's language, for an active user only. Answers whether
+   * a row was written. Unconditional otherwise: a language is not a destination and not consent, so a
+   * stale tab writing its own choice back costs a re-choice and nothing more.
+   */
+  async setPreferredLocale(id: string, preferredLocale: string | null): Promise<boolean> {
+    const result = await this.conn.query<Record<string, unknown>>(
+      `UPDATE ${this.users} SET preferred_locale = $2::text, updated_at = now()` +
+        ` WHERE id = $1::uuid AND status = 'active' RETURNING id`,
+      [id, preferredLocale],
+    );
+    return result.rows.length > 0;
+  }
+
   async counts(): Promise<UserStatusCounts> {
     const result = await this.conn.query<Record<string, unknown>>(
       `SELECT status, COUNT(*)::int AS count FROM ${this.users} GROUP BY status`,

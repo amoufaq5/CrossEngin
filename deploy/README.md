@@ -2553,6 +2553,18 @@ only for a channel this deployment can send on — a registered sender (the SES 
 The `[notify]` boot line says, per channel, which of these write on it, and the `[careers]` line
 says whether applicant emails can be sent on this deployment at all.
 
+One more text message is not a notification at all: setting a phone number under **Account →
+Notification settings** sends a six-digit code to confirm a phone number (ADR-0572), straight
+through the Twilio sender and never through the notification ledger. A number is texted nothing
+else until that code is typed back — notices go only to a **confirmed** number — and a number on
+record before this release is unconfirmed until its holder confirms it, so an SMS copy of a notice
+reaches nobody until then. Confirming needs both the Twilio block below and `--credential-login`
+(the code is hashed under the credential pepper); the `[preferences]` boot line says which is
+missing when a number cannot be confirmed. Each person's emails and texts are also written in the
+language they chose in the console (the workspace's language when they chose none), and a notice
+email's `List-Unsubscribe` is an RFC 8058 one-click link for that person and that kind of notice
+when `--console-url` and `--credential-login` are both set — the `[unsubscribe]` boot line says so.
+
 This section used to promise the opposite twice: it showed an email-and-SMS channel line as the
 check to run after configuring the providers, and it said an email or SMS dispatch made before a
 channel was configured is retried until one is, so "configuring a channel later delivers the

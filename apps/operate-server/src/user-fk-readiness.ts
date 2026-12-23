@@ -93,6 +93,7 @@ export const LIVE_USER_FK_WRITERS: readonly string[] = Object.freeze([
   "notification_read_states",
   "notification_read_watermarks",
   "tenant_oidc_subjects",
+  "user_phone_verifications",
   "user_tenant_membership",
 ]);
 

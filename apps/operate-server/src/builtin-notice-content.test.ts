@@ -24,7 +24,9 @@ import {
   escapeHtml,
   isBuiltinNoticeTemplate,
   noticeLanguageOf,
+  recipientLanguage,
   senderIdentityFrom,
+  unsubscribeHeaders,
   type BuiltinNoticeLanguage,
 } from "./builtin-notice-content.js";
 import type { DispatchInput } from "./notification-store.js";
@@ -328,6 +330,58 @@ describe("builtinNoticeContent", () => {
     const d = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { channel: "email" });
     const r = await failing(d);
     expect(r?.kind === "rendered" ? r.content.sender : undefined).toEqual(NO_SENDER_IDENTITY);
+  });
+});
+
+describe("per recipient (ADR-0572)", () => {
+  const links: Array<{ userId: string; category: string }> = [];
+  const source = builtinNoticeContent({
+    consoleUrl: CONSOLE,
+    jobName: ctx.jobName,
+    unsubscribeLink: (t) => {
+      links.push({ userId: t.userId, category: t.category });
+      return `${CONSOLE}/api/unsubscribe?t=1.token-for-${t.userId}`;
+    },
+  });
+
+  it("writes in the recipient's own language before the dispatch's", async () => {
+    const d = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { channel: "sms", locale: "en" });
+    const ar = await source(d, { userId: USER, locale: "ar" });
+    expect(ar?.kind === "rendered" ? ar.content.body : "").toContain("ورد ذكرك في رسالة مباشرة");
+    const none = await source(d, { userId: USER, locale: null });
+    expect(none?.kind === "rendered" ? none.content.body : "").not.toMatch(/[\u0600-\u06FF]/);
+    expect(recipientLanguage({ userId: USER, locale: "fr" }, "ar")).toBe("ar");
+    expect(recipientLanguage(undefined, "xx")).toBe("en");
+  });
+
+  it("carries the recipient's own RFC 8058 one-click link, and the settings page only in the body", async () => {
+    const d = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { channel: "email" });
+    const r = await source(d, { userId: USER, locale: null });
+    if (r?.kind !== "rendered") throw new Error("not rendered");
+    expect(r.content.headers).toEqual([
+      { name: "List-Unsubscribe", value: `<${CONSOLE}/api/unsubscribe?t=1.token-for-${USER}>` },
+      { name: "List-Unsubscribe-Post", value: "List-Unsubscribe=One-Click" },
+    ]);
+    expect(r.content.body).toContain(`${CONSOLE}/account/notifications`);
+    expect(links.at(-1)).toEqual({ userId: USER, category: d.category });
+  });
+
+  it("keeps the settings-page header for a recipient who is not a person, and makes no link for a text", async () => {
+    const before = links.length;
+    const d = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { channel: "email" });
+    const r = await source(d, { userId: null, locale: null });
+    expect(r?.kind === "rendered" ? r.content.headers : undefined).toEqual([
+      { name: "List-Unsubscribe", value: `<${CONSOLE}/account/notifications>` },
+    ]);
+    await source(asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { channel: "sms" }), { userId: USER, locale: null });
+    expect(links.length).toBe(before);
+  });
+
+  it("names only an https link in the header, never a plain-http one", () => {
+    expect(unsubscribeHeaders("http://insecure.test/x", `${CONSOLE}/account/notifications`)).toEqual({
+      headers: [{ name: "List-Unsubscribe", value: `<${CONSOLE}/account/notifications>` }],
+    });
+    expect(unsubscribeHeaders(null, null)).toEqual({});
   });
 });
 

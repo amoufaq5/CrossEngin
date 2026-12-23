@@ -497,6 +497,19 @@ export const META_USERS: TableDefinition = {
       default: "0",
       check: "session_epoch >= 0",
     },
+    {
+      // The language this person reads their emails and texts in (ADR-0572), set from the console
+      // when they change its language. A person and not a membership: one person reads one language
+      // whichever company a notice is from, which is why it sits here and not on a tenant row.
+      // Nullable, and null means *never chosen* — the notice then goes out in the tenant's language,
+      // as every notice did before this column — which is not the same fact as having chosen the
+      // tenant's language. A BCP 47 shape and not a value set, so this needs no
+      // `pg-value-set-domains.ts` declaration; the route admits only the languages a notice is
+      // written in, and a tag this build does not write reads as English at send time.
+      name: "preferred_locale",
+      type: "TEXT",
+      check: "preferred_locale IS NULL OR preferred_locale ~ '^[a-z]{2,3}(-[A-Za-z0-9]{1,8}){0,3}$'",
+    },
   ],
   primaryKey: ["id"],
   indexes: [{ name: "idx_users_status", columns: ["status"] }],
@@ -14381,6 +14394,79 @@ export const META_CHAT_MESSAGES: TableDefinition = {
 
 // ── Team chat ── end ─────────────────────────────────────────────────────────────────────────────────
 
+
+
+/**
+ * A person's phone-number confirmation (ADR-0572): the code a text carried, how often it has been
+ * tried and sent, and whether the number on `meta.users` was confirmed.
+ *
+ * `meta.users.phone_e164` was usable for SMS the moment anybody typed it (ADR-0569), so a mistyped
+ * number received that person's texts, security alerts included. A number is now addressed by SMS
+ * and voice only while this row says it was confirmed **and** names the same number — so changing
+ * the number, by any writer, unconfirms it with no second write to remember, and an operator's
+ * provisioning (which writes the column directly) is unconfirmed until the person confirms it.
+ *
+ * One row per person, keyed by the person, because a pending code is for the number they hold now;
+ * a new code replaces the old. No `tenant_id` and so no RLS, like `meta.users` itself (ADR-0358): a
+ * phone number and its confirmation belong to the person and not to any one company. The code is
+ * never stored: `code_hash` is `<pepper version>.<HMAC-SHA256 hex>` under a key derived from the
+ * credential pepper and the person (`derivePhoneVerificationKey`), over the number as well as the
+ * code, so a code sent to one number cannot confirm another.
+ */
+export const META_USER_PHONE_VERIFICATIONS: TableDefinition = {
+  schema: "meta",
+  name: "user_phone_verifications",
+  columns: [
+    // The person's own state, so it goes when they do (ADR-0335's owned-row case).
+    { name: "user_id", type: "UUID", notNull: true, references: USER_OWNED_FK },
+    {
+      // The number the code was sent to, or the number that was confirmed.
+      name: "phone_e164",
+      type: "TEXT",
+      notNull: true,
+      check: "phone_e164 ~ '^\\+[1-9][0-9]{6,14}$'",
+    },
+    {
+      name: "code_hash",
+      type: "TEXT",
+      check: "code_hash ~ '^[1-9][0-9]{0,5}\\.[0-9a-f]{64}$'",
+    },
+    { name: "code_expires_at", type: "TIMESTAMPTZ", check: instantRangeCheck("code_expires_at") },
+    {
+      // Wrong codes against the pending one. Advanced in one UPDATE, so a race cannot admit an extra
+      // guess (`credential_failed_attempts`' reasoning, ADR-0358).
+      name: "failed_attempts",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "failed_attempts >= 0",
+    },
+    { name: "last_sent_at", type: "TIMESTAMPTZ", check: instantRangeCheck("last_sent_at") },
+    {
+      // Codes sent since `send_window_started_at`: the daily ceiling a re-send is held to, so a held
+      // session cannot turn this route into a way of texting somebody without limit.
+      name: "sends_in_window",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "sends_in_window >= 0",
+    },
+    { name: "send_window_started_at", type: "TIMESTAMPTZ", check: instantRangeCheck("send_window_started_at") },
+    { name: "confirmed_at", type: "TIMESTAMPTZ", check: instantRangeCheck("confirmed_at") },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["user_id"],
+  constraints: [
+    {
+      // A pending code has an expiry and a confirmed row has neither: confirming clears the code.
+      kind: "check",
+      name: "user_phone_verifications_code_pairing_check",
+      expression:
+        "(code_hash IS NULL AND code_expires_at IS NULL) OR (code_hash IS NOT NULL AND code_expires_at IS NOT NULL AND confirmed_at IS NULL)",
+    },
+  ],
+};
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -14543,6 +14629,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_CHAT_CHANNELS,
   META_CHAT_MEMBERS,
   META_CHAT_MESSAGES,
+  META_USER_PHONE_VERIFICATIONS,
 ];
 
 /**

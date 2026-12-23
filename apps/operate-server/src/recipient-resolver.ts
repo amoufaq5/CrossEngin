@@ -26,8 +26,18 @@ import { addressFor } from "./delivery-drain.js";
 export interface ResolvedRecipient {
   readonly userId: string;
   readonly email: string;
-  /** `meta.users.phone_e164`; `null` is a user with no phone on record, who no SMS or call can reach. */
+  /**
+   * `meta.users.phone_e164` **once confirmed** (ADR-0572); `null` is a user with no number on record,
+   * or with one nobody has confirmed — either way no SMS or call can reach them, because a typed
+   * number is not a destination until a code sent to it has come back.
+   */
   readonly phoneE164: string | null;
+  /**
+   * The language this person chose for their emails and texts (`meta.users.preferred_locale`), or
+   * null when they never chose one and a notice goes out in the tenant's language. Optional, so a
+   * recipient no person stands behind (an applicant) carries none.
+   */
+  readonly locale?: string | null;
   readonly displayName: string | null;
   readonly primaryRole: string;
   readonly secondaryRoles: readonly string[];
@@ -70,10 +80,18 @@ const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0
 
 const EPOCH_ISO = "1970-01-01T00:00:00.000Z";
 
+/**
+ * A member's columns, with the number's confirmation read beside it (ADR-0572): the verification row
+ * is the person's (no tenant, no RLS), so the outer join narrows nothing, and the number counts as a
+ * destination only where `confirmedPhoneOf` finds the row confirmed *for that number*.
+ */
 const RECIPIENT_COLUMNS =
-  "m.user_id, u.email, u.phone_e164, u.display_name, m.primary_role, m.secondary_roles";
+  "m.user_id, u.email, u.phone_e164, u.display_name, u.preferred_locale, m.primary_role, m.secondary_roles," +
+  " pv.phone_e164 AS confirmed_phone_e164, pv.confirmed_at AS phone_confirmed_at";
 
-const IDENTITY_COLUMNS = "m.user_id, u.email, u.phone_e164, u.display_name";
+const IDENTITY_COLUMNS =
+  "m.user_id, u.email, u.phone_e164, u.display_name," +
+  " pv.phone_e164 AS confirmed_phone_e164, pv.confirmed_at AS phone_confirmed_at";
 
 const PREFERENCE_COLUMNS = "user_id, category, channel, opted_in, source, updated_at";
 
@@ -131,6 +149,21 @@ function phoneOf(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
+/**
+ * The member's number when a code sent to that very number was confirmed, else null — the SQL face of
+ * `phoneConfirmed` in `phone-verification.ts`. A number changed since its confirmation compares
+ * unequal and is unconfirmed with no second write anywhere.
+ */
+export function confirmedPhoneOf(row: Record<string, unknown>): string | null {
+  const phone = phoneOf(row["phone_e164"]);
+  if (phone === null || row["phone_confirmed_at"] == null) return null;
+  return phoneOf(row["confirmed_phone_e164"]) === phone ? phone : null;
+}
+
+function localeOf(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
 function rowToRecipient(row: Record<string, unknown>): ResolvedRecipient | null {
   const userId = row["user_id"];
   const email = row["email"];
@@ -141,7 +174,8 @@ function rowToRecipient(row: Record<string, unknown>): ResolvedRecipient | null 
   return {
     userId,
     email,
-    phoneE164: phoneOf(row["phone_e164"]),
+    phoneE164: confirmedPhoneOf(row),
+    locale: localeOf(row["preferred_locale"]),
     displayName: typeof displayName === "string" ? displayName : null,
     primaryRole: typeof primaryRole === "string" ? primaryRole : "",
     secondaryRoles: toStringArray(row["secondary_roles"]),
@@ -182,7 +216,7 @@ function rowToIdentity(row: Record<string, unknown>): RecipientIdentity | null {
   if (typeof userId !== "string" || !UUID_RE.test(userId)) return null;
   if (typeof email !== "string" || email.length === 0) return null;
   const displayName = row["display_name"];
-  const phoneE164 = phoneOf(row["phone_e164"]);
+  const phoneE164 = confirmedPhoneOf(row);
   return {
     userId,
     email,
@@ -260,6 +294,10 @@ export class PostgresRecipientResolver {
     return `${this.schema}.users`;
   }
 
+  private get phoneVerificationsTable(): string {
+    return `${this.schema}.user_phone_verifications`;
+  }
+
   private get preferencesTable(): string {
     return `${this.schema}.notification_preferences`;
   }
@@ -317,6 +355,7 @@ export class PostgresRecipientResolver {
     const sql =
       `SELECT ${RECIPIENT_COLUMNS} FROM ${this.membershipTable} m` +
       ` JOIN ${this.usersTable} u ON u.id = m.user_id` +
+      ` LEFT JOIN ${this.phoneVerificationsTable} pv ON pv.user_id = u.id` +
       ` WHERE ${conditions.join(" AND ")}` +
       " ORDER BY u.email, m.user_id";
     return { sql, params };
@@ -388,6 +427,7 @@ export class PostgresRecipientResolver {
     return (
       `SELECT ${IDENTITY_COLUMNS} FROM ${this.membershipTable} m` +
       ` JOIN ${this.usersTable} u ON u.id = m.user_id` +
+      ` LEFT JOIN ${this.phoneVerificationsTable} pv ON pv.user_id = u.id` +
       " WHERE m.tenant_id = $1 AND m.status = 'active' AND u.status = 'active'" +
       " AND m.user_id = ANY($2::uuid[])" +
       " ORDER BY u.email, m.user_id"

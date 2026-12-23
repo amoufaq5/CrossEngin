@@ -8,6 +8,7 @@ import {
   DEFAULT_ADMIN_ROLES,
   PostgresRecipientResolver,
   addressHashesFor,
+  confirmedPhoneOf,
 } from "./recipient-resolver.js";
 
 const TENANT_A = "00000000-0000-4000-8000-000000000001";
@@ -37,7 +38,10 @@ function projectColumns(sql: string, row: Record<string, unknown>): Record<strin
   const columns = sql
     .slice("SELECT ".length, sql.indexOf(" FROM "))
     .split(",")
-    .map((c) => c.trim().replace(/^[a-z]\./, ""));
+    .map((c) => {
+      const alias = / AS ([a-z0-9_]+)$/.exec(c.trim());
+      return alias !== null ? (alias[1] ?? "") : c.trim().replace(/^[a-z]+\./, "");
+    });
   const projected: Record<string, unknown> = {};
   for (const column of columns) projected[column] = row[column];
   return projected;
@@ -50,6 +54,7 @@ interface FakeDb {
   readonly memberships: Record<string, unknown>[];
   readonly preferences: Record<string, unknown>[];
   readonly suppressions: Record<string, unknown>[];
+  readonly verifications: Record<string, unknown>[];
 }
 
 /**
@@ -66,6 +71,7 @@ function fakeRecipientDb(): FakeDb {
   const memberships: Record<string, unknown>[] = [];
   const preferences: Record<string, unknown>[] = [];
   const suppressions: Record<string, unknown>[] = [];
+  const verifications: Record<string, unknown>[] = [];
   let currentTenant: string | null = null;
 
   const run = async (
@@ -113,7 +119,17 @@ function fakeRecipientDb(): FakeDb {
         }
         const user = users.find((u) => u["id"] === m["user_id"]);
         if (user === undefined || user["status"] !== "active") continue;
-        joined.push({ ...m, email: user["email"], display_name: user["display_name"] });
+        // The outer join on the person's number confirmation (ADR-0572).
+        const v = sql.includes("LEFT JOIN") ? verifications.find((r) => r["user_id"] === m["user_id"]) : undefined;
+        joined.push({
+          ...m,
+          email: user["email"],
+          display_name: user["display_name"],
+          phone_e164: user["phone_e164"] ?? null,
+          preferred_locale: user["preferred_locale"] ?? null,
+          confirmed_phone_e164: v?.["phone_e164"] ?? null,
+          phone_confirmed_at: v?.["confirmed_at"] ?? null,
+        });
       }
       const matched = joined
         .sort((a, b) => {
@@ -172,7 +188,7 @@ function fakeRecipientDb(): FakeDb {
       fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
-  return { conn, captured, users, memberships, preferences, suppressions };
+  return { conn, captured, users, memberships, preferences, suppressions, verifications };
 }
 
 function seedDirectory(db: FakeDb): void {
@@ -1108,5 +1124,41 @@ describe("recipient-resolver — an applicant (ADR-0571)", () => {
     expect(await resolver.resolveAudience(TENANT_B, audience)).toEqual([]);
     expect(asked).toBe(0);
     await expect(resolver.resolveAudience(TENANT_A, audience)).rejects.toThrow(/store down/);
+  });
+});
+
+describe("recipient-resolver — a confirmed number and a chosen language (ADR-0572)", () => {
+  it("addresses SMS only to a number whose code came back, and only that very number", async () => {
+    const db = fakeRecipientDb();
+    seedDirectory(db);
+    const resolver = new PostgresRecipientResolver(db.conn);
+    const read = async (): Promise<string | null> =>
+      (await resolver.resolveAudience(TENANT_A, { kind: "specific_user", userId: ADMIN }))[0]?.phoneE164 ?? null;
+    // ADMIN holds +15550100 and has never confirmed it.
+    expect(await read()).toBeNull();
+    db.verifications.push({ user_id: ADMIN, phone_e164: "+15550199", confirmed_at: "2026-08-01T00:00:00.000Z" });
+    expect(await read()).toBeNull();
+    db.verifications[0] = { user_id: ADMIN, phone_e164: "+15550100", confirmed_at: "2026-08-01T00:00:00.000Z" };
+    expect(await read()).toBe("+15550100");
+    expect(db.captured.some((c) => c.sql.includes("LEFT JOIN meta.user_phone_verifications pv ON pv.user_id = u.id"))).toBe(true);
+  });
+
+  it("carries the person's chosen language, null when they chose none", async () => {
+    const db = fakeRecipientDb();
+    seedDirectory(db);
+    const admin = db.users.find((u) => u["id"] === ADMIN);
+    if (admin !== undefined) admin["preferred_locale"] = "ar";
+    const resolver = new PostgresRecipientResolver(db.conn);
+    const [a] = await resolver.resolveAudience(TENANT_A, { kind: "specific_user", userId: ADMIN });
+    const [v] = await resolver.resolveAudience(TENANT_A, { kind: "specific_user", userId: VIEWER });
+    expect(a?.locale).toBe("ar");
+    expect(v?.locale).toBeNull();
+  });
+
+  it("states the confirmation rule once, over the row", () => {
+    expect(confirmedPhoneOf({ phone_e164: "+1555", confirmed_phone_e164: "+1555", phone_confirmed_at: "x" })).toBe("+1555");
+    expect(confirmedPhoneOf({ phone_e164: "+1555", confirmed_phone_e164: "+1555", phone_confirmed_at: null })).toBeNull();
+    expect(confirmedPhoneOf({ phone_e164: "+1555", confirmed_phone_e164: "+1666", phone_confirmed_at: "x" })).toBeNull();
+    expect(confirmedPhoneOf({ phone_e164: null, confirmed_phone_e164: null, phone_confirmed_at: "x" })).toBeNull();
   });
 });

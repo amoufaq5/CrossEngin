@@ -26,7 +26,7 @@ export function DisplayPreferences(): ReactElement {
             className="field"
             value={locale}
             onChange={(e) => {
-              if (isLocale(e.target.value)) chooseLocale(e.target.value);
+              if (isLocale(e.target.value)) void chooseLocale(e.target.value);
             }}
           >
             {LOCALES.map((l) => (

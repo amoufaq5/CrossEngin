@@ -5,7 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 
 import { RefusalNotice } from "@/components/RefusalNotice";
 import { Topbar } from "@/components/Topbar";
-import { backArrow, tr, type MessageKey } from "@/lib/i18n";
+import { backArrow, tr, uiIntlTag, type MessageKey } from "@/lib/i18n";
+import { LOCALE_INFO, LOCALES, isLocale } from "@/lib/i18n/locale";
 import {
   SETTINGS_CATEGORIES,
   SETTINGS_CHANNELS,
@@ -13,11 +14,17 @@ import {
   cellOf,
   channelConfigured,
   clearPreference,
+  confirmPhone,
   expectationOf,
+  getOwnLanguage,
   getOwnPhone,
   getPreferenceGrid,
+  sendPhoneCode,
+  setOwnLanguage,
   setOwnPhone,
   setPreference,
+  type CodeSend,
+  type OwnPhone,
   type PreferenceGrid,
   type ResolvedPreference,
   type SettingsCategory,
@@ -71,8 +78,37 @@ type Load =
 
 type Phone =
   | { readonly kind: "loading" }
-  | { readonly kind: "loaded"; readonly phoneE164: string | null }
+  | { readonly kind: "loaded"; readonly own: OwnPhone }
   | { readonly kind: "failed"; readonly err: unknown };
+
+type Language =
+  | { readonly kind: "loading" }
+  | { readonly kind: "loaded"; readonly locale: string | null }
+  | { readonly kind: "failed"; readonly err: unknown };
+
+/** A code's expiry as a time of day in the console's language. */
+function timeOf(iso: string): string {
+  return new Date(iso).toLocaleTimeString(uiIntlTag(), { hour: "2-digit", minute: "2-digit" });
+}
+
+/** What the page says after a number was saved, from what sending its code came to (ADR-0572). */
+function codeSendNotice(code: CodeSend | undefined): string {
+  if (code === undefined) return tr("notificationSettings.phoneSaved");
+  switch (code.state) {
+    case "sent":
+      return tr("notificationSettings.phoneCodeSent", { time: timeOf(code.expiresAt) });
+    case "rate_limited":
+      return tr("notificationSettings.phoneCodeRateLimited");
+    case "already_confirmed":
+      return tr("notificationSettings.phoneConfirmed");
+    case "not_available":
+      return code.reason === "sms_not_configured"
+        ? tr("notificationSettings.phoneSmsNotConfigured")
+        : tr("notificationSettings.phoneVerificationUnavailable");
+    case "send_failed":
+      return tr("notificationSettings.phoneCodeNotSentYet");
+  }
+}
 
 interface Failure {
   readonly err: unknown;
@@ -94,6 +130,12 @@ export default function NotificationSettingsPage() {
   const [phoneBusy, setPhoneBusy] = useState(false);
   const [phoneFailure, setPhoneFailure] = useState<Failure | null>(null);
   const [phoneNotice, setPhoneNotice] = useState<string | null>(null);
+  const [codeInput, setCodeInput] = useState("");
+
+  const [language, setLanguage] = useState<Language>({ kind: "loading" });
+  const [languageBusy, setLanguageBusy] = useState(false);
+  const [languageFailure, setLanguageFailure] = useState<Failure | null>(null);
+  const [languageNotice, setLanguageNotice] = useState<string | null>(null);
 
   const reloadGrid = useCallback(async (): Promise<void> => {
     try {
@@ -105,18 +147,75 @@ export default function NotificationSettingsPage() {
 
   const reloadPhone = useCallback(async (): Promise<void> => {
     try {
-      const { phoneE164 } = await getOwnPhone();
-      setPhone({ kind: "loaded", phoneE164 });
-      setPhoneInput(phoneE164 ?? "");
+      const own = await getOwnPhone();
+      setPhone({ kind: "loaded", own });
+      setPhoneInput(own.phoneE164 ?? "");
     } catch (err) {
       setPhone({ kind: "failed", err });
+    }
+  }, []);
+
+  const reloadLanguage = useCallback(async (): Promise<void> => {
+    try {
+      const { locale } = await getOwnLanguage();
+      setLanguage({ kind: "loaded", locale });
+    } catch (err) {
+      setLanguage({ kind: "failed", err });
     }
   }, []);
 
   useEffect(() => {
     void reloadGrid();
     void reloadPhone();
-  }, [reloadGrid, reloadPhone]);
+    void reloadLanguage();
+  }, [reloadGrid, reloadPhone, reloadLanguage]);
+
+  async function saveLanguage(next: string | null): Promise<void> {
+    setLanguageBusy(true);
+    setLanguageFailure(null);
+    setLanguageNotice(null);
+    try {
+      const { locale } = await setOwnLanguage(next);
+      setLanguage({ kind: "loaded", locale });
+      setLanguageNotice(tr("notificationSettings.languageSaved"));
+    } catch (err) {
+      setLanguageFailure({ err, operation: "PUT /v1/account/language" });
+    } finally {
+      setLanguageBusy(false);
+    }
+  }
+
+  async function resendCode(): Promise<void> {
+    setPhoneBusy(true);
+    setPhoneFailure(null);
+    setPhoneNotice(null);
+    try {
+      await sendPhoneCode();
+      setPhoneNotice(tr("notificationSettings.phoneCodeResent"));
+    } catch (err) {
+      setPhoneFailure({ err, operation: "POST /v1/account/phone/code" });
+    } finally {
+      await reloadPhone();
+      setPhoneBusy(false);
+    }
+  }
+
+  async function submitCode(): Promise<void> {
+    setPhoneBusy(true);
+    setPhoneFailure(null);
+    setPhoneNotice(null);
+    try {
+      const own = await confirmPhone(codeInput.trim());
+      setPhone({ kind: "loaded", own });
+      setCodeInput("");
+      setPhoneNotice(tr("notificationSettings.phoneConfirmedNow"));
+    } catch (err) {
+      setPhoneFailure({ err, operation: "POST /v1/account/phone/confirmation" });
+      await reloadPhone();
+    } finally {
+      setPhoneBusy(false);
+    }
+  }
 
   async function toggle(category: SettingsCategory, channel: SettingsChannel, cell: ResolvedPreference): Promise<void> {
     setBusy(`${category}:${channel}`);
@@ -160,15 +259,16 @@ export default function NotificationSettingsPage() {
     setPhoneFailure(null);
     setPhoneNotice(null);
     try {
-      const result = await setOwnPhone(next, phone.phoneE164);
-      setPhone({ kind: "loaded", phoneE164: result.phoneE164 });
+      const result = await setOwnPhone(next, phone.own.phoneE164);
+      setPhone({ kind: "loaded", own: result });
       setPhoneInput(result.phoneE164 ?? "");
+      setCodeInput("");
       setPhoneNotice(
         result.outcome === "cleared"
           ? tr("notificationSettings.phoneRemoved")
           : result.outcome === "unchanged"
             ? tr("notificationSettings.phoneUnchanged")
-            : tr("notificationSettings.phoneSaved"),
+            : codeSendNotice(result.code),
       );
     } catch (err) {
       if (err instanceof ApiError && err.code === "phone_number_changed") {
@@ -187,7 +287,7 @@ export default function NotificationSettingsPage() {
   const channelsUnknown = grid !== null && grid.configuredChannels === null;
   const smsWanted =
     grid !== null && SETTINGS_CATEGORIES.some((category) => cellOf(grid, category, "sms")?.optedIn === true);
-  const noPhone = phone.kind === "loaded" && phone.phoneE164 === null;
+  const noPhone = phone.kind === "loaded" && phone.own.phoneE164 === null;
 
   return (
     <>
@@ -324,18 +424,77 @@ export default function NotificationSettingsPage() {
           {phone.kind === "loaded" && (
             <>
               <p className="mt-3 text-sm text-ink">
-                {phone.phoneE164 === null ? (
+                {phone.own.phoneE164 === null ? (
                   <span className="text-ink-muted">{tr("notificationSettings.phoneNone")}</span>
                 ) : (
-                  <span dir="ltr">{tr("notificationSettings.phoneCurrent", { phone: phone.phoneE164 })}</span>
+                  <span dir="ltr">{tr("notificationSettings.phoneCurrent", { phone: phone.own.phoneE164 })}</span>
                 )}
               </p>
+              {phone.own.phoneE164 !== null && (
+                <p
+                  className={`mt-2 rounded-lg border px-4 py-2 text-xs ${
+                    phone.own.confirmed
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-amber-200 bg-amber-50 text-amber-800"
+                  }`}
+                >
+                  {phone.own.confirmed
+                    ? tr("notificationSettings.phoneConfirmed")
+                    : phone.own.verification === "sms_not_configured"
+                      ? tr("notificationSettings.phoneSmsNotConfigured")
+                      : phone.own.verification === "unavailable"
+                        ? tr("notificationSettings.phoneVerificationUnavailable")
+                        : tr("notificationSettings.phoneNotConfirmed")}
+                </p>
+              )}
               {phoneNotice && (
                 <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">{phoneNotice}</p>
               )}
               {phoneFailure && (
                 <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
                   <RefusalNotice error={phoneFailure.err} operation={phoneFailure.operation} />
+                </div>
+              )}
+              {phone.own.phoneE164 !== null &&
+                !phone.own.confirmed &&
+                (phone.own.verification === "available" || phone.own.pendingCode !== null) && (
+                <div className="mt-4 max-w-md rounded-lg border border-line px-4 py-3">
+                  {phone.own.pendingCode !== null && (
+                    <p className="text-xs text-ink-muted">
+                      {tr("notificationSettings.phoneCodeWaiting", {
+                        time: timeOf(phone.own.pendingCode.expiresAt),
+                        attempts: phone.own.pendingCode.attemptsLeft,
+                      })}
+                    </p>
+                  )}
+                  <label className="label mt-2" htmlFor="phone-code">{tr("notificationSettings.phoneCodeLabel")}</label>
+                  <input
+                    id="phone-code"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    dir="ltr"
+                    className="field"
+                    maxLength={9}
+                    value={codeInput}
+                    onChange={(e) => setCodeInput(e.target.value)}
+                    disabled={phoneBusy}
+                  />
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    <button
+                      onClick={() => void submitCode()}
+                      disabled={phoneBusy || codeInput.trim() === ""}
+                      className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
+                    >
+                      {tr("notificationSettings.phoneCodeConfirm")}
+                    </button>
+                    <button
+                      onClick={() => void resendCode()}
+                      disabled={phoneBusy || phone.own.verification !== "available"}
+                      className="rounded-lg border border-line px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface-soft disabled:opacity-60"
+                    >
+                      {tr("notificationSettings.phoneCodeResend")}
+                    </button>
+                  </div>
                 </div>
               )}
               <div className="mt-4 max-w-md">
@@ -361,7 +520,7 @@ export default function NotificationSettingsPage() {
                 >
                   {phoneBusy ? tr("notificationSettings.saving") : tr("notificationSettings.phoneSave")}
                 </button>
-                {phone.phoneE164 !== null && (
+                {phone.own.phoneE164 !== null && (
                   <button
                     onClick={() => void savePhone(null)}
                     disabled={phoneBusy}
@@ -373,6 +532,53 @@ export default function NotificationSettingsPage() {
               </div>
               <p className="mt-3 text-xs text-ink-faint">{tr("notificationSettings.phoneUnverified")}</p>
             </>
+          )}
+        </div>
+
+        <div className="mt-5 rounded-xl border border-line bg-white p-6">
+          <h2 className="text-sm font-bold tracking-tight text-ink">{tr("notificationSettings.languageTitle")}</h2>
+          <p className="mt-1 text-sm text-ink-muted">{tr("notificationSettings.languageIntro")}</p>
+          {language.kind === "loading" && <p className="mt-3 text-sm text-ink-muted">{tr("common.loading")}</p>}
+          {language.kind === "failed" &&
+            (isNoRoute(language.err) ? (
+              <p className="mt-3 rounded-lg border border-line bg-surface-soft px-4 py-3 text-sm text-ink-muted">
+                {tr("notificationSettings.notMounted")}
+              </p>
+            ) : (
+              <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+                <RefusalNotice
+                  error={language.err}
+                  fallback={tr("notificationSettings.languageLoadFailed")}
+                  operation="GET /v1/account/language"
+                />
+              </div>
+            ))}
+          {language.kind === "loaded" && (
+            <div className="mt-4 max-w-md">
+              <label className="label" htmlFor="own-language">{tr("notificationSettings.languageLabel")}</label>
+              <select
+                id="own-language"
+                className="field"
+                value={language.locale ?? ""}
+                disabled={languageBusy}
+                onChange={(e) => void saveLanguage(isLocale(e.target.value) ? e.target.value : null)}
+              >
+                <option value="">{tr("notificationSettings.languageWorkspace")}</option>
+                {LOCALES.map((code) => (
+                  <option key={code} value={code}>
+                    {LOCALE_INFO[code].nativeName}
+                  </option>
+                ))}
+              </select>
+              {languageNotice && (
+                <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">{languageNotice}</p>
+              )}
+              {languageFailure && (
+                <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+                  <RefusalNotice error={languageFailure.err} operation={languageFailure.operation} />
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>

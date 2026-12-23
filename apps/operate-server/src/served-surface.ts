@@ -7,6 +7,7 @@ import { AUTH_TOKEN_PATH } from "./auth-token-route.js";
 import { BOUNCE_WEBHOOK_PATH_PREFIX } from "./bounce-webhook-routes.js";
 import { CAREERS_PATH_PREFIX } from "./careers.js";
 import { HEALTH_PATHS } from "./health.js";
+import { UNSUBSCRIBE_PATH } from "./notification-unsubscribe.js";
 import { OIDC_CALLBACK_PATH, OIDC_START_PATH } from "./oidc-login-route.js";
 
 /**
@@ -32,6 +33,7 @@ export const OUT_OF_REGISTRY_SURFACE_KINDS = [
   "careers_listing",
   "careers_application",
   "careers_consent_withdrawal",
+  "notification_unsubscribe",
 ] as const;
 export type OutOfRegistrySurfaceKind = (typeof OUT_OF_REGISTRY_SURFACE_KINDS)[number];
 
@@ -223,6 +225,20 @@ export const OUT_OF_REGISTRY_SURFACES: Readonly<
       "is not an oracle for who has applied; only a valid link can reach the 503 for a workspace that " +
       "cannot be written. Not gated on the careers page being published.",
   },
+  notification_unsubscribe: {
+    methods: ["POST"],
+    path: UNSUBSCRIBE_PATH,
+    pathKind: "exact",
+    mountedBy: "--credential-login",
+    mountSymbol: "buildUnsubscribeInterceptor",
+    describable: true,
+    note:
+      "Public and unauthenticated (ADR-0572): RFC 8058 one-click unsubscribe. `?t=` carries the sealed " +
+      "token a notice email's List-Unsubscribe named and the body is `List-Unsubscribe=One-Click`; it " +
+      "opts that one person out of that one category on that one channel. Every parseable request " +
+      "answers one 200 — a valid token, a forged one, a category nobody may switch off — so it is not " +
+      "an oracle for who receives mail; only a valid token can reach the 503 for a refused write.",
+  },
 };
 
 /** Every out-of-registry surface the deployment mounted, as `(method, path)` pairs. */
@@ -324,8 +340,9 @@ const INTERCEPTOR_KINDS: readonly OutOfRegistrySurfaceKind[] = [
   "access_request_intake",
   "oidc_callback",
   "careers_application",
+  "notification_unsubscribe",
 ];
-const EXPECTED_INTERCEPTORS = 6;
+const EXPECTED_INTERCEPTORS = 7;
 const EXPECTED_WEBHOOK_ROUTES = 1;
 
 export interface ServedSurface {

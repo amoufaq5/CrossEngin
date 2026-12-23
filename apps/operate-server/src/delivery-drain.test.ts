@@ -16,6 +16,7 @@ import {
   QUIET_HOURS_DROP_ERROR_CODE,
   RECIPIENT_UNADDRESSABLE_ERROR_CODE,
   addressFor,
+  contentRecipientOf,
   drainTenant,
   drainTenants,
   emptyPreferenceMatrix,
@@ -710,28 +711,35 @@ describe("delivery-drain — crash recovery, retry settlement and addressing (H-
     expect(sms.seen.map((r) => r.recipientAddress)).toEqual(["+15550100"]);
   });
 
-  it("hands the sender the dispatch's rendered content, resolved once per dispatch", async () => {
+  it("renders the content per recipient, handing each their own id and language (ADR-0572)", async () => {
     const store = new FakeStore();
     store.claims = [{ rowId: "row-1", dispatch: dispatch() }];
     const sender = new ScriptedSender([DELIVERED_RESULT]);
-    let resolved = 0;
-    const content = { subject: "S", body: "B", htmlBody: null };
+    const asked: unknown[] = [];
     await drainTenant(
       {
         ...opts(
           store,
-          new FakeResolver([recipient(USER_A, "a@x.test"), recipient(USER_B, "b@x.test")]),
+          new FakeResolver([{ ...recipient(USER_A, "a@x.test"), locale: "ar" }, recipient(USER_B, "b@x.test")]),
           new SenderRegistry([sender]),
         ),
-        content: async () => {
-          resolved += 1;
-          return { kind: "rendered", content };
+        content: async (_d, r) => {
+          asked.push(r);
+          return { kind: "rendered", content: { subject: "S", body: `for ${r?.userId ?? "?"}`, htmlBody: null } };
         },
       },
       TENANT,
     );
-    expect(sender.seen.map((r) => r.content)).toEqual([content, content]);
-    expect(resolved).toBe(1);
+    expect(asked).toEqual([
+      { userId: USER_A, locale: "ar" },
+      { userId: USER_B, locale: null },
+    ]);
+    expect(sender.seen.map((r) => r.content?.body)).toEqual([`for ${USER_A}`, `for ${USER_B}`]);
+  });
+
+  it("names no person to the content source for a recipient that is not one", () => {
+    expect(contentRecipientOf(undefined, "applicant:rec_cand1")).toEqual({ userId: null, locale: null });
+    expect(contentRecipientOf({ ...recipient(USER_A, "a@x.test"), locale: "ar" }, USER_A)).toEqual({ userId: USER_A, locale: "ar" });
   });
 
   it("sends with no content when the source declines or throws", async () => {

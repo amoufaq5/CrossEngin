@@ -4,6 +4,7 @@ import type { UnusualEntriesReport, UnusualEntriesScan, UnusualFinding } from "@
 import { withTenantContext } from "@crossengin/operate-runtime-pg";
 import type { IntervalHandle, IntervalScheduler } from "./jwks.js";
 import type { DispatchInput } from "./notification-store.js";
+import { EVERY_PERSON } from "./preference-routes.js";
 import type { TenantSource } from "./scheduler.js";
 
 /*
@@ -75,8 +76,10 @@ export function isUnusualEntriesScanHoursInRange(n: number): boolean {
  */
 export function notifiedRolesWithoutInbox(
   notified: readonly string[],
-  inboxRoles: readonly string[],
+  inboxRoles: readonly string[] | typeof EVERY_PERSON,
 ): readonly string[] {
+  // Every person's inbox is granted (ADR-0572): no notified role can be refused it.
+  if (inboxRoles === EVERY_PERSON) return [];
   const inbox = new Set(inboxRoles);
   return [...new Set(notified)].filter((r) => !inbox.has(r));
 }

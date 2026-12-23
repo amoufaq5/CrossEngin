@@ -811,58 +811,22 @@ services:
       # `404 no route for GET /v1/notifications/unread` and the client falls back to counting
       # notices from the last seven days, which cannot tell read from unread.
       #
-      # It is ONE surface and TWO flags because the grant has no default: `readStateRoles` starts
-      # empty, so `--read-state-routes` alone mounts routes that refuse every request and says so
-      # at boot (`is on with no --read-state-role: every request will be refused`).
+      # It is ONE surface and TWO flags because the grant has no default: `--read-state-routes` alone
+      # mounts routes that refuse every request and says so at boot.
       #
-      # BOTH roles, which is the same shape as --ai-design-role above and for a measured reason.
-      # The flag is repeatable and additive (it replaces no default), and the boot line NAMES the
-      # granted roles because a console user whose membership carries a role not on that line is
-      # silently back on the approximation. The bootstrap in `.env.example` grants
-      # `primaryRole: "platform_admin"` and no secondary roles, so that is the one login a fresh
-      # deployment has; `erp_admin` is the role that same file tells you to name for somebody who
-      # is meant to USE the ERP, and it is the role /setup's designer holds. Naming one would leave
-      # the other quietly approximating.
+      # --read-state-any-person rather than a --read-state-role list (ADR-0572), for the reason the
+      # preference routes below give: the grant is a person's access to their OWN inbox, so a role
+      # list only ever had a cost -- every role a notice can reach (the controller, the
+      # pharmacovigilance officer, the qualified person, the inventory manager, the sales people, the
+      # recruiter...) had to be named here, and a notice to a role left off was read by no one. A
+      # credential that names nobody (a bare api-key, an agent) is still refused, and the
+      # tenant-wide list (`?scope=tenant`) still needs a role (`tenantScopeRoles`).
       #
-      # `--read-state-backfill-role` is deliberately NOT here. It is additive on top of these (the
-      # CLI refuses a backfill role that is not also granted above) and it marks a whole backlog
-      # read in one call, which is a go-live migration rather than a default. It is also the one
-      # grant here that gates something: `resolveViewer` takes the viewer from the credential
-      # unconditionally and a body naming one is refused, so the roles above gate a principal's
-      # access to its OWN row (ADR-0364 made that argument for /v1/account/password needing no
-      # grant) while the backfill role gates writing somebody's whole history read.
+      # `--read-state-backfill-role` is deliberately NOT here: it marks a whole backlog read in one
+      # call, which is a go-live migration rather than a default, and it is the one read-state grant
+      # that gates something beyond a person's own row.
       - --read-state-routes
-      - --read-state-role
-      - erp_admin
-      - --read-state-role
-      - platform_admin
-      # The controller too, because the scheduled unusual-entries review below notifies the holders
-      # of --unusual-entries-role, and a notice in an inbox its reader may not open is read by no one
-      # (ADR-0500). The boot `[automation]` line names any notified role still missing here.
-      - --read-state-role
-      - controller
-      # And the pharmacovigilance officer (ADR-0544): a company holding the pharma pack runs its
-      # safety-report deadline job (per company, ADR-0541), which notifies the officers two days
-      # before a deadline and again when it is missed.
-      - --read-state-role
-      - pharmacovigilance_officer
-      # And the qualified person and the inventory manager (ADR-0549): the pharma pack's daily
-      # batch-balance reconciliation tells them when a batch's stored stock disagrees with its
-      # movements.
-      - --read-state-role
-      - qualified_person
-      - --read-state-role
-      - inventory_manager
-      # And the sales manager and sales rep (ADR-0565): the activity reminder tells an activity's
-      # owner when it falls due and when it is overdue, and the owners are mostly sales people.
-      - --read-state-role
-      - sales_manager
-      - --read-state-role
-      - sales_rep
-      # And the recruiter (ADR-0570): an application through a company's public careers page tells the
-      # holders of `recruiter` once, in their inbox.
-      - --read-state-role
-      - recruiter
+      - --read-state-any-person
       # Each person's own notification settings and phone number (ADR-0569): Account ->
       # Notification settings turns a category off or on per channel (in-app, email, SMS) and gives
       # the number an SMS goes to. Withheld until ADR-0569 on one stated ground -- operate-web had no
@@ -872,9 +836,9 @@ services:
       # chose it. Security alerts and transactional notices cannot be switched off by anyone.
       #
       # --preference-any-person rather than a --preference-role list, because the grant is a
-      # person's access to their OWN consent and the read-state list above shows what a role list
-      # costs: every role any pack declares would have to be named, and a person whose membership
-      # carries a role not on it could not unsubscribe from anything. A credential that names nobody
+      # person's access to their OWN consent, and a role list's cost is the one the read-state list
+      # above had until ADR-0572: every role any pack declares would have to be named, and a person
+      # whose membership carries a role not on it could not unsubscribe from anything. A credential that names nobody
       # (a bare api-key, an agent) is still refused. --preference-admin-role, which changes SOMEBODY
       # ELSE's consent, is deliberately not here.
       - --preference-routes

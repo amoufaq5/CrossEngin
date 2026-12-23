@@ -2190,6 +2190,21 @@ describe("--preference-routes", () => {
     );
   });
 
+  it("grants read state to every signed-in person on its own flag, refusing a role list beside it (ADR-0572)", () => {
+    expect(parseServeArgs([...PG]).readStateAnyPerson).toBe(false);
+    const o = parseServeArgs([...PG, "--read-state-any-person"]);
+    expect(o.readStateAnyPerson).toBe(true);
+    expect(o.readStateRoutes).toBe(true);
+    expect(o.readStateRoles).toEqual([]);
+    expect(() => parseServeArgs([...PG, "--read-state-any-person", "--read-state-role", "erp_admin"])).toThrow(
+      /mutually exclusive/,
+    );
+    // The backfill role is additive on a role list; beside every person it needs no second grant.
+    expect(parseServeArgs([...PG, "--read-state-any-person", "--read-state-backfill-role", "erp_admin"]).readStateBackfillRoles).toEqual([
+      "erp_admin",
+    ]);
+  });
+
   it("refuses either grant with no surface mounted", () => {
     expect(() => parseServeArgs([...PG, "--preference-role", "erp_user"])).toThrow(
       /--preference-role requires --preference-routes/,

@@ -261,8 +261,10 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     // `meta.gdpr_deletion_requests`, plus ADR-0486's `meta.incidents.external_comms_attested_at`, plus
     // ADR-0502's `agent_proposals.expires_at`/`decided_at` and `agent_runs.finished_at`, plus
     // ADR-0524's `billing_subscriptions.lapsed_at`/`stripe_event_at` and ADR-0525's three on
-    // `meta.billing_trial_starts` (`next_attempt_at`, `created_at`, `updated_at`).
-    expect(instantRanges.length).toBe(61);
+    // `meta.billing_trial_starts` (`next_attempt_at`, `created_at`, `updated_at`), plus ADR-0572's four
+    // on `meta.user_phone_verifications` (`code_expires_at`, `last_sent_at`, `send_window_started_at`,
+    // `confirmed_at`).
+    expect(instantRanges.length).toBe(65);
     // ADR-0464's six text-length bounds use the catalog's `char_length(x) BETWEEN …` idiom, which
     // this taxonomy leaves unclassified like the nine siblings already in the tail. Named rather
     // than absorbed into the ceiling, so the fence still holds at 25 for everything else.

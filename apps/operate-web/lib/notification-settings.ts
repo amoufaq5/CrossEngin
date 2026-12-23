@@ -88,7 +88,7 @@ export function categoryLocked(grid: PreferenceGrid, category: SettingsCategory)
   return SETTINGS_CHANNELS.some((channel) => cellOf(grid, category, channel)?.suppressible === false);
 }
 
-async function call<T>(method: "GET" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
+async function call<T>(method: "GET" | "PUT" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
     headers:
@@ -133,7 +133,27 @@ export function clearPreference(
   return call("DELETE", `${PREFERENCES}/${category}/${channel}`);
 }
 
-export function getOwnPhone(): Promise<{ readonly phoneE164: string | null }> {
+/**
+ * The caller's number as the server sees it (ADR-0572): whether it is confirmed, whether a code is
+ * waiting, and why a number cannot be confirmed on this deployment when it cannot. Texts go only to
+ * a confirmed number.
+ */
+export interface OwnPhone {
+  readonly phoneE164: string | null;
+  readonly confirmed: boolean;
+  readonly pendingCode: { readonly expiresAt: string; readonly attemptsLeft: number } | null;
+  readonly verification: "available" | "sms_not_configured" | "unavailable";
+}
+
+/** What sending a code came to, as the set route reports it. */
+export type CodeSend =
+  | { readonly state: "sent"; readonly expiresAt: string }
+  | { readonly state: "rate_limited"; readonly retryAfterSeconds: number }
+  | { readonly state: "already_confirmed" }
+  | { readonly state: "not_available"; readonly reason: "sms_not_configured" | "unavailable" }
+  | { readonly state: "send_failed"; readonly errorCode: string | null };
+
+export function getOwnPhone(): Promise<OwnPhone> {
   return call("GET", PHONE);
 }
 
@@ -141,6 +161,27 @@ export function getOwnPhone(): Promise<{ readonly phoneE164: string | null }> {
 export function setOwnPhone(
   phoneE164: string | null,
   expected: string | null,
-): Promise<{ readonly phoneE164: string | null; readonly outcome: string }> {
+): Promise<OwnPhone & { readonly outcome: string; readonly code?: CodeSend }> {
   return call("PUT", PHONE, { phoneE164, expected });
+}
+
+/** Asks for a new confirmation code for the number on record. */
+export function sendPhoneCode(): Promise<{ readonly state: "sent"; readonly expiresAt: string }> {
+  return call("POST", `${PHONE}/code`, {});
+}
+
+/** Confirms the number on record with the code a text carried. */
+export function confirmPhone(code: string): Promise<OwnPhone> {
+  return call("POST", `${PHONE}/confirmation`, { code });
+}
+
+const LANGUAGE = "/api/v1/account/language";
+
+/** The language the caller's emails and texts are written in, or null for the workspace's. */
+export function getOwnLanguage(): Promise<{ readonly locale: string | null; readonly languages: readonly string[] }> {
+  return call("GET", LANGUAGE);
+}
+
+export function setOwnLanguage(locale: string | null): Promise<{ readonly locale: string | null }> {
+  return call("PUT", LANGUAGE, { locale });
 }

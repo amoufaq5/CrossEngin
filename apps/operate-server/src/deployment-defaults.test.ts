@@ -318,63 +318,30 @@ describe("the default that was withdrawn and is now earned", () => {
     expect(args).toContain("--read-state-routes");
   });
 
-  it("pairs the routes with at least one role, because the grant has no default", () => {
-    // The pairing, and it is structural rather than stylistic: `readStateRoles` starts as `[]` in
-    // `cli.ts`, so `--read-state-routes` alone mounts routes that refuse every request —
-    // `[read-state] --read-state-routes is on with no --read-state-role: every request will be
-    // refused`. Mounted-and-refusing is worse than absent, because the client's catch renders a
-    // plausible badge either way.
-    expect(valuesAfter(args, "--read-state-role").length).toBeGreaterThan(0);
+  it("grants every signed-in person rather than a role list (ADR-0572)", () => {
+    // The pairing is structural: `--read-state-routes` alone mounts routes that refuse every request.
+    // Until ADR-0572 it was a `--read-state-role` list, and its cost grew with every role a notice
+    // could reach — nine of them, each named here with its reason, and a notice to a role left off
+    // was read by no one. The grant is a person's access to their OWN inbox, the preference routes'
+    // argument, so it is every person now and a role list beside it is refused by the CLI.
+    expect(args).toContain("--read-state-any-person");
+    expect(valuesAfter(args, "--read-state-role")).toEqual([]);
   });
 
-  it("grants the role the documented bootstrap actually hands out", () => {
-    // The measurement that earned the default, read from `.env.example` rather than restated here,
-    // so changing the bootstrap's role without changing this grant fails. The boot line NAMES the
-    // granted roles precisely because a membership carrying a role not on it is silently back on the
-    // approximation — so the grant has to cover the one login a fresh deployment has.
+  it("says so in .env.example, which used to restate the role list", () => {
+    // `.env.example` restated this command's grant line in a backtick span — a claim about this
+    // artifact — so the honest fence was set equality against the compose. With no list there is
+    // nothing to compare; what is fenced instead is that the doc no longer claims a role list the
+    // command does not pass, and does name the flag it does.
     const env = readFileSync(resolve(here, "../../../deploy/.env.example"), "utf8");
-    const m = /"primaryRole"\s*:\s*"([a-z_]+)"/.exec(env);
-    expect(m, ".env.example's bootstrap grants no primaryRole").not.toBeNull();
-    const bootstrapRole = m?.[1] ?? "";
-    expect(bootstrapRole).not.toBe("");
-    expect(valuesAfter(args, "--read-state-role")).toContain(bootstrapRole);
-  });
-
-  it("grants exactly the roles .env.example claims the command grants", () => {
-    // Two roles and not one, the same shape as `--ai-design-role` on this command: `platform_admin`
-    // reaches 0 of erp-core's 255 (entity, operation) pairs, so `.env.example` tells a reader to
-    // name an erp-core role for somebody who is meant to USE the ERP — and that person's badge is
-    // the one this surface exists for.
-    //
-    // Read from disk, in BOTH directions, because the first version of this test read the
-    // bootstrap's role from `.env.example` (above) and then HARDCODED this one while its comment
-    // said the file named it — so the half most likely to drift was the half nothing compared.
-    // `.env.example` does not merely mention the role: it restates this command's own grant line
-    // inside a backtick span, which is a CLAIM ABOUT THIS ARTIFACT, so the honest fence is set
-    // equality against the artifact. A third role added to the compose and not to the doc fails
-    // here, which is what the doc's own "A THIRD role needs another `--read-state-role` line"
-    // sentence promises a reader.
-    //
-    // Extracted from backticked spans and never from the raw prose: that same sentence writes the
-    // flag with NO value after it, so a scan over the prose would read the word "line" as a role
-    // name. A span carrying the flag alone yields no pair — a structural discriminator rather than
-    // a list of words to ignore.
-    const env = readFileSync(resolve(here, "../../../deploy/.env.example"), "utf8");
-    const claimed = new Set<string>();
+    const claimed: string[] = [];
     for (const span of env.match(/`[^`\n]*`/g) ?? []) {
       for (const m of span.matchAll(/--read-state-role\s+([a-z][a-z0-9_]*)/g)) {
-        const role = m[1];
-        if (role !== undefined && role !== "") claimed.add(role);
+        if (m[1] !== undefined) claimed.push(m[1]);
       }
     }
-    // Vacuity guard: an extraction that found nothing would otherwise demand the command grant
-    // nothing, which is a failure with a misleading message rather than a pass — but it is still
-    // worth naming, because the cause is a doc edit and not a compose one.
-    expect(
-      claimed.size,
-      ".env.example no longer restates the command's --read-state-role grant",
-    ).toBeGreaterThan(0);
-    expect([...valuesAfter(args, "--read-state-role")].sort()).toEqual([...claimed].sort());
+    expect(claimed).toEqual([]);
+    expect(env).toContain("`--read-state-any-person`");
   });
 
   it("does not grant the backfill role, which is the one that gates something", () => {
@@ -708,7 +675,7 @@ describe("background jobs (ADR-0430, ADR-0440; on by the owner's decision)", () 
   it("lets every role the scan notifies open its inbox (ADR-0500)", () => {
     // Measured live: with the inbox granted to erp_admin and platform_admin only, the controller was
     // notified and refused its inbox with a 403.
-    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role")).roles;
+    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role"), args.includes("--read-state-any-person")).roles;
     expect(notifiedRolesWithoutInbox(valuesAfter(args, "--unusual-entries-role"), inbox)).toEqual([]);
   });
 
@@ -716,24 +683,24 @@ describe("background jobs (ADR-0430, ADR-0440; on by the owner's decision)", () 
     // The pharma pack is sellable per company on this compose (--industry-packs), and its deadline
     // job notifies holders of the officer role; a notice in an inbox they may not open is read by
     // no one.
-    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role")).roles;
+    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role"), args.includes("--read-state-any-person")).roles;
     expect(notifiedRolesWithoutInbox([PV_NOTICE_ROLE], inbox)).toEqual([]);
   });
 
   it("lets the qualified persons and inventory managers open the batch-balance drift notices (ADR-0549)", () => {
-    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role")).roles;
+    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role"), args.includes("--read-state-any-person")).roles;
     expect(notifiedRolesWithoutInbox([...LOT_BALANCE_DRIFT_NOTICE_ROLES], inbox)).toEqual([]);
   });
 
   it("lets the sales roles open the activity reminders their activities send (ADR-0565)", () => {
     // The reminder goes to the activity's owner, whatever role they hold; the sales roles are the
     // ones the pack grants Activity to, so those are the inboxes it must be able to reach.
-    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role")).roles;
+    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role"), args.includes("--read-state-any-person")).roles;
     expect(notifiedRolesWithoutInbox(["sales_manager", "sales_rep"], inbox)).toEqual([]);
   });
 
   it("lets the recruiters open the new-application notices the careers page sends (ADR-0570)", () => {
-    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role")).roles;
+    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role"), args.includes("--read-state-any-person")).roles;
     expect(args).toContain("--careers");
     expect(notifiedRolesWithoutInbox(RECRUITING_NOTICE_ROLES, inbox)).toEqual([]);
   });
@@ -1883,14 +1850,21 @@ describe("email and SMS are not documented as delivered (register P1.14)", () =>
     const sources = appSources();
     const inApp = sources.filter(({ src }) => /channel: "in_app"/.test(src)).map((s) => s.name);
     expect(inApp).toContain("design-notifications.ts");
+    // `account-phone-routes.ts` texts a phone-confirmation code straight through the SMS sender
+    // (ADR-0572): a send and not a dispatch, so it is in no ledger and is not a notification — but it
+    // does reach a person by SMS, so it is named here and in the README rather than exempted silently.
     const other = sources
       .filter(({ src }) => /channel: "(?:email|sms|push_mobile|voice_call|webhook)"/.test(src))
       .map((s) => s.name);
-    expect(other, "a source now addresses a non-in_app notification channel").toEqual(["applicant-notices.ts"]);
+    expect(other, "a source now addresses a non-in_app notification channel").toEqual([
+      "account-phone-routes.ts",
+      "applicant-notices.ts",
+    ]);
     const readme = flat(deployDoc(README));
     expect(readme).toContain("email and SMS are produced in exactly two ways");
     expect(readme).toContain("Emails to applicants");
     expect(readme).toContain("`recruiting.applicantEmails`");
+    expect(readme).toContain("a six-digit code to confirm a phone number");
     expect(readme).not.toContain("nothing in this binary *produces* an email or SMS notification");
   });
 });
@@ -2796,15 +2770,17 @@ describe("rotation, the subscription gate and backups are documented where an op
   });
 
   it("keeps the notification list and its read state on one grant", () => {
-    // ADR-0476 made the own-inbox list follow the read-state roles; with none granted it falls back
-    // to --ai-design-role and the inbox and its badge answer to different grants. The compose grants
-    // the read-state roles, so the fallback must not be what this deployment gets.
+    // ADR-0476 made the own-inbox list follow the read-state grant; with none it falls back to
+    // --ai-design-role and the inbox and its badge answer to different grants. The compose grants
+    // read state to every signed-in person (ADR-0572), so the list does too.
     const args = apiCommandArgs();
-    const readState = valuesAfter(args, "--read-state-role");
-    expect(readState.length).toBeGreaterThan(0);
-    const grant = notificationListGrant(readState, valuesAfter(args, "--ai-design-role"));
-    expect(grant.source).toBe("read_state");
-    expect([...grant.roles].sort()).toEqual([...readState].sort());
+    expect(args).toContain("--read-state-any-person");
+    const grant = notificationListGrant(
+      valuesAfter(args, "--read-state-role"),
+      valuesAfter(args, "--ai-design-role"),
+      args.includes("--read-state-any-person"),
+    );
+    expect(grant.source).toBe("every_person");
   });
 
   it("runs agents with the identity surface that admits them (ADR-0502)", () => {

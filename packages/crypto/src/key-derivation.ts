@@ -833,3 +833,65 @@ export function deriveCareersConsentWithdrawalKey(pepper: Uint8Array, tenantId: 
     ),
   );
 }
+
+/**
+ * The info string for the key a one-click unsubscribe link is sealed under (ADR-0572): the link a
+ * notice email carries in `List-Unsubscribe` (RFC 8058), which a mailbox provider POSTs to with no
+ * account to opt the recipient out of one category on one channel. Its own label for the module
+ * header's reason — the link leaves the platform in every email, so its key must be unrelated to
+ * every key that guards something a recipient must never be able to produce.
+ */
+export const NOTIFICATION_UNSUBSCRIBE_DERIVATION_INFO = "crossengin.notification.unsubscribe.v1";
+
+/**
+ * HKDF-SHA256(ikm = the credential pepper, salt = `PLATFORM_COLUMN_KEY_SCOPE`, info =
+ * `NOTIFICATION_UNSUBSCRIBE_DERIVATION_INFO`, `AEAD_KEY_BYTES`) — the AEAD key an unsubscribe token
+ * is sealed under.
+ *
+ * **Platform-salted and not tenant-salted**, which is the one difference from the careers link: the
+ * token names its tenant *inside* the sealed payload so the link reveals neither the tenant nor the
+ * person to anybody who sees the URL (a mailbox provider logs it), and a key salted by the tenant
+ * could not be chosen before the payload is opened. The tenant is bound by the AEAD instead: it is in
+ * the authenticated plaintext, so a token cannot be re-pointed at another tenant. The pepper and not
+ * a new variable for the careers link's reason — an email from last year must still unsubscribe after
+ * a pepper rotation that keeps the old version retired (ADR-0482).
+ */
+export function deriveNotificationUnsubscribeKey(pepper: Uint8Array): Uint8Array {
+  refuseWeakSecret(pepper, CREDENTIAL_PEPPER_LABEL);
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      pepper,
+      new TextEncoder().encode(PLATFORM_COLUMN_KEY_SCOPE),
+      new TextEncoder().encode(NOTIFICATION_UNSUBSCRIBE_DERIVATION_INFO),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}
+
+/**
+ * The info string for the HMAC key a phone-number confirmation code is hashed under at rest
+ * (ADR-0572). A six-digit code has a million values, so a bare digest of it is read straight back by
+ * anybody who can read the row; keyed by a secret the database does not hold, the row is useless to
+ * such a reader — `meta.users`' own reason for peppering a password hash (ADR-0358).
+ */
+export const PHONE_VERIFICATION_DERIVATION_INFO = "crossengin.phone-verification.v1";
+
+/**
+ * HKDF-SHA256(ikm = the credential pepper, salt = userId utf8, info =
+ * `PHONE_VERIFICATION_DERIVATION_INFO`, `AEAD_KEY_BYTES`) — salted by the person, so a code hash
+ * copied onto another person's row does not verify there.
+ */
+export function derivePhoneVerificationKey(pepper: Uint8Array, userId: string): Uint8Array {
+  refuseWeakSecret(pepper, CREDENTIAL_PEPPER_LABEL);
+  requireDerivationArguments(userId, DEFAULT_KEY_GENERATION);
+  return new Uint8Array(
+    hkdfSync(
+      "sha256",
+      pepper,
+      new TextEncoder().encode(userId),
+      new TextEncoder().encode(PHONE_VERIFICATION_DERIVATION_INFO),
+      AEAD_KEY_BYTES,
+    ),
+  );
+}

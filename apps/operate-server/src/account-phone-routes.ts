@@ -2,6 +2,23 @@ import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengi
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 
+import { randomUUID } from "node:crypto";
+
+import type { PepperRing } from "@crossengin/crypto";
+
+import { noticeLanguageOf, type BuiltinNoticeLanguage } from "./builtin-notice-content.js";
+import { sendWithTimeout, type ChannelSender } from "./delivery-senders.js";
+import {
+  PHONE_CODE_TTL_MS,
+  generatePhoneCode,
+  hashPhoneCode,
+  nextSendAllowedAt,
+  normalizePhoneCode,
+  pendingCodeFor,
+  phoneCodeMatches,
+  phoneConfirmed,
+  type PhoneVerificationRecord,
+} from "./phone-verification.js";
 import { PHONE_E164_RE, type UserRecord } from "./platform-users.js";
 import { selfGranted, type PreferenceSelfGrant } from "./preference-routes.js";
 
@@ -29,13 +46,19 @@ import { selfGranted, type PreferenceSelfGrant } from "./preference-routes.js";
  *   erasure (it is a platform record), and a phone number is a direct identifier of a natural person,
  *   so the row says *that* it changed and whether one was held before, and nothing about the digits.
  *
- * Nothing verifies the number. There is no confirmation text, because confirming needs the SMS
- * delivery this number enables; the page says so, and an unverified number receiving somebody's
- * alerts after a typo is the open question this records rather than hides.
+ * **A number is confirmed by a code before anything is texted to it** (ADR-0572). Setting a number
+ * sends a six-digit code to it when this deployment has an SMS sender, and the number is addressed
+ * by SMS and voice only once the code is typed back (`phone-verification.ts`); until then it is
+ * stored and unconfirmed, and the page says so. With no SMS sender, or no credential pepper to hash
+ * a code under, the number stays unconfirmed and the read route says which.
  */
 
 export const PHONE_SET_OPERATION = "account.phone_set";
 export const PHONE_CLEARED_OPERATION = "account.phone_cleared";
+export const PHONE_CONFIRMED_OPERATION = "account.phone_confirmed";
+
+/** The template id a confirmation text is sent under: never a dispatch, so never in the ledger. */
+export const PHONE_CODE_TEMPLATE_ID = "platform.phone_confirmation_code";
 
 /** Body keys that would name a subject. Present ⇒ 400, as on the preference routes. */
 const SUBJECT_BODY_KEYS = ["userId", "user_id", "tenantId", "tenant_id", "subject"] as const;
@@ -51,7 +74,10 @@ export interface AccountPhoneStore {
 }
 
 export interface AccountPhoneAuditEvent {
-  readonly operation: typeof PHONE_SET_OPERATION | typeof PHONE_CLEARED_OPERATION;
+  readonly operation:
+    | typeof PHONE_SET_OPERATION
+    | typeof PHONE_CLEARED_OPERATION
+    | typeof PHONE_CONFIRMED_OPERATION;
   /** The caller's own tenant, from their own token, where that tenant's auditor can read it. */
   readonly tenantId: string | null;
   readonly userId: string;
@@ -61,8 +87,46 @@ export interface AccountPhoneAuditEvent {
   readonly at: string;
 }
 
+/** What confirming a number reads and writes. `PostgresPhoneVerificationStore` satisfies it. */
+export interface PhoneVerificationStoreLike {
+  get(userId: string): Promise<PhoneVerificationRecord | null>;
+  recordCodeSent(input: {
+    readonly userId: string;
+    readonly phoneE164: string;
+    readonly codeHash: string;
+    readonly now: Date;
+  }): Promise<PhoneVerificationRecord | null>;
+  reserveAttempt(input: {
+    readonly userId: string;
+    readonly phoneE164: string;
+    readonly now: Date;
+  }): Promise<PhoneVerificationRecord | null>;
+  confirm(input: {
+    readonly userId: string;
+    readonly phoneE164: string;
+    readonly codeHash: string;
+    readonly now: Date;
+  }): Promise<PhoneVerificationRecord | null>;
+}
+
+/**
+ * How a number is confirmed (ADR-0572). Required, and each part says which absence it is: a `null`
+ * ring is a deployment with no credential pepper to hash a code under, and an `sms()` answering
+ * `null` is one with no SMS sender — both leave a number unconfirmed and are said so on the read
+ * route, rather than a missing part silently meaning "confirmed".
+ */
+export interface PhoneVerificationContext {
+  readonly store: PhoneVerificationStoreLike;
+  readonly ring: PepperRing | null;
+  readonly sms: () => ChannelSender | null;
+  /** The person's chosen language for the text, or null for English. */
+  readonly localeOf: (userId: string) => Promise<string | null>;
+  readonly sendTimeoutMs?: number;
+}
+
 export interface AccountPhoneRoutesContext {
   readonly store: AccountPhoneStore;
+  readonly verification: PhoneVerificationContext;
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
   /** The preference routes' own self-service grant. */
   readonly allowedRoles: PreferenceSelfGrant;
@@ -175,8 +239,30 @@ function personOf(
   return { userId: principal.principalId };
 }
 
-function view(user: UserRecord): Record<string, unknown> {
-  return { phoneE164: user.phoneE164 };
+/** Why a number cannot be confirmed on this deployment, or `available`. */
+export type PhoneVerificationAvailability = "available" | "sms_not_configured" | "unavailable";
+
+function availabilityOf(ctx: AccountPhoneRoutesContext): PhoneVerificationAvailability {
+  if (ctx.verification.ring === null) return "unavailable";
+  return ctx.verification.sms() === null ? "sms_not_configured" : "available";
+}
+
+function nowOf(ctx: AccountPhoneRoutesContext): Date {
+  return (ctx.clock ?? ((): Date => new Date()))();
+}
+
+/** The number, whether it is confirmed, and whether a code is waiting — never the code. */
+function view(
+  ctx: AccountPhoneRoutesContext,
+  user: UserRecord,
+  record: PhoneVerificationRecord | null,
+): Record<string, unknown> {
+  return {
+    phoneE164: user.phoneE164,
+    confirmed: phoneConfirmed(record, user.phoneE164),
+    pendingCode: pendingCodeFor(record, user.phoneE164, nowOf(ctx)),
+    verification: availabilityOf(ctx),
+  };
 }
 
 function unavailable(): HandlerOutput {
@@ -188,16 +274,250 @@ function buildReadHandler(ctx: AccountPhoneRoutesContext): Handler {
     const person = personOf(ctx, principal);
     if (!("userId" in person)) return person;
     let user: UserRecord | null;
+    let record: PhoneVerificationRecord | null;
     try {
       user = await ctx.store.getById(person.userId);
+      record = user === null ? null : await ctx.verification.store.get(person.userId);
     } catch {
       return unavailable();
     }
     if (user === null) {
       return json(404, { error: "user_unknown", detail: "this credential names a user that no longer exists" });
     }
-    return json(200, view(user));
+    return json(200, view(ctx, user, record));
   };
+}
+
+/** The text a code goes out in. Short and in one segment; it names no company and no person. */
+export function phoneCodeText(code: string, language: BuiltinNoticeLanguage): string {
+  const minutes = Math.round(PHONE_CODE_TTL_MS / 60_000).toString();
+  return language === "ar"
+    ? `رمز تأكيد رقم هاتفك هو ${code}. تنتهي صلاحيته خلال ${minutes} دقائق. إذا لم تطلبه فتجاهل هذه الرسالة.`
+    : `Your phone confirmation code is ${code}. It expires in ${minutes} minutes. If you did not ask for it, ignore this text.`;
+}
+
+/** What sending a code came to, as the set route and the re-send route report it. */
+export type CodeSendOutcome =
+  | { readonly state: "sent"; readonly expiresAt: string }
+  | { readonly state: "rate_limited"; readonly retryAfterSeconds: number }
+  | { readonly state: "already_confirmed" }
+  | { readonly state: "not_available"; readonly reason: "sms_not_configured" | "unavailable" }
+  | { readonly state: "send_failed"; readonly errorCode: string | null };
+
+/**
+ * Records a fresh code for the person's current number and texts it. The record comes first and is
+ * the rate decision (`recordCodeSent` answers `null` past a limit); the text goes out only for a code
+ * that was recorded, so a refused re-send texts nobody. A text the provider refuses leaves the code
+ * recorded and unsent — the person asks again after the minute — and is reported, never thrown.
+ */
+async function sendCode(
+  ctx: AccountPhoneRoutesContext,
+  input: { readonly userId: string; readonly tenantId: string; readonly phoneE164: string },
+): Promise<CodeSendOutcome> {
+  const ring = ctx.verification.ring;
+  if (ring === null) return { state: "not_available", reason: "unavailable" };
+  const sender = ctx.verification.sms();
+  if (sender === null) return { state: "not_available", reason: "sms_not_configured" };
+  const now = nowOf(ctx);
+  const before = await ctx.verification.store.get(input.userId);
+  if (phoneConfirmed(before, input.phoneE164)) return { state: "already_confirmed" };
+  const code = generatePhoneCode();
+  const recorded = await ctx.verification.store.recordCodeSent({
+    userId: input.userId,
+    phoneE164: input.phoneE164,
+    codeHash: hashPhoneCode(ring, input.userId, input.phoneE164, code),
+    now,
+  });
+  if (recorded === null) {
+    const latest = await ctx.verification.store.get(input.userId).catch(() => before);
+    const at = nextSendAllowedAt(latest, input.phoneE164, now);
+    return { state: "rate_limited", retryAfterSeconds: Math.max(1, Math.ceil((at.getTime() - now.getTime()) / 1000)) };
+  }
+  const language = noticeLanguageOf(await ctx.verification.localeOf(input.userId).catch(() => null)) ?? "en";
+  const result = await sendWithTimeout(
+    sender,
+    {
+      dispatchId: `phonecode_${randomUUID().replace(/-/g, "")}`,
+      tenantId: input.tenantId,
+      channel: "sms",
+      templateId: PHONE_CODE_TEMPLATE_ID,
+      locale: language,
+      recipientAddress: input.phoneE164,
+      attemptNumber: 1,
+      content: { subject: "", body: phoneCodeText(code, language), htmlBody: null },
+    },
+    ctx.verification.sendTimeoutMs,
+  );
+  if (result.outcome !== "delivered" && result.outcome !== "queued") {
+    return { state: "send_failed", errorCode: result.errorCode };
+  }
+  return { state: "sent", expiresAt: recorded.codeExpiresAt ?? new Date(now.getTime() + PHONE_CODE_TTL_MS).toISOString() };
+}
+
+function codeSendRefusal(outcome: Exclude<CodeSendOutcome, { state: "sent" }>): HandlerOutput {
+  switch (outcome.state) {
+    case "rate_limited":
+      return {
+        kind: "json",
+        status: 429,
+        body: {
+          error: "phone_code_rate_limited",
+          detail: "a code was sent recently or too many were sent today; wait before asking again",
+          retryAfterSeconds: outcome.retryAfterSeconds,
+        },
+        headers: { "retry-after": outcome.retryAfterSeconds.toString() },
+      };
+    case "already_confirmed":
+      return json(409, { error: "phone_already_confirmed", detail: "this number is already confirmed" });
+    case "not_available":
+      if (outcome.reason === "sms_not_configured") {
+        return json(503, {
+          error: "phone_sms_not_configured",
+          detail: "this server cannot send text messages, so a number cannot be confirmed yet",
+        });
+      }
+      return json(503, {
+        error: "phone_verification_unavailable",
+        detail: "this server has no key to confirm phone numbers with",
+      });
+    case "send_failed":
+      return json(502, {
+        error: "phone_code_not_sent",
+        detail: "the text message provider did not accept the code; try again in a minute",
+      });
+  }
+}
+
+/** The person's live number, or the refusal: no user, not active, or no number on record. */
+async function activeNumberOf(
+  ctx: AccountPhoneRoutesContext,
+  userId: string,
+): Promise<{ readonly user: UserRecord; readonly phoneE164: string } | HandlerOutput> {
+  let user: UserRecord | null;
+  try {
+    user = await ctx.store.getById(userId);
+  } catch {
+    return unavailable();
+  }
+  if (user === null) {
+    return json(404, { error: "user_unknown", detail: "this credential names a user that no longer exists" });
+  }
+  if (user.status !== "active") {
+    return json(403, {
+      error: "user_not_active",
+      detail: `this account is ${user.status} and cannot confirm a phone number`,
+    });
+  }
+  if (user.phoneE164 === null) {
+    return json(409, { error: "phone_number_absent", detail: "there is no phone number on record to confirm" });
+  }
+  return { user, phoneE164: user.phoneE164 };
+}
+
+function buildSendCodeHandler(ctx: AccountPhoneRoutesContext): Handler {
+  return async ({ principal, parsedBody }): Promise<HandlerOutput> => {
+    const person = personOf(ctx, principal);
+    if (!("userId" in person)) return person;
+    const named = subjectKeyIn(parsedBody);
+    if (named !== null) {
+      return json(400, { error: "invalid_request", detail: `${named} is not accepted here; the subject is taken from the credential` });
+    }
+    const held = await activeNumberOf(ctx, person.userId);
+    if (!("phoneE164" in held)) return held;
+    let outcome: CodeSendOutcome;
+    try {
+      outcome = await sendCode(ctx, { userId: person.userId, tenantId: principal?.tenantId ?? "", phoneE164: held.phoneE164 });
+    } catch {
+      return unavailable();
+    }
+    if (outcome.state !== "sent") return codeSendRefusal(outcome);
+    return json(202, { state: "sent", expiresAt: outcome.expiresAt });
+  };
+}
+
+function buildConfirmHandler(ctx: AccountPhoneRoutesContext): Handler {
+  return async ({ principal, parsedBody }): Promise<HandlerOutput> => {
+    const person = personOf(ctx, principal);
+    if (!("userId" in person)) return person;
+    const named = subjectKeyIn(parsedBody);
+    if (named !== null) {
+      return json(400, { error: "invalid_request", detail: `${named} is not accepted here; the subject is taken from the credential` });
+    }
+    const code = normalizePhoneCode(parsedBody?.["code"]);
+    if (code === null) {
+      return json(400, { error: "phone_code_malformed", detail: "a code is the six digits the text message carried" });
+    }
+    const ring = ctx.verification.ring;
+    if (ring === null) {
+      return json(503, { error: "phone_verification_unavailable", detail: "this server has no key to confirm phone numbers with" });
+    }
+    const held = await activeNumberOf(ctx, person.userId);
+    if (!("phoneE164" in held)) return held;
+    const now = nowOf(ctx);
+    let reserved: PhoneVerificationRecord | null;
+    try {
+      const current = await ctx.verification.store.get(person.userId);
+      if (phoneConfirmed(current, held.phoneE164)) {
+        return json(409, { error: "phone_already_confirmed", detail: "this number is already confirmed" });
+      }
+      // The attempt is spent before the code is compared, so guesses racing each other cannot each
+      // read an unspent count (`reserveAttempt`).
+      reserved = await ctx.verification.store.reserveAttempt({ userId: person.userId, phoneE164: held.phoneE164, now });
+    } catch {
+      return unavailable();
+    }
+    if (reserved === null || reserved.codeHash === null) {
+      return json(409, {
+        error: "phone_code_absent",
+        detail: "there is no live code for this number: it expired, every try was used, or none was sent; ask for a new one",
+      });
+    }
+    if (!phoneCodeMatches(ring, person.userId, held.phoneE164, code, reserved.codeHash)) {
+      const attemptsLeft = Math.max(0, pendingCodeFor(reserved, held.phoneE164, now)?.attemptsLeft ?? 0);
+      return json(422, {
+        error: "phone_code_wrong",
+        detail: attemptsLeft > 0 ? "that is not the code that was sent" : "that is not the code that was sent, and no tries are left; ask for a new one",
+        attemptsLeft,
+      });
+    }
+    // Recorded before it lands, for the setting's reason: a confirmed number is where texts go.
+    try {
+      await ctx.audit({
+        operation: PHONE_CONFIRMED_OPERATION,
+        tenantId: principal?.tenantId ?? null,
+        userId: person.userId,
+        roles: rolesOf(ctx, principal),
+        hadNumber: true,
+        at: now.toISOString(),
+      });
+    } catch {
+      return json(503, { error: "audit_unavailable", detail: "a phone number cannot be confirmed while the change cannot be recorded" });
+    }
+    let confirmed: PhoneVerificationRecord | null;
+    try {
+      confirmed = await ctx.verification.store.confirm({
+        userId: person.userId,
+        phoneE164: held.phoneE164,
+        codeHash: reserved.codeHash,
+        now,
+      });
+    } catch {
+      return unavailable();
+    }
+    if (confirmed === null) {
+      // A re-send replaced the code between the attempt and the confirmation.
+      return json(409, { error: "phone_code_absent", detail: "the code was replaced by a newer one; use the newest text" });
+    }
+    return json(200, view(ctx, held.user, confirmed));
+  };
+}
+
+function subjectKeyIn(body: Record<string, unknown> | null): string | null {
+  if (body === null) return null;
+  for (const key of SUBJECT_BODY_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(body, key)) return key;
+  }
+  return null;
 }
 
 function buildSetHandler(ctx: AccountPhoneRoutesContext): Handler {
@@ -238,7 +558,8 @@ function buildSetHandler(ctx: AccountPhoneRoutesContext): Handler {
     }
     if (current.phoneE164 === decided.phoneE164) {
       // Nothing to write and nothing to record: the row already says this.
-      return json(200, { ...view(current), outcome: "unchanged" });
+      const record = await ctx.verification.store.get(person.userId).catch(() => null);
+      return json(200, { ...view(ctx, current, record), outcome: "unchanged" });
     }
 
     const clearing = decided.phoneE164 === null;
@@ -289,7 +610,21 @@ function buildSetHandler(ctx: AccountPhoneRoutesContext): Handler {
       // Best effort, after the write: the person asked to stop being texted, and that has happened.
       await ctx.audit(event).catch(() => undefined);
     }
-    return json(200, { ...view(written), outcome: clearing ? "cleared" : "set" });
+    if (clearing) {
+      const record = await ctx.verification.store.get(person.userId).catch(() => null);
+      return json(200, { ...view(ctx, written, record), outcome: "cleared" });
+    }
+    // A new number is unconfirmed until its code comes back (ADR-0572). The code is sent here, after
+    // the number has landed; a code that could not be sent costs the code and never the number, and
+    // the answer says which so the page can offer a re-send.
+    let code: CodeSendOutcome;
+    try {
+      code = await sendCode(ctx, { userId: person.userId, tenantId: principal?.tenantId ?? "", phoneE164: written.phoneE164 ?? "" });
+    } catch {
+      code = { state: "send_failed", errorCode: null };
+    }
+    const record = await ctx.verification.store.get(person.userId).catch(() => null);
+    return json(200, { ...view(ctx, written, record), outcome: "set", code });
   };
 }
 
@@ -327,5 +662,13 @@ export function buildAccountPhoneRoutes(ctx: AccountPhoneRoutesContext): readonl
   return [
     { route: route("account.phone.read", "GET", ["v1", "account", "phone"]), handler: buildReadHandler(ctx) },
     { route: route("account.phone.set", "PUT", ["v1", "account", "phone"]), handler: buildSetHandler(ctx) },
+    {
+      route: route("account.phone.code.send", "POST", ["v1", "account", "phone", "code"]),
+      handler: buildSendCodeHandler(ctx),
+    },
+    {
+      route: route("account.phone.confirm", "POST", ["v1", "account", "phone", "confirmation"]),
+      handler: buildConfirmHandler(ctx),
+    },
   ];
 }

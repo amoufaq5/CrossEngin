@@ -27,7 +27,7 @@ import {
   type SendTimer,
   type DispatchContent,
 } from "./delivery-senders.js";
-import type { DispatchContentSource } from "./delivery-content.js";
+import type { ContentRecipient, DispatchContentSource } from "./delivery-content.js";
 import type { ClaimedDispatch, DispatchAdvanceUpdate, DueRetry } from "./delivery-store.js";
 import {
   DEFAULT_NOTIFICATION_POLICY,
@@ -207,6 +207,15 @@ export function addressFor(
   }
 }
 
+/**
+ * Who content is rendered for: a member's id and chosen language, or — for a recipient the resolver
+ * does not name as a person (an applicant, ADR-0571) — no id, so no one-click link is made for them.
+ */
+export function contentRecipientOf(resolved: ResolvedRecipient | undefined, userId: string): ContentRecipient {
+  const isPerson = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(userId);
+  return { userId: isPerson ? userId : null, locale: resolved?.locale ?? null };
+}
+
 /** Recorded on the attempt for a recipient `addressFor` has no address for on the channel. */
 export const RECIPIENT_UNADDRESSABLE_ERROR_CODE = "recipient_unaddressable";
 
@@ -259,10 +268,11 @@ function providerFor(senders: SenderRegistry, channel: NotificationChannel): Pro
 async function contentFor(
   opts: DeliveryDrainOptions,
   dispatch: NotificationDispatch,
+  recipient: ContentRecipient,
 ): Promise<DispatchContent | null> {
   if (opts.content === undefined) return null;
   try {
-    const resolution = await opts.content(dispatch);
+    const resolution = await opts.content(dispatch, recipient);
     return resolution.kind === "rendered" ? resolution.content : null;
   } catch {
     // A rendering failure costs the template, never the notice: the provider's default is sent.
@@ -648,8 +658,9 @@ async function drainDispatch(
   let deferred = 0;
   let batched = 0;
   let dropped = 0;
-  // Resolved at the first send, once per dispatch: every recipient gets the same template.
-  let content: { readonly value: DispatchContent | null } | undefined;
+  // Rendered per recipient (ADR-0572): the template is the dispatch's, and the language and a
+  // one-click unsubscribe link are the recipient's.
+  const resolvedByUser = new Map(resolved.map((r) => [r.userId, r] as const));
 
   for (const target of plan.deliverable) {
     if (alreadyAttempted.has(target.recipientAddressSha256)) continue;
@@ -690,13 +701,13 @@ async function drainDispatch(
     // be fresh when a send that may take `sendTimeoutMs` begins, not only after it.
     await heartbeat();
     const sentAt = now().toISOString();
-    content ??= { value: await contentFor(opts, dispatch) };
-    if (content.value === null && isApplicantDispatch(dispatch)) {
+    const content = await contentFor(opts, dispatch, contentRecipientOf(resolvedByUser.get(target.recipient.userId), target.recipient.userId));
+    if (content === null && isApplicantDispatch(dispatch)) {
       await record(unrenderedApplicantAttempt(dispatch, target.recipientAddressSha256, 1, provider, now().toISOString()));
       dropped += 1;
       continue;
     }
-    const result = await sendOnce(opts, dispatch, target.recipient.address, 1, content.value);
+    const result = await sendOnce(opts, dispatch, target.recipient.address, 1, content);
     await record(
       attemptFromResult(
         opts,
@@ -837,7 +848,11 @@ async function drainRetry(
   }
 
   const sentAt = now().toISOString();
-  const retryContent = await contentFor(opts, dispatch);
+  const retryContent = await contentFor(
+    opts,
+    dispatch,
+    contentRecipientOf(resolved.find((r) => r.userId === target.recipient.userId), target.recipient.userId),
+  );
   if (retryContent === null && isApplicantDispatch(dispatch)) {
     const unrendered = unrenderedApplicantAttempt(
       dispatch,

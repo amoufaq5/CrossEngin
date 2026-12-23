@@ -651,6 +651,38 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Type + then the country code and the number, for example +971 50 123 4567.",
   ),
   "phone_number_changed": conflict("Your phone number was changed somewhere else after this page loaded, so this change was not saved."),
+  // ADR-0572: confirming the number by a code, the language of your emails, one-click unsubscribe.
+  "phone_number_absent": e("There is no phone number on record to confirm.", "Save your number first; a code is sent to it."),
+  "phone_already_confirmed": e("This number is already confirmed.", "Nothing to do: text messages go to it."),
+  "phone_code_malformed": badInput("A confirmation code is the six digits the text message carried."),
+  "phone_code_absent": e(
+    "There is no live code for this number: it expired, every try was used, or a newer code replaced it.",
+    "Ask for a new code and type in the newest one.",
+  ),
+  "phone_code_wrong": e(
+    (f) => {
+      const left = typeof f["attemptsLeft"] === "number" ? f["attemptsLeft"] : null;
+      return left === null || left > 0
+        ? `That is not the code that was sent${left === null ? "" : `; ${left.toString()} ${left === 1 ? "try" : "tries"} left`}.`
+        : "That is not the code that was sent, and no tries are left.";
+    },
+    "Check the newest text message, or ask for a new code.",
+  ),
+  "phone_code_rate_limited": e(
+    (f) =>
+      typeof f["retryAfterSeconds"] === "number"
+        ? `A code was sent recently or too many were sent today; the next one can be sent in ${Math.ceil(f["retryAfterSeconds"] / 60).toString()} minute(s).`
+        : "A code was sent recently or too many were sent today.",
+    "Use the code you were already sent, or wait and ask again.",
+  ),
+  "phone_code_not_sent": e("The text message provider did not accept the code.", RETRY),
+  "phone_sms_not_configured": notServed("This server cannot send text messages yet, so a number cannot be confirmed and nothing is texted to it."),
+  "phone_verification_unavailable": notServed("This server has no key to confirm phone numbers with, so nothing is texted to any number."),
+  "language_unsupported": badInput("Emails and texts are written in English and Arabic only."),
+  "unsubscribe_unavailable": e(
+    "The unsubscribe link could not be acted on just now; nothing was changed.",
+    "Try again later, or turn the notice off yourself under Account → Notification settings.",
+  ),
   "account_unavailable": unavailable("Your account"),
   "self_not_permitted": e("You cannot reset your own password from the administration page.", "Use Account → Change password instead."),
   "confirm_mismatch": badInput("The confirmation does not match the user you are changing."),

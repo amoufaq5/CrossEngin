@@ -65,6 +65,10 @@ export const config = {
   // - `careers/` and `api/careers/` — a workspace's public careers page and its handler (ADR-0564),
   //   which an applicant reaches with no account. Both are prefixes with a slash, so `/careersX` is
   //   still behind the gate.
+  // - `unsubscribe` and `api/unsubscribe` — the page and handler an email's one-click unsubscribe
+  //   link names (ADR-0572), reached by a mailbox provider or a person with no session. The handler
+  //   has no trailing slash because it is that exact path; `/unsubscribeX` is excluded too and
+  //   serves nothing.
   //
   // - `manifest.webmanifest`, `sw.js`, `offline.html` and `icons/` — what a browser fetches to
   //   install the console as an app, before anybody has signed in (ADR-0552). All are the same for
@@ -75,6 +79,6 @@ export const config = {
   // its path adding to this list, or the browser's request for it is answered with a redirect to
   // the login form.
   matcher: [
-    "/((?!api/auth/|api/request-access|request-access|api/careers/|careers/|_next/|favicon.ico|robots.txt|manifest.webmanifest|sw.js|offline.html|icons/).*)",
+    "/((?!api/auth/|api/request-access|request-access|api/careers/|careers/|api/unsubscribe|unsubscribe|_next/|favicon.ico|robots.txt|manifest.webmanifest|sw.js|offline.html|icons/).*)",
   ],
 };

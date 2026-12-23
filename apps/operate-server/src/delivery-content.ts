@@ -57,8 +57,20 @@ export interface ApprovedTemplateLookup {
   ): Promise<NotificationTemplate | null>;
 }
 
+/**
+ * The one recipient a dispatch is being rendered for (ADR-0572). The language and a one-click
+ * unsubscribe link are the recipient's, so a built-in notice is rendered per recipient; a
+ * tenant-authored template is not, and ignores it. `userId` is null for a recipient who is not a
+ * person; `locale` is null for one who never chose a language.
+ */
+export interface ContentRecipient {
+  readonly userId: string | null;
+  readonly locale: string | null;
+}
+
 export type DispatchContentSource = (
   dispatch: NotificationDispatch,
+  recipient?: ContentRecipient,
 ) => Promise<DispatchContentResolution>;
 
 const absent = (reason: DispatchContentAbsence): DispatchContentResolution => ({
