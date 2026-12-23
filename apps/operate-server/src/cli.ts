@@ -752,6 +752,12 @@ export interface ServeOptions {
   readonly integrationsRetentionDays: number;
   readonly integrationsAllowLoopback: boolean;
   readonly consoleUrl: string | null;
+  /**
+   * A company's own email domain and SMS sender (ADR-0587): Settings → Email and SMS sender under
+   * `--admin-role`, and the drain picking the sender per company. Needs a Postgres store;
+   * `MESSAGE_SENDER_SECRET` only for a company's own Twilio subaccount.
+   */
+  readonly messageSenders: boolean;
   /** Model override for the AI designer (defaults per provider). */
   readonly aiModel: string | null;
   /** Poll interval (ms) for cross-replica manifest-activation invalidation of the per-tenant gateway cache; null disables it (TTL-only). */
@@ -1246,6 +1252,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const trackTraceRoles: string[] = []; // Drug track-and-trace (ADR-0543)
   let trackTraceDrainMs = 60_000; // Drug track-and-trace (ADR-0543)
   let integrations = false; // Outbound integrations (ADR-0567)
+  let messageSenders = false; // A company's own email domain and SMS sender (ADR-0587)
   let integrationsDrainMs = 5_000; // Outbound integrations (ADR-0567)
   let integrationsRetentionDays = 30; // Delivery-log retention (ADR-0574)
   let integrationsAllowLoopback = false; // Outbound integrations (ADR-0567)
@@ -2126,6 +2133,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       trackTraceDrainMs = n;
       i += consumed();
+    } else if (arg === "--message-senders") {
+      messageSenders = true; // ADR-0587
     } else if (arg === "--integrations") {
       integrations = true; // Outbound integrations (ADR-0567)
     } else if (arg === "--integrations-allow-loopback") {
@@ -2789,6 +2798,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   // Drug track-and-trace (ADR-0543): its connections and outbox are tables.
   if (trackTrace && store === "memory") {
     throw new CliUsageError("--track-trace requires a Postgres store (--store pg or pg-columns)");
+  }
+  if (messageSenders && store === "memory") {
+    throw new CliUsageError("--message-senders requires a Postgres store (--store pg or pg-columns)");
   }
   if (integrations && store === "memory") {
     throw new CliUsageError("--integrations requires a Postgres store (--store pg or pg-columns)");
@@ -3876,6 +3888,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     trackTraceRoles: trackTraceRoles.length > 0 ? trackTraceRoles : ["qualified_person", "regulatory_affairs", "erp_admin"],
     trackTraceDrainMs,
     integrations,
+    messageSenders,
     integrationsDrainMs,
     integrationsRetentionDays,
     integrationsAllowLoopback,
@@ -5250,6 +5263,11 @@ Options:
   --track-trace-role <role>  May read the reporting outbox and queue a failed event again (repeatable;
                        default qualified_person, regulatory_affairs, erp_admin)
   --track-trace-drain-ms <ms>  How often due events are submitted (default 60000, 1000..86400000)
+  --message-senders    A company's own sender: email from its verified domain in the platform's SES
+                       account, SMS from a platform number assigned to it or from its own Twilio
+                       subaccount (Settings → Email and SMS sender, --admin-role; the operator assigns
+                       numbers under --platform-admin-role). A subaccount token is sealed under
+                       MESSAGE_SENDER_SECRET. Needs a Postgres store (ADR-0587)
   --integrations       Outbound integrations: signed webhooks, Slack and Microsoft Teams connections
                        under Settings → Integrations (/v1/admin/integrations, --admin-role). Record
                        events and the platform events (user, tenant status, designs, Stripe billing)

@@ -698,9 +698,10 @@ describe("the real workspace", () => {
     // ADR-0543 added `meta.track_trace_connections` and `meta.track_trace_events`. 112 since ADR-0566
     // added team chat's channels, members and messages. 121 since ADR-0577's received e-invoices, ADR-0574's chat search words, ADR-0579's push subscriptions, ADR-0575's SCIM connection and links,
     // ADR-0578's saved reports and ADR-0576's SAML providers, subject links and issued requests.
-    // 127 since ADR-0582 added a saved report's schedule, its runs and each person's delivery, and
-    // ADR-0580 its SCIM groups, their members and the group-to-role mappings.
-    expect(byTarget.get("meta.tenants.id")).toBe(127);
+    // 128 since ADR-0582 added a saved report's schedule, its runs and each person's delivery,
+    // ADR-0580 its SCIM groups, their members and the group-to-role mappings, and ADR-0587
+    // `meta.tenant_message_senders`, a company's own email domain and SMS sender.
+    expect(byTarget.get("meta.tenants.id")).toBe(128);
     // 96 and not 97 since ADR-0370 dropped `notification_templates.approved_by`'s, which is this
     // assertion doing its job rather than a figure to carry: the edit that removed the reference
     // failed here, naming the count, before anything else in the sweep noticed. 96: ADR-0490 added

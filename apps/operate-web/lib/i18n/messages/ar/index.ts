@@ -81,6 +81,7 @@ import { crm } from "./crm";
 import { recruiting } from "./recruiting";
 import { careers } from "./careers";
 import { adminScim } from "./adminScim";
+import { adminMessageSender } from "./adminMessageSender";
 import { reportBuilder } from "./reportBuilder";
 import { reportSchedule } from "./reportSchedule";
 import { adminSaml } from "./adminSaml";
@@ -98,6 +99,7 @@ export const AR: Readonly<Record<keyof typeof EN, Message>> = {
   ...recruiting,
   ...careers,
   ...adminScim,
+  ...adminMessageSender,
   ...reportBuilder,
   ...reportSchedule,
   ...adminSaml,

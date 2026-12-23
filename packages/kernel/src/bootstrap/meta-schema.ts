@@ -15316,6 +15316,100 @@ export const META_SAVED_REPORT_DELIVERIES: TableDefinition = {
   },
 };
 
+/**
+ * Who a company's notices come from (ADR-0587): its own email domain, verified in the platform's SES
+ * account, and either a platform-owned Twilio number assigned to it or its own Twilio subaccount.
+ * One row per company, erased with it.
+ *
+ * `email_mode` and `sms_mode` are what the drain obeys; the domain, its identity status and the
+ * subaccount are configuration that only takes effect once a mode names it. `own_domain` may be
+ * chosen only while the identity is verified, and once chosen nothing falls back to the platform's
+ * address: a company that switched to its own domain is never silently sent from somebody else's.
+ *
+ * The two unique partial indexes are the cross-company fences and the reason they are indexes rather
+ * than reads: a domain identity is account-wide in SES, so two companies claiming one domain would
+ * share its verified status without either proving it, and one platform number serves one company. A
+ * unique index is enforced across tenants whatever row security a session is under, so the claim is
+ * decided by the database and never by a read this session's policy could narrow.
+ *
+ * `sms_subaccount_token_sealed` is the subaccount's auth token sealed with AES-256-GCM under a key
+ * derived from `MESSAGE_SENDER_SECRET` and the tenant (`deriveMessageSenderSealingKey`), bound to the
+ * tenant and the account SID, so a copied row does not open. No route returns it.
+ */
+export const META_TENANT_MESSAGE_SENDERS: TableDefinition = {
+  schema: "meta",
+  name: "tenant_message_senders",
+  columns: [
+    { name: "id", type: "UUID", notNull: true, default: "uuid_generate_v7()" },
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    {
+      name: "email_mode",
+      type: "TEXT",
+      notNull: true,
+      default: "'platform'",
+      check: "email_mode IN ('platform', 'own_domain')",
+    },
+    {
+      name: "email_domain",
+      type: "TEXT",
+      check: "email_domain ~ '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$' AND char_length(email_domain) <= 253",
+    },
+    { name: "email_from_address", type: "TEXT", check: "char_length(email_from_address) BETWEEN 3 AND 320" },
+    { name: "email_from_name", type: "TEXT", check: "char_length(email_from_name) BETWEEN 1 AND 120" },
+    { name: "email_reply_to", type: "TEXT", check: "char_length(email_reply_to) BETWEEN 3 AND 320" },
+    {
+      name: "email_identity_status",
+      type: "TEXT",
+      check: "email_identity_status IN ('pending', 'verified', 'failed', 'temporary_failure', 'not_started')",
+    },
+    // The three DKIM tokens SES issued; the console turns each into a CNAME record to add.
+    { name: "email_dkim_tokens", type: "JSONB" },
+    { name: "email_claimed_at", type: "TIMESTAMPTZ" },
+    { name: "email_checked_at", type: "TIMESTAMPTZ" },
+    {
+      name: "sms_mode",
+      type: "TEXT",
+      notNull: true,
+      default: "'platform'",
+      check: "sms_mode IN ('platform', 'assigned_number', 'subaccount')",
+    },
+    // Set by the platform operator only: a number the platform's own Twilio account owns.
+    { name: "sms_assigned_number", type: "TEXT", check: "sms_assigned_number ~ '^\\+[1-9][0-9]{6,14}$'" },
+    { name: "sms_subaccount_sid", type: "TEXT", check: "sms_subaccount_sid ~ '^AC[0-9a-f]{32}$'" },
+    { name: "sms_subaccount_token_sealed", type: "TEXT", check: "char_length(sms_subaccount_token_sealed) BETWEEN 1 AND 512" },
+    {
+      name: "sms_subaccount_from_number",
+      type: "TEXT",
+      check: "sms_subaccount_from_number ~ '^\\+[1-9][0-9]{6,14}$'",
+    },
+    { name: "sms_subaccount_checked_at", type: "TIMESTAMPTZ" },
+    { name: "revision", type: "INTEGER", notNull: true, default: "1", check: "revision >= 1" },
+    { name: "updated_by", type: "TEXT", check: "char_length(updated_by) BETWEEN 1 AND 200" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["id"],
+  uniqueConstraints: [{ name: "tenant_message_senders_tenant_key", columns: ["tenant_id"] }],
+  indexes: [
+    {
+      name: "idx_tenant_message_senders_email_domain",
+      columns: ["email_domain"],
+      unique: true,
+      where: "email_domain IS NOT NULL",
+    },
+    {
+      name: "idx_tenant_message_senders_assigned_number",
+      columns: ["sms_assigned_number"],
+      unique: true,
+      where: "sms_assigned_number IS NOT NULL",
+    },
+  ],
+  rls: {
+    enabled: true,
+    policies: [{ name: "tenant_message_senders_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -15494,6 +15588,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_SCIM_GROUPS,
   META_SCIM_GROUP_MEMBERS,
   META_SCIM_GROUP_ROLES,
+  META_TENANT_MESSAGE_SENDERS,
 ];
 
 /**

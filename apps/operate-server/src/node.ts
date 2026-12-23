@@ -649,6 +649,11 @@ import { formatUserFkReadiness, surveyUserFkReadiness } from "./user-fk-readines
 import { buildIncidentRoutes } from "./incident-routes.js";
 import { buildIntegrations, formatIntegrations, producedPlatformEventsFor } from "./integrations-wiring.js";
 import { buildIntegrationRoutes } from "./integrations-routes.js";
+import { MESSAGE_SENDER_SECRET_VAR, resolveMessageSenderSecret } from "./message-sender-model.js";
+import { SesIdentityClient, TwilioAccountChecker } from "./message-sender-providers.js";
+import { buildMessageSenderRoutes } from "./message-sender-routes.js";
+import { PostgresMessageSenderStore } from "./message-sender-store.js";
+import { installTenantRouting, MessageSenderDirectory } from "./tenant-message-senders.js";
 import { buildTrackTrace, formatTrackTrace } from "./track-trace-wiring.js"; // Drug track-and-trace (ADR-0543)
 import { buildTrackTraceRoutes, TRACK_TRACE_REQUEUED_OPERATION } from "./track-trace-routes.js"; // Drug track-and-trace (ADR-0543)
 import type { NotificationChannel } from "@crossengin/notifications";
@@ -2512,6 +2517,30 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     onPushRemoveFailed: (err) =>
       console.error("[web-push] a subscription its push service called gone could not be removed", err),
   });
+  // A company's own email domain and SMS sender (ADR-0587): the email and SMS senders are replaced by
+  // routing ones that pick the company's sender per dispatch, wrapping the platform's. A company with
+  // nothing configured is sent from the platform's as before; one that chose its own is never sent
+  // from the platform's instead. Installed before anything reads the registry, so the drain and the
+  // phone-confirmation texts route alike.
+  const messageSenderSecret = resolveMessageSenderSecret(process.env);
+  if (options.messageSenders && messageSenderSecret.kind === "refused") {
+    throw new Error(`--message-senders: ${messageSenderSecret.detail}`);
+  }
+  const messageSenders =
+    options.messageSenders && conn !== undefined
+      ? (() => {
+          const store = new PostgresMessageSenderStore(conn, schemaOpt);
+          const directory = new MessageSenderDirectory(store);
+          const secret = messageSenderSecret.kind === "ok" ? messageSenderSecret.secret : null;
+          const routing = installTenantRouting(senderWiring.registry, senderWiring.platform, directory, secret);
+          console.info(
+            `[message-senders] a company's own sender: email ${routing.email ? "routed per company (its verified domain, else the platform's address)" : "not routed: this deployment sends no email"}; ` +
+              `SMS ${routing.sms ? "routed per company (an assigned number or its own Twilio account, else the platform's)" : "not routed: this deployment sends no SMS"}; ` +
+              `voice stays on the platform's number. ${secret !== null ? `${MESSAGE_SENDER_SECRET_VAR} is set, so a company's own Twilio account can be saved` : `${MESSAGE_SENDER_SECRET_VAR} is not set, so a company's own Twilio account cannot be saved`}`,
+          );
+          return { store, directory, secret };
+        })()
+      : null;
   const noticeCopies = buildChannelCopyPlanner({
     // `push_mobile` only under the Web Push sender: an FCM sender has no device-token table (ADR-0579).
     registeredChannels: deliverableChannels(senderWiring.registry),
@@ -5470,6 +5499,57 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               operation: event.operation,
               entity: "WebhookEndpoint",
               entityId: event.endpointId,
+              actor: auditActor({ userId: event.principalId }),
+              after: event.detail,
+            }),
+          );
+        },
+      }),
+    );
+  }
+  // A company's own email domain and SMS sender (ADR-0587): Settings → Email and SMS sender. Every
+  // change is recorded in the company's own audit scope before it lands, and the drain's cache is
+  // told, so the next dispatch is sent from what the console now shows.
+  if (messageSenders !== null) {
+    const emitter = requireEmitter("--message-senders");
+    const ses = senderWiring.platform.ses;
+    const twilio = senderWiring.platform.twilio;
+    extraRouteList.push(
+      ...buildMessageSenderRoutes({
+        store: messageSenders.store,
+        ses:
+          ses === null
+            ? null
+            : new SesIdentityClient({ region: ses.region, credentials: ses.credentials, ...(ses.baseUrl !== null ? { baseUrl: ses.baseUrl } : {}) }),
+        twilio: new TwilioAccountChecker(twilio?.baseUrl !== null && twilio?.baseUrl !== undefined ? { baseUrl: twilio.baseUrl } : {}),
+        platformTwilio:
+          twilio === null
+            ? null
+            : {
+                accountSid: twilio.accountSid,
+                authUser: twilio.credential.kind === "api_key" ? twilio.credential.apiKeySid : twilio.accountSid,
+                authSecret: twilio.credential.kind === "api_key" ? twilio.credential.apiKeySecret : twilio.credential.authToken,
+              },
+        platform: {
+          emailConfigured: ses !== null,
+          platformEmailDomain: ses === null ? null : ses.fromAddress.slice(ses.fromAddress.lastIndexOf("@") + 1).toLowerCase(),
+          smsConfigured: twilio !== null,
+          subaccountSealing: messageSenders.secret !== null,
+        },
+        secret: messageSenders.secret,
+        principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
+        roles: new Set(options.adminRoles),
+        platformRoles: new Set(options.platformAdminRoles),
+        onChanged: (tenantId) => messageSenders.directory.forget(tenantId),
+        audit: async (event): Promise<void> => {
+          await emitter.emit(
+            auditEntry({
+              id: randomUUID(),
+              tenantId: event.tenantId,
+              occurredAt: event.at,
+              operation: event.operation,
+              entity: "TenantMessageSender",
+              entityId: event.tenantId,
               actor: auditActor({ userId: event.principalId }),
               after: event.detail,
             }),
