@@ -76,6 +76,7 @@ export const RECEIVED_EINVOICE_REFUSAL_CODES = {
   buyerMismatch: "received_einvoice_buyer_mismatch",
   integrityFailed: "received_einvoice_integrity_failed",
   creditNoteUnsupported: "received_einvoice_credit_note_unsupported",
+  finerThanCurrency: "received_einvoice_finer_than_currency",
   duplicate: "received_einvoice_duplicate",
   notFound: "received_einvoice_not_found",
   unavailable: "received_einvoice_unavailable",
@@ -127,6 +128,17 @@ export const RECEIVED_EINVOICE_REFUSALS = {
     code: "received_einvoice_credit_note_unsupported",
     sentence: "The document is a supplier credit note, and a Bill cannot hold one; it is recorded by hand.",
     properties: { references: { type: "array", items: { type: "string" } } },
+  },
+  finerThanCurrency: {
+    status: "422",
+    code: "received_einvoice_finer_than_currency",
+    sentence:
+      "The document states an amount finer than its currency's minor unit (an ETA document carries five places, EGP is paid in two), which a bill holds only at the minor unit; nothing was recorded, and `figures` names each amount.",
+    properties: {
+      currency: { type: "string" },
+      minorUnit: { type: "integer" },
+      figures: { type: "array", items: { type: "object", properties: { field: { type: "string" }, value: { type: "string" } } } },
+    },
   },
   duplicate: {
     status: "409",
@@ -336,21 +348,76 @@ export function receivedBillFields(doc: ReceivedEinvoice): { readonly bill: Read
   return { bill, lines };
 }
 
-/** The money fields whose figure is finer than the document's currency (ADR-0528): a bill would refuse them. */
-export function receivedFinerThanCurrency(doc: ReceivedEinvoice): readonly string[] {
+/** One money figure of the bill that a document states finer than its currency's minor unit. */
+export interface ReceivedFinerFigure {
+  /** `Bill.subtotal`, `Bill.tax_total`, `Bill.total` or `BillLine[n].amount` (1-based). */
+  readonly field: string;
+  /** The figure as the document states it, trailing zeros removed. */
+  readonly value: string;
+}
+
+/**
+ * The money figures whose value is finer than the document's currency (ADR-0528), each with the
+ * value the document states. Trailing zeros do not count: an ETA document renders every amount at
+ * five places, and `120.00000` is `120` ({@link receivedFigure}), so only a genuinely sub-minor-unit
+ * figure is named.
+ */
+export function receivedFinerFigures(doc: ReceivedEinvoice): readonly ReceivedFinerFigure[] {
   const places = currencyMinorUnits(doc.currency);
   const fields = receivedBillFields(doc);
-  const out: string[] = [];
-  const fine = (v: string | undefined): boolean => {
+  const out: ReceivedFinerFigure[] = [];
+  const fine = (v: string | undefined): v is string => {
     if (v === undefined) return false;
     const i = v.indexOf(".");
     return i >= 0 && v.length - i - 1 > places;
   };
-  for (const f of ["subtotal", "tax_total", "total"]) if (fine(fields.bill[f])) out.push(`Bill.${f}`);
+  for (const f of ["subtotal", "tax_total", "total"]) {
+    const v = fields.bill[f];
+    if (fine(v)) out.push({ field: `Bill.${f}`, value: v });
+  }
   fields.lines.forEach((l, i) => {
-    if (fine(l["amount"])) out.push(`BillLine[${(i + 1).toString()}].amount`);
+    const v = l["amount"];
+    if (fine(v)) out.push({ field: `BillLine[${(i + 1).toString()}].amount`, value: v });
   });
   return out;
+}
+
+/** The money fields whose figure is finer than the document's currency (ADR-0528): a bill would refuse them. */
+export function receivedFinerThanCurrency(doc: ReceivedEinvoice): readonly string[] {
+  return receivedFinerFigures(doc).map((f) => f.field);
+}
+
+/**
+ * The refusal a document with a sub-minor-unit figure earns at submission (ADR-0586), before
+ * anything is written.
+ *
+ * **Refused, and not rounded, and the reason is the bill's posting rather than taste.** An ETA
+ * document states every amount to five places and computes each line's tax at that precision, so a
+ * net of `100.005` carries a tax of `14.0007`, while a bill — like every money column here — holds
+ * an amount at its currency's minor unit (ADR-0528). Rounding would not be one act but two: the bill
+ * posts only when its total equals its lines' net plus the tax *this platform* computes per line at
+ * the minor unit (`computeLineTaxBreakdown`), so a rounded bill's tax would be this platform's
+ * recomputation and not the figure the authority validated — and the authority holds the document's
+ * own figure, so the input tax claimed would differ from its record of the document by an amount
+ * nothing records. A bill has no rounding field and the ledger no account for a residual
+ * against an external document, so that difference would live nowhere. ADR-0577's one rule — every
+ * figure comes from the document, and the original is kept beside the bill — cannot hold for these
+ * figures, so the document is refused by name, naming each figure, rather than recorded as a
+ * different set of numbers. The person records the bill by hand at the amounts the company pays.
+ */
+export function receivedFinerThanCurrencyRefusal(doc: ReceivedEinvoice): ReceivedEinvoiceRefusal | null {
+  const figures = receivedFinerFigures(doc);
+  if (figures.length === 0) return null;
+  const minorUnit = currencyMinorUnits(doc.currency);
+  return {
+    status: 422,
+    code: "received_einvoice_finer_than_currency",
+    detail:
+      `the document states ${figures.length.toString()} amount(s) finer than ${doc.currency}'s ${minorUnit.toString()} decimal place(s)` +
+      ` (${figures.map((f) => `${f.field} ${f.value}`).join(", ")}); a bill holds an amount at the currency's minor unit and` +
+      " is not rounded away from its signed original, so record this bill by hand at the amounts paid",
+    extra: { currency: doc.currency, minorUnit, figures },
+  };
 }
 
 export type ReceivedLineMatch =

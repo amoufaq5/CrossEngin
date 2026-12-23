@@ -31,7 +31,7 @@ export const receivedEinvoice = {
   "receivedEinvoice.outcomeNotApplicable": "not applicable",
   "receivedEinvoice.outcomeNotChecked": "not checked",
   "receivedEinvoice.adjusts": "This adjusts invoice {v0}.",
-  "receivedEinvoice.finerThanCurrency": "Amounts finer than the currency allows, which a bill refuses: {v0}",
+  "receivedEinvoice.finerThanCurrency": "Amounts finer than the currency is paid in, which a bill does not round away from the signed original: {v0}. Record this bill by hand at the amounts paid.",
   "receivedEinvoice.vendorMatched": "Vendor {v0} has this supplier's tax number.",
   "receivedEinvoice.vendorAmbiguous": "{v0} vendors match this supplier; pick one.",
   "receivedEinvoice.vendorNew": "No vendor has this supplier's tax number ({v0}, {v1}). Add the vendor first, then pick it.",

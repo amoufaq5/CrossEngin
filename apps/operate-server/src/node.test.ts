@@ -1229,6 +1229,13 @@ describe("serve()'s marketplace tenant facts", () => {
     expect(block).toMatch(/adminRoles:\s*new Set\(options\.packAdminRoles\)/);
     expect(block).not.toMatch(/adminRoles:\s*new Set\(\[/);
   });
+
+  it("says the install grant at boot, from the same --pack-admin-role list the routes enforce (ADR-0586)", () => {
+    const mount = src.indexOf("if (options.packCatalogFile !== null && conn !== undefined) {");
+    expect(mount).toBeGreaterThan(-1);
+    const head = src.slice(mount, start);
+    expect(head).toMatch(/formatPackAdminGrant\(\{\s*packAdminRoles:\s*options\.packAdminRoles/);
+  });
 });
 
 /**

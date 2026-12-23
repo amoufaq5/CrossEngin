@@ -124,6 +124,24 @@ describe("parseArgs — flags", () => {
   });
 });
 
+describe("parseArgs — chat's file-tool flags (ADR-0586)", () => {
+  it("refuses --file-root and the file-tool switches on a subcommand that has no file tools", () => {
+    for (const sub of SUBCOMMANDS.filter((s) => s !== "chat" && s !== "help")) {
+      const result = parseArgs(argv(sub, "--file-root", "/"));
+      expect(result.ok, sub).toBe(false);
+      if (!result.ok) expect(result.error.message, sub).toBe(`--file-root applies only to chat, which has file tools; ${sub} has none, so drop it`);
+    }
+    const both = parseArgs(argv("validate", "x.json", "--allow-file-read", "--file-root=/srv"));
+    expect(both.ok).toBe(false);
+    if (!both.ok) expect(both.error.message).toContain("--file-root, --allow-file-read apply only to chat");
+  });
+
+  it("leaves them to chat, which decides them itself", () => {
+    expect(parseArgs(argv("chat", "--file-root", "/srv", "--allow-file-read")).ok).toBe(true);
+    expect(parseArgs(argv("validate", "x.json")).ok).toBe(true);
+  });
+});
+
 describe("getStringFlag", () => {
   it("returns the value when set as a string", () => {
     const parsed = parseArgs(argv("apply", "--pgdatabase=foo"));

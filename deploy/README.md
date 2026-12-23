@@ -682,6 +682,13 @@ asserts**, which is why configuring it is its own grant.
 See `operate-server --help` for the full flag surface (SLO enforcement, audit chain,
 checkpoints, billing, marketplace, etc.) — add the flags you want to the `api` command.
 
+If you mount the pack marketplace (`--pack-catalog` with at least one `--pack-publisher-key`),
+who may list, install and uninstall packs for their workspace under `/v1/admin/packs` is
+`--pack-admin-role` (repeatable; `erp_admin` when not passed). It is deliberately separate from
+`--admin-role`, which governs the workspace's own settings, and the boot line
+`[marketplace] pack installs: … is granted to …` says which roles hold it. Any other caller
+gets 403 `admin role required`.
+
 Four things the boot log tells you about this deployment's exposure, which are worth
 reading once after the first `up`:
 

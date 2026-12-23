@@ -1,5 +1,7 @@
 import type { JobDeclaration } from "@crossengin/jobs";
 import type { Manifest } from "@crossengin/kernel/manifest";
+import { TENANT_LIFECYCLE_STATES } from "@crossengin/tenant-lifecycle";
+import { JOB_CLAIM_EXCLUDED_TENANT_STATUSES } from "@crossengin/workflow-runtime-pg";
 import { describe, expect, it } from "vitest";
 
 import { ERP_KNOWN_JOB_IDS, erpJobCoverage, unionErpJobCoverage } from "./erp-job-handlers.js";
@@ -10,6 +12,7 @@ import { buildTenantServingResolver } from "./tenant-serving.js";
 import {
   buildTenantJobSource,
   compareJobDeclaration,
+  formatConfinedJobClaimLine,
   formatDesignJobReport,
   formatPackJobCoverage,
   reportDesignJobs,
@@ -413,5 +416,24 @@ describe("surveySellablePackJobs — each sold pack's own jobs at boot (ADR-0541
       servedOnlyProducers: [],
     });
     expect(coverage.find((c) => c.alias === "erp-pharma")?.survey.served).toEqual([]);
+  });
+});
+
+describe("the confined job claim's boot line (ADR-0586)", () => {
+  it("names exactly the statuses the claim visits, derived from its own exclusion set", () => {
+    const line = formatConfinedJobClaimLine("crossengin_app");
+    // ADR-0440's clause said "non-deleted tenant" after the claim's behaviour had moved on; the
+    // sentence is now built from the claim's constants, so it cannot say it again.
+    expect(line).not.toContain("non-deleted");
+    expect(line).toContain("'crossengin_app'");
+    expect(line).toContain("A suspended, archived or pending_deletion tenant is still claimed");
+    expect(line).toContain("a deleted tenant is not visited");
+    const excluded: readonly string[] = JOB_CLAIM_EXCLUDED_TENANT_STATUSES;
+    for (const status of TENANT_LIFECYCLE_STATES) {
+      if (status === "active") continue;
+      // Each inactive status appears exactly once, on the side of the sentence the claim puts it.
+      const claimedClause = line.slice(line.indexOf(" A "), line.indexOf("still claimed,"));
+      expect(claimedClause.includes(status), status).toBe(!excluded.includes(status));
+    }
   });
 });

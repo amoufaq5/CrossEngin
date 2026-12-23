@@ -1,7 +1,20 @@
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import { buildIncomingRequest, type HandlerOutput } from "@crossengin/api-gateway-runtime";
 import type { RoleDefinition, RoleName } from "@crossengin/auth";
-import { buildPintAeDocument, serializeDocument, type PintAeInput } from "@crossengin/einvoicing";
+import {
+  buildPintAeDocument,
+  createTestEtaSigner,
+  etaCanonical,
+  etaWithSignature,
+  parseEtaJson,
+  readReceivedEinvoice,
+  renderEtaJson,
+  serializeDocument,
+  signEtaCades,
+  type EtaObject,
+  type PintAeInput,
+  type ReceivedEinvoice,
+} from "@crossengin/einvoicing";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import { describe, expect, it } from "vitest";
 
@@ -15,7 +28,11 @@ import {
   normaliseTaxNumber,
   receivedBillFields,
   receivedFigure,
+  receivedFinerFigures,
+  receivedFinerThanCurrency,
+  receivedFinerThanCurrencyRefusal,
   RECEIVED_EINVOICE_PROPOSAL_FORMAT,
+  RECEIVED_EINVOICE_REFUSALS,
   RECEIVED_EINVOICE_READ_OPERATION_ID,
   type ReceivedEinvoiceKey,
   type ReceivedEinvoiceProposal,
@@ -265,6 +282,88 @@ describe("the pieces", () => {
   it("states the bill's fields from the document alone", () => {
     const fields = receivedBillFields({ issueDate: "2026-12-16", dueDate: null, currency: "AED", totals: { taxExclusive: "10.00", tax: "0.50", taxInclusive: "10.50" }, lines: [] } as never);
     expect(fields.bill).toEqual({ bill_date: "2026-12-16", currency: "AED", subtotal: "10", tax_total: "0.5", total: "10.5" });
+  });
+});
+
+/** Signs an ETA v1.0 document's JSON as its issuer and reads it back as a received document. */
+function signedEta(json: string): ReceivedEinvoice {
+  const document = parseEtaJson(json) as EtaObject;
+  const sig = signEtaCades(etaCanonical(document), createTestEtaSigner("123456789"), new Date(Date.UTC(2026, 11, 17, 9, 31, 0)));
+  const r = readReceivedEinvoice(renderEtaJson(etaWithSignature(document, sig)));
+  if (!r.ok) throw new Error(`${r.code}: ${r.detail}`);
+  return r.document;
+}
+
+/**
+ * A one-line ETA v1.0 document as an ERP computing at ETA's five places writes it: the VAT is the
+ * line's net times the rate at five places, not rounded to the piastre first (this repository's own
+ * issuer rounds to the piastre, so it never writes one of these).
+ */
+function fivePlaceEta(l: { quantity: string; unit: string; net: string; vat: string; total: string }): string {
+  return JSON.stringify({
+    issuer: { address: { branchID: "0", country: "EG", governate: "Cairo", regionCity: "Nasr City", street: "1 Main St", buildingNumber: "12" }, type: "B", id: "123456789", name: "Seller Co" },
+    receiver: { address: { country: "EG", governate: "Giza", regionCity: "Dokki", street: "2 Side St", buildingNumber: "3" }, type: "B", id: "987654321", name: "Buyer Co" },
+    documentType: "I",
+    documentTypeVersion: "1.0",
+    dateTimeIssued: "2026-12-17T09:30:00Z",
+    taxpayerActivityCode: "4620",
+    internalID: "EG-SUP-42",
+    invoiceLines: [
+      {
+        description: "Widget", itemType: "EGS", itemCode: "EG-123456789-1001", unitType: "EA",
+        quantity: "@Q", salesTotal: "@N", total: "@T", valueDifference: "@0", totalTaxableFees: "@0", netTotal: "@N", itemsDiscount: "@0",
+        unitValue: { currencySold: "EGP", amountEGP: "@U" },
+        discount: { rate: "@0", amount: "@0" },
+        taxableItems: [{ taxType: "T1", amount: "@V", subType: "V009", rate: "@R" }],
+      },
+    ],
+    totalDiscountAmount: "@0", totalSalesAmount: "@N", netAmount: "@N",
+    taxTotals: [{ taxType: "T1", amount: "@V" }],
+    totalAmount: "@T", extraDiscountAmount: "@0", totalItemsDiscountAmount: "@0",
+  })
+    // ETA writes its amounts as JSON numbers at five places; JSON.stringify cannot, so they are spliced in.
+    .replace(/"@Q"/g, l.quantity).replace(/"@N"/g, l.net).replace(/"@T"/g, l.total).replace(/"@U"/g, l.unit)
+    .replace(/"@V"/g, l.vat).replace(/"@R"/g, "14.00").replace(/"@0"/g, "0.00000");
+}
+
+describe("an ETA document finer than EGP's two places (ADR-0586)", () => {
+  it("names every figure a five-place ETA document states below the piastre, and refuses it at submission", () => {
+    // 3 × 33.335 is a net of 100.005, and 14% of it a VAT of 14.0007: genuine sub-piastre figures.
+    const doc = signedEta(fivePlaceEta({ quantity: "3.00000", unit: "33.33500", net: "100.00500", vat: "14.00070", total: "114.00570" }));
+    // The document's own arithmetic holds at ETA's five places; the refusal is about the bill, not the document.
+    expect(doc.checks.find((c) => c.check === "totals")?.outcome).toBe("passed");
+    expect(doc.checks.find((c) => c.check === "signature")?.outcome).toBe("passed");
+    const figures = receivedFinerFigures(doc);
+    expect(figures).toEqual([
+      { field: "Bill.subtotal", value: "100.005" },
+      { field: "Bill.tax_total", value: "14.0007" },
+      { field: "Bill.total", value: "114.0057" },
+      { field: "BillLine[1].amount", value: "100.005" },
+    ]);
+    expect(receivedFinerThanCurrency(doc)).toEqual(figures.map((f) => f.field));
+    const refusal = receivedFinerThanCurrencyRefusal(doc);
+    expect(refusal).toMatchObject({ status: 422, code: "received_einvoice_finer_than_currency", extra: { currency: "EGP", minorUnit: 2, figures } });
+    expect(refusal?.detail).toContain("BillLine[1].amount 100.005");
+    expect(refusal?.detail).toContain("record this bill by hand");
+    expect(RECEIVED_EINVOICE_REFUSALS.finerThanCurrency.code).toBe(refusal?.code);
+  });
+
+  it("does not round: a VAT one place finer than the piastre is refused, not taken to the nearest one", () => {
+    // 14% of 10.05 is 1.407: the net is whole piastres, the VAT alone is the finer figure.
+    const doc = signedEta(fivePlaceEta({ quantity: "1.00000", unit: "10.05000", net: "10.05000", vat: "1.40700", total: "11.45700" }));
+    expect(receivedFinerFigures(doc)).toEqual([
+      { field: "Bill.tax_total", value: "1.407" },
+      { field: "Bill.total", value: "11.457" },
+    ]);
+    expect(receivedFinerThanCurrencyRefusal(doc)?.code).toBe("received_einvoice_finer_than_currency");
+  });
+
+  it("records an ETA document whose five places are trailing zeros: 114.00000 is 114", () => {
+    const doc = signedEta(fivePlaceEta({ quantity: "4.00000", unit: "25.00000", net: "100.00000", vat: "14.00000", total: "114.00000" }));
+    expect(doc.lines[0]?.netAmount).toBe("100.00000");
+    expect(receivedFinerFigures(doc)).toEqual([]);
+    expect(receivedFinerThanCurrencyRefusal(doc)).toBeNull();
+    expect(receivedBillFields(doc).bill).toMatchObject({ subtotal: "100", tax_total: "14", total: "114" });
   });
 });
 

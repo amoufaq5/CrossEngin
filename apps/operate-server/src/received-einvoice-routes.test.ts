@@ -1,4 +1,15 @@
-import { buildPintAeDocument, serializeDocument, type PintAeInput } from "@crossengin/einvoicing";
+import {
+  buildPintAeDocument,
+  createTestEtaSigner,
+  etaCanonical,
+  etaWithSignature,
+  parseEtaJson,
+  renderEtaJson,
+  serializeDocument,
+  signEtaCades,
+  type EtaObject,
+  type PintAeInput,
+} from "@crossengin/einvoicing";
 import type { PgConnection } from "@crossengin/kernel-pg";
 import { InMemoryEntityStore, InMemorySettingsStore, type ReceivedEinvoiceKey, type ReceivedEinvoiceRecordRef } from "@crossengin/operate-runtime";
 import { describe, expect, it } from "vitest";
@@ -84,10 +95,56 @@ class FailingSecondLineStore extends InMemoryEntityStore {
   }
 }
 
+const OWN_RIN = "987654321";
+const SUPPLIER_RIN = "123456789";
+
+/**
+ * A one-line ETA v1.0 document, addressed to this workspace's registration number and signed by its
+ * issuer, as an ERP computing at ETA's five places writes it (the VAT is net × rate at five places).
+ */
+function etaJson(l: { quantity: string; unit: string; net: string; vat: string; total: string }): string {
+  const json = JSON.stringify({
+    issuer: { address: { branchID: "0", country: "EG", governate: "Cairo", regionCity: "Nasr City", street: "1 Main St", buildingNumber: "12" }, type: "B", id: SUPPLIER_RIN, name: "Nile Supplies" },
+    receiver: { address: { country: "EG", governate: "Giza", regionCity: "Dokki", street: "2 Side St", buildingNumber: "3" }, type: "B", id: OWN_RIN, name: "Our Company" },
+    documentType: "I",
+    documentTypeVersion: "1.0",
+    dateTimeIssued: "2026-12-16T09:30:00Z",
+    taxpayerActivityCode: "4620",
+    internalID: "EG-SUP-42",
+    invoiceLines: [
+      {
+        description: "Widget", itemType: "EGS", itemCode: "EG-123456789-1001", unitType: "EA",
+        quantity: "@Q", salesTotal: "@N", total: "@T", valueDifference: "@0", totalTaxableFees: "@0", netTotal: "@N", itemsDiscount: "@0",
+        unitValue: { currencySold: "EGP", amountEGP: "@U" },
+        discount: { rate: "@0", amount: "@0" },
+        taxableItems: [{ taxType: "T1", amount: "@V", subType: "V009", rate: "@R" }],
+      },
+    ],
+    totalDiscountAmount: "@0", totalSalesAmount: "@N", netAmount: "@N",
+    taxTotals: [{ taxType: "T1", amount: "@V" }],
+    totalAmount: "@T", extraDiscountAmount: "@0", totalItemsDiscountAmount: "@0",
+  })
+    .replace(/"@Q"/g, l.quantity).replace(/"@N"/g, l.net).replace(/"@T"/g, l.total).replace(/"@U"/g, l.unit)
+    .replace(/"@V"/g, l.vat).replace(/"@R"/g, "14.00").replace(/"@0"/g, "0.00000");
+  const document = parseEtaJson(json) as EtaObject;
+  const sig = signEtaCades(etaCanonical(document), createTestEtaSigner(SUPPLIER_RIN), new Date(Date.UTC(2026, 11, 16, 9, 31, 0)));
+  return renderEtaJson(etaWithSignature(document, sig));
+}
+
+const ETA_ISSUER = {
+  registrationNumber: OWN_RIN,
+  activityCode: "4620",
+  branchId: "0",
+  governorate: "Giza",
+  regionCity: "Dokki",
+  street: "2 Side St",
+  buildingNumber: "3",
+};
+
 async function harness(own: string | null = OWN_TRN, store: InMemoryEntityStore = new InMemoryEntityStore()) {
   const manifest = await loadBuiltinPack("erp-core");
   const settings = new InMemorySettingsStore();
-  if (own !== null) await settings.put(TENANT, { einvoicing: { vatNumber: own } });
+  if (own !== null) await settings.put(TENANT, { einvoicing: { vatNumber: own, eta: ETA_ISSUER } });
   const received = new MemoryReceivedStore();
   const einvoiceStore = new InMemoryEinvoiceStore();
   const { httpServer } = buildOperateHttpServer({
@@ -218,6 +275,49 @@ describe("recording a received e-invoice as a draft bill", () => {
     expect([200, 403]).toContain(viewer.status);
     const missing = await send(h.server, "GET", `/v1/einvoicing/received/rein_${"0".repeat(32)}/original`, "key-admin");
     expect(missing).toMatchObject({ status: 404, json: { error: "received_einvoice_not_found" } });
+  });
+});
+
+describe("an Egyptian document finer than EGP's two places (ADR-0586)", () => {
+  it("is proposed with every sub-piastre figure named, and refused by name at submission before anything is read or written", async () => {
+    const h = await harness();
+    const vendor = await h.store.create(TENANT, "Vendor", {
+      created_at: NOW.toISOString(), updated_at: NOW.toISOString(),
+      vendor_code: "NILE", name: "Nile Supplies", tax_id: SUPPLIER_RIN, payment_terms: "net_30", currency: "EGP", status: "active",
+    });
+    // 3 × 33.335 is a net of 100.005 and its 14% VAT 14.0007: an ETA document states both to five places.
+    const text = etaJson({ quantity: "3.00000", unit: "33.33500", net: "100.00500", vat: "14.00070", total: "114.00570" });
+    const read = await send(h.server, "POST", "/v1/einvoicing/received/read", "key-admin", { document: { text } });
+    expect(read.status).toBe(200);
+    expect(read.json["finerThanCurrency"]).toEqual(["Bill.subtotal", "Bill.tax_total", "Bill.total", "BillLine[1].amount"]);
+
+    const out = await send(h.server, "POST", "/v1/einvoicing/received/bills", "key-admin", { document: { text }, vendorId: String(vendor.id) });
+    expect(out.status).toBe(422);
+    expect(out.json).toMatchObject({ error: "received_einvoice_finer_than_currency", currency: "EGP", minorUnit: 2 });
+    expect(out.json["figures"]).toContainEqual({ field: "BillLine[1].amount", value: "100.005" });
+    expect(await records(h.store, "Bill")).toHaveLength(0);
+    expect(h.received.rows).toHaveLength(0);
+  });
+
+  it("records an ETA document whose five places are only trailing zeros, at the document's own figures", async () => {
+    const h = await harness();
+    const vendor = await h.store.create(TENANT, "Vendor", {
+      created_at: NOW.toISOString(), updated_at: NOW.toISOString(),
+      vendor_code: "NILE", name: "Nile Supplies", tax_id: SUPPLIER_RIN, payment_terms: "net_30", currency: "EGP", status: "active",
+    });
+    const text = etaJson({ quantity: "4.00000", unit: "25.00000", net: "100.00000", vat: "14.00000", total: "114.00000" });
+    const out = await send(h.server, "POST", "/v1/einvoicing/received/bills", "key-admin", { document: { text }, vendorId: String(vendor.id), dueDate: "2027-01-15" });
+    expect(out.status).toBe(201);
+    const bills = await records(h.store, "Bill");
+    expect(bills).toHaveLength(1);
+    expect([Number(bills[0]?.["subtotal"]), Number(bills[0]?.["tax_total"]), Number(bills[0]?.["total"])]).toEqual([100, 14, 114]);
+    expect(h.received.rows[0]).toMatchObject({ documentFormat: "eta", content: text });
+  });
+
+  it("declares the refusal on the submission route", async () => {
+    const h = await harness();
+    const doc = await send(h.server, "GET", "/v1/meta/openapi", "key-admin");
+    expect(doc.text).toContain("received_einvoice_finer_than_currency");
   });
 });
 

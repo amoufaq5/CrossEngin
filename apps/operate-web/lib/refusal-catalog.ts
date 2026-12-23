@@ -1335,6 +1335,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "The document is a supplier credit note, which a bill cannot hold.",
     "Record the credit by hand against the supplier's original bill.",
   ),
+  "received_einvoice_finer_than_currency": e(
+    "The e-invoice states amounts finer than its currency is paid in (an Egyptian e-invoice carries five decimal places), so it cannot be recorded as a bill without changing its figures.",
+    "Record this bill by hand at the amounts the company pays, and keep the supplier's file with it.",
+  ),
   "received_einvoice_duplicate": e(
     "This supplier's document with this number has already been recorded as a bill.",
     "Open the existing bill instead of recording it again.",

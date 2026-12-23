@@ -77,3 +77,42 @@ export function formatAdminGrant(opts: {
       " a lapsed tenant can still open its billing screen",
   };
 }
+
+/**
+ * The boot line for the marketplace install grant (`--pack-admin-role`, ADR-0452), which governs
+ * `/v1/admin/packs`. The flag replaced the hardcoded `new Set(["erp_admin"])` CLAUDE.md's register
+ * still described (P2.16), and nothing said what it resolved to — so, as ADR-0396 found for the
+ * settings grant, an operator's first signal was a 403. Said whenever the marketplace mounts.
+ *
+ * Kept apart from {@link formatAdminGrant}, and the flag apart from `--admin-role`, because they are
+ * different privileges: the settings grant is over a tenant's own row, while this one installs a
+ * third-party pack into the tenant. An undeclared role is marked and not flagged for the same reason
+ * as there — the check is against the roles a session carries.
+ */
+export function formatPackAdminGrant(opts: {
+  readonly packAdminRoles: readonly string[];
+  readonly manifestRoleNames: ReadonlySet<string>;
+}): AdminGrantReading {
+  const granted = [...new Set(opts.packAdminRoles)];
+  if (granted.length === 0) {
+    // Unreachable from `parseServeArgs`, which defaults the list to `["erp_admin"]`.
+    return {
+      level: "warn",
+      message:
+        "[marketplace] pack installs: NO role is granted, so /v1/admin/packs answers 403 for every caller" +
+        " while staying mounted. Declare at least one --pack-admin-role",
+    };
+  }
+  const undeclared = granted.filter((r) => !opts.manifestRoleNames.has(r));
+  return {
+    level: "info",
+    message:
+      `[marketplace] pack installs: listing, installing and uninstalling catalog packs under /v1/admin/packs` +
+      ` is granted to ${granted.join(", ")} (--pack-admin-role)` +
+      (undeclared.length === 0
+        ? ", every one a role this manifest declares"
+        : `; ${undeclared.join(", ")} ${undeclared.length === 1 ? "is" : "are"} not declared by this manifest,` +
+          " which is legitimate: the check is against the roles a caller's session carries") +
+      ". Fail-closed: any other caller is 403",
+  };
+}
