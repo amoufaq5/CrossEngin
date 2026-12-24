@@ -383,6 +383,7 @@ import { AmbientTransactions } from "./ambient-transaction.js";
 import { buildEntityAuditRecorder, type EntityAuditRecorder } from "./entity-audit-recorder.js";
 import { buildSubjectAccessOptions } from "./subject-access-recorder.js";
 import { PostgresSubjectAccessRequestStore } from "./subject-access-request-store.js";
+import { buildExtensionNoticeDispatch } from "./subject-access-notices.js";
 import {
   SUBJECT_ACCESS_SWEEP_EVERY_MS,
   formatSubjectAccessDeadlineFinding,
@@ -3437,14 +3438,54 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   let subjectAccessRequests: PostgresSubjectAccessRequestStore | null = null;
   if (options.subjectAccessRoles.length > 0 && auditEmitter !== null && credentialAuth?.ok === true) {
     const emitter = auditEmitter;
-    subjectAccessRequests = conn !== undefined ? new PostgresSubjectAccessRequestStore(conn, schemaOpt) : null;
+    // The Article 12(3) notice of an extension is recorded on the extension's own transaction
+    // (ADR-0600), in the tenant's language read on that same transaction — a settings read on another
+    // pooled connection while this one holds the row is ADR-0422's deadlock.
+    // Only where an email can go out (a registered email sender and a running drain, ADR-0568's rule):
+    // otherwise no notice is recorded and the extension's 200 says so, rather than a queued claim no
+    // drain will ever deliver.
+    const extensionNoticesReach =
+      conn !== undefined && senderWiring.registry.channels().includes("email") && options.notificationDrainMs !== null;
+    subjectAccessRequests =
+      conn !== undefined
+        ? new PostgresSubjectAccessRequestStore(conn, {
+            ...schemaOpt,
+            ...(extensionNoticesReach
+              ? {
+            extensionNotice: async (tx: PgConnection, notice: { tenantId: string; requestId: string; queuedAt: string }) => {
+              const store = automationNoticeStore();
+              if (store === null) throw new Error("an extension notice needs the notification store");
+              const settings = await new PostgresSettingsStore(conn, options.schema ?? undefined).getWithin(tx, notice.tenantId);
+              return store.recordWithin(
+                tx,
+                buildExtensionNoticeDispatch({
+                  tenantId: notice.tenantId,
+                  requestId: notice.requestId,
+                  locale: noticeLanguageOf(settings.defaults?.locale) ?? "en",
+                  queuedAt: notice.queuedAt,
+                }),
+              );
+            },
+                }
+              : {}),
+          })
+        : null;
     subjectAccess = buildSubjectAccessOptions({
       roles: options.subjectAccessRoles,
       ceiling: options.subjectAccessCeiling,
       pepper: credentialAuth.material.pepper,
       emit: (entry) => emitter.emit(entry),
       ...(subjectAccessRequests !== null
-        ? { requests: { store: subjectAccessRequests, warningDays: DEFAULT_DEADLINE_WARNING_DAYS } }
+        ? {
+            requests: {
+              store: subjectAccessRequests,
+              warningDays: DEFAULT_DEADLINE_WARNING_DAYS,
+              // The controller's calendar (ADR-0600). A settings read that fails is counted in UTC and
+              // said on the answer, never a refused request.
+              timeZoneFor: async (tenantId) => (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
+              queuesExtensionNotices: subjectAccessRequests.queuesExtensionNotices,
+            },
+          }
         : {}),
       // An applicant's emails and the discussions of the subject's own records (ADR-0573).
       ...(conn !== undefined
@@ -3476,9 +3517,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     console.info(
       subjectAccessRequests !== null
         ? "[subject-access] requests: /v1/meta/subject-access/requests — submit, verify (by another person)," +
-            " fulfil with the export, reject with a reason, extend once; the deadline is one calendar month" +
-            ` from receipt (Art. 12(3)), and requests within ${DEFAULT_DEADLINE_WARNING_DAYS.toString()} days of it or past it` +
-            " are logged hourly by the automation scheduler"
+            " fulfil with the export, reject with a reason, extend once before the deadline; the deadline is one" +
+            " calendar month from the receipt day in the tenant's defaults.timezone (UTC when unset, Art. 12(3)), and" +
+            ` requests within ${DEFAULT_DEADLINE_WARNING_DAYS.toString()} days of it or past it are logged hourly and` +
+            " told to the subject-access role holders once per standing; an extension emails the requester's" +
+            " contact address the Article 12(3) notice when one is on file, and a read-only (suspended, archived," +
+            " pending-deletion) company can still answer its requests"
         : "[subject-access] requests NOT mounted: the request lifecycle needs a Postgres connection",
     );
   } else if (options.subjectAccessRoles.length > 0) {
@@ -4781,6 +4825,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ...(options.deletionRequestDeadlineDays !== null
             ? { deadlineDays: options.deletionRequestDeadlineDays }
             : {}),
+          // Counted on the subject tenant's calendar (ADR-0600).
+          tenantTimeZone: async (tenantId) => (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
           // The tenant row moves with the request (ADR-0334): a verification makes the tenant
           // read-only and a rejection restores it. Before this, `meta.tenants.status` could not hold
           // `pending_deletion` at all and nothing on the request path read the column, so a tenant
@@ -8356,6 +8402,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           : null;
       if (wantsFailures) automationProducers.push("job_failure");
       if (scanPlan !== null) automationProducers.push("unusual_entries_scan");
+      if (sarStore !== null && options.subjectAccessRoles.length > 0) automationProducers.push("subject_access_deadline");
       automationNotices = new AutomationNoticeScheduler({
         tenants: new PostgresTenantSource(conn, schemaOpt),
         notices: notices,
@@ -8382,6 +8429,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 source: sarStore,
                 warningDays: DEFAULT_DEADLINE_WARNING_DAYS,
                 everyMs: SUBJECT_ACCESS_SWEEP_EVERY_MS,
+                // Told to the people granted the request routes (ADR-0600), once per standing.
+                notifyRoles: options.subjectAccessRoles,
+                recipients: {
+                  usersHolding: async (tenantId, roles) => {
+                    const seen = new Set<string>();
+                    for (const roleSlug of roles) {
+                      for (const r of await resolver.resolveAudience(tenantId, { kind: "role_in_tenant", tenantId, roleSlug })) {
+                        seen.add(r.userId);
+                      }
+                    }
+                    return [...seen];
+                  },
+                },
                 onReport: (report) => {
                   for (const f of report.findings) {
                     const line = formatSubjectAccessDeadlineFinding(report.tenantId, f);
@@ -8403,7 +8463,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             : null,
         onNotice: (e) =>
           console.log(
-            `[automation] tenant ${e.tenantId}: ${e.kind === "job_failed" ? `job run ${e.subject} failed` : `unusual entries ${e.subject}`}` +
+            `[automation] tenant ${e.tenantId}: ${
+              e.kind === "job_failed"
+                ? `job run ${e.subject} failed`
+                : e.kind === "subject_access_deadline"
+                  ? `access request ${e.subject} deadline`
+                  : `unusual entries ${e.subject}`
+            }` +
               ` → ${e.recipients.toString()} notice(s) queued`,
           ),
         onScan: (e) =>
@@ -8421,7 +8487,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       if (sarStore !== null) {
         parts.push(
           "every company's open data subject access requests are swept hourly for an approaching or passed" +
-            " Art. 12(3) deadline and each finding is logged",
+            " Art. 12(3) deadline; each finding is logged" +
+            (options.subjectAccessRoles.length > 0
+              ? `, and each holder of ${options.subjectAccessRoles.join(", ")} is sent one notice per request per standing (ADR-0600)`
+              : ""),
         );
       }
       if (wantsFailures) parts.push("a failed or dead-lettered job run notifies the tenant's administrators");
@@ -8505,6 +8574,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ...(options.careers && conn !== undefined ? (["careers_application"] as const) : []),
         // An applicant's own email (ADR-0571), whenever its effect is recorded.
         ...(applicantNoticesMounted ? (["careers_applicant"] as const) : []),
+        // A data subject's extension notice (ADR-0600), whenever the access-request store records one.
+        ...(subjectAccessRequests?.queuesExtensionNotices === true ? (["subject_access_extension"] as const) : []),
         // A scheduled saved report's result or refusal (ADR-0582), whenever its scheduler runs.
         ...(reportScheduleScheduler !== null ? (["scheduled_report"] as const) : []),
       ]),
@@ -9042,6 +9113,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             });
             return applicantAddressOf(await access.read("Candidate", candidateId));
           },
+          // A data subject's contact address, read now from the request (ADR-0600), never from the ledger.
+          ...(subjectAccessRequests !== null
+            ? { requesters: (tenantId: string, requestId: string) => subjectAccessRequests!.contactFor(tenantId, requestId) }
+            : {}),
         }),
         senders: senderWiring.registry,
         // An approved template renders into the provider's message; with none, or with a placeholder
@@ -9099,6 +9174,16 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 return interviewPlaceOf(await access.read("Interview", interviewId));
               },
             },
+            // The Article 12(3) extension notice (ADR-0600): its reason and new deadline read from the
+            // request as it is sent, so neither is in the ledger.
+            ...(subjectAccessRequests !== null
+              ? {
+                  requester: {
+                    extensionFacts: (tenantId: string, requestId: string) =>
+                      subjectAccessRequests!.extensionNoticeFacts(tenantId, requestId),
+                  },
+                }
+              : {}),
           }),
           templateContentSource(new PostgresTemplateStore(conn, schemaOpt)),
         ),

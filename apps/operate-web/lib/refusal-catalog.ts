@@ -339,6 +339,10 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "Your default tax jurisdiction does not match exactly one active jurisdiction, so the tax could not be worked out.",
     `Ask ${ADMIN} to correct the default tax jurisdiction in ${SETTINGS_FINANCE}.`,
   ),
+  "timezone_unresolvable": e(
+    "The time zone you entered is not one the server recognises, so the settings were not saved.",
+    "Enter an IANA time zone name, such as Asia/Dubai or Europe/Berlin, and save again.",
+  ),
   "tax_rule_ambiguous": e(
     "A line names no tax code, and more than one standard tax rule could apply to it.",
     "Choose a tax code on each line.",

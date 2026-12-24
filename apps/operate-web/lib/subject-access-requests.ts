@@ -24,6 +24,8 @@ export interface SubjectAccessRequestView {
   readonly rejectedReason: string | null;
   readonly exportSha256: string | null;
   readonly notes: string | null;
+  /** Whether a contact address for the requester is on file (the address itself is never returned). */
+  readonly contactAddressOnFile: boolean;
   readonly deadline: {
     readonly at: string;
     readonly standing: string;
@@ -34,7 +36,22 @@ export interface SubjectAccessRequestView {
     readonly extendedBy: string | null;
     readonly extensionReason: string | null;
     readonly extendable: boolean;
+    /** The IANA zone whose local day the deadline counts from (ADR-0600); `null` on an older row. */
+    readonly timeZone: string | null;
+    /** When the Article 12(3) notice of the extension was queued to the requester, if it was. */
+    readonly extensionNoticeQueuedAt: string | null;
   };
+}
+
+/** Whether the extension's notice to the requester was queued, and if not why (ADR-0600). */
+export type SubjectNotice =
+  | { readonly queued: true; readonly queuedAt: string; readonly channel: "email" }
+  | { readonly queued: false; readonly reason: string; readonly detail: string };
+
+/** Which calendar a new request's deadline was counted on (ADR-0600). */
+export interface DeadlineZone {
+  readonly timeZone: string;
+  readonly source: string;
 }
 
 export interface SubjectAccessRequestList {
@@ -77,7 +94,8 @@ export function submitSubjectAccessRequest(body: {
   readonly field: string;
   readonly value: string;
   readonly notes?: string;
-}): Promise<{ readonly request: SubjectAccessRequestView }> {
+  readonly contactEmail?: string;
+}): Promise<{ readonly request: SubjectAccessRequestView; readonly deadlineZone?: DeadlineZone }> {
   return call("POST", BASE, body);
 }
 
@@ -100,6 +118,6 @@ export function extendSubjectAccessRequest(
   id: string,
   months: number,
   reason: string,
-): Promise<{ readonly request: SubjectAccessRequestView }> {
+): Promise<{ readonly request: SubjectAccessRequestView; readonly subjectNotice?: SubjectNotice }> {
   return call("POST", `${BASE}/${encodeURIComponent(id)}/extend`, { months, reason });
 }

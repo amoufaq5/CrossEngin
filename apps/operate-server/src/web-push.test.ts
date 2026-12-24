@@ -112,6 +112,7 @@ describe("the push copy policy", () => {
         "automation.pack_tenancy_lapsed",
         "automation.pv_deadline",
         "automation.report_run_refused",
+        "automation.subject_access_deadline",
         "chat.mention",
         "design_review.approved",
         "design_review.rejected",

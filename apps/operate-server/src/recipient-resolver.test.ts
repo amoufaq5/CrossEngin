@@ -1127,6 +1127,52 @@ describe("recipient-resolver — an applicant (ADR-0571)", () => {
   });
 });
 
+describe("recipient-resolver — a data subject who made an access request (ADR-0600)", () => {
+  const audience = { kind: "subject_access_requester", tenantId: TENANT_A, requestId: "sar_test00000001" };
+
+  it("reads the contact address from the request at send time, and issues no directory query", async () => {
+    const db = fakeRecipientDb();
+    const asked: string[] = [];
+    const resolver = new PostgresRecipientResolver(db.conn, {
+      requesters: async (tenantId, requestId) => {
+        asked.push(`${tenantId}:${requestId}`);
+        return "ann@example.test";
+      },
+    });
+    expect(await resolver.resolveAudience(TENANT_A, audience)).toEqual([
+      { userId: "requester:sar_test00000001", email: "ann@example.test", phoneE164: null, displayName: null, primaryRole: "", secondaryRoles: [] },
+    ]);
+    expect(asked).toEqual([`${TENANT_A}:sar_test00000001`]);
+    expect(db.captured).toEqual([]);
+  });
+
+  it("withholds when there is no address, no request, an unsendable address or no source", async () => {
+    const db = fakeRecipientDb();
+    const code = async (read: () => Promise<string | null | undefined>): Promise<string | undefined> =>
+      (await new PostgresRecipientResolver(db.conn, { requesters: read }).resolveAudience(TENANT_A, audience))[0]?.withheld?.code;
+    expect(await code(async () => null)).toBe("requester_no_contact_address");
+    expect(await code(async () => undefined)).toBe("requester_request_gone");
+    expect(await code(async () => "not an address")).toBe("requester_no_contact_address");
+    expect((await new PostgresRecipientResolver(db.conn).resolveAudience(TENANT_A, audience))[0]?.withheld?.code).toBe(
+      "requester_no_contact_address",
+    );
+  });
+
+  it("resolves another tenant's request to nobody, and lets a failing lookup throw", async () => {
+    const db = fakeRecipientDb();
+    let asked = 0;
+    const resolver = new PostgresRecipientResolver(db.conn, {
+      requesters: async () => {
+        asked += 1;
+        throw new Error("store down");
+      },
+    });
+    expect(await resolver.resolveAudience(TENANT_B, audience)).toEqual([]);
+    expect(asked).toBe(0);
+    await expect(resolver.resolveAudience(TENANT_A, audience)).rejects.toThrow(/store down/);
+  });
+});
+
 describe("recipient-resolver — a confirmed number and a chosen language (ADR-0572)", () => {
   it("addresses SMS only to a number whose code came back, and only that very number", async () => {
     const db = fakeRecipientDb();

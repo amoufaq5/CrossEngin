@@ -9,7 +9,10 @@ import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 import {
   DEADLINE_STANDINGS,
   VERIFICATION_METHODS,
+  deadlineZoneOf,
   deletionExecuteNotBefore,
+  localDayDeadline,
+  type DeadlineZone,
   type LifecycleAction,
   type TenantLifecycleState,
 } from "@crossengin/tenant-lifecycle";
@@ -388,6 +391,12 @@ export interface DeletionRequestRoutesContext {
   readonly escalateVerdict?: (result: ReconciliationLike) => Promise<void>;
   readonly deadlineDays?: number;
   /**
+   * The subject tenant's configured IANA zone (`defaults.timezone`), which the deadline is counted in
+   * (ADR-0600): the receipt day and the closing day are that zone's days. Absent, or answering nothing
+   * usable, the deadline is counted in UTC and the answer says so (`deadlineZone`).
+   */
+  readonly tenantTimeZone?: (tenantId: string) => Promise<string | null | undefined>;
+  /**
    * The runner's grace (C-04), so a verified request's handle says when it may first be executed.
    * Absent ⇒ the handle carries `executeNotBefore: null` — this deployment runs no grace-gated
    * runner, and the field says *not computed* rather than *now*.
@@ -612,7 +621,16 @@ function buildSubmitHandler(ctx: DeletionRequestRoutesContext): Handler {
     const now = (ctx.clock ?? ((): Date => new Date()))();
     const at = now.toISOString();
     const days = ctx.deadlineDays ?? DEFAULT_DEADLINE_DAYS;
-    const deadlineAt = new Date(now.getTime() + days * 86_400_000).toISOString();
+    // Counted from the receipt day on the subject tenant's calendar and ending with the expiry of the
+    // closing day there (ADR-0600), where it was `now + days × 24h` — an instant that ended the period
+    // mid-day and read the receipt day in no zone at all.
+    let zone: DeadlineZone;
+    try {
+      zone = deadlineZoneOf(ctx.tenantTimeZone === undefined ? null : await ctx.tenantTimeZone(parsed.data.tenantId));
+    } catch {
+      zone = { timeZone: "UTC", source: "utc_unreadable" };
+    }
+    const deadlineAt = localDayDeadline(now, days, zone.timeZone);
     const requestId = (ctx.newRequestId ?? (() => newRequestId(crypto.randomUUID())))();
 
     let request: DeletionRequestLike;
@@ -644,7 +662,7 @@ function buildSubmitHandler(ctx: DeletionRequestRoutesContext): Handler {
       detail: request.subjectIdentifier,
       at,
     });
-    return json(201, requestHandle(request, ctx.graceMs));
+    return json(201, { ...requestHandle(request, ctx.graceMs), deadlineZone: zone });
   };
 }
 

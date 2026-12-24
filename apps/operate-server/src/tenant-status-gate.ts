@@ -1,6 +1,9 @@
 import { SAFE_HTTP_METHODS } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, HandlerRegistry } from "@crossengin/api-gateway-runtime";
-import type { OpenApiTenantStatusDeclaration } from "@crossengin/operate-runtime";
+import {
+  SUBJECT_ACCESS_REQUEST_OPERATION_IDS,
+  type OpenApiTenantStatusDeclaration,
+} from "@crossengin/operate-runtime";
 import {
   TENANT_LIFECYCLE_STATES,
   TenantLifecycleStateSchema,
@@ -184,9 +187,31 @@ export interface TenantGateEvents {
  */
 export const DEFAULT_EXEMPT_OPERATION_PREFIXES: readonly string[] = ["platform."];
 
+/**
+ * Operations a tenant that may not write may still run, because the obligation they discharge outlives
+ * the suspension (ADR-0600): a data subject's access or portability request is owed an answer within
+ * Article 12(3)'s period whether the controller's workspace is suspended, archived or queued for
+ * deletion, and the deadline sweep goes on reporting those companies' requests. Only the request
+ * lifecycle's writes — submit, verify, fulfil, reject, extend — and nothing else: the export they run
+ * reads records, which those states already allow, and no other write rides on this.
+ *
+ * Narrow on purpose. It lifts the **write** refusal and nothing more: a `deleted` tenant is refused
+ * reads and writes alike (its data is gone or going, and nothing is left to answer from), an
+ * unprovisioned tenant is still refused, and a state that cannot be established is still a 503.
+ */
+export const DEFAULT_WRITE_OBLIGATION_OPERATION_IDS: ReadonlySet<string> = new Set([
+  SUBJECT_ACCESS_REQUEST_OPERATION_IDS.submit,
+  SUBJECT_ACCESS_REQUEST_OPERATION_IDS.verify,
+  SUBJECT_ACCESS_REQUEST_OPERATION_IDS.fulfil,
+  SUBJECT_ACCESS_REQUEST_OPERATION_IDS.reject,
+  SUBJECT_ACCESS_REQUEST_OPERATION_IDS.extend,
+]);
+
 export interface TenantStatusGateOptions {
   readonly directory: TenantStatusDirectory;
   readonly exemptOperationPrefixes?: readonly string[];
+  /** Operations whose writes a read-only state does not refuse; defaults to `DEFAULT_WRITE_OBLIGATION_OPERATION_IDS`. */
+  readonly writeObligationOperationIds?: ReadonlySet<string>;
   readonly events?: TenantGateEvents;
 }
 
@@ -302,6 +327,7 @@ export function withTenantStatus(
 ): Handler {
   const prefixes = opts.exemptOperationPrefixes ?? DEFAULT_EXEMPT_OPERATION_PREFIXES;
   if (prefixes.some((p) => operationId.startsWith(p))) return handler;
+  const writeObligation = (opts.writeObligationOperationIds ?? DEFAULT_WRITE_OBLIGATION_OPERATION_IDS).has(operationId);
   return async (input) => {
     const tenantId = input.principal?.tenantId ?? null;
     if (tenantId === null) return handler(input);
@@ -331,7 +357,7 @@ export function withTenantStatus(
       });
       return tenantStateProblem(status, write);
     }
-    if (write && blocksWrites(status)) {
+    if (write && blocksWrites(status) && !writeObligation) {
       opts.events?.onRefused?.({ decision: "writes_blocked", operationId, tenantId, status });
       return tenantStateProblem(status, true);
     }

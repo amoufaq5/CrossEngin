@@ -1879,9 +1879,11 @@ describe("email and SMS are not documented as delivered (register P1.14)", () =>
     expect(other, "a source now addresses a non-in_app notification channel").toEqual([
       "account-phone-routes.ts",
       "applicant-notices.ts",
+      "subject-access-notices.ts",
     ]);
     const readme = flat(deployDoc(README));
-    expect(readme).toContain("email and SMS are produced in exactly two ways");
+    expect(readme).toContain("email and SMS are produced in exactly three ways");
+    expect(readme).toContain("Emails to a data subject");
     expect(readme).toContain("Emails to applicants");
     expect(readme).toContain("`recruiting.applicantEmails`");
     expect(readme).toContain("a six-digit code to confirm a phone number");

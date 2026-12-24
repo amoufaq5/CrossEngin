@@ -28,6 +28,10 @@ export interface SubjectAccessWiring {
   readonly requests?: {
     readonly store: SubjectAccessRequestStore;
     readonly warningDays: number;
+    /** The tenant's `defaults.timezone`, for the receipt day (ADR-0600). */
+    readonly timeZoneFor?: (tenantId: string) => Promise<string | null | undefined>;
+    /** Whether an extension records the subject's notice (ADR-0600). */
+    readonly queuesExtensionNotices?: boolean;
   };
 }
 
@@ -65,6 +69,10 @@ export function buildSubjectAccessOptions(wiring: SubjectAccessWiring): SubjectA
           requests: {
             store: wiring.requests.store,
             warningDays: wiring.requests.warningDays,
+            ...(wiring.requests.timeZoneFor !== undefined ? { timeZoneFor: wiring.requests.timeZoneFor } : {}),
+            ...(wiring.requests.queuesExtensionNotices !== undefined
+              ? { queuesExtensionNotices: wiring.requests.queuesExtensionNotices }
+              : {}),
             digestKeyVersion: wiring.pepper.version,
             digestIdentifierAt: (version, tenantId, entity, field, value) => {
               const key = pepperAt(version);

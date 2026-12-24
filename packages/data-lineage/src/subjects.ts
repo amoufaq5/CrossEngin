@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { DeadlineStanding } from "@crossengin/tenant-lifecycle";
+import { isResolvableTimeZone, type DeadlineStanding } from "@crossengin/tenant-lifecycle";
 
 /**
  * The deadline vocabulary this request shares with the Article 17 request (ADR-0387), re-exported so
@@ -12,6 +12,12 @@ export {
   DEFAULT_DEADLINE_WARNING_DAYS,
   isDeadlineFinding,
   type DeadlineStanding,
+  // The controller's calendar the deadline is counted on (ADR-0600).
+  DEADLINE_ZONE_SOURCES,
+  deadlineZoneOf,
+  isResolvableTimeZone,
+  type DeadlineZone,
+  type DeadlineZoneSource,
 } from "@crossengin/tenant-lifecycle";
 
 import { deadlineFor, maxDeadlineFor, type SubjectAccessDeadlineRule } from "./access-deadlines.js";
@@ -258,9 +264,20 @@ export const SubjectAccessRequestSchema = z
     submittedBy: ActorId.nullable(),
     submittedByContact: z.string().min(1).max(200).nullable(),
     deadlineAt: Instant,
+    /**
+     * The IANA zone the deadline was counted in (ADR-0600): the receipt day and the closing day are
+     * that zone's calendar days. `null` is a request counted in UTC before the zone was recorded.
+     */
+    deadlineTimeZone: z.string().min(1).max(64).nullable(),
     deadlineExtendedAt: Instant.nullable(),
     deadlineExtendedBy: ActorId.nullable(),
     deadlineExtensionReason: z.string().min(1).max(500).nullable(),
+    /**
+     * When the Article 12(3) notice of the extension (its reasons and the new deadline) was queued for
+     * the requester's email, in the extension's own transaction (ADR-0600). `null` when no notice was
+     * queued: no contact address, or a deployment that records no notices to a requester.
+     */
+    extensionNoticeQueuedAt: Instant.nullable(),
     verifiedAt: Instant.nullable(),
     verifiedBy: ActorId.nullable(),
     inProgressAt: Instant.nullable(),
@@ -293,8 +310,14 @@ export const SubjectAccessRequestSchema = z
         path: ["deadlineExtendedAt"],
         message: `legal basis ${r.legalBasis} grants no extension (${rule.source})`,
       });
+    } else if (r.deadlineTimeZone !== null && !isResolvableTimeZone(r.deadlineTimeZone)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["deadlineTimeZone"],
+        message: `deadlineTimeZone ${JSON.stringify(r.deadlineTimeZone)} is not a time zone this process can resolve`,
+      });
     } else if (Number.isFinite(Date.parse(r.submittedAt))) {
-      const max = maxDeadlineFor(r.submittedAt, rule, extended);
+      const max = maxDeadlineFor(r.submittedAt, rule, extended, r.deadlineTimeZone ?? "UTC");
       if (Date.parse(r.deadlineAt) > Date.parse(max)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -318,6 +341,13 @@ export const SubjectAccessRequestSchema = z
         code: z.ZodIssueCode.custom,
         path: ["deadlineExtendedBy"],
         message: "deadlineExtendedBy names the actor of an extension that was not recorded",
+      });
+    }
+    if (!extended && r.extensionNoticeQueuedAt !== null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["extensionNoticeQueuedAt"],
+        message: "an extension notice was queued for an extension that was not recorded",
       });
     }
     if (extended && Date.parse(r.deadlineExtendedAt!) < Date.parse(r.submittedAt)) {
@@ -423,11 +453,15 @@ export const isRequestOverdue = (
   return now.getTime() > Date.parse(request.deadlineAt);
 };
 
-/** The deadline a request received at `submittedAt` under `legalBasis` carries, before any extension. */
+/**
+ * The deadline a request received at `submittedAt` under `legalBasis` carries, before any extension,
+ * counted on the calendar of `timeZone` (the controller's, ADR-0600; UTC when omitted).
+ */
 export const computeDeadline = (
   submittedAt: Date,
   legalBasis: SubjectAccessLegalBasis,
-): string => deadlineFor(submittedAt, SUBJECT_ACCESS_DEADLINES[legalBasis]);
+  timeZone = "UTC",
+): string => deadlineFor(submittedAt, SUBJECT_ACCESS_DEADLINES[legalBasis], 0, timeZone);
 
 /**
  * When the data subject was answered, keyed by status — `tenant-lifecycle`'s
@@ -520,8 +554,8 @@ export function assessSubjectAccessDeadline(
  * - `extension_not_available` — this legal basis grants none (`SUBJECT_ACCESS_DEADLINES`).
  * - `deadline_already_passed` — Article 12(3) obliges the controller to tell the subject of an
  *   extension **within one month of receipt**, so an extension recorded after the deadline in force
- *   is one the subject was not told of in time. The Article 17 plan does not check this; it is named
- *   in ADR-0595's open questions.
+ *   is one the subject was not told of in time. The Article 17 plan refuses it too since ADR-0600,
+ *   under the same name, so the two requests follow one rule.
  *
  * `not_an_extension` and `exceeds_article_12_cap` collapse into `extension_out_of_range`: the route
  * takes the length of the extension rather than a new deadline, so the server computes the deadline
@@ -589,7 +623,10 @@ export function planSubjectAccessExtension(
       detail: `an extension is 1 to ${rule.extension.amount.toString()} ${rule.extension.unit} (${rule.source})`,
     };
   }
-  if (Date.parse(input.extendedAt) > Date.parse(request.deadlineAt)) {
+  // Not `granted > deadline`: an unreadable instant on either side must not read as "in time".
+  const grantedMs = Date.parse(input.extendedAt);
+  const deadlineMs = Date.parse(request.deadlineAt);
+  if (!(Number.isFinite(grantedMs) && Number.isFinite(deadlineMs) && grantedMs <= deadlineMs)) {
     return {
       ok: false,
       refusal: "deadline_already_passed",
@@ -598,7 +635,12 @@ export function planSubjectAccessExtension(
         "an extension within the original period",
     };
   }
-  return { ok: true, deadlineAt: deadlineFor(request.submittedAt, rule, input.extendBy) };
+  // Counted in the zone the request's deadline was counted in, so an extension continues the same
+  // calendar rather than re-reading receipt on another one (ADR-0600).
+  return {
+    ok: true,
+    deadlineAt: deadlineFor(request.submittedAt, rule, input.extendBy, request.deadlineTimeZone ?? "UTC"),
+  };
 }
 
 export const isStrongIdentifier = (

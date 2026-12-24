@@ -20,6 +20,13 @@ import {
 import type { ContentRecipient, DispatchContentResolution, DispatchContentSource } from "./delivery-content.js";
 import type { DispatchContent } from "./delivery-senders.js";
 import { RECRUITING_NOTICE_TEMPLATES, recruitingNoticeContent } from "./recruiting-notices.js";
+import { formatCalendarDay, localDayOf } from "@crossengin/tenant-lifecycle";
+import {
+  SUBJECT_ACCESS_NOTICE_TEMPLATES,
+  parseExtensionNotice,
+  requesterAudienceOf,
+  type ExtensionNoticeFacts,
+} from "./subject-access-notices.js";
 import { CHAT_MENTION_TEMPLATE, chatNoticeContent } from "./team-chat-model.js";
 import { WEB_PUSH_NOTICE } from "./web-push-notice.js";
 
@@ -68,7 +75,9 @@ export type NoticeProducer =
   | "careers_application"
   | "careers_applicant"
   | "scheduled_report"
-  | "marketplace_tenancy_revisit";
+  | "marketplace_tenancy_revisit"
+  | "subject_access_deadline"
+  | "subject_access_extension";
 
 /*
  * The design-review ids are spelled out because `DESIGN_NOTIFICATION_TEMPLATES` is typed `string`,
@@ -93,6 +102,8 @@ export const BUILTIN_NOTICE_TEMPLATE_IDS = [
   AUTOMATION_NOTICE_TEMPLATES.reportRunRefused,
   AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed,
   AUTOMATION_NOTICE_TEMPLATES.packReminder,
+  AUTOMATION_NOTICE_TEMPLATES.subjectAccessDeadline,
+  SUBJECT_ACCESS_NOTICE_TEMPLATES.extensionNotice,
   RECRUITING_NOTICE_TEMPLATES.applicationReceived,
   APPLICANT_NOTICE_TEMPLATES.acknowledgement,
   APPLICANT_NOTICE_TEMPLATES.interview,
@@ -127,6 +138,8 @@ export interface NoticeReadContext {
    * (ADR-0573); absent or null when it is not an interview message or the record holds no place.
    */
   readonly interviewPlace?: InterviewPlace | null;
+  /** What an extension notice says, read from the request when it is sent (ADR-0600). */
+  readonly extension?: ExtensionNoticeFacts | null;
 }
 
 /**
@@ -142,7 +155,13 @@ export type NoticeReader =
       readonly kind: "applicant";
       /** Whether the message offers the consent-withdrawal link, read from its correlation id. */
       readonly offersWithdrawal: (correlationId: string | null) => boolean;
-    };
+    }
+  /**
+   * A data subject who made an access request (ADR-0600): written straight to the contact address on
+   * the request, never in-app, with no console link and no consent link — the message is the statutory
+   * notice of an extension, read from the request when it is sent.
+   */
+  | { readonly kind: "requester" };
 
 const MEMBER: NoticeReader = { kind: "member" };
 
@@ -266,6 +285,73 @@ const UNUSUAL_ENTRIES_KIND: BuiltinNoticeKind = {
       detail:
         "رصد الفحص المجدول نتائج قد تشمل كل منها عدة سجلات. افتح صفحة القيود غير المعتادة لمراجعة ما تتيحه لك صلاحياتك.",
       href: en.href,
+    };
+  },
+};
+
+const SUBJECT_ACCESS_DEADLINE_KIND: BuiltinNoticeKind = {
+  producer: "subject_access_deadline",
+  reader: MEMBER,
+  // A statutory clock measured in days: email and push, like a reporting deadline, and no text — the
+  // remedy is a person's act in the console, not something a phone at midnight changes.
+  copies: { email: true, sms: false, push_mobile: true },
+  read: (correlationId, language, ctx) => {
+    const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.subjectAccessDeadline, correlationId, ctx);
+    if (en === null || language === "en") return en;
+    const [stage = "", requestId = "", dueOn = ""] = parts(correlationId);
+    return stage === "breached"
+      ? {
+          title: "انقضت مهلة الرد على طلب اطلاع لصاحب بيانات",
+          detail: `كان يجب الرد على طلب الاطلاع (${requestId}) بحلول ${dueOn} ولم يُرد عليه. أجب عنه الآن بتلبيته أو رفضه مع ذكر السبب. يُسجَّل الرد المتأخر متأخرًا، ولا شيء يمحو تجاوز المهلة.`,
+          href: en.href,
+        }
+      : {
+          title: "طلب اطلاع لصاحب بيانات يقترب موعد الرد عليه",
+          detail: `يجب الرد على طلب الاطلاع (${requestId}) بحلول ${dueOn}. لبِّه، أو ارفضه مع ذكر السبب، أو مدّد مهلته مرة واحدة قبل انقضائها بما لا يزيد على شهرين مع ذكر السبب.`,
+          href: en.href,
+        };
+  },
+};
+
+/** A day on the controller's calendar, written in the reader's language. */
+function extensionDeadlineDay(facts: ExtensionNoticeFacts, language: BuiltinNoticeLanguage): string {
+  return formatNoticeDay(formatCalendarDay(localDayOf(facts.deadlineAt, facts.deadlineTimeZone ?? "UTC")), language);
+}
+
+/**
+ * The Article 12(3) notice of an extension (ADR-0600). Its words come from the request when it is
+ * sent — the reason a person typed and the new deadline — so `read` alone answers nothing: the
+ * requester path below reads the facts and passes them through `ctx.extension`.
+ */
+const SUBJECT_ACCESS_EXTENSION_KIND: BuiltinNoticeKind = {
+  producer: "subject_access_extension",
+  reader: { kind: "requester" },
+  copies: { email: false, sms: false, push_mobile: false },
+  read: (correlationId, language, ctx) => {
+    const requestId = parseExtensionNotice(correlationId);
+    const facts = ctx.extension ?? null;
+    if (requestId === null || facts === null) return null;
+    const company = companyOf(ctx, language);
+    const day = extensionDeadlineDay(facts, language);
+    const received = formatNoticeDay(
+      formatCalendarDay(localDayOf(facts.submittedAt, facts.deadlineTimeZone ?? "UTC")),
+      language,
+    );
+    if (language === "ar") {
+      return {
+        title: "مُدّدت مهلة الرد على طلب اطلاعك على بياناتك",
+        detail:
+          `تلقّت ${company} في ${received} طلبك للاطلاع على بياناتك الشخصية. وفق المادة 12(3) من اللائحة العامة لحماية البيانات، مُدّدت مهلة الرد حتى ${day}، والسبب: ${facts.deadlineExtensionReason}` +
+          ` (رقم الطلب ${requestId}).`,
+        href: null,
+      };
+    }
+    return {
+      title: "The deadline for answering your data access request has been extended",
+      detail:
+        `${capitalise(company)} received your request for access to your personal data on ${received}. Under Article 12(3) of the GDPR it has extended the time to answer until ${day}, for this reason: ${facts.deadlineExtensionReason}` +
+        ` (request ${requestId}).`,
+      href: null,
     };
   },
 };
@@ -804,6 +890,8 @@ export const BUILTIN_NOTICE_KINDS: Readonly<Record<BuiltinNoticeTemplateId, Buil
   [AUTOMATION_NOTICE_TEMPLATES.reportRunRefused]: REPORT_RUN_REFUSED_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed]: PACK_TENANCY_LAPSED_KIND,
   [AUTOMATION_NOTICE_TEMPLATES.packReminder]: PACK_REMINDER_KIND,
+  [AUTOMATION_NOTICE_TEMPLATES.subjectAccessDeadline]: SUBJECT_ACCESS_DEADLINE_KIND,
+  [SUBJECT_ACCESS_NOTICE_TEMPLATES.extensionNotice]: SUBJECT_ACCESS_EXTENSION_KIND,
   [RECRUITING_NOTICE_TEMPLATES.applicationReceived]: APPLICATION_RECEIVED_KIND,
   [APPLICANT_NOTICE_TEMPLATES.acknowledgement]: ACKNOWLEDGEMENT_KIND,
   [APPLICANT_NOTICE_TEMPLATES.interview]: INTERVIEW_KIND,
@@ -980,6 +1068,8 @@ export interface ApplicantMessageInput {
    * the message tells them to write to the company instead, which is still a way to withdraw.
    */
   readonly withdrawal: { readonly link: string | null } | null;
+  /** Why the message came, for the footer: an application (the default) or an access request (ADR-0600). */
+  readonly footer?: "application" | "access_request";
 }
 
 const APPLICANT_FRAME: Readonly<
@@ -991,6 +1081,7 @@ const APPLICANT_FRAME: Readonly<
       readonly replies: (company: string) => string;
       readonly noReplies: (company: string) => string;
       readonly why: (company: string) => string;
+      readonly whyAccess: (company: string) => string;
       readonly theCompany: string;
     }
   >
@@ -1001,6 +1092,7 @@ const APPLICANT_FRAME: Readonly<
     replies: (c) => `You can reply to this message to reach ${c}.`,
     noReplies: (c) => `Replies to this message are not read; contact ${c} directly.`,
     why: (c) => `You are receiving this because you applied to ${c} through its careers page.`,
+    whyAccess: (c) => `You are receiving this because you asked ${c} for access to your personal data.`,
     theCompany: "the company",
   },
   ar: {
@@ -1009,6 +1101,7 @@ const APPLICANT_FRAME: Readonly<
     replies: (c) => `يمكنك الرد على هذه الرسالة للتواصل مع ${c}.`,
     noReplies: (c) => `لا تُقرأ الردود على هذه الرسالة؛ تواصل مع ${c} مباشرةً.`,
     why: (c) => `تصلك هذه الرسالة لأنك تقدّمت إلى ${c} عبر صفحة الوظائف لديها.`,
+    whyAccess: (c) => `تصلك هذه الرسالة لأنك طلبت من ${c} الاطلاع على بياناتك الشخصية.`,
     theCompany: "الشركة",
   },
 };
@@ -1029,6 +1122,7 @@ export function composeApplicantEmail(input: ApplicantMessageInput): DispatchCon
         ? frame.withdrawLink(company, input.withdrawal.link)
         : frame.withdrawWrite(company);
   const replies = input.sender.replyTo !== null ? frame.replies(company) : frame.noReplies(company);
+  const why = input.footer === "access_request" ? frame.whyAccess(company) : frame.why(company);
   const plain = [
     input.text.title,
     "",
@@ -1036,7 +1130,7 @@ export function composeApplicantEmail(input: ApplicantMessageInput): DispatchCon
     ...(withdrawal !== null ? ["", withdrawal] : []),
     "",
     "--",
-    frame.why(company),
+    why,
     replies,
   ].join("\n");
 
@@ -1054,7 +1148,7 @@ export function composeApplicantEmail(input: ApplicantMessageInput): DispatchCon
     `<h1 style="font-size:18px">${escapeHtml(input.text.title)}</h1>` +
     para(input.text.detail) +
     withdrawalHtml +
-    `<hr><p style="font-size:12px;color:#666">${escapeHtml(frame.why(company))}<br>${escapeHtml(replies)}</p>` +
+    `<hr><p style="font-size:12px;color:#666">${escapeHtml(why)}<br>${escapeHtml(replies)}</p>` +
     `</body></html>`;
   return { subject: input.text.title, body: plain, htmlBody: html, sender: input.sender };
 }
@@ -1086,6 +1180,16 @@ export interface BuiltinNoticeContentOptions {
    * notice to someone outside the company.
    */
   readonly applicant?: ApplicantContentOptions;
+  /**
+   * What a data subject's extension notice needs at send time (ADR-0600): the reason and the new
+   * deadline, read from the request. Absent, the notice is not rendered and the drain records it dropped.
+   */
+  readonly requester?: RequesterContentOptions;
+}
+
+export interface RequesterContentOptions {
+  /** The extension's facts from the request, or null when it carries none any more. */
+  readonly extensionFacts: (tenantId: string, requestId: string) => Promise<ExtensionNoticeFacts | null>;
 }
 
 export interface ApplicantContentOptions {
@@ -1138,6 +1242,9 @@ export function builtinNoticeContent(
     const sender = await senderFor(dispatch);
     if (kind.reader.kind === "applicant") {
       return applicantContent(opts.applicant, dispatch, kind.reader, kind, language, sender);
+    }
+    if (kind.reader.kind === "requester") {
+      return requesterContent(opts.requester, dispatch, kind, language, sender);
     }
     const text = kind.read(dispatch.correlationId, language, {
       jobName: opts.jobName,
@@ -1227,6 +1334,38 @@ async function applicantContent(
     withdrawal = { link };
   }
   return { kind: "rendered", content: composeApplicantEmail({ text, language, sender, withdrawal }) };
+}
+
+/**
+ * A data subject's extension notice (ADR-0600): email only, to the request its audience names. Every way
+ * of not rendering it answers `not_rendered`, which the drain records dropped — the facts cannot be
+ * read, or the request no longer carries an extension.
+ */
+async function requesterContent(
+  opts: RequesterContentOptions | undefined,
+  dispatch: NotificationDispatch,
+  kind: BuiltinNoticeKind,
+  language: BuiltinNoticeLanguage,
+  sender: SenderIdentity,
+): Promise<DispatchContentResolution> {
+  const audience = requesterAudienceOf(dispatch.audienceJson);
+  if (dispatch.channel !== "email" || audience === null || opts === undefined) {
+    return { kind: "not_rendered", reason: "channel_not_rendered_here" };
+  }
+  const extension = await opts.extensionFacts(dispatch.tenantId, audience.requestId).catch(
+    (): ExtensionNoticeFacts | null => null,
+  );
+  const text = kind.read(dispatch.correlationId, language, {
+    jobName: () => null,
+    companyName: sender.fromName,
+    timeZone: null,
+    extension,
+  });
+  if (text === null) return { kind: "not_rendered", reason: "template_unreadable" };
+  return {
+    kind: "rendered",
+    content: composeApplicantEmail({ text, language, sender, withdrawal: null, footer: "access_request" }),
+  };
 }
 
 /**

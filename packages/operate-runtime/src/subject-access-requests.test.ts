@@ -49,6 +49,8 @@ const MANIFEST: Manifest = {
 class MemoryRequestStore implements SubjectAccessRequestStore {
   readonly rows = new Map<string, SubjectAccessRequest>();
   failNextWrite = false;
+  /** As the Postgres store with an extension-notice recorder: a contact on file is told (ADR-0600). */
+  queuesNotices = false;
 
   private put(r: Record<string, unknown>): SubjectAccessRequest {
     const parsed = SubjectAccessRequestSchema.parse(r);
@@ -73,8 +75,10 @@ class MemoryRequestStore implements SubjectAccessRequestStore {
       status: "submitted",
       submittedAt: input.submittedAt,
       submittedBy: input.submittedBy,
-      submittedByContact: null,
+      submittedByContact: input.submittedByContact ?? null,
       deadlineAt: input.deadlineAt,
+      deadlineTimeZone: input.deadlineTimeZone,
+      extensionNoticeQueuedAt: null,
       deadlineExtendedAt: null,
       deadlineExtendedBy: null,
       deadlineExtensionReason: null,
@@ -135,7 +139,8 @@ class MemoryRequestStore implements SubjectAccessRequestStore {
     const r = await this.read(tenantId, requestId);
     if (r === null || r.deadlineExtendedAt !== null || r.deadlineAt !== e.expectedDeadlineAt) return null;
     const { expectedDeadlineAt: _expected, ...rest } = e;
-    return this.put({ ...r, ...rest });
+    const queued = this.queuesNotices && r.submittedByContact !== null ? e.deadlineExtendedAt : null;
+    return this.put({ ...r, ...rest, extensionNoticeQueuedAt: queued });
   }
 }
 
@@ -165,8 +170,11 @@ interface Harness {
   ): Promise<HandlerOutput>;
 }
 
-function harness(): Harness {
+function harness(
+  opts: { readonly timeZone?: () => Promise<string | null>; readonly queuesNotices?: boolean } = {},
+): Harness {
   const store = new MemoryRequestStore();
+  store.queuesNotices = opts.queuesNotices === true;
   const acts: SubjectAccessRequestActEvent[] = [];
   const exports: SubjectAccessExportEvent[] = [];
   const entities = new InMemoryEntityStore();
@@ -232,6 +240,8 @@ function harness(): Harness {
       digestIdentifierAt: (version, t, e, f, v) =>
         version === 1 ? createHash("sha256").update(`${t}|${e}.${f}|${v}`).digest("hex") : null,
       warningDays: 7,
+      ...(opts.timeZone !== undefined ? { timeZoneFor: opts.timeZone } : {}),
+      ...(opts.queuesNotices !== undefined ? { queuesExtensionNotices: opts.queuesNotices } : {}),
       newRequestId: () => {
         seq += 1;
         return `sar_test${seq.toString().padStart(8, "0")}`;
@@ -436,6 +446,65 @@ describe("subject access requests", () => {
     const id = await submitted();
     const out = await h.call("read", { ...DPO_BOB, tenantId: OTHER_TENANT }, { id });
     expect(status(out)).toBe(404);
+  });
+});
+
+describe("the controller's calendar and the extension notice (ADR-0600)", () => {
+  const submit = (h: Harness, extra: Record<string, unknown> = {}) =>
+    h.call("submit", DPO_ALICE, { body: { right: "access", entity: "Person", field: "email", value: "ann@example.test", ...extra } });
+
+  it("counts from the receipt day in the tenant's zone, and says which zone", async () => {
+    const h = harness({ timeZone: async () => "Asia/Dubai" });
+    h.setNow("2026-01-10T21:00:00.000Z"); // already the 11th in Dubai
+    const out = await submit(h);
+    expect(status(out)).toBe(201);
+    expect(deadline(out)["at"]).toBe("2026-02-11T19:59:59.999Z");
+    expect(deadline(out)["timeZone"]).toBe("Asia/Dubai");
+    expect(body(out)["deadlineZone"]).toEqual({ timeZone: "Asia/Dubai", source: "tenant_settings" });
+  });
+
+  it("falls back to UTC and names why: unset, unresolvable, unreadable", async () => {
+    for (const [read, source] of [
+      [async () => null, "utc_unset"],
+      [async () => "Mars/Olympus", "utc_unresolvable"],
+      [async () => Promise.reject(new Error("settings down")), "utc_unreadable"],
+    ] as const) {
+      const h = harness({ timeZone: read });
+      h.setNow("2026-01-10T21:00:00.000Z");
+      const out = await submit(h);
+      expect(status(out), source).toBe(201);
+      expect(deadline(out)["at"]).toBe("2026-02-10T23:59:59.999Z");
+      expect(body(out)["deadlineZone"]).toEqual({ timeZone: "UTC", source });
+    }
+  });
+
+  it("records a contact address it never returns, and refuses one that is not an address", async () => {
+    const h = harness();
+    const bad = await submit(h, { contactEmail: "not an address" });
+    expect(status(bad)).toBe(400);
+    const out = await submit(h, { contactEmail: " ann@example.test " });
+    expect(status(out)).toBe(201);
+    expect(req(out)["contactAddressOnFile"]).toBe(true);
+    expect(JSON.stringify(body(out))).not.toContain("ann@example.test");
+    expect((await h.store.read(TENANT, String(req(out)["id"])))?.submittedByContact).toBe("ann@example.test");
+  });
+
+  it("says on the extension whether the subject was told, and why not", async () => {
+    const queued = harness({ queuesNotices: true });
+    const withContact = String(req(await submit(queued, { contactEmail: "ann@example.test" }))["id"]);
+    const told = await queued.call("extend", DPO_BOB, { id: withContact, body: { months: 1, reason: "complex" } });
+    expect(status(told)).toBe(200);
+    expect(body(told)["subjectNotice"]).toMatchObject({ queued: true, channel: "email" });
+    expect(deadline(told)["extensionNoticeQueuedAt"]).not.toBeNull();
+
+    const noContact = String(req(await submit(queued))["id"]);
+    const untold = await queued.call("extend", DPO_BOB, { id: noContact, body: { months: 1, reason: "complex" } });
+    expect(body(untold)["subjectNotice"]).toMatchObject({ queued: false, reason: "no_contact_address" });
+
+    const unwired = harness();
+    const id = String(req(await submit(unwired, { contactEmail: "ann@example.test" }))["id"]);
+    const off = await unwired.call("extend", DPO_BOB, { id, body: { months: 1, reason: "complex" } });
+    expect(body(off)["subjectNotice"]).toMatchObject({ queued: false, reason: "notices_not_recorded" });
   });
 });
 

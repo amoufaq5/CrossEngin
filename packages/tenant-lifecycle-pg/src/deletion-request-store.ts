@@ -200,7 +200,7 @@ export class DeletionRequestCommittedUnreadable extends Error {
  *
  * Its own class rather than a sixth `RequestRefusal`, because the two vocabularies answer different
  * questions: `REQUEST_REFUSALS` is about the *call* — a malformed id, a tenant that is not a uuid, a
- * row that is not there — while these five are about whether the regulation permits this extension
+ * row that is not there — while these are about whether the regulation permits this extension
  * of this request. A route picks its status code off the refusal, so collapsing them would make an
  * unlawful extension and a malformed id indistinguishable to the one reader that has to tell them
  * apart.

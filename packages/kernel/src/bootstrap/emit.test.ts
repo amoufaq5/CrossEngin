@@ -1016,7 +1016,8 @@ describe("the catalog's own emission is unchanged", () => {
     // chat channel carries exactly the identifying fields its kind names, and a chat message has text
     // exactly when it is not deleted. ADR-0581's: a SAML service provider's certificates travel with
     // their sealed keys, and requiring encrypted assertions needs a key to decrypt them. ADR-0592's:
-    // a SCIM group cannot contain itself.
+    // a SCIM group cannot contain itself. ADR-0600's: a subject access request's status decides which
+    // extension, verification and answer fields it carries, and its verifier is not its submitter.
     expect(declaring).toEqual([
       "access_requests",
       "agent_proposals",
@@ -1034,6 +1035,7 @@ describe("the catalog's own emission is unchanged", () => {
       "saved_report_schedules",
       "saved_reports",
       "scim_group_children",
+      "subject_access_requests",
       "tenant_industry_packs",
       "tenant_saml_providers",
       "tenant_tombstones",

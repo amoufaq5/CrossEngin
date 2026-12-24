@@ -9207,7 +9207,9 @@ export const META_SUBJECT_ACCESS_REQUESTS: TableDefinition = {
         "status IN ('submitted', 'verified', 'in_progress', 'partial_complete', 'complete', 'rejected', 'deferred')",
     },
     { name: "submitted_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
-    // Nullable since ADR-0595: a plaintext contact is personal data the request route does not take.
+    // Nullable since ADR-0595. Since ADR-0600 the request route takes it, optionally, as the
+    // requester's email for the Article 12(3) extension notice; it is the tenant's working record and
+    // goes with the tenant on erasure.
     { name: "submitted_by_contact", type: "TEXT" },
     { name: "deadline_at", type: "TIMESTAMPTZ", notNull: true },
     { name: "verified_at", type: "TIMESTAMPTZ" },
@@ -9318,8 +9320,77 @@ export const META_SUBJECT_ACCESS_REQUESTS: TableDefinition = {
       type: "TEXT",
       check: "char_length(deadline_extension_reason) BETWEEN 1 AND 500",
     },
+    // ADR-0600. The IANA zone the deadline was counted in — the receipt day and the closing day are
+    // that zone's calendar days — so the contract can recompute the cap exactly. NULL is a request
+    // counted in UTC before the zone was recorded.
+    {
+      name: "deadline_time_zone",
+      type: "TEXT",
+      check: "deadline_time_zone ~ '^[A-Za-z][A-Za-z0-9_+/-]{0,63}$'",
+    },
+    // When the Article 12(3) notice of the extension was queued for the requester's email, in the
+    // extension's own transaction. The address is `submitted_by_contact`, read when the notice is sent.
+    {
+      name: "extension_notice_queued_at",
+      type: "TIMESTAMPTZ",
+      check: instantRangeCheck("extension_notice_queued_at"),
+    },
   ],
   primaryKey: ["id"],
+  // ADR-0600: the pairings `SubjectAccessRequestSchema` refuses, held by the table too, so a row an
+  // `UPDATE` by hand leaves in a state the contract refuses is refused at the write rather than turning
+  // the request unreadable at its next read. Each is a clause the contract already refuses (checked by
+  // `safeParse` in the test beside it), so none is stricter than the reader. On a populated table the
+  // reconciler cannot prove they hold and reports each with its `ALTER` rather than planning it
+  // (ADR-0363) — standing manual SQL on an upgraded deployment, never a broken apply. Named for what
+  // they pair, never `<table>_<column>_check`, which is the family Postgres derives for a column CHECK.
+  constraints: [
+    {
+      // The extension is one act: when and why together; by whom and the notice only with it; and
+      // never before receipt.
+      kind: "check",
+      name: "subject_access_requests_extension_fields_check",
+      expression:
+        "(deadline_extended_at IS NULL) = (deadline_extension_reason IS NULL)" +
+        " AND (deadline_extended_at IS NOT NULL OR (deadline_extended_by IS NULL AND extension_notice_queued_at IS NULL))" +
+        " AND (deadline_extended_at IS NULL OR deadline_extended_at >= submitted_at)",
+    },
+    {
+      // Four-eyes: the verifier is not the submitter. Both sides are TEXT (invariant 4).
+      kind: "check",
+      name: "subject_access_requests_four_eyes_check",
+      expression: "verified_by IS NULL OR submitted_by IS NULL OR verified_by <> submitted_by",
+    },
+    {
+      // A request past `verified` was verified first.
+      kind: "check",
+      name: "subject_access_requests_verified_first_check",
+      expression: "status NOT IN ('in_progress', 'partial_complete', 'complete') OR verified_at IS NOT NULL",
+    },
+    {
+      // What each answer records: a complete export its completion and digest, a partial one its
+      // digest, a refusal its instant and a reason that states something (Art. 12(4)). `btrim` strips
+      // spaces only, so this admits a tab-only reason the contract refuses — looser, never stricter.
+      kind: "check",
+      name: "subject_access_requests_answer_fields_check",
+      expression:
+        "(status <> 'complete' OR (completed_at IS NOT NULL AND bundle_sha256 IS NOT NULL))" +
+        " AND (status <> 'partial_complete' OR bundle_sha256 IS NOT NULL)" +
+        " AND (status <> 'rejected' OR (rejected_at IS NOT NULL AND rejected_reason IS NOT NULL AND char_length(btrim(rejected_reason)) > 0))" +
+        " AND (status <> 'deferred' OR (deferred_until IS NOT NULL AND deferral_reason IS NOT NULL))",
+    },
+    {
+      // A subject named by digest is named by all four facts, and a request names its subject one way
+      // or the other.
+      kind: "check",
+      name: "subject_access_requests_subject_named_check",
+      expression:
+        "((subject_entity IS NULL) = (subject_field IS NULL)" +
+        " AND (subject_field IS NULL) = (subject_identifier_digest IS NULL)" +
+        " AND (subject_identifier_digest IS NULL) = (digest_key_version IS NULL))" +
+        " AND (subject_identifier_digest IS NOT NULL OR subject_id IS NOT NULL)",
+    },
+  ],
   indexes: [
     {
       name: "idx_subject_access_requests_tenant_status",

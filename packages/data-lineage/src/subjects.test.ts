@@ -58,6 +58,8 @@ const baseRequest: SubjectAccessRequest = {
   deadlineExtendedAt: null,
   deadlineExtendedBy: null,
   deadlineExtensionReason: null,
+  deadlineTimeZone: null,
+  extensionNoticeQueuedAt: null,
   verifiedAt: null,
   verifiedBy: null,
   inProgressAt: null,
@@ -381,6 +383,65 @@ describe("computeDeadline", () => {
     expect(computeDeadline(new Date("2026-05-16T10:00:00Z"), "ccpa_right_to_know")).toBe(
       "2026-06-30T23:59:59.999Z",
     );
+  });
+});
+
+describe("the controller's calendar (ADR-0600)", () => {
+  it("counts the receipt day and the closing day in the tenant's zone", () => {
+    // 21:00 UTC on 10 January is 11 January in Dubai: the month runs to 11 February there, ending at
+    // 23:59:59.999 Dubai time, which is 19:59:59.999 UTC.
+    expect(computeDeadline(new Date("2027-01-10T21:00:00Z"), "gdpr_article_15", "Asia/Dubai")).toBe(
+      "2027-02-11T19:59:59.999Z",
+    );
+    // The same instant in UTC: 10 January, so 10 February.
+    expect(computeDeadline(new Date("2027-01-10T21:00:00Z"), "gdpr_article_15")).toBe("2027-02-10T23:59:59.999Z");
+    // West of UTC, 03:00 UTC on 11 January is still 10 January in Los Angeles.
+    expect(computeDeadline(new Date("2027-01-11T03:00:00Z"), "gdpr_article_15", "America/Los_Angeles")).toBe(
+      "2027-02-11T07:59:59.999Z",
+    );
+  });
+
+  it("holds a zoned deadline to the cap computed in its own zone", () => {
+    const zoned = {
+      ...baseRequest,
+      submittedAt: "2027-01-10T21:00:00.000Z",
+      deadlineAt: "2027-02-11T19:59:59.999Z",
+      deadlineTimeZone: "Asia/Dubai",
+    };
+    expect(() => SubjectAccessRequestSchema.parse(zoned)).not.toThrow();
+    // The same deadline read as UTC would be the 11th, a day past UTC's cap of the 10th.
+    expect(() => SubjectAccessRequestSchema.parse({ ...zoned, deadlineTimeZone: null })).toThrow(/exceeds/);
+    // One millisecond past the Dubai cap.
+    expect(() => SubjectAccessRequestSchema.parse({ ...zoned, deadlineAt: "2027-02-11T20:00:00.000Z" })).toThrow(
+      /exceeds/,
+    );
+    expect(() => SubjectAccessRequestSchema.parse({ ...zoned, deadlineTimeZone: "Mars/Olympus" })).toThrow(
+      /not a time zone this process can resolve/,
+    );
+  });
+
+  it("extends on the request's own calendar", () => {
+    const zoned = {
+      ...baseRequest,
+      submittedAt: "2027-01-10T21:00:00.000Z",
+      deadlineAt: "2027-02-11T19:59:59.999Z",
+      deadlineTimeZone: "Asia/Dubai",
+    };
+    expect(
+      planSubjectAccessExtension(zoned, { extendBy: 2, extendedAt: "2027-01-20T00:00:00.000Z", reason: "volume" }),
+    ).toEqual({ ok: true, deadlineAt: "2027-04-11T19:59:59.999Z" });
+  });
+
+  it("refuses an extension notice recorded without an extension", () => {
+    expect(() =>
+      SubjectAccessRequestSchema.parse({ ...baseRequest, extensionNoticeQueuedAt: "2026-05-20T00:00:00.000Z" }),
+    ).toThrow(/notice/);
+  });
+
+  it("refuses an extension whose grant instant is unreadable", () => {
+    expect(
+      planSubjectAccessExtension(baseRequest, { extendBy: 1, extendedAt: "not an instant", reason: "volume" }),
+    ).toMatchObject({ ok: false, refusal: "deadline_already_passed" });
   });
 });
 

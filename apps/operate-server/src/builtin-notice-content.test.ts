@@ -13,8 +13,10 @@ import {
   buildPvDeadlineDispatches,
   buildReportDeliveredDispatch,
   buildReportRunRefusedDispatch,
+  buildSubjectAccessDeadlineDispatch,
   buildUnusualEntriesDispatch,
 } from "./automation-notices.js";
+import { SUBJECT_ACCESS_NOTICE_TEMPLATES, buildExtensionNoticeDispatch } from "./subject-access-notices.js";
 import {
   BUILTIN_NOTICE_KINDS,
   BUILTIN_NOTICE_LANGUAGES,
@@ -170,6 +172,17 @@ function samples(): Record<string, DispatchInput> {
       APPLICANT_NOTICE_TEMPLATES.decision,
       decisionCorrelation({ applicationId: "app_1", decision: "pooled", keptUntil: "2027-12-21", openingTitle: "Driver" }),
     ),
+    [AUTOMATION_NOTICE_TEMPLATES.subjectAccessDeadline]: buildSubjectAccessDeadlineDispatch(
+      TENANT,
+      { stage: "approaching", requestId: "sar_test00000001", deadlineAt: "2027-01-20T19:59:59.999Z", deadlineTimeZone: "Asia/Dubai", userId: USER },
+      NOW,
+    ),
+    [SUBJECT_ACCESS_NOTICE_TEMPLATES.extensionNotice]: buildExtensionNoticeDispatch({
+      tenantId: TENANT,
+      requestId: "sar_test00000001",
+      locale: "en",
+      queuedAt: NOW,
+    }),
   };
 }
 
@@ -197,6 +210,12 @@ const ctx = {
   jobName: (id: string): string | null => (id === "erp-core-sales-order-invoice" ? "Invoice fulfilled orders" : null),
   companyName: "Acme Trading",
   timeZone: "Asia/Dubai",
+  extension: {
+    deadlineExtensionReason: "the records span three systems",
+    deadlineAt: "2027-03-20T19:59:59.999Z",
+    deadlineTimeZone: "Asia/Dubai",
+    submittedAt: "2026-12-20T21:00:00.000Z",
+  },
 };
 
 describe("the built-in notice kinds", () => {
@@ -444,6 +463,43 @@ describe("type", () => {
   it("names two languages", () => {
     const l: BuiltinNoticeLanguage[] = ["en", "ar"];
     expect(l).toEqual([...BUILTIN_NOTICE_LANGUAGES]);
+  });
+});
+
+describe("a data subject's extension notice (ADR-0600)", () => {
+  const sample = (): NotificationDispatch => asDispatch(samples()[SUBJECT_ACCESS_NOTICE_TEMPLATES.extensionNotice] as DispatchInput);
+  const facts = ctx.extension;
+
+  it("tells the requester the reason and the new deadline, on the controller's calendar, with no console link", async () => {
+    const source = builtinNoticeContent({
+      consoleUrl: CONSOLE,
+      jobName: ctx.jobName,
+      senderIdentity: async () => ({ fromName: "Acme Trading", replyTo: "privacy@acme.test" }),
+      requester: { extensionFacts: async () => facts },
+    });
+    const r = await source(sample());
+    expect(r?.kind).toBe("rendered");
+    if (r?.kind !== "rendered") return;
+    expect(r.content.body).toContain("the records span three systems");
+    // Received at 21:00 UTC on 20 December is the 21st in Dubai.
+    expect(r.content.body).toContain("21 December 2026");
+    expect(r.content.body).toContain("20 March 2027");
+    expect(r.content.body).toContain("sar_test00000001");
+    expect(r.content.body).not.toContain(CONSOLE);
+    expect(r.content.headers).toBeUndefined();
+  });
+
+  it("sends nothing when the request no longer carries an extension or its facts cannot be read", async () => {
+    for (const read of [async () => null, async () => Promise.reject(new Error("down"))]) {
+      const source = builtinNoticeContent({
+        consoleUrl: CONSOLE,
+        jobName: ctx.jobName,
+        senderIdentity: async () => NO_SENDER_IDENTITY,
+        requester: { extensionFacts: read },
+      });
+      const r = await source(sample());
+      expect(r?.kind).not.toBe("rendered");
+    }
   });
 });
 

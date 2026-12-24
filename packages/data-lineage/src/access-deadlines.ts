@@ -1,3 +1,11 @@
+import {
+  addCalendarDays,
+  addCalendarMonths,
+  endOfLocalDay,
+  localDayOf,
+  type CalendarDay,
+} from "@crossengin/tenant-lifecycle";
+
 /**
  * The clock a data subject's access request runs on (ADR-0595).
  *
@@ -19,7 +27,8 @@
  *   month that has the same date as the day it runs from, and on the month's last day where that day
  *   does not exist — Regulation (EEC, Euratom) No 1182/71, Article 3(2)(c), which is how the EDPB's
  *   guidelines on the right of access (01/2022) count it ("received on 31 August → 30 September").
- *   The period ends with the *expiry* of that day, so the deadline is its last millisecond in UTC.
+ *   The period ends with the *expiry* of that day, so the deadline is its last millisecond — on the
+ *   controller's calendar since ADR-0600 (the tenant's `defaults.timezone`, UTC when none is set).
  * - **The extension was unrepresentable.** The schema refused any `deadlineAt` past one period and the
  *   record had no field to say that a deadline had been extended, so a controller exercising a right
  *   Article 12(3) grants it could not record doing so — the only lawful extension read as a breach
@@ -51,15 +60,10 @@ export interface SubjectAccessDeadlineRule {
   readonly source: string;
 }
 
-/** Ends a period on the last millisecond (UTC) of the day it falls on. */
-function endOfUtcDay(ms: number): number {
-  const d = new Date(ms);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 23, 59, 59, 999);
-}
-
 /**
  * The same day `n` calendar months on, clamped to the target month's last day (31 Jan + 1 → 28 or 29
- * Feb), keeping the time of day. UTC throughout, so a deadline does not move with the server's zone.
+ * Feb), keeping the time of day. UTC throughout. Kept for callers that want the instant arithmetic;
+ * a deadline is counted on the controller's local calendar instead (`deadlineFor`).
  */
 export function addCalendarMonthsUtc(at: Date | string, n: number): Date {
   if (!Number.isInteger(n)) throw new Error(`months must be an integer, got ${String(n)}`);
@@ -75,10 +79,8 @@ export function addCalendarMonthsUtc(at: Date | string, n: number): Date {
   );
 }
 
-function addPeriod(at: Date, period: DeadlinePeriod): Date {
-  return period.unit === "months"
-    ? addCalendarMonthsUtc(at, period.amount)
-    : new Date(at.getTime() + period.amount * 86_400_000);
+function addPeriod(day: CalendarDay, period: DeadlinePeriod): CalendarDay {
+  return period.unit === "months" ? addCalendarMonths(day, period.amount) : addCalendarDays(day, period.amount);
 }
 
 /**
@@ -90,6 +92,7 @@ export function deadlineFor(
   submittedAt: Date | string,
   rule: SubjectAccessDeadlineRule,
   extendedBy = 0,
+  timeZone = "UTC",
 ): string {
   const at = typeof submittedAt === "string" ? new Date(submittedAt) : submittedAt;
   if (!Number.isFinite(at.getTime())) throw new Error("deadlineFor: submittedAt is not a readable instant");
@@ -99,8 +102,13 @@ export function deadlineFor(
       throw new Error(`an extension is 1..${rule.extension.amount.toString()} ${rule.extension.unit}`);
     }
   }
-  const end = addPeriod(at, { unit: rule.initial.unit, amount: rule.initial.amount + extendedBy });
-  return new Date(endOfUtcDay(end.getTime())).toISOString();
+  // Counted on the controller's calendar (ADR-0600): the receipt day is the day in `timeZone`, the
+  // period is added to that day, and the deadline is the last millisecond of the closing day there.
+  const closing = addPeriod(localDayOf(at, timeZone), {
+    unit: rule.initial.unit,
+    amount: rule.initial.amount + extendedBy,
+  });
+  return endOfLocalDay(closing, timeZone).toISOString();
 }
 
 /** The latest deadline a request may carry: the initial period, plus the whole extension once extended. */
@@ -108,6 +116,7 @@ export function maxDeadlineFor(
   submittedAt: Date | string,
   rule: SubjectAccessDeadlineRule,
   extended: boolean,
+  timeZone = "UTC",
 ): string {
-  return deadlineFor(submittedAt, rule, extended && rule.extension !== null ? rule.extension.amount : 0);
+  return deadlineFor(submittedAt, rule, extended && rule.extension !== null ? rule.extension.amount : 0, timeZone);
 }
