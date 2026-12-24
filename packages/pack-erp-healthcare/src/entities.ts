@@ -11,6 +11,7 @@ const AUDITABLE = ["auditable"] as const;
 // (ADR-0359) and the list view's `family_name` sort is reported as unserved.
 export const PATIENT_ENTITY: Entity = {
   name: "Patient",
+  erasure: { action: "retain", reason: "A patient's medical record must be kept for the statutory period; Article 17(3)(c) does not reach it.", obligation: "medical_records_10y" },
   traits: [...AUDITABLE],
   fields: [
     {
@@ -67,6 +68,7 @@ export const PATIENT_ENTITY: Entity = {
 
 export const ENCOUNTER_ENTITY: Entity = {
   name: "Encounter",
+  erasure: { action: "retain", reason: "An encounter is part of the medical record and is kept with it.", obligation: "medical_records_10y" },
   traits: [...AUDITABLE],
   fields: [
     {
@@ -116,6 +118,7 @@ export const ENCOUNTER_ENTITY: Entity = {
 
 export const OBSERVATION_ENTITY: Entity = {
   name: "Observation",
+  erasure: { action: "retain", reason: "An observation is part of the medical record and is kept with it.", obligation: "medical_records_10y" },
   traits: [...AUDITABLE],
   fields: [
     {

@@ -7,21 +7,27 @@ import { tr, uiIntlTag, type MessageKey } from "@/lib/i18n";
 import { explainRefusal } from "@/lib/refusal-explain";
 import { ApiError, classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
 import {
+  eraseSubject,
   extendSubjectAccessRequest,
   fulfilSubjectAccessRequest,
   listSubjectAccessRequests,
+  planSubjectErasure,
   rejectSubjectAccessRequest,
   submitSubjectAccessRequest,
   verifySubjectAccessRequest,
+  type ErasureDone,
+  type ErasurePlan,
   type SubjectAccessRequestList,
   type SubjectAccessRequestView,
   type SubjectAccessRight,
 } from "@/lib/subject-access-requests";
 
 // Settings → Subject access (ADR-0595). A workspace's data-protection person records a data subject's
-// access or portability request, a second person verifies the requester's identity, and the request is
-// fulfilled with the export, rejected with a reason, or extended once. The deadline, its standing and
-// every refusal are the server's answers; this page shows them.
+// access, portability or erasure request, a second person verifies the requester's identity, and the
+// request is fulfilled with the export, rejected with a reason, or extended once. An erasure (ADR-0615)
+// is planned and executed by the verifier: the plan names every record and what happens to it, and
+// the erase runs exactly that plan. The deadline, its standing, the plan and every refusal are the
+// server's answers; this page shows them.
 
 const STATUS_KEYS: Readonly<Record<string, MessageKey>> = {
   submitted: "subjectAccess.status.submitted",
@@ -71,7 +77,215 @@ function downloadJson(value: unknown, id: string): void {
   URL.revokeObjectURL(url);
 }
 
-function RequestCard({ r, onChanged }: { r: SubjectAccessRequestView; onChanged: (message: string) => void }) {
+type Identifier = { readonly entity: string; readonly field: string };
+
+const OUTCOME_KEYS: Readonly<Record<string, MessageKey>> = {
+  deleted: "subjectAccess.erasure.outcome.deleted",
+  anonymised: "subjectAccess.erasure.outcome.anonymised",
+  retained: "subjectAccess.erasure.outcome.retained",
+};
+
+function rightLabel(right: SubjectAccessRequestView["right"]): string {
+  if (right === "portability") return tr("subjectAccess.rightPortability");
+  if (right === "erasure") return tr("subjectAccess.rightErasure");
+  return tr("subjectAccess.rightAccess");
+}
+
+/** The plan as a table: every record the erasure acts on, and the records it leaves alone. */
+function PlanView({ plan }: { plan: ErasurePlan }) {
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-ink">
+        {tr("subjectAccess.erasure.counts", {
+          deleted: String(plan.counts.deleted),
+          anonymised: String(plan.counts.anonymised),
+          retained: String(plan.counts.retained),
+          referencing: String(plan.counts.referencing),
+        })}
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-start text-xs">
+          <thead>
+            <tr className="text-ink-muted">
+              <th className="p-1 text-start">{tr("subjectAccess.erasure.record")}</th>
+              <th className="p-1 text-start">{tr("subjectAccess.erasure.outcome")}</th>
+              <th className="p-1 text-start">{tr("subjectAccess.erasure.detail")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {plan.entries.map((e) => (
+              <tr key={`${e.entity}:${e.recordId}`} className="border-t border-line align-top">
+                <td className="p-1" dir="ltr">
+                  {e.entity} <code className="font-mono">{e.recordId}</code>
+                </td>
+                <td className="p-1">{tr(OUTCOME_KEYS[e.outcome] ?? "subjectAccess.erasure.outcome.retained")}</td>
+                <td className="p-1">
+                  {e.fields !== undefined && (
+                    <span className="block">{tr("subjectAccess.erasure.fields", { fields: e.fields.join(", ") })}</span>
+                  )}
+                  {e.obligation !== undefined && (
+                    <span className="block">{tr("subjectAccess.erasure.obligation", { obligation: e.obligation })}</span>
+                  )}
+                  <span className="block text-ink-muted">{e.reason}</span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {plan.referencing.length > 0 && (
+        <div className="text-xs text-ink-muted">
+          <p>{tr("subjectAccess.erasure.referencingHelp")}</p>
+          <ul className="list-disc ps-5" dir="ltr">
+            {plan.referencing.map((x) => (
+              <li key={`${x.entity}:${x.recordId}:${x.via}`}>
+                {x.entity} <code className="font-mono">{x.recordId}</code> ({x.via})
+                {x.afterErasure === "reference_cleared" ? ` — ${tr("subjectAccess.erasure.referenceCleared")}` : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <p className="break-all font-mono text-[11px] text-ink-muted" dir="ltr">
+        {tr("subjectAccess.erasure.planDigest")} {plan.planSha256}
+      </p>
+    </div>
+  );
+}
+
+function ErasurePanel({
+  r,
+  identifiers,
+  onChanged,
+}: {
+  r: SubjectAccessRequestView;
+  identifiers: readonly Identifier[];
+  onChanged: (message: string) => void;
+}) {
+  const [value, setValue] = useState("");
+  const [also, setAlso] = useState<readonly string[]>([]);
+  const [plan, setPlan] = useState<ErasurePlan | null>(null);
+  const [done, setDone] = useState<ErasureDone["erasure"] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const others = identifiers.filter((i) => r.subject === null || `${i.entity}.${i.field}` !== `${r.subject.entity}.${r.subject.field}`);
+  const alsoIdentifiers = (): Identifier[] =>
+    also.map((k) => {
+      const [entity = "", field = ""] = k.split(".");
+      return { entity, field };
+    });
+  const reset = (): void => setPlan(null);
+
+  return (
+    <div className="space-y-2 border-t border-line pt-3">
+      <div className="text-sm font-semibold text-ink">{tr("subjectAccess.erasure.title")}</div>
+      <p className="text-xs text-ink-muted">{tr("subjectAccess.erasure.help")}</p>
+      {done === null && (
+        <>
+          <label className="block text-sm">
+            <span className="block font-medium text-ink">{tr("subjectAccess.fulfilValue")}</span>
+            <input
+              dir="ltr"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
+              value={value}
+              maxLength={1024}
+              onChange={(ev) => {
+                setValue(ev.target.value);
+                reset();
+              }}
+            />
+          </label>
+          {others.length > 0 && (
+            <fieldset className="text-sm">
+              <legend className="font-medium text-ink">{tr("subjectAccess.erasure.alsoIdentifiedBy")}</legend>
+              <p className="text-xs text-ink-muted">{tr("subjectAccess.erasure.alsoHelp")}</p>
+              {others.map((i) => {
+                const key = `${i.entity}.${i.field}`;
+                return (
+                  <label key={key} className="me-4 inline-flex items-center gap-1">
+                    <input
+                      type="checkbox"
+                      checked={also.includes(key)}
+                      onChange={(ev) => {
+                        setAlso((cur) => (ev.target.checked ? [...cur, key] : cur.filter((k) => k !== key)));
+                        reset();
+                      }}
+                    />
+                    <span dir="ltr">{key}</span>
+                  </label>
+                );
+              })}
+            </fieldset>
+          )}
+          {error !== null && <p className="text-sm text-red-700">{error}</p>}
+          <button
+            type="button"
+            disabled={busy || value.trim() === ""}
+            className="rounded-lg border border-line px-4 py-1.5 text-sm font-semibold text-ink disabled:opacity-50"
+            onClick={() => {
+              setBusy(true);
+              setError(null);
+              planSubjectErasure(r.id, value, alsoIdentifiers())
+                .then((v) => setPlan(v.plan))
+                .catch((e: unknown) => setError(sentence(e)))
+                .finally(() => setBusy(false));
+            }}
+          >
+            {tr("subjectAccess.erasure.plan")}
+          </button>
+          {plan !== null && (
+            <>
+              <PlanView plan={plan} />
+              <p className="text-xs text-red-700">{tr("subjectAccess.erasure.warning")}</p>
+              <button
+                type="button"
+                disabled={busy}
+                className="rounded-lg bg-red-700 px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+                onClick={() => {
+                  setBusy(true);
+                  setError(null);
+                  eraseSubject(r.id, value, alsoIdentifiers(), plan.planSha256)
+                    .then((v) => {
+                      setDone(v.erasure);
+                      setValue("");
+                      onChanged(tr("subjectAccess.erasure.doneNotice", { id: r.id }));
+                    })
+                    .catch((e: unknown) => {
+                      setPlan(null);
+                      setError(sentence(e));
+                    })
+                    .finally(() => setBusy(false));
+                }}
+              >
+                {tr("subjectAccess.erasure.erase")}
+              </button>
+            </>
+          )}
+        </>
+      )}
+      {done !== null && (
+        <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
+          <dt className="text-ink-muted">{tr("subjectAccess.erasure.proof")}</dt>
+          <dd dir="ltr" className="break-all font-mono text-xs">{done.tombstoneId}</dd>
+          <dt className="text-ink-muted">{tr("subjectAccess.erasure.manifestDigest")}</dt>
+          <dd dir="ltr" className="break-all font-mono text-xs">{done.manifestSha256}</dd>
+          <dt className="text-ink-muted">{tr("subjectAccess.erasure.chainSequence")}</dt>
+          <dd dir="ltr">{String(done.chainSequenceNumber)}</dd>
+        </dl>
+      )}
+    </div>
+  );
+}
+
+function RequestCard({
+  r,
+  identifiers,
+  onChanged,
+}: {
+  r: SubjectAccessRequestView;
+  identifiers: readonly Identifier[];
+  onChanged: (message: string) => void;
+}) {
   const [value, setValue] = useState("");
   const [reason, setReason] = useState("");
   const [months, setMonths] = useState(2);
@@ -89,7 +303,8 @@ function RequestCard({ r, onChanged }: { r: SubjectAccessRequestView; onChanged:
   };
 
   const open = UNANSWERED.has(r.status);
-  const fulfillable = r.status === "verified" || r.status === "partial_complete";
+  const erasure = r.right === "erasure";
+  const fulfillable = !erasure && (r.status === "verified" || r.status === "partial_complete");
 
   return (
     <div className="space-y-3 rounded-xl border border-line bg-white p-4">
@@ -99,7 +314,7 @@ function RequestCard({ r, onChanged }: { r: SubjectAccessRequestView; onChanged:
       </div>
       <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
         <dt className="text-ink-muted">{tr("subjectAccess.right")}</dt>
-        <dd>{r.right === "portability" ? tr("subjectAccess.rightPortability") : tr("subjectAccess.rightAccess")}</dd>
+        <dd>{rightLabel(r.right)}</dd>
         <dt className="text-ink-muted">{tr("subjectAccess.identifiedBy")}</dt>
         <dd dir="ltr">{r.subject === null ? "—" : `${r.subject.entity}.${r.subject.field}`}</dd>
         <dt className="text-ink-muted">{tr("subjectAccess.received")}</dt>
@@ -137,7 +352,7 @@ function RequestCard({ r, onChanged }: { r: SubjectAccessRequestView; onChanged:
         )}
         {r.exportSha256 !== null && (
           <>
-            <dt className="text-ink-muted">{tr("subjectAccess.exportDigest")}</dt>
+            <dt className="text-ink-muted">{tr(erasure ? "subjectAccess.erasure.manifestDigest" : "subjectAccess.exportDigest")}</dt>
             <dd dir="ltr" className="break-all font-mono text-xs">{r.exportSha256}</dd>
           </>
         )}
@@ -198,6 +413,8 @@ function RequestCard({ r, onChanged }: { r: SubjectAccessRequestView; onChanged:
           </button>
         </div>
       )}
+
+      {erasure && r.status === "verified" && <ErasurePanel r={r} identifiers={identifiers} onChanged={onChanged} />}
 
       {open && (
         <div className="grid gap-3 border-t border-line pt-3 sm:grid-cols-2">
@@ -348,10 +565,13 @@ export default function SubjectAccessPage() {
                   <select
                     className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
                     value={right}
-                    onChange={(ev) => setRight(ev.target.value === "portability" ? "portability" : "access")}
+                    onChange={(ev) =>
+                      setRight(ev.target.value === "portability" ? "portability" : ev.target.value === "erasure" ? "erasure" : "access")
+                    }
                   >
                     <option value="access">{tr("subjectAccess.rightAccess")}</option>
                     <option value="portability">{tr("subjectAccess.rightPortability")}</option>
+                    <option value="erasure">{tr("subjectAccess.rightErasure")}</option>
                   </select>
                 </label>
                 <label className="block text-sm">
@@ -431,7 +651,7 @@ export default function SubjectAccessPage() {
             )}
             {list.data.length === 0 && <p className="text-sm text-ink-muted">{tr("subjectAccess.none")}</p>}
             {list.data.map((r) => (
-              <RequestCard key={r.id} r={r} onChanged={changed} />
+              <RequestCard key={r.id} r={r} identifiers={list.identifiers} onChanged={changed} />
             ))}
           </>
         )}

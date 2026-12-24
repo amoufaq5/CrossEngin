@@ -63,6 +63,7 @@ export const ACCOUNT_ENTITY: Entity = {
 
 export const CONTACT_ENTITY: Entity = {
   name: "Contact",
+  erasure: { action: "delete", reason: "A customer contact is held for the relationship alone; no law keeps it, and activities and leads that named it are detached." },
   traits: [...AUDITABLE],
   fields: [
     {

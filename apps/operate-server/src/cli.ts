@@ -941,6 +941,12 @@ export interface ServeOptions {
   /** Rows one export reads at most, `null` for the default. Refused outside 100..100000. */
   readonly subjectAccessCeiling: number | null;
   /**
+   * Whether a subject access request may be an erasure (GDPR Art. 17, ADR-0615): one person's records
+   * deleted, anonymised or retained as their entities declare, with a signed proof anchored in the
+   * audit chain. Needs `--subject-access-role` (the same grant), and at boot an audit chain key.
+   */
+  readonly subjectErasure: boolean;
+  /**
    * Roles granted the unusual-entries review, `GET /v1/meta/unusual-entries` and its AI narrative
    * (ADR-0499). Repeatable; empty mounts nothing. The grant is who may run the scan: every row it
    * reads is read through the caller's own entity and field grants, so it widens nothing.
@@ -1353,6 +1359,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   const readStateBackfillRoles: string[] = [];
   const subjectAccessRoles: string[] = [];
   let subjectAccessCeiling: number | null = null;
+  let subjectErasure = false;
   const unusualEntriesRoles: string[] = [];
   let unusualEntriesCeiling: number | null = null;
   let unusualEntriesScanHours: number | null = null;
@@ -2529,6 +2536,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       subjectAccessCeiling = n;
       i += consumed();
+    } else if (arg === "--subject-erasure") {
+      subjectErasure = true;
     } else if (arg === "--record-import") {
       recordImport = true;
     } else if (arg === "--read-state-role" || arg.startsWith("--read-state-role=")) {
@@ -3064,6 +3073,11 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       "--subject-access-role requires --credential-login: the recorded subject identifier is an " +
         "HMAC under a key derived from the credential pepper, and the export is a tenant " +
         "administrator's act, which needs a person's session",
+    );
+  }
+  if (subjectErasure && subjectAccessRoles.length === 0) {
+    throw new CliUsageError(
+      "--subject-erasure answers subject access requests no role is granted; pass --subject-access-role too",
     );
   }
   if (subjectAccessCeiling !== null && subjectAccessRoles.length === 0) {
@@ -4093,6 +4107,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     readStateBackfillRoles,
     subjectAccessRoles,
     subjectAccessCeiling,
+    subjectErasure,
     unusualEntriesRoles,
     unusualEntriesCeiling,
     unusualEntriesScanHours,
@@ -5266,6 +5281,11 @@ Options:
                        identifier as a keyed digest
   --subject-access-ceiling <n>  Rows one export reads before it stops and says so (100..100000,
                        default 10000)
+  --subject-erasure    Let a subject access request be an erasure (GDPR Art. 17): the verifier plans
+                       it, reviews the plan and executes it, and each of the person's records is
+                       deleted, anonymised or retained as its entity declares, in one transaction,
+                       with a signed proof anchored in the audit chain. Needs --subject-access-role
+                       and AUDIT_CHAIN_SIGNING_KEY
   --unusual-entries-role <r>  Role permitted to review unusual entries: GET /v1/meta/unusual-entries
                        runs fixed rules (likely duplicate bills, manual journals posted off-hours or
                        for large round amounts, overpaid invoices and bills, over-credited invoices)

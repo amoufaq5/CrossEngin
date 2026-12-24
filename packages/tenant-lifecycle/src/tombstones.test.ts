@@ -1282,7 +1282,10 @@ describe("TENANT_WIDE_ERASURE_HONOURS", () => {
   it("does not bound a data_subject_erasure's scope — which is why the map exists", () => {
     // A tenant-wide scope under that kind parses, so no contract-level check could have caught
     // what the asynchronous runner wrote. Pinned so the map's reason for existing is not lost if
-    // a refinement is added later: this assertion is the thing that would then fail.
+    // a refinement is added later: this assertion is the thing that would then fail. ADR-0615 did not
+    // add one, on purpose: a stored proof must keep parsing (a retroactive refusal would turn every
+    // row the old runner wrote into an unreadable-row alarm), so the per-person builder writes no
+    // schema by construction instead.
     const parsed = TombstoneRecordSchema.safeParse({
       id: "tomb_abc12345abc12345",
       kind: "data_subject_erasure",

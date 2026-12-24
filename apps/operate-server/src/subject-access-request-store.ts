@@ -18,7 +18,7 @@ import type {
   SubjectAccessRequestStore,
   SubjectAccessRequestSubmission,
 } from "@crossengin/operate-runtime";
-import { withTenantContext } from "@crossengin/operate-runtime-pg";
+import { setTenantContextWithin, withTenantContext } from "@crossengin/operate-runtime-pg";
 
 import {
   REQUESTER_CONTACT_EMAIL_SQL_PATTERN,
@@ -310,7 +310,34 @@ export class PostgresSubjectAccessRequestStore implements SubjectAccessRequestSt
     from: readonly SubjectAccessStatus[],
     change: SubjectAccessRequestChange,
   ): Promise<SubjectAccessRequest | null> {
-    return withTenantContext(this.conn, tenantId, async (tx) => {
+    return withTenantContext(this.conn, tenantId, (tx) => this.transitionOn(tx, tenantId, requestId, from, change));
+  }
+
+  /**
+   * The same move inside a transaction the caller already holds — a person's erasure (ADR-0615), which
+   * moves the request to `complete` in the transaction that erased the records and stored the proof, so
+   * the three commit together or not at all. The tenant context is set here because it is a fact about
+   * the row, not something the caller is trusted to have set.
+   */
+  async transitionWithin(
+    tx: PgConnection,
+    tenantId: string,
+    requestId: string,
+    from: readonly SubjectAccessStatus[],
+    change: SubjectAccessRequestChange,
+  ): Promise<SubjectAccessRequest | null> {
+    await setTenantContextWithin(tx, tenantId);
+    return this.transitionOn(tx, tenantId, requestId, from, change);
+  }
+
+  private async transitionOn(
+    tx: PgConnection,
+    tenantId: string,
+    requestId: string,
+    from: readonly SubjectAccessStatus[],
+    change: SubjectAccessRequestChange,
+  ): Promise<SubjectAccessRequest | null> {
+    {
       let res: { readonly rows: readonly SubjectAccessRequestRow[] };
       switch (change.to) {
         case "verified":
@@ -353,7 +380,7 @@ export class PostgresSubjectAccessRequestStore implements SubjectAccessRequestSt
       }
       const row = res.rows[0];
       return row === undefined ? null : rowToRequest(row);
-    });
+    }
   }
 
   async extend(

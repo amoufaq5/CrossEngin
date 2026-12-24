@@ -1,11 +1,12 @@
-// The Subject access page's contract with `/v1/meta/subject-access/requests` (ADR-0595). Every request
+// The Subject access page's contract with `/v1/meta/subject-access/requests` (ADR-0595, and the
+// erasure routes of ADR-0615). Every request
 // goes through this app's /api proxy. The deadline, its standing, who may verify and every refusal are
 // the server's answers; this file holds only the response shapes.
 
 import { ApiError } from "@/lib/request-failure";
 import { handleUnauthorized } from "@/lib/unauthorized";
 
-export type SubjectAccessRight = "access" | "portability";
+export type SubjectAccessRight = "access" | "portability" | "erasure";
 
 export interface SubjectAccessRequestView {
   readonly id: string;
@@ -120,4 +121,63 @@ export function extendSubjectAccessRequest(
   reason: string,
 ): Promise<{ readonly request: SubjectAccessRequestView; readonly subjectNotice?: SubjectNotice }> {
   return call("POST", `${BASE}/${encodeURIComponent(id)}/extend`, { months, reason });
+}
+
+export interface ErasurePlanEntry {
+  readonly entity: string;
+  readonly recordId: string;
+  readonly relation: "subject" | "owned";
+  readonly outcome: "deleted" | "anonymised" | "retained";
+  readonly fields?: readonly string[];
+  readonly obligation?: string;
+  readonly reason: string;
+}
+
+export interface ErasurePlan {
+  readonly identifiers: readonly { readonly entity: string; readonly field: string }[];
+  readonly entries: readonly ErasurePlanEntry[];
+  readonly referencing: readonly {
+    readonly entity: string;
+    readonly recordId: string;
+    readonly via: string;
+    readonly afterErasure: "unchanged" | "reference_cleared";
+  }[];
+  readonly counts: { readonly deleted: number; readonly anonymised: number; readonly retained: number; readonly referencing: number };
+  readonly planSha256: string;
+}
+
+export interface ErasureDone {
+  readonly request: SubjectAccessRequestView;
+  readonly erasure: {
+    readonly tombstoneId: string;
+    readonly manifestSha256: string;
+    readonly chainSequenceNumber: number;
+    readonly plan: ErasurePlan;
+  };
+}
+
+type Identifier = { readonly entity: string; readonly field: string };
+
+export function planSubjectErasure(
+  id: string,
+  value: string,
+  alsoIdentifiedBy: readonly Identifier[],
+): Promise<{ readonly request: SubjectAccessRequestView; readonly plan: ErasurePlan }> {
+  return call("POST", `${BASE}/${encodeURIComponent(id)}/erasure-plan`, {
+    value,
+    ...(alsoIdentifiedBy.length > 0 ? { alsoIdentifiedBy } : {}),
+  });
+}
+
+export function eraseSubject(
+  id: string,
+  value: string,
+  alsoIdentifiedBy: readonly Identifier[],
+  planSha256: string,
+): Promise<ErasureDone> {
+  return call("POST", `${BASE}/${encodeURIComponent(id)}/erase`, {
+    value,
+    planSha256,
+    ...(alsoIdentifiedBy.length > 0 ? { alsoIdentifiedBy } : {}),
+  });
 }

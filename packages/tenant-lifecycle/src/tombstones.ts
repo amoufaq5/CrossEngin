@@ -58,18 +58,18 @@ export function tenantWideErasureHonours(kind: TombstoneKind): boolean {
  *
  * Keyed only on the kinds that answer `false`, because the honoured ones have nothing to explain,
  * and each one names **what the claim is about** rather than a field to supply: the remedy for
- * `data_subject_erasure` is a per-subject erasure this platform does not have (ADR-0595 tracks a
- * subject's access request, not their erasure), and telling an
- * operator to pass a subject identifier would have them manufacture the falsely-true proof instead
- * of the tenant-wide one — a worse record, because a reader could no longer see that the scope and
- * the claim disagree.
+ * `data_subject_erasure` is the per-person erasure (ADR-0615), which finds the person's records and
+ * writes its own proof, and telling an operator to pass a subject identifier to the tenant-wide
+ * pipeline would have them manufacture the falsely-true proof instead — a worse record, because a
+ * reader could no longer see that the scope and the claim disagree.
  */
 const TENANT_WIDE_ERASURE_REFUSALS: Readonly<
   Record<Exclude<TombstoneKind, "tenant_deletion" | "scheduled_purge">, string>
 > = Object.freeze({
   data_subject_erasure:
     "claims one data subject's data was erased, and a tenant-wide erasure destroys every subject's;" +
-    " performing it needs a per-subject erasure, which this platform does not have",
+    " performing it is the per-person erasure on a subject-access request (right 'erasure', ADR-0615)," +
+    " which writes its own proof",
   user_deletion:
     "claims one user's data was erased, and a tenant-wide erasure destroys every user's; performing" +
     " it needs a per-user erasure, which this platform does not have",

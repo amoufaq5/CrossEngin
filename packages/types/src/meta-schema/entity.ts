@@ -8,9 +8,60 @@ export const EntityNameSchema = z.string().min(1).regex(ENTITY_NAME_REGEX, {
   message: "entity name must be PascalCase starting with an uppercase letter",
 });
 
+/**
+ * What a GDPR Article 17 erasure of one person does to a record of this entity (ADR-0615).
+ *
+ * `delete` removes the record. `anonymise` keeps it and replaces the listed fields: a field that is
+ * not required becomes null, and a required text or email field takes a marker made from the record's
+ * id (`erased-<12 hex>`, `erased-<12 hex>@erased.invalid`), which keeps a unique column unique.
+ * `retain` keeps the record untouched and must name the legal obligation that keeps it (Art. 17(3)(b)).
+ *
+ * The declaration answers for records reached as the person's own — the record their identifier
+ * matched, and the records owned by it over a cascade relation. A record that only *references* one of
+ * those is about something else, and the erasure leaves it alone (the reference survives an
+ * anonymised record, and a deleted one is decided by the relation's own `onDelete`).
+ */
+export const ENTITY_ERASURE_ACTIONS = ["delete", "anonymise", "retain"] as const;
+export type EntityErasureAction = (typeof ENTITY_ERASURE_ACTIONS)[number];
+
+/**
+ * The obligations a `retain` or an `anonymise` may name: `@crossengin/tenant-lifecycle`'s
+ * `RETENTION_OBLIGATIONS` without `none` (ADR-0615 added `pharmacovigilance_records` there — a
+ * medicine's safety case is kept for the life of its authorisation and beyond, EU GVP Module VI, which
+ * no tax or medical period describes). Restated rather than imported because `@crossengin/types`
+ * depends on nothing in the workspace; a test in `apps/operate-server` holds the two lists equal.
+ */
+export const ERASURE_RETENTION_OBLIGATIONS = [
+  "tax_records_7y",
+  "medical_records_10y",
+  "audit_logs_3y",
+  "financial_transactions_7y",
+  "anti_money_laundering_5y",
+  "ksa_vat_einvoices_6y",
+  "uae_tax_records_5y",
+  "egy_tax_records_5y",
+  "pharmacovigilance_records",
+] as const;
+export type ErasureRetentionObligation = (typeof ERASURE_RETENTION_OBLIGATIONS)[number];
+
+export const EntityErasureSchema = z
+  .object({
+    action: z.enum(ENTITY_ERASURE_ACTIONS),
+    /** One line on why: shown in the plan, written into the proof. Never a person's data. */
+    reason: z.string().min(1).max(300),
+    /** Why the record itself is kept: required for `retain`, optional for `anonymise`. */
+    obligation: z.enum(ERASURE_RETENTION_OBLIGATIONS).optional(),
+    /** The fields `anonymise` replaces; required for it and refused for the other two. */
+    anonymiseFields: z.array(z.string().min(1)).min(1).optional(),
+  })
+  .strict();
+export type EntityErasure = z.infer<typeof EntityErasureSchema>;
+
 export const EntitySchema = z
   .object({
     name: EntityNameSchema,
+    /** What a per-person erasure does to this entity's records (ADR-0615). */
+    erasure: EntityErasureSchema.optional(),
     fields: z.array(FieldSchema).min(1),
     traits: z.array(z.string().min(1)).optional(),
     indexes: z.array(IndexDefinitionSchema).optional(),

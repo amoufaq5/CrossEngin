@@ -241,6 +241,7 @@ import {
   buildSubjectAccessRequestRoutes,
   type SubjectAccessRequestRoute,
 } from "./subject-access-requests.js";
+import { auditPersonalFieldIndex } from "./subject-erasure.js";
 import { buildRecordQuerySurface, recordQueryCatalog, type RecordQuerySurface } from "./record-query.js";
 import {
   buildUnusualEntriesHandler,
@@ -1813,7 +1814,9 @@ export function compileOperateServer(
     ...(options.segregationOfDuties === true
       ? { segregationOfDuties: true, approvalContent: approvalContentFromManifest(manifest) }
       : {}),
-    ...(options.entityAudit !== undefined ? { entityAudit: options.entityAudit } : {}),
+    ...(options.entityAudit !== undefined
+      ? { entityAudit: options.entityAudit, auditPersonalFields: auditPersonalFieldIndex(manifest) }
+      : {}),
     ...(options.files !== undefined ? { files: options.files } : {}),
     ...(options.allocator !== undefined ? { allocator: options.allocator } : {}),
     ...(options.settingsStore !== undefined ? { settingsStore: options.settingsStore } : {}),
@@ -2129,6 +2132,10 @@ export function compileOperateServer(
         manifest,
         options: options.subjectAccess,
         requests: options.subjectAccess.requests,
+        // A per-person erasure (ADR-0615) writes through the decorated handlers of this compiled
+        // server, inside one unit of work: the registry is read at request time, so the gates
+        // wrapped around it after compilation apply to every write the erasure makes.
+        entityOps: { handlers, routeSpecs, atomically: atomicallyOver(units.unit, settingsScope) },
       })) {
         routes.register({ ...literalRoute(r.operationId, r.method, []), pathSegments: [...r.pathSegments] });
         handlers.register(r.operationId, r.handler);

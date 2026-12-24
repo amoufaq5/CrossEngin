@@ -79,10 +79,15 @@ export const canTransitionSubjectAccess = (
 /**
  * `gdpr_article_20` since ADR-0595: portability is a right of its own under its own article, and a
  * request names the article it is made under. Both run on Article 12(3)'s clock.
+ *
+ * `gdpr_article_17` since ADR-0615: one person's erasure is a request on the same handle — received,
+ * verified by another person, answered within one calendar month (Art. 12(3) applies to Articles 15
+ * to 22 alike) — and its answer is an erasure and a signed proof rather than an export.
  */
 export const SUBJECT_ACCESS_LEGAL_BASES = [
   "gdpr_article_15",
   "gdpr_article_20",
+  "gdpr_article_17",
   "ccpa_right_to_know",
   "lgpd_article_18",
   "pipeda_principle_9",
@@ -120,6 +125,11 @@ export const SUBJECT_ACCESS_DEADLINES: Readonly<
     source: "GDPR Art. 12(3)",
   },
   gdpr_article_20: {
+    initial: { unit: "months", amount: 1 },
+    extension: { unit: "months", amount: 2 },
+    source: "GDPR Art. 12(3)",
+  },
+  gdpr_article_17: {
     initial: { unit: "months", amount: 1 },
     extension: { unit: "months", amount: 2 },
     source: "GDPR Art. 12(3)",

@@ -4,6 +4,7 @@ const AUDITABLE = ["auditable"] as const;
 
 export const LEAD_ENTITY: Entity = {
   name: "Lead",
+  erasure: { action: "delete", reason: "A prospect is held for selling alone; no law keeps it, and activities that named it are detached." },
   traits: [...AUDITABLE],
   fields: [
     { name: "full_name", type: { kind: "text", maxLength: 200 }, required: true, indexed: true, classification: "pii" },

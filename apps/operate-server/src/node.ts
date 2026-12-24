@@ -382,6 +382,7 @@ import { PostgresAuditEmitter, auditActor, auditEntry } from "./audit-log-store.
 import { AmbientTransactions } from "./ambient-transaction.js";
 import { buildEntityAuditRecorder, type EntityAuditRecorder } from "./entity-audit-recorder.js";
 import { buildSubjectAccessOptions } from "./subject-access-recorder.js";
+import { buildSubjectErasureWiring } from "./subject-erasure-wiring.js";
 import { PostgresSubjectAccessRequestStore } from "./subject-access-request-store.js";
 import { buildExtensionNoticeDispatch } from "./subject-access-notices.js";
 import {
@@ -3484,6 +3485,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               // said on the answer, never a refused request.
               timeZoneFor: async (tenantId) => (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
               queuesExtensionNotices: subjectAccessRequests.queuesExtensionNotices,
+              // A person's erasure (ADR-0615): the proof is a tombstone anchored in the tenant's chain,
+              // so without a chain key there is nothing to sign it with and the right is refused.
+              ...(options.subjectErasure && auditChainProducer !== null && conn !== undefined && ambient !== undefined
+                ? {
+                    erasure: buildSubjectErasureWiring({
+                      tombstones: new PostgresTombstoneStore(conn, auditChainProducer, schemaOpt),
+                      requests: subjectAccessRequests,
+                      currentTransaction: () => ambient.current(),
+                    }),
+                  }
+                : {}),
             },
           }
         : {}),
@@ -3525,6 +3537,18 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             " pending-deletion) company can still answer its requests"
         : "[subject-access] requests NOT mounted: the request lifecycle needs a Postgres connection",
     );
+    if (options.subjectErasure) {
+      console.info(
+        subjectAccessRequests !== null && auditChainProducer !== null
+          ? "[subject-access] erasure: a request may be right \"erasure\" (GDPR Art. 17) — the verifier plans it" +
+              " (POST .../{id}/erasure-plan) and executes the reviewed plan (POST .../{id}/erase); each record" +
+              " is deleted, anonymised or retained as its entity declares, in one transaction, and the proof is a" +
+              " data_subject_erasure tombstone anchored in the tenant's audit chain"
+          : "[subject-access] erasure NOT served: it needs the request store (a Postgres connection) and an" +
+              " audit chain key (AUDIT_CHAIN_SIGNING_KEY) to anchor the proof; an erasure request is refused" +
+              " subject_erasure_not_served",
+      );
+    }
   } else if (options.subjectAccessRoles.length > 0) {
     console.warn(
       "[subject-access] NOT mounted: the export needs an audit emitter and --credential-login's pepper",
@@ -4723,6 +4747,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               tombstones: new PostgresTombstoneStore(reqConn, auditChainProducer, schemaOpt),
               retire: async (tenantId) =>
                 (await new PostgresTenantStore(reqConn).setStatus(tenantId, "deleted")) !== null,
+              // A per-person erasure's proof names its subject access request (ADR-0615).
+              subjectAccessRequestExists: async (tenantId, requestId) =>
+                (await new PostgresSubjectAccessRequestStore(reqConn, schemaOpt).read(tenantId, requestId)) !== null,
               // A row the contract refused is a finding, not a row to drop: it is a completed or
               // in-flight Article 17 erasure whose request record has stopped being readable, and
               // `auditCompleted` returning nothing must not be indistinguishable from
@@ -8841,6 +8868,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           requests,
           tombstones,
           retire: async (tenantId) => (await tenantStore.setStatus(tenantId, "deleted")) !== null,
+          subjectAccessRequestExists: async (tenantId, requestId) =>
+            (await new PostgresSubjectAccessRequestStore(runConn, schemaOpt).read(tenantId, requestId)) !== null,
           onUnreadableRequest: (row) =>
             console.error(
               `[deletion] request row unreadable (${row.requestId ?? "id unreadable"}): ${row.detail}`,

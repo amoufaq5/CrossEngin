@@ -89,6 +89,7 @@ export const JOB_OPENING_ENTITY: Entity = {
 
 export const CANDIDATE_ENTITY: Entity = {
   name: "Candidate",
+  erasure: { action: "delete", reason: "An applicant's record exists only for recruiting; nothing obliges keeping it once they ask for it to be erased." },
   module: RECRUITING_MODULE,
   traits: [...AUDITABLE],
   fields: [
@@ -120,6 +121,7 @@ export const CANDIDATE_ENTITY: Entity = {
 
 export const JOB_APPLICATION_ENTITY: Entity = {
   name: "JobApplication",
+  erasure: { action: "delete", reason: "An application is the applicant's own record and goes with them." },
   module: RECRUITING_MODULE,
   traits: [...AUDITABLE],
   fields: [
@@ -163,6 +165,7 @@ export const JOB_APPLICATION_ENTITY: Entity = {
 
 export const INTERVIEW_ENTITY: Entity = {
   name: "Interview",
+  erasure: { action: "delete", reason: "An interview belongs to the application it was held for and goes with it." },
   module: RECRUITING_MODULE,
   traits: [...AUDITABLE],
   fields: [
