@@ -266,7 +266,9 @@ describe("bounce-webhook-routes — path", () => {
   it("refuses a target it cannot read as {tenantId}/{source}", () => {
     expect(parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/${TENANT_A}`)).toBeNull();
     expect(parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/not-a-uuid/ses`)).toBeNull();
-    expect(parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/${TENANT_A}/sendgrid`)).toBeNull();
+    expect(parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/${TENANT_A}/sparkpost`)).toBeNull();
+    // A source ADR-0605 added is read like the others.
+    expect(parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/${TENANT_A}/sendgrid`)?.source).toBe("sendgrid");
     expect(parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/${TENANT_A}/ses/extra`)).toBeNull();
   });
 
@@ -290,7 +292,7 @@ describe("bounce-webhook-routes — path", () => {
     const { writer, rows } = recordingWriter();
     let resolverCalls = 0;
     const result = await handleBounceWebhookRequest(
-      post({ body: SES_HARD_BOUNCE, source: "sendgrid" }),
+      post({ body: SES_HARD_BOUNCE, source: "sparkpost" }),
       ctxWith(writer, {
         secretForTenant: () => {
           resolverCalls += 1;

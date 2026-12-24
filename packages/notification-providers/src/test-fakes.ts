@@ -1,6 +1,7 @@
 import { signWebhookPayload } from "@crossengin/crypto";
 
 import type { FetchLike, SendRequest } from "./email-ses.js";
+import type { PageFetchLike } from "./retry-after.js";
 
 /*
  * Offline test support. Every test in this package runs against `FakeFetch`: no credentials, no
@@ -19,6 +20,8 @@ export interface FakeResponse {
   readonly ok?: boolean;
   readonly status: number;
   readonly body: string;
+  /** Response headers, looked up case-insensitively, for a sender that reads `Retry-After`. */
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 export class FakeFetch {
@@ -30,7 +33,7 @@ export class FakeFetch {
   }
 
   /** Narrowed to `FetchLike` so a sender accepts it without a cast at the call site. */
-  get fn(): FetchLike {
+  get fn(): PageFetchLike {
     return async (url, init) => {
       this.requests.push({
         url,
@@ -42,10 +45,14 @@ export class FakeFetch {
       if (next === undefined) {
         throw new Error(`FakeFetch: no queued response for ${init.method} ${url}`);
       }
+      const headers = Object.fromEntries(
+        Object.entries(next.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]),
+      );
       return {
         ok: next.ok ?? (next.status >= 200 && next.status < 300),
         status: next.status,
         text: async (): Promise<string> => next.body,
+        headers: { get: (name: string): string | null => headers[name.toLowerCase()] ?? null },
       };
     };
   }

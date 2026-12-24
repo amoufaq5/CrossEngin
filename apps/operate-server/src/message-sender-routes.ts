@@ -231,7 +231,7 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
     if (body === null) return refuse("message_sender_body_invalid", "the body is a JSON object {domain, fromAddress, fromName?, replyTo?}");
     const ses = ctx.ses;
     if (ses === null || !ctx.platform.emailConfigured) {
-      return refuse("platform_email_not_configured", "this deployment sends no email, so there is no email account to verify a domain in");
+      return refuse("platform_email_not_configured", "this deployment does not send email through Amazon SES, and a company's own domain is verified in the platform's SES account (ADR-0587, ADR-0605)");
     }
     const domain = normaliseDomain(body["domain"]);
     if (domain === null) return refuse("sender_domain_invalid", "domain is a DNS name such as mail.example.com");
@@ -317,7 +317,7 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
     if (!g.ok) return g.out;
     const before = await current(g.tenantId);
     if (before.emailDomain === null) return refuse("sender_domain_unknown", "this company has claimed no domain");
-    if (ctx.ses === null) return refuse("platform_email_not_configured", "this deployment sends no email");
+    if (ctx.ses === null) return refuse("platform_email_not_configured", "this deployment does not send email through Amazon SES");
     const observed = await ctx.ses.get(before.emailDomain);
     if (!observed.ok) {
       return refuse("email_provider_unavailable", observed.kind === "not_found"
@@ -346,7 +346,7 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
     const before = await current(g.tenantId);
     if (before.emailDomain === null) return refuse("sender_domain_unknown", "this company has claimed no domain");
     const ses = ctx.ses;
-    if (ses === null) return refuse("platform_email_not_configured", "this deployment sends no email");
+    if (ses === null) return refuse("platform_email_not_configured", "this deployment does not send email through Amazon SES");
     const denied = await recorded({
       operation: MESSAGE_SENDER_AUDIT_OPERATIONS.domainReleased,
       tenantId: g.tenantId,
@@ -397,7 +397,7 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
   const setSubaccount: Handler = async (input) => {
     const g = gate(input.principal, true);
     if (!g.ok) return g.out;
-    if (!ctx.platform.smsConfigured) return refuse("platform_sms_not_configured", "this deployment sends no SMS");
+    if (!ctx.platform.smsConfigured) return refuse("platform_sms_not_configured", "this deployment does not send SMS through Twilio");
     if (ctx.secret === null) {
       return refuse("message_sender_secret_unset", "a Twilio token is sealed under MESSAGE_SENDER_SECRET, which this deployment has not set");
     }
@@ -456,7 +456,7 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
     if (!g.ok) return g.out;
     const mode = record(input.parsedBody)?.["mode"];
     if (!isSmsSenderMode(mode)) return refuse("sender_mode_invalid", "mode is platform, assigned_number or subaccount");
-    if (mode !== "platform" && !ctx.platform.smsConfigured) return refuse("platform_sms_not_configured", "this deployment sends no SMS");
+    if (mode !== "platform" && !ctx.platform.smsConfigured) return refuse("platform_sms_not_configured", "this deployment does not send SMS through Twilio");
     const before = await current(g.tenantId);
     if (mode === "assigned_number" && before.smsAssignedNumber === null) {
       return refuse("sender_number_unassigned", "the platform operator has assigned this company no number");
@@ -495,7 +495,7 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
       return refuse("sender_phone_invalid", "number is in E.164 form, such as +971501234567, or null");
     }
     if (number !== null) {
-      if (ctx.platformTwilio === null) return refuse("platform_sms_not_configured", "this deployment sends no SMS");
+      if (ctx.platformTwilio === null) return refuse("platform_sms_not_configured", "this deployment does not send SMS through Twilio");
       const check = await ctx.twilio.checkNumber({ ...ctx.platformTwilio, phoneNumber: number });
       if (!check.ok) {
         if (check.kind === "number_not_owned") return refuse("sender_number_not_owned", "the platform's Twilio account does not own that number");

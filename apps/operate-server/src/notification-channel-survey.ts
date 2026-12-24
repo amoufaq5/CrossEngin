@@ -159,6 +159,12 @@ export interface NotificationChannelSurveyInput {
   readonly storeKind: StoreKind;
   /** Whether `--console-url` is set, so an email or text copy can link back to the console. */
   readonly consoleLinks: boolean;
+  /**
+   * The provider behind each registered channel (ADR-0605), so the line says `email via sendgrid`
+   * rather than leaving an operator to guess which of five email providers a channel sends through.
+   * Absent means the caller did not say, and the line names the channel alone.
+   */
+  readonly providers?: Readonly<Partial<Record<NotificationChannel, string>>>;
 }
 
 export interface NotificationChannelReach {
@@ -166,6 +172,8 @@ export interface NotificationChannelReach {
   readonly verdict: NotificationChannelVerdict;
   /** Whether a sender is registered, which the verdict does not always say. */
   readonly registered: boolean;
+  /** The provider behind the registered sender, when the caller said (ADR-0605). */
+  readonly provider: string | null;
 }
 
 export interface NotificationChannelSurvey {
@@ -210,6 +218,7 @@ export function surveyNotificationChannels(
       channel,
       verdict: verdictFor(channel, input, registered),
       registered: registered.has(channel),
+      provider: registered.has(channel) ? (input.providers?.[channel] ?? null) : null,
     })),
     consoleLinks: input.consoleLinks,
     applicantEmails: input.mountedProducers.has("careers_applicant"),
@@ -246,11 +255,16 @@ export function formatNotificationChannelSurvey(
   );
   const groups = new Map<NotificationChannelVerdict, NotificationChannel[]>();
   for (const c of shown) groups.set(c.verdict, [...(groups.get(c.verdict) ?? []), c.channel]);
+  const providerOf = new Map(survey.channels.map((c) => [c.channel, c.provider]));
+  const named = (channel: NotificationChannel): string => {
+    const provider = providerOf.get(channel) ?? null;
+    return provider === null ? channel : `${channel} via ${provider}`;
+  };
   const summary =
     groups.size === 0
       ? "no channel is produced or registered"
       : [...groups]
-          .map(([verdict, chans]) => `${chans.join(", ")}: ${VERDICT_PHRASE[verdict]}`)
+          .map(([verdict, chans]) => `${chans.map(named).join(", ")}: ${VERDICT_PHRASE[verdict]}`)
           .join("; ");
   const lines: NotificationSurveyLine[] = [
     { level: "info", line: `[notify] channels — ${summary}` },

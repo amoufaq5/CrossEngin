@@ -114,6 +114,7 @@ const DELAY_SECONDS = /^\d+$/;
 export function parseRetryAfter(
   header: string | null | undefined,
   now: Date = new Date(),
+  ceilingMs: number = MAX_RETRY_AFTER_MS,
 ): number | null {
   if (header === null || header === undefined) return null;
   const raw = header.trim();
@@ -122,7 +123,7 @@ export function parseRetryAfter(
   if (DELAY_SECONDS.test(raw)) {
     // An absurd number of digits overflows to Infinity, which the clamp answers as over-ceiling —
     // the right answer for a header asking us to hold a page for longer than we are willing to.
-    return clampRetryAfter(Number(raw) * 1000);
+    return clampRetryAfter(Number(raw) * 1000, ceilingMs);
   }
   // A fractional or signed delta is not delta-seconds per the grammar, and this guard has to come
   // before the date branch rather than after it: `Date.parse` invents a date for `-5`, `+5`, `1.5`
@@ -133,7 +134,7 @@ export function parseRetryAfter(
   const at = Date.parse(raw);
   if (Number.isNaN(at)) return null;
   // Floored at 0: a date already in the past means "now", not a negative wait.
-  return clampRetryAfter(Math.max(0, at - now.getTime()));
+  return clampRetryAfter(Math.max(0, at - now.getTime()), ceilingMs);
 }
 
 /**
@@ -168,6 +169,6 @@ export function retryAfterFromResponse(
   return parseRetryAfter(response.headers?.get(RETRY_AFTER_HEADER) ?? null, now);
 }
 
-function clampRetryAfter(ms: number): number {
-  return Math.min(Math.trunc(ms), MAX_RETRY_AFTER_MS);
+function clampRetryAfter(ms: number, ceilingMs: number): number {
+  return Math.min(Math.trunc(ms), ceilingMs);
 }
