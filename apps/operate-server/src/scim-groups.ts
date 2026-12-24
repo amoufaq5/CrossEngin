@@ -3,6 +3,7 @@ import {
   SCIM_SCHEMA,
   scimError,
   type ScimError,
+  type ScimUserGroup,
 } from "./scim-protocol.js";
 
 /**
@@ -19,8 +20,12 @@ import {
  *
  *  - **Which role a group carries.** A mapping by `externalId` wins over a mapping by `displayName`:
  *    the provider's identifier is stable and a display name can be renamed, so when both name one
- *    group the identifier is the administrator's more precise decision. A display-name match is
- *    exact (case-sensitive), as Entra ID and Okta both match a group by its exact display name.
+ *    group the identifier is the administrator's more precise decision. A display-name match ignores
+ *    case (ADR-0602): both sides go through `displayNameKey`, the same fold the catalog's uniqueness
+ *    on `meta.scim_groups.display_name_key` is enforced over, so a provider that changes a group's
+ *    capitalisation keeps its mapping, and a group whose name differs from another's only in case
+ *    cannot be created (a pair stored before ADR-0602 keeps the older with a key and the newer without).
+ *    An `externalId` match stays exact: it is an identifier, not a name.
  *  - **Two groups, one role.** A role is held while **at least one** of the person's groups maps to
  *    it. Leaving one of two such groups changes nothing; leaving the last removes it.
  *  - **What a group may take away.** Only what groups gave. A person's membership records which of
@@ -69,7 +74,30 @@ export const SCIM_GROUP_LIMITS = {
   nestedGroupsReached: 500,
   /** The people one request's new nestings move under an outer group's roles, all nestings together. */
   nestedPeopleReached: 10000,
+  /**
+   * The most people one transaction recalculates for a mapping change (ADR-0602). A mapping that
+   * would grant across more people than this is refused (`mapping_too_wide`); removing one that
+   * reaches more is done in transactions of at most this many people each.
+   */
+  peoplePerRecalculation: 2000,
+  /** The groups one page of the admin overview lists, and its default (ADR-0602). */
+  overviewPageMax: 500,
+  overviewPageDefault: 200,
 } as const;
+
+/**
+ * The key a group's display name is compared and kept unique by (ADR-0602): Unicode NFC, then a full
+ * case fold approximated by upper- then lower-casing, which folds `ß` to `ss` and the final sigma to
+ * one form, then NFC again. Locale-independent: the same name gives the same key on every host. It
+ * is stored in `meta.scim_groups.display_name_key` with a per-company unique constraint, so the
+ * uniqueness the database enforces and the matching this module does are one function.
+ */
+export function displayNameKey(name: string): string {
+  return name.normalize("NFC").toUpperCase().toLowerCase().normalize("NFC");
+}
+
+/** The longest a key can be: the fold can lengthen a name (`ß` → `ss`), so it is not 256. */
+export const DISPLAY_NAME_KEY_MAX = 1024;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -92,7 +120,16 @@ export interface ScimGroupRoleMapping {
   readonly updatedBy: string;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /**
+   * Set while a removal too wide for one transaction is in progress (ADR-0602). A mapping being
+   * removed grants nothing to anyone recalculated, so the batches that follow cannot be undone by a
+   * concurrent change re-granting the role; the row is deleted by the batch that finishes.
+   */
+  readonly removingSince: string | null;
 }
+
+/** What `mappedRoleOf` reads from a mapping. */
+export type MappingLike = Pick<ScimGroupRoleMapping, "match" | "value" | "role"> & { readonly removingSince?: string | null };
 
 /** A person's membership roles here, as the recalculation reads them (locked). */
 export interface MemberRoles {
@@ -120,13 +157,16 @@ export interface RoleChange {
  */
 export function mappedRoleOf(
   group: Pick<StoredScimGroup, "displayName" | "externalId">,
-  mappings: readonly Pick<ScimGroupRoleMapping, "match" | "value" | "role">[],
+  mappings: readonly MappingLike[],
 ): { readonly role: string; readonly match: ScimGroupMatchKind } | null {
+  // A mapping being removed (ADR-0602) grants nothing: it is on its way out.
+  const live = mappings.filter((m) => (m.removingSince ?? null) === null);
   if (group.externalId !== null) {
-    const byId = mappings.find((m) => m.match === "external_id" && m.value === group.externalId);
+    const byId = live.find((m) => m.match === "external_id" && m.value === group.externalId);
     if (byId !== undefined) return { role: byId.role, match: "external_id" };
   }
-  const byName = mappings.find((m) => m.match === "display_name" && m.value === group.displayName);
+  const key = displayNameKey(group.displayName);
+  const byName = live.find((m) => m.match === "display_name" && displayNameKey(m.value) === key);
   return byName === undefined ? null : { role: byName.role, match: "display_name" };
 }
 
@@ -135,7 +175,22 @@ export function mappingNamesGroup(
   mapping: Pick<ScimGroupRoleMapping, "match" | "value">,
   group: Pick<StoredScimGroup, "displayName" | "externalId">,
 ): boolean {
-  return mapping.match === "external_id" ? group.externalId === mapping.value : group.displayName === mapping.value;
+  return mapping.match === "external_id"
+    ? group.externalId === mapping.value
+    : displayNameKey(group.displayName) === displayNameKey(mapping.value);
+}
+
+/**
+ * Whether two mappings name the same thing: the same kind, and an exact `externalId` or a
+ * display name with the same key (ADR-0602). A new mapping replaces every stored one it is the same
+ * as, so a display name is never mapped twice under two capitalisations.
+ */
+export function sameMappingTarget(
+  a: Pick<ScimGroupRoleMapping, "match" | "value">,
+  b: Pick<ScimGroupRoleMapping, "match" | "value">,
+): boolean {
+  if (a.match !== b.match) return false;
+  return a.match === "external_id" ? a.value === b.value : displayNameKey(a.value) === displayNameKey(b.value);
 }
 
 /**
@@ -188,21 +243,35 @@ export type ScimMemberType = "User" | "Group";
  * pointing at `/Users/` or `/Groups/` — and `null` when it declared neither, which is how Entra ID
  * and Okta both send a member (`{"value":"<id>"}`). An undeclared member is resolved against the
  * company's groups inside the change's transaction, by `applyGroupChange`.
+ *
+ * `unrecognisedType` is set when the entry carried a `type` that is neither `User` nor `Group`
+ * (ADR-0602). Such a member is resolved by its id: as a person this provider may see in the company
+ * first, then as one of the company's groups, and refused only when it is neither. The order is the
+ * one a provider naming some other kind of principal most plausibly means; ids are random, so an id
+ * that is both a person and a group does not occur.
  */
 export interface ScimMemberRef {
   readonly id: string;
   readonly type: ScimMemberType | null;
+  readonly unrecognisedType?: true;
 }
 
-function declaredType(entry: Record<string, unknown>): ScimMemberType | null | ScimError {
+interface DeclaredType {
+  readonly type: ScimMemberType | null;
+  readonly unrecognised: boolean;
+}
+
+function declaredType(entry: Record<string, unknown>): DeclaredType | ScimError {
   const t = entry["type"];
   let byType: ScimMemberType | null = null;
+  let unrecognised = false;
   if (t !== undefined && t !== null) {
     if (typeof t !== "string") return scimError(400, "invalidValue", "a member's type must be a string");
     const lower = t.trim().toLowerCase();
     if (lower === "user") byType = "User";
     else if (lower === "group") byType = "Group";
-    else return scimError(400, "invalidValue", `${JSON.stringify(t)} is not a member type; use User or Group`);
+    // Any other type is not refused but resolved by id (ADR-0602); an empty one says nothing.
+    else if (lower !== "") unrecognised = true;
   }
   const ref = entry["$ref"];
   let byRef: ScimMemberType | null = null;
@@ -213,7 +282,9 @@ function declaredType(entry: Record<string, unknown>): ScimMemberType | null | S
   if (byType !== null && byRef !== null && byType !== byRef) {
     return scimError(400, "invalidValue", "a member's type and its $ref disagree");
   }
-  return byType ?? byRef;
+  // A `$ref` that names a kind settles an unrecognised `type`: the reference is the more specific.
+  const type = byType ?? byRef;
+  return { type, unrecognised: type === null && unrecognised };
 }
 
 /**
@@ -224,22 +295,23 @@ function declaredType(entry: Record<string, unknown>): ScimMemberType | null | S
 export function readMemberRefs(value: unknown): readonly ScimMemberRef[] | ScimError {
   if (value === undefined || value === null) return [];
   const list = Array.isArray(value) ? value : [value];
-  const out = new Map<string, ScimMemberType | null>();
+  const out = new Map<string, DeclaredType>();
   for (const entry of list) {
     const raw: unknown = isRecord(entry) ? entry["value"] : entry;
     if (typeof raw !== "string" || !UUID_RE.test(raw.trim())) {
       return scimError(400, "invalidValue", `${JSON.stringify(raw)} is not a member id`);
     }
     const id = raw.trim().toLowerCase();
-    const type = isRecord(entry) ? declaredType(entry) : null;
-    if (isError(type)) return type;
+    const declared = isRecord(entry) ? declaredType(entry) : { type: null, unrecognised: false };
+    if (isError(declared)) return declared;
     const prior = out.get(id);
-    if (prior !== undefined && prior !== null && type !== null && prior !== type) {
+    if (prior !== undefined && prior.type !== null && declared.type !== null && prior.type !== declared.type) {
       return scimError(400, "invalidValue", `${id} is named both as a User and as a Group`);
     }
-    out.set(id, prior ?? type);
+    const type = prior?.type ?? declared.type;
+    out.set(id, { type, unrecognised: type === null && ((prior?.unrecognised ?? false) || declared.unrecognised) });
   }
-  return [...out].map(([id, type]) => ({ id, type }));
+  return [...out].map(([id, d]) => (d.unrecognised ? { id, type: null, unrecognisedType: true as const } : { id, type: d.type }));
 }
 
 /** Member ids only, for a removal: removing an id takes it out whichever kind of member it is. */
@@ -757,7 +829,8 @@ export function groupSchema(origin: string): Record<string, unknown> {
     name: "Group",
     description: "The attributes this service keeps for a group; any other attribute a provider sends is ignored",
     attributes: [
-      attr("displayName", "string", { required: true, uniqueness: "server", caseExact: true }),
+      // Unique and matched ignoring case (ADR-0602), so caseExact is false.
+      attr("displayName", "string", { required: true, uniqueness: "server", caseExact: false }),
       attr("externalId", "string", { caseExact: true }),
       attr("members", "complex", {
         multiValued: true,
@@ -779,7 +852,12 @@ export interface ScimGroupTx {
   /** Takes the company's provisioning lock (its connection row); `false` when it has no connection. */
   lock(): Promise<boolean>;
   groupById(id: string): Promise<StoredScimGroup | null>;
-  groupByDisplayName(displayName: string): Promise<StoredScimGroup | null>;
+  /**
+   * Fills `display_name_key` on any group stored before it existed (ADR-0602), under the lock. A
+   * group whose key another group already holds keeps no key: the two names differ only in case and
+   * were both accepted before the rule; matching still treats them as one name.
+   */
+  backfillDisplayNameKeys(): Promise<void>;
   groupMembers(groupId: string): Promise<readonly string[]>;
   insertGroup(input: { readonly id: string; readonly displayName: string; readonly externalId: string | null }): Promise<StoredScimGroup>;
   updateGroup(id: string, input: { readonly displayName: string; readonly externalId: string | null }): Promise<StoredScimGroup>;
@@ -805,9 +883,19 @@ export interface ScimGroupTx {
   groupsOf(userIds: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>>;
   /** Every person directly in any of these groups. */
   membersOfGroups(groupIds: readonly string[]): Promise<readonly string[]>;
+  /**
+   * The people directly in any of these groups whose id sorts after `afterUserId` (all when null),
+   * ascending and distinct, at most `limit` (ADR-0602): how a wide recalculation is read in pages.
+   */
+  membersOfGroupsPage(groupIds: readonly string[], afterUserId: string | null, limit: number): Promise<readonly string[]>;
+  /** How many distinct people are directly in any of these groups, counted without reading them. */
+  countMembersOfGroups(groupIds: readonly string[]): Promise<number>;
   mappings(): Promise<readonly ScimGroupRoleMapping[]>;
+  /** Creates or replaces a mapping; a mapping being removed is no longer being removed after this. */
   upsertMapping(input: { readonly match: ScimGroupMatchKind; readonly value: string; readonly role: string; readonly actor: string }): Promise<ScimGroupRoleMapping>;
   deleteMapping(match: ScimGroupMatchKind, value: string): Promise<boolean>;
+  /** Marks these stored mappings (exact values) as being removed (ADR-0602). */
+  markMappingsRemoving(match: ScimGroupMatchKind, values: readonly string[]): Promise<void>;
   /** The membership roles of these people, locked; a person with no membership here is omitted. */
   memberRoles(userIds: readonly string[]): Promise<ReadonlyMap<string, MemberRoles>>;
   setMemberRoles(userId: string, roles: { readonly secondaryRoles: readonly string[]; readonly groupRoles: readonly string[] }): Promise<void>;
@@ -840,17 +928,43 @@ export type ScimGroupEventKind =
  * and a group can be named after a person — so the act names the group's id, counts and the role.
  */
 export interface ScimGroupAuditPlan {
+  /**
+   * The group-level act; `null` for a batch of a mapping removal already recorded when it started
+   * (ADR-0602), whose role changes are recorded on their own.
+   */
   readonly event: {
     readonly kind: ScimGroupEventKind;
     readonly groupId: string | null;
     readonly after: Readonly<Record<string, unknown>>;
-  };
+  } | null;
   readonly roleChanges: readonly RoleChange[];
 }
 
+/**
+ * A mapping removal too wide for one transaction (ADR-0602): the stored rows (exact values) now
+ * marked as being removed, which `continueMappingRemoval` finishes in bounded transactions.
+ */
+export interface MappingRemoval {
+  readonly match: ScimGroupMatchKind;
+  readonly values: readonly string[];
+  /** How many people are below the groups the mapping names, read when the removal started. */
+  readonly peopleBelow: number;
+}
+
 export type ScimGroupOutcome =
-  | { readonly ok: true; readonly group: StoredScimGroup | null; readonly members: ScimGroupMembers; readonly roleChanges: readonly RoleChange[] }
-  | { readonly ok: false; readonly reason: "not_configured" | "not_found" | "mapping_absent" | "mappings_full"; readonly error: ScimError }
+  | {
+      readonly ok: true;
+      readonly group: StoredScimGroup | null;
+      readonly members: ScimGroupMembers;
+      readonly roleChanges: readonly RoleChange[];
+      /** Set when an unmap was too wide for one transaction and is being finished in batches. */
+      readonly removal?: MappingRemoval;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: "not_configured" | "not_found" | "mapping_absent" | "mappings_full" | "mapping_too_wide";
+      readonly error: ScimError;
+    }
   | { readonly ok: false; readonly reason: "invalid"; readonly error: ScimError }
   | { readonly ok: false; readonly reason: "nesting"; readonly nesting: NestingRefusal; readonly error: ScimError };
 
@@ -859,6 +973,8 @@ export interface ApplyGroupChangeOptions {
   readonly grantable: ReadonlySet<string>;
   /** Records the plan; a throw means it was not recorded and nothing must be written. */
   readonly audit: (plan: ScimGroupAuditPlan) => Promise<void>;
+  /** The most people one transaction recalculates for a mapping change; defaults to the limit. */
+  readonly peoplePerRecalculation?: number;
 }
 
 /** Thrown when the auditor refused: the transaction must roll back, and the caller answers 503. */
@@ -887,6 +1003,34 @@ export function expandMembership(
 ): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const [user, groups] of direct) out.set(user, [...graph.ancestors(groups)]);
+  return out;
+}
+
+/**
+ * Each person's groups as the User resource's `groups` attribute lists them (RFC 7643 §4.1.2,
+ * ADR-0602): their direct groups as `direct`, and every group those sit inside, at any depth, as
+ * `indirect`. `names` maps a group id to its display name; a group it does not name (it was deleted
+ * between the reads) is left out rather than shown without a name. Direct first, then indirect, each
+ * by display name then id, so a response is stable.
+ */
+export function userGroupsOf(
+  direct: ReadonlyMap<string, readonly string[]>,
+  graph: GroupGraph,
+  names: ReadonlyMap<string, string>,
+): Map<string, ScimUserGroup[]> {
+  const order = (a: ScimUserGroup, b: ScimUserGroup): number =>
+    a.display === b.display ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : a.display < b.display ? -1 : 1;
+  const out = new Map<string, ScimUserGroup[]>();
+  for (const [user, groups] of direct) {
+    const own = new Set(groups);
+    const entry = (id: string, type: "direct" | "indirect"): ScimUserGroup[] => {
+      const display = names.get(id);
+      return display === undefined ? [] : [{ id, display, type }];
+    };
+    const directs = [...own].flatMap((id) => entry(id, "direct")).sort(order);
+    const indirects = [...graph.ancestors(own)].filter((id) => !own.has(id)).flatMap((id) => entry(id, "indirect")).sort(order);
+    out.set(user, [...directs, ...indirects]);
+  }
   return out;
 }
 
@@ -940,8 +1084,11 @@ export async function applyGroupChange(
   }
   const notFound: ScimGroupOutcome = { ok: false, reason: "not_found", error: scimError(404, null, "no such group in this company") };
   const invalid = (error: ScimError): ScimGroupOutcome => ({ ok: false, reason: "invalid", error });
+  const ceiling = opts.peoplePerRecalculation ?? SCIM_GROUP_LIMITS.peoplePerRecalculation;
 
+  await tx.backfillDisplayNameKeys();
   const graphBefore = GroupGraph.of(await tx.groupEdges());
+  let groups = await tx.allGroups();
 
   // The group's state before and after, and who joined or left.
   let before: { group: StoredScimGroup; members: ReadonlySet<string>; groups: ReadonlySet<string> } | null = null;
@@ -954,7 +1101,9 @@ export async function applyGroupChange(
 
   // Which named members are groups. A member that says it is a Group must be one of this company's
   // groups (so another company's group is refused, not linked); one that says nothing is a group when
-  // it names one of this company's groups, and otherwise a person, checked below.
+  // it names one of this company's groups, and otherwise a person, checked below. One with a type
+  // that is neither (ADR-0602) is a person when this provider may see one by that id, otherwise a
+  // group of this company, and refused when it is neither.
   const refs = namedMemberRefs(change);
   const askGroups = [...new Set(refs.filter((r) => r.type !== "User").map((r) => r.id))];
   const companyGroups = askGroups.length > 0 ? await tx.groupsByIds(askGroups) : new Set<string>();
@@ -962,7 +1111,17 @@ export async function applyGroupChange(
   if (missingGroups.length > 0) {
     return invalid(scimError(400, "invalidValue", `no such group in this company: ${missingGroups.slice(0, 5).join(", ")}`));
   }
-  const kindOf: MemberKindOf = (r) => r.type ?? (companyGroups.has(r.id) ? "Group" : "User");
+  const unrecognised = [...new Set(refs.filter((r) => r.unrecognisedType === true).map((r) => r.id))];
+  const unrecognisedPeople = unrecognised.length > 0 ? await tx.visibleMembers(unrecognised) : new Map<string, unknown>();
+  const neither = unrecognised.filter((id) => !unrecognisedPeople.has(id) && !companyGroups.has(id));
+  if (neither.length > 0) {
+    return invalid(scimError(400, "invalidValue", `no such user or group in this company: ${neither.slice(0, 5).join(", ")}`));
+  }
+  const kindOf: MemberKindOf = (r) => {
+    if (r.type !== null) return r.type;
+    if (r.unrecognisedType === true) return unrecognisedPeople.has(r.id) ? "User" : "Group";
+    return companyGroups.has(r.id) ? "Group" : "User";
+  };
 
   if (change.kind === "create" || change.kind === "replace") {
     after = {
@@ -1009,9 +1168,11 @@ export async function applyGroupChange(
       });
     }
     if (after.displayName !== before?.group.displayName) {
-      const holder = await tx.groupByDisplayName(after.displayName);
-      if (holder !== null && holder.id !== before?.group.id) {
-        return invalid(scimError(409, "uniqueness", "another group in this company already has this displayName"));
+      // Case-insensitively (ADR-0602): the key the catalog's uniqueness is enforced over.
+      const key = displayNameKey(after.displayName);
+      const holder = groups.find((g) => g.id !== before?.group.id && displayNameKey(g.displayName) === key);
+      if (holder !== undefined) {
+        return invalid(scimError(409, "uniqueness", "another group in this company already has this displayName (names are compared ignoring case)"));
       }
     }
     const nesting = await checkNesting(groupId, addedGroups, graphAfter, async (gs) => (await tx.membersOfGroups(gs)).length);
@@ -1023,12 +1184,16 @@ export async function applyGroupChange(
     graphAfter = graphBefore.without(before.group.id);
   }
 
-  // Mapping changes: which groups they reach, and the mapping set the recalculation must use.
+  // Mapping changes: which groups they reach, and the mapping set the recalculation must use. A
+  // display-name mapping is the same target as any stored one whose name has the same key (ADR-0602),
+  // so a new one replaces every such row and a removal takes them all.
   let mappings = await tx.mappings();
-  let groups = await tx.allGroups();
   let mappingTouches: string[] = [];
+  let replacedMappings: readonly ScimGroupRoleMapping[] = [];
   if (change.kind === "map" || change.kind === "unmap") {
-    const existing = mappings.find((m) => m.match === change.match && m.value === change.value);
+    const target = { match: change.match, value: change.value };
+    replacedMappings = mappings.filter((m) => sameMappingTarget(m, target));
+    const existing = replacedMappings.find((m) => m.value === change.value) ?? replacedMappings[0];
     if (change.kind === "unmap" && existing === undefined) {
       return { ok: false, reason: "mapping_absent", error: scimError(404, null, "no mapping names that group") };
     }
@@ -1039,11 +1204,57 @@ export async function applyGroupChange(
         error: scimError(409, null, `a company may map at most ${SCIM_GROUP_LIMITS.mappings.toString()} groups`),
       };
     }
-    mappingTouches = groups.filter((g) => mappingNamesGroup(change, g)).map((g) => g.id);
+    mappingTouches = groups.filter((g) => mappingNamesGroup(target, g)).map((g) => g.id);
+
+    // Bounded (ADR-0602): count the people below the groups this mapping names, reading at most one
+    // past the ceiling, before any person's roles are read or locked.
+    const below = [...graphBefore.descendants(mappingTouches)];
+    const sample = below.length === 0 ? [] : await tx.membersOfGroupsPage(below, null, ceiling + 1);
+    const wide = sample.length > ceiling;
+    const alreadyRemoving = replacedMappings.some((m) => m.removingSince !== null);
+    if (change.kind === "map" && wide) {
+      return {
+        ok: false,
+        reason: "mapping_too_wide",
+        error: scimError(
+          409,
+          null,
+          `mapping refused (too many people): the groups this mapping names have more than ${ceiling.toString()} people` +
+            " below them, the most one mapping change may recalculate; map a narrower group",
+        ),
+      };
+    }
+    if (change.kind === "unmap" && (wide || alreadyRemoving)) {
+      // A revocation is never refused for size: it is marked here, so it grants nothing from now on to
+      // anyone recalculated, and finished by `continueMappingRemoval` in transactions of at most
+      // `ceiling` people each.
+      const values = replacedMappings.map((m) => m.value);
+      const peopleBelow = wide ? await tx.countMembersOfGroups(below) : sample.length;
+      try {
+        await opts.audit({
+          event: {
+            kind: "admin.scim_group_role_unmapped",
+            groupId: null,
+            after: { match: change.match, groupsMatched: mappingTouches.length, batched: true, peopleBelow, resumed: alreadyRemoving },
+          },
+          roleChanges: [],
+        });
+      } catch (err) {
+        throw new ScimGroupAuditRefused(err);
+      }
+      await tx.markMappingsRemoving(change.match, values);
+      return {
+        ok: true,
+        group: null,
+        members: { users: [], groups: [] },
+        roleChanges: [],
+        removal: { match: change.match, values, peopleBelow },
+      };
+    }
     mappings =
       change.kind === "map"
         ? [
-            ...mappings.filter((m) => !(m.match === change.match && m.value === change.value)),
+            ...mappings.filter((m) => !sameMappingTarget(m, target)),
             {
               id: existing?.id ?? "",
               match: change.match,
@@ -1053,9 +1264,10 @@ export async function applyGroupChange(
               updatedBy: change.actor,
               createdAt: existing?.createdAt ?? "",
               updatedAt: "",
+              removingSince: null,
             },
           ]
-        : mappings.filter((m) => !(m.match === change.match && m.value === change.value));
+        : mappings.filter((m) => !sameMappingTarget(m, target));
   }
 
   // The group list as it will be once the group-level write lands, for the recalculation.
@@ -1177,9 +1389,11 @@ export async function applyGroupChange(
     await tx.deleteGroup(before.group.id);
     group = null;
   } else if (change.kind === "map") {
+    // Another capitalisation of the same display name is replaced, not kept beside it (ADR-0602).
+    for (const m of replacedMappings) if (m.value !== change.value) await tx.deleteMapping(m.match, m.value);
     await tx.upsertMapping({ match: change.match, value: change.value, role: change.role, actor: change.actor });
   } else if (change.kind === "unmap") {
-    await tx.deleteMapping(change.match, change.value);
+    for (const m of replacedMappings) await tx.deleteMapping(m.match, m.value);
   }
   for (const l of toLink) await tx.linkMember(l.id, l.email);
   if (group !== null && change.kind !== "delete") {
@@ -1201,6 +1415,70 @@ export async function applyGroupChange(
           groups: [...(after?.groups ?? before?.groups ?? [])].sort(),
         };
   return { ok: true, group, members, roleChanges };
+}
+
+export interface MappingRemovalStep {
+  /** No stored row is being removed any more: this batch deleted it, or another request did. */
+  readonly done: boolean;
+  /** Where the next batch starts; `null` once done. */
+  readonly after: string | null;
+  readonly roleChanges: readonly RoleChange[];
+}
+
+/**
+ * One batch of a mapping removal too wide for one transaction (ADR-0602). Under the company's lock it
+ * reads the stored rows still marked as being removed, takes the next `peoplePerRecalculation` people
+ * (by id, after `after`) below the groups they name, recalculates them against the current mappings —
+ * in which a mapping being removed grants nothing — records their role changes, and writes them. The
+ * batch that finds no one left deletes the rows. Every batch reads what the previous committed, so a
+ * concurrent change in between is decided against the current state; a re-mapping in between clears
+ * the mark and ends the removal.
+ */
+export async function continueMappingRemoval(
+  tx: ScimGroupTx,
+  removal: { readonly match: ScimGroupMatchKind; readonly values: readonly string[]; readonly after: string | null },
+  opts: ApplyGroupChangeOptions,
+): Promise<{ readonly ok: true; readonly step: MappingRemovalStep } | { readonly ok: false; readonly reason: "not_configured"; readonly error: ScimError }> {
+  if (!(await tx.lock())) {
+    return { ok: false, reason: "not_configured", error: scimError(409, null, "SCIM is not set up for this company") };
+  }
+  const ceiling = opts.peoplePerRecalculation ?? SCIM_GROUP_LIMITS.peoplePerRecalculation;
+  const mappings = await tx.mappings();
+  const targets = mappings.filter((m) => m.match === removal.match && removal.values.includes(m.value) && m.removingSince !== null);
+  if (targets.length === 0) return { ok: true, step: { done: true, after: null, roleChanges: [] } };
+  const groups = await tx.allGroups();
+  const graph = GroupGraph.of(await tx.groupEdges());
+  const touched = groups.filter((g) => targets.some((t) => mappingNamesGroup(t, g))).map((g) => g.id);
+  const below = [...graph.descendants(touched)];
+  const slice = below.length === 0 ? [] : await tx.membersOfGroupsPage(below, removal.after, ceiling);
+  const finishing = slice.length < ceiling;
+
+  const currentRoles = await tx.memberRoles(slice);
+  const direct = await tx.groupsOf(slice);
+  const granted = grantedRolesFor(slice, expandMembership(direct, graph), groups, mappings, opts.grantable);
+  const roleChanges: RoleChange[] = [];
+  for (const u of slice) {
+    const current = currentRoles.get(u);
+    if (current === undefined) continue;
+    const next = recalculateRoles(current, granted.get(u) ?? new Set());
+    const ownedSame = next.groupRoles.length === current.groupRoles.length && next.groupRoles.every((r) => current.groupRoles.includes(r));
+    if (next.added.length === 0 && next.removed.length === 0 && ownedSame) continue;
+    roleChanges.push({ userId: u, ...next });
+  }
+  try {
+    await opts.audit({ event: null, roleChanges });
+  } catch (err) {
+    throw new ScimGroupAuditRefused(err);
+  }
+  for (const c of roleChanges) {
+    await tx.setMemberRoles(c.userId, { secondaryRoles: c.secondaryRoles, groupRoles: c.groupRoles });
+    if (c.removed.length > 0) await tx.endSessions(c.userId);
+  }
+  if (finishing) {
+    for (const t of targets) await tx.deleteMapping(t.match, t.value);
+    return { ok: true, step: { done: true, after: null, roleChanges } };
+  }
+  return { ok: true, step: { done: false, after: slice[slice.length - 1] ?? removal.after, roleChanges } };
 }
 
 function roleOf(state: GroupState | null, mappings: readonly ScimGroupRoleMapping[], grantable: ReadonlySet<string>): string | null {

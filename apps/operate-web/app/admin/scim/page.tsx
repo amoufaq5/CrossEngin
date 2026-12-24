@@ -61,7 +61,9 @@ function GroupMappings({ configured }: { configured: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
+  // A change's answer carries the first page again (ADR-0602): the list starts over from it.
   const accept = (v: ScimGroupsView): void => {
     setView(v);
     setRole((current) => (current !== "" && (v.assignableRoles ?? []).includes(current) ? current : v.assignableRoles?.[0] ?? ""));
@@ -79,7 +81,7 @@ function GroupMappings({ configured }: { configured: boolean }) {
     setError(null);
     p.then((v) => {
       accept(v);
-      setMessage(done(v.rolesChanged ?? 0));
+      setMessage((v.batches ?? 0) > 1 ? tr("adminScim.unmappedInSteps", { batches: v.batches ?? 0, count: v.rolesChanged ?? 0 }) : done(v.rolesChanged ?? 0));
       after?.();
     })
       .catch((e: unknown) => setError(sentence(e)))
@@ -87,6 +89,17 @@ function GroupMappings({ configured }: { configured: boolean }) {
   };
 
   const roles = view?.assignableRoles ?? [];
+
+  // The next page of groups, appended; mappings and roles come from the first page and do not move.
+  const loadMore = (): void => {
+    const cursor = view?.nextCursor;
+    if (cursor === undefined || cursor === null) return;
+    setLoadingMore(true);
+    readScimGroups(cursor)
+      .then((next) => setView((current) => (current === null ? next : { ...current, groups: [...current.groups, ...next.groups], nextCursor: next.nextCursor ?? null })))
+      .catch((e: unknown) => setError(sentence(e)))
+      .finally(() => setLoadingMore(false));
+  };
 
   return (
     <div className="space-y-3 rounded-xl border border-line bg-white p-4">
@@ -144,6 +157,7 @@ function GroupMappings({ configured }: { configured: boolean }) {
           >
             {busy ? tr("adminScim.mapping") : tr("adminScim.map")}
           </button>
+          {match === "display_name" && <p className="text-xs text-ink-muted">{tr("adminScim.nameMatchIgnoresCase")}</p>}
           {!configured && <p className="text-xs text-ink-muted">{tr("adminScim.tokenNeedsRole")}</p>}
           {message !== null && <p className="text-sm text-ink-muted">{message}</p>}
 
@@ -168,6 +182,7 @@ function GroupMappings({ configured }: { configured: boolean }) {
                       </div>
                       <div className="text-xs text-ink-muted">{tr("adminScim.mappingMatches", { count: m.matchedGroups })}</div>
                       {!m.grantable && <div className="text-xs text-red-700">{tr("adminScim.mappingNotGrantable")}</div>}
+                      {m.removing === true && <div className="text-xs text-amber-800">{tr("adminScim.mappingRemoving")}</div>}
                     </div>
                     <button
                       type="button"
@@ -234,6 +249,16 @@ function GroupMappings({ configured }: { configured: boolean }) {
                   </li>
                 ))}
               </ul>
+            )}
+            {view.nextCursor !== undefined && view.nextCursor !== null && (
+              <button
+                type="button"
+                disabled={loadingMore}
+                className="text-sm text-brand underline disabled:opacity-50"
+                onClick={loadMore}
+              >
+                {loadingMore ? tr("adminScim.loadingMoreGroups") : tr("adminScim.loadMoreGroups")}
+              </button>
             )}
           </div>
         </>

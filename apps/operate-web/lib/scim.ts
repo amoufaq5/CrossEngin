@@ -80,6 +80,8 @@ export interface ScimGroupMapping {
   readonly role: string;
   readonly grantable: boolean;
   readonly matchedGroups: number;
+  /** True while a removal too wide for one change is being finished (ADR-0602). */
+  readonly removing?: boolean;
   readonly updatedBy: string;
   readonly updatedAt: string;
 }
@@ -89,12 +91,16 @@ export interface ScimGroupsView {
   readonly mappings: readonly ScimGroupMapping[];
   readonly assignableRoles: readonly string[] | null;
   readonly mappingLimit: number;
+  /** Where the next page of groups starts (ADR-0602); null on the last page. */
+  readonly nextCursor?: string | null;
   /** Present on a change's answer: how many people's roles it moved. */
   readonly rolesChanged?: number;
+  /** Present when a removal was finished in more than one transaction. */
+  readonly batches?: number;
 }
 
-export function readScimGroups(): Promise<ScimGroupsView> {
-  return call("GET", `${BASE}/groups`);
+export function readScimGroups(cursor?: string): Promise<ScimGroupsView> {
+  return call("GET", cursor === undefined ? `${BASE}/groups` : `${BASE}/groups?cursor=${encodeURIComponent(cursor)}`);
 }
 
 export function mapScimGroup(match: ScimGroupMatch, value: string, role: string): Promise<ScimGroupsView> {

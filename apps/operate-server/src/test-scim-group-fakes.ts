@@ -1,4 +1,6 @@
 import {
+  displayNameKey,
+  GroupGraph,
   ScimGroupNameTaken,
   type MemberRoles,
   type ScimGroupFilter,
@@ -42,10 +44,10 @@ export function memoryScimGroupStore(people: MemoryScimPeople, connected = true)
   const tx: ScimGroupTx = {
     lock: async () => state.connected,
     groupById: async (id) => state.groups.get(id) ?? null,
-    groupByDisplayName: async (name) => [...state.groups.values()].find((g) => g.displayName === name) ?? null,
+    backfillDisplayNameKeys: async () => undefined,
     groupMembers: async (id) => [...(state.members.get(id) ?? [])].sort(),
     insertGroup: async (input) => {
-      if ([...state.groups.values()].some((g) => g.displayName === input.displayName)) {
+      if ([...state.groups.values()].some((g) => displayNameKey(g.displayName) === displayNameKey(input.displayName))) {
         throw Object.assign(new Error("duplicate"), { code: "23505", constraint: "scim_groups_tenant_display_name_key" });
       }
       const g: StoredScimGroup = { id: input.id, displayName: input.displayName, externalId: input.externalId, createdAt: NOW, updatedAt: NOW };
@@ -105,6 +107,17 @@ export function memoryScimGroupStore(people: MemoryScimPeople, connected = true)
       return out;
     },
     membersOfGroups: async (gids) => [...new Set(gids.flatMap((g) => [...(state.members.get(g) ?? [])]))],
+    membersOfGroupsPage: async (gids, after, limit) =>
+      [...new Set(gids.flatMap((g) => [...(state.members.get(g) ?? [])]))]
+        .filter((u) => after === null || u > after)
+        .sort()
+        .slice(0, limit),
+    countMembersOfGroups: async (gids) => new Set(gids.flatMap((g) => [...(state.members.get(g) ?? [])])).size,
+    markMappingsRemoving: async (match, values) => {
+      state.mappings = state.mappings.map((m) =>
+        m.match === match && values.includes(m.value) ? { ...m, removingSince: m.removingSince ?? NOW } : m,
+      );
+    },
     mappings: async () => [...state.mappings],
     upsertMapping: async (input) => {
       const existing = state.mappings.find((m) => m.match === input.match && m.value === input.value);
@@ -117,6 +130,7 @@ export function memoryScimGroupStore(people: MemoryScimPeople, connected = true)
         updatedBy: input.actor,
         createdAt: existing?.createdAt ?? NOW,
         updatedAt: NOW,
+        removingSince: null,
       };
       state.mappings = [...state.mappings.filter((x) => x !== existing), m];
       return m;
@@ -146,7 +160,7 @@ export function memoryScimGroupStore(people: MemoryScimPeople, connected = true)
   const matches = (g: StoredScimGroup, filter: ScimGroupFilter | null): boolean =>
     filter === null ||
     (filter.attribute === "displayName"
-      ? g.displayName === filter.value
+      ? displayNameKey(g.displayName) === displayNameKey(filter.value)
       : filter.attribute === "externalId"
         ? g.externalId === filter.value
         : g.id === filter.value);
@@ -182,10 +196,45 @@ export function memoryScimGroupStore(people: MemoryScimPeople, connected = true)
       const group = state.groups.get(id);
       return group === undefined ? null : { group, members: withMembers ? membersOf(id) : null };
     },
-    groupOverview: async () => ({
-      groups: [...state.groups.values()].map((group) => ({ group, memberCount: state.members.get(group.id)?.size ?? 0 })),
-      mappings: [...state.mappings],
-      edges: [...state.children.entries()].flatMap(([parentGroupId, set]) => [...set].map((childGroupId) => ({ parentGroupId, childGroupId }))),
-    }),
+    groupOverview: async (
+      _tenantId: string,
+      page: { readonly after: { readonly displayName: string; readonly id: string } | null; readonly limit: number } = {
+        after: null,
+        limit: 200,
+      },
+    ) => {
+      const ordered = [...state.groups.values()].sort((a, b) =>
+        a.displayName === b.displayName ? (a.id < b.id ? -1 : 1) : a.displayName < b.displayName ? -1 : 1,
+      );
+      const after = page.after;
+      const rest =
+        after === null
+          ? ordered
+          : ordered.filter((g) => g.displayName > after.displayName || (g.displayName === after.displayName && g.id > after.id));
+      const slice = rest.slice(0, page.limit);
+      const edges = [...state.children.entries()].flatMap(([parentGroupId, set]) => [...set].map((childGroupId) => ({ parentGroupId, childGroupId })));
+      const onPage = new Set(slice.map((g) => g.id));
+      const related = [...GroupGraph.of(edges).ancestors(onPage)].filter((id) => !onPage.has(id)).flatMap((id) => {
+        const g = state.groups.get(id);
+        return g === undefined ? [] : [g];
+      });
+      const matchedCounts = new Map(
+        state.mappings.map((m) => [
+          m.id,
+          [...state.groups.values()].filter((g) =>
+            m.match === "external_id" ? g.externalId === m.value : displayNameKey(g.displayName) === displayNameKey(m.value),
+          ).length,
+        ]),
+      );
+      const last = slice[slice.length - 1];
+      return {
+        groups: slice.map((group) => ({ group, memberCount: state.members.get(group.id)?.size ?? 0 })),
+        mappings: [...state.mappings],
+        edges,
+        related,
+        matchedCounts,
+        next: rest.length > page.limit && last !== undefined ? { displayName: last.displayName, id: last.id } : null,
+      };
+    },
   };
 }

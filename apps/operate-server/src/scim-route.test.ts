@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { RawHttpRequest } from "./http.js";
 import { memoryScimGroupStore } from "./test-scim-group-fakes.js";
-import type { MemberRoles } from "./scim-groups.js";
+import { GroupGraph, userGroupsOf, type MemberRoles } from "./scim-groups.js";
 import type { ScimMember, ScimUserFilter } from "./scim-protocol.js";
 import { buildScimInterceptor, isScimPath, type ScimAuditEvent, type ScimInterceptorContext } from "./scim-route.js";
 import { mintScimToken, ScimUniquenessConflict, type ScimConnection, type ScimWritePlan } from "./scim-store.js";
@@ -130,6 +130,16 @@ class World {
     };
   }
 
+  /** The person's groups as the Postgres store reads them (ADR-0602), from the group fake's state. */
+  withGroups(member: ScimMember | null, wanted: boolean): ScimMember | null {
+    if (member === null || !wanted) return member;
+    const st = this.groupStore.state;
+    const direct = [...st.members.entries()].filter(([, set]) => set.has(member.userId)).map(([gid]) => gid);
+    const graph = GroupGraph.of([...st.children.entries()].flatMap(([p, set]) => [...set].map((c) => ({ parentGroupId: p, childGroupId: c }))));
+    const names = new Map([...st.groups.values()].map((g) => [g.id, g.displayName]));
+    return { ...member, groups: userGroupsOf(new Map([[member.userId, direct]]), graph, names).get(member.userId) ?? [] };
+  }
+
   members(tenantId: string, filter: ScimUserFilter | null): ScimMember[] {
     const out: ScimMember[] = [];
     for (const key of this.memberships.keys()) {
@@ -218,11 +228,14 @@ function harness(over: Partial<ScimInterceptorContext> = {}) {
     store: {
       connection: async (t) => world.connections.get(t) ?? null,
       touch: async () => undefined,
-      listMembers: async (t, filter, offset, limit) => {
+      listMembers: async (t, filter, offset, limit, withGroups = true) => {
         const all = world.members(t, filter);
-        return { total: all.length, members: all.slice(offset, offset + limit) };
+        return {
+          total: all.length,
+          members: all.slice(offset, offset + limit).map((m) => world.withGroups(m, withGroups) as ScimMember),
+        };
       },
-      member: async (t, u) => world.toMember(t, u),
+      member: async (t, u, withGroups = true) => world.withGroups(world.toMember(t, u), withGroups),
       memberByUserName: async (t, n) => world.members(t, { attribute: "userName", value: n })[0] ?? null,
       userByEmail: async (email) => {
         const u = [...world.users.values()].find((x) => x.email === email);
@@ -535,6 +548,7 @@ describe("groups (ADR-0580)", () => {
       updatedBy: "admin",
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
+      removingSince: null,
     });
   };
   const provisioned = async (h: ReturnType<typeof harness>, token: string, email: string): Promise<string> => {
@@ -880,5 +894,69 @@ describe("groups (ADR-0580)", () => {
     expect(res.status).toBe(400);
     expect(res.body?.["detail"]).toMatch(/no such group in this company/);
     expect(h.world.groupStore.state.groups.size).toBe(0);
+  });
+  it("serves a person's groups on the User, direct and indirect, and leaves them out when excluded (ADR-0602)", async () => {
+    const h = harness();
+    const token = h.world.connect(TENANT_A);
+    const ada = await provisioned(h, token, "ada-g@example.com");
+    const inner = await newGroup(h, token, { displayName: "Inner", members: [{ value: ada }] });
+    const outer = await newGroup(h, token, { displayName: "Outer", members: [{ value: inner, type: "Group" }] });
+    const user = await h.call("GET", `/scim/v2/Users/${ada}`, token);
+    expect(user.body?.["groups"]).toEqual([
+      { value: inner, $ref: `https://api.example.com/scim/v2/Groups/${inner}`, display: "Inner", type: "direct" },
+      { value: outer, $ref: `https://api.example.com/scim/v2/Groups/${outer}`, display: "Outer", type: "indirect" },
+    ]);
+    const listed = await h.call("GET", `/scim/v2/Users?filter=${encodeURIComponent('userName eq "ada-g@example.com"')}`, token);
+    expect(((listed.body?.["Resources"] as Record<string, unknown>[])[0]?.["groups"] as unknown[]).length).toBe(2);
+    expect((await h.call("GET", `/scim/v2/Users/${ada}?excludedAttributes=groups`, token)).body?.["groups"]).toBeUndefined();
+    expect((await h.call("GET", `/scim/v2/Users/${ada}?attributes=userName`, token)).body?.["groups"]).toBeUndefined();
+    // Read-only: a write to it is `mutability`, and a PUT carrying it is ignored.
+    const write = await h.call("PATCH", `/scim/v2/Users/${ada}`, token, {
+      schemas: [PATCH],
+      Operations: [{ op: "add", path: "groups", value: [{ value: outer }] }],
+    });
+    expect(write.status).toBe(400);
+    expect(write.body?.["scimType"]).toBe("mutability");
+    const schema = await h.call("GET", "/scim/v2/Schemas/urn:ietf:params:scim:schemas:core:2.0:User", token);
+    const attr = (schema.body?.["attributes"] as { name: string; mutability: string }[]).find((a) => a.name === "groups");
+    expect(attr?.mutability).toBe("readOnly");
+  });
+
+  it("matches and keeps display names unique ignoring case (ADR-0602)", async () => {
+    const h = harness();
+    const token = h.world.connect(TENANT_A);
+    await newGroup(h, token, { displayName: "Finance" });
+    const found = await h.call("GET", `/scim/v2/Groups?filter=${encodeURIComponent('displayName eq "FINANCE"')}`, token);
+    expect(found.body?.["totalResults"]).toBe(1);
+    const twin = await h.call("POST", "/scim/v2/Groups", token, { schemas: [GROUP], displayName: "finance" });
+    expect(twin.status).toBe(409);
+    expect(twin.body?.["scimType"]).toBe("uniqueness");
+  });
+
+  it("resolves a member with an unrecognised type by id, a person first, and refuses an id that is neither (ADR-0602)", async () => {
+    const h = harness();
+    const token = h.world.connect(TENANT_A);
+    const ada = await provisioned(h, token, "ada-t@example.com");
+    const inner = await newGroup(h, token, { displayName: "Inner T" });
+    const outer = await h.call("POST", "/scim/v2/Groups", token, {
+      schemas: [GROUP],
+      displayName: "Outer T",
+      members: [
+        { value: ada, type: "Person" },
+        { value: inner, type: "OrgUnit" },
+      ],
+    });
+    expect(outer.status).toBe(201);
+    const members = outer.body?.["members"] as { value: string; type: string }[];
+    expect(members.map((m) => [m.value, m.type])).toEqual([
+      [ada, "User"],
+      [inner, "Group"],
+    ]);
+    const neither = await h.call("PATCH", `/scim/v2/Groups/${outer.body?.["id"] as string}`, token, {
+      schemas: [PATCH],
+      Operations: [{ op: "add", path: "members", value: [{ value: randomUUID(), type: "Device" }] }],
+    });
+    expect(neither.status).toBe(400);
+    expect(neither.body?.["detail"]).toMatch(/no such user or group/);
   });
 });

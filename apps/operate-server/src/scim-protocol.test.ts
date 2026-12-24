@@ -11,6 +11,7 @@ import {
   scimBoolean,
   scimErrorBody,
   serviceProviderConfig,
+  userGroupsExcluded,
   userLevelChanges,
   userSchema,
   type ScimDesired,
@@ -174,13 +175,13 @@ describe("rendering", () => {
     });
   });
 
-  it("declares patch and filter, and no groups, bulk or etag", () => {
+  it("declares patch and filter, and no bulk or etag; groups is a read-only User attribute (ADR-0602)", () => {
     const cfg = serviceProviderConfig("https://x");
     expect(cfg["patch"]).toEqual({ supported: true });
     expect((cfg["bulk"] as { supported: boolean }).supported).toBe(false);
     expect((cfg["etag"] as { supported: boolean }).supported).toBe(false);
     const names = (userSchema("https://x")["attributes"] as { name: string }[]).map((a) => a.name);
-    expect(names).toEqual(["userName", "externalId", "name", "displayName", "emails", "active"]);
+    expect(names).toEqual(["userName", "externalId", "name", "displayName", "emails", "active", "groups"]);
   });
 });
 
@@ -203,5 +204,49 @@ describe("small readers", () => {
     expect(scimBoolean("TRUE")).toBe(true);
     expect(scimBoolean(false)).toBe(false);
     expect(scimBoolean("yes")).toBe(null);
+  });
+});
+
+describe("a User's read-only groups (ADR-0602)", () => {
+  it("renders direct and indirect groups with references, and leaves an empty or unread list out", () => {
+    const out = renderScimUser(
+      member({
+        groups: [
+          { id: "g1", display: "Inner", type: "direct" },
+          { id: "g2", display: "Outer", type: "indirect" },
+        ],
+      }),
+      "https://api.example.com",
+    );
+    expect(out["groups"]).toEqual([
+      { value: "g1", $ref: "https://api.example.com/scim/v2/Groups/g1", display: "Inner", type: "direct" },
+      { value: "g2", $ref: "https://api.example.com/scim/v2/Groups/g2", display: "Outer", type: "indirect" },
+    ]);
+    expect(renderScimUser(member({ groups: [] }), "x")["groups"]).toBeUndefined();
+    expect(renderScimUser(member(), "x")["groups"]).toBeUndefined();
+  });
+
+  it("knows when groups were excluded, by excludedAttributes or an attributes list", () => {
+    expect(userGroupsExcluded(new URLSearchParams(""))).toBe(false);
+    expect(userGroupsExcluded(new URLSearchParams("excludedAttributes=groups"))).toBe(true);
+    expect(userGroupsExcluded(new URLSearchParams("excludedAttributes=emails,Groups"))).toBe(true);
+    expect(userGroupsExcluded(new URLSearchParams("attributes=userName"))).toBe(true);
+    expect(userGroupsExcluded(new URLSearchParams("attributes=userName,groups"))).toBe(false);
+    expect(
+      userGroupsExcluded(new URLSearchParams("excludedAttributes=urn:ietf:params:scim:schemas:core:2.0:User:groups")),
+    ).toBe(true);
+  });
+
+  it("refuses a PATCH aimed at groups as mutability, and ignores it in a path-less replace", () => {
+    const current = desiredFromMember(member());
+    const aimed = applyScimPatch(current, { schemas: [PATCH], Operations: [{ op: "add", path: "groups", value: [{ value: "g" }] }] });
+    expect(isError(aimed) && aimed.scimType).toBe("mutability");
+    const filtered = applyScimPatch(current, {
+      schemas: [PATCH],
+      Operations: [{ op: "remove", path: 'groups[value eq "g"]' }],
+    });
+    expect(isError(filtered) && filtered.scimType).toBe("mutability");
+    const pathless = applyScimPatch(current, { schemas: [PATCH], Operations: [{ op: "replace", value: { groups: [], active: false } }] });
+    expect(isError(pathless)).toBe(false);
   });
 });

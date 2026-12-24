@@ -62,4 +62,9 @@ export const adminScim = {
   "adminScim.groupRoleGone": "Mapped to {role}, which this workspace no longer has",
   "adminScim.useGroup": "Map this group",
   "adminScim.loading": "Loading…",
+  "adminScim.loadMoreGroups": "Show more groups",
+  "adminScim.loadingMoreGroups": "Loading more groups…",
+  "adminScim.mappingRemoving": "Being removed: it grants nothing to anyone already recalculated. Remove it again to finish.",
+  "adminScim.unmappedInSteps": "Removed in {batches} step(s). {count} people's roles changed.",
+  "adminScim.nameMatchIgnoresCase": "A group name matches whatever its capitalisation.",
 } as const;

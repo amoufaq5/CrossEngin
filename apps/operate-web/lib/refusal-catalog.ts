@@ -1756,6 +1756,14 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
     "No mapping names that group, so there was nothing to remove.",
     "Reload the page to see the mappings as they are now.",
   ),
+  "scim_group_mapping_too_wide": e(
+    "The groups this mapping names have too many people below them for one change.",
+    "Map a narrower group, one with fewer people in it and in the groups inside it.",
+  ),
+  "scim_group_mapping_removal_incomplete": e(
+    "The mapping is being removed, but not everyone has been recalculated yet. It already grants nothing to anyone recalculated.",
+    "Remove the mapping again to finish.",
+  ),
   "scim_group_mappings_full": e(
     "This workspace already maps as many groups as it may.",
     "Remove a mapping you no longer need, then add this one.",

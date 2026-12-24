@@ -73,7 +73,7 @@ function harness(over: Partial<ScimAdminRoutesContext> = {}) {
       },
       linkedCount: async () => 0,
       inGroupTransaction: (t, fn) => groups.inGroupTransaction(t, fn),
-      groupOverview: async () => groups.groupOverview(),
+      groupOverview: async (t, page) => groups.groupOverview(t, page),
     },
     adminRoles: new Set(["erp_admin"]),
     principalRoles: (p) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous", secondaryRoles: p?.grantedScopes.slice(1) ?? [] }),
@@ -87,8 +87,13 @@ function harness(over: Partial<ScimAdminRoutesContext> = {}) {
   };
   const routes = buildScimAdminRoutes(ctx);
   const byOp = new Map<string, Handler>(routes.map((r) => [r.route.operationId, r.handler]));
-  const call = async (op: string, p: ResolvedPrincipal | null, body?: unknown): Promise<{ status: number; body: Record<string, unknown> }> => {
-    const out = (await byOp.get(op)!({ principal: p, parsedBody: body, params: {} } as never)) as HandlerOutput & {
+  const call = async (
+    op: string,
+    p: ResolvedPrincipal | null,
+    body?: unknown,
+    query: Record<string, string> = {},
+  ): Promise<{ status: number; body: Record<string, unknown> }> => {
+    const out = (await byOp.get(op)!({ principal: p, parsedBody: body, params: {}, request: { query } } as never)) as HandlerOutput & {
       status: number;
       body: Record<string, unknown>;
     };
@@ -247,6 +252,7 @@ describe("Settings → SCIM: group mappings (ADR-0580)", () => {
         updatedBy: PERSON,
         createdAt: "x",
         updatedAt: "x",
+        removingSince: null,
       });
     }
     const full = await h.call("admin.scim.group_roles.map", admin, { match: "display_name", value: "One more", role: "employee" });
@@ -268,6 +274,7 @@ describe("Settings → SCIM: group mappings (ADR-0580)", () => {
       updatedBy: PERSON,
       createdAt: "x",
       updatedAt: "x",
+      removingSince: null,
     });
     seedGroup(h, "Old", null);
     const view = await h.call("admin.scim.groups.read", principal(["erp_admin"]));
@@ -290,5 +297,106 @@ describe("Settings → SCIM: group mappings (ADR-0580)", () => {
     const res = await failing.call("admin.scim.group_roles.map", admin, { match: "display_name", value: "A", role: "employee" });
     expect(res.status).toBe(503);
     expect(failing.groups.state.mappings).toEqual([]);
+  });
+  it("pages the overview, resolving an inherited role whose ancestor is on another page (ADR-0602)", async () => {
+    const h = harness();
+    await h.call("admin.scim.save", admin, { defaultRole: "employee" });
+    // Ids are uuids, as the store's are: the page cursor carries one.
+    const idOf = (i: number) => `55555555-5555-4555-8555-00000000000${i.toString()}`;
+    ["A-top", "B", "C", "D", "Z-leaf"].forEach((displayName, i) => {
+      h.groups.state.groups.set(idOf(i), { id: idOf(i), displayName, externalId: null, createdAt: "x", updatedAt: "x" });
+      h.groups.state.members.set(idOf(i), new Set(i === 0 ? [MEMBER] : []));
+    });
+    h.groups.state.children.set(idOf(0), new Set([idOf(4)]));
+    await h.call("admin.scim.group_roles.map", admin, { match: "display_name", value: "a-TOP", role: "controller" });
+    const first = await h.call("admin.scim.groups.read", admin, undefined, { limit: "2" });
+    expect((first.body["groups"] as { displayName: string }[]).map((g) => g.displayName)).toEqual(["A-top", "B"]);
+    expect((first.body["mappings"] as { matchedGroups: number }[])[0]?.matchedGroups).toBe(1);
+    const seen: { displayName: string; inheritedRoles: string[] }[] = [];
+    let cursor = first.body["nextCursor"] as string | null;
+    while (cursor !== null) {
+      const page = await h.call("admin.scim.groups.read", admin, undefined, { limit: "2", cursor });
+      expect(page.body["error"] ?? null).toBe(null);
+      seen.push(...(page.body["groups"] as { displayName: string; inheritedRoles: string[] }[]));
+      cursor = page.body["nextCursor"] as string | null;
+    }
+    expect(seen.map((g) => g.displayName)).toEqual(["C", "D", "Z-leaf"]);
+    expect(seen.find((g) => g.displayName === "Z-leaf")?.inheritedRoles).toEqual(["controller"]);
+    expect((await h.call("admin.scim.groups.read", admin, undefined, { cursor: "garbage" })).status).toBe(400);
+    expect((await h.call("admin.scim.groups.read", admin, undefined, { limit: "0" })).status).toBe(400);
+    expect((await h.call("admin.scim.groups.read", admin, undefined, { limit: "501" })).status).toBe(400);
+  });
+
+  it("refuses a mapping too wide for one change, and removes a wide one in bounded batches (ADR-0602)", async () => {
+    const many = Array.from({ length: 5 }, (_, i) => `33333333-3333-4333-8333-00000000000${i.toString()}`);
+    const h = harness({ peoplePerRecalculation: 2 });
+    for (const id of many) h.people.set(id, { primaryRole: "employee", secondaryRoles: [], groupRoles: [] });
+    await h.call("admin.scim.save", admin, { defaultRole: "employee" });
+    seedGroup(h, "Everyone", null);
+    h.groups.state.members.set("g-Everyone", new Set(many));
+    const refused = await h.call("admin.scim.group_roles.map", admin, { match: "display_name", value: "Everyone", role: "controller" });
+    expect(refused.status).toBe(409);
+    expect(refused.body["error"]).toBe("scim_group_mapping_too_wide");
+    expect(h.groups.state.mappings).toEqual([]);
+
+    // Granted earlier, under a wider ceiling: removing it now is never refused for size.
+    for (const id of many) h.people.set(id, { primaryRole: "employee", secondaryRoles: ["controller"], groupRoles: ["controller"] });
+    h.groups.state.mappings.push({
+      id: "m-e",
+      match: "display_name",
+      value: "Everyone",
+      role: "controller",
+      createdBy: PERSON,
+      updatedBy: PERSON,
+      createdAt: "x",
+      updatedAt: "x",
+      removingSince: null,
+    });
+    const removed = await h.call("admin.scim.group_roles.unmap", admin, { match: "display_name", value: "EVERYONE" });
+    expect(removed.status).toBe(200);
+    expect(removed.body["rolesChanged"]).toBe(5);
+    expect(removed.body["batches"]).toBe(3);
+    expect(h.groups.state.mappings).toEqual([]);
+    expect(many.every((id) => h.people.get(id)?.secondaryRoles.length === 0)).toBe(true);
+    const unmapRow = h.audits.find((a) => a.operation === "admin.scim_group_role_unmapped");
+    expect(unmapRow?.after).toMatchObject({ batched: true, peopleBelow: 5 });
+    expect(h.audits.filter((a) => a.operation === "scim.user_roles_changed").length).toBe(5);
+  });
+
+  it("leaves a wide removal marked and resumable when a batch cannot be recorded (ADR-0602)", async () => {
+    const many = Array.from({ length: 4 }, (_, i) => `44444444-4444-4444-8444-00000000000${i.toString()}`);
+    let failAfter = 2;
+    const h = harness({
+      peoplePerRecalculation: 2,
+      audit: async (e) => {
+        if (e.operation === "scim.user_roles_changed" && failAfter-- <= 0) throw new Error("down");
+      },
+    });
+    for (const id of many) h.people.set(id, { primaryRole: "employee", secondaryRoles: ["controller"], groupRoles: ["controller"] });
+    await h.call("admin.scim.save", admin, { defaultRole: "employee" });
+    seedGroup(h, "Wide", null);
+    h.groups.state.members.set("g-Wide", new Set(many));
+    h.groups.state.mappings.push({
+      id: "m-w",
+      match: "display_name",
+      value: "Wide",
+      role: "controller",
+      createdBy: PERSON,
+      updatedBy: PERSON,
+      createdAt: "x",
+      updatedAt: "x",
+      removingSince: null,
+    });
+    const stopped = await h.call("admin.scim.group_roles.unmap", admin, { match: "display_name", value: "Wide" });
+    expect(stopped.status).toBe(503);
+    expect(stopped.body["error"]).toBe("scim_group_mapping_removal_incomplete");
+    expect(h.groups.state.mappings[0]?.removingSince).not.toBe(null);
+    const view = await h.call("admin.scim.groups.read", admin);
+    expect((view.body["mappings"] as { removing: boolean }[])[0]?.removing).toBe(true);
+    failAfter = 100;
+    const resumed = await h.call("admin.scim.group_roles.unmap", admin, { match: "display_name", value: "Wide" });
+    expect(resumed.status).toBe(200);
+    expect(h.groups.state.mappings).toEqual([]);
+    expect(many.every((id) => h.people.get(id)?.secondaryRoles.length === 0)).toBe(true);
   });
 });

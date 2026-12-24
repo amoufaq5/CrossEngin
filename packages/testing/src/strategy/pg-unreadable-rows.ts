@@ -1930,7 +1930,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     note:
       "A claim about every policied table at once — `confined on all N` — so a page short by one refused row would assert confinement over a table nobody read. The survey catches the throw and reports `unreadable` for the whole page, which asserts nothing, rather than a figure over a subset.",
   },
-  /* ----------------------- ADR-0362's class: asserted, never parsed (12) */
+  /* ----------------------- ADR-0362's class: asserted, never parsed (13) */
   {
     file: "apps/operate-server/src/scim-store.ts",
     scope: "groupTx",
@@ -1963,6 +1963,17 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
       "a group a provider lists, or the console shows, is rendered as the catalog admits it",
     note:
       "The read side of ADR-0580's groups (listGroups, groupOverview): the same total mapper, so the page the provider reconciles against and the one the change acts on cannot disagree about which groups exist.",
+  },
+  {
+    file: "apps/operate-server/src/scim-store.ts",
+    scope: "groupsByIdWithin",
+    conversion: "rowToGroup",
+    reason: "record_asserted_not_parsed",
+    fencedBy: "nothing",
+    consequence:
+      "an ancestor group the console resolves off the current page is rendered as the catalog admits it",
+    note:
+      "ADR-0602's paged overview: the groups above a page's groups that are not on it, read so an inherited role is shown whatever page its ancestor is on. The same total mapper as the page itself, so an ancestor cannot be dropped from one and shown on the other.",
   },
   {
     file: "apps/operate-server/src/digest-store.ts",

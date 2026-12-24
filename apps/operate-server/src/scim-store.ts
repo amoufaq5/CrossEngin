@@ -12,7 +12,10 @@ import { withTenantContext } from "@crossengin/operate-runtime-pg";
 
 import type { MembershipRecord, MembershipStatus, PostgresUserStore } from "./platform-users.js";
 import {
+  displayNameKey,
+  GroupGraph,
   ScimGroupNameTaken,
+  userGroupsOf,
   type MemberRoles,
   type GroupEdge,
   type ScimGroupFilter,
@@ -21,7 +24,7 @@ import {
   type ScimGroupTx,
   type StoredScimGroup,
 } from "./scim-groups.js";
-import type { ScimDesired, ScimMember, ScimUserFilter } from "./scim-protocol.js";
+import type { ScimDesired, ScimMember, ScimUserFilter, ScimUserGroup } from "./scim-protocol.js";
 
 /**
  * The Postgres half of SCIM provisioning (ADR-0575): a company's connection (its token digest and
@@ -356,6 +359,7 @@ export class PostgresScimStore {
     filter: ScimUserFilter | null,
     offset: number,
     limit: number,
+    withGroups = true,
   ): Promise<{ readonly total: number; readonly members: readonly ScimMember[] }> {
     const clause = this.filterClause(filter);
     const n = clause.params.length;
@@ -372,21 +376,26 @@ export class PostgresScimStore {
         [tenantId, ...clause.params, limit, offset],
       );
       const members = readRows(page.rows, (row) => this.rowToMember(row), (row) => textIdentity(row, "id"), this.onUnreadable);
-      return { total, members };
+      if (!withGroups) return { total, members };
+      const groups = await this.userGroupsWithin(tx, tenantId, members.map((m) => m.userId));
+      return { total, members: members.map((m) => ({ ...m, groups: groups.get(m.userId) ?? [] })) };
     });
   }
 
-  async member(tenantId: string, userId: string): Promise<ScimMember | null> {
-    const result = await withTenantContext(this.conn, tenantId, (tx) =>
-      tx.query<Record<string, unknown>>(`${this.memberSelect(" AND u.id = $2::uuid")}`, [tenantId, userId]),
-    );
-    const row = result.rows[0];
-    return row === undefined ? null : this.rowToMember(row);
+  async member(tenantId: string, userId: string, withGroups = true): Promise<ScimMember | null> {
+    return withTenantContext(this.conn, tenantId, async (tx) => {
+      const row = (await tx.query<Record<string, unknown>>(`${this.memberSelect(" AND u.id = $2::uuid")}`, [tenantId, userId])).rows[0];
+      if (row === undefined) return null;
+      const member = this.rowToMember(row);
+      if (!withGroups) return member;
+      const groups = await this.userGroupsWithin(tx, tenantId, [member.userId]);
+      return { ...member, groups: groups.get(member.userId) ?? [] };
+    });
   }
 
   /** The member this company's provider already calls `userName`, if any — linked or by address. */
   async memberByUserName(tenantId: string, userName: string): Promise<ScimMember | null> {
-    const page = await this.listMembers(tenantId, { attribute: "userName", value: userName }, 0, 1);
+    const page = await this.listMembers(tenantId, { attribute: "userName", value: userName }, 0, 1, false);
     return page.members[0] ?? null;
   }
 
@@ -564,7 +573,45 @@ export class PostgresScimStore {
       updatedBy: String(row["updated_by"]),
       createdAt: instantText(row["created_at"]),
       updatedAt: instantText(row["updated_at"]),
+      removingSince: row["removing_since"] === null || row["removing_since"] === undefined ? null : instantText(row["removing_since"]),
     };
+  }
+
+  /**
+   * The groups of these people in this company, direct and indirect (ADR-0602), read under the
+   * caller's tenant context: their memberships, the company's group graph, and the names of every
+   * group reached. Each query carries the tenant predicate beside row-level security, so nothing of
+   * another company can be listed even on an owner connection.
+   */
+  private async userGroupsWithin(
+    tx: PgConnection,
+    tenantId: string,
+    userIds: readonly string[],
+  ): Promise<ReadonlyMap<string, readonly ScimUserGroup[]>> {
+    if (userIds.length === 0) return new Map();
+    const rows = await tx.query<{ readonly user_id: unknown; readonly group_id: unknown }>(
+      `SELECT user_id, group_id FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND user_id = ANY($2::uuid[])`,
+      [tenantId, [...userIds]],
+    );
+    const direct = new Map<string, string[]>(userIds.map((u) => [u, []]));
+    for (const r of rows.rows) {
+      const u = String(r.user_id);
+      direct.set(u, [...(direct.get(u) ?? []), String(r.group_id)]);
+    }
+    const anyGroups = [...direct.values()].some((g) => g.length > 0);
+    if (!anyGroups) return new Map([...direct.keys()].map((u) => [u, []]));
+    const edges = await tx.query<{ readonly parent_group_id: unknown; readonly child_group_id: unknown }>(
+      `SELECT parent_group_id, child_group_id FROM ${this.groupChildren} WHERE tenant_id = $1::uuid`,
+      [tenantId],
+    );
+    const graph = GroupGraph.of(edges.rows.map((r) => ({ parentGroupId: String(r.parent_group_id), childGroupId: String(r.child_group_id) })));
+    const reached = graph.ancestors([...direct.values()].flat());
+    const named = await tx.query<{ readonly id: unknown; readonly display_name: unknown }>(
+      `SELECT id, display_name FROM ${this.groups} WHERE tenant_id = $1::uuid AND id = ANY($2::uuid[])`,
+      [tenantId, [...reached]],
+    );
+    const names = new Map(named.rows.map((r) => [String(r.id), String(r.display_name)]));
+    return userGroupsOf(direct, graph, names);
   }
 
   private async memberRolesWithin(
@@ -624,7 +671,7 @@ export class PostgresScimStore {
 
   private groupTx(tx: PgConnection, tenantId: string): ScimGroupTx {
     const groupColumns = "id, display_name, external_id, created_at, updated_at";
-    const mappingColumns = "id, match_kind, match_value, role, created_by, updated_by, created_at, updated_at";
+    const mappingColumns = "id, match_kind, match_value, role, created_by, updated_by, created_at, updated_at, removing_since";
     const one = async (sql: string, params: unknown[]): Promise<StoredScimGroup | null> => {
       const row = (await tx.query<Record<string, unknown>>(sql, params)).rows[0];
       return row === undefined ? null : this.rowToGroup(row);
@@ -633,8 +680,33 @@ export class PostgresScimStore {
       lock: () => this.lockConnectionWithin(tx, tenantId),
       groupById: (id) =>
         one(`SELECT ${groupColumns} FROM ${this.groups} WHERE tenant_id = $1::uuid AND id = $2::uuid`, [tenantId, id]),
-      groupByDisplayName: (displayName) =>
-        one(`SELECT ${groupColumns} FROM ${this.groups} WHERE tenant_id = $1::uuid AND display_name = $2`, [tenantId, displayName]),
+      backfillDisplayNameKeys: async () => {
+        const missing = await tx.query<{ readonly id: unknown; readonly display_name: unknown }>(
+          `SELECT id, display_name FROM ${this.groups} WHERE tenant_id = $1::uuid AND display_name_key IS NULL ORDER BY created_at, id`,
+          [tenantId],
+        );
+        if (missing.rows.length === 0) return;
+        const named = missing.rows.map((r) => ({ id: String(r["id"]), name: String(r["display_name"]) }));
+        const wanted = named.map((n) => ({ id: n.id, key: displayNameKey(n.name) }));
+        const held = await tx.query<{ readonly display_name_key: unknown }>(
+          `SELECT display_name_key FROM ${this.groups} WHERE tenant_id = $1::uuid AND display_name_key = ANY($2::text[])`,
+          [tenantId, [...new Set(wanted.map((w) => w.key))]],
+        );
+        const taken = new Set(held.rows.map((r) => String(r["display_name_key"])));
+        // The oldest group keeps a key; a later one whose name differs only in case stays without.
+        const fill: { id: string; key: string }[] = [];
+        for (const w of wanted) {
+          if (taken.has(w.key)) continue;
+          taken.add(w.key);
+          fill.push(w);
+        }
+        if (fill.length === 0) return;
+        await tx.query(
+          `UPDATE ${this.groups} g SET display_name_key = v.k FROM unnest($2::uuid[], $3::text[]) AS v(id, k)` +
+            " WHERE g.tenant_id = $1::uuid AND g.id = v.id AND g.display_name_key IS NULL",
+          [tenantId, fill.map((f) => f.id), fill.map((f) => f.key)],
+        );
+      },
       groupMembers: async (groupId) => {
         const result = await tx.query<Record<string, unknown>>(
           `SELECT user_id FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND group_id = $2::uuid ORDER BY user_id`,
@@ -645,9 +717,9 @@ export class PostgresScimStore {
       insertGroup: async (input) => {
         const row = (
           await tx.query<Record<string, unknown>>(
-            `INSERT INTO ${this.groups} (id, tenant_id, display_name, external_id) VALUES ($1::uuid, $2::uuid, $3, $4)` +
-              ` RETURNING ${groupColumns}`,
-            [input.id, tenantId, input.displayName, input.externalId],
+            `INSERT INTO ${this.groups} (id, tenant_id, display_name, external_id, display_name_key)` +
+              ` VALUES ($1::uuid, $2::uuid, $3, $4, $5) RETURNING ${groupColumns}`,
+            [input.id, tenantId, input.displayName, input.externalId, displayNameKey(input.displayName)],
           )
         ).rows[0];
         if (row === undefined) throw new Error("INSERT INTO scim_groups did not return a row");
@@ -656,9 +728,13 @@ export class PostgresScimStore {
       updateGroup: async (id, input) => {
         const row = (
           await tx.query<Record<string, unknown>>(
-            `UPDATE ${this.groups} SET display_name = $3, external_id = $4, updated_at = now()` +
+            // A legacy case-twin keeps no key while the older group holds it (ADR-0602): writing the
+            // key would break the unique constraint on an update that did not change the name.
+            `UPDATE ${this.groups} SET display_name = $3, external_id = $4, updated_at = now(),` +
+              ` display_name_key = CASE WHEN EXISTS (SELECT 1 FROM ${this.groups} o` +
+              ` WHERE o.tenant_id = $1::uuid AND o.display_name_key = $5 AND o.id <> $2::uuid) THEN NULL ELSE $5 END` +
               ` WHERE tenant_id = $1::uuid AND id = $2::uuid RETURNING ${groupColumns}`,
-            [tenantId, id, input.displayName, input.externalId],
+            [tenantId, id, input.displayName, input.externalId, displayNameKey(input.displayName)],
           )
         ).rows[0];
         if (row === undefined) throw new Error("UPDATE scim_groups matched no row");
@@ -788,6 +864,31 @@ export class PostgresScimStore {
         );
         return result.rows.map((r) => String(r["user_id"]));
       },
+      membersOfGroupsPage: async (groupIds, afterUserId, limit) => {
+        if (groupIds.length === 0 || limit <= 0) return [];
+        const result = await tx.query<{ readonly user_id: unknown }>(
+          `SELECT DISTINCT user_id FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND group_id = ANY($2::uuid[])` +
+            " AND ($3::uuid IS NULL OR user_id > $3::uuid) ORDER BY user_id LIMIT $4",
+          [tenantId, [...groupIds], afterUserId, limit],
+        );
+        return result.rows.map((r) => String(r["user_id"]));
+      },
+      countMembersOfGroups: async (groupIds) => {
+        if (groupIds.length === 0) return 0;
+        const result = await tx.query<{ readonly n: unknown }>(
+          `SELECT count(DISTINCT user_id)::int AS n FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND group_id = ANY($2::uuid[])`,
+          [tenantId, [...groupIds]],
+        );
+        return Number(result.rows[0]?.n ?? 0);
+      },
+      markMappingsRemoving: async (match, values) => {
+        if (values.length === 0) return;
+        await tx.query(
+          `UPDATE ${this.groupRoles} SET removing_since = COALESCE(removing_since, now()), updated_at = now()` +
+            " WHERE tenant_id = $1::uuid AND match_kind = $2 AND match_value = ANY($3::text[])",
+          [tenantId, match, [...values]],
+        );
+      },
       mappings: async () => {
         const result = await tx.query<Record<string, unknown>>(
           `SELECT ${mappingColumns} FROM ${this.groupRoles} WHERE tenant_id = $1::uuid ORDER BY match_kind, match_value`,
@@ -807,7 +908,8 @@ export class PostgresScimStore {
             `INSERT INTO ${this.groupRoles} (tenant_id, match_kind, match_value, role, created_by, updated_by)` +
               " VALUES ($1::uuid, $2, $3, $4, $5, $6)" +
               " ON CONFLICT (tenant_id, match_kind, match_value) DO UPDATE SET role = EXCLUDED.role," +
-              ` updated_by = EXCLUDED.updated_by, updated_at = now() RETURNING ${mappingColumns}`,
+              " updated_by = EXCLUDED.updated_by, removing_since = NULL, updated_at = now()" +
+              ` RETURNING ${mappingColumns}`,
             [tenantId, matchKind, matchValue, role, createdBy, updatedBy],
           )
         ).rows[0];
@@ -835,7 +937,12 @@ export class PostgresScimStore {
     if (filter === null) return { sql: "", params: [] };
     switch (filter.attribute) {
       case "displayName":
-        return { sql: " AND g.display_name = $2", params: [filter.value] };
+        // Ignoring case (ADR-0602), by the key the uniqueness is enforced over. A group stored before
+        // the key existed and not yet given one is matched by Postgres's lower() meanwhile.
+        return {
+          sql: " AND (g.display_name_key = $2 OR (g.display_name_key IS NULL AND lower(g.display_name) = lower($3)))",
+          params: [displayNameKey(filter.value), filter.value],
+        };
       case "externalId":
         return { sql: " AND g.external_id = $2", params: [filter.value] };
       case "id":
@@ -910,30 +1017,97 @@ export class PostgresScimStore {
     return page.groups[0] ?? null;
   }
 
+  /** The company's groups with these ids, in id order; the overview's ancestors off the page. */
+  private async groupsByIdWithin(
+    tx: PgConnection,
+    tenantId: string,
+    ids: readonly string[],
+  ): Promise<readonly StoredScimGroup[]> {
+    if (ids.length === 0) return [];
+    const result = await tx.query<Record<string, unknown>>(
+      `SELECT id, display_name, external_id, created_at, updated_at FROM ${this.groups}` +
+        " WHERE tenant_id = $1::uuid AND id = ANY($2::uuid[]) ORDER BY id",
+      [tenantId, [...ids]],
+    );
+    return result.rows.map((r) => this.rowToGroup(r));
+  }
+
   /**
-   * The console's picture: every group with its member count, every mapping, and every
-   * group-inside-group link (ADR-0592), so the console can say which roles a group inherits.
+   * One page of the console's picture (ADR-0602): the company's groups in display-name order after
+   * `page.after`, each with its member count; every mapping; every group-inside-group link; the
+   * groups above the page's groups that are not on it (so a group's inherited role is resolved
+   * whatever page its ancestor is on); how many groups each mapping names, counted over the whole
+   * company; and where the next page starts.
    */
-  async groupOverview(tenantId: string): Promise<{
+  async groupOverview(
+    tenantId: string,
+    page: { readonly after: { readonly displayName: string; readonly id: string } | null; readonly limit: number },
+  ): Promise<{
     readonly groups: readonly { readonly group: StoredScimGroup; readonly memberCount: number }[];
     readonly mappings: readonly ScimGroupRoleMapping[];
     readonly edges: readonly GroupEdge[];
+    readonly related: readonly StoredScimGroup[];
+    readonly matchedCounts: ReadonlyMap<string, number>;
+    readonly next: { readonly displayName: string; readonly id: string } | null;
   }> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
-      const groups = await tx.query<Record<string, unknown>>(
+      const rows = await tx.query<Record<string, unknown>>(
         `SELECT g.id, g.display_name, g.external_id, g.created_at, g.updated_at,` +
           ` (SELECT count(*)::int FROM ${this.groupMembers} gm WHERE gm.tenant_id = g.tenant_id AND gm.group_id = g.id) AS member_count` +
-          ` FROM ${this.groups} g WHERE g.tenant_id = $1::uuid ORDER BY g.display_name, g.id LIMIT 1000`,
-        [tenantId],
+          ` FROM ${this.groups} g WHERE g.tenant_id = $1::uuid` +
+          " AND ($2::text IS NULL OR (g.display_name, g.id) > ($2::text, $3::uuid))" +
+          " ORDER BY g.display_name, g.id LIMIT $4",
+        [tenantId, page.after?.displayName ?? null, page.after?.id ?? null, page.limit + 1],
       );
+      const pageRows = rows.rows.slice(0, page.limit);
+      const groups = pageRows.map((r) => ({ group: this.rowToGroup(r), memberCount: Number(r["member_count"] ?? 0) }));
+      const last = groups[groups.length - 1];
+      const next = rows.rows.length > page.limit && last !== undefined ? { displayName: last.group.displayName, id: last.group.id } : null;
+
       const groupTx = this.groupTx(tx, tenantId);
       const mappings = await groupTx.mappings();
       const edges = await groupTx.groupEdges();
-      return {
-        groups: groups.rows.map((r) => ({ group: this.rowToGroup(r), memberCount: Number(r["member_count"] ?? 0) })),
-        mappings,
-        edges,
-      };
+      const onPage = new Set(groups.map((g) => g.group.id));
+      const above = [...GroupGraph.of(edges).ancestors(onPage)].filter((id) => !onPage.has(id));
+      const related = await this.groupsByIdWithin(tx, tenantId, above);
+
+      // How many groups each mapping names, over the whole company rather than this page.
+      const externalIds = [...new Set(mappings.filter((m) => m.match === "external_id").map((m) => m.value))];
+      const names = mappings.filter((m) => m.match === "display_name").map((m) => m.value);
+      const byExternal = new Map<string, number>();
+      const byKey = new Map<string, number>();
+      const byLower = new Map<string, number>();
+      if (externalIds.length > 0) {
+        const r = await tx.query<{ readonly v: unknown; readonly n: unknown }>(
+          `SELECT external_id AS v, count(*)::int AS n FROM ${this.groups} WHERE tenant_id = $1::uuid AND external_id = ANY($2::text[]) GROUP BY external_id`,
+          [tenantId, externalIds],
+        );
+        for (const row of r.rows) byExternal.set(String(row.v), Number(row.n));
+      }
+      if (names.length > 0) {
+        const r = await tx.query<{ readonly v: unknown; readonly n: unknown }>(
+          `SELECT display_name_key AS v, count(*)::int AS n FROM ${this.groups} WHERE tenant_id = $1::uuid AND display_name_key = ANY($2::text[]) GROUP BY display_name_key`,
+          [tenantId, [...new Set(names.map(displayNameKey))]],
+        );
+        for (const row of r.rows) byKey.set(String(row.v), Number(row.n));
+        // A group stored before the key existed and not yet given one, counted by lower() meanwhile.
+        const legacy = await tx.query<{ readonly v: unknown; readonly n: unknown }>(
+          `SELECT x AS v, count(g.id)::int AS n FROM unnest($2::text[]) AS x JOIN ${this.groups} g` +
+            " ON g.tenant_id = $1::uuid AND g.display_name_key IS NULL AND lower(g.display_name) = lower(x) GROUP BY x",
+          [tenantId, [...new Set(names)]],
+        );
+        for (const row of legacy.rows) byLower.set(String(row.v), Number(row.n));
+      }
+      const matchedCounts = new Map<string, number>();
+      for (const m of mappings) {
+        matchedCounts.set(
+          m.id,
+          m.match === "external_id"
+            ? (byExternal.get(m.value) ?? 0)
+            : (byKey.get(displayNameKey(m.value)) ?? 0) + (byLower.get(m.value) ?? 0),
+        );
+      }
+      return { groups, mappings, edges, related, matchedCounts, next };
     });
   }
 }

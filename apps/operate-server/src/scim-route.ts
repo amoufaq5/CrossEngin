@@ -33,6 +33,7 @@ import {
   scimErrorBody,
   serviceProviderConfig,
   userLevelChanges,
+  userGroupsExcluded,
   userResourceType,
   userSchema,
   type ScimDesired,
@@ -306,8 +307,8 @@ export function buildScimInterceptor(
     return `${ctx.scheme}://${host}`;
   };
 
-  const readMember = async (tenantId: string, id: string): Promise<ScimMember | null> =>
-    UUID_RE.test(id) ? ctx.store.member(tenantId, id.toLowerCase()) : null;
+  const readMember = async (tenantId: string, id: string, withGroups: boolean): Promise<ScimMember | null> =>
+    UUID_RE.test(id) ? ctx.store.member(tenantId, id.toLowerCase(), withGroups) : null;
 
   const notFound = (tenantId: string): RawHttpResponse =>
     refuse(tenantId, scimError(404, null, "no such user in this company"));
@@ -340,7 +341,7 @@ export function buildScimInterceptor(
       }
       const here = await ctx.store.membership(auth.tenantId, existing.id);
       if (here !== null) {
-        const member = await ctx.store.member(auth.tenantId, existing.id);
+        const member = await ctx.store.member(auth.tenantId, existing.id, false);
         if (member === null) {
           // Revoked here by hand and never adopted: reviving it would restore whatever role it held,
           // which may be more than the default role this token is allowed to grant.
@@ -495,21 +496,23 @@ export function buildScimInterceptor(
 
   /** Every audit row a group change owes, recorded before its first write (ADR-0580). */
   const recordGroupPlan = async (auth: ScimAuthenticated, plan: ScimGroupAuditPlan): Promise<void> => {
-    await ctx.audit({
-      operation: plan.event.kind as ScimAuditOperation,
-      tenantId: auth.tenantId,
-      connectionId: auth.connectionId,
-      userId: null,
-      groupId: plan.event.groupId,
-      after: plan.event.after,
-    });
+    if (plan.event !== null) {
+      await ctx.audit({
+        operation: plan.event.kind as ScimAuditOperation,
+        tenantId: auth.tenantId,
+        connectionId: auth.connectionId,
+        userId: null,
+        groupId: plan.event.groupId,
+        after: plan.event.after,
+      });
+    }
     for (const c of plan.roleChanges) {
       await ctx.audit({
         operation: "scim.user_roles_changed",
         tenantId: auth.tenantId,
         connectionId: auth.connectionId,
         userId: c.userId,
-        after: { added: c.added, removed: c.removed, sessionsEnded: c.removed.length > 0, groupId: plan.event.groupId },
+        after: { added: c.added, removed: c.removed, sessionsEnded: c.removed.length > 0, groupId: plan.event?.groupId ?? null },
       });
     }
   };
@@ -652,7 +655,7 @@ export function buildScimInterceptor(
             const filter = readUserFilter(params.get("filter"));
             if (filter !== null && "status" in filter) return refuse(auth.tenantId, filter);
             const page = readPage(params.get("startIndex"), params.get("count"));
-            const result = await ctx.store.listMembers(auth.tenantId, filter, page.startIndex - 1, page.count);
+            const result = await ctx.store.listMembers(auth.tenantId, filter, page.startIndex - 1, page.count, !userGroupsExcluded(params));
             return scimJson(200, renderListResponse(result.members.map((m) => renderScimUser(m, o)), result.total, page.startIndex));
           }
           if (method === "POST") {
@@ -663,7 +666,10 @@ export function buildScimInterceptor(
           return refuse(auth.tenantId, scimError(405, null, `${method} is not supported on /Users`));
         }
         case "user": {
-          const member = await readMember(auth.tenantId, r.id);
+          // A User carries its read-only groups (ADR-0602) unless the provider asked for them to be
+          // left out; a DELETE answers no body, so it does not read them.
+          const withGroups = method !== "DELETE" && !userGroupsExcluded(params);
+          const member = await readMember(auth.tenantId, r.id, withGroups);
           if (member === null) return notFound(auth.tenantId);
           if (method === "GET") return scimJson(200, renderScimUser(member, o));
           if (method === "DELETE") {

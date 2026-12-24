@@ -14770,7 +14770,11 @@ export const META_SCIM_USERS: TableDefinition = {
  * company administrator maps it — by `external_id` or `display_name`, in `meta.scim_group_roles` — to
  * one role, and its members then hold that role in this company. The display name is unique within
  * the company, so a provider's `displayName eq` lookup finds one group and a mapping by name names
- * one. Erased with the company.
+ * one. Since ADR-0602 that uniqueness ignores case: `display_name_key` holds the fold the server
+ * compares names by (`displayNameKey`), unique per company. It is nullable so the column lands on a
+ * populated table; a group stored before it is given its key under the company's SCIM lock on the
+ * next group change, and a later group whose name differs from an earlier one only in case keeps
+ * none. The exact-name constraint stays, as it was. Erased with the company.
  */
 export const META_SCIM_GROUPS: TableDefinition = {
   schema: "meta",
@@ -14787,9 +14791,18 @@ export const META_SCIM_GROUPS: TableDefinition = {
     { name: "external_id", type: "TEXT", check: "char_length(external_id) BETWEEN 1 AND 512" },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    // The case-folded display name (ADR-0602); nullable only for groups stored before it existed.
+    {
+      name: "display_name_key",
+      type: "TEXT",
+      check: "char_length(display_name_key) BETWEEN 1 AND 1024",
+    },
   ],
   primaryKey: ["id"],
-  uniqueConstraints: [{ name: "scim_groups_tenant_display_name_key", columns: ["tenant_id", "display_name"] }],
+  uniqueConstraints: [
+    { name: "scim_groups_tenant_display_name_key", columns: ["tenant_id", "display_name"] },
+    { name: "scim_groups_tenant_display_name_folded_key", columns: ["tenant_id", "display_name_key"] },
+  ],
   indexes: [{ name: "idx_scim_groups_external_id", columns: ["tenant_id", "external_id"] }],
   rls: {
     enabled: true,
@@ -14873,6 +14886,8 @@ export const META_SCIM_GROUP_CHILDREN: TableDefinition = {
  * it. When both kinds name one group, the `external_id` mapping decides. The role was one the
  * company served, not a platform authority, and held by the administrator when it was chosen; it is
  * checked again at each recalculation. The actor columns carry no reference (ADR-0335).
+ * `removing_since` is set while a removal too wide for one transaction is finished in batches
+ * (ADR-0602); a mapping carrying it grants nothing, and the last batch deletes the row.
  */
 export const META_SCIM_GROUP_ROLES: TableDefinition = {
   schema: "meta",
@@ -14907,6 +14922,8 @@ export const META_SCIM_GROUP_ROLES: TableDefinition = {
     },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    // Set while a wide removal is finished in batches (ADR-0602); the mapping grants nothing then.
+    { name: "removing_since", type: "TIMESTAMPTZ" },
   ],
   primaryKey: ["id"],
   uniqueConstraints: [
