@@ -75,6 +75,7 @@ import {
   type WriteGuard,
   type WriteMaskMode,
   bankLineMatchWired,
+  entityAggregatorFor,
   recruitingWired,
 } from "@crossengin/operate-runtime";
 
@@ -554,6 +555,11 @@ export interface ReportBuilderServerWiring {
   readonly store: SavedReportStorePort;
   /** Scheduled runs (ADR-0582): the routes that set a schedule, run it now and open a delivery. */
   readonly schedules?: ReportScheduleRoutesWiring;
+  /**
+   * `false` computes every report record by record, never in the database (ADR-0591,
+   * `--report-builder-in-memory`). Absent means the database path where it is certain.
+   */
+  readonly pushdown?: boolean;
 }
 
 /** What `--team-chat` hands each gateway (ADR-0566). */
@@ -1069,6 +1075,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
             store: options.reportBuilder.store,
             manifest: options.manifest,
             principalRoles: wiring.principalRoles,
+            ...(options.reportBuilder.pushdown !== undefined ? { pushdown: options.reportBuilder.pushdown } : {}),
             ...(options.now !== undefined ? { now: options.now } : {}),
           },
           () => reportFactsCell.value,
@@ -1235,6 +1242,9 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     dispatcher: agentFacts.dispatcher,
     redaction: gateway.redactionRegistry,
     recordQuery: gateway.recordQuery,
+    // The store this gateway serves from, so a tenant's own manifest and its own schema are what a
+    // database-computed report totals (ADR-0591).
+    aggregator: entityAggregatorFor(options.store, options.manifest),
   };
   if (options.tenantStatusGate !== undefined) {
     tenantStatusDeclaration = tenantStatusOpenApiDeclaration(

@@ -8,6 +8,8 @@ import {
   withoutNullFields,
   type ConditionalRemove,
   type ConditionalUpdate,
+  type EntityAggregateQuery,
+  type EntityAggregateResult,
   type EntityRecord,
   type ListPage,
   type ListQuery,
@@ -16,12 +18,14 @@ import {
   type UpdatePrecondition,
 } from "@crossengin/operate-runtime";
 
+import { buildAggregateSql, runAggregateSql, type AggregateFieldSqlAdapter } from "./aggregate-sql.js";
 import {
   buildListSql,
   columnUnavailable,
   guardedNumericCast,
   refusableSurfaces,
   sqlColumn,
+  type ColumnExpr,
   type ListSqlAdapter,
 } from "./list-sql.js";
 import { rawFoldCall } from "./search-function.js";
@@ -57,22 +61,18 @@ export async function listOp(
   return res.rows.map((r) => documentRecord(r.document));
 }
 
-export async function listPageOp(
-  tx: PgConnection,
-  table: string,
-  tenantId: string,
-  entity: string,
-  query: ListQuery,
-): Promise<ListPage> {
-  const params: unknown[] = [tenantId, entity];
+/**
+ * The JSONB store's list adapter, shared by the list page and the aggregate (ADR-0591) so a filter
+ * means one thing through either door.
+ */
+export function documentListAdapter(valueTypes: ListQuery["valueTypes"]): ListSqlAdapter {
   // `document ->> 'f'` is TEXT whichever way the JSON held the value, so a field the manifest
   // declares numeric is compared through a guarded cast rather than byte-wise — otherwise
   // `"100.00"` sorts before `"9.00"` and `"10"` before `"9"`, and the keyset cursor built from
   // that order skips and repeats rows. A field with no declared type (an admin query, a store
   // used without a manifest) keeps the text comparison it had.
-  const valueTypes = query.valueTypes;
   const valueTypeOf = (field: string): ListValueType => valueTypes?.get(field) ?? "text";
-  const adapter: ListSqlAdapter = {
+  return {
     // No trigram index exists on `meta.operate_entity_records` — it declares one btree on
     // `(tenant_id, entity)` and no GIN index of any kind — and `pg_trgm` is created nowhere for this
     // store, so the wrapper's per-row call would be pure cost: measured 170.1 ms -> 715.5 ms for a
@@ -123,6 +123,59 @@ export async function listPageOp(
     valueType: valueTypeOf,
     idExpr: "record_id",
   };
+}
+
+/**
+ * How the JSONB store reads a field for an aggregate (ADR-0591): the document's own text, a numeral
+ * and an instant through the same guarded casts the list orders by, so a malformed stored value is
+ * NULL — counted as unreadable — rather than an error that fails the whole report.
+ */
+export function documentAggregateFields(): AggregateFieldSqlAdapter {
+  const raw = (field: string): ColumnExpr =>
+    FIELD_RE.test(field) ? sqlColumn(`(document ->> '${field}')`) : columnUnavailable("unsafe_field_name");
+  const map = (field: string, f: (json: string) => string): ColumnExpr => {
+    const r = raw(field);
+    return r.kind === "sql" ? sqlColumn(f(r.sql)) : r;
+  };
+  return {
+    present: (field) => map(field, (j) => `(${j} IS NOT NULL AND ${j} <> '')`),
+    text: (field) => raw(field),
+    // The canonical `date` spelling is the document's text (ADR-0334); no cast, which would be
+    // `DateStyle`-dependent.
+    dateText: (field) => raw(field),
+    instant: (field) => map(field, (j) => `(${guardedTimestamptzCast(j)})`),
+    numeric: (field) => map(field, (j) => `(${guardedNumericCast(j)})`),
+  };
+}
+
+/** One aggregate over the tenant's documents of one entity, on a connection under its context. */
+export async function aggregateOp(
+  tx: PgConnection,
+  table: string,
+  tenantId: string,
+  entity: string,
+  query: EntityAggregateQuery,
+): Promise<EntityAggregateResult> {
+  const built = buildAggregateSql(
+    query,
+    documentListAdapter(query.valueTypes),
+    documentAggregateFields(),
+    table,
+    [`tenant_id = $1`, `entity = $2`],
+    [tenantId, entity],
+  );
+  return runAggregateSql(tx, query, built);
+}
+
+export async function listPageOp(
+  tx: PgConnection,
+  table: string,
+  tenantId: string,
+  entity: string,
+  query: ListQuery,
+): Promise<ListPage> {
+  const params: unknown[] = [tenantId, entity];
+  const adapter = documentListAdapter(query.valueTypes);
   const { where, orderBy, unserveable } = buildListSql(
     query,
     adapter,

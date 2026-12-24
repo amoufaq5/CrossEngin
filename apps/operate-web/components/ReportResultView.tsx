@@ -102,6 +102,11 @@ export function ReportResultView({ schema, result }: { readonly schema: UiSchema
           {tr("reportBuilder.scanIncomplete", { count: result.scan.recordsRead, ceiling: result.scan.ceiling })}
         </p>
       )}
+      {result.aggregation?.path === "database" && !result.aggregation.groupsComplete && (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
+          {tr("reportBuilder.groupsIncomplete", { count: result.aggregation.groupCount, ceiling: result.aggregation.groupCeiling })}
+        </p>
+      )}
       {result.truncated && (
         <p className="text-sm text-ink-muted">{tr("reportBuilder.truncated", { shown: result.rowsShown, total: result.rowsTotal })}</p>
       )}
@@ -202,7 +207,9 @@ export function ReportResultView({ schema, result }: { readonly schema: UiSchema
           )}
         </table>
       </div>
-      <p className="text-xs text-ink-faint">{tr("reportBuilder.readNote", { count: result.scan.recordsRead })}</p>
+      <p className="text-xs text-ink-faint">
+        {tr(result.aggregation?.path === "database" ? "reportBuilder.readInDatabase" : "reportBuilder.readNote", { count: result.scan.recordsRead })}
+      </p>
     </div>
   );
 }

@@ -28,6 +28,9 @@ import {
   type ConditionalRemove,
   type ConditionalUpdate,
   type DecimalSpec,
+  type EntityAggregateQuery,
+  type EntityAggregateResult,
+  type EntityAggregator,
   type EntityRecord,
   type EntityStore,
   type KeysetCursor,
@@ -49,10 +52,13 @@ import {
   nullDroppedSortComponents,
   refusableSurfaces,
   sqlColumn,
+  guardedNumericCast,
+  type ColumnExpr,
   type ListSqlAdapter,
 } from "./list-sql.js";
+import { buildAggregateSql, runAggregateSql, type AggregateFieldSqlAdapter } from "./aggregate-sql.js";
 import { ROW_LOCK_CLAUSE } from "./entity-ops.js";
-import { isDatetimeComparable } from "./temporal-sql.js";
+import { guardedTimestamptzCast, isDatetimeComparable } from "./temporal-sql.js";
 import {
   columnIndex,
   columnPlansForManifest,
@@ -461,7 +467,7 @@ export interface ColumnMappedEntityStoreOptions {
  * by SQL reference; encrypted columns are excluded from sort/filter (you can't
  * meaningfully order ciphertext).
  */
-export class ColumnMappedEntityStore implements TransactionalEntityStore {
+export class ColumnMappedEntityStore implements TransactionalEntityStore, EntityAggregator {
   private readonly conn: PgConnection;
   private readonly plans: ReadonlyMap<string, EntityTablePlan>;
   private readonly indexes: Map<string, ReadonlyMap<string, ColumnMapping>> = new Map();
@@ -832,19 +838,14 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
     return page.records;
   }
 
-  private async listPageOn(
-    tx: PgConnection,
-    tenantId: string,
-    entity: string,
-    query: ListQuery,
-  ): Promise<ListPage> {
-    const plan = this.planFor(entity);
-    const idx = this.indexFor(entity);
-    const qualified = qualifyTable(plan.schema, plan.table);
-    const params: unknown[] = [tenantId];
+  /**
+   * This store's list adapter, shared by the list page and the aggregate (ADR-0591) so a filter
+   * means one thing through either door.
+   */
+  private listAdapter(idx: ReadonlyMap<string, ColumnMapping>): ListSqlAdapter {
     // Compare on the native column type (typed cast); an unknown or encrypted
     // column is dropped from filter/sort (can't order ciphertext).
-    const adapter: ListSqlAdapter = {
+    return {
       columnExpr: (field) => {
         const m = idx.get(field);
         // Two different facts, and collapsing them to one `null` is what let both be dropped
@@ -884,6 +885,19 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
       // stores (ADR-0383). Declared rather than defaulted since ADR-0474.
       foldText: (sql) => searchFunctionCall(sql),
     };
+  }
+
+  private async listPageOn(
+    tx: PgConnection,
+    tenantId: string,
+    entity: string,
+    query: ListQuery,
+  ): Promise<ListPage> {
+    const plan = this.planFor(entity);
+    const idx = this.indexFor(entity);
+    const qualified = qualifyTable(plan.schema, plan.table);
+    const params: unknown[] = [tenantId];
+    const adapter = this.listAdapter(idx);
     const { where, orderBy, unserveable, searchNarrowedBy } = buildListSql(
       query,
       adapter,
@@ -948,6 +962,64 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore {
     return searchNarrowedBy.length > 0
       ? { records, nextCursor, searchNarrowedBy }
       : { records, nextCursor };
+  }
+
+  /**
+   * How this store reads a field for an aggregate (ADR-0591): the typed column itself. A column held
+   * as ciphertext (`encryptAtRest`) is answered `encrypted_at_rest` for every use, because
+   * `pgp_sym_encrypt` is non-deterministic — no group, sum or comparison over the stored bytes means
+   * anything — and the caller then reads the records, which this store decrypts.
+   */
+  private aggregateFields(idx: ReadonlyMap<string, ColumnMapping>): AggregateFieldSqlAdapter {
+    const column = (field: string): { readonly sql: string; readonly sqlType: string } | ColumnExpr => {
+      if (field === "id") return { sql: quoteIdent("id"), sqlType: "TEXT" };
+      const m = idx.get(field);
+      if (m === undefined) return columnUnavailable("not_a_column");
+      if (m.encryptAtRest) return columnUnavailable("encrypted_at_rest");
+      return { sql: quoteIdent(m.column), sqlType: m.sqlType.toUpperCase() };
+    };
+    const map = (field: string, f: (c: { readonly sql: string; readonly sqlType: string }) => string): ColumnExpr => {
+      const c = column(field);
+      return "kind" in c ? c : sqlColumn(f(c));
+    };
+    return {
+      // Only a text column can hold the empty string the record reader treats as absent; any other
+      // typed column is present exactly when it is not NULL, with no text rendering per row.
+      present: (field) =>
+        map(field, (c) =>
+          /^(TEXT|VARCHAR|CHARACTER|CHAR)\b/.test(c.sqlType)
+            ? `(${c.sql} IS NOT NULL AND ${c.sql} <> '')`
+            : `(${c.sql} IS NOT NULL)`,
+        ),
+      text: (field) => map(field, (c) => `${c.sql}::text`),
+      // `to_char`, not `::text`: a `DATE`'s text output follows the session's `DateStyle`.
+      dateText: (field) =>
+        map(field, (c) => (c.sqlType === "DATE" ? `to_char(${c.sql}, 'YYYY-MM-DD')` : `${c.sql}::text`)),
+      instant: (field) =>
+        map(field, (c) => (c.sqlType.startsWith("TIMESTAMP") ? c.sql : `(${guardedTimestamptzCast(`${c.sql}::text`)})`)),
+      numeric: (field) =>
+        map(field, (c) =>
+          /^(NUMERIC|INTEGER|BIGINT|SMALLINT)\b/.test(c.sqlType) ? `${c.sql}::numeric` : `(${guardedNumericCast(`${c.sql}::text`)})`,
+        ),
+    };
+  }
+
+  /**
+   * Groups and totals one entity's rows in one statement (ADR-0591), under the tenant's context and
+   * an explicit `tenant_id` predicate, exactly as a list page is read.
+   */
+  async aggregateRecords(tenantId: string, entity: string, query: EntityAggregateQuery): Promise<EntityAggregateResult> {
+    const plan = this.planFor(entity);
+    const idx = this.indexFor(entity);
+    const built = buildAggregateSql(
+      query,
+      this.listAdapter(idx),
+      this.aggregateFields(idx),
+      qualifyTable(plan.schema, plan.table),
+      [`${quoteIdent("tenant_id")} = $1`],
+      [tenantId],
+    );
+    return this.scoped(tenantId, (tx) => runAggregateSql(tx, query, built));
   }
 
   async listPage(tenantId: string, entity: string, query: ListQuery): Promise<ListPage> {

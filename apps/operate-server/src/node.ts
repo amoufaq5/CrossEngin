@@ -3665,6 +3665,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         .then(() => undefined);
     reportBuilder = {
       store: savedReports,
+      ...(options.reportBuilderInMemory ? { pushdown: false } : {}),
       schedules: {
         reports: savedReports,
         schedules: scheduleStore,
@@ -3684,7 +3685,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   }
   console.info(
     reportBuilder !== undefined
-      ? "[report-builder] saved reports mounted at /v1/report-builder: every run reads as its viewer, through the viewer's own entity grants and field redaction — so the [reports] comparison of fixed role lists does not apply to it — and totals money per currency"
+      ? "[report-builder] saved reports mounted at /v1/report-builder: every run reads as its viewer, through the viewer's own entity grants and field redaction — so the [reports] comparison of fixed role lists does not apply to it — and totals money per currency" +
+          (options.reportBuilderInMemory
+            ? "; every report is computed record by record (--report-builder-in-memory), at most 20,000 records each"
+            : "; grouped reports and totals are computed by the database where no record policy filters the list and no field is ciphertext at rest, and every answer says which path it took")
       : "[report-builder] not mounted (--report-builder): there is no report builder; the server-side reports above are the only reports",
   );
   if (reportBuilder !== undefined) {

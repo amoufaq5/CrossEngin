@@ -59,6 +59,8 @@ export const reportBuilder: TranslationOf<typeof en> = {
   "reportBuilder.op.ne": "لا يساوي",
   "reportBuilder.preview": "معاينة",
   "reportBuilder.readNote": "قُرئ بصلاحياتك أنت: {count} سجل.",
+  "reportBuilder.readInDatabase": "جمعت قاعدة البيانات الإجماليات بصلاحياتك أنت: {count} سجل.",
+  "reportBuilder.groupsIncomplete": "يضم هذا التقرير {count} مجموعة ويقرأ {ceiling} مجموعة على الأكثر؛ الصفوف المعروضة هي أول {ceiling} بترتيب المفاتيح، والإجماليات تشمل كل السجلات.",
   "reportBuilder.recordType": "السجلات",
   "reportBuilder.remove": "إزالة",
   "reportBuilder.rowLimit": "أقصى عدد للصفوف المعروضة",

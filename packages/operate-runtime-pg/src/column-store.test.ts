@@ -1,6 +1,7 @@
 import { PGP_SYM_ENCRYPT_OPTIONS, type PgConnection } from "@crossengin/kernel-pg";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import {
+  AggregateDeclined,
   encodeKeyset,
   ListRowUnreadable,
   ListSurfaceUnserveable,
@@ -2128,5 +2129,59 @@ describe("ColumnMappedEntityStore — a money column at a coarser scale than pla
     expect(err).toBeInstanceOf(NumericColumnsNarrowerThanPlanned);
     expect((err as NumericColumnsNarrowerThanPlanned).columns).toEqual(["tenant_app.widget.price (numeric(11,1) → NUMERIC(12, 2))"]);
     expect((err as Error).message).toContain("operate-server column-schema");
+  });
+});
+
+describe("ColumnMappedEntityStore — aggregateRecords (ADR-0591)", () => {
+  const base = { filters: [], groups: [], measures: [], currencyField: null, groupCeiling: 100 } as const;
+
+  it("totals typed columns under the tenant's context, scoped by tenant_id in the statement", async () => {
+    const cap = capturePg([{ parts: [{ c: null, n: 2, m: [["10.50", "3.00", "7.50", 2, 0]], b: [] }], group_count: 1 }]);
+    const result = await store(cap).aggregateRecords(TENANT, "Widget", {
+      ...base,
+      groups: [{ field: "status", kind: "text", bucket: null }],
+      measures: [{ field: "price", kind: "number", scale: 2 }],
+    });
+    const stmt = cap.calls.find((c) => c.sql.includes("WITH src AS MATERIALIZED"))!;
+    expect(stmt.sql).toContain('FROM "tenant_app"."widget"');
+    expect(stmt.sql).toContain('"tenant_id" = $1');
+    expect(stmt.params[0]).toBe(TENANT);
+    // A NUMERIC column is summed as itself, with no text round trip and no guard.
+    expect(stmt.sql).toMatch(/round\(\(?"price"::numeric\)?, 2\) AS m0v/);
+    expect(stmt.sql).not.toContain('"price"::text');
+    expect(cap.settings.some((s) => s.params.includes(TENANT))).toBe(true);
+    expect(result.groupCount).toBe(1);
+  });
+
+  it("declines a measure over an encrypted column by name rather than summing ciphertext", async () => {
+    const cap = capturePg();
+    const run = store(cap).aggregateRecords(TENANT, "Widget", {
+      ...base,
+      measures: [{ field: "mrn", kind: "number", scale: 0 }],
+    });
+    await expect(run).rejects.toBeInstanceOf(AggregateDeclined);
+    await expect(run).rejects.toMatchObject({ reason: "encrypted_at_rest", field: "mrn" });
+    expect(cap.calls.some((c) => c.sql.includes("WITH src"))).toBe(false);
+  });
+
+  it("declines a group on an encrypted column and a filter on one", async () => {
+    const cap = capturePg();
+    await expect(
+      store(cap).aggregateRecords(TENANT, "Widget", { ...base, groups: [{ field: "mrn", kind: "text", bucket: null }] }),
+    ).rejects.toMatchObject({ reason: "encrypted_at_rest", field: "mrn" });
+    await expect(
+      store(cap).aggregateRecords(TENANT, "Widget", {
+        ...base,
+        filters: [{ field: "mrn", op: "eq", value: "x" }],
+        measures: [{ field: "price", kind: "number", scale: 2 }],
+      }),
+    ).rejects.toMatchObject({ reason: "filter_not_expressible", field: "mrn" });
+  });
+
+  it("declines a field the entity has no column for", async () => {
+    const cap = capturePg();
+    await expect(
+      store(cap).aggregateRecords(TENANT, "Widget", { ...base, measures: [{ field: "ghost", kind: "number", scale: 0 }] }),
+    ).rejects.toMatchObject({ reason: "not_a_column", field: "ghost" });
   });
 });
