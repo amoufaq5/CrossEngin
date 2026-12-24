@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# The ERP and the pharma CRM on one VM: `docker compose` with both env files and all three compose
+# files, in the order that makes the overlay work (ADR-0614, deploy/ERP-AND-CRM.md).
+#
+#   cd deploy
+#   ./with-crm/compose config            # render the merged configuration; needs no daemon
+#   ./with-crm/compose up -d --build     # build and start everything
+#   ./with-crm/compose logs -f crm-api
+#
+# WITH_AI=0 leaves out docker-compose.ai.yml (no Ollama on this VM).
+#
+# It refuses to start while either env file is missing, or while either still assigns a value that
+# begins with REPLACE_WITH_ — the example files' placeholders — on an uncommented line, naming the
+# variables and never their values. `config` is exempt, so the example files can be rendered.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+deploy="$(dirname "$here")"
+
+# The two env files default to deploy/.env and deploy/with-crm/.env. CROSSENGIN_ENV_FILE and
+# CROSSENGIN_CRM_ENV_FILE override them, relative to the directory this was run from.
+absolute() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$PWD" "$1" ;; esac; }
+env_main="$(absolute "${CROSSENGIN_ENV_FILE:-$deploy/.env}")"
+env_crm="$(absolute "${CROSSENGIN_CRM_ENV_FILE:-$deploy/with-crm/.env}")"
+cd "$deploy"
+
+for f in "$env_main" "$env_crm"; do
+  if [ ! -f "$f" ]; then
+    echo "with-crm/compose: $f is missing. Copy the .env.example beside it and fill it in (deploy/ERP-AND-CRM.md)." >&2
+    exit 2
+  fi
+done
+
+if [ "${1:-}" != "config" ]; then
+  unreplaced="$(grep -hE '^[A-Za-z_][A-Za-z0-9_]*=REPLACE_WITH_' "$env_main" "$env_crm" | cut -d= -f1 | sort -u | tr '\n' ' ' || true)"
+  if [ -n "$unreplaced" ]; then
+    echo "with-crm/compose: still the example placeholder, replace before starting: $unreplaced" >&2
+    exit 2
+  fi
+fi
+
+files=(-f docker-compose.yml)
+if [ "${WITH_AI:-1}" != "0" ]; then
+  files+=(-f docker-compose.ai.yml)
+fi
+files+=(-f with-crm/docker-compose.crm.yml)
+
+exec docker compose --env-file "$env_main" --env-file "$env_crm" "${files[@]}" "$@"

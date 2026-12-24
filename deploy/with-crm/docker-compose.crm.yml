@@ -1,0 +1,175 @@
+# Overlay: the pharma CRM beside the ERP on ONE VM — one Postgres, one Caddy (ADR-0614).
+#
+# Run it through the wrapper, which passes both env files and all three compose files in order:
+#
+#   cd deploy && ./with-crm/compose up -d --build
+#
+# which is
+#
+#   docker compose --env-file .env --env-file with-crm/.env \
+#     -f docker-compose.yml -f docker-compose.ai.yml -f with-crm/docker-compose.crm.yml up -d --build
+#
+# Every relative path below is relative to deploy/, the directory of the FIRST compose file: that is
+# how Compose resolves paths in an overlay. The guide is deploy/ERP-AND-CRM.md.
+#
+# WHAT THIS FILE DECIDES
+#
+#   1. One database. The CRM's schema lives in the ERP's database (CRM ADR-0001 option b), so there is
+#      no second `db`: the CRM services reach the ERP's `db` service by name. The CRM's own migrate
+#      refuses to run when no ERP is in the database, so it waits for the ERP's whole one-shot chain:
+#      extensions -> migrate -> app-role -> column-schema -> eraser-role -> document-indexes.
+#   2. Two runtime identities that never mix. The ERP API runs as POSTGRES_APP_USER
+#      (`crossengin_app`); the CRM API and scheduler run as `crm_app`, which the CRM's own migrate
+#      creates NOSUPERUSER NOBYPASSRLS and owning only `crm.*`. Only the two migrate steps use
+#      POSTGRES_USER, the database owner.
+#   3. One edge. The ERP's Caddy serves the CRM too: with-crm/Caddyfile imports deploy/Caddyfile
+#      unchanged and adds the CRM's site, which keeps the CRM's one-origin rule — the field app and its
+#      /v1 API on the same host, so the web app needs no CORS.
+#   4. The CRM is built from its own checkout, never copied into this repository: CRM_REPO is the
+#      absolute path of that checkout, and its own deploy/docker-compose.yml supplies each service's
+#      environment through `extends`, so nothing the CRM adds to its services has to be copied here.
+#
+# NO SECRET IS ON A COMMAND LINE. Every credential below is an environment interpolation; a `command:`
+# here names a script and never a value, because argv is readable by anyone who can run `ps`.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  # The CRM's migrations, as the database owner: its first file does CREATE ROLE crm_app and
+  # CREATE EXTENSION, which crm_app must never be able to do. The runner switches to crm_app itself
+  # for the application migrations, so the tables come out owned by crm_app. Idempotent; runs on
+  # every `up`.
+  crm-migrate:
+    extends:
+      file: ${CRM_REPO:?set CRM_REPO in with-crm/.env to the absolute path of the CRM checkout}/deploy/docker-compose.yml
+      service: migrate
+    # !override and not a merge: the CRM's own file names its `db` and nothing else, and here the
+    # whole ERP chain has to have finished, because the CRM refuses a database with no ERP in it.
+    depends_on: !override
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      app-role:
+        condition: service_completed_successfully
+      column-schema:
+        condition: service_completed_successfully
+      eraser-role:
+        condition: service_completed_successfully
+      document-indexes:
+        condition: service_completed_successfully
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      CRM_APP_PASSWORD: ${CRM_APP_PASSWORD:?set CRM_APP_PASSWORD in with-crm/.env}
+    # The CRM refuses its example placeholders for the session key and the pepper itself, and its
+    # runner would accept one as crm_app's password, so that one is refused here before it is set.
+    # `$$` is Compose's escape: the shell in the container expands the variable, so the argv carries
+    # its name and never its value.
+    command:
+      - sh
+      - -c
+      - >-
+        case "$$CRM_APP_PASSWORD" in ''|REPLACE_WITH*)
+        echo "[crm-migrate] CRM_APP_PASSWORD is empty or still the example placeholder; generate one with: openssl rand -hex 24" >&2;
+        exit 1;; esac;
+        exec node packages/db/dist/bin/migrate.js
+    logging: *logging
+    restart: "no"
+
+  # The CRM API, behind Caddy at https://<CRM_DOMAIN>/v1. Never published: `expose` only, from the
+  # CRM's file, because it trusts the Authorization header and nothing else.
+  crm-api:
+    extends:
+      file: ${CRM_REPO:?set CRM_REPO in with-crm/.env to the absolute path of the CRM checkout}/deploy/docker-compose.yml
+      service: api
+    depends_on: !override
+      crm-migrate:
+        condition: service_completed_successfully
+    environment:
+      # Restated here although the CRM's file hardcodes it, so this repository's fence can see it:
+      # the runtime must be crm_app. As the owner every row-level policy in crm.* would be inert,
+      # and the CRM's /healthz answers 503 (so Caddy never routes to it) rather than serve that way.
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: crm_app
+      PGPASSWORD: ${CRM_APP_PASSWORD:?set CRM_APP_PASSWORD in with-crm/.env}
+      # The CRM's own origin, for the password-reset link, single sign-on callbacks and passkeys.
+      CRM_PUBLIC_URL: ${CRM_PUBLIC_URL:-https://${CRM_DOMAIN}}
+      CRM_WEBAUTHN_RP_ID: ${CRM_WEBAUTHN_RP_ID:-${CRM_DOMAIN}}
+      CRM_WEBAUTHN_ORIGINS: ${CRM_WEBAUTHN_ORIGINS:-https://${CRM_DOMAIN}}
+    mem_limit: ${CRM_API_MEMORY_LIMIT:-512m}
+    logging: *logging
+    restart: unless-stopped
+
+  # The CRM's scheduler: the only CRM process holding an ERP credential (the agent keys) and the only
+  # one that calls the ERP, over the compose network. It reaches the ERP API by its service name, so
+  # nothing is published for it and the call never leaves the VM.
+  crm-scheduler:
+    extends:
+      file: ${CRM_REPO:?set CRM_REPO in with-crm/.env to the absolute path of the CRM checkout}/deploy/docker-compose.yml
+      service: scheduler
+    depends_on: !override
+      crm-migrate:
+        condition: service_completed_successfully
+      api:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: crm_app
+      PGPASSWORD: ${CRM_APP_PASSWORD:?set CRM_APP_PASSWORD in with-crm/.env}
+      ERP_BASE_URL: ${ERP_BASE_URL:-http://api:8787}
+      NODE_ENV: production
+    volumes:
+      # Replaces the CRM file's mount at the same target, whose relative path would resolve inside
+      # the CRM checkout. The ERP agent keys live here, read-only, for this service alone; the file
+      # must be readable by uid 10001, the user the CRM image runs as (deploy/ERP-AND-CRM.md).
+      - ${CRM_SECRETS_DIR:-./with-crm/secrets}:/run/secrets:ro
+    mem_limit: ${CRM_SCHEDULER_MEMORY_LIMIT:-512m}
+    logging: *logging
+    restart: unless-stopped
+
+  # One-shot: copies the CRM field app's built files into a volume the ERP's Caddy serves. Built
+  # from the CRM's own Dockerfile (its `web` target, Caddy plus the bundle) so the files a browser
+  # downloads are the ones built from the same checkout as the API they call. Re-copied on every
+  # `up`, so an upgrade never serves a stale bundle beside a new API.
+  crm-web-files:
+    build:
+      context: ${CRM_REPO:?set CRM_REPO in with-crm/.env to the absolute path of the CRM checkout}
+      dockerfile: deploy/Dockerfile
+      target: web
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["find /out -mindepth 1 -delete && cp -a /srv/. /out/ && test -f /out/index.html"]
+    volumes:
+      - crm-web:/out
+    logging: *logging
+    restart: "no"
+
+  # The ERP's Caddy, now serving the CRM as well. The import keeps deploy/Caddyfile the one source
+  # for the ERP's sites: this overlay mounts it under another name and puts its own file, which
+  # imports it, where Caddy reads.
+  #
+  # Deliberately NO depends_on on the CRM: one Caddy serves both systems, so gating it on the CRM API
+  # would let a CRM problem take the ERP's public sites down. The CRM's rule that a misconfigured API
+  # never takes traffic is kept instead by an active health check in with-crm/Caddyfile, which
+  # answers 503 for the CRM's paths while its /healthz is not 200.
+  caddy:
+    environment:
+      CRM_DOMAIN: ${CRM_DOMAIN:?set CRM_DOMAIN in with-crm/.env, e.g. crm.example.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/erp.Caddyfile:ro
+      - ./with-crm/Caddyfile:/etc/caddy/Caddyfile:ro
+      - crm-web:/srv/crm:ro
+
+volumes:
+  crm-web:

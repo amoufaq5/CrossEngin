@@ -8,7 +8,39 @@
 # The admin/operator web UI.
 {$DOMAIN} {
 	encode zstd gzip
-	reverse_proxy web:3000
+
+	# Digital Asset Links for an Android Trusted Web Activity wrapping this console (ADR-0614,
+	# deploy/ERP-AND-CRM.md "A Play Store listing"). Off until both variables are set, and off
+	# when either does not have its expected shape: an Android package name, and the colon-
+	# separated SHA-256 fingerprint of the key Google Play signs the app with (Play Console ->
+	# App integrity). A malformed value answers 404 rather than serving JSON Android cannot use.
+	# `{env.…}` is read at request time from this container's environment, so changing it needs
+	# a container restart and no edit here. The second fingerprint is optional (an upload key or
+	# a debug key, for an APK installed outside Play); set and malformed, it too answers 404
+	# rather than being dropped in silence. Fingerprints are upper-case hex, as Play shows them.
+	@twa_assetlinks_two {
+		path /.well-known/assetlinks.json
+		expression `{env.TWA_PACKAGE_NAME}.matches("^[a-zA-Z][a-zA-Z0-9_]*([.][a-zA-Z][a-zA-Z0-9_]*)+$") && {env.TWA_SHA256_CERT_FINGERPRINT}.matches("^([0-9A-F]{2}:){31}[0-9A-F]{2}$") && {env.TWA_SHA256_CERT_FINGERPRINT_2}.matches("^([0-9A-F]{2}:){31}[0-9A-F]{2}$")`
+	}
+	@twa_assetlinks_one {
+		path /.well-known/assetlinks.json
+		expression `{env.TWA_PACKAGE_NAME}.matches("^[a-zA-Z][a-zA-Z0-9_]*([.][a-zA-Z][a-zA-Z0-9_]*)+$") && {env.TWA_SHA256_CERT_FINGERPRINT}.matches("^([0-9A-F]{2}:){31}[0-9A-F]{2}$") && {env.TWA_SHA256_CERT_FINGERPRINT_2} == ""`
+	}
+	handle @twa_assetlinks_two {
+		header Content-Type application/json
+		respond `[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"{env.TWA_PACKAGE_NAME}","sha256_cert_fingerprints":["{env.TWA_SHA256_CERT_FINGERPRINT}","{env.TWA_SHA256_CERT_FINGERPRINT_2}"]}}]` 200
+	}
+	handle @twa_assetlinks_one {
+		header Content-Type application/json
+		respond `[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"{env.TWA_PACKAGE_NAME}","sha256_cert_fingerprints":["{env.TWA_SHA256_CERT_FINGERPRINT}"]}}]` 200
+	}
+	handle /.well-known/assetlinks.json {
+		respond 404
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
 }
 
 # The API upstream, shared by the API's own domain and the optional legacy alias below, so the
