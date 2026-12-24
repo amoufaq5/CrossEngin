@@ -1,10 +1,10 @@
 # ADR index
 
-584 records. Generated from the ADR files themselves — regenerate rather than
+591 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 505  **Proposed:** 79
+- **Accepted:** 512  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -596,3 +596,10 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0588](0588-off-host-backup-copy-and-migration-upgrade-test.md) | An off-host copy of every backup, and a migration upgrade test | — | Accepted | 2026-12-23 |
 | [0589](0589-saml-security-review.md) | An independent security review of SAML sign-in and logout | — | Accepted | 2026-12-23 |
 | [0590](0590-oidc-sign-in-confers-tenant-authority-only.md) | An OIDC sign-in confers tenant authority only | — | Accepted | 2026-12-23 |
+| [0591](0591-saved-reports-total-in-the-database.md) | Saved reports total in the database | — | Accepted | 2026-12-24 |
+| [0592](0592-scim-nested-groups.md) | SCIM groups inside groups | — | Accepted | 2026-12-24 |
+| [0593](0593-the-marketplace-checks-a-pack-against-the-companys-real-facts.md) | The marketplace checks a pack against the company's real facts | — | Accepted | 2026-12-24 |
+| [0594](0594-bank-ledger-against-statement-and-opening-stock.md) | A bank account's ledger balance is compared with its statement, and stock on hand gets an opening value | — | Accepted | 2026-12-24 |
+| [0595](0595-subject-access-request-with-a-deadline.md) | A data subject's access request is a tracked request with a deadline | — | Accepted | 2026-12-24 |
+| [0596](0596-streamed-backup-copy-and-full-upgrade-seed.md) | The off-host copy streams, and the upgrade test seeds every table it can | — | Accepted | 2026-12-24 |
+| [0597](0597-prometheus-metrics-on-a-separate-listener.md) | The API exposes Prometheus metrics on a separate listener | — | Accepted | 2026-12-24 |

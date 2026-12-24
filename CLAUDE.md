@@ -22,7 +22,7 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**91 packages + 3 apps, 178 meta-schema tables, 33,229 tests**, all green, no
+**91 packages + 3 apps, 179 meta-schema tables, 33,562 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
 sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (92 of the 93
@@ -13365,7 +13365,12 @@ third clause is not a flourish.
    key and is now ambiguous. ADR-0360's decision to report rather than refuse still stands, because
    the remedy is a data migration no operator owns; what was wrong is one sentence, in the direction
    that understates.
-8. **`compliancePacks` is a counted string — and a fifth measurement (2026-10-20) makes the
+8. **Closed by ADR-0593**: every marketplace compatibility fact now has a source (compliance packs from
+   the company's served manifest, plan tier from a trialing subscription, platform version from
+   `--marketplace-platform-version`, dedicated tenancy from `--marketplace-tenancy`), and a pack
+   constraining a fact the deployment does not know is refused `compatibility_fact_unknown`, never
+   admitted on a guess. The entry below is history.
+   **`compliancePacks` is a counted string — and a fifth measurement (2026-10-20) makes the
    deliverable bigger again, so the "one-line fix" named in (d) is withdrawn.** Re-derived against
    the committed tree while scoping it: `resolveCompliancePacks` has **zero** callers outside its
    own test, `@crossengin/compliance` has **zero** importers, there are **four** pack definitions on
@@ -13843,7 +13848,9 @@ three make the rest honest, cheap or verifiable.
    and will not be re-run by CI, which is exactly the shape this item describes.
 4. ~~**GDPR Article 15 access and Article 20 portability have no code path at all**~~ — **closed by
    ADR-0488**: fields carry `dataSubject: true` and `--subject-access-role` serves a controller-side
-   export, recorded with a keyed digest of the identifier; the original entry follows.
+   export, recorded with a keyed digest of the identifier; since ADR-0595 a request is a tracked
+   handle with a server-computed Article 12(3) deadline, four-eyes verification, one extension and an
+   hourly sweep. Per-subject erasure is still unbuilt. The original entry follows.
    **GDPR Article 15 access and Article 20 portability had no code path at all**, against fifteen
    increments of Article 17. `@crossengin/data-lineage` has zero importers, its six tables are
    declared `unbuilt_subsystem`, there is no SAR route, store, scheduler or flag, and
@@ -14030,7 +14037,7 @@ three make the rest honest, cheap or verifiable.
 9. **OIDC is served since ADR-0490** (authorization code + PKCE, per-tenant providers, exchanged for
    this deployment's own session; no just-in-time provisioning). **SAML sign-in (ADR-0576) and SCIM
    provisioning (ADR-0575) are served since, SCIM groups since ADR-0580 and SAML encrypted assertions
-   and Single Logout since ADR-0581**;
+   and Single Logout since ADR-0581, nested SCIM groups since ADR-0592**;
    the entry below predates that. **SAML, OIDC and SCIM are contracts-only**: `@crossengin/sso` has zero importers, no runtime or
    pg sibling, five tables declared `unbuilt_subsystem`, and the gateway's auth schemes do not
    include `saml` or `oidc`, so there is no pipeline position for one. Normally a procurement gate.
@@ -15981,7 +15988,7 @@ their ADR's open questions; the live findings that cut across slices are listed 
   498 recorded suppressions), `pnpm audit` in CI, a multi-stage non-root Node 22 image (1.41 GB →
   644 MB, uid 1000, no dev tooling), a backup service that test-restores every dump and fails its
   healthcheck on a failed run, and a compose smoke job. Open: zod 4 / vitest 4 migration, no off-host
-  backup copy, no metrics or tracing.
+  backup copy (since ADR-0588/ADR-0596), no metrics (since ADR-0597) or tracing.
 
 **Live findings across the slices, as the high batch left them**: the job worker claimed nothing as
 `crossengin_app`, and **`--store pg-columns` could not boot as `crossengin_app`** (`CREATE SCHEMA IF NOT
@@ -17582,7 +17589,51 @@ to a non-owner; the message-sender settings read, a domain claim refused
 395 paths. Not verified here: `--file-routes` (no bucket), the backup image, and any real identity
 provider, SES or Twilio account. Open (in the ADRs): report SQL pushdown, SCIM group nesting, an
 encrypted copy written to disk before an off-host upload, and the migration test seeding only five
-tables.
+tables. All four were closed by the next batch (ADR-0591, ADR-0592, ADR-0596).
+
+**The last buildable ERP and CRM items: seven ERP slices and three CRM slices (ERP ADR-0591 – ADR-0597,
+CRM ADR-0022 – ADR-0024).** Built in parallel worktrees from `02448069` and merged by hand.
+
+- **ADR-0591, report totals in the database.** Grouped and totals reports are computed in Postgres on
+  both stores (`EntityAggregator`, `aggregate-sql.ts`), per currency, exact numeric, filters through
+  `buildListSql`. The record path is the fallback (detail reports, an ABAC list obligation, encrypted
+  columns, unservable filters, time-of-day groups, `--report-builder-in-memory`), and every answer
+  carries `aggregation` naming the path. At most 20,000 groups, with honest truncation.
+- **ADR-0592, SCIM groups inside groups.** `meta.scim_group_children` (179th table); a person inherits
+  every ancestor group's mapped role; cycles, depth past 8 and over-wide expansion are refused by name;
+  every change takes the company's SCIM connection row lock and recomputes in its own transaction.
+- **ADR-0593, marketplace facts.** See register P2.8.
+- **ADR-0594, bank ledger against statement, and opening stock.** CAMT/MT940 balances are stored
+  (`BankStatementBalance`); `GET /v1/bank-statements/ledger-reconciliation` compares a statement's closing
+  balance with the bank account's ledger and explains the difference. `InventoryOpeningBalance` posts
+  Dr inventory / Cr opening balance equity (starter chart 3900, chart `2026-12-3`) once per item and
+  warehouse, through admin routes under `/v1/inventory/opening-balances`.
+- **ADR-0595, subject access requests.** See register P1.4. The `data-lineage` contract's deadline was
+  30 days; it is one calendar month now, extendable once by two more.
+- **ADR-0596, streamed off-host backup and a full upgrade seed.** The encrypted copy streams through a
+  multipart upload with one part buffered in a tmpfs (`BACKUP_S3_BUFFER_DIR`); the upgrade test seeds
+  every catalogued table (171 of 171 on the base). That found ADR-0581's two SAML table CHECKs left
+  unapplied on a deployment that had configured SAML before it; `deploy/README.md` has the SQL.
+- **ADR-0597, Prometheus metrics** behind `--metrics-port`, on a separate loopback listener, with
+  operation labels drawn only from the boot registry and no tenant data.
+- **CRM**: doctor specialties, an expense contact picker and offline place fixes (0022); an absence
+  calendar, two-person policy loosening, adjustments in the reconciliation and conversion through a third
+  currency (0023); the recaptured ERP API baseline, canonical collection names, numeric filters, native
+  `.xlsx` disclosure export and a disclosure deadline reminder (0024).
+
+**Verified after the merge**: the full sweep green (build, typecheck and **33,562** tests across 93
+members); the first sweep stopped at the build because the merged `data-lineage` dependency needed a
+`pnpm install`. Live on PG 16 in compose order (`crossengin apply`, re-plan empty; app role, eraser role,
+`document-indexes` 71 of 71), the API as `crossengin_app` with the shipped compose command plus `--scim`,
+`--subject-access-role` and `--metrics-port`, 27 of 27 checks, run twice: a nested SCIM group inherits its
+parent's role, a cycle is refused and GET serves the member as `type: Group`; a grouped report answers
+`aggregation.path: database` and a detail report stays in memory; a subject access request submitted,
+self-verify refused, verified by another person, extended once (a second refused), fulfilled with the
+export digest, an api-key refused; the starter chart, the opening-stock plan (a viewer refused) and the
+ledger reconciliation route; the metrics listener counting requests with no tenant data and not on the
+API port. The CRM's combined branch: typecheck clean, 4,206 of 4,208 tests (the two SMTP timeouts). Not
+verified here: the marketplace and bank flows end to end (each slice verified them live), real S3, and
+Docker.
 
 ### Demoted, with the measurement that demoted them
 
@@ -17607,7 +17658,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 584 records; 505 Accepted, 79 Proposed (the
+title or status change cannot drift. 591 records; 512 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 
