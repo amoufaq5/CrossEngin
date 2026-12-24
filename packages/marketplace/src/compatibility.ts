@@ -124,7 +124,14 @@ export const PLAN_TIER_RANK: Readonly<Record<PlanTier, number>> = Object.freeze(
 
 export interface CompatibilityResult {
   readonly compatible: boolean;
+  /** Every reason the pack does not install: `definite` first, then one per `undetermined` fact. */
   readonly reasons: readonly string[];
+  /**
+   * The reasons decided from a fact this deployment knows. A definite refusal outranks an unknown
+   * fact: supplying the missing fact cannot make the pack install, so naming it as the remedy would
+   * send an operator to a change that does not help.
+   */
+  readonly definite: readonly string[];
   /** Facts the pack constrains and the deployment could not supply; each is also a reason. */
   readonly undetermined: readonly TenantFact[];
 }
@@ -154,10 +161,7 @@ export function checkCompatibility(
   const undetermined: TenantFact[] = [];
   const constrained = constrainedFacts(compat);
   for (const fact of TENANT_FACTS) {
-    if (context[fact] === null && constrained.has(fact)) {
-      undetermined.push(fact);
-      reasons.push(`the pack constrains ${fact}, which this deployment does not know for the tenant`);
-    }
+    if (context[fact] === null && constrained.has(fact)) undetermined.push(fact);
   }
   const { platformVersion, region, planTier, compliancePacks, isDedicatedTenant } = context;
   if (platformVersion !== null) {
@@ -201,11 +205,52 @@ export function checkCompatibility(
   if (compat.requiresDedicatedTenant && isDedicatedTenant === false) {
     reasons.push("pack requires a dedicated tenant (single-tenant deployment)");
   }
-  return {
-    compatible: reasons.length === 0,
-    reasons,
-    undetermined,
-  };
+  return compatibilityResult(reasons, undetermined);
+}
+
+function compatibilityResult(definite: readonly string[], undetermined: readonly TenantFact[]): CompatibilityResult {
+  const reasons = [
+    ...definite,
+    ...undetermined.map((fact) => `the pack constrains ${fact}, which this deployment does not know for the tenant`),
+  ];
+  return { compatible: reasons.length === 0, reasons, definite, undetermined };
+}
+
+/**
+ * The whole install-time compatibility question: the catalog entry's envelope **and** the platform
+ * range the pack's own signed manifest declares. The two are separate declarations of overlapping
+ * facts — the envelope is the catalog's, the manifest's range is the publisher's and is inside the
+ * signed release — so a pack whose manifest says it needs platform 2.0 is not admitted on 1.4 because
+ * the catalog entry happened to say 1.0. An unknown platform version refuses when **either** constrains it.
+ */
+export function checkPackCompatibility(
+  manifest: PackManifest,
+  compat: PackCompatibility,
+  context: TenantContext,
+): CompatibilityResult {
+  const envelope = checkCompatibility(compat, context);
+  const definite = [...envelope.definite];
+  const undetermined = [...envelope.undetermined];
+  const manifestConstrains =
+    compareSemver(manifest.minPlatformVersion, "0.0.0") > 0 || manifest.maxPlatformVersion !== undefined;
+  if (manifestConstrains) {
+    if (context.platformVersion === null) {
+      if (!undetermined.includes("platformVersion")) {
+        // Kept in TENANT_FACTS order, so the list reads the same whichever declaration constrained it.
+        undetermined.push("platformVersion");
+        undetermined.sort((a, b) => TENANT_FACTS.indexOf(a) - TENANT_FACTS.indexOf(b));
+      }
+    } else if (!packMatchesPlatform(manifest, context.platformVersion)) {
+      const range =
+        manifest.maxPlatformVersion !== undefined
+          ? `${manifest.minPlatformVersion} to ${manifest.maxPlatformVersion}`
+          : `${manifest.minPlatformVersion} or later`;
+      definite.push(
+        `platform version ${context.platformVersion} is outside the pack manifest's declared range (${range})`,
+      );
+    }
+  }
+  return compatibilityResult(definite, undetermined);
 }
 
 export function packMatchesPlatform(

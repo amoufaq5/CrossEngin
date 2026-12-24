@@ -24,6 +24,7 @@ import {
   type MarketplaceAdminContext,
   type PackCatalogEntry,
 } from "./marketplace-admin.js";
+import { MARKETPLACE_FACT_REMEDIES } from "./marketplace-tenant-context.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const ADMIN = "00000000-0000-4000-8000-0000000000aa";
@@ -331,7 +332,26 @@ describe("buildPackInstallHandler", () => {
     const ctx = makeCtx([euBlocked], async () => ({ ...KNOWN, region: null }));
     const out = await buildPackInstallHandler(ctx)(input("erp_admin", { packId: "com.crossengin.example", version: "1.0.0" }));
     expect(out.status).toBe(409);
+    // Refused by name, with the fact and what would make it known (ADR-0593).
+    expect(bodyOf(out).reason).toBe("compatibility_fact_unknown");
+    expect(bodyOf(out).unknownFacts).toEqual([{ fact: "region", remedy: MARKETPLACE_FACT_REMEDIES.region }]);
+  });
+
+  it("answers incompatible with no unknownFacts when a known fact refuses beside an unknown one", async () => {
+    const entry = {
+      ...catalogEntry(),
+      compatibility: {
+        minPlatformVersion: "1.0.0",
+        allowedRegions: [],
+        blockedRegions: ["eu-central" as const],
+        requiredCompliancePacks: [],
+        requiresDedicatedTenant: true,
+      },
+    };
+    const ctx = makeCtx([entry], async () => ({ ...KNOWN, region: "eu-central", isDedicatedTenant: null }));
+    const out = await buildPackInstallHandler(ctx)(input("erp_admin", { packId: "com.crossengin.example", version: "1.0.0" }));
     expect(bodyOf(out).reason).toBe("incompatible");
+    expect(bodyOf(out).unknownFacts).toBeUndefined();
   });
 });
 

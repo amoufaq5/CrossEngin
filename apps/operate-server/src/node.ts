@@ -621,7 +621,11 @@ import {
   surveyPackCatalog,
   formatPackCatalogSurvey,
 } from "./marketplace-admin.js";
-import { buildMarketplaceTenantContext, formatMarketplaceTenantFacts } from "./marketplace-tenant-context.js";
+import {
+  MARKETPLACE_LIVE_TENANT_STATUSES,
+  buildMarketplaceTenantContext,
+  formatMarketplaceTenantFacts,
+} from "./marketplace-tenant-context.js";
 import { buildMarketplaceAuthoringRoutes } from "./marketplace-authoring.js";
 import { PreAuthLimiter, formatPreAuthLimit, preAuthLimitedResponse } from "./pre-auth-limit.js";
 import {
@@ -2935,8 +2939,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // Marketplace admin: the /v1/admin/packs routes install/list/uninstall catalog packs per tenant via
   // the persistent install engine. Enabled by --pack-catalog over a pg store (needs the conn for the
   // installation store). Packs are verified against the --pack-publisher-key registry (the CLI refuses
-  // a marketplace surface with none), and the tenant's facts are resolved per install: a fact this
-  // deployment has no source for is `null`, which refuses only a pack that constrains it.
+  // a marketplace surface with none), and the tenant's facts are resolved per install from their
+  // sources (ADR-0593): a fact this deployment does not know is `null`, which refuses a pack that
+  // constrains it by name (`compatibility_fact_unknown`) and never admits it on a guess.
   const extraRouteList: ExtraGatewayRoute[] = [];
   // GET /v1/meta/billing — the company's modules, bands and AI use (ADR-0525).
   if (moduleBilling !== null) extraRouteList.push(moduleBilling.summaryRoute);
@@ -2948,6 +2953,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       platformVersion: options.marketplacePlatformVersion,
       deploymentRegion: deploymentRegion.success ? deploymentRegion.data : null,
     };
+    const liveTenants = new PostgresTenantSource(conn, { ...schemaOpt, statuses: MARKETPLACE_LIVE_TENANT_STATUSES });
     // Said whenever the marketplace mounts (ADR-0586): the install grant is `--pack-admin-role`,
     // and like the settings grant it had no boot line, so the first signal of who holds it was a 403.
     const packGrant = formatPackAdminGrant({ packAdminRoles: options.packAdminRoles, manifestRoleNames });
@@ -2955,7 +2961,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     else console.info(packGrant.message);
     console.log(
       formatMarketplaceTenantFacts(
-        { ...tenantFacts, residencyConfigured: options.residencyFile !== null || options.residencyStore },
+        {
+          ...tenantFacts,
+          residencyConfigured: options.residencyFile !== null || options.residencyStore,
+          moduleBilling: moduleBilling !== null,
+          tenancy: options.marketplaceTenancy,
+        },
         manifest.meta.compliancePacks ?? [],
       ),
     );
@@ -2975,7 +2986,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         adminRoles: new Set(options.packAdminRoles),
         // `residencyDirectory` is assigned further down this function and read here only per request,
         // after boot has finished, so the closure always sees the built directory.
-        tenantContext: buildMarketplaceTenantContext({ ...tenantFacts, residency: () => residencyDirectory }),
+        // `tenantServing` is built further down too and, like `residencyDirectory`, read only per
+        // request: the compliance packs are the company's served manifest's, never the boot pack's,
+        // so a company with an industry pack or its own design is checked against what it is served.
+        tenantContext: buildMarketplaceTenantContext({
+          ...tenantFacts,
+          residency: () => residencyDirectory,
+          servedManifest: (tenantId) => tenantServing.effectiveManifestFor(tenantId),
+          entitlement: moduleBilling !== null ? (tenantId) => moduleBilling.snapshots.resolve(tenantId) : null,
+          tenancy: options.marketplaceTenancy,
+          liveTenantIds: () => liveTenants.activeTenantIds(),
+        }),
       }),
     );
   }

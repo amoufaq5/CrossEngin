@@ -5,6 +5,7 @@ import {
   PLAN_TIER_RANK,
   PackCompatibilitySchema,
   checkCompatibility,
+  checkPackCompatibility,
   packMatchesPlatform,
   type PackCompatibility,
   type TenantContext,
@@ -231,7 +232,7 @@ describe("checkCompatibility over unknown facts", () => {
 
   it("admits a pack that constrains nothing the deployment does not know", () => {
     const r = checkCompatibility(unconstrained, unknown);
-    expect(r).toEqual({ compatible: true, reasons: [], undetermined: [] });
+    expect(r).toEqual({ compatible: true, reasons: [], definite: [], undetermined: [] });
   });
 
   it("refuses a region-blocking pack when the tenant's region is unknown, rather than guessing one", () => {
@@ -317,5 +318,153 @@ describe("packMatchesPlatform", () => {
     expect(
       packMatchesPlatform({ ...minOnly, maxPlatformVersion: "1.5.0" }, "2.0.0"),
     ).toBe(false);
+  });
+});
+
+/**
+ * Each fact's two arms against `checkCompatibility`: known (the pack's constraint is decided, either
+ * way) and unknown (refused by name, never admitted). The deployment-side sources live in
+ * operate-server; this is the contract they feed.
+ */
+describe("each tenant fact, known and unknown (ADR-0593)", () => {
+  const known: TenantContext = {
+    platformVersion: "1.4.0",
+    region: "eu-central",
+    planTier: "trial",
+    compliancePacks: ["hipaa"],
+    isDedicatedTenant: false,
+  };
+  const envelopes: Readonly<Record<string, { compat: PackCompatibility; admits: TenantContext; refuses: TenantContext; fact: string }>> = {
+    platformVersion: {
+      compat: PackCompatibilitySchema.parse({ minPlatformVersion: "1.2.0" }),
+      admits: known,
+      refuses: { ...known, platformVersion: "1.1.0" },
+      fact: "platformVersion",
+    },
+    planTier: {
+      compat: PackCompatibilitySchema.parse({ minPlatformVersion: "0.0.0", requiredPlanTier: "base" }),
+      admits: { ...known, planTier: "enterprise" },
+      refuses: known,
+      fact: "planTier",
+    },
+    compliancePacks: {
+      compat: PackCompatibilitySchema.parse({ minPlatformVersion: "0.0.0", requiredCompliancePacks: ["hipaa"] }),
+      admits: known,
+      refuses: { ...known, compliancePacks: [] },
+      fact: "compliancePacks",
+    },
+    isDedicatedTenant: {
+      compat: PackCompatibilitySchema.parse({ minPlatformVersion: "0.0.0", requiresDedicatedTenant: true }),
+      admits: { ...known, isDedicatedTenant: true },
+      refuses: known,
+      fact: "isDedicatedTenant",
+    },
+  };
+  for (const [name, e] of Object.entries(envelopes)) {
+    it(`${name}: known and satisfying admits`, () => {
+      expect(checkCompatibility(e.compat, e.admits)).toMatchObject({ compatible: true, definite: [], undetermined: [] });
+    });
+    it(`${name}: known and failing refuses definitely`, () => {
+      const r = checkCompatibility(e.compat, e.refuses);
+      expect(r.compatible).toBe(false);
+      expect(r.definite).toHaveLength(1);
+      expect(r.undetermined).toEqual([]);
+    });
+    it(`${name}: unknown refuses by name and never definitely`, () => {
+      const r = checkCompatibility(e.compat, { ...known, [e.fact]: null });
+      expect(r.compatible).toBe(false);
+      expect(r.definite).toEqual([]);
+      expect(r.undetermined).toEqual([e.fact]);
+    });
+  }
+
+  it("a known trial tier is refused for any tier above it, so a trialing company is decided", () => {
+    for (const tier of ["non_profit", "base", "professional", "enterprise"] as const) {
+      const r = checkCompatibility(
+        PackCompatibilitySchema.parse({ minPlatformVersion: "0.0.0", requiredPlanTier: tier }),
+        known,
+      );
+      expect(r.definite).toEqual([`plan tier 'trial' is below required '${tier}'`]);
+    }
+  });
+
+  it("puts definite reasons before the unknown facts' reasons", () => {
+    const r = checkCompatibility(
+      PackCompatibilitySchema.parse({ minPlatformVersion: "0.0.0", blockedRegions: ["eu-central"], requiresDedicatedTenant: true }),
+      { ...known, isDedicatedTenant: null },
+    );
+    expect(r.definite).toEqual(["region 'eu-central' is blocked"]);
+    expect(r.undetermined).toEqual(["isDedicatedTenant"]);
+    expect(r.reasons[0]).toBe("region 'eu-central' is blocked");
+  });
+});
+
+describe("checkPackCompatibility (the envelope and the signed manifest's range)", () => {
+  const manifest = {
+    id: "com.crossengin.x" as const,
+    name: "x",
+    description: "x",
+    kind: "ai_tool" as const,
+    author: { kind: "crossengin_official" as const, name: "x", verifiedAt: "2026-01-01T00:00:00Z" },
+    license: "MIT" as const,
+    keywords: [],
+    requiredScopes: [],
+    optionalScopes: [],
+    dependencies: [],
+    minPlatformVersion: "2.0.0",
+    requiresNetworkAccess: false,
+    requiresPhiAccess: false,
+    handlesUserData: false,
+  };
+  const envelope = PackCompatibilitySchema.parse({ minPlatformVersion: "1.0.0" });
+  const context: TenantContext = {
+    platformVersion: "1.4.0",
+    region: null,
+    planTier: null,
+    compliancePacks: null,
+    isDedicatedTenant: null,
+  };
+
+  it("refuses when the manifest's range excludes the platform though the envelope admits it", () => {
+    expect(checkCompatibility(envelope, context).compatible).toBe(true);
+    const r = checkPackCompatibility(manifest, envelope, context);
+    expect(r.definite).toEqual(["platform version 1.4.0 is outside the pack manifest's declared range (2.0.0 or later)"]);
+  });
+
+  it("names the max as well when the manifest declares one", () => {
+    const r = checkPackCompatibility({ ...manifest, minPlatformVersion: "1.0.0", maxPlatformVersion: "1.2.0" }, envelope, context);
+    expect(r.definite).toEqual(["platform version 1.4.0 is outside the pack manifest's declared range (1.0.0 to 1.2.0)"]);
+  });
+
+  it("admits when both admit", () => {
+    expect(checkPackCompatibility({ ...manifest, minPlatformVersion: "1.0.0" }, envelope, context).compatible).toBe(true);
+  });
+
+  it("an unknown platform version is undetermined when only the manifest constrains it, once", () => {
+    const loose = PackCompatibilitySchema.parse({ minPlatformVersion: "0.0.0" });
+    const r = checkPackCompatibility(manifest, loose, { ...context, platformVersion: null });
+    expect(r.undetermined).toEqual(["platformVersion"]);
+    expect(r.definite).toEqual([]);
+    const both = checkPackCompatibility(manifest, envelope, { ...context, platformVersion: null });
+    expect(both.undetermined).toEqual(["platformVersion"]);
+    expect(both.reasons).toHaveLength(1);
+  });
+
+  it("keeps undetermined facts in TENANT_FACTS order when the manifest adds platformVersion", () => {
+    const r = checkPackCompatibility(
+      manifest,
+      PackCompatibilitySchema.parse({ minPlatformVersion: "0.0.0", blockedRegions: ["eu-central"] }),
+      { ...context, platformVersion: null },
+    );
+    expect(r.undetermined).toEqual(["platformVersion", "region"]);
+  });
+
+  it("a manifest with a 0.0.0 floor and no max does not constrain", () => {
+    const r = checkPackCompatibility(
+      { ...manifest, minPlatformVersion: "0.0.0" },
+      PackCompatibilitySchema.parse({ minPlatformVersion: "0.0.0" }),
+      { ...context, platformVersion: null },
+    );
+    expect(r.compatible).toBe(true);
   });
 });

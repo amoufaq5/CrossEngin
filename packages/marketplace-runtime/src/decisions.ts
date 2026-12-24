@@ -8,12 +8,17 @@ import type {
   PermissionResolution,
   SecurityReviewStatus,
   TenantContext,
+  TenantFact,
 } from "@crossengin/marketplace";
 
 /**
  * Why an install request was refused at admission. Ordered by the pipeline that
  * emits them: an already-installed pack short-circuits before the publisher check, an
  * unregistered or invalid signature before compatibility, and so on — the first failing gate wins.
+ *
+ * Within the compatibility gate, `incompatible` (a fact this deployment knows refuses the pack)
+ * outranks `compatibility_fact_unknown` (the pack constrains a fact this deployment does not know for
+ * the tenant): the second's remedy is to supply the fact, which cannot help while the first stands.
  */
 export const INSTALL_REJECTION_REASONS = [
   "already_installed",
@@ -27,6 +32,7 @@ export const INSTALL_REJECTION_REASONS = [
   "release_version_mismatch",
   "release_bundle_mismatch",
   "incompatible",
+  "compatibility_fact_unknown",
   "review_required",
 ] as const;
 export type InstallRejectionReason = (typeof INSTALL_REJECTION_REASONS)[number];
@@ -80,6 +86,8 @@ export type InstallDecision =
       readonly outcome: "rejected";
       readonly reason: InstallRejectionReason;
       readonly reasons: readonly string[];
+      /** On `compatibility_fact_unknown`: the facts the pack constrains that the deployment does not know. */
+      readonly undetermined?: readonly TenantFact[];
     };
 
 /** Security-review states that clear the elevated-review gate. */

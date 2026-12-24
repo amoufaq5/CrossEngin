@@ -3,7 +3,7 @@ import {
   activeInstallations,
   buildInitialGrantSet,
   canTransitionInstallation,
-  checkCompatibility,
+  checkPackCompatibility,
   requiresElevatedReview,
   resolvePermissions,
   verifyPackPublisher,
@@ -72,10 +72,21 @@ export function admitInstallation(
     return { outcome: "rejected", reason: publisher.refusal, reasons: [publisher.detail] };
   }
 
-  // 3. Compatibility — platform version / region / plan tier / compliance / dedicated-tenant.
-  const compat = checkCompatibility(request.compatibility, request.tenantContext);
-  if (!compat.compatible) {
-    return { outcome: "rejected", reason: "incompatible", reasons: compat.reasons };
+  // 3. Compatibility — platform version (the envelope's and the signed manifest's) / region / plan
+  //    tier / compliance / dedicated-tenant. A fact the deployment knows and that refuses the pack is
+  //    `incompatible`; otherwise a constrained fact it does not know is `compatibility_fact_unknown`,
+  //    never admitted on a guess.
+  const compat = checkPackCompatibility(request.pack, request.compatibility, request.tenantContext);
+  if (compat.definite.length > 0) {
+    return { outcome: "rejected", reason: "incompatible", reasons: compat.definite };
+  }
+  if (compat.undetermined.length > 0) {
+    return {
+      outcome: "rejected",
+      reason: "compatibility_fact_unknown",
+      reasons: compat.reasons,
+      undetermined: compat.undetermined,
+    };
   }
 
   // 4. Elevated security review — a pack that trips the review triggers must have cleared review.

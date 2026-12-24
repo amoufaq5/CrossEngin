@@ -427,6 +427,25 @@ describe("parseServeArgs", () => {
     );
   });
 
+  it("parses --marketplace-tenancy, refusing an unknown value, a contradiction and use with no catalog", () => {
+    const key = `com.acme:community:${generateEd25519Keypair().publicKeyBase64}`;
+    const catalog = ["--store", "pg", "--pack-catalog", "./c.json", "--pack-publisher-key", key];
+    expect(parseServeArgs(["--pack", "erp-core", ...catalog]).marketplaceTenancy).toBeNull();
+    expect(parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy", "dedicated"]).marketplaceTenancy).toBe(
+      "dedicated",
+    );
+    expect(parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy=shared"]).marketplaceTenancy).toBe("shared");
+    expect(() => parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy", "single"])).toThrow(
+      /invalid --marketplace-tenancy: single/,
+    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy", "dedicated", "--marketplace-tenancy", "shared"]),
+    ).toThrow(/given twice/);
+    expect(() => parseServeArgs(["--pack", "erp-core", "--marketplace-tenancy", "shared"])).toThrow(
+      /--marketplace-tenancy configures a marketplace surface and none is mounted/,
+    );
+  });
+
   it("refuses the marketplace's configuration flags when no surface reads them", () => {
     const key = `com.acme:community:${generateEd25519Keypair().publicKeyBase64}`;
     expect(() => parseServeArgs(["--pack", "erp-core", "--pack-admin-role", "pack_admin"])).toThrow(
