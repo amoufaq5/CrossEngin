@@ -6,14 +6,15 @@ import { z } from "zod";
 import { roleNameIsScopeSafe } from "./platform-users.js";
 import {
   applyGroupChange,
+  continueMappingRemoval,
   GroupGraph,
   mappedRoleOf,
-  mappingNamesGroup,
   SCIM_GROUP_LIMITS,
   SCIM_GROUP_MATCH_KINDS,
   ScimGroupAuditRefused,
   type ScimGroupAuditPlan,
   type ScimGroupChange,
+  type StoredScimGroup,
 } from "./scim-groups.js";
 import { SCIM_BASE_PATH } from "./scim-protocol.js";
 import { mintScimToken, type PostgresScimStore, type ScimConnection } from "./scim-store.js";
@@ -83,6 +84,9 @@ export interface ScimAdminRoutesContext {
   readonly audit: (event: ScimAdminAuditEvent) => Promise<void>;
   /** A mapping change took a role away and ended the person's sessions; drop cached standing. */
   readonly onSessionsEnded?: (userId: string) => void;
+  /** The most people one mapping transaction recalculates (ADR-0602); the limit when absent. */
+  readonly peoplePerRecalculation?: number;
+  readonly onError?: (err: unknown) => void;
 }
 
 type Admitted =
@@ -115,8 +119,8 @@ const SCIM_ROLES_UNAVAILABLE_REFUSAL: OpenApiRouteRefusal = {
   sentence: "The company's roles cannot be read right now; nothing was changed.",
 };
 
-/** The one refusal the group overview answers beyond the shared auth answers. */
-export const SCIM_GROUP_READ_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [SCIM_ROLES_UNAVAILABLE_REFUSAL];
+/** The refusals the group overview answers beyond the shared auth answers: a bad page cursor or size. */
+export const SCIM_GROUP_READ_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [SHARED_ROUTE_REFUSALS.invalidRequest, SCIM_ROLES_UNAVAILABLE_REFUSAL];
 
 /**
  * The refusals the two group-mapping writes answer (ADR-0580), declared in the API description.
@@ -143,6 +147,17 @@ export const SCIM_GROUP_ROLE_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
     status: "409",
     code: "scim_group_mappings_full",
     sentence: `The company already maps ${SCIM_GROUP_LIMITS.mappings.toString()} groups, the most it may; remove one first.`,
+  },
+  {
+    status: "409",
+    code: "scim_group_mapping_too_wide",
+    sentence: `The groups this mapping names have more than ${SCIM_GROUP_LIMITS.peoplePerRecalculation.toString()} people below them, the most one mapping change may recalculate; nothing was changed.`,
+  },
+  {
+    status: "503",
+    code: "scim_group_mapping_removal_incomplete",
+    sentence:
+      "The mapping is being removed and grants nothing to anyone recalculated, but not everyone has been recalculated yet; send the removal again to finish.",
   },
 ];
 
@@ -220,6 +235,56 @@ function route(operationId: string, method: RouteDefinition["method"], segments:
     requestSchemaSha256: null,
     responseSchemaSha256: null,
   };
+}
+
+/** Where a page of the group overview starts, and how many groups it lists (ADR-0602). */
+interface GroupPage {
+  readonly after: { readonly displayName: string; readonly id: string } | null;
+  readonly limit: number;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The opaque cursor the overview hands back: the last group's display name and id. */
+export function encodeGroupCursor(at: { readonly displayName: string; readonly id: string }): string {
+  return Buffer.from(JSON.stringify([at.displayName, at.id]), "utf8").toString("base64url");
+}
+
+/** `?cursor=` and `?limit=` into a page, or the sentence a 400 carries. */
+export function readGroupPage(query: Readonly<Record<string, string | readonly string[] | undefined>> | undefined): GroupPage | string {
+  const one = (name: string): string | null => {
+    const v = query?.[name];
+    if (v === undefined) return null;
+    return typeof v === "string" ? v : v.length === 1 ? (v[0] ?? null) : "";
+  };
+  const rawLimit = one("limit");
+  let limit: number = SCIM_GROUP_LIMITS.overviewPageDefault;
+  if (rawLimit !== null && rawLimit !== "") {
+    const n = Number(rawLimit);
+    if (!Number.isInteger(n) || n < 1 || n > SCIM_GROUP_LIMITS.overviewPageMax) {
+      return `limit must be a whole number from 1 to ${SCIM_GROUP_LIMITS.overviewPageMax.toString()}`;
+    }
+    limit = n;
+  }
+  const cursor = one("cursor");
+  if (cursor === null || cursor === "") return { after: null, limit };
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      typeof parsed[0] === "string" &&
+      parsed[0].length > 0 &&
+      parsed[0].length <= SCIM_GROUP_LIMITS.displayName &&
+      typeof parsed[1] === "string" &&
+      UUID_RE.test(parsed[1])
+    ) {
+      return { after: { displayName: parsed[0], id: parsed[1].toLowerCase() }, limit };
+    }
+  } catch {
+    // fall through to the refusal
+  }
+  return "cursor is not one this server issued";
 }
 
 export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly ExtraGatewayRoute[] {
@@ -344,16 +409,21 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
   const groupView = async (
     tenantId: string,
     heldRoles: readonly string[],
+    page: GroupPage = { after: null, limit: SCIM_GROUP_LIMITS.overviewPageDefault },
   ): Promise<Record<string, unknown> | HandlerOutput> => {
     const served = await ctx.rolesFor(tenantId);
     if (served === null) {
       return json(503, { error: "scim_roles_unavailable", detail: "this company's roles cannot be read right now" });
     }
     const grantable = (role: string): boolean => served.has(role) && !ctx.platformAuthorityRoles.has(role);
-    const overview = await ctx.store.groupOverview(tenantId);
+    const overview = await ctx.store.groupOverview(tenantId, page);
     // Groups inside groups (ADR-0592): a group's people also hold the role of every group it sits in.
+    // An ancestor on another page is in `related` (ADR-0602), so the inherited role is resolved.
     const graph = GroupGraph.of(overview.edges);
-    const byId = new Map(overview.groups.map(({ group }) => [group.id, group]));
+    const byId = new Map<string, StoredScimGroup>([
+      ...overview.related.map((g): [string, StoredScimGroup] => [g.id, g]),
+      ...overview.groups.map(({ group }): [string, StoredScimGroup] => [group.id, group]),
+    ]);
     return {
       groups: overview.groups.map(({ group, memberCount }) => {
         const mapped = mappedRoleOf(group, overview.mappings);
@@ -382,22 +452,26 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
         value: m.value,
         role: m.role,
         grantable: grantable(m.role),
-        matchedGroups: overview.groups.filter(({ group }) => mappingNamesGroup(m, group)).length,
+        matchedGroups: overview.matchedCounts.get(m.id) ?? 0,
+        removing: m.removingSince !== null,
         updatedBy: m.updatedBy,
         updatedAt: m.updatedAt,
       })),
       assignableRoles: await assignableScimRoles(ctx, tenantId, heldRoles),
       mappingLimit: SCIM_GROUP_LIMITS.mappings,
+      nextCursor: overview.next === null ? null : encodeGroupCursor(overview.next),
     };
   };
 
   const isOutput = (v: Record<string, unknown> | HandlerOutput): v is HandlerOutput =>
     "kind" in v && (v as { kind: unknown }).kind === "json" && "status" in v;
 
-  const readGroups: Handler = async ({ principal }) => {
+  const readGroups: Handler = async ({ principal, request }) => {
     const a = admit(ctx, principal);
     if (!a.ok) return a.output;
-    const v = await groupView(a.tenantId, a.roles);
+    const page = readGroupPage(request.query);
+    if (typeof page === "string") return json(400, { error: "invalid_request", detail: page });
+    const v = await groupView(a.tenantId, a.roles, page);
     return isOutput(v) ? v : json(200, v);
   };
 
@@ -412,8 +486,11 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
     }
     const grantable = new Set([...served].filter((r) => !ctx.platformAuthorityRoles.has(r)));
     const record = async (plan: ScimGroupAuditPlan): Promise<void> => {
-      const op = plan.event.kind === "admin.scim_group_role_unmapped" ? "admin.scim_group_role_unmapped" : "admin.scim_group_role_mapped";
-      await ctx.audit({ operation: op, tenantId: a.tenantId, principalId: a.personId, roles: a.roles, after: plan.event.after });
+      // A batch of a removal already recorded (ADR-0602) carries no event, only its role changes.
+      const op = change.kind === "unmap" ? "admin.scim_group_role_unmapped" : "admin.scim_group_role_mapped";
+      if (plan.event !== null) {
+        await ctx.audit({ operation: op, tenantId: a.tenantId, principalId: a.personId, roles: a.roles, after: plan.event.after });
+      }
       for (const c of plan.roleChanges) {
         await ctx.audit({
           operation: "scim.user_roles_changed",
@@ -425,9 +502,14 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
         });
       }
     };
+    const opts = {
+      grantable,
+      audit: record,
+      ...(ctx.peoplePerRecalculation !== undefined ? { peoplePerRecalculation: ctx.peoplePerRecalculation } : {}),
+    };
     let outcome;
     try {
-      outcome = await ctx.store.inGroupTransaction(a.tenantId, (tx) => applyGroupChange(tx, change, { grantable, audit: record }));
+      outcome = await ctx.store.inGroupTransaction(a.tenantId, (tx) => applyGroupChange(tx, change, opts));
     } catch (err) {
       if (err instanceof ScimGroupAuditRefused) {
         return json(503, { error: "audit_unavailable", detail: "the change could not be recorded, so it was not made" });
@@ -450,11 +532,51 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
           detail: `this company already maps ${SCIM_GROUP_LIMITS.mappings.toString()} groups; remove one first`,
         });
       }
+      if (outcome.reason === "mapping_too_wide") {
+        return json(409, { error: "scim_group_mapping_too_wide", detail: outcome.error.detail });
+      }
       return json(400, { error: "invalid_request", detail: outcome.error.detail });
     }
     for (const c of outcome.roleChanges) if (c.removed.length > 0) ctx.onSessionsEnded?.(c.userId);
+    let rolesChanged = outcome.roleChanges.length;
+
+    // A removal too wide for one transaction (ADR-0602) was marked as being removed; finish it here, in
+    // transactions of at most `peoplePerRecalculation` people, each under the company's lock and each
+    // recorded before it writes. A failure part-way leaves the mark in place: the mapping grants
+    // nothing to anyone recalculated, and sending the removal again resumes it.
+    let batches = 0;
+    if (outcome.removal !== undefined) {
+      const removal = outcome.removal;
+      let after: string | null = null;
+      for (;;) {
+        let step;
+        try {
+          step = await ctx.store.inGroupTransaction(a.tenantId, (tx) =>
+            continueMappingRemoval(tx, { match: removal.match, values: removal.values, after }, opts),
+          );
+        } catch (err) {
+          ctx.onError?.(err);
+          return json(503, {
+            error: "scim_group_mapping_removal_incomplete",
+            detail:
+              `the mapping is being removed and grants nothing to anyone recalculated; ${rolesChanged.toString()} people's roles` +
+              " were changed before the removal stopped, so send it again to finish",
+          });
+        }
+        if (!step.ok) {
+          return json(409, { error: "scim_not_configured", detail: "SCIM was switched off while the mapping was being removed" });
+        }
+        batches += 1;
+        rolesChanged += step.step.roleChanges.length;
+        for (const c of step.step.roleChanges) if (c.removed.length > 0) ctx.onSessionsEnded?.(c.userId);
+        if (step.step.done) break;
+        after = step.step.after;
+      }
+    }
     const v = await groupView(a.tenantId, a.roles);
-    return isOutput(v) ? v : json(200, { ...v, rolesChanged: outcome.roleChanges.length });
+    return isOutput(v)
+      ? v
+      : json(200, { ...v, rolesChanged, ...(outcome.removal !== undefined ? { batches, peopleBelow: outcome.removal.peopleBelow } : {}) });
   };
 
   const mapGroup: Handler = async ({ principal, parsedBody }) => {

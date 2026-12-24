@@ -94,6 +94,17 @@ export interface ScimDesired {
   readonly active: boolean;
 }
 
+/**
+ * One group a person belongs to, as the User resource's read-only `groups` attribute carries it
+ * (RFC 7643 §4.1.2, ADR-0602): `direct` for a group the person is in, `indirect` for a group one of
+ * those sits inside, at any depth. Only this company's groups are ever listed.
+ */
+export interface ScimUserGroup {
+  readonly id: string;
+  readonly display: string;
+  readonly type: "direct" | "indirect";
+}
+
 /** A company member as this service holds it, which `renderScimUser` turns into a SCIM User. */
 export interface ScimMember {
   readonly userId: string;
@@ -111,6 +122,11 @@ export interface ScimMember {
   readonly linked: boolean;
   readonly createdAt: string;
   readonly lastModified: string;
+  /**
+   * The person's groups in this company (ADR-0602), or absent when the reader did not ask for them
+   * (`excludedAttributes=groups`), in which case the attribute is left out rather than sent empty.
+   */
+  readonly groups?: readonly ScimUserGroup[];
 }
 
 /**
@@ -149,6 +165,18 @@ export function renderScimUser(member: ScimMember, origin: string): Record<strin
     ...(member.displayName !== null ? { displayName: member.displayName } : {}),
     emails: [{ value: member.email, type: "work", primary: true }],
     active: memberIsActive(member),
+    // An empty list is left out: RFC 7644 §3.4.2 treats an unassigned and an empty multi-valued
+    // attribute as the same state.
+    ...(member.groups !== undefined && member.groups.length > 0
+      ? {
+          groups: member.groups.map((g) => ({
+            value: g.id,
+            $ref: `${origin}${SCIM_BASE_PATH}/Groups/${g.id}`,
+            display: g.display,
+            type: g.type,
+          })),
+        }
+      : {}),
     meta: {
       resourceType: "User",
       created: member.createdAt,
@@ -454,6 +482,11 @@ export function applyScimPatch(current: ScimDesired, body: unknown): ScimDesired
       return scimError(400, "invalidPath", `${JSON.stringify(path)} is not an attribute path`);
     }
     const canonical = canonicalPath(path);
+    // `groups` is read-only on a User (RFC 7644 §3.5.2: a write to it is `mutability`); a person's
+    // groups change through the Group resource. A path-less replace carrying it is ignored, as a PUT is.
+    if (/^groups(\[|\.|$)/.test(canonical)) {
+      return scimError(400, "mutability", "groups is read-only on a User; change a person's groups on the Group resource");
+    }
     if (!KEPT_PATHS.has(canonical)) continue;
     const err = setAttribute(next, canonical, op["value"], kind === "remove");
     if (err !== null) return err;
@@ -522,6 +555,24 @@ export function readPage(startIndex: string | null, count: string | null): { sta
   };
 }
 
+/**
+ * Whether a request asked for the User resource's `groups` to be left out (ADR-0602):
+ * `excludedAttributes=groups`, or an `attributes` list that does not name it. Reading a person's
+ * groups costs the company's group graph, so a provider that does not want them should not pay for it.
+ */
+export function userGroupsExcluded(params: URLSearchParams): boolean {
+  const names = (raw: string): string[] =>
+    raw.split(",").map((s) => {
+      const t = s.trim().toLowerCase();
+      const prefix = `${SCIM_SCHEMA.user}:`.toLowerCase();
+      return t.startsWith(prefix) ? t.slice(prefix.length) : t;
+    });
+  if (names(params.get("excludedAttributes") ?? "").some((n) => n === "groups" || n.startsWith("groups."))) return true;
+  const attributes = params.get("attributes");
+  if (attributes === null || attributes.trim() === "") return false;
+  return !names(attributes).some((n) => n === "groups" || n.startsWith("groups."));
+}
+
 /* ---------------------------------------------------------------------------------- discovery */
 
 /**
@@ -569,7 +620,16 @@ export function userResourceType(origin: string): Record<string, unknown> {
 function attribute(
   name: string,
   type: string,
-  opts: { required?: boolean; uniqueness?: string; caseExact?: boolean; multiValued?: boolean; subAttributes?: unknown[]; mutability?: string } = {},
+  opts: {
+    required?: boolean;
+    uniqueness?: string;
+    caseExact?: boolean;
+    multiValued?: boolean;
+    subAttributes?: unknown[];
+    mutability?: string;
+    canonicalValues?: readonly string[];
+    referenceTypes?: readonly string[];
+  } = {},
 ): Record<string, unknown> {
   return {
     name,
@@ -581,6 +641,8 @@ function attribute(
     returned: "default",
     uniqueness: opts.uniqueness ?? "none",
     ...(opts.subAttributes !== undefined ? { subAttributes: opts.subAttributes } : {}),
+    ...(opts.canonicalValues !== undefined ? { canonicalValues: opts.canonicalValues } : {}),
+    ...(opts.referenceTypes !== undefined ? { referenceTypes: opts.referenceTypes } : {}),
   };
 }
 
@@ -607,6 +669,17 @@ export function userSchema(origin: string): Record<string, unknown> {
         subAttributes: [attribute("value", "string"), attribute("type", "string"), attribute("primary", "boolean")],
       }),
       attribute("active", "boolean"),
+      // Read-only (RFC 7643 §4.1.2, ADR-0602): a person's groups are changed on the Group resource.
+      attribute("groups", "complex", {
+        multiValued: true,
+        mutability: "readOnly",
+        subAttributes: [
+          attribute("value", "string", { mutability: "readOnly" }),
+          attribute("$ref", "reference", { mutability: "readOnly", referenceTypes: ["Group"] }),
+          attribute("display", "string", { mutability: "readOnly" }),
+          attribute("type", "string", { mutability: "readOnly", canonicalValues: ["direct", "indirect"] }),
+        ],
+      }),
     ],
     meta: { resourceType: "Schema", location: `${origin}${SCIM_BASE_PATH}/Schemas/${SCIM_SCHEMA.user}` },
   };

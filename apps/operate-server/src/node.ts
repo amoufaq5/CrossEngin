@@ -421,7 +421,7 @@ import {
   type TransactionalEntityStore,
 } from "@crossengin/operate-runtime";
 import type { BillExtractionOptions } from "@crossengin/operate-runtime";
-import { manifestRouteSpecs } from "@crossengin/operate-runtime";
+import { describeFaultError, manifestRouteSpecs } from "@crossengin/operate-runtime";
 import { columnPlansForManifest, verifyColumnSchema } from "@crossengin/operate-runtime-pg";
 import { resolvedClassifiedFields } from "@crossengin/kernel";
 import { DIGEST_TEMPLATE_ID, digestLocale } from "./digest-assembly.js";
@@ -5360,6 +5360,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // ADR-0580: a mapping removed may end sessions; this replica stops them at once.
         onSessionsEnded: (userId: string): void => {
           sessionStandingDirectory?.forget(userId);
+        },
+        // ADR-0602: a wide removal that stopped part-way answers 503; its cause is logged here, redacted
+        // by shape (ADR-0474) so no stored value reaches the log.
+        onError: (err: unknown): void => {
+          console.error(`[scim] a group mapping removal stopped part-way: ${describeFaultError(err)}`);
         },
       }),
     );

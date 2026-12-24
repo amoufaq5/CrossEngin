@@ -65,4 +65,9 @@ export const adminScim: TranslationOf<typeof en> = {
   "adminScim.groupRoleGone": "مربوطة بـ {role}، وهو دور لم يعد في مساحة العمل هذه",
   "adminScim.useGroup": "اربط هذه المجموعة",
   "adminScim.loading": "جارٍ التحميل…",
+  "adminScim.loadMoreGroups": "عرض مزيد من المجموعات",
+  "adminScim.loadingMoreGroups": "جارٍ تحميل مزيد من المجموعات…",
+  "adminScim.mappingRemoving": "تجري إزالته: لا يمنح شيئًا لمن أُعيد احتساب أدواره. أزله مرة أخرى لإكمال الإزالة.",
+  "adminScim.unmappedInSteps": "أُزيل على {batches} دفعة. تغيّرت أدوار {count} شخص.",
+  "adminScim.nameMatchIgnoresCase": "يطابق اسم المجموعة بصرف النظر عن حالة الأحرف.",
 };

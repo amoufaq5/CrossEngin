@@ -193,7 +193,8 @@ describe("PostgresScimStore groups (ADR-0580)", () => {
     const work = calls.filter((c) => !/set_config/.test(c.sql));
     expect(work.every((c) => c.inTx)).toBe(true);
     expect(work[0]?.sql).toMatch(/FROM meta\.scim_connections WHERE tenant_id = \$1::uuid FOR UPDATE/);
-    expect(work.find((c) => /INSERT INTO meta\.scim_groups/.test(c.sql))?.params).toEqual([GROUP, TENANT, "Finance", null]);
+    // The case-folded key the per-company uniqueness is enforced over is written beside the name (ADR-0602).
+    expect(work.find((c) => /INSERT INTO meta\.scim_groups/.test(c.sql))?.params).toEqual([GROUP, TENANT, "Finance", null, "finance"]);
     expect(work.find((c) => /INSERT INTO meta\.scim_group_members/.test(c.sql))?.params).toEqual([TENANT, GROUP, [USER]]);
     expect(work.find((c) => /UPDATE meta\.user_tenant_membership SET secondary_roles/.test(c.sql))?.params).toEqual([
       TENANT,
@@ -323,6 +324,142 @@ describe("PostgresScimStore groups (ADR-0580)", () => {
     expect(out.total).toBe(1);
     expect(out.groups[0]?.members).toEqual({ users: [USER], groups: [] });
     expect(out.groups[0]?.group.createdAt).toBe("2026-01-01T00:00:00.000Z");
-    expect(calls.find((c) => /LIMIT/.test(c.sql))?.params).toEqual([TENANT, "Finance", 10, 0]);
+    // Ignoring case (ADR-0602): the key, with lower() for a group not yet given one.
+    const page = calls.find((c) => /LIMIT/.test(c.sql));
+    expect(page?.sql).toMatch(/g\.display_name_key = \$2 OR \(g\.display_name_key IS NULL AND lower\(g\.display_name\) = lower\(\$3\)\)/);
+    expect(page?.params).toEqual([TENANT, "finance", "Finance", 10, 0]);
+  });
+
+  it("backfills a key for a group stored before it, under the lock, leaving a case twin without (ADR-0602)", async () => {
+    const OLD = "44444444-4444-4444-8444-444444444444";
+    const TWIN = "55555555-5555-4555-8555-555555555555";
+    const { conn, calls } = fakeConn((sql) => {
+      if (/FOR UPDATE$/.test(sql) && /scim_connections/.test(sql)) return { rows: [{ id: "c1" }], rowCount: 1 };
+      if (/display_name_key IS NULL ORDER BY/.test(sql)) {
+        return { rows: [{ id: OLD, display_name: "Finance" }, { id: TWIN, display_name: "FINANCE" }], rowCount: 2 };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const store = new PostgresScimStore(conn, userStore(conn));
+    await store.inGroupTransaction(TENANT, async (tx) => {
+      await tx.lock();
+      await tx.backfillDisplayNameKeys();
+    });
+    const fill = calls.find((c) => /UPDATE meta\.scim_groups g SET display_name_key/.test(c.sql));
+    expect(fill?.params).toEqual([TENANT, [OLD], ["finance"]]);
+    expect(calls.findIndex((c) => /FOR UPDATE$/.test(c.sql))).toBeLessThan(calls.indexOf(fill as never));
+  });
+
+  it("leaves a legacy case twin without a key when it is updated, rather than breaking the constraint (ADR-0602)", async () => {
+    const { conn, calls } = fakeConn((sql) =>
+      /^UPDATE meta\.scim_groups SET/.test(sql)
+        ? { rows: [{ id: GROUP, display_name: "finance", external_id: null, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" }], rowCount: 1 }
+        : { rows: [], rowCount: 0 },
+    );
+    const store = new PostgresScimStore(conn, userStore(conn));
+    await store.inGroupTransaction(TENANT, async (tx) => {
+      await tx.updateGroup(GROUP, { displayName: "finance", externalId: null });
+    });
+    const update = calls.find((c) => /^UPDATE meta\.scim_groups SET/.test(c.sql));
+    expect(update?.sql).toMatch(/display_name_key = CASE WHEN EXISTS \(SELECT 1 FROM meta\.scim_groups o WHERE o\.tenant_id = \$1::uuid AND o\.display_name_key = \$5 AND o\.id <> \$2::uuid\) THEN NULL ELSE \$5 END/);
+    expect(update?.sql).toMatch(/WHERE tenant_id = \$1::uuid AND id = \$2::uuid/);
+    expect(update?.params).toEqual([TENANT, GROUP, "finance", null, "finance"]);
+  });
+
+  it("reads a wide recalculation a page at a time, and counts without reading (ADR-0602)", async () => {
+    const { conn, calls } = fakeConn((sql) =>
+      /count\(DISTINCT user_id\)/.test(sql) ? { rows: [{ n: 12345 }], rowCount: 1 } : { rows: [{ user_id: USER }], rowCount: 1 },
+    );
+    const store = new PostgresScimStore(conn, userStore(conn));
+    await store.inGroupTransaction(TENANT, async (tx) => {
+      expect(await tx.membersOfGroupsPage([GROUP], USER, 2000)).toEqual([USER]);
+      expect(await tx.countMembersOfGroups([GROUP])).toBe(12345);
+      await tx.markMappingsRemoving("display_name", ["Wide"]);
+    });
+    const page = calls.find((c) => /ORDER BY user_id LIMIT/.test(c.sql));
+    expect(page?.sql).toMatch(/tenant_id = \$1::uuid AND group_id = ANY\(\$2::uuid\[\]\) AND \(\$3::uuid IS NULL OR user_id > \$3::uuid\)/);
+    expect(page?.params).toEqual([TENANT, [GROUP], USER, 2000]);
+    const mark = calls.find((c) => /SET removing_since/.test(c.sql));
+    expect(mark?.params).toEqual([TENANT, "display_name", ["Wide"]]);
+  });
+
+  it("serves a person's groups from this company only, direct and indirect (ADR-0602)", async () => {
+    const OUTER = "66666666-6666-4666-8666-666666666666";
+    const { conn, calls } = fakeConn((sql) => {
+      if (/FROM meta\.user_tenant_membership m JOIN/.test(sql)) {
+        return {
+          rows: [
+            {
+              id: USER,
+              email: "ada@example.com",
+              display_name: null,
+              user_status: "active",
+              user_updated_at: at,
+              membership_status: "active",
+              membership_created_at: at,
+              membership_updated_at: at,
+              user_name: "ada@example.com",
+              external_id: null,
+              given_name: null,
+              family_name: null,
+              group_roles: [],
+              link_updated_at: at,
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (/SELECT user_id, group_id FROM meta\.scim_group_members/.test(sql)) return { rows: [{ user_id: USER, group_id: GROUP }], rowCount: 1 };
+      if (/SELECT parent_group_id, child_group_id FROM meta\.scim_group_children/.test(sql)) {
+        return { rows: [{ parent_group_id: OUTER, child_group_id: GROUP }], rowCount: 1 };
+      }
+      if (/SELECT id, display_name FROM meta\.scim_groups/.test(sql)) {
+        return { rows: [{ id: GROUP, display_name: "Inner" }, { id: OUTER, display_name: "Outer" }], rowCount: 2 };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const store = new PostgresScimStore(conn, userStore(conn));
+    const member = await store.member(TENANT, USER);
+    expect(member?.groups).toEqual([
+      { id: GROUP, display: "Inner", type: "direct" },
+      { id: OUTER, display: "Outer", type: "indirect" },
+    ]);
+    const reads = calls.filter((c) => /scim_group_members|scim_group_children|SELECT id, display_name FROM meta\.scim_groups/.test(c.sql));
+    expect(reads.length).toBe(3);
+    expect(reads.every((c) => c.inTx && /tenant_id = \$1::uuid/.test(c.sql) && c.params[0] === TENANT)).toBe(true);
+    // Without the groups, the extra reads are not made.
+    calls.length = 0;
+    expect((await store.member(TENANT, USER, false))?.groups).toBeUndefined();
+    expect(calls.some((c) => /scim_group_members/.test(c.sql))).toBe(false);
+  });
+
+  it("pages the overview by display name and id, and fetches ancestors off the page (ADR-0602)", async () => {
+    const OUTER = "77777777-7777-4777-8777-777777777777";
+    const { conn, calls } = fakeConn((sql) => {
+      if (/member_count/.test(sql)) {
+        return {
+          rows: [
+            { id: GROUP, display_name: "B", external_id: null, created_at: at, updated_at: at, member_count: 1 },
+            { id: USER, display_name: "C", external_id: null, created_at: at, updated_at: at, member_count: 0 },
+          ],
+          rowCount: 2,
+        };
+      }
+      if (/SELECT parent_group_id, child_group_id FROM meta\.scim_group_children/.test(sql)) {
+        return { rows: [{ parent_group_id: OUTER, child_group_id: GROUP }], rowCount: 1 };
+      }
+      if (/WHERE tenant_id = \$1::uuid AND id = ANY/.test(sql)) {
+        return { rows: [{ id: OUTER, display_name: "Z", external_id: null, created_at: at, updated_at: at }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const store = new PostgresScimStore(conn, userStore(conn));
+    const out = await store.groupOverview(TENANT, { after: { displayName: "A", id: OUTER }, limit: 1 });
+    expect(out.groups.map((g) => g.group.displayName)).toEqual(["B"]);
+    expect(out.next).toEqual({ displayName: "B", id: GROUP });
+    expect(out.related.map((g) => g.id)).toEqual([OUTER]);
+    const page = calls.find((c) => /member_count/.test(c.sql));
+    expect(page?.sql).toMatch(/\(g\.display_name, g\.id\) > \(\$2::text, \$3::uuid\)/);
+    expect(page?.params).toEqual([TENANT, "A", OUTER, 2]);
   });
 });
