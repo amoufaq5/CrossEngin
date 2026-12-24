@@ -28,10 +28,21 @@ import type { JobHandlerContext, JobHandlerProvider, JobHandlerResult } from "@c
 import {
   buildActivityDueDispatch,
   buildLotBalanceDriftDispatches,
+  buildPackReminderDispatches,
+  type PackReminderKey,
   buildPvDeadlineDispatches,
   type NoticeRecorder,
   type PvDeadlineNotice,
 } from "./automation-notices.js";
+import type { CarrierName, CarrierTrackingClient } from "./carrier-tracking.js";
+import {
+  chargeInvoiceRef,
+  GatewayKeyUnopenable,
+  StripeUnavailable,
+  stripeAmountToDecimal,
+  type StripeCharge,
+} from "./payment-gateway.js";
+import type { OpenedPaymentGateway, PaymentGatewaySource } from "./payment-gateway-store.js";
 import {
   FxRatesUnavailable,
   pegDrift,
@@ -73,16 +84,12 @@ export interface JobHandlerAbsence {
  * handler is never added for one of them by someone reading "unserved" as "unfinished".
  */
 export const ERP_JOB_ABSENCES: Readonly<Record<string, string>> = Object.freeze({
-  "erp-core-payment-gateway-sync":
-    "polls a payment gateway (Stripe/Adyen) for settled transactions; no gateway reconciliation client exists in this repository",
   "erp-core-bank-statement-import":
     "pulls bank statement lines from a bank on a schedule; no banking client exists in this repository — a person imports the bank's CAMT.053, MT940 or CSV export through POST /v1/bank-statements/import (ADR-0504) instead",
-  "erp-core-shipment-tracking-sync":
-    "polls carrier APIs (FedEx/DHL/UPS); no carrier client exists in this repository",
   "erp-core-tax-calculation":
-    "calls an external tax engine (Avalara/TaxJar); no tax-engine client exists in this repository",
+    "would call an external tax engine (Avalara/TaxJar) on quote send; the tax itself does not wait on it — since ADR-0432 each line's TaxRule and TaxJurisdiction decide the rate in force in the write's own transaction and a header total that disagrees is refused — and what an engine would add (address-level US sales-tax rates, nexus) has no client in this repository",
   "erp-core-crm-lead-enrichment":
-    "calls a firmographics provider (Clearbit/ZoomInfo); no enrichment client exists in this repository",
+    "would send each new lead's company and contact to a firmographics provider (Clearbit/ZoomInfo) and write back what it answers; no enrichment client exists in this repository, and sending a lead's personal data to a third party is a tenant's consent decision no setting records, so a person fills those fields",
   "erp-core-payroll-disbursement":
     "pushes disbursements to a payroll/banking provider; no such client exists, the pack declares no Payroll entity, and its event name has no producer",
   // ── pack-erp-pharma (ADR-0533, ADR-0543) ── the reporting these three name is done, but not by a
@@ -98,6 +105,20 @@ export const ERP_JOB_ABSENCES: Readonly<Record<string, string>> = Object.freeze(
   // ── end pack-erp-pharma ──
   "erp-core-payment-received-handler":
     "its work — applying a payment to the invoice it names and marking the invoice paid once covered — is already done in the same transaction as the Payment write by paymentApplicationEffect, so a handler would apply every payment twice; its event name also has no producer",
+  // ── industry packs (ADR-0604) ── the event-triggered declarations. Each event name is spelled
+  // `<pack>.<act>`, which the entity-event producer (`<entity>.<verb>`) never emits, and the work each
+  // describes has no entity or no channel to do it with — so a handler would never be enqueued and
+  // would have nothing honest to do if it were.
+  "erp-construction-inspection-completed-handler":
+    "the pack declares no Inspection entity, so nothing records an inspection and nothing emits construction.inspection_completed; advancing a work order on an inspection is a person's transition today",
+  "erp-education-grade-posted-handler":
+    "nothing emits education.grade_posted (the producer would emit enrollment.completed for the same moment), the pack declares no transcript to update — a grade is a field on the Enrollment a person already wrote — and a student's address is not a notification recipient, so there is no one to tell",
+  "erp-government-permit-issued-handler":
+    "Permit has no lifecycle, so nothing emits government.permit_issued; the audit row its description asks for is already written for every Permit write by the write audit (ADR-0428), and a citizen's address is not a notification recipient, so the confirmation email has no channel",
+  "erp-healthcare-lab-result-received-handler":
+    "its event comes from a lab integration, and no lab client (HL7 v2 or FHIR) exists in this repository to receive one; a clinician records the Observation",
+  "erp-retail-order-placed-handler":
+    "nothing emits retail.order_placed (the producer emits salesorder.placed), decrementing stock per order line has nothing to decrement — retail's OrderLine names a Product, which carries no stock, while stock is kept per inventory Item — and a customer_email is not a notification recipient, so the confirmation has no channel",
 });
 
 type Operation = { readonly entity: string; readonly transition: string };
@@ -117,6 +138,10 @@ interface HandlerRequirements {
  * because the remedy is a flag rather than code.
  */
 export const ERP_JOB_SOURCE_ABSENCES: Readonly<Record<string, string>> = Object.freeze({
+  "erp-core-payment-gateway-sync":
+    "records a company's settled Stripe card payments against the invoices they name, and payment-gateway sync is not configured; pass --payment-gateway-sync with PAYMENT_GATEWAY_SECRET set, and connect each company's Stripe account with 'operate-server payment-gateway connect' (ADR-0604)",
+  "erp-core-shipment-tracking-sync":
+    "asks a carrier where each shipped shipment is, and carrier tracking is not configured; pass --shipment-tracking dhl with DHL_API_KEY set (ADR-0604)",
   "erp-core-fx-rate-refresh":
     "pulls daily rates from an outside source and none is configured; pass --fx-rates-source ecb to record the European Central Bank's reference rates, and --fx-rates-source openexchangerates (with OPENEXCHANGERATES_APP_ID) for the currencies the ECB does not quote",
   "erp-core-einvoice-submission":
@@ -127,6 +152,8 @@ export const ERP_JOB_SOURCE_ABSENCES: Readonly<Record<string, string>> = Object.
 function sourceConfigured(jobId: string, options: ErpJobCoverageOptions): boolean {
   if (jobId === "erp-core-fx-rate-refresh") return options.fxRatesSources.length > 0;
   if (jobId === "erp-core-einvoice-submission") return options.einvoicing === true;
+  if (jobId === "erp-core-payment-gateway-sync") return options.paymentGatewaySync === true;
+  if (jobId === "erp-core-shipment-tracking-sync") return (options.shipmentTracking ?? null) !== null;
   return false;
 }
 
@@ -143,6 +170,22 @@ const PARTIAL_COVERAGE: Readonly<Record<string, string>> = Object.freeze({
     "checks at most 500 batches a run, a window that moves through the batches by date so every batch is checked within ceil(batches / 500) days, and counts the rest as not checked; tells the tenant's qualified persons and inventory managers once per distinct set of disagreements only where the deployment has a notification store; never rewrites a balance (ADR-0549); on a deployment selling the pack per company it runs for each company holding the pack and stops while the pack is lapsed (ADR-0541)",
   "erp-pharma-pv-deadlines":
     "raises an in-app notice to the tenant's pharmacovigilance officers two days before a reporting deadline and again when it is missed (and to its administrators when missed) only where the deployment has a notification store; without one it counts into the run's output alone; on a deployment selling the pack per company it runs for each company holding the pack and stops while the pack is lapsed (ADR-0541)",
+  "erp-core-payment-gateway-sync":
+    "reads Stripe only (Adyen has no client), records a settled charge only when its metadata names an invoice (crossengin_invoice_id or crossengin_invoice_number) in the charge's own currency, records Stripe's fee only when it is in that currency, reads each charge once — one naming an invoice that does not exist yet is counted and passed, and a person records it — and does not reverse a payment it recorded when the charge is refunded later — a person refunds the Payment; the Stripe client has been verified against a local stand-in only",
+  "erp-core-shipment-tracking-sync":
+    "asks DHL only (FedEx and UPS have no client), and only about shipments in 'shipped' whose carrier text names DHL; it records the carrier's status and moves a delivered shipment to 'delivered', and asks at most --shipment-tracking-per-run shipments a run against one deployment-wide DHL key, whose daily quota every company shares; the DHL client has been verified against a local stand-in only",
+  "erp-construction-milestone-reminder":
+    "tells the tenant's project managers, once per distinct set, about active projects past or within 14 days of their target completion and work orders scheduled for a past date, only where the deployment has a notification store; the subcontractor is not told (a subcontractor's contact_email is not a notification recipient), and no milestone entity exists, so the target completion date stands for one",
+  "erp-education-enrollment-reminder":
+    "tells the tenant's registrars, once per distinct set, about enrollments still 'enrolled' (never activated), only where the deployment has a notification store; the email to the students its description promises is NOT sent — a student's address is not a notification recipient — and the pack records no enrollment hold or registration deadline, so 'not yet activated' is the one fact it reads",
+  "erp-government-case-sla-reminder":
+    "tells every case worker, once per distinct set, about open cases past or within 24 hours of their SLA due time, only where the deployment has a notification store; a case names no assignee, so the whole role is told rather than 'the assigned case worker'",
+  "erp-grocery-expiring-lots-reminder":
+    "tells the tenant's grocery administrators, once per distinct set, about received or shelved lots expiring within three days or already expired, only where the deployment has a notification store; it marks nothing down and expires nothing",
+  "erp-healthcare-appointment-reminder":
+    "moves an encounter still 'scheduled' a day after its time to 'no_show' and counts the next 24 hours' encounters; the reminder to the patient its description promises is NOT sent — a patient's email and phone are phi and no channel addresses a patient",
+  "erp-retail-low-stock-reminder":
+    "tells the tenant's store managers, once per distinct set, about active items whose stock on hand across warehouses is below their reorder point, only where the deployment has a notification store; a retail Product carries no stock or reorder point, so it reads the inherited inventory Items and StockLevels (erp-core-inventory-reorder drafts the purchase orders for the same items)",
   "erp-core-overdue-invoice-reminder":
     "moves past-due invoices to 'overdue'; the reminder email its description promises is NOT sent — an account's billing_email is not a notification recipient and no channel addresses it",
   "erp-core-depreciation-run":
@@ -257,6 +300,42 @@ const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freez
     transitions: [{ entity: "SalesOrder", transition: "invoice" }],
     creates: ["Invoice", "InvoiceLine"],
   },
+  // ── outside connections (ADR-0604) ──
+  "erp-core-payment-gateway-sync": {
+    fields: {
+      Payment: ["direction", "method", "account_id", "invoice_id", "amount", "fee_amount", "currency", "state", "reference"],
+      Invoice: ["account_id", "currency", "invoice_number"],
+    },
+    transitions: [
+      { entity: "Payment", transition: "submit" },
+      { entity: "Payment", transition: "complete" },
+    ],
+    creates: ["Payment"],
+  },
+  "erp-core-shipment-tracking-sync": {
+    fields: { Shipment: ["state", "carrier", "tracking_number", "tracking_status", "tracking_status_at", "delivered_at"] },
+    transitions: [{ entity: "Shipment", transition: "deliver" }],
+    creates: [],
+  },
+  // ── industry packs (ADR-0604) ── read and remind; only the appointment sweep writes.
+  "erp-construction-milestone-reminder": {
+    fields: { Project: ["status", "target_completion_date"], WorkOrder: ["status", "scheduled_date"] },
+    transitions: [],
+    creates: [],
+  },
+  "erp-education-enrollment-reminder": { fields: { Enrollment: ["status"] }, transitions: [], creates: [] },
+  "erp-government-case-sla-reminder": { fields: { Case: ["state", "sla_due_at"] }, transitions: [], creates: [] },
+  "erp-grocery-expiring-lots-reminder": { fields: { PerishableLot: ["state", "expiration_date"] }, transitions: [], creates: [] },
+  "erp-healthcare-appointment-reminder": {
+    fields: { Encounter: ["state", "scheduled_at"] },
+    transitions: [{ entity: "Encounter", transition: "mark_no_show" }],
+    creates: [],
+  },
+  "erp-retail-low-stock-reminder": {
+    fields: { Item: ["status", "reorder_point"], StockLevel: ["item_id", "quantity_on_hand"] },
+    transitions: [],
+    creates: [],
+  },
   "erp-core-work-order-completion": {
     fields: {
       WorkOrder: ["state", "item_id", "bom_id", "warehouse_id", "completed_quantity"],
@@ -296,6 +375,13 @@ export interface ErpJobCoverageOptions {
    * safe direction, since a run with nowhere to submit would only fail.
    */
   readonly einvoicing?: boolean;
+  /**
+   * `--payment-gateway-sync` (ADR-0604). Absent or false declines the Stripe sync by name, the safe
+   * direction: a run with no sealing secret could open no company's key.
+   */
+  readonly paymentGatewaySync?: boolean;
+  /** `--shipment-tracking`: the carrier tracking is asked of, or null/absent for none (ADR-0604). */
+  readonly shipmentTracking?: CarrierName | null;
 }
 
 /**
@@ -342,6 +428,19 @@ export function erpJobCoverage(
     const missing = missingRequirements(manifest, requirements);
     if (missing.length > 0) {
       declined.push({ jobId, reason: `this manifest does not declare ${missing.join(", ")}` });
+      continue;
+    }
+    // Declined by name rather than failing every run with a 403: an industry pack's entities are
+    // granted to the pack's own roles, so a deployment whose job role is erp-core's `erp_admin` reaches
+    // none of them (ADR-0604).
+    const ungranted = ungrantedRequirements(manifest, requirements, actorRoles);
+    if (ungranted.length > 0) {
+      declined.push({
+        jobId,
+        reason:
+          `--job-actor-role (${actorRoles.join(", ")}) holds no grant to ${ungranted.join(", ")} under this manifest;` +
+          " add a role this manifest grants them to with another --job-actor-role",
+      });
       continue;
     }
     if (options.segregationOfDuties) {
@@ -395,6 +494,41 @@ export function unionErpJobCoverage(coverages: readonly ErpJobCoverage[]): ErpJo
   }
   const sorted = <T extends { jobId: string }>(m: Map<string, T>): T[] => [...m.values()].sort((a, b) => a.jobId.localeCompare(b.jobId));
   return { handled, declined: sorted(declined), partial: sorted(partial), actorRoles: coverages[0]!.actorRoles };
+}
+
+/** The actor roles and every role they inherit, as the manifest declares them. */
+function effectiveActorRoles(manifest: Manifest, actorRoles: readonly string[]): ReadonlySet<string> {
+  const roles = manifest.roles ?? {};
+  const out = new Set<string>();
+  const visit = (name: string): void => {
+    if (out.has(name)) return;
+    const def = roles[name];
+    if (def === undefined) return;
+    out.add(name);
+    for (const parent of def.inherits ?? []) visit(parent);
+  };
+  for (const r of actorRoles) visit(r);
+  return out;
+}
+
+/**
+ * The grants a handler needs that the actor roles do not hold: `list` on every entity it reads, each
+ * transition it fires, `create` on every entity it creates. A grant carrying an ABAC obligation counts
+ * as not held, because a job's principal carries no attributes and the obligation would answer
+ * `undischargeable` on every run.
+ */
+function ungrantedRequirements(manifest: Manifest, req: HandlerRequirements, actorRoles: readonly string[]): string[] {
+  const held = effectiveActorRoles(manifest, actorRoles);
+  const admits = (grant: { readonly roles: readonly string[]; readonly abac?: string } | undefined): boolean =>
+    grant !== undefined && grant.abac === undefined && grant.roles.some((r) => held.has(r));
+  const permissions = manifest.permissions ?? {};
+  const out: string[] = [];
+  for (const entity of Object.keys(req.fields)) if (!admits(permissions[entity]?.list)) out.push(`list ${entity}`);
+  for (const { entity, transition } of req.transitions) {
+    if (!admits(permissions[entity]?.transitions?.[transition])) out.push(`fire ${entity}.${transition}`);
+  }
+  for (const entity of req.creates) if (!admits(permissions[entity]?.create)) out.push(`create ${entity}`);
+  return out;
 }
 
 function missingRequirements(manifest: Manifest, req: HandlerRequirements): string[] {
@@ -463,7 +597,17 @@ export interface ErpJobProvidersInput {
    * deployment has no notification store, and the pharmacovigilance deadline job then only counts.
    */
   readonly notices?: NoticeRecorder | null;
+  /** Each company's Stripe connection; null or absent when `--payment-gateway-sync` is off (ADR-0604). */
+  readonly paymentGateway?: PaymentGatewaySource | null;
+  /** The carrier tracking client and how many shipments a run asks it about; null or absent when off. */
+  readonly carrierTracking?: CarrierTracking | null;
   readonly now?: () => Date;
+}
+
+/** `--shipment-tracking`'s client and per-run budget (ADR-0604). */
+export interface CarrierTracking {
+  readonly client: CarrierTrackingClient;
+  readonly perRun: number;
 }
 
 /** The slice of the e-invoicing service the submission job drives (ADR-0530). */
@@ -479,6 +623,8 @@ interface Run {
   readonly fxRates: FxRatesPlan | null;
   readonly einvoicing: EinvoiceSubmitter | null;
   readonly notices: NoticeRecorder | null;
+  readonly paymentGateway: PaymentGatewaySource | null;
+  readonly carrierTracking: CarrierTracking | null;
   readonly tally: Tally;
 }
 
@@ -514,6 +660,16 @@ const IMPLEMENTATIONS: Readonly<Record<string, Impl>> = Object.freeze({
   "erp-pharma-pv-deadlines": pharmaPvDeadlines,
   "erp-core-einvoice-submission": einvoiceSubmission,
   "erp-core-activity-due-reminder": activityDueReminder,
+  // ── industry packs (ADR-0604) ──
+  "erp-construction-milestone-reminder": constructionMilestoneReminder,
+  "erp-education-enrollment-reminder": educationEnrollmentReminder,
+  "erp-government-case-sla-reminder": governmentCaseSlaReminder,
+  "erp-grocery-expiring-lots-reminder": groceryExpiringLotsReminder,
+  "erp-healthcare-appointment-reminder": healthcareAppointmentReminder,
+  "erp-retail-low-stock-reminder": retailLowStockReminder,
+  // ── outside connections (ADR-0604) ──
+  "erp-core-payment-gateway-sync": paymentGatewaySync,
+  "erp-core-shipment-tracking-sync": shipmentTrackingSync,
 });
 
 /** The job ids this module has an implementation for — the domain `erpJobCoverage` decides over. */
@@ -577,6 +733,8 @@ export function buildErpJobProviders(input: ErpJobProvidersInput): readonly JobH
             fxRates: input.fxRates,
             einvoicing: input.einvoicing ?? null,
             notices: input.notices ?? null,
+            paymentGateway: input.paymentGateway ?? null,
+            carrierTracking: input.carrierTracking ?? null,
             tally,
           });
           return early ?? conclude(tally);
@@ -1973,6 +2131,378 @@ async function workOrderCompletion(run: Run): Promise<JobHandlerResult | null> {
     else {
       if (m["movement_type"] === "issue") issueRefused = true;
       run.tally.refuse(`StockMovement ${key}`, r);
+    }
+  }
+  return null;
+}
+
+// ---- industry pack reminders (ADR-0604) ---------------------------------------------------------
+
+/** A record a reminder found, by id and the stage it was found in — what the notice fingerprints. */
+interface Found {
+  readonly id: string;
+  readonly stage: string;
+}
+
+/**
+ * Tells the reminder's roles about what the sweep found, once per distinct set: the notice is keyed
+ * on the role and a fingerprint of the ids and stages, so an hourly sweep over the same set raises
+ * nothing new. Without a notification store the run only counts, and says so in its output.
+ */
+async function remind(run: Run, key: PackReminderKey, found: readonly Found[]): Promise<void> {
+  run.tally.count("found", found.length);
+  if (found.length === 0) return;
+  if (run.notices === null) {
+    run.tally.count("notices_not_configured");
+    return;
+  }
+  for (const dispatch of buildPackReminderDispatches(run.ctx.tenantId, key, found, run.at.toISOString())) {
+    if (await run.notices.record(dispatch)) run.tally.count("notices_raised");
+  }
+}
+
+/** Active projects at or past their target completion, and work orders scheduled for a past date. */
+async function constructionMilestoneReminder(run: Run): Promise<JobHandlerResult | null> {
+  const today = isoDate(run.at);
+  const horizon = plusDays(today, 14);
+  const found: Found[] = [];
+  const projects = await readAll(run, "Project", [{ field: "status", value: "active" }], "the active projects");
+  for (const p of projects) {
+    const id = str(p, "id");
+    const target = str(p, "target_completion_date");
+    if (id === null || target === null) continue;
+    if (target < today) {
+      run.tally.count("projects_past_target_completion");
+      found.push({ id, stage: "project_overdue" });
+    } else if (target <= horizon) {
+      run.tally.count("projects_due_within_14_days");
+      found.push({ id, stage: "project_due_soon" });
+    }
+  }
+  const orders = await readAll(run, "WorkOrder", [{ field: "status", value: "scheduled" }], "the scheduled work orders");
+  for (const w of orders) {
+    const id = str(w, "id");
+    const date = str(w, "scheduled_date");
+    if (id === null || date === null || date >= today) continue;
+    run.tally.count("work_orders_past_scheduled_date");
+    found.push({ id, stage: "work_order_late" });
+  }
+  await remind(run, "construction_schedule", found);
+  return null;
+}
+
+/** Enrollments still `enrolled`, never activated — the pack's only open-enrollment fact. */
+async function educationEnrollmentReminder(run: Run): Promise<JobHandlerResult | null> {
+  const pending = await readAll(run, "Enrollment", [{ field: "status", value: "enrolled" }], "the enrollments not yet activated");
+  const found: Found[] = [];
+  for (const e of pending) {
+    const id = str(e, "id");
+    if (id !== null) found.push({ id, stage: "not_activated" });
+  }
+  run.tally.count("enrollments_not_activated", found.length);
+  await remind(run, "education_enrollments_pending", found);
+  return null;
+}
+
+/** A case's SLA standing at `at`: past its due time, due within 24 hours, or neither. */
+export function caseSlaStage(slaDueAt: string, at: Date): "overdue" | "due_within_24h" | null {
+  const due = Date.parse(slaDueAt);
+  if (!Number.isFinite(due)) return null;
+  if (due < at.getTime()) return "overdue";
+  if (due <= at.getTime() + 86_400_000) return "due_within_24h";
+  return null;
+}
+
+async function governmentCaseSlaReminder(run: Run): Promise<JobHandlerResult | null> {
+  const open = await readAll(run, "Case", [{ field: "state", op: "in", value: ["intake", "under_review"] }], "the open cases");
+  const found: Found[] = [];
+  for (const c of open) {
+    const id = str(c, "id");
+    const due = str(c, "sla_due_at");
+    if (id === null) continue;
+    if (due === null) {
+      run.tally.count("cases_without_sla");
+      continue;
+    }
+    const stage = caseSlaStage(due, run.at);
+    if (stage === null) continue;
+    run.tally.count(`cases_${stage}`);
+    found.push({ id, stage });
+  }
+  await remind(run, "government_case_sla", found);
+  return null;
+}
+
+/** Received or shelved lots expiring within three days, or already past their date. Changes nothing. */
+async function groceryExpiringLotsReminder(run: Run): Promise<JobHandlerResult | null> {
+  const today = isoDate(run.at);
+  const lots = await readAll(
+    run,
+    "PerishableLot",
+    [
+      { field: "state", op: "in", value: ["received", "on_shelf"] },
+      { field: "expiration_date", op: "lte", value: plusDays(today, 3) },
+    ],
+    "the lots expiring within three days",
+  );
+  const found: Found[] = [];
+  for (const lot of lots) {
+    const id = str(lot, "id");
+    const expires = str(lot, "expiration_date");
+    if (id === null || expires === null) continue;
+    const stage = expires < today ? "expired" : "expiring_within_3_days";
+    run.tally.count(`lots_${stage}`);
+    found.push({ id, stage });
+  }
+  await remind(run, "grocery_expiring_lots", found);
+  return null;
+}
+
+/** How long after its scheduled time an encounter still `scheduled` is taken as a no-show. */
+export const NO_SHOW_AFTER_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Counts tomorrow's encounters (the patient reminder its description promises is not sent: a
+ * patient's address is `phi` and no channel addresses a patient) and moves every encounter still
+ * `scheduled` a day after its time to `no_show`, through the transition a person would fire, so the
+ * grant, the guards and the audit row are a person's. Idempotent: a moved encounter is no longer
+ * `scheduled`, so a re-run finds nothing to move.
+ */
+async function healthcareAppointmentReminder(run: Run): Promise<JobHandlerResult | null> {
+  const scheduled = await readAll(run, "Encounter", [{ field: "state", value: "scheduled" }], "the scheduled encounters");
+  const now = run.at.getTime();
+  for (const e of scheduled) {
+    const id = str(e, "id");
+    const at = Date.parse(str(e, "scheduled_at") ?? "");
+    if (id === null || !Number.isFinite(at)) continue;
+    if (at > now && at <= now + 86_400_000) {
+      run.tally.count("encounters_within_24_hours");
+      continue;
+    }
+    if (at >= now - NO_SHOW_AFTER_MS) continue;
+    if (aborted(run) !== null) return aborted(run);
+    const r = await run.access.transition("Encounter", id, "mark_no_show");
+    if (r.kind === "refused") run.tally.refuse(`Encounter ${id}`, r);
+    else run.tally.count("marked_no_show");
+  }
+  return null;
+}
+
+/** Active items whose stock on hand, across warehouses, is below their reorder point. */
+async function retailLowStockReminder(run: Run): Promise<JobHandlerResult | null> {
+  const items = await readAll(run, "Item", [{ field: "status", value: "active" }], "the active items");
+  const watched = items.filter((i) => units(i["reorder_point"], QTY_SCALE) !== null);
+  run.tally.count("items_with_reorder_point", watched.length);
+  if (watched.length === 0) return null;
+  const levels = await readAll(run, "StockLevel", [], "the stock levels");
+  const onHand = new Map<string, bigint>();
+  for (const l of levels) {
+    const item = str(l, "item_id");
+    if (item !== null) onHand.set(item, (onHand.get(item) ?? 0n) + (units(l["quantity_on_hand"], QTY_SCALE) ?? 0n));
+  }
+  const found: Found[] = [];
+  for (const item of watched) {
+    const id = str(item, "id");
+    if (id === null) continue;
+    if ((onHand.get(id) ?? 0n) < (units(item["reorder_point"], QTY_SCALE) as bigint)) found.push({ id, stage: "below_reorder_point" });
+  }
+  run.tally.count("below_reorder_point", found.length);
+  await remind(run, "retail_low_stock", found);
+  return null;
+}
+
+// ---- payment gateway sync (ADR-0604) ------------------------------------------------------------
+
+/** Every way a settled charge is left unrecorded on purpose, counted by this name in the run's output. */
+export const CHARGE_SKIP_REASONS = [
+  "not_settled",
+  "livemode_mismatch",
+  "no_invoice_named",
+  "fully_refunded",
+  "currency_unsupported",
+  "invoice_not_found",
+  "currency_mismatch",
+  "payment_closed",
+] as const;
+type ChargeSkip = (typeof CHARGE_SKIP_REASONS)[number];
+
+/**
+ * Records the company's settled Stripe charges since the watermark, each as one inbound `Payment`
+ * against the invoice its metadata names (`crossengin_invoice_id`, or `crossengin_invoice_number`),
+ * through the gateway's own create, submit and complete — so the allocation guard, the settlement
+ * posting (Dr cash, Dr bank charges for Stripe's fee, Cr AR) and the invoice's paid mark are a
+ * person's. Idempotent by the charge id in `reference`: a re-read charge is resumed where a previous
+ * run stopped, or skipped. A charge left unrecorded on purpose is counted by its reason; a write the
+ * gateway refuses fails the run, and the watermark stops before that charge so the next run asks
+ * again once a person has put it right.
+ */
+async function paymentGatewaySync(run: Run): Promise<JobHandlerResult | null> {
+  const source = run.paymentGateway;
+  if (source === null) return failed("payment_gateway_unconfigured", "--payment-gateway-sync is not configured", false);
+  const tenantId = run.access.tenantId;
+  let gw: OpenedPaymentGateway | null;
+  try {
+    gw = await source.open(tenantId);
+  } catch (err) {
+    if (err instanceof GatewayKeyUnopenable) return failed("payment_gateway_key_unopenable", err.message, false);
+    throw err;
+  }
+  if (gw === null) {
+    run.tally.count("not_connected");
+    return null;
+  }
+  const sinceMs = gw.syncedThrough !== null ? Date.parse(gw.syncedThrough) : run.at.getTime();
+  let charges: readonly StripeCharge[];
+  try {
+    charges = await source.charges(gw.key, Math.floor(sinceMs / 1000));
+  } catch (err) {
+    if (err instanceof StripeUnavailable) {
+      await source.record(tenantId, { syncedThrough: null, lastSyncError: err.message.slice(0, 500) });
+      return failed(err.retryable ? "payment_gateway_unavailable" : "payment_gateway_refused", err.message, err.retryable);
+    }
+    throw err;
+  }
+  run.tally.count("charges_read", charges.length);
+  let latest: number | null = null;
+  // The watermark stops before the earliest charge that may still need recording: one whose write was
+  // refused, and one Stripe still reports `pending` (a bank debit settles days after it is created, so
+  // moving past it would lose it when it succeeds). A failed or otherwise unrecordable charge does not
+  // hold it — it would hold it for ever.
+  let earliestHeld: number | null = null;
+  for (const charge of charges) {
+    if (aborted(run) !== null) break;
+    const before = run.tally.refused.length;
+    const skip = await recordCharge(run, gw, charge);
+    if (skip !== null) run.tally.count(`skipped_${skip}`);
+    if (run.tally.refused.length > before || charge.status === "pending") {
+      earliestHeld = earliestHeld === null ? charge.created : Math.min(earliestHeld, charge.created);
+    }
+    latest = latest === null ? charge.created : Math.max(latest, charge.created);
+  }
+  const mark = earliestHeld ?? latest;
+  await source.record(tenantId, {
+    syncedThrough: mark === null ? null : new Date(mark * 1000).toISOString(),
+    lastSyncError:
+      run.tally.refused.length === 0
+        ? null
+        : `${run.tally.refused.length.toString()} charge write(s) refused; the run's record in meta.job_runs names each`.slice(0, 500),
+  });
+  return aborted(run);
+}
+
+async function recordCharge(run: Run, gw: OpenedPaymentGateway, charge: StripeCharge): Promise<ChargeSkip | null> {
+  if (charge.status !== "succeeded" || !charge.paid) return "not_settled";
+  if (charge.livemode !== (gw.environment === "live")) return "livemode_mismatch";
+  const ref = chargeInvoiceRef(charge);
+  if (ref === null) return "no_invoice_named";
+  const net = charge.amountCaptured - charge.amountRefunded;
+  if (net <= 0) return "fully_refunded";
+  const amount = stripeAmountToDecimal(net, charge.currency);
+  if (amount === null) return "currency_unsupported";
+  const code = charge.currency.toUpperCase();
+
+  const existing = await readAll(run, "Payment", [{ field: "reference", value: charge.id }], "the payment a charge was recorded as");
+  let payment = existing[0] ?? null;
+  if (payment === null) {
+    const invoice =
+      ref.kind === "id"
+        ? await run.access.read("Invoice", ref.value)
+        : ((await readAll(run, "Invoice", [{ field: "invoice_number", value: ref.value }], "the invoice a charge names"))[0] ?? null);
+    if (invoice === null) return "invoice_not_found";
+    if ((str(invoice, "currency") ?? "").toUpperCase() !== code) return "currency_mismatch";
+    // Stripe's fee only when it is in the charge's own currency and below what was paid: the
+    // allocation guard refuses an inbound fee at or above the amount (ADR-0505).
+    const fee = charge.fee !== null && charge.fee > 0 && charge.fee < net ? stripeAmountToDecimal(charge.fee, charge.currency) : null;
+    const created = await run.access.create("Payment", {
+      direction: "inbound",
+      method: "card",
+      account_id: str(invoice, "account_id"),
+      invoice_id: str(invoice, "id"),
+      amount,
+      currency: code,
+      reference: charge.id,
+      ...(fee !== null ? { fee_amount: fee } : {}),
+    });
+    if (created.kind === "refused" || created.record === null) {
+      if (created.kind === "refused") run.tally.refuse(`Payment for ${charge.id}`, created);
+      return null;
+    }
+    payment = created.record;
+    run.tally.count("payments_created");
+  }
+  const id = str(payment, "id");
+  if (id === null) return null;
+  let state = str(payment, "state") ?? "draft";
+  if (state === "completed") {
+    run.tally.count("already_recorded");
+    return null;
+  }
+  if (state !== "draft" && state !== "pending") return "payment_closed";
+  for (const step of ["submit", "complete"] as const) {
+    if ((step === "submit" && state !== "draft") || (step === "complete" && state !== "pending")) continue;
+    const r = await run.access.transition("Payment", id, step);
+    if (r.kind === "refused") {
+      run.tally.refuse(`Payment ${id} (${charge.id}) ${step}`, r);
+      return null;
+    }
+    state = step === "submit" ? "pending" : "completed";
+  }
+  run.tally.count("payments_completed");
+  return null;
+}
+
+// ---- carrier tracking (ADR-0604) ----------------------------------------------------------------
+
+/**
+ * Asks the configured carrier where each shipped shipment with a tracking number is, at most `perRun`
+ * of them a run — a window that moves through the shipments by id with the fire time, so every one is
+ * asked within ceil(shipments / perRun) runs (`lotReconciliationWindow`'s shape) and the carrier's
+ * quota is not spent on the same few. A changed status is written to `tracking_status` and
+ * `tracking_status_at`; a delivered one also writes `delivered_at` and fires `deliver`, through the
+ * transition a person would fire. A shipment whose carrier text names another carrier is counted and
+ * left alone; a quota or outage answer stops the run, retryably, with what it wrote kept.
+ */
+async function shipmentTrackingSync(run: Run): Promise<JobHandlerResult | null> {
+  const tracking = run.carrierTracking;
+  if (tracking === null) return failed("carrier_tracking_unconfigured", "--shipment-tracking is not configured", false);
+  const shipped = await readAll(run, "Shipment", [{ field: "state", value: "shipped" }], "the shipped shipments");
+  const ours: EntityRecord[] = [];
+  for (const s of shipped) {
+    if (str(s, "tracking_number") === null) run.tally.count("without_tracking_number");
+    else if (!tracking.client.matches(str(s, "carrier") ?? "")) run.tally.count("other_carrier");
+    else ours.push(s);
+  }
+  const byId = new Map(ours.map((s) => [str(s, "id") as string, s]));
+  const window = lotReconciliationWindow([...byId.keys()], run.at, tracking.perRun);
+  if (window.length < ours.length) run.tally.count("not_asked_this_run", ours.length - window.length);
+  for (const id of window) {
+    if (aborted(run) !== null) return aborted(run);
+    const s = byId.get(id)!;
+    const answer = await tracking.client.track(str(s, "tracking_number") as string);
+    if (answer.kind === "unavailable") {
+      return failed(answer.retryable ? "carrier_unavailable" : "carrier_refused", answer.detail, answer.retryable);
+    }
+    if (answer.kind === "not_found") {
+      run.tally.count("not_found_by_carrier");
+      continue;
+    }
+    run.tally.count(`status_${answer.status}`);
+    const patch: Record<string, unknown> = {};
+    if (str(s, "tracking_status") !== answer.status) patch["tracking_status"] = answer.status;
+    if (answer.statusAt !== null && str(s, "tracking_status_at") !== answer.statusAt) patch["tracking_status_at"] = answer.statusAt;
+    if (answer.status === "delivered" && str(s, "delivered_at") === null) patch["delivered_at"] = answer.statusAt ?? run.at.toISOString();
+    if (Object.keys(patch).length > 0) {
+      const u = await run.access.update("Shipment", id, patch);
+      if (u.kind === "refused") {
+        run.tally.refuse(`Shipment ${id}`, u);
+        continue;
+      }
+      run.tally.count("shipments_updated");
+    }
+    if (answer.status === "delivered") {
+      const t = await run.access.transition("Shipment", id, "deliver");
+      if (t.kind === "refused") run.tally.refuse(`Shipment ${id} deliver`, t);
+      else run.tally.count("shipments_delivered");
     }
   }
   return null;

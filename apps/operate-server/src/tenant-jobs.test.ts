@@ -401,8 +401,11 @@ describe("surveySellablePackJobs — each sold pack's own jobs at boot (ADR-0541
     expect(pharma?.survey.unservable.length).toBe(3);
     const lines = formatPackJobCoverage(coverage);
     expect(lines.find((l) => l.startsWith("erp-pharma "))).toContain("6 run for each company holding it");
-    // A pack whose own jobs nothing here handles still gets a line saying none of them run.
-    expect(lines.find((l) => l.startsWith("erp-retail "))).toContain("0 run for each company holding it");
+    // Retail's low-stock reminder reads core entities erp_admin is granted, so it runs (ADR-0604).
+    expect(lines.find((l) => l.startsWith("erp-retail "))).toContain("1 run for each company holding it");
+    // A pack whose own jobs this actor role cannot reach still gets a line saying none of them run:
+    // construction's milestone reminder reads entities only that pack's own roles are granted.
+    expect(lines.find((l) => l.startsWith("erp-construction "))).toContain("0 run for each company holding it");
   });
 
   it("says no pack job runs when no producer is mounted", async () => {

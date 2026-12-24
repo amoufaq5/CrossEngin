@@ -40,6 +40,7 @@ export const AUTOMATION_NOTICE_TEMPLATES = Object.freeze({
   reportDelivered: "automation.report_delivered",
   reportRunRefused: "automation.report_run_refused",
   packTenancyLapsed: "automation.pack_tenancy_lapsed",
+  packReminder: "automation.pack_reminder",
 } as const);
 
 export type AutomationNoticeTemplate =
@@ -355,6 +356,96 @@ export function buildActivityDueDispatch(tenantId: string, notice: ActivityDueNo
 }
 
 /**
+ * An industry pack's scheduled reminder (ADR-0604): a sweep found records a role should act on — a
+ * project past its target completion, a case near its SLA, a lot near its expiry. One closed table,
+ * so the inbox, the email copy and the job agree about who is told and what the notice says; a key
+ * not in it cannot be built and cannot be read. The correlation id is the key, the number of records
+ * and a fingerprint of their ids and stages — never a name, a number or a date a person typed — and
+ * the idempotency key names the role and the fingerprint, so a set that persists from one run to the
+ * next is told once and a change in it is told again.
+ */
+export const PACK_REMINDERS = Object.freeze({
+  construction_schedule: {
+    jobId: "erp-construction-milestone-reminder",
+    roles: ["project_manager"],
+    href: "/e/projects",
+    noun: ["project or work order", "projects and work orders"],
+    detail:
+      "The daily sweep found active projects whose target completion date has passed or falls within 14 days, and work orders still scheduled for a date that has passed. Open the projects to bring their dates or their work forward.",
+  },
+  education_enrollments_pending: {
+    jobId: "erp-education-enrollment-reminder",
+    roles: ["registrar"],
+    href: "/e/enrollments",
+    noun: ["enrollment", "enrollments"],
+    detail:
+      "The daily sweep found enrollments still in the enrolled state, never activated. Activate or withdraw them. No email was sent to the students: a student's address is not a notification recipient.",
+  },
+  government_case_sla: {
+    jobId: "erp-government-case-sla-reminder",
+    roles: ["case_worker"],
+    href: "/e/cases",
+    noun: ["case", "cases"],
+    detail:
+      "The hourly sweep found open cases (intake or under review) whose SLA due time has passed or falls within 24 hours. Advance them before the deadline. A case names no assignee, so every case worker is told.",
+  },
+  grocery_expiring_lots: {
+    jobId: "erp-grocery-expiring-lots-reminder",
+    roles: ["grocery_admin"],
+    href: "/e/perishable-lots",
+    noun: ["perishable lot", "perishable lots"],
+    detail:
+      "The daily sweep found received or shelved lots that expire within three days or have already expired. Mark them down, pull them, or expire them. Nothing was changed.",
+  },
+  retail_low_stock: {
+    jobId: "erp-retail-low-stock-reminder",
+    roles: ["store_manager"],
+    href: "/e/items",
+    noun: ["item", "items"],
+    detail:
+      "The hourly sweep found active items whose stock on hand, across warehouses, is below their reorder point. Reorder them. A retail product carries no stock of its own, so the sweep reads the inventory items' stock levels.",
+  },
+} as const);
+
+export type PackReminderKey = keyof typeof PACK_REMINDERS;
+
+export function isPackReminderKey(value: string): value is PackReminderKey {
+  return Object.prototype.hasOwnProperty.call(PACK_REMINDERS, value);
+}
+
+/** Which records were found, independent of order: the same set on the next run is the same notice. */
+export function packReminderFingerprint(found: readonly { readonly id: string; readonly stage: string }[]): string {
+  return sha256(
+    found
+      .map((f) => `${f.stage}|${f.id}`)
+      .sort()
+      .join("\n"),
+  ).slice(0, FINGERPRINT_HEX);
+}
+
+/** One notice per role per set of records; none for an empty set. */
+export function buildPackReminderDispatches(
+  tenantId: string,
+  key: PackReminderKey,
+  found: readonly { readonly id: string; readonly stage: string }[],
+  now: string,
+): readonly DispatchInput[] {
+  if (found.length === 0) return [];
+  const fingerprint = packReminderFingerprint(found);
+  return PACK_REMINDERS[key].roles.map((roleSlug) =>
+    baseDispatch({
+      tenantId,
+      templateId: AUTOMATION_NOTICE_TEMPLATES.packReminder,
+      idempotencyKey: `${AUTOMATION_NOTICE_TEMPLATES.packReminder}:${key}:${roleSlug}:${fingerprint}`,
+      correlationId: `${key}:${Math.min(found.length, 9_999_999).toString()}:${fingerprint}`,
+      audience: { kind: "role_in_tenant", tenantId, roleSlug },
+      priority: "normal",
+      queuedAt: now,
+    }),
+  );
+}
+
+/**
  * A batch's stored stock disagreeing with the balance its movements derive (ADR-0549). The scheduled
  * reconciliation (`erp-pharma-lot-balance-reconciliation`) finds it and never repairs it, because which
  * figure is right is a judgement: a direct database edit, a lost write, or a path that moved stock with
@@ -585,6 +676,31 @@ export const JOB_FAILURE_REMEDIES: Readonly<Record<string, { readonly detail: st
         "A simplified e-invoice is still unreported to ZATCA past the 24-hour window, usually because ZATCA could not be reached or the unit's credentials were refused. The job keeps submitting it; check the unit and the invoice's e-invoice panel.",
       href: null,
     },
+    payment_gateway_refused: {
+      detail:
+        "Stripe charges were not recorded because Stripe refused this company's restricted key: it was revoked, or it lacks read access to charges. Connect a working key with operate-server payment-gateway connect; the next run picks up from where the last one stopped.",
+      href: null,
+    },
+    payment_gateway_unavailable: {
+      detail:
+        "Stripe charges were not recorded because Stripe could not be reached or was busy. Nothing is lost: the next run reads from where the last one stopped.",
+      href: null,
+    },
+    payment_gateway_key_unopenable: {
+      detail:
+        "Stripe charges were not recorded because the stored key cannot be opened with this server's PAYMENT_GATEWAY_SECRET, usually because the secret was changed. Connect the key again with operate-server payment-gateway connect.",
+      href: null,
+    },
+    carrier_refused: {
+      detail:
+        "Shipment tracking was not updated because the carrier refused the deployment's API key. The operator must replace DHL_API_KEY; shipments are asked again on the next run after that.",
+      href: null,
+    },
+    carrier_unavailable: {
+      detail:
+        "Shipment tracking was not updated because the carrier could not be reached or its daily quota was spent. What was already written stays written, and the next run asks again.",
+      href: null,
+    },
     tenant_not_writable: {
       detail: "The job did not run because this workspace is suspended, archived or being deleted, and nothing may write to it.",
       href: null,
@@ -737,6 +853,18 @@ export function automationNoticeContent(
         `Company ${tenantId} has ${version === UNRECORDED_PACK_VERSION ? packId : `${packId} ${version}`} installed, and the pack requires a dedicated tenant. ${why}, so the pack would not be admitted today.` +
         " Nothing was uninstalled. Decide whether it may stay; a pack administrator of that company can uninstall it.",
       href: `/platform/${tenantId}`,
+    };
+  }
+  if (templateId === AUTOMATION_NOTICE_TEMPLATES.packReminder) {
+    if (parts.length !== 3) return null;
+    const [key, count, fingerprint] = parts as [string, string, string];
+    if (!isPackReminderKey(key) || !COUNT.test(count) || !FINGERPRINT.test(fingerprint)) return null;
+    const reminder = PACK_REMINDERS[key];
+    const n = Number(count);
+    return {
+      title: `${n.toString()} ${n === 1 ? reminder.noun[0] : reminder.noun[1]} to act on`,
+      detail: reminder.detail,
+      href: reminder.href,
     };
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift) {

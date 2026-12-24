@@ -15502,6 +15502,41 @@ export const META_TENANT_MESSAGE_SENDERS: TableDefinition = {
   },
 };
 
+/**
+ * A company's connection to its own payment gateway (ADR-0604): today a Stripe account, read by
+ * `erp-core-payment-gateway-sync` to record the company's settled card payments against the invoices
+ * they name. One row per company and provider.
+ *
+ * `key_sealed` is a Stripe **restricted** key sealed under the deployment's `PAYMENT_GATEWAY_SECRET`
+ * with a key derived per tenant; `key_hint` is its last four characters, so a person can tell which key
+ * is connected without the key being readable. `synced_through` is the watermark: the creation time of
+ * the latest charge the sync has examined, from which the next run re-reads (a charge recorded twice is
+ * found by its reference and skipped). Erased with the company, because the key is the company's.
+ */
+export const META_TENANT_PAYMENT_GATEWAYS: TableDefinition = {
+  schema: "meta",
+  name: "tenant_payment_gateways",
+  columns: [
+    { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
+    { name: "provider", type: "TEXT", notNull: true, check: "provider IN ('stripe')" },
+    { name: "environment", type: "TEXT", notNull: true, check: "environment IN ('test', 'live')" },
+    { name: "key_sealed", type: "TEXT", notNull: true, check: "key_sealed ~ '^[A-Za-z0-9_-]+$'" },
+    { name: "key_hint", type: "TEXT", notNull: true, check: "key_hint ~ '^[A-Za-z0-9]{4}$'" },
+    { name: "status", type: "TEXT", notNull: true, check: "status IN ('active', 'disabled')" },
+    { name: "synced_through", type: "TIMESTAMPTZ" },
+    { name: "last_synced_at", type: "TIMESTAMPTZ" },
+    { name: "last_sync_error", type: "TEXT", check: "char_length(last_sync_error) BETWEEN 1 AND 500" },
+    { name: "created_by", type: "TEXT", check: "char_length(created_by) BETWEEN 1 AND 200" },
+    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
+  ],
+  primaryKey: ["tenant_id", "provider"],
+  rls: {
+    enabled: true,
+    policies: [{ name: "tenant_payment_gateways_tenant_isolation", using: TENANT_ISOLATION_USING }],
+  },
+};
+
 export const META_TABLES: readonly TableDefinition[] = [
   META_TENANTS,
   META_USERS,
@@ -15682,6 +15717,7 @@ export const META_TABLES: readonly TableDefinition[] = [
   META_SCIM_GROUP_ROLES,
   META_SCIM_GROUP_CHILDREN,
   META_TENANT_MESSAGE_SENDERS,
+  META_TENANT_PAYMENT_GATEWAYS,
 ];
 
 /**
