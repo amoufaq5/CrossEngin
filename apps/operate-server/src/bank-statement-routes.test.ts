@@ -1096,3 +1096,158 @@ describe("several recorded payments making up one line (ADR-0510)", () => {
     expect(r.json).toMatchObject({ recorded: "450.00", remaining: "50.00", matchStatus: "partial" });
   });
 });
+
+describe("a bank account's ledger balance against its statement (ADR-0594)", () => {
+  const CAMT_WITH_BALANCES = (closing: string, closingDate = "2026-12-13") => `<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt><GrpHdr><MsgId>M1</MsgId></GrpHdr>
+<Stmt><Id>STMT-${closingDate}</Id>
+<Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct>
+<Bal><Tp><CdOrPrtry><Cd>OPBD</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">0.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-12-09</Dt></Dt></Bal>
+<Bal><Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">${closing}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>${closingDate}</Dt></Dt></Bal>
+<Ntry><Amt Ccy="EUR">1250.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2026-12-10</Dt></BookgDt><AcctSvcrRef>B-1</AcctSvcrRef>
+<NtryDtls><TxDtls><Refs><EndToEndId>INV-2026-00042</EndToEndId></Refs></TxDtls></NtryDtls></Ntry>
+<Ntry><Amt Ccy="EUR">80.50</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2026-12-11</Dt></BookgDt><AcctSvcrRef>B-2</AcctSvcrRef></Ntry>
+</Stmt></BkToCstmrStmt></Document>`;
+
+  async function bankWithLedger() {
+    const h = await harness();
+    const ledger = await send(h.server, "POST", "/v1/ledger-accounts", "key-admin", { account_code: "1010", name: "Main EUR", account_type: "asset" });
+    const bank = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", {
+      name: "Main EUR",
+      currency: "EUR",
+      account_identifier: "DE89 3704 0044 0532 0130 00",
+      ledger_account_id: ledger.json["id"],
+    });
+    expect(bank.status).toBe(201);
+    return { ...h, ledgerId: String(ledger.json["id"]), bankId: String(bank.json["id"]) };
+  }
+  const reconcile = (h: { server: OperateHttpServer }, bankId: string, asOf?: string) =>
+    send(
+      h.server,
+      "GET",
+      `/v1/bank-statements/ledger-reconciliation?bankAccountId=${bankId}${asOf === undefined ? "" : `&asOf=${asOf}`}`,
+      "key-admin",
+    );
+
+  it("records a statement's balances on import, once, and compares them with the ledger, naming why they differ", async () => {
+    const h = await bankWithLedger();
+    const imported = await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", {
+      bankAccountId: h.bankId,
+      format: "camt053",
+      content: CAMT_WITH_BALANCES("1169.50"),
+    });
+    expect(imported.status).toBe(200);
+    expect(imported.json["statements"]).toMatchObject({ stated: 1, recorded: 1, alreadyRecorded: 0, notAddingUp: [] });
+    const again = await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", {
+      bankAccountId: h.bankId,
+      format: "camt053",
+      content: CAMT_WITH_BALANCES("1169.50"),
+    });
+    expect(again.json["statements"]).toMatchObject({ stated: 1, recorded: 0, alreadyRecorded: 1 });
+    const stored = (await h.store.listPage(TENANT, "BankStatementBalance", { limit: 10, cursor: null, sort: [], filters: [] })).records;
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ statement_reference: "STMT-2026-12-13", closing_date: "2026-12-13", lines_add_up: true });
+
+    // Nothing posted yet: both lines are in the statement and not in the ledger.
+    const first = await reconcile(h, h.bankId);
+    expect(first.status).toBe(200);
+    expect(first.json).toMatchObject({
+      status: "differs",
+      comparedIn: "functional",
+      statementBalance: "1169.50",
+      ledgerBalance: "0.00",
+      difference: "1169.50",
+      explained: "1169.50",
+      unexplained: "0.00",
+    });
+    expect(first.json["causes"]).toMatchObject({ linesNotInLedger: { count: 2, total: "1169.50" }, ledgerWithoutLine: { count: 0 } });
+
+    // Match both lines: the ledger account now holds what the statement says.
+    const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
+    const inLine = String(lines.find((l) => sameAmount(l["amount"], "1250.00"))?.["id"]);
+    const outLine = String(lines.find((l) => sameAmount(l["amount"], "-80.50"))?.["id"]);
+    const account = await h.seed("Account", { name: "Acme Ltd" });
+    const inv = await h.seed("Invoice", { invoice_number: "INV-2026-00042", account_id: account["id"], currency: "EUR", total: "1250.00", state: "sent" });
+    const vendor = await h.seed("Vendor", { name: "Office Supplies Ltd" });
+    const bill = await h.seed("Bill", { bill_number: "BILL-77", vendor_id: vendor["id"], currency: "EUR", total: "80.50", state: "approved" });
+    for (const [lineId, documentType, documentId] of [
+      [inLine, "invoice", inv["id"]],
+      [outLine, "bill", bill["id"]],
+    ] as const) {
+      const m = await send(h.server, "POST", `/v1/bank-statements/lines/${lineId}/match`, "key-admin", { documentType, documentId });
+      expect(m).toMatchObject({ status: 201, json: { state: "completed" } });
+    }
+    const agrees = await reconcile(h, h.bankId);
+    expect(agrees.json).toMatchObject({ status: "agrees", statementBalance: "1169.50", ledgerBalance: "1169.50", difference: "0.00" });
+    expect(agrees.json["causes"]).toMatchObject({ linesNotInLedger: { count: 0 }, ledgerWithoutLine: { count: 0 } });
+
+    // A journal posted to the bank's ledger account that no statement line records.
+    const entry = await h.seed("JournalEntry", { entry_number: "JE-MANUAL-1", entry_date: "2026-12-12", state: "posted", source: "manual" });
+    await h.seed("JournalLine", { journal_entry_id: entry["id"], ledger_account_id: h.ledgerId, debit: "5.000", credit: "0.000", currency: "EUR" });
+    // A draft entry is not in the ledger balance, and an entry dated after the statement is not either.
+    const draft = await h.seed("JournalEntry", { entry_number: "JE-DRAFT-1", entry_date: "2026-12-12", state: "draft", source: "manual" });
+    await h.seed("JournalLine", { journal_entry_id: draft["id"], ledger_account_id: h.ledgerId, debit: "99.000", credit: "0.000", currency: "EUR" });
+    const later = await h.seed("JournalEntry", { entry_number: "JE-LATER-1", entry_date: "2026-12-20", state: "posted", source: "manual" });
+    await h.seed("JournalLine", { journal_entry_id: later["id"], ledger_account_id: h.ledgerId, debit: "7.000", credit: "0.000", currency: "EUR" });
+    const differs = await reconcile(h, h.bankId);
+    expect(differs.json).toMatchObject({ status: "differs", ledgerBalance: "1174.50", difference: "-5.00", explained: "-5.00", unexplained: "0.00" });
+    expect((differs.json["causes"] as Record<string, unknown>)["ledgerWithoutLine"]).toMatchObject({
+      count: 1,
+      items: [expect.objectContaining({ entryNumber: "JE-MANUAL-1", kind: "entry_without_line", amount: "-5.00" })],
+    });
+  });
+
+  it("names a payment the statement records and the ledger posted after the statement's date", async () => {
+    const h = await bankWithLedger();
+    await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", {
+      bankAccountId: h.bankId,
+      format: "camt053",
+      content: CAMT_WITH_BALANCES("1169.50", "2026-12-12"),
+    });
+    const lines = (await h.store.listPage(TENANT, "BankStatementLine", { limit: 10, cursor: null, sort: [], filters: [] })).records;
+    const inLine = String(lines.find((l) => sameAmount(l["amount"], "1250.00"))?.["id"]);
+    const account = await h.seed("Account", { name: "Acme Ltd" });
+    const inv = await h.seed("Invoice", { invoice_number: "INV-2026-00042", account_id: account["id"], currency: "EUR", total: "1250.00", state: "sent" });
+    // The harness's clock is 2026-12-13, so the settlement is posted the day after the statement closes.
+    expect(
+      await send(h.server, "POST", `/v1/bank-statements/lines/${inLine}/match`, "key-admin", { documentType: "invoice", documentId: inv["id"] }),
+    ).toMatchObject({ status: 201 });
+    const r = await reconcile(h, h.bankId);
+    expect(r.json).toMatchObject({ status: "differs", ledgerBalance: "0.00", difference: "1169.50", explained: "1169.50", unexplained: "0.00" });
+    expect(r.json["causes"]).toMatchObject({
+      postedAfterStatementDate: { count: 1, total: "1250.00" },
+      linesNotInLedger: { count: 1, total: "-80.50", items: [expect.objectContaining({ kind: "unmatched" })] },
+    });
+  });
+
+  it("says when there is nothing to compare, and refuses an unreadable request", async () => {
+    const h = await bankWithLedger();
+    expect((await reconcile(h, h.bankId)).json).toMatchObject({ status: "no_statement_balance", statement: null });
+    await send(h.server, "POST", "/v1/bank-statements/import", "key-admin", {
+      bankAccountId: h.bankId,
+      format: "camt053",
+      content: CAMT_WITH_BALANCES("1169.50"),
+    });
+    expect((await reconcile(h, h.bankId, "2026-12-01")).json).toMatchObject({ status: "no_statement_balance" });
+    const plain = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", { name: "Petty", currency: "EUR" });
+    expect((await reconcile(h, String(plain.json["id"]))).json).toMatchObject({ status: "no_ledger_account" });
+    expect(await reconcile(h, h.bankId, "12/12/2026")).toMatchObject({ status: 400, json: { error: "invalid_request" } });
+    expect(await reconcile(h, "00000000-0000-4000-8000-00000000dead")).toMatchObject({ status: 404, json: { error: "bank_account_unknown" } });
+  });
+
+  it("holds a recorded statement's figures fixed and to the account's currency", async () => {
+    const h = await bankWithLedger();
+    const stmt = await send(h.server, "POST", "/v1/bank-statement-balances", "key-admin", {
+      bank_account_id: h.bankId, statement_reference: "MANUAL-1", closing_date: "2026-12-12", closing_balance: "10.00", currency: "EUR",
+    });
+    expect(stmt.status).toBe(201);
+    expect(
+      await send(h.server, "PATCH", `/v1/bank-statement-balances/${String(stmt.json["id"])}`, "key-admin", { closing_balance: "11.00" }),
+    ).toMatchObject({ status: 409, json: { error: "bank_statement_fixed" } });
+    expect(
+      await send(h.server, "POST", "/v1/bank-statement-balances", "key-admin", {
+        bank_account_id: h.bankId, statement_reference: "MANUAL-2", closing_date: "2026-12-12", closing_balance: "10.00", currency: "USD",
+      }),
+    ).toMatchObject({ status: 422, json: { error: "bank_statement_currency_mismatch" } });
+  });
+});

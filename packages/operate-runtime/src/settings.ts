@@ -143,6 +143,12 @@ export const FinanceSettingsSchema = z
      */
     inventoryWriteOffAccountCode: z.string().max(32).optional(),
     /**
+     * LedgerAccount.account_code (equity) credited when stock that predates inventory posting is given
+     * its opening value (ADR-0594). No fallback: an opening balance posted to a code that names no
+     * account is equity nobody can find, so the opening entry refuses until this is set.
+     */
+    openingBalanceEquityAccountCode: z.string().max(32).optional(),
+    /**
      * Per-jurisdiction default tax GL accounts: maps a TaxCode's `jurisdiction` to a
      * LedgerAccount.account_code. Sits between the per-code `gl_account_code` (most
      * specific) and the document default tax account (least specific) in recognition.

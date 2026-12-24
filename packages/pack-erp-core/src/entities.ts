@@ -260,6 +260,7 @@ export const ERP_CORE_MODULE_BY_ENTITY: Readonly<Record<string, string>> = {
   PaymentBankLine: "Finance",
   BankAccount: "Finance",
   BankStatementLine: "Finance",
+  BankStatementBalance: "Finance",
   Bill: "Finance",
   BillLine: "Finance",
   Expense: "Finance",
@@ -278,6 +279,7 @@ export const ERP_CORE_MODULE_BY_ENTITY: Readonly<Record<string, string>> = {
   Warehouse: "Supply Chain & Inventory",
   StockLevel: "Supply Chain & Inventory",
   StockMovement: "Supply Chain & Inventory",
+  InventoryOpeningBalance: "Supply Chain & Inventory",
   // Manufacturing
   BillOfMaterials: "Manufacturing",
   BomLine: "Manufacturing",

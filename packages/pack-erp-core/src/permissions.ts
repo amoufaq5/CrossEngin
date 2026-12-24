@@ -101,6 +101,29 @@ export const STOCK_LEVEL_PERMISSIONS: EntityPermissions = {
   delete: { roles: ADMIN_ONLY },
 };
 
+// An opening stock value is a one-time decision about the ledger (ADR-0594): posted by the
+// administrator, read by those who answer for the inventory account and the stock it values. The
+// cost and the value are the item's standard cost and what it comes to, so they carry the standard
+// cost's classification and the entity's own readers, who all read the inventory account's balance.
+const OPENING_STOCK_READERS = ["erp_admin", "controller", "inventory_manager"];
+const OPENING_STOCK_FIGURE = {
+  read: { roles: OPENING_STOCK_READERS },
+  create: { roles: ADMIN_ONLY },
+  update: { roles: ADMIN_ONLY },
+};
+
+export const INVENTORY_OPENING_BALANCE_PERMISSIONS: EntityPermissions = {
+  list: { roles: OPENING_STOCK_READERS },
+  read: { roles: OPENING_STOCK_READERS },
+  create: { roles: ADMIN_ONLY },
+  update: { roles: ADMIN_ONLY },
+  delete: { roles: ADMIN_ONLY },
+  fields: {
+    standard_cost: OPENING_STOCK_FIGURE,
+    opening_value: OPENING_STOCK_FIGURE,
+  },
+};
+
 export const STOCK_MOVEMENT_PERMISSIONS: EntityPermissions = {
   list: { roles: INV_READERS },
   read: { roles: INV_READERS },
@@ -256,6 +279,15 @@ export const BANK_ACCOUNT_PERMISSIONS: EntityPermissions = {
   },
 };
 
+/** A statement's balances are read and written by whoever reads and imports its lines (ADR-0594). */
+export const BANK_STATEMENT_BALANCE_PERMISSIONS: EntityPermissions = {
+  list: { roles: FIN_READERS },
+  read: { roles: FIN_READERS },
+  create: { roles: PAY_WRITERS },
+  update: { roles: ADMIN_ONLY },
+  delete: { roles: ADMIN_ONLY },
+};
+
 export const BANK_STATEMENT_LINE_PERMISSIONS: EntityPermissions = {
   list: { roles: FIN_READERS },
   read: { roles: FIN_READERS },
@@ -383,6 +415,7 @@ export const ERP_CORE_PERMISSIONS: Readonly<Record<string, EntityPermissions>> =
   Warehouse: WAREHOUSE_PERMISSIONS,
   StockLevel: STOCK_LEVEL_PERMISSIONS,
   StockMovement: STOCK_MOVEMENT_PERMISSIONS,
+  InventoryOpeningBalance: INVENTORY_OPENING_BALANCE_PERMISSIONS,
   // Procurement
   Vendor: VENDOR_PERMISSIONS,
   PurchaseOrder: PURCHASE_ORDER_PERMISSIONS,
@@ -396,6 +429,7 @@ export const ERP_CORE_PERMISSIONS: Readonly<Record<string, EntityPermissions>> =
   PaymentBankLine: PAYMENT_BANK_LINE_PERMISSIONS,
   BankAccount: BANK_ACCOUNT_PERMISSIONS,
   BankStatementLine: BANK_STATEMENT_LINE_PERMISSIONS,
+  BankStatementBalance: BANK_STATEMENT_BALANCE_PERMISSIONS,
   Expense: EXPENSE_PERMISSIONS,
   Bill: BILL_PERMISSIONS,
   BillLine: BILL_LINE_PERMISSIONS,

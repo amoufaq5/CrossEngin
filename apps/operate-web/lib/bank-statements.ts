@@ -69,6 +69,58 @@ export interface ImportResult {
   readonly refused?: readonly { readonly externalId: string; readonly error: string }[];
   readonly skippedNotBooked: number;
   readonly duplicatesInFile: number;
+  /** The statements the file states balances for, and what was recorded of them (ADR-0594). */
+  readonly statements?: {
+    readonly stated: number;
+    readonly recorded: number;
+    readonly alreadyRecorded: number;
+    readonly notAddingUp: readonly string[];
+  };
+  /** On a dry run, the balances the file states. */
+  readonly balances?: readonly { readonly statementReference: string; readonly closingDate: string; readonly closingBalance: string }[];
+}
+
+/** One reason the statement and the ledger differ, as the server worked it out (ADR-0594). */
+export interface LedgerCause {
+  readonly total: string;
+  readonly count: number;
+  readonly items: readonly (Record<string, unknown> & { readonly amount: string })[];
+}
+
+export const LEDGER_CAUSE_KEYS = [
+  "linesNotInLedger",
+  "ledgerWithoutLine",
+  "postedAfterStatementDate",
+  "postedBeforeStatementLine",
+  "otherCurrencyLines",
+] as const;
+export type LedgerCauseKey = (typeof LEDGER_CAUSE_KEYS)[number];
+
+/** A bank account's ledger balance against the closing balance of its latest statement. */
+export interface LedgerReconciliation {
+  readonly status: "agrees" | "differs" | "no_ledger_account" | "no_statement_balance";
+  readonly currency: string;
+  readonly comparedIn: "functional" | "transaction";
+  readonly ledgerAccount?: { readonly id: string; readonly code: string | null; readonly name: string | null };
+  readonly statement: {
+    readonly reference: string | null;
+    readonly closingDate: string;
+    readonly closingBalance: string;
+    readonly linesAddUp: boolean | null;
+  } | null;
+  readonly asOf?: string;
+  readonly statementBalance?: string;
+  readonly ledgerBalance?: string;
+  readonly difference?: string;
+  readonly explained?: string;
+  readonly unexplained?: string;
+  readonly causes?: Readonly<Record<LedgerCauseKey, LedgerCause>>;
+}
+
+/** Compares the account's ledger balance with its latest statement on or before `asOf` (today if unset). */
+export function ledgerReconciliation(bankAccountId: string, asOf?: string): Promise<LedgerReconciliation> {
+  const q = new URLSearchParams({ bankAccountId, ...(asOf === undefined || asOf === "" ? {} : { asOf }) });
+  return call("GET", `/api/v1/bank-statements/ledger-reconciliation?${q.toString()}`);
 }
 
 export interface MatchCandidate {

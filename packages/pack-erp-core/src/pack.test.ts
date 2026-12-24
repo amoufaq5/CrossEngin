@@ -65,15 +65,16 @@ describe("buildErpCorePack — full kernel cross-validation", () => {
 });
 
 describe("buildErpCorePack — counts", () => {
-  it("has 59 entities", () => {
+  it("has 61 entities", () => {
     // 51 until ADR-0504 added BankAccount and BankStatementLine; ADR-0565's Activity and ADR-0564's
-    // recruiting four.
-    expect(buildErpCorePack().entities).toHaveLength(59);
+    // recruiting four; ADR-0594's BankStatementBalance and InventoryOpeningBalance.
+    expect(buildErpCorePack().entities).toHaveLength(61);
   });
 
-  it("has 92 relations", () => {
-    // +8 with ADR-0565 (three lead-conversion links, five activity links), +16 with ADR-0564.
-    expect(buildErpCorePack().relations).toHaveLength(92);
+  it("has 96 relations", () => {
+    // +8 with ADR-0565 (three lead-conversion links, five activity links), +16 with ADR-0564, +4 with
+    // ADR-0594 (a statement's account; an opening stock value's item, warehouse and entry).
+    expect(buildErpCorePack().relations).toHaveLength(96);
   });
 
   it("has 16 roles", () => {

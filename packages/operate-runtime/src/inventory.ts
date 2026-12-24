@@ -227,6 +227,8 @@ export interface InventoryAccountCodes {
   readonly sampleDisbursement?: string;
   /** Where stock destroyed is written off; absent, the inventory variance code (ADR-0522). */
   readonly writeOff?: string;
+  /** The equity account opening stock is valued against (ADR-0594); no fallback. */
+  readonly openingBalanceEquity?: string;
 }
 
 /** The placeholder refs an unresolved account code falls back to — refused by a store that enforces references. */
@@ -543,9 +545,9 @@ async function postEntry(
   lines: readonly PostingLine[],
   nowIso: string,
   actor: EntityRecord,
-): Promise<void> {
+): Promise<string | null> {
   const kept = lines.filter((l) => l.debit !== 0n || l.credit !== 0n);
-  if (kept.length === 0) return;
+  if (kept.length === 0) return null;
   const byCurrency = new Map<string, bigint>();
   for (const l of kept) {
     if (l.debit < 0n || l.credit < 0n) throw new Error(`inventory posting ${memo} produced a negative amount`);
@@ -601,6 +603,7 @@ async function postEntry(
       ...actor,
     });
   }
+  return String(entry["id"]);
 }
 
 /** A balanced pair: `amount` (signed) debited to `positive` and credited to `negative`, swapped when negative. */
@@ -1410,5 +1413,284 @@ export function grniClearingEffect(config: InventoryConfig = {}): WriteEffect {
       nowIso,
       actor,
     );
+  };
+}
+
+// ---- opening stock (ADR-0594) --------------------------------------------------------------------
+
+export const INVENTORY_OPENING_ENTITY = "InventoryOpeningBalance";
+
+/** The figures the server writes onto an opening stock value; a client sending one is refused. */
+export const INVENTORY_OPENING_STAMPED_FIELDS = [
+  "opening_quantity",
+  "standard_cost",
+  "opening_value",
+  "currency",
+  "journal_entry_id",
+] as const;
+
+/** Most movements of one item in one warehouse read to find what the movement ledger explains. */
+export const INVENTORY_OPENING_MOVEMENT_CEILING = 200_000;
+
+/**
+ * Whether the manifest carries opening stock values: the entity with its key and every stamped field,
+ * the stock ledger the value is read from, and a ledger to post to.
+ */
+export function inventoryOpeningWired(manifest: Manifest): boolean {
+  if (!inventoryShape(manifest).ledger || !inventoryPostsToLedger(manifest)) return false;
+  const entity = (manifest.entities ?? []).find((e) => e.name === INVENTORY_OPENING_ENTITY);
+  if (entity === undefined) return false;
+  const fields = new Set(resolvedFields(entity, manifest.traits ?? []).map((f) => f.name));
+  return ["item_id", "warehouse_id", ...INVENTORY_OPENING_STAMPED_FIELDS].every((f) => fields.has(f));
+}
+
+/** The journal entry number an opening stock value posts under, one per record. */
+export function inventoryOpeningEntryNumber(recordId: string): string {
+  return `INV-OPEN-${shortId(recordId)}`;
+}
+
+/**
+ * The quantity on hand that no movement explains: on hand less the net of every movement of the
+ * pair. Since ADR-0431 a level moves only through a movement and every movement posts its own value,
+ * so what the movements explain the inventory account already holds, and the rest is the stock that
+ * was there before inventory posting began. Stock shipped since then is in the movements too, which
+ * is why this is not simply what is on hand: 100 typed in, 30 shipped since, 70 on hand gives an
+ * opening quantity of 100, and the account then reads 100 − 30 = 70 at standard.
+ */
+export function openingStockQuantity(onHand: bigint, movements: readonly EntityRecord[]): bigint {
+  let explained = 0n;
+  for (const m of movements) explained += movementDelta(m) ?? 0n;
+  return onHand - explained;
+}
+
+/** The value of `qtyUnits` (thousandths) at `stdUnits` (standard-cost scale), at the currency's minor unit. */
+export function openingStockValue(stdUnits: bigint, qtyUnits: bigint, currency: string): bigint {
+  return extendedCents(stdUnits, qtyUnits, STD_SCALE, quantumOfCurrency(currency));
+}
+
+/** The scale an item's standard cost is held at, for a caller converting it with {@link toUnits}. */
+export const STANDARD_COST_SCALE = STD_SCALE;
+
+/**
+ * Whether a standard-cost revaluation has posted for this item: `IR-<time>-<item>` is the number
+ * {@link standardCostRevaluationEffect} writes. A revaluation multiplies the change by everything on
+ * hand, the unvalued opening stock included — and from an unset standard it values that stock whole —
+ * so an opening value at today's standard would count part or all of it twice.
+ */
+export async function itemHasRevaluation(
+  input: { store: EntityStore; tenantId: string },
+  itemId: string,
+): Promise<boolean> {
+  const suffix = revaluationEntrySuffix(itemId);
+  const page = await input.store.listPage(input.tenantId, "JournalEntry", {
+    limit: 200,
+    cursor: null,
+    sort: [],
+    filters: [{ field: "entry_number", op: "contains", value: suffix }],
+  });
+  return page.records.some((r) => isRevaluationEntryOf(str(r, "entry_number") ?? "", itemId));
+}
+
+/** The tail every revaluation entry number for this item ends in, for a `contains` filter. */
+export function revaluationEntrySuffix(itemId: string): string {
+  return `-${shortId(itemId)}`;
+}
+
+/** Whether `entryNumber` is a standard-cost revaluation of this item. */
+export function isRevaluationEntryOf(entryNumber: string, itemId: string): boolean {
+  return entryNumber.startsWith("IR-") && entryNumber.endsWith(revaluationEntrySuffix(itemId));
+}
+
+/**
+ * An opening stock value is written once and never changed: it posted its entry when it was written,
+ * and a second record for the same item and warehouse would post the same stock twice. The unique
+ * index on (item, warehouse) answers a race on a store that enforces it; this answers the ordinary
+ * retry by name, before anything is written.
+ */
+export function inventoryOpeningBalanceGuard(): WriteGuard {
+  return async (input: WriteGuardInput) => {
+    if (input.entity !== INVENTORY_OPENING_ENTITY) return null;
+    if (input.operation !== "create") {
+      return {
+        status: 409,
+        error: "inventory_opening_balance_fixed",
+        detail:
+          "an opening stock value posted its journal entry when it was written, so it cannot be changed or " +
+          "removed; correct the inventory value with a journal entry",
+      };
+    }
+    const itemId = str(input.after, "item_id");
+    const warehouseId = str(input.after, "warehouse_id");
+    if (itemId === null || warehouseId === null) return null;
+    // Two posts of one pair at once: the stock level's row lock, taken here in the write's own
+    // transaction, makes the second wait for the first to commit and then find its record below, so
+    // it is refused by name rather than by the unique index (which stays the backstop).
+    const level = await readLevel(input, itemId, warehouseId);
+    if (level !== undefined) {
+      await input.store.getLocked(input.tenantId, "StockLevel", String(level["id"]), "exclusive");
+    }
+    const page = await input.store.listPage(input.tenantId, INVENTORY_OPENING_ENTITY, {
+      limit: 2,
+      cursor: null,
+      sort: [],
+      filters: [
+        { field: "item_id", op: "eq", value: itemId },
+        { field: "warehouse_id", op: "eq", value: warehouseId },
+      ],
+    });
+    const existing = page.records.find(
+      (r) => str(r, "item_id") === itemId && str(r, "warehouse_id") === warehouseId,
+    );
+    if (existing === undefined) return null;
+    return {
+      status: 409,
+      error: "inventory_opening_balance_exists",
+      detail: "this item's stock in this warehouse already has its opening value; it is posted once",
+      facts: { inventoryOpeningBalanceId: String(existing["id"]) },
+    };
+  };
+}
+
+function openingRefusal(status: number, error: string, detail: string): PostingRefused {
+  return new PostingRefused(status, error, detail);
+}
+
+/**
+ * Posts an opening stock value in the transaction of its own create (ADR-0594): Dr inventory,
+ * Cr opening balance equity, the opening quantity at the item's standard cost, and stamps the
+ * figures onto the record. Every refusal is thrown, so the record and the entry land together or
+ * neither does.
+ *
+ * The stock level is locked first. Every movement moves the level in its own transaction, so with the
+ * level held no movement of the pair can commit until this does, and the on-hand quantity and the
+ * movements read under the lock describe one moment — and a second opening value for the pair,
+ * created where no unique index stands, waits here and then finds this one.
+ */
+export function inventoryOpeningBalanceEffect(config: InventoryConfig = {}): WriteEffect {
+  return async (input) => {
+    if (input.entity !== INVENTORY_OPENING_ENTITY || input.operation !== "create" || input.id === null) return;
+    const itemId = str(input.after, "item_id");
+    const warehouseId = str(input.after, "warehouse_id");
+    if (itemId === null || warehouseId === null) return;
+    const level = await readLevel(input, itemId, warehouseId);
+    if (level === undefined) {
+      throw openingRefusal(
+        422,
+        "inventory_opening_nothing_to_value",
+        "this item has no stock level in this warehouse, so there is no stock to give an opening value",
+      );
+    }
+    const locked = await input.store.getLocked(input.tenantId, "StockLevel", String(level["id"]), "exclusive");
+    if (locked === null) {
+      throw openingRefusal(409, "stock_level_contended", "the stock level changed under this write; retry it");
+    }
+    const others = await drainAll(
+      input,
+      INVENTORY_OPENING_ENTITY,
+      [
+        { field: "item_id", op: "eq", value: itemId },
+        { field: "warehouse_id", op: "eq", value: warehouseId },
+      ],
+      16,
+      "the opening stock values of one item in one warehouse",
+    );
+    if (others.some((r) => String(r["id"]) !== input.id)) {
+      throw openingRefusal(
+        409,
+        "inventory_opening_balance_exists",
+        "this item's stock in this warehouse already has its opening value; it is posted once",
+      );
+    }
+    const item = await readItem(input, itemId);
+    if (!item.stocked) {
+      throw openingRefusal(422, "inventory_opening_item_not_stocked", "this item carries no stock, so it has no opening value");
+    }
+    if (item.std === null || item.std === 0n) {
+      throw openingRefusal(
+        422,
+        "inventory_opening_standard_cost_unset",
+        "this item has no standard cost, so its stock cannot be valued; set the item's standard_cost first",
+      );
+    }
+    if (await itemHasRevaluation(input, itemId)) {
+      throw openingRefusal(
+        409,
+        "inventory_opening_item_revalued",
+        "this item's standard cost has changed since inventory posting began, and the revaluation already valued " +
+          "some or all of the stock that was there before; post its opening value by journal entry at the standard " +
+          "cost the item carried before its first revaluation",
+      );
+    }
+    const movements = await drainAll(
+      input,
+      "StockMovement",
+      [
+        { field: "item_id", op: "eq", value: itemId },
+        { field: "warehouse_id", op: "eq", value: warehouseId },
+      ],
+      config.maxRows ?? INVENTORY_OPENING_MOVEMENT_CEILING,
+      "the movements of one item in one warehouse",
+    );
+    const onHand = toUnits(locked["quantity_on_hand"], QTY_SCALE) ?? 0n;
+    const quantity = openingStockQuantity(onHand, movements);
+    if (quantity <= 0n) {
+      throw openingRefusal(
+        422,
+        "inventory_opening_nothing_to_value",
+        `the movement ledger already explains all ${renderUnits(onHand, QTY_SCALE)} on hand, so no stock predates ` +
+          "inventory posting",
+      );
+    }
+    const value = openingStockValue(item.std, quantity, item.currency);
+    if (value === 0n) {
+      throw openingRefusal(
+        422,
+        "inventory_opening_nothing_to_value",
+        "the opening quantity at this item's standard cost comes to less than the currency's smallest unit",
+      );
+    }
+    const codes = config.resolveAccountCodes !== undefined ? await config.resolveAccountCodes(input.tenantId) : {};
+    if (codes.openingBalanceEquity === undefined || codes.openingBalanceEquity.length === 0) {
+      throw openingRefusal(
+        422,
+        "inventory_opening_account_unset",
+        "set finance.openingBalanceEquityAccountCode to the equity account opening stock is valued against",
+      );
+    }
+    const equity = await resolveAccountId(input, LEDGER, codes.openingBalanceEquity);
+    if (equity === null) {
+      throw openingRefusal(
+        422,
+        "inventory_opening_account_unresolved",
+        `finance.openingBalanceEquityAccountCode is ${codes.openingBalanceEquity}, and no ledger account has that code`,
+      );
+    }
+    const inventory = await resolveAccountId(input, LEDGER, codes.inventory);
+    if (inventory === null) {
+      throw openingRefusal(
+        422,
+        "inventory_opening_account_unresolved",
+        "finance.inventoryAccountCode names no ledger account, so the opening stock has no account to be posted to",
+      );
+    }
+    const nowIso = nowOf(config);
+    const actor = attributedToTrigger(input.after);
+    const entryId = await postEntry(
+      input,
+      config,
+      inventoryOpeningEntryNumber(input.id),
+      "Opening stock value at standard cost",
+      pair(inventory, equity, value, item.currency, ["Opening stock — inventory", "Opening stock — opening balance equity"]),
+      nowIso,
+      actor,
+    );
+    await input.store.update(input.tenantId, INVENTORY_OPENING_ENTITY, input.id, {
+      opening_quantity: renderUnits(quantity, QTY_SCALE),
+      standard_cost: renderUnits(item.std, STD_SCALE),
+      opening_value: renderUnits(value, MONEY_SCALE),
+      currency: item.currency,
+      journal_entry_id: entryId,
+      updated_at: nowIso,
+    });
   };
 }

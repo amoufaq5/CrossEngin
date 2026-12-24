@@ -128,6 +128,42 @@ export const BANK_STATEMENT_LINE_ENTITY: Entity = {
   indexes: [{ fields: ["bank_account_id", "booking_date"] }],
 };
 
+/**
+ * One bank statement's booked balances (ADR-0594): what the account held when the statement opened
+ * and when it closed, as the bank stated them in the file the lines were imported from (CAMT.053
+ * `OPBD`/`PRCD` and `CLBD`, MT940 `:60F:` and `:62F:`). It is what the ledger reconciliation compares
+ * the bank account's ledger balance with. Imported with the lines, or typed from a statement the bank
+ * sent only on paper (`file_format: manual`); fixed once written, as the lines are.
+ */
+export const BANK_STATEMENT_BALANCE_ENTITY: Entity = {
+  name: "BankStatementBalance",
+  traits: [...AUDITABLE],
+  fields: [
+    { name: "bank_account_id", type: { kind: "reference", target: "BankAccount" }, required: true, indexed: true },
+    {
+      name: "statement_reference",
+      type: { kind: "text", maxLength: 120 },
+      required: true,
+      unique: { scope: ["bank_account_id"] },
+    },
+    {
+      name: "file_format",
+      type: { kind: "enum", values: ["camt053", "mt940", "manual"] },
+      required: true,
+      default: { kind: "literal", value: "manual" },
+    },
+    { name: "opening_date", type: { kind: "date" } },
+    { name: "opening_balance", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction" } },
+    { name: "closing_date", type: { kind: "date" }, required: true, indexed: true },
+    { name: "closing_balance", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction" }, required: true },
+    { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
+    // Whether the statement's own booked lines carried its opening balance to its closing one, as
+    // the import read them; unset when no opening balance was stated.
+    { name: "lines_add_up", type: { kind: "boolean" } },
+  ],
+  indexes: [{ fields: ["bank_account_id", "closing_date"] }],
+};
+
 export const PAYMENT_ENTITY: Entity = {
   name: "Payment",
   traits: [...AUDITABLE],
@@ -344,6 +380,7 @@ export const ERP_CORE_FINANCE_ENTITIES: readonly Entity[] = [
   JOURNAL_LINE_ENTITY,
   BANK_ACCOUNT_ENTITY,
   BANK_STATEMENT_LINE_ENTITY,
+  BANK_STATEMENT_BALANCE_ENTITY,
   PAYMENT_ENTITY,
   PAYMENT_BANK_LINE_ENTITY,
   EXPENSE_ENTITY,

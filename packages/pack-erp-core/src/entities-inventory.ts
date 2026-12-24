@@ -171,9 +171,45 @@ export const STOCK_MOVEMENT_ENTITY: Entity = {
   indexes: [{ fields: ["item_id", "occurred_at"] }],
 };
 
+/**
+ * The opening value of the stock one warehouse held of one item before inventory posting began
+ * (ADR-0594): Dr inventory, Cr opening balance equity, at the item's standard cost. Written once per
+ * (item, warehouse) through the gateway, and the figures are the server's: `opening_quantity` is
+ * what is on hand less what the movement ledger already explains — every movement since ADR-0431
+ * posted its own value — so stock received after the upgrade is not valued twice. Fixed once written.
+ */
+export const INVENTORY_OPENING_BALANCE_ENTITY: Entity = {
+  name: "InventoryOpeningBalance",
+  traits: [...AUDITABLE],
+  fields: [
+    { name: "item_id", type: { kind: "reference", target: "Item" }, required: true, indexed: true },
+    {
+      name: "warehouse_id",
+      type: { kind: "reference", target: "Warehouse" },
+      required: true,
+      indexed: true,
+      unique: { scope: ["item_id"] },
+    },
+    { name: "opening_quantity", type: { kind: "decimal", precision: 16, scale: 3 } },
+    {
+      name: "standard_cost",
+      type: { kind: "decimal", precision: 14, scale: 4, min: 0 },
+      classification: "commercial_sensitive",
+    },
+    {
+      name: "opening_value",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 },
+      classification: "commercial_sensitive",
+    },
+    { name: "currency", type: { kind: "text", maxLength: 3 } },
+    { name: "journal_entry_id", type: { kind: "reference", target: "JournalEntry" }, indexed: true },
+  ],
+};
+
 export const ERP_CORE_INVENTORY_ENTITIES: readonly Entity[] = [
   ITEM_ENTITY,
   WAREHOUSE_ENTITY,
   STOCK_LEVEL_ENTITY,
   STOCK_MOVEMENT_ENTITY,
+  INVENTORY_OPENING_BALANCE_ENTITY,
 ];

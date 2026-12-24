@@ -37,6 +37,7 @@ export const ACCOUNT_CODE_FIELDS: readonly AccountCodeField[] = Object.freeze([
   { key: "inventoryVarianceAccountCode", label: tr("financeSettings.inventoryPriceVarianceCode") },
   { key: "inventoryWriteOffAccountCode", label: tr("financeSettings.inventoryWriteOffCodeStock") },
   { key: "sampleDisbursementAccountCode", label: tr("financeSettings.sampleDisbursementCodeSamplesPrescribers") },
+  { key: "openingBalanceEquityAccountCode", label: tr("financeSettings.openingBalanceEquityCode") },
 ]);
 
 /** The finance keys the form edits other than the account codes. */

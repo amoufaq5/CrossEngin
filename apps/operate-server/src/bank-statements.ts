@@ -41,6 +41,31 @@ export interface ParsedBankLine {
   readonly reference: string | null;
 }
 
+/**
+ * One statement's booked balances, as the file states them (ADR-0594): what the account held when
+ * the statement opened and when it closed. CAMT.053 states them as `Bal` entries (`OPBD` or `PRCD`
+ * opening, `CLBD` closing), MT940 as `:60F:`/`:60M:` and `:62F:`/`:62M:`. A CSV export states none.
+ */
+export interface ParsedStatementBalance {
+  /** The bank's id for the statement (CAMT `Stmt/Id`, MT940 `:20:` and `:28C:`), or a fingerprint. */
+  readonly statementReference: string;
+  readonly openingDate: string | null;
+  /** Signed, at the currency's places: negative is an overdrawn account. */
+  readonly openingBalance: string | null;
+  readonly closingDate: string;
+  readonly closingBalance: string;
+  readonly currency: string | null;
+  /** The booked lines this statement holds in the file, summed (signed). */
+  readonly linesNet: string;
+  readonly linesCount: number;
+  /**
+   * Whether opening plus the statement's booked lines equals its closing balance; null when the file
+   * states no opening balance. Reported, never refused: the file is readable, and a statement that
+   * does not tie is a fact the reconciliation then shows rather than a reason to lose the import.
+   */
+  readonly addsUp: boolean | null;
+}
+
 export interface ParsedStatement {
   readonly format: BankStatementFormat;
   /** The account the file says it is for (IBAN or account number), when it says. */
@@ -51,6 +76,8 @@ export interface ParsedStatement {
   readonly skippedNotBooked: number;
   /** Lines whose bank id appeared earlier in the same file. */
   readonly duplicatesInFile: number;
+  /** Each statement's stated balances, in file order; empty when the format states none (CSV). */
+  readonly balances: readonly ParsedStatementBalance[];
 }
 
 /** Largest file read, and most lines imported from one file. */
@@ -158,7 +185,27 @@ function finish(
   currency: string | null,
   raw: readonly ParsedBankLine[],
   skippedNotBooked: number,
+  balances: readonly ParsedStatementBalance[] = [],
 ): ParsedStatement {
+  // A balance is held to its currency's minor unit as a line is: a stated balance finer than the
+  // currency is a file the bank did not produce, and refused whole.
+  for (const b of balances) {
+    const ccy = b.currency ?? currency;
+    if (ccy === null) continue;
+    for (const [label, value] of [
+      ["opening", b.openingBalance],
+      ["closing", b.closingBalance],
+    ] as const) {
+      if (value === null) continue;
+      const units = moneyUnits(value);
+      if (units !== null && !isWholeQuantum(units, quantumOfCurrency(ccy))) {
+        throw new BankStatementUnreadable(
+          `statement ${b.statementReference}: the ${label} balance ${value} is finer than ${ccy}'s ` +
+            `${currencyMinorUnits(ccy).toString()} decimal places`,
+        );
+      }
+    }
+  }
   const ids = new Set<string>();
   const lines: ParsedBankLine[] = [];
   let duplicatesInFile = 0;
@@ -188,7 +235,33 @@ function finish(
       `the file has ${lines.length.toString()} lines; import at most ${BANK_STATEMENT_MAX_LINES.toString()} at a time`,
     );
   }
-  return { format, accountIdentifier, currency, lines, skippedNotBooked, duplicatesInFile };
+  return { format, accountIdentifier, currency, lines, skippedNotBooked, duplicatesInFile, balances };
+}
+
+/** A statement's balances, with the check of whether its own lines carry opening to closing. */
+function statementBalance(
+  reference: string | null,
+  fallbackParts: readonly (string | null)[],
+  opening: { readonly date: string; readonly units: bigint } | null,
+  closing: { readonly date: string; readonly units: bigint },
+  currency: string | null,
+  linesNet: bigint,
+  linesCount: number,
+): ParsedStatementBalance {
+  const ref =
+    reference ??
+    `fp:${createHash("sha256").update(JSON.stringify(fallbackParts)).digest("hex").slice(0, 32)}`;
+  return {
+    statementReference: ref.slice(0, 120),
+    openingDate: opening?.date ?? null,
+    openingBalance: opening === null ? null : renderCents(opening.units),
+    closingDate: closing.date,
+    closingBalance: renderCents(closing.units),
+    currency,
+    linesNet: renderCents(linesNet),
+    linesCount,
+    addsUp: opening === null ? null : opening.units + linesNet === closing.units,
+  };
 }
 
 // ---- CAMT.053 -------------------------------------------------------------------------------------
@@ -203,7 +276,10 @@ export function parseCamt053(xml: string): ParsedStatement {
   let skipped = 0;
   let accountIdentifier: string | null = null;
   let currency: string | null = null;
+  const balances: ParsedStatementBalance[] = [];
   stmts.forEach((stmt, s) => {
+    let stmtNet = 0n;
+    let stmtCount = 0;
     const acct = tag(stmt, "Acct");
     const iban =
       text(acct, "IBAN") ??
@@ -260,6 +336,8 @@ export function parseCamt053(xml: string): ParsedStatement {
       const bookingDate = date(bookingRaw, where);
       const amount = renderCents(indicator === "CRDT" ? c : -c);
       const bankId = clean(text(entry, "AcctSvcrRef"), 120) ?? clean(text(entry, "NtryRef"), 120);
+      stmtNet += indicator === "CRDT" ? c : -c;
+      stmtCount += 1;
       raw.push({
         externalId: bankId ?? fp([bookingDate, amount, description, reference, counterparty]),
         bookingDate,
@@ -271,8 +349,77 @@ export function parseCamt053(xml: string): ParsedStatement {
         reference,
       });
     });
+    const stated = camtBalances(stmt, `statement ${(s + 1).toString()}`);
+    if (stated.closing !== null) {
+      const rawId = text(stmt, "Id");
+      const stmtId = rawId !== null && !rawId.includes("<") ? clean(rawId, 120) : null;
+      balances.push(
+        statementBalance(
+          stmtId,
+          [stated.closing.date, stated.closing.units.toString(), stated.opening?.date ?? null],
+          stated.opening,
+          stated.closing,
+          stated.currency ?? clean(text(acct, "Ccy"), 3),
+          stmtNet,
+          stmtCount,
+        ),
+      );
+    }
   });
-  return finish("camt053", accountIdentifier, currency, raw, skipped);
+  return finish("camt053", accountIdentifier, currency, raw, skipped, balances);
+}
+
+/** The CAMT balance codes read: booked opening (or the previous statement's booked closing) and booked closing. */
+const CAMT_OPENING_CODES = ["OPBD", "PRCD"] as const;
+const CAMT_CLOSING_CODE = "CLBD";
+
+interface StatedBalance {
+  readonly date: string;
+  readonly units: bigint;
+}
+
+/**
+ * A statement's booked opening and closing balances. A balance of a code read here that cannot be
+ * read (no amount, no indicator, no date) refuses the file, as an unreadable line does; balances of
+ * other codes (available, interim, forward) are not read. Two booked closings in one statement are
+ * refused, because which one the statement closed at is then a guess.
+ */
+function camtBalances(
+  stmt: string,
+  where: string,
+): { opening: StatedBalance | null; closing: StatedBalance | null; currency: string | null } {
+  let opening: StatedBalance | null = null;
+  let openingRank = Number.POSITIVE_INFINITY;
+  let closing: StatedBalance | null = null;
+  let currency: string | null = null;
+  tags(stmt, "Bal").forEach((bal, i) => {
+    const code = (text(tag(bal, "Tp"), "Cd") ?? "").replace(/<[^>]+>/g, "").trim();
+    const openingIndex = (CAMT_OPENING_CODES as readonly string[]).indexOf(code);
+    if (openingIndex < 0 && code !== CAMT_CLOSING_CODE) return;
+    const at = `${where} balance ${(i + 1).toString()} (${code})`;
+    const amt = /<(?:[A-Za-z0-9_]+:)?Amt\s+Ccy\s*=\s*["']([A-Z]{3})["']\s*>([^<]*)</.exec(bal);
+    if (amt === null) throw new BankStatementUnreadable(`${at}: no amount`);
+    const indicator = text(bal, "CdtDbtInd");
+    if (indicator !== "CRDT" && indicator !== "DBIT")
+      throw new BankStatementUnreadable(`${at}: no credit/debit indicator`);
+    // `<Dt><Dt>…</Dt></Dt>` nests a same-named element, so the date is read as one pattern rather than
+    // through `tag`, whose shortest match would stop at the inner closing tag.
+    const dt = /<(?:[A-Za-z0-9_]+:)?Dt(?:\s[^>]*)?>\s*<(?:[A-Za-z0-9_]+:)?(?:Dt|DtTm)(?:\s[^>]*)?>([^<]*)</.exec(bal);
+    const dateRaw = dt === null ? null : decodeXml(dt[1] ?? "").trim();
+    if (dateRaw === null) throw new BankStatementUnreadable(`${at}: no date`);
+    const c = cents(amt[2] ?? "", at);
+    const stated = { date: date(dateRaw, at), units: indicator === "CRDT" ? c : -c };
+    currency ??= amt[1] ?? null;
+    if (code === CAMT_CLOSING_CODE) {
+      if (closing !== null)
+        throw new BankStatementUnreadable(`${where}: the statement states two booked closing balances`);
+      closing = stated;
+    } else if (openingIndex < openingRank) {
+      opening = stated;
+      openingRank = openingIndex;
+    }
+  });
+  return { opening, closing, currency };
 }
 
 // ---- MT940 ----------------------------------------------------------------------------------------
@@ -305,10 +452,33 @@ export function parseMt940(input: string): ParsedStatement {
   let accountIdentifier: string | null = null;
   let currency: string | null = null;
   let n = 0;
+  // The statement being read: a `:20:` starts one, and `:62F:`/`:62M:` states its closing balance.
+  const balances: ParsedStatementBalance[] = [];
+  let block = { ref: null as string | null, number: null as string | null, opening: null as StatedBalance | null, net: 0n, count: 0 };
   for (let i = 0; i < fields.length; i++) {
     const f = fields[i];
     if (f === undefined) continue;
-    if (f.tag === "25") {
+    if (f.tag === "20") {
+      block = { ref: clean(f.value, 35), number: null, opening: null, net: 0n, count: 0 };
+    } else if (f.tag === "28C") {
+      block.number = clean(f.value, 20);
+    } else if (f.tag === "62F" || f.tag === "62M") {
+      const closing = mt940Balance(f.value, `:${f.tag}:`);
+      const reference = block.ref === null ? null : block.number === null ? block.ref : `${block.ref}/${block.number}`;
+      balances.push(
+        statementBalance(
+          reference,
+          [closing.date, closing.units.toString(), block.opening?.date ?? null],
+          block.opening,
+          closing,
+          closing.currency,
+          block.net,
+          block.count,
+        ),
+      );
+      // An interim closing (`:62M:`) carries the statement on; the next page opens at it.
+      block = { ...block, opening: null, net: 0n, count: 0 };
+    } else if (f.tag === "25") {
       const acct = f.value.trim();
       if (accountIdentifier !== null && accountIdentifier !== acct) {
         throw new BankStatementUnreadable(
@@ -317,8 +487,9 @@ export function parseMt940(input: string): ParsedStatement {
       }
       accountIdentifier = acct;
     } else if (f.tag === "60F" || f.tag === "60M") {
-      const m = /^[CD]\d{6}([A-Z]{3})/.exec(f.value.trim());
-      if (m !== null) currency ??= m[1] ?? null;
+      const opening = mt940Balance(f.value, `:${f.tag}:`);
+      currency ??= opening.currency;
+      block.opening = opening;
     } else if (f.tag === "61") {
       n += 1;
       const where = `:61: line ${n.toString()}`;
@@ -339,6 +510,8 @@ export function parseMt940(input: string): ParsedStatement {
       const credit = mark === "C" || mark === "RD";
       const c = BigInt(m[7] ?? "0") * 1000n + BigInt((m[8] ?? "").padEnd(3, "0"));
       const amount = renderCents(credit ? c : -c);
+      block.net += credit ? c : -c;
+      block.count += 1;
       const customerRef = (m[10] ?? "").trim();
       const bankRef = clean(m[11], 120);
       const next = fields[i + 1];
@@ -358,7 +531,23 @@ export function parseMt940(input: string): ParsedStatement {
       });
     }
   }
-  return finish("mt940", accountIdentifier, currency, raw, 0);
+  return finish("mt940", accountIdentifier, currency, raw, 0, balances);
+}
+
+/**
+ * An MT940 balance field (`:60F:`, `:62F:` and their interim forms): `C` or `D`, a YYMMDD date, the
+ * currency and the amount with a decimal comma, `C261201EUR1000,00`. Unreadable is refused, as an
+ * unreadable `:61:` line is.
+ */
+function mt940Balance(value: string, where: string): StatedBalance & { readonly currency: string } {
+  const m = /^([CD])(\d{2})(\d{2})(\d{2})([A-Z]{3})(\d{1,15}),(\d{0,3})$/.exec(value.split("\n")[0]?.trim() ?? "");
+  if (m === null) throw new BankStatementUnreadable(`${where}: not a balance (C/D, YYMMDD, currency, amount)`);
+  const c = BigInt(m[6] ?? "0") * 1000n + BigInt((m[7] ?? "").padEnd(3, "0"));
+  return {
+    date: mt940Date([m[2] ?? "", m[3] ?? "", m[4] ?? ""], where),
+    units: m[1] === "C" ? c : -c,
+    currency: m[5] ?? "",
+  };
 }
 
 // ---- CSV ------------------------------------------------------------------------------------------

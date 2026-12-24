@@ -96,6 +96,8 @@ import {
   bankLineMatchGuard,
   bankLineMatchWired,
   bankStatementLineFixedGuard,
+  bankStatementGuard,
+  bankStatementsWired,
   paymentFeeGuard,
   paymentFeeWired,
 } from "./bank-line-match.js";
@@ -127,6 +129,11 @@ import {
   goodsReceiptCancellationEffect,
   goodsReceiptPostingEffect,
   grniClearingEffect,
+  inventoryOpeningBalanceEffect,
+  inventoryOpeningBalanceGuard,
+  inventoryOpeningWired,
+  INVENTORY_OPENING_ENTITY,
+  INVENTORY_OPENING_STAMPED_FIELDS,
   inventoryPolicyFrom,
   inventoryShape,
   shipmentIssueEffect,
@@ -715,6 +722,8 @@ function defaultWriteGuards(
       ...(sharesWired ? [paymentBankLineGuard()] : []),
     );
   }
+  // A statement's stated balances hold still once written (ADR-0594).
+  if (bankStatementsWired(manifest)) guards.push(bankStatementGuard());
   if (paymentFeeWired(manifest)) guards.push(paymentFeeGuard());
   guards.push(...lockedDocumentGuardsFor(manifest, names, "WhtCertificate"));
   guards.push(...lockedDocumentGuardsFor(manifest, names, "FiscalPeriod"));
@@ -769,6 +778,8 @@ function defaultWriteGuards(
   // cannot recur), and a bill matched to order lines is checked against them on approval.
   const inventory = inventoryShape(manifest);
   if (inventory.ledger) guards.push(stockMovementLedgerGuard());
+  // Opening stock is valued once per item and warehouse, and never changed (ADR-0594).
+  if (inventoryOpeningWired(manifest)) guards.push(inventoryOpeningBalanceGuard());
   // What moved and who moved it (ADR-0522): lot, expiry and serials against the item's tracking, a
   // transfer-in against the transfer-out it names, a disbursement's recipient and a destruction's
   // witness; and one active custody location per employee. Each group only where the manifest has
@@ -834,6 +845,9 @@ function inventoryConfigFor(settingsStore: SettingsStore | undefined): Inventory
         ...(f.expenseAccountCode !== undefined ? { expense: f.expenseAccountCode } : {}),
         ...(f.sampleDisbursementAccountCode !== undefined ? { sampleDisbursement: f.sampleDisbursementAccountCode } : {}),
         ...(f.inventoryWriteOffAccountCode !== undefined ? { writeOff: f.inventoryWriteOffAccountCode } : {}),
+        ...(f.openingBalanceEquityAccountCode !== undefined
+          ? { openingBalanceEquity: f.openingBalanceEquityAccountCode }
+          : {}),
       };
     },
     resolvePolicy: async (tenantId) => inventoryPolicyFrom((await settingsStore.get(tenantId)).inventory),
@@ -1390,6 +1404,12 @@ function defaultWriteEffectsWithStamps(
   if (inventory.ledger) {
     effects.push(stockMovementEffect(inventoryConfig), stockLevelEditEffect(inventoryConfig));
     if (hasGl) effects.push(standardCostRevaluationEffect(inventoryConfig));
+  }
+  // Stock that predates inventory posting, given its opening value once (ADR-0594). The figures are
+  // the effect's, so a client cannot send them.
+  if (inventoryOpeningWired(manifest)) {
+    effects.push(inventoryOpeningBalanceEffect(inventoryConfig));
+    for (const field of INVENTORY_OPENING_STAMPED_FIELDS) stamps.push({ entity: INVENTORY_OPENING_ENTITY, field });
   }
   if (inventory.goodsReceipt && hasGl) {
     effects.push(
