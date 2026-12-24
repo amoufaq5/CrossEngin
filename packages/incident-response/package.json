@@ -24,10 +24,12 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
+    "@crossengin/dr": "workspace:*",
     "zod": "^3.23.0"
   },
   "devDependencies": {
     "@crossengin/config": "workspace:*",
+    "@crossengin/kernel": "workspace:*",
     "@crossengin/testing": "workspace:*",
     "typescript": "^5.6.0",
     "vitest": "^2.1.0"

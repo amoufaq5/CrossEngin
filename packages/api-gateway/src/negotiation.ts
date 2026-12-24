@@ -167,49 +167,9 @@ export type ContentNegotiationDecision = z.infer<
   typeof ContentNegotiationDecisionSchema
 >;
 
-export const parseAcceptLanguageHeader = (
-  header: string | null,
-): readonly { tag: string; quality: number }[] => {
-  if (header === null) return [];
-  return header
-    .split(",")
-    .map((p) => p.trim())
-    .map((p) => {
-      const [tag, ...params] = p.split(";").map((s) => s.trim());
-      let q = 1;
-      for (const param of params) {
-        const eq = param.indexOf("=");
-        if (eq === -1) continue;
-        const k = param.slice(0, eq).trim();
-        const v = param.slice(eq + 1).trim();
-        if (k === "q") {
-          const parsed = Number(v);
-          if (Number.isFinite(parsed)) q = parsed;
-        }
-      }
-      return { tag, quality: q };
-    })
-    .filter((e): e is { tag: string; quality: number } => e.tag !== undefined && e.tag.length > 0);
-};
-
-export const selectResponseLanguage = (input: {
-  readonly acceptLanguageHeader: string | null;
-  readonly availableLanguages: readonly string[];
-  readonly defaultLanguage: string;
-}): string => {
-  const entries = parseAcceptLanguageHeader(input.acceptLanguageHeader);
-  if (entries.length === 0) return input.defaultLanguage;
-  const sorted = [...entries].sort((a, b) => b.quality - a.quality);
-  for (const e of sorted) {
-    if (e.quality === 0) continue;
-    if (input.availableLanguages.includes(e.tag)) return e.tag;
-    const baseTag = e.tag.split("-")[0];
-    if (baseTag !== undefined) {
-      const fallback = input.availableLanguages.find((l) =>
-        l.startsWith(`${baseTag}-`) || l === baseTag,
-      );
-      if (fallback !== undefined) return fallback;
-    }
-  }
-  return input.defaultLanguage;
-};
+// There is deliberately no `Accept-Language` parser here (ADR-0613). There were two — this module's
+// `parseAcceptLanguageHeader`/`selectResponseLanguage` and `@crossengin/i18n`'s
+// `negotiateAcceptLanguage` — with no caller between them and different answers for `*`, `q=0` and
+// tag case. Language negotiation belongs to `@crossengin/i18n`, which owns the locale vocabulary the
+// answer is drawn from; `ContentNegotiationDecisionSchema.selectedResponseLanguage` records whatever
+// that negotiation chose.

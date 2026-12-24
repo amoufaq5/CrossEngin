@@ -1,8 +1,8 @@
 import { z } from "zod";
+import { RUNBOOK_ID_PATTERN } from "@crossengin/dr";
 
 const Iso8601 = z.string().datetime({ offset: true });
 const INCIDENT_ID_REGEX = /^INC-\d{4}-\d{4,8}$/;
-const RUNBOOK_ID_REGEX = /^RB-\d{4}$/;
 
 export const EXECUTION_STATUSES = [
   "queued",
@@ -87,7 +87,7 @@ export const RunbookExecutionSchema = z
   .object({
     id: z.string().min(1),
     incidentId: z.string().regex(INCIDENT_ID_REGEX),
-    runbookId: z.string().regex(RUNBOOK_ID_REGEX, {
+    runbookId: z.string().regex(RUNBOOK_ID_PATTERN, {
       message: "runbookId must match dr package RB-NNNN pattern",
     }),
     runbookVersion: z.string().regex(/^\d+\.\d+\.\d+$/),

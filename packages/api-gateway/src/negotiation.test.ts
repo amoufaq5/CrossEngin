@@ -6,10 +6,8 @@ import {
   matchesMediaType,
   parseAcceptEncodingHeader,
   parseAcceptHeader,
-  parseAcceptLanguageHeader,
   selectResponseContentType,
   selectResponseEncoding,
-  selectResponseLanguage,
 } from "./negotiation.js";
 
 describe("constants", () => {
@@ -147,50 +145,6 @@ describe("parseAcceptEncodingHeader / selectResponseEncoding", () => {
         serverSupports: ["gzip"],
       }),
     ).toBe("identity");
-  });
-});
-
-describe("parseAcceptLanguageHeader / selectResponseLanguage", () => {
-  it("treats an absent header as no stated preference", () => {
-    // Not a default language: "no preference" and "prefers en-US" are different inputs to selection.
-    expect(parseAcceptLanguageHeader(null)).toEqual([]);
-  });
-
-  it("parses tags with their qualities, preserving the header's own tags", () => {
-    expect(parseAcceptLanguageHeader("fr;q=0.5, en-US;q=0.9")).toEqual([
-      { tag: "fr", quality: 0.5 },
-      { tag: "en-US", quality: 0.9 },
-    ]);
-  });
-
-  it("picks highest-q matching language", () => {
-    expect(
-      selectResponseLanguage({
-        acceptLanguageHeader: "fr;q=0.5, en-US;q=0.9",
-        availableLanguages: ["en-US", "fr"],
-        defaultLanguage: "en-US",
-      }),
-    ).toBe("en-US");
-  });
-
-  it("falls back to base tag (en for en-US)", () => {
-    expect(
-      selectResponseLanguage({
-        acceptLanguageHeader: "es",
-        availableLanguages: ["es-MX", "en-US"],
-        defaultLanguage: "en-US",
-      }),
-    ).toBe("es-MX");
-  });
-
-  it("returns default when no match", () => {
-    expect(
-      selectResponseLanguage({
-        acceptLanguageHeader: "zh-CN",
-        availableLanguages: ["en-US"],
-        defaultLanguage: "en-US",
-      }),
-    ).toBe("en-US");
   });
 });
 

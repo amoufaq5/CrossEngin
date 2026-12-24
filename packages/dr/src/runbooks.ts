@@ -24,12 +24,18 @@ export const RUNBOOK_STATUSES = [
 export type RunbookStatus = (typeof RUNBOOK_STATUSES)[number];
 export const RunbookStatusSchema = z.enum(RUNBOOK_STATUSES);
 
-const RUNBOOK_ID_REGEX = /^RB-[0-9]{4}$/;
+/**
+ * A runbook's id, `RB-NNNN`. The one spelling (ADR-0613): `@crossengin/incident-response`'s
+ * `RunbookExecutionSchema.runbookId` imports it rather than restating it, and the catalog's
+ * `meta.incident_runbook_executions.runbook_id` CHECK — which cannot import — is fenced against its
+ * `source` by that package's test.
+ */
+export const RUNBOOK_ID_PATTERN = /^RB-[0-9]{4}$/;
 const SEMVER_REGEX = /^\d+\.\d+\.\d+$/;
 
 export const RunbookSpecSchema = z
   .object({
-    id: z.string().regex(RUNBOOK_ID_REGEX, {
+    id: z.string().regex(RUNBOOK_ID_PATTERN, {
       message: "runbook id must be 'RB-NNNN' (e.g., 'RB-0001')",
     }),
     kind: RunbookKindSchema,

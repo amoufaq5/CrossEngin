@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FLAG_ENVIRONMENTS } from "./flags.js";
 
 export const EVALUATION_REASONS = [
   "default_returned",
@@ -53,7 +54,9 @@ export const FlagEvaluationSchema = z
     flagKey: z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/),
     flagId: z.string().regex(/^ff_[a-z0-9]{8,32}$/).nullable(),
     flagVersion: z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+$/).nullable(),
-    environment: z.enum(["preview", "staging", "production", "sandbox"]),
+    // `FLAG_ENVIRONMENTS`, not an inline copy of it (ADR-0613): the record of an evaluation and the
+    // flag it evaluated must not disagree about which environments exist.
+    environment: z.enum(FLAG_ENVIRONMENTS),
     principalId: z.string().uuid().nullable(),
     sessionId: z.string().max(120).nullable(),
     evaluatedAt: z.string().datetime({ offset: true }),

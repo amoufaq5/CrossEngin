@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  DATA_CLASSIFICATIONS as FIELD_CLASSIFICATIONS,
+  AUDIT_REQUIRED_DATA_CLASSIFICATIONS,
+} from "@crossengin/types/meta-schema";
+import {
   CLASSIFICATION_SENSITIVITY,
   DATA_CLASSIFICATIONS,
+  FIELD_CLASSIFICATION_OF_LINEAGE_CLASSIFICATION,
+  LINEAGE_CLASSIFICATION_OF_FIELD_CLASSIFICATION,
   LINEAGE_NODE_KINDS,
   LineageNodeSchema,
   NODE_LIFECYCLE_STATUSES,
@@ -180,5 +186,41 @@ describe("isWithinRetention", () => {
         new Date("2099-01-01T00:00:00Z"),
       ),
     ).toBe(true);
+  });
+});
+
+describe("LINEAGE_CLASSIFICATION_OF_FIELD_CLASSIFICATION (ADR-0613)", () => {
+  it("answers every field classification and nothing else", () => {
+    expect(Object.keys(LINEAGE_CLASSIFICATION_OF_FIELD_CLASSIFICATION).sort()).toEqual(
+      [...FIELD_CLASSIFICATIONS].sort(),
+    );
+  });
+
+  it("is a bijection onto the lineage vocabulary, so the derived inverse is exact", () => {
+    const images = Object.values(LINEAGE_CLASSIFICATION_OF_FIELD_CLASSIFICATION);
+    expect(new Set(images).size).toBe(images.length);
+    expect([...images].sort()).toEqual([...DATA_CLASSIFICATIONS].sort());
+    for (const field of FIELD_CLASSIFICATIONS) {
+      const lineage = LINEAGE_CLASSIFICATION_OF_FIELD_CLASSIFICATION[field];
+      expect(FIELD_CLASSIFICATION_OF_LINEAGE_CLASSIFICATION[lineage]).toBe(field);
+    }
+  });
+
+  it("is regulated here exactly when the field class is pii, phi or regulated", () => {
+    const regulatedInKernel = new Set(["pii", "phi", "regulated"]);
+    for (const field of FIELD_CLASSIFICATIONS) {
+      expect(REGULATED_CLASSIFICATIONS.has(LINEAGE_CLASSIFICATION_OF_FIELD_CLASSIFICATION[field])).toBe(
+        regulatedInKernel.has(field),
+      );
+    }
+  });
+
+  it("never ranks an audit-required field class below a class that does not require an audit", () => {
+    const rank = (f: (typeof FIELD_CLASSIFICATIONS)[number]): number =>
+      CLASSIFICATION_SENSITIVITY[LINEAGE_CLASSIFICATION_OF_FIELD_CLASSIFICATION[f]];
+    const audited = FIELD_CLASSIFICATIONS.filter((f) => AUDIT_REQUIRED_DATA_CLASSIFICATIONS.has(f));
+    const unaudited = FIELD_CLASSIFICATIONS.filter((f) => !AUDIT_REQUIRED_DATA_CLASSIFICATIONS.has(f));
+    expect(audited.length).toBeGreaterThan(0);
+    for (const a of audited) for (const u of unaudited) expect(rank(a)).toBeGreaterThan(rank(u));
   });
 });

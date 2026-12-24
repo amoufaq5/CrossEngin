@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { negotiateAcceptLanguage, resolveLocale } from "./resolution.js";
+import { negotiateAcceptLanguage, parseAcceptLanguage, resolveLocale } from "./resolution.js";
 
 describe("resolveLocale", () => {
   const supported = ["en", "ar", "ar-AE"] as const;
@@ -72,5 +72,28 @@ describe("negotiateAcceptLanguage", () => {
 
   it("ignores '*' tokens", () => {
     expect(negotiateAcceptLanguage("*", supported)).toBeNull();
+  });
+});
+
+describe("parseAcceptLanguage — the one parser (ADR-0613)", () => {
+  it("treats an absent header as no stated preference, not as a default language", () => {
+    expect(parseAcceptLanguage(null)).toEqual([]);
+    expect(parseAcceptLanguage("")).toEqual([]);
+  });
+
+  it("orders by quality and normalises tag case", () => {
+    expect(parseAcceptLanguage("fr;q=0.5, EN-us;q=0.9")).toEqual([
+      { locale: "en-US", quality: 0.9 },
+      { locale: "fr", quality: 0.5 },
+    ]);
+  });
+
+  it("drops a q=0 entry, which RFC 9110 makes a refusal rather than a preference", () => {
+    expect(parseAcceptLanguage("fr;q=0, ar")).toEqual([{ locale: "ar", quality: 1 }]);
+    expect(negotiateAcceptLanguage("fr;q=0", ["fr", "en"])).toBeNull();
+  });
+
+  it("drops '*', which names no locale", () => {
+    expect(parseAcceptLanguage("*;q=0.5, en")).toEqual([{ locale: "en", quality: 1 }]);
   });
 });

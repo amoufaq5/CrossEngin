@@ -5,10 +5,17 @@ const Uuid = z.string().min(1);
 export const ENTITY_OPERATIONS = ["list", "read", "create", "update", "delete"] as const;
 export type EntityOperation = (typeof ENTITY_OPERATIONS)[number];
 
+/**
+ * A verdict is allowed or not, with a reason. It carried `requiresAbac` too, the name of the field
+ * ADR-0340 deleted from `@crossengin/auth`'s decision on the rule that a field whose whole history is
+ * being dropped must not survive under its old name — and here it survived, with no producer and no
+ * reader anywhere in the workspace (ADR-0613). An obligation is discharged by `dischargeAbac` before a
+ * verdict exists; a verdict that could say "allowed, pending a policy" would be the dropped
+ * obligation one level out.
+ */
 export const PermissionVerdictSchema = z.object({
   allowed: z.boolean(),
   reason: z.string().min(1).optional(),
-  requiresAbac: z.string().min(1).optional(),
 });
 export type PermissionVerdict = z.infer<typeof PermissionVerdictSchema>;
 

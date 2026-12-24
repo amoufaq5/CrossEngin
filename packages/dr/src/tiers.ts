@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DATA_CLASSIFICATIONS } from "@crossengin/types/meta-schema";
 
 export const DR_TIERS = [
   "tier_0_mission_critical",
@@ -14,14 +15,13 @@ export const REPLICATION_KINDS = ["sync", "async", "snapshot", "none"] as const;
 export type ReplicationKind = (typeof REPLICATION_KINDS)[number];
 export const ReplicationKindSchema = z.enum(REPLICATION_KINDS);
 
-export const DATA_CLASSES = [
-  "public",
-  "internal",
-  "commercial_sensitive",
-  "pii",
-  "phi",
-  "regulated",
-] as const;
+/**
+ * A DR tier's data classes are the manifest's field classification and not a vocabulary of their own
+ * (ADR-0613): this was one of four identical copies of `@crossengin/types`' `DATA_CLASSIFICATIONS`,
+ * and a second spelling of a classification is a place for the two to drift. The name stays, because
+ * `DATA_CLASS_TIER` is keyed by it.
+ */
+export const DATA_CLASSES = DATA_CLASSIFICATIONS;
 export type DataClass = (typeof DATA_CLASSES)[number];
 
 export const DrTierSpecSchema = z

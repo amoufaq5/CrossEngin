@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_ABAC_POLICY_KEY_LENGTH } from "@crossengin/auth";
 
 import {
   BUSINESS_HOURS_REFUSAL_DETAIL,
@@ -157,9 +158,11 @@ const ROLE_REQUIRED_GUARD = z.object({
   kind: z.literal("role_required"),
   roleSlug: z.string().regex(/^[a-z][a-z0-9_-]*$/),
 });
+// The policy key is `@crossengin/auth`'s ABAC obligation key, so it takes that bound rather than a
+// second spelling of the same 200 (ADR-0613). The two had agreed by value since ADR-0340.
 const ABAC_CHECK_GUARD = z.object({
   kind: z.literal("abac_check"),
-  policyKey: z.string().min(1).max(200),
+  policyKey: z.string().min(1).max(MAX_ABAC_POLICY_KEY_LENGTH),
 });
 const VARIABLE_EQUALS_GUARD = z.object({
   kind: z.literal("variable_equals"),

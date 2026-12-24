@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DATA_CLASSIFICATIONS } from "@crossengin/types/meta-schema";
 
 // `CronExpressionSchema` lives in `cron.ts` with the evaluator that reads the expression, and is
 // re-exported here so its public name is unchanged. The direction matters: `ScheduledTriggerSchema`
@@ -195,14 +196,13 @@ export const JOB_TIER_DEFAULT_CONCURRENCY: Readonly<Record<JobTier, number>> = O
   enterprise: 1000,
 });
 
-export const DATA_CLASSES = [
-  "public",
-  "internal",
-  "commercial_sensitive",
-  "pii",
-  "phi",
-  "regulated",
-] as const;
+/**
+ * A job's data classes are the manifest's field classification and not a vocabulary of their own
+ * (ADR-0613): this was one of four identical copies of `@crossengin/types`' `DATA_CLASSIFICATIONS`,
+ * and a second spelling of a classification is a place for the two to drift. The name stays, because
+ * `inputDataClass`/`outputDataClass` and every consumer read it.
+ */
+export const DATA_CLASSES = DATA_CLASSIFICATIONS;
 export type DataClass = (typeof DATA_CLASSES)[number];
 
 export const JobDeclarationSchema = z

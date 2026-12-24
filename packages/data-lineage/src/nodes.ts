@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  DATA_CLASSIFICATIONS as FIELD_CLASSIFICATIONS,
+  type DataClassification as FieldClassification,
+} from "@crossengin/types/meta-schema";
 
 export const LINEAGE_NODE_KINDS = [
   "source_table",
@@ -41,6 +45,44 @@ export const CLASSIFICATION_SENSITIVITY: Readonly<
 
 export const REGULATED_CLASSIFICATIONS: ReadonlySet<DataClassification> = new Set(
   ["pii_personal", "phi_protected", "regulated_financial"],
+);
+
+/**
+ * The manifest's field classification (`@crossengin/types`' `DATA_CLASSIFICATIONS`, which a field's
+ * `classification` carries) translated into this graph's vocabulary (ADR-0613).
+ *
+ * The two sets share `public` and `internal` and differ past them, so anything bridging a kernel
+ * field into a lineage node has to choose a lineage class for each kernel class — and before this map
+ * that choice would have been a hand-written mapping at whichever call site came first. It is a
+ * **total map**, so a seventh kernel class is a compile error here rather than a field that silently
+ * lands in a default; and it is a bijection (asserted by its test), so it has an exact inverse.
+ *
+ * Two entries are judgements and not renamings, and are written down so they can be revisited rather
+ * than discovered: `commercial_sensitive` → `confidential` (the lineage set has no commercial class,
+ * and `confidential` is the one non-regulated class above `internal`), and `regulated` →
+ * `regulated_financial`, which is **narrower in name than the kernel class it receives** — a kernel
+ * `regulated` field may be a national identifier rather than a financial one. The map preserves the
+ * only property a caller can rely on today: a class is regulated here exactly when it is `pii`,
+ * `phi` or `regulated` in the kernel.
+ */
+export const LINEAGE_CLASSIFICATION_OF_FIELD_CLASSIFICATION: Readonly<
+  Record<FieldClassification, DataClassification>
+> = Object.freeze({
+  public: "public",
+  internal: "internal",
+  commercial_sensitive: "confidential",
+  pii: "pii_personal",
+  phi: "phi_protected",
+  regulated: "regulated_financial",
+});
+
+/** The inverse of `LINEAGE_CLASSIFICATION_OF_FIELD_CLASSIFICATION`, derived rather than restated. */
+export const FIELD_CLASSIFICATION_OF_LINEAGE_CLASSIFICATION: Readonly<
+  Record<DataClassification, FieldClassification>
+> = Object.freeze(
+  Object.fromEntries(
+    FIELD_CLASSIFICATIONS.map((c) => [LINEAGE_CLASSIFICATION_OF_FIELD_CLASSIFICATION[c], c]),
+  ) as Record<DataClassification, FieldClassification>,
 );
 
 export const NODE_LIFECYCLE_STATUSES = [
