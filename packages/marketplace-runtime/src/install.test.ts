@@ -196,6 +196,42 @@ describe("admitInstallation — gates", () => {
     expect(decision.reasons[0]).toMatch(/below minPlatformVersion/);
   });
 
+  it("refuses a constrained fact the deployment does not know by name, never admitting it", () => {
+    const decision = admitInstallation(
+      request({
+        compatibility: compatibility({ requiresDedicatedTenant: true }),
+        tenantContext: tenantContext({ isDedicatedTenant: null }),
+      }),
+      ctx,
+    );
+    expect(decision).toMatchObject({
+      outcome: "rejected",
+      reason: "compatibility_fact_unknown",
+      undetermined: ["isDedicatedTenant"],
+    });
+  });
+
+  it("answers incompatible, not fact_unknown, when a known fact already refuses", () => {
+    const decision = admitInstallation(
+      request({
+        compatibility: compatibility({ minPlatformVersion: "2.0.0", requiresDedicatedTenant: true }),
+        tenantContext: tenantContext({ isDedicatedTenant: null }),
+      }),
+      ctx,
+    );
+    expect(decision.outcome).toBe("rejected");
+    if (decision.outcome !== "rejected") return;
+    expect(decision.reason).toBe("incompatible");
+    expect(decision.reasons).toEqual(["platform version 1.2.0 is below minPlatformVersion 2.0.0"]);
+    expect(decision.undetermined).toBeUndefined();
+  });
+
+  it("honours the signed manifest's platform range though the catalog envelope admits", () => {
+    const s = signed({ minPlatformVersion: "1.5.0" });
+    const decision = admitInstallation(request({ pack: s.pack, signature: s.signature, publishers: s.publishers }), ctx);
+    expect(decision).toMatchObject({ outcome: "rejected", reason: "incompatible" });
+  });
+
   it("rejects a pack needing elevated review that hasn't cleared it", () => {
     const s = signed({ requiresPhiAccess: true, handlesUserData: true });
     const decision = admitInstallation(

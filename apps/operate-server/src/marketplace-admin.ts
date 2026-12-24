@@ -19,6 +19,8 @@ import {
 import type { PersistentMarketplaceInstallEngine, PostgresInstallationStore } from "@crossengin/marketplace-runtime-pg";
 import { z } from "zod";
 
+import { MARKETPLACE_FACT_REMEDIES } from "./marketplace-tenant-context.js";
+
 /**
  * One installable pack version as the catalog holds it. It carries no key: the signature names its
  * signer by fingerprint and the platform's publisher registry decides whether that signer may sign
@@ -199,7 +201,16 @@ export function buildPackInstallHandler(ctx: MarketplaceAdminContext): Handler {
     });
 
     if (decision.outcome === "rejected") {
-      return json(409, { status: "rejected", reason: decision.reason, reasons: decision.reasons });
+      // An unknown fact is answered with what would make it known: the remedy is the operator's (a
+      // flag, a residency profile, a readable manifest), and a bare list of facts would leave the
+      // person who hit the refusal to work out which.
+      const unknownFacts = (decision.undetermined ?? []).map((fact) => ({ fact, remedy: MARKETPLACE_FACT_REMEDIES[fact] }));
+      return json(409, {
+        status: "rejected",
+        reason: decision.reason,
+        reasons: decision.reasons,
+        ...(unknownFacts.length > 0 ? { unknownFacts } : {}),
+      });
     }
     const status = decision.outcome === "admitted" ? 201 : 200;
     return json(status, { status: decision.outcome, installation: decision.installation, effect: PACK_INSTALL_EFFECT });
