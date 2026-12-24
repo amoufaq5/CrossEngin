@@ -1,0 +1,404 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+
+import { Topbar } from "@/components/Topbar";
+import { tr, uiIntlTag, type MessageKey } from "@/lib/i18n";
+import { explainRefusal } from "@/lib/refusal-explain";
+import { ApiError, classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
+import {
+  extendSubjectAccessRequest,
+  fulfilSubjectAccessRequest,
+  listSubjectAccessRequests,
+  rejectSubjectAccessRequest,
+  submitSubjectAccessRequest,
+  verifySubjectAccessRequest,
+  type SubjectAccessRequestList,
+  type SubjectAccessRequestView,
+  type SubjectAccessRight,
+} from "@/lib/subject-access-requests";
+
+// Settings → Subject access (ADR-0595). A workspace's data-protection person records a data subject's
+// access or portability request, a second person verifies the requester's identity, and the request is
+// fulfilled with the export, rejected with a reason, or extended once. The deadline, its standing and
+// every refusal are the server's answers; this page shows them.
+
+const STATUS_KEYS: Readonly<Record<string, MessageKey>> = {
+  submitted: "subjectAccess.status.submitted",
+  verified: "subjectAccess.status.verified",
+  in_progress: "subjectAccess.status.in_progress",
+  partial_complete: "subjectAccess.status.partial_complete",
+  complete: "subjectAccess.status.complete",
+  rejected: "subjectAccess.status.rejected",
+  deferred: "subjectAccess.status.deferred",
+};
+
+const STANDING_KEYS: Readonly<Record<string, MessageKey>> = {
+  breached: "subjectAccess.standing.breached",
+  approaching: "subjectAccess.standing.approaching",
+  within_deadline: "subjectAccess.standing.within_deadline",
+  answered_late: "subjectAccess.standing.answered_late",
+  answered_in_time: "subjectAccess.standing.answered_in_time",
+  answer_time_unstated: "subjectAccess.standing.unstated",
+  deadline_unstated: "subjectAccess.standing.unstated",
+};
+
+const UNANSWERED = new Set(["submitted", "verified", "in_progress", "partial_complete", "deferred"]);
+
+function sentence(err: unknown): string {
+  const explained = explainRefusal(err);
+  if (explained !== null) return `${explained.what} ${explained.fix}`;
+  return requestFailureSentence(classifyRequestFailure(err));
+}
+
+function when(iso: string | null): string {
+  return iso === null ? "—" : new Date(iso).toLocaleString(uiIntlTag());
+}
+
+function standingTone(standing: string): string {
+  if (standing === "breached" || standing === "answered_late") return "text-red-700";
+  if (standing === "approaching") return "text-amber-700";
+  return "text-ink-muted";
+}
+
+function downloadJson(value: unknown, id: string): void {
+  const blob = new Blob([JSON.stringify(value, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${id}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function RequestCard({ r, onChanged }: { r: SubjectAccessRequestView; onChanged: (message: string) => void }) {
+  const [value, setValue] = useState("");
+  const [reason, setReason] = useState("");
+  const [months, setMonths] = useState(2);
+  const [extensionReason, setExtensionReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [exported, setExported] = useState<unknown>(null);
+
+  const act = <T,>(p: Promise<T>, done: (v: T) => string): void => {
+    setBusy(true);
+    setError(null);
+    p.then((v) => onChanged(done(v)))
+      .catch((e: unknown) => setError(sentence(e)))
+      .finally(() => setBusy(false));
+  };
+
+  const open = UNANSWERED.has(r.status);
+  const fulfillable = r.status === "verified" || r.status === "partial_complete";
+
+  return (
+    <div className="space-y-3 rounded-xl border border-line bg-white p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <code dir="ltr" className="font-mono text-xs text-ink">{r.id}</code>
+        <span className="text-sm font-semibold text-ink">{tr(STATUS_KEYS[r.status] ?? "subjectAccess.status.unknown")}</span>
+      </div>
+      <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
+        <dt className="text-ink-muted">{tr("subjectAccess.right")}</dt>
+        <dd>{r.right === "portability" ? tr("subjectAccess.rightPortability") : tr("subjectAccess.rightAccess")}</dd>
+        <dt className="text-ink-muted">{tr("subjectAccess.identifiedBy")}</dt>
+        <dd dir="ltr">{r.subject === null ? "—" : `${r.subject.entity}.${r.subject.field}`}</dd>
+        <dt className="text-ink-muted">{tr("subjectAccess.received")}</dt>
+        <dd>{when(r.submittedAt)}</dd>
+        <dt className="text-ink-muted">{tr("subjectAccess.deadline")}</dt>
+        <dd>
+          {when(r.deadline.at)}{" "}
+          <span className={standingTone(r.deadline.standing)}>({tr(STANDING_KEYS[r.deadline.standing] ?? "subjectAccess.standing.unstated")})</span>
+        </dd>
+        {r.deadline.extendedAt !== null && (
+          <>
+            <dt className="text-ink-muted">{tr("subjectAccess.extended")}</dt>
+            <dd>{tr("subjectAccess.extendedOn", { at: when(r.deadline.extendedAt), reason: r.deadline.extensionReason ?? "" })}</dd>
+          </>
+        )}
+        {r.verifiedAt !== null && (
+          <>
+            <dt className="text-ink-muted">{tr("subjectAccess.verified")}</dt>
+            <dd>{when(r.verifiedAt)}</dd>
+          </>
+        )}
+        {r.exportSha256 !== null && (
+          <>
+            <dt className="text-ink-muted">{tr("subjectAccess.exportDigest")}</dt>
+            <dd dir="ltr" className="break-all font-mono text-xs">{r.exportSha256}</dd>
+          </>
+        )}
+        {r.rejectedReason !== null && (
+          <>
+            <dt className="text-ink-muted">{tr("subjectAccess.rejectedReason")}</dt>
+            <dd>{r.rejectedReason}</dd>
+          </>
+        )}
+      </dl>
+      {error !== null && <p className="text-sm text-red-700">{error}</p>}
+      {exported !== null && (
+        <button type="button" className="text-sm font-medium text-brand underline" onClick={() => downloadJson(exported, r.id)}>
+          {tr("subjectAccess.downloadExport")}
+        </button>
+      )}
+
+      {r.status === "submitted" && (
+        <div className="space-y-1">
+          <p className="text-xs text-ink-muted">{tr("subjectAccess.verifyHelp")}</p>
+          <button
+            type="button"
+            disabled={busy}
+            className="rounded-lg bg-brand px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+            onClick={() => act(verifySubjectAccessRequest(r.id), () => tr("subjectAccess.verifiedNotice", { id: r.id }))}
+          >
+            {tr("subjectAccess.verify")}
+          </button>
+        </div>
+      )}
+
+      {fulfillable && (
+        <div className="space-y-2">
+          <label className="block text-sm">
+            <span className="block font-medium text-ink">{tr("subjectAccess.fulfilValue")}</span>
+            <input
+              dir="ltr"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
+              value={value}
+              maxLength={1024}
+              onChange={(ev) => setValue(ev.target.value)}
+            />
+          </label>
+          <p className="text-xs text-ink-muted">{tr("subjectAccess.fulfilHelp")}</p>
+          <button
+            type="button"
+            disabled={busy || value.trim() === ""}
+            className="rounded-lg bg-brand px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+            onClick={() =>
+              act(fulfilSubjectAccessRequest(r.id, value), (v) => {
+                setExported(v.export);
+                setValue("");
+                return tr("subjectAccess.fulfilledNotice", { id: r.id });
+              })
+            }
+          >
+            {tr("subjectAccess.fulfil")}
+          </button>
+        </div>
+      )}
+
+      {open && (
+        <div className="grid gap-3 border-t border-line pt-3 sm:grid-cols-2">
+          <div className="space-y-2">
+            <label className="block text-sm">
+              <span className="block font-medium text-ink">{tr("subjectAccess.rejectReason")}</span>
+              <textarea
+                className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
+                value={reason}
+                maxLength={500}
+                rows={2}
+                onChange={(ev) => setReason(ev.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              disabled={busy || reason.trim() === ""}
+              className="rounded-lg border border-line px-4 py-1.5 text-sm font-semibold text-ink disabled:opacity-50"
+              onClick={() =>
+                act(rejectSubjectAccessRequest(r.id, reason.trim()), (v) =>
+                  v.answeredLate ? tr("subjectAccess.rejectedLateNotice", { id: r.id }) : tr("subjectAccess.rejectedNotice", { id: r.id }),
+                )
+              }
+            >
+              {tr("subjectAccess.reject")}
+            </button>
+          </div>
+          {r.deadline.extendable ? (
+            <div className="space-y-2">
+              <label className="block text-sm">
+                <span className="block font-medium text-ink">{tr("subjectAccess.extendBy")}</span>
+                <select
+                  className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
+                  value={months}
+                  onChange={(ev) => setMonths(ev.target.value === "1" ? 1 : 2)}
+                >
+                  <option value={1}>{tr("subjectAccess.oneMonth")}</option>
+                  <option value={2}>{tr("subjectAccess.twoMonths")}</option>
+                </select>
+              </label>
+              <label className="block text-sm">
+                <span className="block font-medium text-ink">{tr("subjectAccess.extensionReason")}</span>
+                <input
+                  className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
+                  value={extensionReason}
+                  maxLength={500}
+                  onChange={(ev) => setExtensionReason(ev.target.value)}
+                />
+              </label>
+              <p className="text-xs text-ink-muted">{tr("subjectAccess.extendHelp")}</p>
+              <button
+                type="button"
+                disabled={busy || extensionReason.trim() === ""}
+                className="rounded-lg border border-line px-4 py-1.5 text-sm font-semibold text-ink disabled:opacity-50"
+                onClick={() =>
+                  act(extendSubjectAccessRequest(r.id, months, extensionReason.trim()), (v) =>
+                    tr("subjectAccess.extendedNotice", { id: r.id, at: when(v.request.deadline.at) }),
+                  )
+                }
+              >
+                {tr("subjectAccess.extend")}
+              </button>
+            </div>
+          ) : (
+            <p className="text-xs text-ink-muted">{tr("subjectAccess.notExtendable")}</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function SubjectAccessPage() {
+  const [list, setList] = useState<SubjectAccessRequestList | null>(null);
+  const [filter, setFilter] = useState("unanswered");
+  const [notServed, setNotServed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [right, setRight] = useState<SubjectAccessRight>("access");
+  const [identifier, setIdentifier] = useState("");
+  const [value, setValue] = useState("");
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback((): void => {
+    listSubjectAccessRequests(filter)
+      .then((l) => {
+        setList(l);
+        setIdentifier((current) => (current !== "" ? current : l.identifiers[0] !== undefined ? `${l.identifiers[0].entity}.${l.identifiers[0].field}` : ""));
+      })
+      .catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 404) setNotServed(true);
+        else setError(sentence(e));
+      });
+  }, [filter]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const changed = (m: string): void => {
+    setMessage(m);
+    load();
+  };
+
+  const submit = (): void => {
+    const [entity, field] = identifier.split(".");
+    if (entity === undefined || field === undefined) return;
+    setBusy(true);
+    setError(null);
+    submitSubjectAccessRequest({ right, entity, field, value, ...(notes.trim() !== "" ? { notes: notes.trim() } : {}) })
+      .then((v) => {
+        setValue("");
+        setNotes("");
+        changed(tr("subjectAccess.submittedNotice", { id: v.request.id, at: when(v.request.deadline.at) }));
+      })
+      .catch((e: unknown) => setError(sentence(e)))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <div>
+      <Topbar title={tr("subjectAccess.title")} subtitle={tr("subjectAccess.subtitle")} />
+      <div className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6">
+        {notServed && <p className="text-sm text-ink-muted">{tr("subjectAccess.notServed")}</p>}
+        {error !== null && <p className="text-sm text-red-700">{error}</p>}
+        {message !== null && <p className="text-sm text-green-800">{message}</p>}
+        {list === null && !notServed && error === null && <p className="text-sm text-ink-muted">{tr("subjectAccess.loading")}</p>}
+        {list !== null && (
+          <>
+            <div className="space-y-3 rounded-xl border border-line bg-white p-4">
+              <div className="text-sm font-semibold text-ink">{tr("subjectAccess.submitTitle")}</div>
+              <p className="text-sm text-ink-muted">{tr("subjectAccess.submitHelp")}</p>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <label className="block text-sm">
+                  <span className="block font-medium text-ink">{tr("subjectAccess.right")}</span>
+                  <select
+                    className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
+                    value={right}
+                    onChange={(ev) => setRight(ev.target.value === "portability" ? "portability" : "access")}
+                  >
+                    <option value="access">{tr("subjectAccess.rightAccess")}</option>
+                    <option value="portability">{tr("subjectAccess.rightPortability")}</option>
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  <span className="block font-medium text-ink">{tr("subjectAccess.identifiedBy")}</span>
+                  <select
+                    dir="ltr"
+                    className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
+                    value={identifier}
+                    onChange={(ev) => setIdentifier(ev.target.value)}
+                  >
+                    {list.identifiers.map((i) => (
+                      <option key={`${i.entity}.${i.field}`} value={`${i.entity}.${i.field}`}>
+                        {`${i.entity}.${i.field}`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  <span className="block font-medium text-ink">{tr("subjectAccess.value")}</span>
+                  <input
+                    dir="ltr"
+                    className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
+                    value={value}
+                    maxLength={1024}
+                    onChange={(ev) => setValue(ev.target.value)}
+                  />
+                </label>
+              </div>
+              <label className="block text-sm">
+                <span className="block font-medium text-ink">{tr("subjectAccess.notes")}</span>
+                <input
+                  className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
+                  value={notes}
+                  maxLength={2000}
+                  onChange={(ev) => setNotes(ev.target.value)}
+                />
+              </label>
+              {list.identifiers.length === 0 && <p className="text-sm text-ink-muted">{tr("subjectAccess.noIdentifiers")}</p>}
+              <button
+                type="button"
+                disabled={busy || identifier === "" || value.trim() === ""}
+                className="rounded-lg bg-brand px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+                onClick={submit}
+              >
+                {tr("subjectAccess.submit")}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="text-sm">
+                <span className="me-2 font-medium text-ink">{tr("subjectAccess.show")}</span>
+                <select
+                  className="rounded-lg border border-line px-3 py-1.5 text-sm"
+                  value={filter}
+                  onChange={(ev) => setFilter(ev.target.value)}
+                >
+                  <option value="unanswered">{tr("subjectAccess.filterUnanswered")}</option>
+                  <option value="">{tr("subjectAccess.filterAll")}</option>
+                </select>
+              </label>
+              <span className="text-xs text-ink-muted">{tr("subjectAccess.warningDays", { days: String(list.warningDays) })}</span>
+            </div>
+            {list.unreadable > 0 && (
+              <p className="text-sm text-red-700">{tr("subjectAccess.unreadable", { count: String(list.unreadable) })}</p>
+            )}
+            {list.data.length === 0 && <p className="text-sm text-ink-muted">{tr("subjectAccess.none")}</p>}
+            {list.data.map((r) => (
+              <RequestCard key={r.id} r={r} onChanged={changed} />
+            ))}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

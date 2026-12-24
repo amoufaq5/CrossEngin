@@ -845,6 +845,31 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
     ASK_ROLE,
   ),
   "subject_access_unrecordable": unrecorded("التصدير"),
+  "subject_access_request_needs_person": e(
+    "تُسجَّل كل خطوة في طلب صاحب البيانات باسم شخص، وتسجيل الدخول هذا لا يحدد أي شخص.",
+    "سجّل الدخول بحسابك أنت، لا بمفتاح مشترك ولا بوكيل آلي، ثم أعد المحاولة.",
+  ),
+  "subject_access_request_not_found": notFound("طلب صاحب البيانات"),
+  "subject_access_request_unreadable": unreadable("طلب صاحب بيانات"),
+  "subject_access_request_transition_refused": e(
+    "هذه الخطوة غير مسموحة في الحالة الحالية للطلب.",
+    "أعد تحميل الطلب لترى حالته والخطوات المسموحة منها.",
+  ),
+  "subject_access_request_concurrently_changed": conflict("غيّر شخص آخر هذا الطلب في اللحظة نفسها، فلم تُطبَّق خطوتك."),
+  "subject_access_verifier_is_submitter": fourEyes(
+    "لا يجوز أن يكون من يتحقق من هوية مقدّم الطلب هو نفسه من سجّل الطلب.",
+  ),
+  "subject_identifier_mismatch": badInput(
+    "القيمة التي أدخلتها ليست القيمة التي قُدّم هذا الطلب بشأنها، فلم يُبحث عن شيء.",
+  ),
+  "subject_identifier_unverifiable": operatorOnly(
+    "المفتاح الذي يحمي معرّف هذا الطلب لم يعد مُعدًّا، فلا يمكن التحقق من المعرّف.",
+    `أبلغ ${OPERATOR}: أُزيل مفتاح بيانات الاعتماد الذي قُدّم الطلب بموجبه.`,
+  ),
+  "subject_access_extension_refused": e(
+    "لا يمكن تمديد المهلة: إما أنها مُدّدت مرة من قبل، أو انقضت، أو أُجيب الطلب، أو أن المدة خارج نطاق شهر إلى شهرين.",
+    "اقرأ الرسالة أدناه لتعرف السبب، وأجب عن الطلب ضمن المهلة المتاحة.",
+  ),
   "cancellation_unavailable": unavailable("سير العمل"),
   "cancellation_incomplete": operatorOnly(
     "قد يكون الإلغاء طُبّق جزئيًا فقط.",

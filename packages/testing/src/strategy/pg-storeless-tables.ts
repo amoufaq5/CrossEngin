@@ -708,8 +708,8 @@ export const STORELESS_TABLES: readonly StorelessDeclaration[] = Object.freeze([
     reason: "unbuilt_subsystem",
     owner: "data-lineage",
     consequence:
-      "The GDPR Article 15 provenance graph is not stored, so a subject access request cannot be answered from the database — the fourteen node kinds and the pii→public anonymisation rule apply only to a graph built in memory.",
-    note: "`data-lineage` is contracts-only; two tables reference this one.",
+      "The GDPR Article 15 provenance graph is not stored — the fourteen node kinds and the pii→public anonymisation rule apply only to a graph built in memory. A subject access request is answered by walking the entity records (ADR-0488, tracked by ADR-0595), not from this graph.",
+    note: "`data-lineage`'s provenance graph is contracts-only (its request lifecycle is served since ADR-0595, from the request table alone); two tables reference this one.",
   },
   {
     table: "meta.lineage_edges",
@@ -730,7 +730,7 @@ export const STORELESS_TABLES: readonly StorelessDeclaration[] = Object.freeze([
     reason: "unbuilt_subsystem",
     owner: "data-lineage",
     consequence:
-      "The sha256-only subject registry has no rows, which is why ADR-0327's `subjectIdentifier` is `recorded and not acted on` — a single data subject inside a multi-user tenant cannot be located, let alone erased.",
+      "The sha256-only subject registry has no rows, which is why ADR-0327's `subjectIdentifier` is `recorded and not acted on` — a single data subject inside a multi-user tenant cannot be located, let alone erased. ADR-0595's access requests name their subject by an identifier digest instead (`subject_id` is null on every row it writes).",
     note: "Contracts-only package; two tables reference this one.",
   },
   {
@@ -738,14 +738,6 @@ export const STORELESS_TABLES: readonly StorelessDeclaration[] = Object.freeze([
     reason: "unbuilt_subsystem",
     owner: "data-lineage",
     consequence: "Which nodes hold a subject's data is not recorded.",
-    note: "Contracts-only package.",
-  },
-  {
-    table: "meta.subject_access_requests",
-    reason: "unbuilt_subsystem",
-    owner: "data-lineage",
-    consequence:
-      "An Article 15 request has no handle, in contrast to the Article 17 request, which got one in ADR-0321 — the request is *answered* since ADR-0488 (`POST /v1/meta/subject-access/export`, behind --subject-access-role), and each answer is recorded in meta.audit_log rather than here, for fact (4) below. Five facts a first store would meet: (1) the contract cannot represent an Article 12(3) extension — SubjectAccessRequestSchema refuses a deadlineAt past submittedAt + SUBJECT_DEADLINE_DAYS[legalBasis] (30 days for gdpr_article_15) and the table has no extension columns; (2) Article15EvidencePackSchema and RetentionPolicySchema have no catalogued table, so a pack sealed over nodeIds/edgeIds/provenanceRecordIds could be neither persisted nor re-verified from these rows, which carry only the bundle's sha256, storage URI and key fingerprint; (3) the table carries no table-level constraint while the contract's superRefine has five cross-field clauses (the deadline cap, rejected → rejectedAt + rejectedReason, deferred → deferredUntil + deferralReason, complete → completedAt + the bundle trio, downloadCount <= maxDownloads); (4) it is in neither retention set and has one ALL-scope isolation policy and no DELETE fence, so the first store written for it would produce answered-access records a tenant can delete and a tenant erasure destroys — unlike meta.gdpr_deletion_requests, which is retained and fenced; (5) its deadline_at is read by nothing, so the access clock is swept by no equivalent of ADR-0387's deletion-deadline sweep.",
     note: "Contracts-only package.",
   },
   {

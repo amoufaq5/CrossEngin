@@ -1,7 +1,7 @@
 import type { AuditLogEntry } from "@crossengin/auth";
 import { pepperRingOf } from "@crossengin/crypto";
 import { dataSubjectIdentifiers } from "@crossengin/kernel/manifest";
-import { DEFAULT_SUBJECT_ACCESS_CEILING } from "@crossengin/operate-runtime";
+import { DEFAULT_SUBJECT_ACCESS_CEILING, type SubjectAccessRequestStore } from "@crossengin/operate-runtime";
 import { describe, expect, it } from "vitest";
 
 import { loadBuiltinPack } from "./manifest-source.js";
@@ -68,6 +68,48 @@ describe("buildSubjectAccessOptions", () => {
     expect(entry?.actor.userId).toBe(ACTOR);
     expect(entry?.after).toMatchObject({ field: "work_email", identifierDigest: digest, digestKeyVersion: PEPPER.version, recordCount: 3 });
     expect(JSON.stringify(entry)).not.toContain("alice");
+  });
+});
+
+describe("the request wiring (ADR-0595)", () => {
+  // Never called here: the wiring only carries it through.
+  const store = {} as SubjectAccessRequestStore;
+
+  it("digests under the current version, refuses a version the ring does not hold, and checks a retired one under its own key", () => {
+    const current = pepperRingOf("pepper-for-the-subject-access-test-0123456789");
+    const o = buildSubjectAccessOptions({ roles: ["dpo"], ceiling: null, pepper: current, emit: async () => {}, requests: { store, warningDays: 7 } });
+    const r = o.requests!;
+    expect(r.digestKeyVersion).toBe(current.version);
+    const d = r.digestIdentifierAt(current.version, TENANT_A, "Employee", "work_email", "alice@example.test");
+    expect(d).toBe(o.digestIdentifier(TENANT_A, "Employee", "work_email", "alice@example.test"));
+    expect(r.digestIdentifierAt(current.version + 5, TENANT_A, "Employee", "work_email", "x")).toBeNull();
+  });
+
+  it("records each act as an audit row naming the request and never the identifier", async () => {
+    const emitted: AuditLogEntry[] = [];
+    const o = buildSubjectAccessOptions({
+      roles: ["dpo"],
+      ceiling: null,
+      pepper: PEPPER,
+      emit: async (e) => {
+        emitted.push(e);
+      },
+      requests: { store, warningDays: 7 },
+    });
+    await o.requests!.recordAct({
+      tenantId: TENANT_A,
+      at: "2026-12-12T10:00:00.000Z",
+      actorUserId: ACTOR,
+      requestId: "sar_test00000001",
+      act: "verified",
+      legalBasis: "gdpr_article_15",
+      status: "verified",
+      deadlineAt: "2027-01-12T23:59:59.999Z",
+    });
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]?.operation).toBe("subject_access.request_verified");
+    expect(emitted[0]?.entityId).toBe("sar_test00000001");
+    expect(emitted[0]?.actor.userId).toBe(ACTOR);
   });
 });
 

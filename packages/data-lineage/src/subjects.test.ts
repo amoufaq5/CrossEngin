@@ -6,7 +6,11 @@ import {
   SUBJECT_ACCESS_LEGAL_BASES,
   SUBJECT_ACCESS_STATUSES,
   SUBJECT_ACCESS_TRANSITIONS,
-  SUBJECT_DEADLINE_DAYS,
+  SUBJECT_ACCESS_DEADLINES,
+  SUBJECT_ACCESS_ANSWER_INSTANT,
+  UNANSWERED_SUBJECT_ACCESS_STATUSES,
+  assessSubjectAccessDeadline,
+  planSubjectAccessExtension,
   SUBJECT_IDENTIFIER_KINDS,
   SubjectAccessRequestSchema,
   SubjectNodeOccurrenceSchema,
@@ -41,15 +45,26 @@ const baseRequest: SubjectAccessRequest = {
   id: "sar_alice0001",
   tenantId: "11111111-1111-1111-1111-111111111111",
   subjectId: "ds_alice0001",
+  subjectEntity: null,
+  subjectField: null,
+  subjectIdentifierDigest: null,
+  digestKeyVersion: null,
   legalBasis: "gdpr_article_15",
   status: "submitted",
   submittedAt: "2026-05-16T10:00:00.000Z",
+  submittedBy: null,
   submittedByContact: "alice@example.com",
   deadlineAt: "2026-06-15T10:00:00.000Z",
+  deadlineExtendedAt: null,
+  deadlineExtendedBy: null,
+  deadlineExtensionReason: null,
   verifiedAt: null,
+  verifiedBy: null,
   inProgressAt: null,
   completedAt: null,
+  completedBy: null,
   rejectedAt: null,
+  rejectedBy: null,
   rejectedReason: null,
   deferredUntil: null,
   deferralReason: null,
@@ -73,8 +88,9 @@ describe("constants", () => {
   it("has 7 access request statuses", () => {
     expect(SUBJECT_ACCESS_STATUSES).toHaveLength(7);
   });
-  it("has 6 legal bases", () => {
-    expect(SUBJECT_ACCESS_LEGAL_BASES).toHaveLength(6);
+  it("has 7 legal bases, Article 20 among them", () => {
+    expect(SUBJECT_ACCESS_LEGAL_BASES).toHaveLength(7);
+    expect(SUBJECT_ACCESS_LEGAL_BASES).toContain("gdpr_article_20");
   });
   it("has 5 delivery formats", () => {
     expect(DELIVERY_FORMATS).toHaveLength(5);
@@ -84,14 +100,29 @@ describe("constants", () => {
     expect(STRONG_SUBJECT_IDENTIFIERS.has("patient_mrn")).toBe(true);
     expect(STRONG_SUBJECT_IDENTIFIERS.has("ip_address")).toBe(false);
   });
-  it("GDPR Article 15 deadline is 30 days", () => {
-    expect(SUBJECT_DEADLINE_DAYS.gdpr_article_15).toBe(30);
+  it("GDPR Articles 15 and 20 run one month, extendable by two (Art. 12(3))", () => {
+    for (const basis of ["gdpr_article_15", "gdpr_article_20"] as const) {
+      expect(SUBJECT_ACCESS_DEADLINES[basis].initial).toEqual({ unit: "months", amount: 1 });
+      expect(SUBJECT_ACCESS_DEADLINES[basis].extension).toEqual({ unit: "months", amount: 2 });
+    }
   });
-  it("LGPD Article 18 deadline is 15 days", () => {
-    expect(SUBJECT_DEADLINE_DAYS.lgpd_article_18).toBe(15);
+  it("LGPD Article 18 deadline is 15 days with no extension", () => {
+    expect(SUBJECT_ACCESS_DEADLINES.lgpd_article_18).toMatchObject({
+      initial: { unit: "days", amount: 15 },
+      extension: null,
+    });
   });
-  it("CCPA deadline is 45 days", () => {
-    expect(SUBJECT_DEADLINE_DAYS.ccpa_right_to_know).toBe(45);
+  it("CCPA deadline is 45 days, extendable once by 45", () => {
+    expect(SUBJECT_ACCESS_DEADLINES.ccpa_right_to_know).toMatchObject({
+      initial: { unit: "days", amount: 45 },
+      extension: { unit: "days", amount: 45 },
+    });
+  });
+  it("partial_complete is unanswered and complete/rejected are the only answers", () => {
+    expect(SUBJECT_ACCESS_ANSWER_INSTANT.partial_complete).toBe("unanswered");
+    expect([...UNANSWERED_SUBJECT_ACCESS_STATUSES].sort()).toEqual(
+      ["deferred", "in_progress", "partial_complete", "submitted", "verified"],
+    );
   });
 });
 
@@ -196,14 +227,100 @@ describe("SubjectAccessRequestSchema", () => {
     ).toThrow(/deferred request requires/);
   });
 
-  it("rejects complete without bundle fields", () => {
+  it("rejects complete without the export's digest", () => {
     expect(() =>
       SubjectAccessRequestSchema.parse({
         ...baseRequest,
         status: "complete",
+        verifiedAt: "2026-05-20T10:00:00.000Z",
         completedAt: "2026-06-01T10:00:00.000Z",
       }),
     ).toThrow(/bundleSha256/);
+  });
+
+  it("accepts complete with the export digest and no stored bundle", () => {
+    expect(() =>
+      SubjectAccessRequestSchema.parse({
+        ...baseRequest,
+        status: "complete",
+        verifiedAt: "2026-05-20T10:00:00.000Z",
+        completedAt: "2026-06-01T10:00:00.000Z",
+        bundleSha256: "c".repeat(64),
+      }),
+    ).not.toThrow();
+  });
+
+  it("refuses a stored bundle that names no key, and a key with no bundle", () => {
+    for (const extra of [{ bundleStorageUri: "s3://b/x" }, { bundleEncryptionKeyFingerprint: "d".repeat(64) }]) {
+      expect(() => SubjectAccessRequestSchema.parse({ ...baseRequest, ...extra })).toThrow(/together/);
+    }
+  });
+
+  it("represents an Article 12(3) extension, which the old contract refused", () => {
+    const extended = {
+      ...baseRequest,
+      deadlineAt: "2026-08-16T23:59:59.999Z",
+      deadlineExtendedAt: "2026-06-01T09:00:00.000Z",
+      deadlineExtensionReason: "a large number of records across three systems",
+    };
+    expect(() => SubjectAccessRequestSchema.parse(extended)).not.toThrow();
+    expect(() =>
+      SubjectAccessRequestSchema.parse({ ...extended, deadlineAt: "2026-08-17T10:00:00.000Z" }),
+    ).toThrow(/exceeds legal basis/);
+  });
+
+  it("refuses an extension past one month when nothing records it", () => {
+    expect(() =>
+      SubjectAccessRequestSchema.parse({ ...baseRequest, deadlineAt: "2026-07-01T10:00:00.000Z" }),
+    ).toThrow(/not extended/);
+  });
+
+  it("refuses an extension under a basis that grants none", () => {
+    expect(() =>
+      SubjectAccessRequestSchema.parse({
+        ...baseRequest,
+        legalBasis: "lgpd_article_18",
+        deadlineAt: "2026-05-20T10:00:00.000Z",
+        deadlineExtendedAt: "2026-05-18T10:00:00.000Z",
+        deadlineExtensionReason: "x",
+      }),
+    ).toThrow(/grants no extension/);
+  });
+
+  it("pairs the extension's instant and reason", () => {
+    expect(() =>
+      SubjectAccessRequestSchema.parse({ ...baseRequest, deadlineExtendedAt: "2026-06-01T09:00:00.000Z" }),
+    ).toThrow(/together/);
+  });
+
+  it("refuses a verifier who is the submitter (four-eyes)", () => {
+    const actor = "22222222-2222-4222-8222-222222222222";
+    expect(() =>
+      SubjectAccessRequestSchema.parse({
+        ...baseRequest,
+        status: "verified",
+        submittedBy: actor,
+        verifiedBy: actor,
+        verifiedAt: "2026-05-17T10:00:00.000Z",
+      }),
+    ).toThrow(/verifier of a request may not be its submitter/);
+  });
+
+  it("names its subject by all four digest facts or none", () => {
+    const digest = {
+      subjectId: null,
+      subjectEntity: "Employee",
+      subjectField: "work_email",
+      subjectIdentifierDigest: "e".repeat(64),
+      digestKeyVersion: 1,
+    };
+    expect(() => SubjectAccessRequestSchema.parse({ ...baseRequest, ...digest })).not.toThrow();
+    expect(() =>
+      SubjectAccessRequestSchema.parse({ ...baseRequest, ...digest, digestKeyVersion: null }),
+    ).toThrow(/recorded together/);
+    expect(() =>
+      SubjectAccessRequestSchema.parse({ ...baseRequest, ...digest, subjectIdentifierDigest: null, subjectEntity: null, subjectField: null, digestKeyVersion: null }),
+    ).toThrow(/names its subject/);
   });
 
   it("rejects downloadCount > maxDownloads", () => {
@@ -234,6 +351,7 @@ describe("isRequestOverdue", () => {
         {
           ...baseRequest,
           status: "complete",
+          verifiedAt: "2026-05-20T00:00:00.000Z",
           completedAt: "2026-05-25T00:00:00.000Z",
           bundleSha256: "a".repeat(64),
           bundleStorageUri: "s3://x",
@@ -246,12 +364,86 @@ describe("isRequestOverdue", () => {
 });
 
 describe("computeDeadline", () => {
-  it("computes GDPR Article 15 deadline (+30 days)", () => {
-    const d = computeDeadline(
-      new Date("2026-05-16T10:00:00Z"),
-      "gdpr_article_15",
+  it("is one calendar month, ending with the expiry of that day (Reg. 1182/71 Art. 3(2)(c))", () => {
+    expect(computeDeadline(new Date("2026-05-16T10:00:00Z"), "gdpr_article_15")).toBe(
+      "2026-06-16T23:59:59.999Z",
     );
-    expect(d.startsWith("2026-06-15")).toBe(true);
+  });
+  it("clamps to the month's last day where the date does not exist", () => {
+    expect(computeDeadline(new Date("2026-01-31T08:00:00Z"), "gdpr_article_20")).toBe(
+      "2026-02-28T23:59:59.999Z",
+    );
+    expect(computeDeadline(new Date("2028-01-31T08:00:00Z"), "gdpr_article_15")).toBe(
+      "2028-02-29T23:59:59.999Z",
+    );
+  });
+  it("counts days for a basis measured in days", () => {
+    expect(computeDeadline(new Date("2026-05-16T10:00:00Z"), "ccpa_right_to_know")).toBe(
+      "2026-06-30T23:59:59.999Z",
+    );
+  });
+});
+
+describe("assessSubjectAccessDeadline", () => {
+  const opts = (now: string) => ({ now: new Date(now), warningDays: 7 });
+  it("reads within, approaching and breached off the wall clock while unanswered", () => {
+    expect(assessSubjectAccessDeadline(baseRequest, opts("2026-05-20T00:00:00Z")).standing).toBe("within_deadline");
+    expect(assessSubjectAccessDeadline(baseRequest, opts("2026-06-10T00:00:00Z")).standing).toBe("approaching");
+    const breached = assessSubjectAccessDeadline(baseRequest, opts("2026-06-16T00:00:00Z"));
+    expect(breached.standing).toBe("breached");
+    expect(breached.msPastDeadline).toBeGreaterThan(0);
+  });
+  it("reads a refusal recorded after the deadline as answered late (Art. 12(4))", () => {
+    const rejected = {
+      ...baseRequest,
+      status: "rejected" as const,
+      rejectedAt: "2026-06-20T00:00:00.000Z",
+      rejectedReason: "manifestly unfounded",
+    };
+    expect(assessSubjectAccessDeadline(rejected, opts("2026-07-01T00:00:00Z")).standing).toBe("answered_late");
+    expect(
+      assessSubjectAccessDeadline({ ...rejected, rejectedAt: "2026-06-01T00:00:00.000Z" }, opts("2026-07-01T00:00:00Z"))
+        .standing,
+    ).toBe("answered_in_time");
+  });
+  it("keeps a partial export's clock running", () => {
+    const partial = {
+      ...baseRequest,
+      status: "partial_complete" as const,
+      verifiedAt: "2026-05-17T00:00:00.000Z",
+      bundleSha256: "a".repeat(64),
+    };
+    expect(assessSubjectAccessDeadline(partial, opts("2026-06-16T00:00:00Z")).standing).toBe("breached");
+  });
+});
+
+describe("planSubjectAccessExtension", () => {
+  const input = { extendBy: 2, extendedAt: "2026-06-01T00:00:00.000Z", reason: "complexity" };
+  it("computes the new deadline from receipt, never from the caller", () => {
+    expect(planSubjectAccessExtension(baseRequest, input)).toEqual({ ok: true, deadlineAt: "2026-08-16T23:59:59.999Z" });
+    expect(planSubjectAccessExtension(baseRequest, { ...input, extendBy: 1 })).toEqual({
+      ok: true,
+      deadlineAt: "2026-07-16T23:59:59.999Z",
+    });
+  });
+  it("refuses each way an extension can be wrong", () => {
+    const refusal = (r: SubjectAccessRequest, i = input): string | null => {
+      const plan = planSubjectAccessExtension(r, i);
+      return plan.ok ? null : plan.refusal;
+    };
+    expect(refusal(baseRequest, { ...input, reason: "   " })).toBe("reason_not_stated");
+    expect(
+      refusal({ ...baseRequest, deadlineExtendedAt: "2026-05-30T00:00:00.000Z", deadlineExtensionReason: "x" }),
+    ).toBe("already_extended");
+    expect(refusal(baseRequest, { ...input, extendBy: 3 })).toBe("extension_out_of_range");
+    expect(refusal(baseRequest, { ...input, extendBy: 0 })).toBe("extension_out_of_range");
+    expect(refusal(baseRequest, { ...input, extendedAt: "2026-06-17T00:00:00.000Z" })).toBe("deadline_already_passed");
+    expect(refusal({ ...baseRequest, legalBasis: "lgpd_article_18", deadlineAt: "2026-05-30T00:00:00.000Z" })).toBe(
+      "extension_not_available",
+    );
+    expect(
+      refusal({ ...baseRequest, status: "rejected", rejectedAt: "2026-05-20T00:00:00.000Z", rejectedReason: "x" }),
+    ).toBe("request_already_answered");
   });
 });
 

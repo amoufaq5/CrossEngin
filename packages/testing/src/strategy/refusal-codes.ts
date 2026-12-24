@@ -230,6 +230,11 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [{ kind: "forwarded", reason: "the invoice's own send transition's refusal, relayed by the issue route" }],
   },
+  // ADR-0595: the subject-access request routes answer every refusal through `refuse(status, error, detail)`.
+  [`${RUNTIME}/subject-access-requests.ts::error`]: {
+    occurrences: 1,
+    sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${RUNTIME}/subject-access-requests.ts`] }],
+  },
   [`${SERVER}/bank-statement-routes.ts::error`]: {
     occurrences: 1,
     sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/bank-statement-routes.ts`] }],

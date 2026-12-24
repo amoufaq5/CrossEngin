@@ -227,6 +227,13 @@ import {
   SUBJECT_ACCESS_PATH_SEGMENTS,
   type SubjectAccessOptions,
 } from "./subject-access.js";
+import {
+  SUBJECT_ACCESS_REQUEST_DESCRIPTIONS,
+  SUBJECT_ACCESS_REQUEST_OPERATION_IDS,
+  SUBJECT_ACCESS_REQUEST_REFUSALS,
+  buildSubjectAccessRequestRoutes,
+  type SubjectAccessRequestRoute,
+} from "./subject-access-requests.js";
 import { buildRecordQuerySurface, recordQueryCatalog, type RecordQuerySurface } from "./record-query.js";
 import {
   buildUnusualEntriesHandler,
@@ -1909,6 +1916,12 @@ export function compileOperateServer(
             : []),
           // The invoke route holds each job to its declared `invokeRoles` (ADR-0554).
           ...(options.jobInvoker !== undefined ? [[JOB_INVOKE_OPERATION_ID, JOB_INVOKE_REFUSALS] as const] : []),
+          // The subject-access request routes (ADR-0595), declared exactly when they are mounted.
+          ...(options.subjectAccess?.requests !== undefined
+            ? (Object.keys(SUBJECT_ACCESS_REQUEST_OPERATION_IDS) as SubjectAccessRequestRoute[]).map(
+                (r) => [SUBJECT_ACCESS_REQUEST_OPERATION_IDS[r], SUBJECT_ACCESS_REQUEST_REFUSALS[r]] as const,
+              )
+            : []),
         ]),
         routeDescriptions: new Map([
           ...(options.extraRoutes ?? []).flatMap((extra) =>
@@ -1920,6 +1933,11 @@ export function compileOperateServer(
                 [ADMIN_SETTINGS_READ_OPERATION_ID, ADMIN_SETTINGS_ROUTE_DESCRIPTIONS.read],
                 [ADMIN_SETTINGS_UPDATE_OPERATION_ID, ADMIN_SETTINGS_ROUTE_DESCRIPTIONS.update],
               ] as const)
+            : []),
+          ...(options.subjectAccess?.requests !== undefined
+            ? (Object.keys(SUBJECT_ACCESS_REQUEST_OPERATION_IDS) as SubjectAccessRequestRoute[]).map(
+                (r) => [SUBJECT_ACCESS_REQUEST_OPERATION_IDS[r], SUBJECT_ACCESS_REQUEST_DESCRIPTIONS[r]] as const,
+              )
             : []),
         ]),
         writeRefusals: {
@@ -2040,6 +2058,29 @@ export function compileOperateServer(
         options: options.subjectAccess,
       }),
     );
+    // The request lifecycle (ADR-0595), beside the export it is fulfilled by and over the same
+    // compiled manifest, so a tenant serving its own activated manifest submits against its own
+    // identifiers. Ungated by the subscription check for the export's reason: an Article 15 answer is
+    // owed whatever the state of a plan.
+    if (options.subjectAccess.requests !== undefined) {
+      for (const r of buildSubjectAccessRequestRoutes({
+        store,
+        permissions: ctx.permissions,
+        roles,
+        principalRoles: options.principalRoles,
+        classifiedFields: classifiedFieldIndex,
+        ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
+        ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
+        ...(options.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: options.abacBatchEvaluator } : {}),
+        ...(options.clock !== undefined ? { clock: options.clock } : {}),
+        manifest,
+        options: options.subjectAccess,
+        requests: options.subjectAccess.requests,
+      })) {
+        routes.register({ ...literalRoute(r.operationId, r.method, []), pathSegments: [...r.pathSegments] });
+        handlers.register(r.operationId, r.handler);
+      }
+    }
   }
 
   // Unusual entries for review (ADR-0499). Behind the subscription gate as a read, unlike the export

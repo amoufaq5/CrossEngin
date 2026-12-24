@@ -415,6 +415,67 @@ describe("AutomationNoticeScheduler", () => {
   });
 });
 
+describe("the access-request deadline sweep on the scheduler (ADR-0595)", () => {
+  it("sweeps its own tenants once per interval, and reports each sweep", async () => {
+    const reports: string[] = [];
+    let now = new Date("2026-03-15T00:00:00.000Z");
+    const asked: string[] = [];
+    const s = new AutomationNoticeScheduler({
+      tenants: { activeTenantIds: () => [] },
+      notices: { record: async () => false },
+      failures: null,
+      scan: null,
+      now: () => now,
+      subjectAccessDeadlines: {
+        tenants: { activeTenantIds: () => [TENANT] },
+        source: {
+          unanswered: async (tenantId) => {
+            asked.push(tenantId);
+            return { records: [], unreadable: [] };
+          },
+          answeredLate: async () => ({ records: [], unreadable: [] }),
+        },
+        warningDays: 7,
+        everyMs: 60 * 60 * 1000,
+        onReport: (r) => reports.push(`${r.tenantId}:${r.examined.toString()}:${String(r.complete)}`),
+      },
+      onError: () => undefined,
+    });
+    await s.tick();
+    await s.tick();
+    expect(asked).toEqual([TENANT]);
+    now = new Date("2026-03-15T01:00:01.000Z");
+    await s.tick();
+    expect(asked).toEqual([TENANT, TENANT]);
+    expect(reports).toEqual([`${TENANT}:0:true`, `${TENANT}:0:true`]);
+  });
+
+  it("reports a failing read rather than throwing out of the tick", async () => {
+    const errors: string[] = [];
+    const s = new AutomationNoticeScheduler({
+      tenants: { activeTenantIds: () => [] },
+      notices: { record: async () => false },
+      failures: null,
+      scan: null,
+      subjectAccessDeadlines: {
+        tenants: { activeTenantIds: () => [TENANT] },
+        source: {
+          unanswered: async () => {
+            throw new Error("read refused");
+          },
+          answeredLate: async () => ({ records: [], unreadable: [] }),
+        },
+        warningDays: 7,
+        everyMs: 1,
+        onReport: () => undefined,
+      },
+      onError: (_err, where) => errors.push(where.pass),
+    });
+    await s.tick();
+    expect(errors).toEqual(["subject_access_deadlines"]);
+  });
+});
+
 describe("the billing band notice (ADR-0525)", () => {
   const notice = { event: "moved_up" as const, module: "erp_core", itemId: "si_core", fromBand: "u10", toBand: "u25", users: 11 };
 

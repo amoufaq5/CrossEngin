@@ -6,6 +6,11 @@ import type { IntervalHandle, IntervalScheduler } from "./jwks.js";
 import type { DispatchInput } from "./notification-store.js";
 import { EVERY_PERSON } from "./preference-routes.js";
 import type { TenantSource } from "./scheduler.js";
+import {
+  sweepSubjectAccessDeadlines,
+  type SubjectAccessDeadlineReport,
+  type SubjectAccessDeadlineSource,
+} from "./subject-access-deadline-sweep.js";
 
 /*
  * Notices about work nobody watched happen (ADR-0500).
@@ -846,11 +851,28 @@ export interface AutomationNoticeEvent {
   readonly recipients: number;
 }
 
+/**
+ * The Article 12(3) sweep over data subjects' access requests (ADR-0595), run on this scheduler
+ * rather than a scheduler of its own. Its own tenant source, because a suspended, archived or
+ * pending-deletion company still owes an answer to a request it received, while the other passes
+ * read only active companies.
+ */
+export interface SubjectAccessDeadlinePlan {
+  readonly tenants: TenantSource;
+  readonly source: SubjectAccessDeadlineSource;
+  readonly warningDays: number;
+  readonly everyMs: number;
+  /** Required: the report is the sweep's whole output — it writes nothing. */
+  readonly onReport: (report: SubjectAccessDeadlineReport) => void;
+}
+
 export interface AutomationNoticeSchedulerOptions {
   readonly tenants: TenantSource;
   readonly notices: NoticeRecorder;
   readonly failures: FailedJobRunSource | null;
   readonly scan: UnusualEntriesScanPlan | null;
+  /** Absent means no access-request sweep; a deployment with no request store passes nothing. */
+  readonly subjectAccessDeadlines?: SubjectAccessDeadlinePlan | null;
   readonly intervalMs?: number;
   readonly now?: () => Date;
   readonly scheduler?: IntervalScheduler;
@@ -877,6 +899,8 @@ export class AutomationNoticeScheduler {
   private inFlight = false;
   /** When each tenant was last scanned by this process. A restart rescans at once, which the fingerprint makes harmless. */
   private readonly lastScan = new Map<string, number>();
+  /** When each tenant's access requests were last swept by this process. */
+  private readonly lastDeadlineSweep = new Map<string, number>();
   private sequence = 0;
 
   constructor(private readonly opts: AutomationNoticeSchedulerOptions) {}
@@ -903,17 +927,18 @@ export class AutomationNoticeScheduler {
     if (this.inFlight) return;
     this.inFlight = true;
     try {
-      let tenantIds: readonly string[];
+      let tenantIds: readonly string[] | null = null;
       try {
         tenantIds = await this.opts.tenants.activeTenantIds();
       } catch (err) {
         this.opts.onError(err, { tenantId: null, pass: "tenants" });
-        return;
       }
-      for (const tenantId of tenantIds) {
+      for (const tenantId of tenantIds ?? []) {
         if (this.opts.failures !== null) await this.announceFailures(tenantId, this.opts.failures);
         if (this.opts.scan !== null) await this.scanIfDue(tenantId, this.opts.scan);
       }
+      const plan = this.opts.subjectAccessDeadlines ?? null;
+      if (plan !== null) await this.sweepDeadlines(plan);
     } finally {
       this.inFlight = false;
     }
@@ -972,6 +997,28 @@ export class AutomationNoticeScheduler {
       }
     } catch (err) {
       this.opts.onError(err, { tenantId, pass: "unusual_entries" });
+    }
+  }
+
+  private async sweepDeadlines(plan: SubjectAccessDeadlinePlan): Promise<void> {
+    let tenantIds: readonly string[];
+    try {
+      tenantIds = await plan.tenants.activeTenantIds();
+    } catch (err) {
+      this.opts.onError(err, { tenantId: null, pass: "subject_access_tenants" });
+      return;
+    }
+    for (const tenantId of tenantIds) {
+      const now = this.now();
+      const last = this.lastDeadlineSweep.get(tenantId);
+      if (last !== undefined && now.getTime() - last < plan.everyMs) continue;
+      // Marked first, as the scan is: a failing read waits an interval rather than retrying every minute.
+      this.lastDeadlineSweep.set(tenantId, now.getTime());
+      try {
+        plan.onReport(await sweepSubjectAccessDeadlines(tenantId, plan.source, { now, warningDays: plan.warningDays }));
+      } catch (err) {
+        this.opts.onError(err, { tenantId, pass: "subject_access_deadlines" });
+      }
     }
   }
 }
