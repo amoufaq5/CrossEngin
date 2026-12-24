@@ -2502,6 +2502,20 @@ describe("the off-host backup copy (ADR-0588)", () => {
     expect(backup).toContain("- ${BACKUP_S3_BUFFER_DIR:-/run/crossengin-offsite}:size=${BACKUP_OFFSITE_BUFFER_SIZE:-96m}");
   });
 
+  it("writes each copy in the configured storage class, on the request that creates it (ADR-0609)", () => {
+    expect(readVars).toContain("BACKUP_S3_STORAGE_CLASS");
+    const upload = offsite.slice(offsite.indexOf("upload() {"), offsite.indexOf("multipart() {"));
+    // Into the list that reaches the single PUT and CreateMultipartUpload, never an UploadPart.
+    expect(upload).toContain('meta+=("x-amz-storage-class:$storage_class")');
+    const multipart = offsite.slice(offsite.indexOf("multipart() {"), offsite.indexOf("abort_upload() {"));
+    expect(multipart).not.toContain("x-amz-storage-class");
+    // The archive classes `fetch` cannot read from without a RestoreObject are refused at check.
+    const check = offsite.slice(offsite.indexOf("check_config() {"), offsite.indexOf("check_buffer() {"));
+    expect(check).toMatch(/GLACIER\|DEEP_ARCHIVE\)/);
+    expect(check).toContain("return 2");
+    expect(env).toMatch(/^#BACKUP_S3_STORAGE_CLASS=/m);
+  });
+
   it("prunes the bucket only after a verified upload, and only keys of its own naming", () => {
     const upload = offsite.slice(offsite.indexOf("upload() {"));
     expect(upload.indexOf("verify_stored")).toBeGreaterThan(0);

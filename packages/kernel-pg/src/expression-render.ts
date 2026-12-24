@@ -162,6 +162,105 @@ export async function renderExpressions(
   throw new Error("expression probe did not roll back");
 }
 
+/**
+ * A declared table-level CHECK whose referenced columns are wanted, together with the columns the
+ * plan is about to add to its table (ADR-0609).
+ */
+export interface CheckColumnsRequest {
+  /** The caller's key for the answer; opaque here. */
+  readonly key: string;
+  readonly table: string;
+  readonly expression: string;
+  /** Columns the catalog declares and the live table lacks, with their declared types. */
+  readonly addColumns: readonly { readonly name: string; readonly type: string }[];
+}
+
+/** A declared column type, as the catalog spells it, that is safe to interpolate into `ADD COLUMN`. */
+const COLUMN_TYPE_RE = /^[A-Za-z][A-Za-z0-9_ ]*(\([0-9, ]+\))?(\[\])*$/;
+
+/**
+ * Which columns each declared CHECK references, **asked of Postgres against a copy of the table that
+ * already carries the columns the plan is about to add** (ADR-0609).
+ *
+ * `renderExpressions` probes against a copy of the table as it is, so a CHECK over a column the plan
+ * has not added yet does not parse there (`42703`) and nothing about its columns is known. That is
+ * exactly the case the planner needs to recognise — a new table-level CHECK over nothing but new
+ * columns — so this copies the table the same way, adds those columns to the copy, attaches the CHECK
+ * `NOT VALID` and reads its `conkey` back: the Var set from the parser that will store the real one,
+ * rather than identifiers scraped from the expression's text.
+ *
+ * Every answer is the referenced columns or **null**, and null means *not known* — the copy could not
+ * be made, a column could not be added, or the expression did not parse against the copy. That last
+ * case includes a whole-row reference by the real table's name, which does not resolve against the
+ * copy's own name, so a reference `conkey` cannot express is refused rather than missed. A caller reads
+ * null as a reason to plan nothing. Like `renderExpressions` the transaction is always rolled back and
+ * takes only `ACCESS SHARE` on the real table.
+ */
+export async function columnsReferencedAfterAdding(
+  conn: PgConnection,
+  schema: string,
+  requests: readonly CheckColumnsRequest[],
+  options: RenderExpressionsOptions = {},
+): Promise<ReadonlyMap<string, readonly string[] | null>> {
+  const answers = new Map<string, readonly string[] | null>();
+  if (requests.length === 0) return answers;
+  const lockTimeoutMs = options.lockTimeoutMs ?? DEFAULT_PROBE_LOCK_TIMEOUT_MS;
+  if (!Number.isInteger(lockTimeoutMs) || lockTimeoutMs < 0) {
+    throw new Error(`lockTimeoutMs must be a non-negative integer, got ${String(lockTimeoutMs)}`);
+  }
+  for (const req of requests) answers.set(req.key, null);
+  try {
+    await conn.transaction(async (tx) => {
+      await tx.query(`SET LOCAL lock_timeout = '${String(lockTimeoutMs)}ms'`);
+      let copy = 0;
+      for (const req of requests) {
+        answers.set(
+          req.key,
+          await referencedColumnsOne(tx, schema, req, `_crossengin_cols_probe_${String(copy++)}`),
+        );
+      }
+      throw new RollbackProbe(new Map());
+    });
+  } catch (err) {
+    if (err instanceof RollbackProbe) return answers;
+    // The transaction itself could not run: every answer stays null, which plans nothing.
+    for (const req of requests) answers.set(req.key, null);
+    return answers;
+  }
+  throw new Error("column probe did not roll back");
+}
+
+async function referencedColumnsOne(
+  tx: PgConnection,
+  schema: string,
+  req: CheckColumnsRequest,
+  copyName: string,
+): Promise<readonly string[] | null> {
+  await tx.query("SAVEPOINT crossengin_cols_probe");
+  try {
+    const source = `${quoteIdent(schema)}.${quoteIdent(req.table)}`;
+    const copy = quoteIdent(copyName);
+    await tx.query(`CREATE TEMP TABLE ${copy} (LIKE ${source})`);
+    for (const col of req.addColumns) {
+      if (!COLUMN_TYPE_RE.test(col.type)) return null;
+      await tx.query(`ALTER TABLE ${copy} ADD COLUMN ${quoteIdent(col.name)} ${col.type}`);
+    }
+    await tx.query(
+      `ALTER TABLE ${copy} ADD CONSTRAINT ${quoteIdent(PROBE_CONSTRAINT)} CHECK (${req.expression}) NOT VALID`,
+    );
+    const result = await tx.query<{ def: string; cols: readonly string[] | null }>(PROBE_QUERY, [
+      PROBE_CONSTRAINT,
+      `pg_temp.${copyName}`,
+    ]);
+    return result.rows[0]?.cols ?? null;
+  } catch {
+    return null;
+  } finally {
+    await tx.query("ROLLBACK TO SAVEPOINT crossengin_cols_probe");
+    await tx.query("RELEASE SAVEPOINT crossengin_cols_probe");
+  }
+}
+
 const UNRENDERABLE: ProbeResult = { kind: "rendered", rendering: null, columns: null };
 
 /**

@@ -1050,6 +1050,9 @@ services:
       BACKUP_S3_PART_SIZE_MB: ${BACKUP_S3_PART_SIZE_MB:-64}
       BACKUP_S3_CHECKSUM: ${BACKUP_S3_CHECKSUM:-md5}
       BACKUP_S3_ADDRESSING: ${BACKUP_S3_ADDRESSING:-path}
+      # The storage class each copy is written in (ADR-0609); empty uses the bucket's default.
+      # GLACIER and DEEP_ARCHIVE are refused, because `fetch` cannot read a copy from them unrestored.
+      BACKUP_S3_STORAGE_CLASS: ${BACKUP_S3_STORAGE_CLASS:-}
       # An age public key (age1…). Set, each copy is encrypted before it leaves the host and only the
       # holder of the matching private key — kept off this server — can read it.
       BACKUP_ENCRYPTION_RECIPIENT: ${BACKUP_ENCRYPTION_RECIPIENT:-}

@@ -55,4 +55,5 @@ RUN set -eux; \
 # cannot write. A bind-mounted BACKUP_DIR has to be owned by uid 999 instead (deploy/README.md).
 COPY backup/run-backups.sh /usr/local/bin/crossengin-backup
 COPY backup/offsite.sh /usr/local/bin/crossengin-offsite
+COPY backup/verify-remote.sh /usr/local/bin/crossengin-offsite-verify
 RUN mkdir -p /backups && chown postgres:postgres /backups

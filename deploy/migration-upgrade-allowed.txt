@@ -12,11 +12,9 @@
 # here in the same change, and the upgrade section of deploy/README.md that tells the operator what
 # to run.
 
-# ADR-0581 added two table CHECKs to meta.tenant_saml_providers beside the columns they constrain.
-# On a populated table the reconciler reports a new table constraint it cannot prove a widening
-# rather than planning it (ADR-0363), even though every existing row satisfies it. Found by the
-# generic seed (ADR-0596), which is the first run to put a row in that table; deploy/README.md's
-# "Upgrading to SAML encrypted assertions and Single Logout (ADR-0581)" gives the SQL. Reached only
-# from a base before ADR-0581; from any later base both constraints already exist.
-constraint_widening_unproven tenant_saml_providers tenant_saml_providers_sp_key_pairs_check
-constraint_widening_unproven tenant_saml_providers tenant_saml_providers_encryption_needs_key_check
+# ADR-0581's two table CHECKs on meta.tenant_saml_providers were the list's first members: on a
+# populated table the reconciler reported each as a new table constraint it could not prove a
+# widening (ADR-0363). ADR-0609 plans a new table CHECK whose columns the same plan adds, guarded by
+# a violation count, so an upgrade from a base before ADR-0581 now applies both, and from a later
+# base they already exist. The lines are gone; deploy/README.md's ADR-0581 section keeps the SQL
+# for a database that migrated with a version between the two.

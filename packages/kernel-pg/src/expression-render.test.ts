@@ -4,6 +4,7 @@ import type { PgConnection, PgQueryResult } from "./connection.js";
 import {
   DEFAULT_PROBE_LOCK_TIMEOUT_MS,
   NO_RENDERED_EXPRESSIONS,
+  columnsReferencedAfterAdding,
   errorMeansExpressionInapplicable,
   expressionKey,
   renderExpressions,
@@ -361,5 +362,61 @@ describe("errorMeansExpressionInapplicable", () => {
 
   it("answers false for an error with no SQLSTATE", () => {
     expect(errorMeansExpressionInapplicable(null)).toBe(false);
+  });
+});
+
+describe("columnsReferencedAfterAdding (ADR-0609)", () => {
+  const REQ = {
+    key: "k1",
+    table: "comms",
+    expression: "bounces_count <= recipient_count",
+    addColumns: [
+      { name: "recipient_count", type: "INTEGER" },
+      { name: "bounces_count", type: "NUMERIC(16,3)" },
+    ],
+  };
+
+  it("adds the plan's columns to a copy of the table before attaching the CHECK, and reads conkey", async () => {
+    const capture: Captured[] = [];
+    const conn = probeConnection(capture, rendering("CHECK (x) NOT VALID", ["recipient_count", "bounces_count"]));
+    const answers = await columnsReferencedAfterAdding(conn, "meta", [REQ]);
+    expect(answers.get("k1")).toEqual(["recipient_count", "bounces_count"]);
+    const sqls = capture.map((c) => c.sql);
+    const copy = sqls.findIndex((q) => q.startsWith("CREATE TEMP TABLE") && q.includes('LIKE "meta"."comms"'));
+    const added = sqls.findIndex((q) => q.includes('ADD COLUMN "bounces_count" NUMERIC(16,3)'));
+    const check = sqls.findIndex((q) => q.includes("CHECK (bounces_count <= recipient_count) NOT VALID"));
+    expect(copy).toBeGreaterThanOrEqual(0);
+    expect(added).toBeGreaterThan(copy);
+    expect(check).toBeGreaterThan(added);
+    // Never the real table: the constraint goes on the session-private copy.
+    expect(sqls.some((q) => q.startsWith('ALTER TABLE "meta"'))).toBe(false);
+    expect(sqls.some((q) => q.includes("ROLLBACK TO SAVEPOINT crossengin_cols_probe"))).toBe(true);
+  });
+
+  it("answers null when the expression does not parse against the copy", async () => {
+    const capture: Captured[] = [];
+    const conn = probeConnection(capture, (sql) => {
+      if (sql.includes("ADD CONSTRAINT")) throw pgError("42703", 'column "comms" does not exist');
+      return { rows: [], rowCount: 0 };
+    });
+    const answers = await columnsReferencedAfterAdding(conn, "meta", [REQ]);
+    expect(answers.get("k1")).toBeNull();
+  });
+
+  it("answers null for a declared type it will not interpolate", async () => {
+    const capture: Captured[] = [];
+    const conn = probeConnection(capture, rendering("CHECK (x) NOT VALID", ["bounces_count"]));
+    const answers = await columnsReferencedAfterAdding(conn, "meta", [
+      { ...REQ, addColumns: [{ name: "bounces_count", type: "INTEGER; DROP TABLE x" }] },
+    ]);
+    expect(answers.get("k1")).toBeNull();
+    expect(capture.some((c) => c.sql.includes("DROP TABLE"))).toBe(false);
+  });
+
+  it("asks nothing for no request", async () => {
+    const capture: Captured[] = [];
+    const conn = probeConnection(capture, rendering("x"));
+    expect((await columnsReferencedAfterAdding(conn, "meta", [])).size).toBe(0);
+    expect(capture).toEqual([]);
   });
 });

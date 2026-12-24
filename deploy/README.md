@@ -2110,6 +2110,54 @@ want. An upload needs one part of memory (64 MiB by default) while it runs and n
 dump itself; raise `BACKUP_OFFSITE_BUFFER_SIZE` with `BACKUP_S3_PART_SIZE_MB`, and keep both under
 the service's `BACKUP_MEMORY_LIMIT`.
 
+**A cold storage class** (ADR-0609): `BACKUP_S3_STORAGE_CLASS` is sent as `x-amz-storage-class` on
+the request that creates each copy (the `PUT`, or `CreateMultipartUpload`); unset, the bucket's
+default applies. On AWS S3 `STANDARD_IA` and `GLACIER_IR` both restore directly; on R2,
+`STANDARD_IA`. `GLACIER` and `DEEP_ARCHIVE` are refused at start: a copy there cannot be read until a
+separate `RestoreObject` request has finished (hours), and `fetch` — the restore below — reads the
+copy directly, so the service would upload copies nobody can restore in a hurry. Any other name is
+passed through for the store to accept or refuse; a refused upload fails the run like any other. Mind
+the minimum storage durations: AWS bills `STANDARD_IA` for at least 30 days and `GLACIER_IR` for at
+least 90, so with the default `BACKUP_S3_KEEP` of 30 daily copies the pruning pays `GLACIER_IR`'s
+early-deletion charge on every copy. When the store reports a different class than the one asked
+for, the log says so and the copy is kept (it is intact; only the bill differs). This has been
+checked against a local stand-in, not against AWS or R2.
+
+#### Verifying the copy against your provider
+
+Run this once against a new provider, bucket or key before trusting it with a real backup
+(ADR-0609):
+
+```sh
+docker compose run --rm --no-deps --entrypoint crossengin-offsite-verify backup --dry-run   # config only, no request
+docker compose run --rm --no-deps --entrypoint crossengin-offsite-verify backup              # the real check
+docker compose run --rm --no-deps --entrypoint crossengin-offsite-verify backup --both-checksums
+```
+
+It drives the same `crossengin-offsite` script the service runs, with 5 MiB parts, and uploads
+random test bytes (never a dump of the database) three ways — smaller than one part (one `PUT`),
+exactly one part (a multipart upload of one part), and two and a half parts (three parts, the last
+short) — each plain and encrypted with age to a key pair made for the run, in the configured
+checksum mode (with `--both-checksums`, md5 and sha256) and storage class. Each copy is fetched back
+and compared byte for byte with what was sent; an encrypted one is decrypted with the run's key and
+checked against the plaintext digest it recorded, as a restore does. Everything goes under a fresh
+`<BACKUP_S3_PREFIX>verify-<UTC time>-<random>/` that nothing else writes, so the pruning each upload
+runs can only see the run's own copies, and each is deleted once checked (the run names any it could
+not delete). It moves about 30 MiB per checksum mode, and exits 0 only when every case passed.
+
+What to expect per provider, from their documentation — **none of this has been run by the
+project against the real service**; the script exists so that you can:
+
+| Provider | Endpoint, region | Notes |
+| --- | --- | --- |
+| AWS S3 | `https://s3.<region>.amazonaws.com`, the bucket's region | `--both-checksums` should pass. With SSE-KMS the ETag is not an MD5, so the size and `Content-MD5` are what is checked, and an encrypted copy is checked on decryption. |
+| Cloudflare R2 | `https://<account-id>.r2.cloudflarestorage.com`, `auto` | Supports `x-amz-checksum-sha256`; storage classes `STANDARD` and `STANDARD_IA` only. |
+| Oracle Object Storage | `https://<namespace>.compat.objectstorage.<region>.oraclecloud.com`, the region | Use `BACKUP_S3_CHECKSUM=md5`. Multipart ETags are not MD5-shaped, so the ETag check is skipped and an encrypted copy is checked on decryption; a storage class header other than the bucket's tier may be refused. |
+| Backblaze B2 | `https://s3.<region>.backblazeb2.com`, the region in that name | Use `BACKUP_S3_CHECKSUM=md5`, and leave `BACKUP_S3_STORAGE_CLASS` unset (B2 has one class). |
+
+If a case fails, the line above the summary is the store's own error. Do not rely on the off-host
+copy until every case passes.
+
 Make the key pair once, on your own machine, and copy only the public key to the server:
 
 ```sh
@@ -2553,13 +2601,19 @@ and the 428 on `admin.settings.update`. The console sends its tag already and ne
 
 `meta.tenant_saml_providers` gained eight nullable columns and two table CHECKs
 (`tenant_saml_providers_sp_key_pairs_check`, `tenant_saml_providers_encryption_needs_key_check`).
-`migrate` adds the columns. On a database where **some company had already configured a SAML
-provider**, it does not add the two CHECKs: a new table constraint on a populated table is a
-decision about what the deployment accepts, which `migrate` reports rather than takes (ADR-0363),
-even though every existing row satisfies them — the new columns are all empty and
-`require_encrypted_assertions` is `false`. The migration upgrade test found this by seeding that
-table (ADR-0596). Until they are added, `crossengin apply --plan` reports both as
-`constraint_widening_unproven` with this SQL; run it once as the owner:
+Both CHECKs name only those new columns.
+
+**Upgrading straight from a version before ADR-0581 to this one (ADR-0609) or later needs nothing
+by hand**: `migrate` adds the columns and then both CHECKs in the same run, even where some company
+had configured a SAML provider. A new table CHECK over nothing but columns the same plan adds is
+planned on a populated table, because every row then holds those columns' defaults or NULL and the
+step counts the rows that break it before it adds the constraint (ADR-0609).
+
+**A deployment that already ran `migrate` from a version between ADR-0581 and ADR-0609, with a
+SAML provider configured, still lacks both CHECKs**: the columns exist by now, so a later plan
+cannot tell that their only values are what the earlier `ADD COLUMN` wrote, and it reports both as
+`constraint_widening_unproven` rather than deciding what the deployment accepts (ADR-0363). The
+migration upgrade test found this by seeding that table (ADR-0596). Run this once as the owner:
 
 ```sql
 BEGIN;
@@ -2568,9 +2622,11 @@ ALTER TABLE "meta"."tenant_saml_providers" ADD CONSTRAINT "tenant_saml_providers
 COMMIT;
 ```
 
-Run it before anyone generates the new service-provider keys, while every row still holds none: the
-two CHECKs then cannot refuse it, and they are what stops a key being stored without its
-certificate. A deployment where no company had configured SAML gets both CHECKs from `migrate`.
+`crossengin apply --plan` names both while they are owed. Run it before anyone generates the new
+service-provider keys, while every row still holds none: the two CHECKs then cannot refuse it, and
+they are what stops a key being stored without its certificate. If either `ALTER` refuses, a row
+already holds a key without its certificate; the plan's `constraint_violated_by_existing_rows` line
+gives the query that finds it.
 
 ### Before an upgrade that changes the schema
 
@@ -2597,10 +2653,15 @@ certificate. A deployment where no company had configured SAML gets both CHECKs 
   every other catalogued table it can fill, naming each one it skips and why — ADR-0596), runs this
   version's `apply`, and fails unless the re-plan is empty — nothing left to apply, nothing it could
   not compare, and no unreconciled difference that `deploy/migration-upgrade-allowed.txt` does not
-  name and explain — and every seeded row is still there, column for column. To rehearse your own jump, from a
+  name and explain — and every seeded row is still there, column for column. Since ADR-0609 it also
+  creates `--store pg-columns`' entity tables in `public` and a company's own schema for a second
+  tenant with the previous main's column-store code (what `column-schema` runs), seeds both
+  tenants' rows, migrates both schemas with this version's, and compares every table per tenant, so a row moved from one
+  company to another or a company schema the upgrade broke fails by name. To rehearse your own jump, from a
   checkout of the new version: `bash deploy/ci-migration-upgrade.sh <the commit you run today>`
   (as an ordinary user, with Postgres server binaries installed; it starts a throwaway cluster on a
-  private socket). It proves the path on seeded rows, not on yours — the dump above is still the
+  private socket; from a version older than the pharmaceutical pack, ADR-0533, set
+  `MIGRATION_COMPANY_PACK=erp-retail` for the company schema). It proves the path on seeded rows, not on yours — the dump above is still the
   rollback.
 - **It runs beside the API that is still serving.** Each schema statement waits at most **5 s** for
   its table's lock, is retried twice after 1 s and 2 s, and may then run for at most **10 minutes**

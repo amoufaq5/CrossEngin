@@ -17,6 +17,17 @@
 # the live base catalog — values its types and CHECKs admit, foreign keys in parent-first order,
 # tenant context set for tables under row-level security — and names every table it skips and why.
 #
+# It also covers `--store pg-columns` and a second tenant (ADR-0609). Before the seed, the base
+# ref's own column-store code (deploy/migration-upgrade-columns.mjs: `column-schema`'s
+# ensureSchema without the rest of the serving binary) creates the boot manifest's entity tables in
+# `public` (MIGRATION_COLUMN_PACK, erp-core) and a company's own schema for the SECOND seeded tenant
+# (`t_<hex>`, MIGRATION_COMPANY_PACK, erp-pharma — the shape an industry pack gives a company on that
+# store). The generic seed then fills them too, a row per tenant in every shared table that carries a
+# tenant_id and the company's rows in its own schema; after the current `apply`, this tree's
+# column-store code migrates both schemas as the compose one-shot does, and the comparison checks
+# every table's rows per tenant, so a migration that breaks one company's schema or moves a row
+# between tenants fails by name. MIGRATION_SKIP_COLUMN_STORE=1 leaves this stage out.
+#
 # The base ref is the first argument, else MIGRATION_BASE_REF, else the pull request's target
 # branch in CI (GITHUB_BASE_REF), else the commit before HEAD — on a push to main, the previous
 # main. A shallow clone is deepened or fetched as needed.
@@ -101,9 +112,19 @@ fi
 echo "migration-upgrade: base $base_sha ($base_ref), head $(git rev-parse HEAD)"
 
 # ------------------------------------------------------------------------------------- builds
+column_store=1
+[ "${MIGRATION_SKIP_COLUMN_STORE:-0}" = 1 ] && column_store=0
+column_pack="${MIGRATION_COLUMN_PACK:-erp-core}"
+company_pack="${MIGRATION_COMPANY_PACK:-erp-pharma}"
 build_cli() {
-  # Only the CLI and what it imports: the catalog, the applier and their dependencies.
-  (cd "$1" && pnpm --filter "@crossengin/architect-cli..." build >"$work/build-$2.log" 2>&1) || {
+  # The architect CLI and what it imports (the catalog, the applier), and — for the pg-columns
+  # stage — the column store and the two packs, three packages beyond it.
+  local -a filters=(--filter "@crossengin/architect-cli...")
+  if [ "$column_store" = 1 ]; then
+    filters+=(--filter "@crossengin/operate-runtime-pg..." --filter "@crossengin/pack-$column_pack..."
+      --filter "@crossengin/pack-$company_pack...")
+  fi
+  (cd "$1" && pnpm "${filters[@]}" build >"$work/build-$2.log" 2>&1) || {
     tail -40 "$work/build-$2.log" >&2
     echo "migration-upgrade: building the $2 CLI failed" >&2
     exit 1
@@ -124,6 +145,7 @@ elif [ "$(git -C "$base_tree" rev-parse HEAD)" != "$base_sha" ]; then
 fi
 head_cli="$repo/apps/architect-cli/dist/bin/crossengin.js"
 base_cli="$base_tree/apps/architect-cli/dist/bin/crossengin.js"
+columns_step="$repo/deploy/migration-upgrade-columns.mjs"
 
 # ----------------------------------------------------------------------------------- database
 if [ "$use_env" != 1 ]; then
@@ -192,14 +214,46 @@ check_converged "fresh database" "$work/fresh.json"
 PGDATABASE="$db_upgrade" node "$base_cli" apply --confirm --format json > "$work/base.json" \
   || { echo "migration-upgrade: the base ref's own apply failed" >&2; tail -c 4000 "$work/base.json" >&2; exit 1; }
 psql -d "$db_upgrade" -f "$repo/deploy/migration-upgrade-seed.sql"
+
+# column_schema TREE LABEL: the entity tables `--store pg-columns` serves from, as the compose
+# one-shot applies them (as the owner), with that tree's code: in `public` for the boot pack and in
+# the second tenant's own schema for the company pack. The current tree's run must build every unique
+# index too — one a seeded row prevents is a migration that did not converge.
+column_schema() {
+  local log
+  for target in "public:$column_pack" "$company_schema:$company_pack"; do
+    log="$work/column-schema-$2-${target%%:*}.log"
+    if [ "${target%%:*}" = public ]; then
+      PGDATABASE="$db_upgrade" node "$columns_step" "$1" "${target#*:}" >"$log" 2>&1 || {
+        tail -40 "$log" >&2; echo "migration-upgrade: the $2 column store for ${target#*:} in public failed" >&2; exit 1; }
+    else
+      PGDATABASE="$db_upgrade" node "$columns_step" "$1" "${target#*:}" "${target%%:*}" >"$log" 2>&1 || {
+        tail -40 "$log" >&2; echo "migration-upgrade: the $2 column store for ${target#*:} in ${target%%:*} failed" >&2; exit 1; }
+    fi
+    if [ "$2" = head ] && ! grep -q '(0 unique index(es) not built)' "$log"; then
+      cat "$log" >&2; echo "migration-upgrade: the current column store left a unique index unbuilt in ${target%%:*}" >&2; exit 1
+    fi
+  done
+}
+if [ "$column_store" = 1 ]; then
+  second_tenant="$(psql -At -d "$db_upgrade" -c "SELECT id FROM meta.tenants ORDER BY id OFFSET 1 LIMIT 1")"
+  [ -n "$second_tenant" ] || { echo "migration-upgrade: the seed made no second tenant to give a company schema" >&2; exit 1; }
+  company_schema="t_$(printf '%s' "$second_tenant" | tr -d '-')"
+  column_schema "$base_tree" base
+  echo "ok: base column store created ($column_pack in public, $company_pack in $company_schema for tenant $second_tenant)"
+fi
 # The generic pass runs against the BASE catalog the database now holds, from this tree's script (it
 # reads pg_catalog, not either tree's META_TABLES, so it fits whichever base it is given).
 seeder="$repo/deploy/migration-upgrade-seed.mjs"
 PGDATABASE="$db_upgrade" node "$seeder" seed "$work/seed.json"
 PGDATABASE="$db_upgrade" node "$seeder" snapshot "$work/snapshot.json"
-echo "ok: base catalog applied and seeded ($(node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); console.log(`${s.seeded + s.held} of ${s.total} catalogued tables hold rows, ${s.skipped} skipped`)' "$work/seed.json"))"
+echo "ok: base catalog applied and seeded ($(node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); console.log(`${s.seeded + s.held} of ${s.total} tables hold rows for the first tenant, ${s.skipped} skipped; ${s.second.seeded + s.second.held} of ${s.second.total} for the second, ${s.second.skipped} skipped`)' "$work/seed.json"))"
 apply_json "$head_cli" "$db_upgrade" > "$work/upgrade.json" || { tail -c 4000 "$work/upgrade.json" >&2; exit 1; }
 check_converged "upgrade from $base_sha" "$work/upgrade.json"
+if [ "$column_store" = 1 ]; then
+  column_schema "$repo" head
+  echo "ok: the current column store migrated public and $company_schema over their rows"
+fi
 # The rows the seed wrote are still there, in every table: an upgrade that converged by emptying or
 # rewriting a table is not one.
 PGDATABASE="$db_upgrade" node "$seeder" compare "$work/snapshot.json"
