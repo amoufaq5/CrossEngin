@@ -38,6 +38,8 @@ export type UiInputType =
   | "boolean"
   | "date"
   | "datetime"
+  /** A time of day, in the wire's `HH:mm:ss` spelling (ADR-0598); was offered as plain text before. */
+  | "time"
   | "select"
   | "reference"
   /**
@@ -274,6 +276,8 @@ function uiInput(field: Field): UiInputType {
       return "date";
     case "datetime":
       return "datetime";
+    case "time":
+      return "time";
     case "enum":
       return "select";
     case "reference":

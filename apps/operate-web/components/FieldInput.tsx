@@ -117,13 +117,16 @@ export function FieldInput({
         ? "date"
         : field.input === "datetime"
           ? "datetime-local"
-          : field.input === "email"
+          : field.input === "time"
+            ? "time"
+            : field.input === "email"
             ? "email"
             : "text";
 
   // A `number` input's implicit step is 1, which makes a legitimate `10.25` read as invalid. A
   // decimal field declares its scale, so the step is derived from the declaration, not guessed.
-  const step = field.decimal === undefined ? undefined : stepForScale(field.decimal.scale);
+  // A time of day keeps its seconds, which the wire carries; a `time` input's implicit step drops them.
+  const step = field.input === "time" ? "1" : field.decimal === undefined ? undefined : stepForScale(field.decimal.scale);
 
   return (
     <input

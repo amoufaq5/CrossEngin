@@ -2219,6 +2219,7 @@ export const REFUSAL_CATALOG: Readonly<Record<string, RefusalEntry>> = {
   "report_sort_key_unknown": e("The report is sorted by something it does not show.", "Sort by one of the report's own columns, groups or totals."),
   "report_not_found": e("That saved report is not there, or it is not shared with you.", "Ask its owner to share it with you."),
   "report_not_owner": e("Only the person who saved this report can change or delete it.", "Save a copy of your own instead."),
+  "report_not_runnable": e("This built-in report is declared in a way the report builder does not compute, so it is listed and not run.", "Ask whoever maintains this system's design to change the report, or build one like it in the report builder."),
   "report_version_conflict": e("Someone changed this report after you opened it.", "Reload the report, then make your change again."),
   "report_catalog_full": e("Your company keeps as many saved reports as it may.", "Delete a report nobody uses, then save again."),
   "report_sharing_invalid": e("The report's sharing is not complete: choose at least one role, and only roles this system has.", "Choose the roles again, or share it another way."),

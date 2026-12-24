@@ -21,14 +21,24 @@ import type { ListFilter, ListValueType } from "./store.js";
  *    that field's value as well as by the groups, and each part comes back on its own.
  */
 
-/** How a group key is read: as the field's own wire text, or as a calendar date or an instant to be bucketed. */
-export type AggregateGroupKind = "text" | "date" | "datetime";
+/**
+ * How a group key is read: as the field's own wire text, as a calendar date or an instant to be
+ * bucketed, or as a time of day (ADR-0598) — the canonical `HH:mm:ss[.f]` wire spelling, optionally
+ * cut to its hour or its hour and minute.
+ */
+export type AggregateGroupKind = "text" | "date" | "datetime" | "time";
+
+/** A calendar bucket for a date or an instant, or a time-of-day bucket for a time. */
+export type AggregateGroupBucket = "day" | "month" | "year" | "hour" | "minute";
 
 export interface AggregateGroupSpec {
   readonly field: string;
   readonly kind: AggregateGroupKind;
-  /** `day` `month` `year` for a date or an instant; null for a text key, and for a date grouped as it is. */
-  readonly bucket: "day" | "month" | "year" | null;
+  /**
+   * `day` `month` `year` for a date or an instant; `hour` `minute` for a time of day; null for a
+   * text key, and for a date or a time grouped as it is.
+   */
+  readonly bucket: AggregateGroupBucket | null;
 }
 
 /** What is taken over a field: numbers summed exactly, or the earliest and latest of a date or an instant. */
@@ -41,6 +51,34 @@ export interface AggregateMeasureSpec {
   readonly scale: number;
 }
 
+/**
+ * One term of the order groups come back in (ADR-0598). The ceiling cuts groups in this order, so
+ * when there are more groups than it, the groups returned are the first by the **report's** sort and
+ * not the first by key — a report sorted by its largest total must not show the largest of whichever
+ * 20,000 groups happened to sort first by name.
+ *
+ * - `key`: a group key, numerals by value and everything else by byte order, nulls last ascending;
+ * - `count`: the group's row count;
+ * - `measure`: a figure over one measure. `across: "all_parts"` folds every currency part of the
+ *   group (a plain number, or functional money); `"first_currency"` is the figure of the group's
+ *   lowest currency code that has one, ordered by that code first (transaction money, which is what
+ *   the record path compares). `emptySum: "zero"` is a sum with no values reading `0`, as a plain
+ *   number's does; `"null"` is one reading no value, as money's does.
+ */
+export type AggregateOrderSpec =
+  | { readonly by: "key"; readonly group: number; readonly direction: "asc" | "desc" }
+  | { readonly by: "count"; readonly direction: "asc" | "desc" }
+  | {
+      readonly by: "measure";
+      readonly measure: number;
+      readonly fn: "sum" | "min" | "max" | "avg";
+      readonly across: "all_parts" | "first_currency";
+      readonly emptySum: "zero" | "null";
+      /** The scale an average is rendered at (the measure's scale + 2), which it is ordered at. */
+      readonly scale: number;
+      readonly direction: "asc" | "desc";
+    };
+
 export interface EntityAggregateQuery {
   /** The list grammar's filters, with the list's own semantics and refusals. */
   readonly filters: readonly ListFilter[];
@@ -50,8 +88,20 @@ export interface EntityAggregateQuery {
   readonly measures: readonly AggregateMeasureSpec[];
   /** A field each group is split by as well, so money is never added across currencies; null for none. */
   readonly currencyField: string | null;
-  /** Groups returned at most, in key order. The result says when there were more. */
+  /** Groups returned at most, in `order`. The result says when there were more. */
   readonly groupCeiling: number;
+  /**
+   * The order groups are returned and cut in. Absent or empty is every group key ascending; either
+   * way the keys follow as the tie-break, so the order is total.
+   */
+  readonly order?: readonly AggregateOrderSpec[];
+  /**
+   * Fields the caller will order a list page of these rows by (ADR-0598). The store declines, with
+   * the reason, when it cannot order by one in SQL — a ciphertext column, which a list page drops
+   * from its `ORDER BY` and reports rather than refusing — so the caller does not show rows in an
+   * order it did not get.
+   */
+  readonly orderableFields?: readonly string[];
 }
 
 /** One measure over one part of one group. Every figure is `numeric` text, or null when no value contributed. */

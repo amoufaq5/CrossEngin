@@ -1020,17 +1020,100 @@ export interface ResolvedFunction {
  * Three indexes rather than one bare name map, which is not an optimisation: ADR-0354's single
  * sharpest self-inflicted finding was a bare-name map holding whichever `SeveritySchema` was scanned
  * last, and ADR-0356 reproduced it with four stores all naming their row interface `Row`. So a name
- * is resolved **same file, then same package, then workspace-unique**, and a name that is none of
- * those stays unresolved — which under this rule's fail-closed reading is throw evidence rather than
- * a pass.
+ * is resolved **same file, then same package, then the module the file imports it from**, and a name
+ * that is none of those stays unresolved — which under this rule's fail-closed reading is throw
+ * evidence rather than a pass.
+ *
+ * There is deliberately **no workspace-wide fallback** any more (ADR-0598). It used to resolve a name
+ * that was workspace-unique, and a call cannot reach a function in another package unless the file
+ * imports it — so that fallback could only ever bind a call to a function it does not call. It did
+ * exactly that: a brace-less arrow helper `keyOf` in one file read as the single braced `keyOf`
+ * elsewhere, and when ADR-0591 added a second `keyOf` in an unrelated app module the site became
+ * ambiguous and its verdict changed. A name's meaning must not depend on what an unrelated file
+ * happens to call a function, so resolution follows the file's own imports instead, and an
+ * expression-bodied arrow (`const f = (x) => g(x);`) is indexed in its own file.
  */
 export interface FunctionIndex {
   readonly byFile: ReadonlyMap<string, ReadonlyMap<string, ResolvedFunction>>;
   readonly byPackage: ReadonlyMap<string, ReadonlyMap<string, readonly ResolvedFunction[]>>;
+  /** Every declaration of a name. Kept for a reader that wants the census; resolution never reads it. */
   readonly byName: ReadonlyMap<string, readonly ResolvedFunction[]>;
+  /** Per file, each imported local name: the specifier it came from and the name it was exported as. */
+  readonly imports: ReadonlyMap<string, ReadonlyMap<string, ImportedName>>;
+  /** Per package directory (`packages/x`), the `package.json` name that imports it by. */
+  readonly packageDirs: ReadonlyMap<string, string>;
+}
+
+export interface ImportedName {
+  readonly specifier: string;
+  readonly imported: string;
 }
 
 const packageOf = (file: string): string => file.split("/").slice(0, 2).join("/");
+
+/** `import { a, b as c } from "x"` and `import type …` (skipped: a type cannot be called). */
+const NAMED_IMPORT = /\bimport\s+(type\s+)?\{([^}]*)\}\s*from\s*["']([^"']+)["']/g;
+
+/** The named imports of one module, local name to where it came from. Type-only names are left out. */
+export function namedImports(text: string): ReadonlyMap<string, ImportedName> {
+  const out = new Map<string, ImportedName>();
+  for (const match of stripComments(text).matchAll(NAMED_IMPORT)) {
+    if (match[1] !== undefined) continue;
+    const specifier = match[3] ?? "";
+    for (const raw of (match[2] ?? "").split(",")) {
+      const part = raw.trim();
+      if (part === "" || part.startsWith("type ")) continue;
+      const m = /^([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?$/.exec(part);
+      if (m === null) continue;
+      out.set(m[2] ?? m[1]!, { specifier, imported: m[1]! });
+    }
+  }
+  return out;
+}
+
+/** An expression-bodied arrow: `const name = (…) => expr;` — its body is the expression. */
+const EXPRESSION_ARROW =
+  /(?:^|\n)[ \t]*(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+?)?\s*=\s*(?:async\s*)?\(/g;
+
+function expressionArrows(code: string): readonly { readonly name: string; readonly body: string; readonly returnType: string | null }[] {
+  const out: { name: string; body: string; returnType: string | null }[] = [];
+  for (const match of code.matchAll(EXPRESSION_ARROW)) {
+    const name = match[1] ?? "";
+    const openParen = match.index + match[0].length - 1;
+    const afterParams = parenEnd(code, openParen);
+    if (afterParams < 0) continue;
+    const arrow = code.indexOf("=>", afterParams);
+    if (arrow < 0) continue;
+    const between = code.slice(afterParams, arrow).trim();
+    // Only `(…) =>` or `(…): T =>` — anything else between the parameters and the arrow is a call.
+    if (between !== "" && !between.startsWith(":")) continue;
+    let i = arrow + 2;
+    while (i < code.length && /\s/.test(code[i] ?? "")) i += 1;
+    if (code[i] === "{") continue; // a braced body is `declaredScopes`' to index
+    // The statement ends at the first `;` or blank-depth newline outside brackets.
+    let depth = 0;
+    let end = i;
+    while (end < code.length) {
+      const ch = code[end] ?? "";
+      if (ch === '"' || ch === "'" || ch === "`") {
+        end = skipString(code, end);
+        continue;
+      }
+      if (ch === "(" || ch === "[" || ch === "{") depth += 1;
+      else if (ch === ")" || ch === "]" || ch === "}") {
+        if (depth === 0) break;
+        depth -= 1;
+      } else if (depth === 0 && ch === ";") break;
+      end += 1;
+    }
+    out.push({
+      name,
+      body: code.slice(i, end),
+      returnType: between.startsWith(":") ? between.slice(1).trim() : null,
+    });
+  }
+  return out;
+}
 
 export function buildFunctionIndex(
   sources: readonly WorkspaceSourceFile[],
@@ -1038,27 +1121,43 @@ export function buildFunctionIndex(
   const byFile = new Map<string, Map<string, ResolvedFunction>>();
   const byPackage = new Map<string, Map<string, ResolvedFunction[]>>();
   const byName = new Map<string, ResolvedFunction[]>();
+  const imports = new Map<string, ReadonlyMap<string, ImportedName>>();
+  const packageDirs = new Map<string, string>();
   for (const source of sources) {
     const { code } = codeViews(source.text);
     const perFile = new Map<string, ResolvedFunction>();
-    for (const scope of declaredScopes(code)) {
-      const resolved: ResolvedFunction = {
-        file: source.file,
-        body: code.slice(scope.bodyStart, scope.end),
-        returnType: scope.returnType,
-      };
+    const pkg = packageOf(source.file);
+    packageDirs.set(pkg, source.package);
+    const add = (name: string, resolved: ResolvedFunction): void => {
       // First declaration wins within a file: a class method and a module helper of one name is
       // rare, and preferring the later would silently re-point every call in the file.
-      if (!perFile.has(scope.name)) perFile.set(scope.name, resolved);
-      const pkg = packageOf(source.file);
+      if (!perFile.has(name)) perFile.set(name, resolved);
       const perPackage = byPackage.get(pkg) ?? new Map<string, ResolvedFunction[]>();
-      perPackage.set(scope.name, [...(perPackage.get(scope.name) ?? []), resolved]);
+      perPackage.set(name, [...(perPackage.get(name) ?? []), resolved]);
       byPackage.set(pkg, perPackage);
-      byName.set(scope.name, [...(byName.get(scope.name) ?? []), resolved]);
+      byName.set(name, [...(byName.get(name) ?? []), resolved]);
+    };
+    for (const scope of declaredScopes(code)) {
+      add(scope.name, { file: source.file, body: code.slice(scope.bodyStart, scope.end), returnType: scope.returnType });
+    }
+    for (const arrow of expressionArrows(code)) {
+      add(arrow.name, { file: source.file, body: arrow.body, returnType: arrow.returnType });
     }
     byFile.set(source.file, perFile);
+    imports.set(source.file, namedImports(source.text));
   }
-  return { byFile, byPackage, byName };
+  return { byFile, byPackage, byName, imports, packageDirs };
+}
+
+/** The workspace file a relative specifier names, `.js` read as the `.ts` it was compiled from. */
+function relativeTarget(from: string, specifier: string): string {
+  const parts = from.split("/").slice(0, -1);
+  for (const seg of specifier.split("/")) {
+    if (seg === "." || seg === "") continue;
+    if (seg === "..") parts.pop();
+    else parts.push(seg);
+  }
+  return parts.join("/").replace(/\.js$/, ".ts");
 }
 
 export function resolveFunction(
@@ -1071,8 +1170,21 @@ export function resolveFunction(
   const samePackage = index.byPackage.get(packageOf(file))?.get(name) ?? [];
   if (samePackage.length === 1) return samePackage[0] ?? null;
   if (samePackage.length > 1) return null;
-  const anywhere = index.byName.get(name) ?? [];
-  return anywhere.length === 1 ? (anywhere[0] ?? null) : null;
+  const imported = index.imports.get(file)?.get(name);
+  if (imported === undefined) return null;
+  if (imported.specifier.startsWith(".")) {
+    const target = relativeTarget(file, imported.specifier);
+    return index.byFile.get(target)?.get(imported.imported) ?? index.byFile.get(target.replace(/\.ts$/, "/index.ts"))?.get(imported.imported) ?? null;
+  }
+  // A package specifier, its subpath ignored: the name is resolved in that package alone, and only
+  // when exactly one function there carries it.
+  const pkgName = imported.specifier.startsWith("@") ? imported.specifier.split("/").slice(0, 2).join("/") : imported.specifier.split("/")[0]!;
+  for (const [dir, declared] of index.packageDirs) {
+    if (declared !== pkgName) continue;
+    const there = index.byPackage.get(dir)?.get(imported.imported) ?? [];
+    return there.length === 1 ? (there[0] ?? null) : null;
+  }
+  return null;
 }
 
 /**

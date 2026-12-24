@@ -189,6 +189,16 @@ export interface RecordQuerySurface {
   readonly catalog: ReadonlyMap<string, RecordQueryEntity>;
   /** The entities this principal's own list request would be served for, in catalog order. */
   listableFor(principal: ResolvedPrincipal | null): readonly RecordQueryEntity[];
+  /**
+   * Whether this principal's list of `entity` would drop rows per record (ADR-0345), which is
+   * exactly when the list handler's record-free check answers `deferred` (ADR-0598). Any other
+   * answer means the list serves every matching row or refuses the request whole, so a figure the
+   * database computes over the matching rows is a figure over the rows this principal is served.
+   *
+   * Asked of the same `rbacCheck`, over the same inputs, that the handler builds. An entity outside
+   * the catalog answers `true`, the direction that sends a caller back to reading records.
+   */
+  listDropsRowsFor(principal: ResolvedPrincipal | null, entity: string): boolean;
 }
 
 /**
@@ -198,24 +208,32 @@ export interface RecordQuerySurface {
  * the model is never told about an entity whose list would answer the person 403.
  */
 export function buildRecordQuerySurface(input: RecordQuerySurfaceInput): RecordQuerySurface {
+  const decide = (auth: ReturnType<typeof authPrincipal>, entry: RecordQueryEntity) =>
+    rbacCheck({
+      principal: auth,
+      permissions: input.permissions,
+      roles: input.roles,
+      entity: entry.entity,
+      operation: entry.listOperation,
+      ...(input.abacEvaluator !== undefined ? { abacEvaluator: input.abacEvaluator } : {}),
+      ...(input.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: input.abacBatchEvaluator } : {}),
+    });
   return {
     catalog: input.catalog,
     listableFor(principal) {
       const auth = authPrincipal(principal, input.principalRoles);
       const out: RecordQueryEntity[] = [];
       for (const entry of input.catalog.values()) {
-        const decision = rbacCheck({
-          principal: auth,
-          permissions: input.permissions,
-          roles: input.roles,
-          entity: entry.entity,
-          operation: entry.listOperation,
-          ...(input.abacEvaluator !== undefined ? { abacEvaluator: input.abacEvaluator } : {}),
-          ...(input.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: input.abacBatchEvaluator } : {}),
-        });
+        const decision = decide(auth, entry);
         if (decision.allowed || isAbacDeferred(decision.abac)) out.push(entry);
       }
       return out;
+    },
+    listDropsRowsFor(principal, entity) {
+      const entry = input.catalog.get(entity);
+      if (entry === undefined) return true;
+      const decision = decide(authPrincipal(principal, input.principalRoles), entry);
+      return !decision.allowed && isAbacDeferred(decision.abac);
     },
   };
 }

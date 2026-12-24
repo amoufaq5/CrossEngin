@@ -18,7 +18,7 @@ import {
   type UpdatePrecondition,
 } from "@crossengin/operate-runtime";
 
-import { buildAggregateSql, runAggregateSql, type AggregateFieldSqlAdapter } from "./aggregate-sql.js";
+import { buildAggregateSql, guardedDateText, guardedTimeText, runAggregateSql, type AggregateFieldSqlAdapter } from "./aggregate-sql.js";
 import {
   buildListSql,
   columnUnavailable,
@@ -145,11 +145,14 @@ export function documentAggregateFields(): AggregateFieldSqlAdapter {
   return {
     present: (field) => map(field, (j) => `(${j} IS NOT NULL AND ${j} <> '')`),
     text: (field) => raw(field),
-    // The canonical `date` spelling is the document's text (ADR-0334); no cast, which would be
-    // `DateStyle`-dependent.
-    dateText: (field) => raw(field),
+    // The canonical `date` spelling is the document's text (ADR-0334), read through a guard so a
+    // stored word is no date (ADR-0598); no `::date` cast, which would be `DateStyle`-dependent.
+    dateText: (field) => map(field, (j) => `(${guardedDateText(j)})`),
     instant: (field) => map(field, (j) => `(${guardedTimestamptzCast(j)})`),
     numeric: (field) => map(field, (j) => `(${guardedNumericCast(j)})`),
+    // A document holds whatever text the write put in it; the guarded cast reads it as the wire
+    // form the store's time decorator serves, and a word as no time (ADR-0598).
+    timeText: (field) => map(field, (j) => `(${guardedTimeText(j)})`),
   };
 }
 

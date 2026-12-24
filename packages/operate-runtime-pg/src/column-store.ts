@@ -56,7 +56,7 @@ import {
   type ColumnExpr,
   type ListSqlAdapter,
 } from "./list-sql.js";
-import { buildAggregateSql, runAggregateSql, type AggregateFieldSqlAdapter } from "./aggregate-sql.js";
+import { buildAggregateSql, guardedTimeText, runAggregateSql, type AggregateFieldSqlAdapter } from "./aggregate-sql.js";
 import { ROW_LOCK_CLAUSE } from "./entity-ops.js";
 import { guardedTimestamptzCast, isDatetimeComparable } from "./temporal-sql.js";
 import {
@@ -1001,6 +1001,10 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
         map(field, (c) =>
           /^(NUMERIC|INTEGER|BIGINT|SMALLINT)\b/.test(c.sqlType) ? `${c.sql}::numeric` : `(${guardedNumericCast(`${c.sql}::text`)})`,
         ),
+      // A `TIME` column's text output is the wire spelling itself; any other column is read through
+      // the same guard the document store uses (ADR-0598).
+      timeText: (field) =>
+        map(field, (c) => (/^TIME\b(?!STAMP)/.test(c.sqlType) ? `${c.sql}::text` : `(${guardedTimeText(`${c.sql}::text`)})`)),
     };
   }
 

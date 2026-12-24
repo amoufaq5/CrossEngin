@@ -8,6 +8,7 @@ import {
   type DecimalFieldIndex,
 } from "./decimal-store.js";
 import { InMemoryEntityStore, type EntityRecord, type EntityStore, type ListQuery } from "./store.js";
+import { isUnreadableStoredValue, keepingUnreadableStoredValues } from "./unreadable-stored-values.js";
 
 const MANIFEST = {
   meta: { name: "dec", version: "1.0.0" },
@@ -241,5 +242,30 @@ describe("withDecimalWireType passes a page's narrowing through", () => {
     }
     const page = await withDecimalWireType(new Narrowing(), INDEX).listPage("t1", "Invoice", QUERY);
     expect(page.searchNarrowedBy).toEqual(["mrn"]);
+  });
+});
+
+describe("an unreadable stored decimal inside a report run (ADR-0598)", () => {
+  it("reads as a marker on every read inside the scope, and throws outside it and on every write", async () => {
+    const inner = new InMemoryEntityStore();
+    await inner.create("t1", "Invoice", { id: "legacy", total: "n/a" });
+    await inner.create("t1", "Invoice", { id: "fine", total: "1" });
+    const store = withDecimalWireType(inner, INDEX);
+    const inside = await keepingUnreadableStoredValues(async () => ({
+      list: await store.list("t1", "Invoice"),
+      page: await store.listPage("t1", "Invoice", QUERY),
+      one: await store.get("t1", "Invoice", "legacy"),
+    }));
+    const marker = { unreadableStoredValue: true, entity: "Invoice", field: "total" };
+    expect(inside.list.find((r) => r.id === "legacy")?.["total"]).toEqual(marker);
+    expect(inside.list.find((r) => r.id === "fine")?.["total"]).toBe("1.00");
+    expect(inside.page.records.find((r) => r.id === "legacy")?.["total"]).toEqual(marker);
+    expect(isUnreadableStoredValue(inside.one?.["total"])).toBe(true);
+    // Outside the scope the same read is refused, as before.
+    await expect(store.get("t1", "Invoice", "legacy")).rejects.toThrow(DecimalWireError);
+    // A write never keeps a value it cannot store, inside the scope or not.
+    await expect(
+      keepingUnreadableStoredValues(() => store.update("t1", "Invoice", "fine", { total: "about ten" })),
+    ).rejects.toThrow(/inbound/);
   });
 });

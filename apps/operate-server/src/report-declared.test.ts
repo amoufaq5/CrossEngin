@@ -1,0 +1,281 @@
+import { ManifestSchema, type Manifest } from "@crossengin/kernel/manifest";
+import { InMemoryEntityStore } from "@crossengin/operate-runtime";
+import { describe, expect, it } from "vitest";
+
+import type { RawHttpRequest } from "./http.js";
+import { loadBuiltinPack } from "./manifest-source.js";
+import { parseApiKeySpec } from "./principals.js";
+import { InMemorySavedReportStore } from "./report-builder-store.js";
+import { declaredReportAdmits, declaredReports, type DeclaredReport } from "./report-declared.js";
+import { buildOperateHttpServer, type OperateHttpServer } from "./server.js";
+
+const TENANT = "00000000-0000-4000-8000-0000000000a1";
+const ADMIN = "00000000-0000-4000-8000-0000000000c1";
+const ACCOUNTANT = "00000000-0000-4000-8000-0000000000c3";
+const HR = "00000000-0000-4000-8000-0000000000c5";
+const NOW = new Date("2026-12-23T10:00:00.000Z");
+
+/** The core pack with reports of every kind declared on it, parsed so every default is filled. */
+async function withReports(reports: Record<string, unknown>): Promise<Manifest> {
+  const core = await loadBuiltinPack("erp-core");
+  return ManifestSchema.parse({ ...core, reports });
+}
+
+const REPORTS = {
+  invoicesByCurrency: {
+    kind: "tabular",
+    label: { en: "Invoices by currency" },
+    entity: "Invoice",
+    groupBy: ["currency"],
+    columns: ["currency"],
+    aggregations: [
+      { name: "invoices", kind: "count" },
+      { name: "billed", kind: "sum", field: "total" },
+    ],
+    sort: [{ field: "billed", direction: "desc" }],
+    filters: [{ field: "state", operator: "neq", value: "void" }],
+    permissions: { roles: ["erp_accountant", "erp_admin"] },
+  },
+  invoiceList: {
+    kind: "tabular",
+    entity: "Invoice",
+    columns: ["invoice_number", "account_id.name", "total"],
+    filters: [{ field: "total", operator: "between", range: [10, 1000] }],
+    sort: [{ field: "invoice_number", direction: "asc" }],
+    limit: 50,
+  },
+  monthlyBilling: {
+    kind: "timeseries",
+    entity: "Invoice",
+    timeField: "issue_date",
+    bucket: "month",
+    series: [{ name: "billed", kind: "sum", field: "total" }],
+  },
+  weeklyBilling: {
+    kind: "timeseries",
+    entity: "Invoice",
+    timeField: "issue_date",
+    bucket: "week",
+    series: [{ name: "billed", kind: "sum", field: "total" }],
+  },
+  openInvoices: {
+    kind: "kpi",
+    entity: "Invoice",
+    filters: [{ field: "state", operator: "in", values: ["sent", "overdue"] }],
+    measure: { name: "open", kind: "count" },
+    comparison: { period: "prev_month" },
+  },
+  pivotByState: {
+    kind: "pivot",
+    entity: "Invoice",
+    rows: ["state"],
+    columns: ["currency"],
+    measures: [{ name: "n", kind: "count" }],
+  },
+  medianInvoice: {
+    kind: "kpi",
+    entity: "Invoice",
+    measure: { name: "median", kind: "median", field: "total" },
+  },
+  draftsOnly: {
+    kind: "tabular",
+    entity: "Invoice",
+    columns: ["invoice_number"],
+    filters: [{ field: "state", operator: "nin", values: ["sent"] }],
+  },
+  guarded: {
+    kind: "kpi",
+    entity: "Invoice",
+    measure: { name: "n", kind: "count" },
+    permissions: { roles: ["erp_accountant"], abac: "own_region" },
+  },
+};
+
+function find(all: readonly DeclaredReport[], id: string): DeclaredReport {
+  const r = all.find((x) => x.id === id);
+  if (r === undefined) throw new Error(`no declared report ${id}`);
+  return r;
+}
+
+describe("declaredReports translates a manifest's own reports (ADR-0598)", () => {
+  it("lists every declaration in id order, runnable or not", async () => {
+    const all = declaredReports(await withReports(REPORTS));
+    expect(all.map((r) => r.id)).toEqual(Object.keys(REPORTS).sort());
+  });
+
+  it("turns a grouped tabular report into the builder's grouped report, sorting by a total by name", async () => {
+    const r = find(declaredReports(await withReports(REPORTS)), "invoicesByCurrency");
+    expect(r.runnable).toBe(true);
+    if (!r.runnable) return;
+    expect(r.definition).toMatchObject({
+      entity: "Invoice",
+      columns: [],
+      groupBy: [{ field: "currency" }],
+      aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }],
+      sort: [{ key: "sum:total", direction: "desc" }],
+      filters: [{ field: "state", op: "ne", value: "void" }],
+    });
+    expect(r.roles).toEqual(["erp_accountant", "erp_admin"]);
+  });
+
+  it("turns a list into a detail report, reads one step through a reference, and splits a between", async () => {
+    const r = find(declaredReports(await withReports(REPORTS)), "invoiceList");
+    if (!r.runnable) throw new Error(r.detail);
+    expect(r.definition.columns).toEqual([{ field: "invoice_number" }, { field: "account_id", via: "name" }, { field: "total" }]);
+    expect(r.definition.filters).toEqual([
+      { field: "total", op: "gte", value: "10" },
+      { field: "total", op: "lte", value: "1000" },
+    ]);
+    expect(r.definition.limit).toBe(50);
+  });
+
+  it("runs a monthly series and a KPI, naming what of the KPI it does not compute", async () => {
+    const all = declaredReports(await withReports(REPORTS));
+    const series = find(all, "monthlyBilling");
+    if (!series.runnable) throw new Error(series.detail);
+    expect(series.definition.groupBy).toEqual([{ field: "issue_date", bucket: "month" }]);
+    const kpi = find(all, "openInvoices");
+    if (!kpi.runnable) throw new Error(kpi.detail);
+    expect(kpi.definition.filters).toEqual([{ field: "state", op: "in", value: "sent,overdue" }]);
+    expect(kpi.omitted).toEqual(["comparison"]);
+  });
+
+  it("lists what the engine cannot compute as not runnable, with the reason, and never approximates it", async () => {
+    const all = declaredReports(await withReports(REPORTS));
+    const reasons = Object.fromEntries(all.filter((r) => !r.runnable).map((r) => [r.id, r.runnable ? null : r.reason]));
+    expect(reasons).toEqual({
+      weeklyBilling: "bucket_not_runnable",
+      pivotByState: "kind_not_runnable",
+      medianInvoice: "aggregation_not_runnable",
+      draftsOnly: "filter_not_runnable",
+      guarded: "obligation_not_discharged",
+    });
+  });
+
+  it("refuses a list longer than a report shows rather than cutting it silently", async () => {
+    const all = declaredReports(
+      await withReports({ big: { kind: "tabular", entity: "Invoice", columns: ["invoice_number"], limit: 10_000 } }),
+    );
+    expect(find(all, "big")).toMatchObject({ runnable: false, reason: "limit_not_runnable" });
+  });
+
+  it("refuses a column beside a grouping that is not one of the groups", async () => {
+    const all = declaredReports(
+      await withReports({ mixed: { kind: "tabular", entity: "Invoice", groupBy: ["currency"], columns: ["invoice_number"] } }),
+    );
+    expect(find(all, "mixed")).toMatchObject({ runnable: false, reason: "shape_not_runnable" });
+  });
+
+  it("is empty for every builtin pack, none of which declares a report", async () => {
+    expect(declaredReports(await loadBuiltinPack("erp-core"))).toEqual([]);
+  });
+});
+
+describe("declaredReportAdmits", () => {
+  it("admits every role when no grant is declared, and follows inheritance when one is", async () => {
+    const manifest = await withReports(REPORTS);
+    const all = declaredReports(manifest);
+    expect(declaredReportAdmits(manifest, find(all, "invoiceList"), new Set(["anyone"]))).toBe(true);
+    const granted = find(all, "invoicesByCurrency");
+    expect(declaredReportAdmits(manifest, granted, new Set(["erp_accountant"]))).toBe(true);
+    expect(declaredReportAdmits(manifest, granted, new Set(["hr_manager"]))).toBe(false);
+    // A role the manifest does not declare contributes nothing, even if named exactly.
+    expect(declaredReportAdmits(manifest, granted, new Set(["ghost"]))).toBe(false);
+  });
+});
+
+async function harness() {
+  const manifest = await withReports(REPORTS);
+  const store = new InMemoryEntityStore();
+  const { httpServer } = buildOperateHttpServer({
+    edgeTrust: "untrusted",
+    manifest,
+    store,
+    reportBuilder: { store: new InMemorySavedReportStore(() => NOW) },
+    apiKeys: [
+      parseApiKeySpec(`key-admin:erp_admin:${TENANT}:${ADMIN}`),
+      parseApiKeySpec(`key-acct:erp_accountant:${TENANT}:${ACCOUNTANT}`),
+      parseApiKeySpec(`key-hr:hr_manager:${TENANT}:${HR}`),
+    ],
+    now: () => NOW,
+  });
+  const seed = (entity: string, record: Record<string, unknown>) =>
+    store.create(TENANT, entity, { created_at: NOW.toISOString(), updated_at: NOW.toISOString(), ...record });
+  const acme = await seed("Account", { name: "Acme", billing_email: "ap@acme.example", status: "active" });
+  const invoice = (n: string, currency: string, total: string, state = "sent") =>
+    seed("Invoice", {
+      account_id: acme.id,
+      invoice_number: n,
+      state,
+      document_type: "invoice",
+      currency,
+      subtotal: total,
+      tax_total: "0.000",
+      total,
+      issue_date: "2026-12-01",
+      due_date: "2026-12-31",
+    });
+  await invoice("INV-1", "USD", "100.000");
+  await invoice("INV-2", "USD", "50.000");
+  await invoice("INV-3", "EUR", "20.000");
+  await invoice("INV-4", "USD", "999.000", "void");
+  return { server: httpServer };
+}
+
+async function get(server: OperateHttpServer, url: string, key: string) {
+  const raw: RawHttpRequest = { method: "GET", url, headers: { "x-api-key": key, host: "api.example.com" }, remoteAddress: "203.0.113.1" };
+  const res = await server.dispatch(raw, null);
+  const text = res.body === null ? "" : new TextDecoder().decode(res.body);
+  const json = String(res.headers["content-type"] ?? "").includes("json") && text.length > 0 ? (JSON.parse(text) as Record<string, unknown>) : {};
+  return { status: res.status, text, json };
+}
+
+describe("the declared reports' routes (ADR-0598)", () => {
+  it("lists them beside saved reports, read-only, with not-runnable ones and their reasons", async () => {
+    const { server } = await harness();
+    const res = await get(server, "/v1/report-builder/reports", "key-acct");
+    expect(res.status).toBe(200);
+    const declared = res.json["declared"] as { id: string; builtIn: boolean; canEdit: boolean; runnable: boolean; reason?: string }[];
+    expect(declared.every((d) => d.builtIn && !d.canEdit)).toBe(true);
+    expect(declared.find((d) => d.id === "pivotByState")).toMatchObject({ runnable: false, reason: "kind_not_runnable" });
+    expect(declared.find((d) => d.id === "invoicesByCurrency")).toMatchObject({ runnable: true });
+  });
+
+  it("runs one as the viewer, totalled per currency, with the report it ran", async () => {
+    const { server } = await harness();
+    const res = await get(server, "/v1/report-builder/declared/invoicesByCurrency/run", "key-acct");
+    expect(res.status).toBe(200);
+    expect(res.json["rows"]).toEqual([
+      expect.objectContaining({ keys: { currency: "USD" } }),
+      expect.objectContaining({ keys: { currency: "EUR" } }),
+    ]);
+    expect(res.json["totals"]).toMatchObject({ count: { count: 3 } });
+    expect(res.json["report"]).toMatchObject({ id: "invoicesByCurrency", builtIn: true });
+  });
+
+  it("enforces the report's own grant: a role it does not name sees it nowhere and is told it does not exist", async () => {
+    const { server } = await harness();
+    // The administrator holds a role the grant names; the HR manager neither holds one nor may list invoices.
+    expect((await get(server, "/v1/report-builder/declared/invoicesByCurrency/run", "key-admin")).status).toBe(200);
+    const hr = await get(server, "/v1/report-builder/declared/invoicesByCurrency/run", "key-hr");
+    expect([hr.status, hr.json["error"]]).toEqual([404, "report_not_found"]);
+    const listed = await get(server, "/v1/report-builder/reports", "key-hr");
+    expect((listed.json["declared"] as { id: string }[]).map((d) => d.id)).not.toContain("invoicesByCurrency");
+  });
+
+  it("refuses to run a report it lists as not runnable, naming why", async () => {
+    const { server } = await harness();
+    const res = await get(server, "/v1/report-builder/declared/medianInvoice/run", "key-acct");
+    expect([res.status, res.json["error"], res.json["reason"]]).toEqual([409, "report_not_runnable", "aggregation_not_runnable"]);
+    const unknown = await get(server, "/v1/report-builder/declared/noSuchReport/run", "key-acct");
+    expect([unknown.status, unknown.json["error"]]).toEqual([404, "report_not_found"]);
+  });
+
+  it("exports one as CSV", async () => {
+    const { server } = await harness();
+    const res = await get(server, "/v1/report-builder/declared/invoiceList/export", "key-acct");
+    expect(res.status).toBe(200);
+    expect(res.text.split("\n")[0]).toContain("Invoice Number");
+    expect(res.text).toContain("INV-1");
+  });
+});

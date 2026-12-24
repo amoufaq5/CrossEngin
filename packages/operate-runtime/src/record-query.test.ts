@@ -358,3 +358,36 @@ describe("the refusal vocabulary", () => {
     expect([...produced].sort()).toEqual(RECORD_QUERY_REFUSALS.filter((r) => r !== "parse_disagreement").sort());
   });
 });
+
+describe("listDropsRowsFor (ADR-0598)", () => {
+  const OWNED: Manifest = ManifestSchema.parse({
+    ...TICKETS,
+    permissions: { Ticket: { list: { roles: ["agent"], abac: "own_queue" } } },
+  });
+  const withAttrs = (role: string): ResolvedPrincipal => ({ ...principal(role), abacAttributes: { queue: "billing" } });
+  const surfaceWith = (outcome: (hasRecord: boolean) => "satisfied" | "denied" | "deferred") =>
+    compileOperateServer(OWNED, {
+      store: new InMemoryEntityStore(),
+      principalRoles: (p) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous", secondaryRoles: [] }),
+      abacEvaluator: (input) => outcome(input.record !== undefined),
+    }).recordQuery;
+
+  it("is true exactly when the record-free check defers, which is when the list drops rows", () => {
+    expect(surfaceWith((r) => (r ? "satisfied" : "deferred")).listDropsRowsFor(withAttrs("agent"), "Ticket")).toBe(true);
+  });
+
+  it("is false when the obligation is answered without a record, either way", () => {
+    // Satisfied: every row is served. Denied: the list refuses whole, which the caller's probe sees.
+    expect(surfaceWith(() => "satisfied").listDropsRowsFor(withAttrs("agent"), "Ticket")).toBe(false);
+    expect(surfaceWith(() => "denied").listDropsRowsFor(withAttrs("agent"), "Ticket")).toBe(false);
+  });
+
+  it("is false with no obligation, and true for an entity it has never heard of", () => {
+    const plain = compileOperateServer(TICKETS, {
+      store: new InMemoryEntityStore(),
+      principalRoles: (p) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous", secondaryRoles: [] }),
+    }).recordQuery;
+    expect(plain.listDropsRowsFor(principal("agent"), "Ticket")).toBe(false);
+    expect(plain.listDropsRowsFor(principal("agent"), "Nope")).toBe(true);
+  });
+});

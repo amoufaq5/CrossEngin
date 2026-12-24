@@ -172,6 +172,23 @@ describe("computing a report (ADR-0578)", () => {
     expect(r.totals["count"]).toEqual({ count: 4 });
   });
 
+  it("orders a detail report with no sort by the list's default order, and keeps id order when that field is withheld (ADR-0598)", async () => {
+    const p = await okPlan({ columns: [{ field: "invoice_number" }] });
+    expect(p.sort).toEqual([{ key: "due_date", direction: "asc" }]);
+    const shuffled = [INVOICES[3]!, INVOICES[1]!, INVOICES[0]!, INVOICES[2]!];
+    expect(computeReport(p, shuffled).detailRows.map((r) => r.id)).toEqual(["i1", "i2", "i3", "i4"]);
+    const withheld = await okPlan({ columns: [{ field: "invoice_number" }] }, { Invoice: ["due_date"] });
+    expect(withheld.sort).toEqual([]);
+  });
+
+  it("puts a row with no value last in a detail report, descending as well as ascending, as the list does (ADR-0598)", async () => {
+    const rows = [...INVOICES, { id: "i0", currency: "USD", total: "1.000", state: "sent" }];
+    for (const direction of ["asc", "desc"] as const) {
+      const p = await okPlan({ columns: [{ field: "invoice_number" }, { field: "due_date" }], sort: [{ key: "due_date", direction }] });
+      expect(computeReport(p, rows).detailRows.at(-1)?.id).toBe("i0");
+    }
+  });
+
   it("counts a value it cannot read rather than guessing it", async () => {
     const p = await okPlan({ aggregates: [{ fn: "sum", field: "total" }] });
     const r = computeReport(p, [...INVOICES, { id: "bad", currency: "USD", total: "n/a" }]);

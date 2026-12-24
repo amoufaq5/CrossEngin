@@ -14,6 +14,8 @@ export type UiInputType =
   | "boolean"
   | "date"
   | "datetime"
+  /** A time of day (ADR-0598). */
+  | "time"
   | "select"
   | "reference"
   /** The id of an uploaded file (ADR-0487); rendered as an upload control (ADR-0584). */

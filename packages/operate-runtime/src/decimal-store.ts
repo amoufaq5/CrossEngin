@@ -2,6 +2,7 @@ import type { Manifest } from "@crossengin/kernel/manifest";
 import { resolvedFields } from "@crossengin/kernel/ddl";
 
 import { toDecimalWire, type DecimalRefusal, type DecimalSpec } from "./decimal.js";
+import { unreadableStoredValue, unreadableStoredValuesKept } from "./unreadable-stored-values.js";
 import type {
   EntityRecord,
   EntityStore,
@@ -70,13 +71,22 @@ function convert(
   specs: ReadonlyMap<string, DecimalSpec>,
   record: EntityRecord,
   direction: DecimalWireDirection,
+  keep = false,
 ): EntityRecord {
   let out: EntityRecord | null = null;
   for (const [field, spec] of specs) {
     const value = record[field];
     if (value === undefined || value === null) continue;
     const converted = toDecimalWire(value, spec);
-    if (!converted.ok) throw new DecimalWireError(entity, field, converted.reason, direction);
+    if (!converted.ok) {
+      // A report reading on past it (ADR-0598): a stored value only, on a read only.
+      if (keep && direction === "stored") {
+        out ??= { ...record };
+        out[field] = unreadableStoredValue(entity, field);
+        continue;
+      }
+      throw new DecimalWireError(entity, field, converted.reason, direction);
+    }
     if (converted.wire === value) continue;
     out ??= { ...record };
     out[field] = converted.wire;
@@ -112,6 +122,11 @@ export function withDecimalWireType<S extends EntityStore>(store: S, index: Deci
     const specs = index.get(entity);
     return specs === undefined ? record : convert(entity, specs, record, direction);
   };
+  // The three plain reads, and only those, may keep an unreadable stored value (ADR-0598).
+  const read = (entity: string, record: EntityRecord): EntityRecord => {
+    const specs = index.get(entity);
+    return specs === undefined ? record : convert(entity, specs, record, "stored", unreadableStoredValuesKept());
+  };
 
   // `Object.create` rather than a fresh object literal: a store also implements interfaces this
   // decorator knows nothing about — `AssociationReader`/`Writer`/`Counter`, `ensureSchema`,
@@ -120,15 +135,15 @@ export function withDecimalWireType<S extends EntityStore>(store: S, index: Deci
   // only the six carrying records are overridden.
   const overrides: EntityStore & Partial<TransactionalEntityStore> = {
     async list(tenantId, entity) {
-      return (await store.list(tenantId, entity)).map((r) => map(entity, r, "stored"));
+      return (await store.list(tenantId, entity)).map((r) => read(entity, r));
     },
     async listPage(tenantId, entity, query: ListQuery): Promise<ListPage> {
       const page = await store.listPage(tenantId, entity, query);
-      return { ...page, records: page.records.map((r) => map(entity, r, "stored")) };
+      return { ...page, records: page.records.map((r) => read(entity, r)) };
     },
     async get(tenantId, entity, id) {
       const record = await store.get(tenantId, entity, id);
-      return record === null ? null : map(entity, record, "stored");
+      return record === null ? null : read(entity, record);
     },
     async create(tenantId, entity, record) {
       const created = await store.create(tenantId, entity, map(entity, record, "inbound"));
