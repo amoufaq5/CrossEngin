@@ -5,16 +5,20 @@ import { useCallback, useEffect, useState } from "react";
 import {
   LEDGER_CAUSE_KEYS,
   ledgerReconciliation,
+  recordedStatements,
   type LedgerCause,
   type LedgerCauseKey,
   type LedgerReconciliation,
+  type LedgerWithoutLineGroup,
+  type RecordedStatement,
 } from "@/lib/bank-statements";
 import { tr } from "@/lib/i18n";
 import { classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
 
-// A bank account's ledger balance against its latest statement (ADR-0594): read-only, read as you,
-// and computed by the server, which also says what explains a difference. Nothing here works a
-// figure out.
+// A bank account's ledger balance against its latest statement (ADR-0594), or a statement picked from
+// the account's recorded ones (ADR-0599): read-only, read as you, and computed by the server, which
+// also says what explains a difference and where the statement history has a hole. Nothing here works
+// a figure out.
 
 const CAUSE_LABEL: Readonly<Record<LedgerCauseKey, string>> = {
   linesNotInLedger: tr("bank.ledgerCauseLinesNotInLedger"),
@@ -22,6 +26,7 @@ const CAUSE_LABEL: Readonly<Record<LedgerCauseKey, string>> = {
   postedAfterStatementDate: tr("bank.ledgerCausePostedAfter"),
   postedBeforeStatementLine: tr("bank.ledgerCausePostedBefore"),
   otherCurrencyLines: tr("bank.ledgerCauseOtherCurrency"),
+  statementGaps: tr("bank.ledgerCauseStatementGaps"),
 };
 
 const KIND_LABEL: Readonly<Record<string, string>> = {
@@ -29,7 +34,36 @@ const KIND_LABEL: Readonly<Record<string, string>> = {
   awaiting_completion: tr("bank.ledgerKindAwaitingCompletion"),
   payment_without_line: tr("bank.ledgerKindPaymentWithoutLine"),
   entry_without_line: tr("bank.ledgerKindEntryWithoutLine"),
+  balance_break: tr("bank.ledgerKindBalanceBreak"),
+  date_gap: tr("bank.ledgerKindDateGap"),
 };
+
+// Where postings with no statement line came from (ADR-0599); an entry source the console does not
+// name is shown as the server spelled it.
+const GROUP_LABEL: Readonly<Record<string, string>> = {
+  payment_without_line: tr("bank.ledgerGroupPaymentWithoutLine"),
+  payment_unattributed: tr("bank.ledgerGroupPaymentUnattributed"),
+  manual_journal: tr("bank.ledgerGroupManualJournal"),
+  invoice: tr("bank.ledgerGroupInvoice"),
+  bill: tr("bank.ledgerGroupBill"),
+  payroll: tr("bank.ledgerGroupPayroll"),
+  fx_revaluation: tr("bank.ledgerGroupFxRevaluation"),
+  depreciation: tr("bank.ledgerGroupDepreciation"),
+  system: tr("bank.ledgerGroupSystem"),
+};
+
+function groupText(g: LedgerWithoutLineGroup): string {
+  if (g.group === "other_bank_account") {
+    return tr("bank.ledgerGroupOtherBankAccount", { name: g.bankAccountName ?? g.bankAccountId ?? "" });
+  }
+  return GROUP_LABEL[g.group] ?? tr("bank.ledgerGroupOther", { source: g.group });
+}
+
+function continuityMark(s: RecordedStatement): string {
+  if (s.continuity === "balance_break") return ` ${tr("bank.ledgerContinuityBreak")}`;
+  if (s.continuity === "date_gap") return ` ${tr("bank.ledgerContinuityGap")}`;
+  return "";
+}
 
 const SHOWN_ITEMS = 10;
 
@@ -41,16 +75,47 @@ function itemText(item: Record<string, unknown>): string {
   }
   const kind = typeof item["kind"] === "string" ? KIND_LABEL[item["kind"]] : undefined;
   if (kind !== undefined) parts.push(kind);
+  const days = item["uncoveredDays"];
+  if (typeof days === "number" && days > 0) {
+    parts.push(tr("bank.ledgerGapDays", { count: days, from: String(item["uncoveredFrom"] ?? ""), to: String(item["uncoveredTo"] ?? "") }));
+  }
+  const inGap = item["postingsWithoutLineInGap"];
+  if (typeof inGap === "number" && inGap > 0) {
+    parts.push(tr("bank.ledgerGapPostings", { count: inGap, total: String(item["postingsWithoutLineInGapTotal"] ?? "") }));
+  }
   return parts.join(" · ");
 }
 
-function CauseBlock({ label, cause }: { label: string; cause: LedgerCause }) {
+function CauseBlock({
+  label,
+  cause,
+  groups,
+}: {
+  label: string;
+  cause: LedgerCause;
+  groups?: readonly LedgerWithoutLineGroup[] | undefined;
+}) {
   if (cause.count === 0) return null;
   return (
     <div className="mt-3">
       <div className="text-sm font-medium text-ink">
         {label} · {tr("bank.ledgerCauseSummary", { count: cause.count, total: cause.total })}
       </div>
+      {groups !== undefined && groups.length > 1 && (
+        <div className="mt-1">
+          <div className="text-xs text-ink-faint">{tr("bank.ledgerBySource")}</div>
+          <ul className="space-y-0.5 text-sm text-ink-muted">
+            {groups.map((g) => (
+              <li key={`${g.group}:${g.bankAccountId ?? ""}`} className="flex gap-3">
+                <span className="w-28 shrink-0 text-end font-mono">{g.total}</span>
+                <span>
+                  {groupText(g)} · {tr("bank.ledgerCauseSummary", { count: g.count, total: g.total })}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <ul className="mt-1 space-y-0.5 text-sm text-ink-muted">
         {cause.items.slice(0, SHOWN_ITEMS).map((i, n) => (
           <li key={n} className="flex gap-3">
@@ -68,13 +133,24 @@ function CauseBlock({ label, cause }: { label: string; cause: LedgerCause }) {
 
 export function BankLedgerReconciliation({ bankAccountId, refreshKey }: { bankAccountId: string; refreshKey: number }) {
   const [asOf, setAsOf] = useState("");
+  const [statementId, setStatementId] = useState("");
+  const [statements, setStatements] = useState<readonly RecordedStatement[]>([]);
   const [result, setResult] = useState<LedgerReconciliation | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // The account's recorded statements, for the picker (ADR-0599). A failure here leaves the picker
+  // empty and the date input working, which is how the panel behaved before the list existed.
+  useEffect(() => {
+    setStatementId("");
+    recordedStatements(bankAccountId)
+      .then((r) => setStatements(r.data))
+      .catch(() => setStatements([]));
+  }, [bankAccountId, refreshKey]);
+
   const load = useCallback(() => {
     setBusy(true);
-    ledgerReconciliation(bankAccountId, asOf)
+    ledgerReconciliation(bankAccountId, statementId !== "" ? { statementId } : { asOf })
       .then((r) => {
         setResult(r);
         setError(null);
@@ -84,7 +160,7 @@ export function BankLedgerReconciliation({ bankAccountId, refreshKey }: { bankAc
         setError(requestFailureSentence(classifyRequestFailure(e)));
       })
       .finally(() => setBusy(false));
-  }, [bankAccountId, asOf, refreshKey]);
+  }, [bankAccountId, asOf, statementId, refreshKey]);
   useEffect(load, [load]);
 
   return (
@@ -92,6 +168,31 @@ export function BankLedgerReconciliation({ bankAccountId, refreshKey }: { bankAc
       <div className="text-sm font-semibold text-ink">{tr("bank.ledgerTitle")}</div>
       <p className="mt-1 text-sm text-ink-muted">{tr("bank.ledgerIntro")}</p>
       <div className="mt-3 flex flex-wrap items-center gap-3">
+        {statements.length > 0 && (
+          <>
+            <label className="text-sm text-ink-muted" htmlFor="ledger-statement">
+              {tr("bank.ledgerStatementPick")}
+            </label>
+            <select
+              id="ledger-statement"
+              value={statementId}
+              onChange={(e) => setStatementId(e.target.value)}
+              className="rounded-lg border border-line px-3 py-1.5 text-sm"
+            >
+              <option value="">{tr("bank.ledgerStatementLatest")}</option>
+              {statements.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {tr("bank.ledgerStatementOption", {
+                    reference: st.reference ?? st.id,
+                    date: st.closingDate,
+                    balance: st.closingBalance,
+                  })}
+                  {continuityMark(st)}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
         <label className="text-sm text-ink-muted" htmlFor="ledger-as-of">
           {tr("bank.ledgerAsOf")}
         </label>
@@ -99,8 +200,9 @@ export function BankLedgerReconciliation({ bankAccountId, refreshKey }: { bankAc
           id="ledger-as-of"
           type="date"
           value={asOf}
+          disabled={statementId !== ""}
           onChange={(e) => setAsOf(e.target.value)}
-          className="rounded-lg border border-line px-3 py-1.5 text-sm"
+          className="rounded-lg border border-line px-3 py-1.5 text-sm disabled:opacity-50"
         />
         <button
           type="button"
@@ -155,7 +257,8 @@ export function BankLedgerReconciliation({ bankAccountId, refreshKey }: { bankAc
           )}
           {LEDGER_CAUSE_KEYS.map((k) => {
             const cause = result.causes?.[k];
-            return cause === undefined ? null : <CauseBlock key={k} label={CAUSE_LABEL[k]} cause={cause} />;
+            const groups = k === "ledgerWithoutLine" ? result.causes?.ledgerWithoutLine.bySource : undefined;
+            return cause === undefined ? null : <CauseBlock key={k} label={CAUSE_LABEL[k]} cause={cause} groups={groups} />;
           })}
           {result.status === "differs" && result.unexplained !== undefined && Number(result.unexplained) !== 0 && (
             <div className="mt-3 text-sm text-ink-muted">

@@ -45,6 +45,12 @@ import {
   type CombinePayment,
   type CombineSearchLimits,
 } from "./bank-combine-suggestions.js";
+import {
+  inUncoveredDays,
+  statementChain,
+  type StatementChainEntry,
+  type StatementLink,
+} from "./bank-statement-continuity.js";
 import { refusalOf, writtenRecordId, type OperationDispatcher } from "./operation-dispatch.js";
 
 /**
@@ -74,6 +80,7 @@ export const BANK_STATEMENT_OPERATIONS = {
   spread: "bankStatements.spread",
   combine: "bankStatements.combine",
   ledgerReconciliation: "bankStatements.ledgerReconciliation",
+  statements: "bankStatements.statements",
 } as const;
 
 export const BANK_STATEMENT_REFUSAL_CODES = [
@@ -95,6 +102,7 @@ export const BANK_STATEMENT_REFUSAL_CODES = [
   "bank_spread_invalid",
   "bank_spread_exceeds_payment",
   "bank_combine_invalid",
+  "bank_statement_unknown",
 ] as const;
 
 /** Most rows a route reads of one entity before refusing rather than answering from a prefix. */
@@ -105,6 +113,11 @@ export const BANK_READ_CEILING = 5_000;
  * refused rather than given from part of the ledger.
  */
 export const BANK_LEDGER_LINE_CEILING = 20_000;
+/**
+ * Journal entries read per `id[in]` list by the ledger reconciliation (ADR-0599). Below the list's
+ * page size of 500, so a batch is one page; a hundred ids keep the query string short.
+ */
+export const BANK_LEDGER_ENTRY_BATCH = 100;
 /** Most items each cause of a ledger difference lists; the totals always cover every item. */
 export const BANK_LEDGER_CAUSE_ITEM_LIMIT = 50;
 /** Most candidates a line is answered with. */
@@ -818,16 +831,38 @@ export function buildBankStatementRoutes(
   /** The entry states whose lines are in an account's balance: a reversed entry stands beside its reversal. */
   const STANDING_ENTRY_STATES = new Set(["posted", "reversed"]);
 
-  /** Reads each entry once, a batch at a time, as the caller. */
+  /**
+   * Reads the entries, {@link BANK_LEDGER_ENTRY_BATCH} at a time, as the caller: one
+   * `journalEntry.list?id[in]=…` per batch (ADR-0599), where it used to be one read per entry.
+   *
+   * An id a batch does not answer for is then read on its own, and that is what keeps the batch
+   * honest rather than merely faster. A list answers with the rows the caller may see and drops the
+   * rest — a record-level `list` policy withholds a row where `read` refuses it — so an entry silently
+   * missing from a batch would leave its lines out of the ledger balance and the comparison would be
+   * answered from part of the ledger. Read alone, a withheld entry is a refusal passed back as it was
+   * answered, and one that is genuinely gone is skipped as it was before.
+   */
   const entriesById = async (c: Caller, ids: readonly string[]): Promise<Map<string, Rec>> => {
     const out = new Map<string, Rec>();
-    for (let i = 0; i < ids.length; i += 25) {
-      const batch = ids.slice(i, i + 25);
-      const rows = await Promise.all(batch.map((id) => read(c, "journalEntry", id)));
-      batch.forEach((id, j) => {
-        const row = rows[j];
-        if (row !== null && row !== undefined) out.set(id, row);
-      });
+    for (let i = 0; i < ids.length; i += BANK_LEDGER_ENTRY_BATCH) {
+      const batch = ids.slice(i, i + BANK_LEDGER_ENTRY_BATCH);
+      const rows = await listAll(
+        c,
+        "journalEntry",
+        { "id[in]": batch.join(",") },
+        "a batch of journal entries",
+        BANK_LEDGER_ENTRY_BATCH,
+      );
+      const wanted = new Set(batch);
+      for (const row of rows) {
+        const id = str(row, "id");
+        if (id !== null && wanted.has(id)) out.set(id, row);
+      }
+      for (const id of batch) {
+        if (out.has(id)) continue;
+        const row = await read(c, "journalEntry", id);
+        if (row !== null) out.set(id, row);
+      }
     }
     return out;
   };
@@ -846,6 +881,132 @@ export function buildBankStatementRoutes(
       total: render(items.reduce((sum, i) => sum + i.amount, 0n)),
       count: items.length,
       items: sorted.slice(0, BANK_LEDGER_CAUSE_ITEM_LIMIT).map((i) => ({ ...i.item, amount: render(i.amount) })),
+    };
+  };
+
+  /** A payment's number keyed to what is known about it. */
+  type PaymentIndex<T> = ReadonlyMap<string, T>;
+
+  /**
+   * The payment an entry belongs to. A payment's postings are numbered after it —
+   * `PAY-2026-00001-SETTLE`, `-BANK`, `-BANK-2`, `-SETTLE-REFUND` — so an entry is a payment's when a
+   * dash-delimited prefix of its number is one in `index`.
+   */
+  const paymentNamedBy = <T,>(entryNumber: string, index: PaymentIndex<T>): string | null => {
+    let candidate = entryNumber;
+    for (;;) {
+      if (index.has(candidate)) return candidate;
+      const cut = candidate.lastIndexOf("-");
+      if (cut <= 0) return null;
+      candidate = candidate.slice(0, cut);
+    }
+  };
+
+  interface OtherAccountRef {
+    readonly bankAccountId: string;
+    readonly bankAccountName: string | null;
+  }
+
+  /**
+   * Payments that record a line of another bank account sharing this one's ledger account
+   * (ADR-0599), keyed by the number their postings carry, and the accounts whose lines could not be
+   * read in full. An account with more lines than a route reads is named rather than refusing this
+   * account's reconciliation over somebody else's history.
+   */
+  const otherAccountPayments = async (
+    c: Caller,
+    accountId: string,
+    ledgerAccountId: string,
+  ): Promise<{ readonly payments: Map<string, OtherAccountRef>; readonly unread: OtherAccountRef[] }> => {
+    const payments = new Map<string, OtherAccountRef>();
+    const unread: OtherAccountRef[] = [];
+    const sharing = (
+      await listAll(c, "bankAccount", { ledger_account_id: ledgerAccountId }, "the bank accounts sharing this ledger account")
+    ).filter((a) => str(a, "id") !== accountId && str(a, "ledger_account_id") === ledgerAccountId);
+    for (const other of sharing) {
+      const ref = { bankAccountId: String(other["id"]), bankAccountName: str(other, "name") };
+      let lines: Rec[];
+      try {
+        lines = await listAll(c, "bankStatementLine", { bank_account_id: ref.bankAccountId }, "another bank account's statement lines");
+      } catch (err) {
+        const out = err instanceof Answered ? err.output : null;
+        const code = out !== null && out.kind === "json" ? (out.body as { error?: unknown }).error : null;
+        if (code !== "read_ceiling_exceeded") throw err;
+        unread.push(ref);
+        continue;
+      }
+      const byLine = await holdersOf(
+        c,
+        lines.map((l) => str(l, "id")).filter((x): x is string => x !== null),
+      );
+      for (const holders of byLine.values()) {
+        for (const h of holders) {
+          const number = str(h.payment, "payment_number") ?? str(h.payment, "id");
+          if (number !== null && !payments.has(number)) payments.set(number, ref);
+        }
+      }
+    }
+    return { payments, unread };
+  };
+
+  /**
+   * Where a posting no line of this account explains came from (ADR-0599), so a person reading a
+   * long list is told what kind of thing to look for: another bank account's cash posted to the same
+   * ledger account, a payment that records no statement line, a hand journal, or the document or job
+   * that posted it (`JournalEntry.source`).
+   */
+  const ledgerWithoutLineGroup = (source: string | null, otherAccount: boolean, someUnread: boolean): string => {
+    if (otherAccount) return "other_bank_account";
+    if (source === "payment") return someUnread ? "payment_unattributed" : "payment_without_line";
+    if (source === null || source === "manual") return "manual_journal";
+    return source;
+  };
+
+  /** The postings without a line summed per group, and per other bank account. */
+  const groupBySource = (items: readonly CauseItem[], render: (u: bigint) => string) => {
+    const groups = new Map<
+      string,
+      { group: string; bankAccountId: string | null; bankAccountName: string | null; total: bigint; count: number }
+    >();
+    for (const i of items) {
+      const group = typeof i.item["group"] === "string" ? i.item["group"] : "manual_journal";
+      const bankAccountId = typeof i.item["bankAccountId"] === "string" ? i.item["bankAccountId"] : null;
+      const key = `${group}\u0000${bankAccountId ?? ""}`;
+      const was = groups.get(key) ?? {
+        group,
+        bankAccountId,
+        bankAccountName: typeof i.item["bankAccountName"] === "string" ? i.item["bankAccountName"] : null,
+        total: 0n,
+        count: 0,
+      };
+      was.total += i.amount;
+      was.count += 1;
+      groups.set(key, was);
+    }
+    return [...groups.values()]
+      .sort((a, b) => {
+        const x = a.total < 0n ? -a.total : a.total;
+        const y = b.total < 0n ? -b.total : b.total;
+        return x === y ? a.group.localeCompare(b.group) : x > y ? -1 : 1;
+      })
+      .map((g) => ({ ...g, total: render(g.total) }));
+  };
+
+  /** A recorded statement as a link of the account's chain, or null when it carries no closing figure. */
+  const statementLinkOf = (st: Rec): StatementLink | null => {
+    const id = str(st, "id");
+    const closingDate = str(st, "closing_date");
+    const closingUnits = cents(st["closing_balance"]);
+    if (id === null || closingDate === null || closingUnits === null) return null;
+    const openingUnits = st["opening_balance"] === null || st["opening_balance"] === undefined ? null : cents(st["opening_balance"]);
+    return {
+      id,
+      reference: str(st, "statement_reference"),
+      openingDate: str(st, "opening_date"),
+      openingUnits,
+      closingDate,
+      closingUnits,
+      createdAt: str(st, "created_at"),
     };
   };
 
@@ -874,11 +1035,20 @@ export function buildBankStatementRoutes(
     if ("kind" in c) return c;
     const accountId = request.query["bankAccountId"];
     const asOf = request.query["asOf"];
+    const statementId = request.query["statementId"];
     if (typeof accountId !== "string" || accountId.length === 0) {
       return refuse(400, "invalid_request", "bankAccountId is required");
     }
     if (asOf !== undefined && (typeof asOf !== "string" || !ISO_DATE.test(asOf))) {
       return refuse(400, "invalid_request", "asOf is a YYYY-MM-DD date");
+    }
+    if (statementId !== undefined && (typeof statementId !== "string" || statementId.length === 0)) {
+      return refuse(400, "invalid_request", "statementId names one recorded statement");
+    }
+    if (asOf !== undefined && statementId !== undefined) {
+      // Two ways of naming one statement that can disagree; answering one of them would compare
+      // against a statement the caller did not ask for.
+      return refuse(400, "invalid_request", "name the statement by statementId or by asOf, not both");
     }
     const account = await read(c, "bankAccount", accountId);
     if (account === null) return refuse(404, "bank_account_unknown", "no bank account with that id is visible to you");
@@ -905,19 +1075,27 @@ export function buildBankStatementRoutes(
       comparedIn,
     };
 
-    // The statement: the latest closing balance on or before `asOf`.
+    // The statement: the one named, or the latest closing balance on or before `asOf`.
     const statements =
       (await listAllIfServed(c, "bankStatementBalance", { bank_account_id: accountId }, "the account's statements")) ?? null;
-    const eligible = (statements ?? [])
-      .filter((st) => {
-        const d = str(st, "closing_date");
-        return d !== null && (typeof asOf !== "string" || d <= asOf);
-      })
-      .sort((a, b) => {
-        const d = (str(b, "closing_date") ?? "").localeCompare(str(a, "closing_date") ?? "");
-        return d !== 0 ? d : (str(b, "created_at") ?? "").localeCompare(str(a, "created_at") ?? "");
-      });
-    const statement = eligible[0] ?? null;
+    let statement: Rec | null;
+    if (typeof statementId === "string") {
+      statement = (statements ?? []).find((st) => str(st, "id") === statementId) ?? null;
+      if (statement === null) {
+        return refuse(404, "bank_statement_unknown", "no recorded statement of this bank account with that id is visible to you");
+      }
+    } else {
+      const eligible = (statements ?? [])
+        .filter((st) => {
+          const d = str(st, "closing_date");
+          return d !== null && (typeof asOf !== "string" || d <= asOf);
+        })
+        .sort((a, b) => {
+          const d = (str(b, "closing_date") ?? "").localeCompare(str(a, "closing_date") ?? "");
+          return d !== 0 ? d : (str(b, "created_at") ?? "").localeCompare(str(a, "created_at") ?? "");
+        });
+      statement = eligible[0] ?? null;
+    }
     const statementView =
       statement === null
         ? null
@@ -993,17 +1171,7 @@ export function buildBankStatementRoutes(
         paymentLines.set(number, { inStatement: (was?.inStatement ?? false) || booked, payment: h.payment });
       }
     }
-    // A payment's postings are numbered after it — `PAY-2026-00001-SETTLE`, `-BANK`, `-BANK-2`,
-    // `-SETTLE-REFUND` — so an entry is a payment's when a dash-delimited prefix of its number is one.
-    const paymentOf = (entryNumber: string): string | null => {
-      let candidate = entryNumber;
-      for (;;) {
-        if (paymentLines.has(candidate)) return candidate;
-        const cut = candidate.lastIndexOf("-");
-        if (cut <= 0) return null;
-        candidate = candidate.slice(0, cut);
-      }
-    };
+    const paymentOf = (entryNumber: string): string | null => paymentNamedBy(entryNumber, paymentLines);
 
     let ledgerUnits = 0n;
     const withoutLine: CauseItem[] = [];
@@ -1086,6 +1254,61 @@ export function buildBankStatementRoutes(
       .filter(([, u]) => u !== 0n)
       .map(([paymentNumber, u]) => ({ amount: u, item: { paymentNumber } }));
 
+    // Where each posting with no line came from (ADR-0599). The other bank accounts whose cash goes
+    // to the same ledger account are read only when a payment's posting is among them, so the
+    // ordinary account — its own ledger account, no stray payment — pays for no extra read.
+    const otherAccounts = withoutLine.some((w) => w.item["source"] === "payment")
+      ? await otherAccountPayments(c, accountId, ledgerAccountId)
+      : { payments: new Map<string, OtherAccountRef>(), unread: [] as OtherAccountRef[] };
+    for (const w of withoutLine) {
+      const entryNumber = String(w.item["entryNumber"] ?? "");
+      const other = otherAccounts.payments.size === 0 ? null : paymentNamedBy(entryNumber, otherAccounts.payments);
+      const otherAccount = other === null ? undefined : otherAccounts.payments.get(other);
+      const source = typeof w.item["source"] === "string" ? w.item["source"] : null;
+      Object.assign(w.item, {
+        group: ledgerWithoutLineGroup(source, otherAccount !== undefined, otherAccounts.unread.length > 0),
+        ...(otherAccount !== undefined
+          ? { bankAccountId: otherAccount.bankAccountId, bankAccountName: otherAccount.bankAccountName }
+          : {}),
+      });
+    }
+
+    // The statement history up to this statement, and every hole in it (ADR-0599).
+    const chain = statementChain(
+      (statements ?? [])
+        .map(statementLinkOf)
+        .filter((st): st is StatementLink => st !== null)
+        .filter((st) => st.closingDate <= closingDate),
+    );
+    const gaps: CauseItem[] = [];
+    for (const link of chain) {
+      if (link.continuity !== "balance_break" && link.continuity !== "date_gap") continue;
+      const inGap = withoutLine.filter((w) => inUncoveredDays(link, String(w.item["entryDate"] ?? "")));
+      const inGapUnits = inGap.reduce((sum, w) => sum + w.amount, 0n);
+      // A date gap with nothing in the ledger dated inside it is most often a weekend between two
+      // daily statements: the balances chain and no posting waits for a line, so it explains nothing.
+      if (link.continuity === "date_gap" && inGap.length === 0) continue;
+      gaps.push({
+        amount: link.breakUnits ?? inGapUnits,
+        item: {
+          kind: link.continuity,
+          previousStatementId: link.previous?.id ?? null,
+          previousReference: link.previous?.reference ?? null,
+          previousClosingDate: link.previous?.closingDate ?? null,
+          previousClosingBalance: link.previous === null ? null : render(link.previous.closingUnits),
+          statementId: link.statement.id,
+          reference: link.statement.reference,
+          openingDate: link.statement.openingDate,
+          openingBalance: link.statement.openingUnits === null ? null : render(link.statement.openingUnits),
+          uncoveredDays: link.uncoveredDays,
+          uncoveredFrom: link.uncoveredFrom,
+          uncoveredTo: link.uncoveredTo,
+          postingsWithoutLineInGap: inGap.length,
+          postingsWithoutLineInGapTotal: render(inGapUnits),
+        },
+      });
+    }
+
     const difference = statementUnits - ledgerUnits;
     const explained =
       notInLedger.reduce((s2, i) => s2 + i.amount, 0n) +
@@ -1103,13 +1326,70 @@ export function buildBankStatementRoutes(
       difference: render(difference),
       causes: {
         linesNotInLedger: cause(notInLedger, render),
-        ledgerWithoutLine: cause(withoutLine, render),
+        ledgerWithoutLine: {
+          ...cause(withoutLine, render),
+          bySource: groupBySource(withoutLine, render),
+          // Bank accounts sharing this ledger account whose lines were too many to read, so a payment
+          // posting may be theirs and is grouped `payment_unattributed` rather than called one with no line.
+          otherAccountsUnread: otherAccounts.unread,
+        },
         postedAfterStatementDate: cause(after, render),
         postedBeforeStatementLine: cause(postedBefore, render),
         otherCurrencyLines: cause(otherCurrency, (u) => renderMoney(u, functional === null ? undefined : currencyMinorUnits(functional))),
+        // Not summed into `explained`: a missing statement's lines that the ledger holds are already
+        // counted as postings without a line, so adding the gap too would count that money twice.
+        // It says why those postings have no line, and how much moved that no imported line carries.
+        statementGaps: cause(gaps, render),
       },
       explained: render(explained),
       unexplained: render(difference - explained),
+    });
+  });
+
+  /**
+   * The statements recorded for one bank account (ADR-0599), newest first, each with how it chains to
+   * the one before it — so a person can pick which statement to compare the ledger against, and see
+   * where the history has a hole before they do. Read as the caller, like every bank route; a
+   * deployment whose manifest declares no `BankStatementBalance` answers an empty list and says so.
+   */
+  const statementList: Handler = guarded(async ({ principal, request }) => {
+    const c = callerOf(principal, request.id);
+    if ("kind" in c) return c;
+    const accountId = request.query["bankAccountId"];
+    if (typeof accountId !== "string" || accountId.length === 0) {
+      return refuse(400, "invalid_request", "bankAccountId is required");
+    }
+    const account = await read(c, "bankAccount", accountId);
+    if (account === null) return refuse(404, "bank_account_unknown", "no bank account with that id is visible to you");
+    const currency = (str(account, "currency") ?? "").toUpperCase();
+    const render = (u: bigint) => renderMoney(u, currencyMinorUnits(currency));
+    const rows = await listAllIfServed(c, "bankStatementBalance", { bank_account_id: accountId }, "the account's statements");
+    const byId = new Map((rows ?? []).map((r) => [String(r["id"]), r] as const));
+    const chain: StatementChainEntry[] = statementChain(
+      (rows ?? []).map(statementLinkOf).filter((st): st is StatementLink => st !== null),
+    );
+    return json(200, {
+      bankAccount: { id: accountId, name: account["name"] ?? null, currency },
+      served: rows !== null,
+      data: [...chain].reverse().map((link) => {
+        const row = byId.get(link.statement.id);
+        return {
+          id: link.statement.id,
+          reference: link.statement.reference,
+          fileFormat: row?.["file_format"] ?? null,
+          openingDate: link.statement.openingDate,
+          openingBalance: link.statement.openingUnits === null ? null : render(link.statement.openingUnits),
+          closingDate: link.statement.closingDate,
+          closingBalance: render(link.statement.closingUnits),
+          linesAddUp: row?.["lines_add_up"] ?? null,
+          continuity: link.continuity,
+          previousStatementId: link.previous?.id ?? null,
+          breakAmount: link.breakUnits === null ? null : render(link.breakUnits),
+          uncoveredDays: link.uncoveredDays,
+          uncoveredFrom: link.uncoveredFrom,
+          uncoveredTo: link.uncoveredTo,
+        };
+      }),
     });
   });
 
@@ -2174,6 +2454,10 @@ export function buildBankStatementRoutes(
     {
       route: route(O.ledgerReconciliation, "GET", ["v1", "bank-statements", "ledger-reconciliation"]),
       handler: ledgerReconciliation,
+    },
+    {
+      route: route(O.statements, "GET", ["v1", "bank-statements", "statements"]),
+      handler: statementList,
     },
     {
       route: route(O.candidates, "GET", [

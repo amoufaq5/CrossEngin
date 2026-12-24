@@ -96,6 +96,12 @@ export interface ListSurfaceReport {
  * Through `listConfigForEntity` — the same function the handler uses — so this reads the set
  * `parseListQuery` will accept rather than a second derivation of it, and through
  * `resolvedClassifiedFields` so a classified **trait** field is in scope.
+ *
+ * The record id is not surveyed, and that is a fact about the stores rather than an omission
+ * (ADR-0599): `id[eq]` and `id[in]` are served on every entity whether or not a view declares the
+ * field, and every store can express them — the document store compares `record_id`, which its
+ * `(tenant_id, entity, record_id)` key indexes, and the typed store its primary key. The id is never
+ * encrypted, so it can never be a gap here.
  */
 export function surveyListSurfaces(manifest: Manifest, storeKind: StoreKind): ListSurfaceReport {
   const gaps: EntitySurfaceGap[] = [];

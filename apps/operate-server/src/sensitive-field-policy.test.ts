@@ -575,7 +575,7 @@ describe("the real packs", () => {
     ).toEqual(["gov_admin", "case_worker"]);
   });
 
-  it("counts 72 sensitive-classified fields across the seven packs", () => {
+  it("counts 73 sensitive-classified fields across the seven packs", () => {
     // A **tripwire on the packs**, not a property of this module: the figure measured for this
     // increment was 24 pii + 17 commercial_sensitive + 4 phi + 1 regulated = 46, and 53 since
     // ADR-0443 (M-26) classified seven more personal fields and moved six `Patient` fields from
@@ -583,11 +583,12 @@ describe("the real packs", () => {
     // `BankStatementLine.counterparty`, and 56 since ADR-0522's `StockMovement.recipient_reference`
     // (the survey counts it once, erp-core's own entity), and 70 since ADR-0564's fourteen recruiting
     // personal fields (candidate, application and interview), and 72 since ADR-0594's
-    // `InventoryOpeningBalance.standard_cost` and `opening_value`. It is what makes
+    // `InventoryOpeningBalance.standard_cost` and `opening_value`, and 73 since ADR-0599's
+    // `pre_revaluation_standard_cost`. It is what makes
     // the read/write asymmetry's scale concrete. If a pack gains or loses a classified field this
     // number moves, and whoever moved it should see this test and re-read the survey it feeds.
     const total = SEVEN_PACKS.reduce((n, m) => n + survey({ manifest: m }).totalSensitive, 0);
-    expect(total).toBe(72);
+    expect(total).toBe(73);
   });
 
   it("counts no uncreatable field across the seven packs, where there were 12", () => {

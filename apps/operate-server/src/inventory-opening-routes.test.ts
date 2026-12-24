@@ -104,6 +104,31 @@ describe("opening stock routes (ADR-0594)", () => {
     });
   });
 
+  it("posts a revalued item's opening stock at the cost the poster names, and offers no value for it (ADR-0599)", async () => {
+    const h = await harness();
+    const a = await h.level("SKU-R", "10.0000", "5");
+    expect((await send(h.server, "PATCH", `/v1/items/${a.itemId}`, "key-admin", { standard_cost: "12.0000" })).status).toBe(200);
+    const plan = await send(h.server, "GET", "/v1/inventory/opening-balances/plan", "key-admin");
+    const rows = plan.json["data"] as Record<string, unknown>[];
+    expect(rows).toEqual([expect.objectContaining({ itemId: a.itemId, status: "revalued", standardCost: "12.0000", openingValue: null })]);
+    const bare = await send(h.server, "POST", "/v1/inventory/opening-balances/post", "key-admin", {
+      pairs: [{ itemId: a.itemId, warehouseId: a.warehouseId }],
+    });
+    expect(bare.json["refused"]).toEqual([expect.objectContaining({ error: "inventory_opening_item_revalued" })]);
+    expect(
+      (await send(h.server, "POST", "/v1/inventory/opening-balances/post", "key-admin", {
+        pairs: [{ itemId: a.itemId, warehouseId: a.warehouseId, preRevaluationStandardCost: "10.12345" }],
+      })).status,
+    ).toBe(400);
+    const named = await send(h.server, "POST", "/v1/inventory/opening-balances/post", "key-admin", {
+      pairs: [{ itemId: a.itemId, warehouseId: a.warehouseId, preRevaluationStandardCost: "10.0000" }],
+    });
+    expect(named.status).toBe(200);
+    expect(named.json["posted"]).toEqual([
+      expect.objectContaining({ itemId: a.itemId, standardCost: "10.0000", openingQuantity: "5.000", openingValue: "50.000" }),
+    ]);
+  });
+
   it("refuses by name when the opening balance equity account is not set", async () => {
     const h = await harness({ inventoryAccountCode: "1200" });
     const a = await h.level("SKU-A", "10.0000", "100");

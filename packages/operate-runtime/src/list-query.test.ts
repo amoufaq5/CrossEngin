@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   DEFAULT_PAGE_SIZE,
+  ID_FILTER_OPS,
   MAX_PAGE_SIZE,
   listConfigForEntity,
   parseFields,
@@ -282,6 +283,51 @@ describe("parseListQuery", () => {
         expect(r.query.filters?.[0]?.op, op).toBe(op);
       }
     });
+  });
+});
+
+describe("parseListQuery — the record's own id (ADR-0599)", () => {
+  const config: ListConfig = {
+    defaultLimit: 25,
+    maxLimit: 100,
+    defaultSort: [],
+    sortableFields: [],
+    filterableFields: ["name"],
+    searchableFields: [],
+    fields: ["id", "name"],
+  };
+
+  it("serves `id` and `id[in]` on an entity whose view does not declare the column", () => {
+    expect(parseListQuery({ id: "rec_1" }, config).query.filters).toEqual([{ field: "id", op: "eq", value: "rec_1" }]);
+    expect(parseListQuery({ "id[eq]": "rec_1" }, config).query.filters).toEqual([{ field: "id", op: "eq", value: "rec_1" }]);
+    const r = parseListQuery({ "id[in]": "rec_1, rec_2,,rec_3" }, config);
+    expect(r.unserved).toEqual([]);
+    expect(r.query.filters).toEqual([{ field: "id", op: "in", value: ["rec_1", "rec_2", "rec_3"] }]);
+    expect(parseListQuery({ "id[in]": ["rec_1", "rec_2"] }, config).query.filters).toEqual([
+      { field: "id", op: "in", value: ["rec_1", "rec_2"] },
+    ]);
+  });
+
+  it("refuses every other operator on `id` by name, naming the two it serves", () => {
+    for (const op of FILTER_OPS.filter((o) => !(ID_FILTER_OPS as readonly string[]).includes(o))) {
+      const r = parseListQuery({ [`id[${op}]`]: "rec_1" }, config);
+      expect(r.unserved, op).toEqual([
+        { surface: "filter", reason: "operator_not_served", field: "id", servedOperators: ["eq", "in"] },
+      ]);
+      expect(r.query.filters, op).toEqual([]);
+    }
+    expect(parseListQuery({ "id[regex]": "x" }, config).unserved).toHaveLength(1);
+  });
+
+  it("treats an empty `id[in]` as nothing supplied, as on every other field", () => {
+    expect(parseListQuery({ "id[in]": "" }, config)).toEqual(parseListQuery({}, config));
+  });
+
+  it("leaves a view that declares `id` filterable with every operator, as before", () => {
+    const declared = { ...config, filterableFields: ["id", "name"] };
+    const r = parseListQuery({ "id[gt]": "rec_1" }, declared);
+    expect(r.unserved).toEqual([]);
+    expect(r.query.filters).toEqual([{ field: "id", op: "gt", value: "rec_1" }]);
   });
 });
 

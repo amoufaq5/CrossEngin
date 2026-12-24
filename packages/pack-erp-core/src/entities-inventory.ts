@@ -196,6 +196,14 @@ export const INVENTORY_OPENING_BALANCE_ENTITY: Entity = {
       type: { kind: "decimal", precision: 14, scale: 4, min: 0 },
       classification: "commercial_sensitive",
     },
+    // Supplied by the administrator for an item revalued since inventory posting began (ADR-0599):
+    // the standard cost it carried before its first revaluation, which the opening value is posted
+    // at. Refused for an item never revalued, whose opening stock is valued at its current standard.
+    {
+      name: "pre_revaluation_standard_cost",
+      type: { kind: "decimal", precision: 14, scale: 4, min: 0 },
+      classification: "commercial_sensitive",
+    },
     {
       name: "opening_value",
       type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 },

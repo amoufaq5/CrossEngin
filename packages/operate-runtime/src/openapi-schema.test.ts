@@ -241,9 +241,10 @@ describe("entitySchemas over the real erp-core pack", () => {
     // `Invoice.preceding_invoice_id`; 558 and 794 since ADR-0565's Activity and Lead conversion links
     // (+15 own, +19 resolved) and ADR-0564's recruiting entities (+59, +75); 560 and 796 since
     // ADR-0573's `Interview.location` and `Interview.meeting_link`; 576 and 820 since ADR-0594's
-    // BankStatementBalance (nine own) and InventoryOpeningBalance (seven own), each with four auditable fields.
-    expect(own).toBe(576);
-    expect(resolved).toBe(820);
+    // BankStatementBalance (nine own) and InventoryOpeningBalance (seven own), each with four auditable
+    // fields; 577 and 821 since ADR-0599's `InventoryOpeningBalance.pre_revaluation_standard_cost`.
+    expect(own).toBe(577);
+    expect(resolved).toBe(821);
     // One `id` added per entity, and nothing dropped.
     expect(props).toBe(resolved + entities.length);
   });

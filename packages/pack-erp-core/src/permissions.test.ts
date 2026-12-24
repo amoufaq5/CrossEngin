@@ -158,8 +158,9 @@ describe("sensitive-classified field grants", () => {
     // Vacuity guard: every assertion below iterates this set, so an empty or shrunken census
     // would make them all pass having checked nothing.
     // 31 before ADR-0564; recruiting adds 7 on Candidate, 6 on JobApplication and Interview.notes;
-    // ADR-0594 adds InventoryOpeningBalance's standard cost and value.
-    expect(SENSITIVE.length).toBe(47);
+    // ADR-0594 adds InventoryOpeningBalance's standard cost and value, ADR-0599 its
+    // pre-revaluation standard cost.
+    expect(SENSITIVE.length).toBe(48);
     expect(SENSITIVE.filter((s) => s.required).map((s) => `${s.entity}.${s.field}`).sort()).toEqual([
       "Account.billing_email",
       "Candidate.family_name",

@@ -1,5 +1,5 @@
 import type { JsonSchema } from "./openapi-schema.js";
-import { RESERVED_LIST_PARAMS, type ListConfig } from "./list-query.js";
+import { ID_FILTER_OPS, RESERVED_LIST_PARAMS, type ListConfig } from "./list-query.js";
 import { FILTER_OPS, type FilterOp } from "./store.js";
 import { listValueTypeFor } from "./list-value-types.js";
 
@@ -178,6 +178,29 @@ export const listQueryParameters = (
       });
     }
   }
+  // The record's own id (ADR-0599): served on every entity with `eq` and `in` only, unless a view
+  // declares `id` as a filterable column, which the loop above has already described with every
+  // operator — so it is emitted here only when it was not, and never twice under one `(name, in)`.
+  if (!config.filterableFields.includes("id")) {
+    out.push({
+      name: "id",
+      in: "query",
+      required: false,
+      description: "Filter: the record's `id` equal to this value.",
+      schema: { type: "string" },
+    });
+    for (const op of ID_FILTER_OPS) {
+      out.push({
+        name: `id[${op}]`,
+        in: "query",
+        required: false,
+        description:
+          `Filter: the record's \`id\` ${FILTER_OP_PROSE[op]} this value. Only \`eq\` and \`in\` are ` +
+          "served on `id`; any other operator is refused with 400 `filter_operator_not_served`.",
+        schema: { type: "string" },
+      });
+    }
+  }
   return out;
 };
 
@@ -211,7 +234,7 @@ export const LIST_PARAMETER_COMPLEMENT_NOTE =
   "entity does not declare as a field is ignored, as on any HTTP surface. A name that IS one of " +
   "this entity's fields but is not filterable is refused with 400 `filter_not_served`. A " +
   "filterable field with an operator outside the eight listed is refused with 400 " +
-  "`filter_operator_not_served`. And `q` — which this operation omits exactly when the entity " +
+  "`filter_operator_not_served`, as is `id` with any operator but `eq` and `in`. And `q` — which this operation omits exactly when the entity " +
   "declares no searchable field, so it is NOT covered by the first rule, `q` not being a field — " +
   "is refused with 400 `search_not_served`. All three refusals exist because dropping the " +
   "predicate would widen the answer to rows the caller asked to exclude. An unsortable `?sort` is " +

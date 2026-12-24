@@ -1251,3 +1251,189 @@ describe("a bank account's ledger balance against its statement (ADR-0594)", () 
     ).toMatchObject({ status: 422, json: { error: "bank_statement_currency_mismatch" } });
   });
 });
+
+describe("statement history, sources and picking a statement (ADR-0599)", () => {
+  class CountingStore extends InMemoryEntityStore {
+    entryReads = 0;
+    override async get(tenantId: string, entity: string, id: string) {
+      if (entity === "JournalEntry") this.entryReads += 1;
+      return super.get(tenantId, entity, id);
+    }
+  }
+
+  async function bank(store: InMemoryEntityStore = new InMemoryEntityStore()) {
+    const h = await harness(store);
+    const ledger = await send(h.server, "POST", "/v1/ledger-accounts", "key-admin", { account_code: "1010", name: "Main EUR", account_type: "asset" });
+    const bankAcct = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", {
+      name: "Main EUR",
+      currency: "EUR",
+      ledger_account_id: ledger.json["id"],
+    });
+    expect(bankAcct.status).toBe(201);
+    return { ...h, ledgerId: String(ledger.json["id"]), bankId: String(bankAcct.json["id"]) };
+  }
+  const statement = (
+    h: Awaited<ReturnType<typeof bank>>,
+    ref: string,
+    openingDate: string,
+    opening: string,
+    closingDate: string,
+    closing: string,
+  ) =>
+    h.seed("BankStatementBalance", {
+      bank_account_id: h.bankId,
+      statement_reference: ref,
+      file_format: "camt053",
+      opening_date: openingDate,
+      opening_balance: opening,
+      closing_date: closingDate,
+      closing_balance: closing,
+      currency: "EUR",
+    });
+  const posting = async (
+    h: Awaited<ReturnType<typeof bank>>,
+    number: string,
+    date: string,
+    debit: string,
+    source = "manual",
+    ledgerId = h.ledgerId,
+  ) => {
+    const entry = await h.seed("JournalEntry", { entry_number: number, entry_date: date, state: "posted", source });
+    await h.seed("JournalLine", { journal_entry_id: entry["id"], ledger_account_id: ledgerId, debit, credit: "0.000", currency: "EUR" });
+    return entry;
+  };
+  const get = (h: { server: OperateHttpServer }, query: string) =>
+    send(h.server, "GET", `/v1/bank-statements/ledger-reconciliation?${query}`, "key-admin");
+
+  it("lists an account's statements newest first, each with how it follows on from the one before", async () => {
+    const h = await bank();
+    const a = await statement(h, "S-1", "2026-12-01", "0.00", "2026-12-03", "100.00");
+    const b = await statement(h, "S-2", "2026-12-03", "100.00", "2026-12-05", "150.00");
+    const c = await statement(h, "S-3", "2026-12-08", "175.00", "2026-12-09", "180.00");
+    const list = await send(h.server, "GET", `/v1/bank-statements/statements?bankAccountId=${h.bankId}`, "key-admin");
+    expect(list.status).toBe(200);
+    expect(list.json["served"]).toBe(true);
+    expect((list.json["data"] as Record<string, unknown>[]).map((r) => [r["id"], r["continuity"], r["breakAmount"], r["uncoveredDays"]])).toEqual([
+      [c["id"], "balance_break", "25.00", 2],
+      [b["id"], "continuous", null, 0],
+      [a["id"], "first", null, 0],
+    ]);
+    expect(await send(h.server, "GET", "/v1/bank-statements/statements", "key-admin")).toMatchObject({
+      status: 400,
+      json: { error: "invalid_request" },
+    });
+    expect(
+      await send(h.server, "GET", "/v1/bank-statements/statements?bankAccountId=00000000-0000-4000-8000-00000000dead", "key-admin"),
+    ).toMatchObject({ status: 404, json: { error: "bank_account_unknown" } });
+  });
+
+  it("compares against a picked statement, and refuses one that is not this account's or two ways of naming one", async () => {
+    const h = await bank();
+    const older = await statement(h, "S-1", "2026-12-01", "0.00", "2026-12-03", "100.00");
+    await statement(h, "S-2", "2026-12-03", "100.00", "2026-12-05", "150.00");
+    const latest = await get(h, `bankAccountId=${h.bankId}`);
+    expect(latest.json).toMatchObject({ statement: { reference: "S-2" }, statementBalance: "150.00" });
+    const picked = await get(h, `bankAccountId=${h.bankId}&statementId=${String(older["id"])}`);
+    expect(picked.json).toMatchObject({ statement: { reference: "S-1" }, statementBalance: "100.00", asOf: "2026-12-03" });
+    expect(await get(h, `bankAccountId=${h.bankId}&statementId=nope`)).toMatchObject({
+      status: 404,
+      json: { error: "bank_statement_unknown" },
+    });
+    expect(await get(h, `bankAccountId=${h.bankId}&statementId=${String(older["id"])}&asOf=2026-12-05`)).toMatchObject({
+      status: 400,
+      json: { error: "invalid_request" },
+    });
+  });
+
+  it("names a break in the statement history as a cause, without adding it to what is explained", async () => {
+    const h = await bank();
+    await statement(h, "S-1", "2026-12-01", "0.00", "2026-12-03", "100.00");
+    // The statement for 4–9 December was never imported: the next one opens at 175, not 100.
+    await statement(h, "S-3", "2026-12-10", "175.00", "2026-12-11", "180.00");
+    await posting(h, "JE-1", "2026-12-02", "100.000");
+    await posting(h, "JE-2", "2026-12-06", "75.000");
+    await posting(h, "JE-3", "2026-12-11", "5.000");
+    const r = await get(h, `bankAccountId=${h.bankId}`);
+    expect(r.json).toMatchObject({ status: "agrees", difference: "0.00" });
+    const gaps = (r.json["causes"] as Record<string, Record<string, unknown>>)["statementGaps"];
+    expect(gaps).toMatchObject({
+      count: 1,
+      total: "75.00",
+      items: [
+        expect.objectContaining({
+          kind: "balance_break",
+          previousReference: "S-1",
+          reference: "S-3",
+          uncoveredFrom: "2026-12-04",
+          uncoveredTo: "2026-12-09",
+          postingsWithoutLineInGap: 1,
+          postingsWithoutLineInGapTotal: "-75.00",
+        }),
+      ],
+    });
+  });
+
+  it("reports a date gap only when something in the ledger is dated inside it", async () => {
+    const h = await bank();
+    await statement(h, "FRI", "2026-12-04", "0.00", "2026-12-04", "10.00");
+    await statement(h, "MON", "2026-12-07", "10.00", "2026-12-07", "10.00");
+    await posting(h, "JE-1", "2026-12-04", "10.000");
+    const weekend = await get(h, `bankAccountId=${h.bankId}`);
+    expect((weekend.json["causes"] as Record<string, Record<string, unknown>>)["statementGaps"]).toMatchObject({ count: 0 });
+    await posting(h, "JE-SAT", "2026-12-05", "3.000");
+    const r = await get(h, `bankAccountId=${h.bankId}`);
+    expect((r.json["causes"] as Record<string, Record<string, unknown>>)["statementGaps"]).toMatchObject({
+      count: 1,
+      items: [expect.objectContaining({ kind: "date_gap", uncoveredDays: 2, postingsWithoutLineInGap: 1 })],
+    });
+  });
+
+  it("groups postings with no line by where they came from, naming another bank account on the same ledger account", async () => {
+    const h = await bank();
+    await statement(h, "S-1", "2026-12-01", "0.00", "2026-12-10", "0.00");
+    const other = await send(h.server, "POST", "/v1/bank-accounts", "key-admin", {
+      name: "Second EUR",
+      currency: "EUR",
+      ledger_account_id: h.ledgerId,
+    });
+    const otherLine = await h.seed("BankStatementLine", {
+      bank_account_id: other.json["id"],
+      external_id: "X-1",
+      booking_date: "2026-12-05",
+      amount: "40.00",
+      currency: "EUR",
+    });
+    await h.seed("Payment", {
+      payment_number: "PAY-9",
+      direction: "inbound",
+      amount: "40.00",
+      currency: "EUR",
+      state: "completed",
+      bank_statement_line_id: otherLine["id"],
+    });
+    await posting(h, "PAY-9-SETTLE", "2026-12-05", "40.000", "payment");
+    await posting(h, "PAY-10-SETTLE", "2026-12-06", "15.000", "payment");
+    await posting(h, "JE-HAND", "2026-12-07", "2.000");
+    await posting(h, "DEP-1", "2026-12-08", "1.000", "depreciation");
+    const r = await get(h, `bankAccountId=${h.bankId}`);
+    const without = (r.json["causes"] as Record<string, Record<string, unknown>>)["ledgerWithoutLine"]!;
+    expect(without["count"]).toBe(4);
+    expect(without["bySource"]).toEqual([
+      { group: "other_bank_account", bankAccountId: other.json["id"], bankAccountName: "Second EUR", total: "-40.00", count: 1 },
+      { group: "payment_without_line", bankAccountId: null, bankAccountName: null, total: "-15.00", count: 1 },
+      { group: "manual_journal", bankAccountId: null, bankAccountName: null, total: "-2.00", count: 1 },
+      { group: "depreciation", bankAccountId: null, bankAccountName: null, total: "-1.00", count: 1 },
+    ]);
+  });
+
+  it("reads the journal entries in batches by id rather than one at a time", async () => {
+    const store = new CountingStore();
+    const h = await bank(store);
+    await statement(h, "S-1", "2026-12-01", "0.00", "2026-12-10", "250.00");
+    for (let i = 0; i < 250; i++) await posting(h, `JE-${i.toString()}`, "2026-12-05", "1.000");
+    store.entryReads = 0;
+    const r = await get(h, `bankAccountId=${h.bankId}`);
+    expect(r.json).toMatchObject({ status: "agrees", ledgerBalance: "250.00" });
+    expect(store.entryReads).toBe(0);
+  });
+});

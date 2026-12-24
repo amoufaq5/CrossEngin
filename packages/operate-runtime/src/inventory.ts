@@ -1429,6 +1429,12 @@ export const INVENTORY_OPENING_STAMPED_FIELDS = [
   "journal_entry_id",
 ] as const;
 
+/**
+ * The field an administrator names the standard cost an item carried before its first revaluation
+ * in (ADR-0599): client-supplied, read only when the item has been revalued, and refused otherwise.
+ */
+export const INVENTORY_OPENING_PRE_REVALUATION_COST_FIELD = "pre_revaluation_standard_cost";
+
 /** Most movements of one item in one warehouse read to find what the movement ledger explains. */
 export const INVENTORY_OPENING_MOVEMENT_CEILING = 200_000;
 
@@ -1605,21 +1611,60 @@ export function inventoryOpeningBalanceEffect(config: InventoryConfig = {}): Wri
     if (!item.stocked) {
       throw openingRefusal(422, "inventory_opening_item_not_stocked", "this item carries no stock, so it has no opening value");
     }
-    if (item.std === null || item.std === 0n) {
+    const suppliedRaw = input.after[INVENTORY_OPENING_PRE_REVALUATION_COST_FIELD];
+    const supplied = suppliedRaw === undefined || suppliedRaw === null ? null : toUnits(suppliedRaw, STD_SCALE);
+    if (suppliedRaw !== undefined && suppliedRaw !== null && (supplied === null || supplied < 0n)) {
       throw openingRefusal(
         422,
-        "inventory_opening_standard_cost_unset",
-        "this item has no standard cost, so its stock cannot be valued; set the item's standard_cost first",
+        "inventory_opening_cost_basis_invalid",
+        `${INVENTORY_OPENING_PRE_REVALUATION_COST_FIELD} is a non-negative cost with at most four decimal places`,
       );
     }
-    if (await itemHasRevaluation(input, itemId)) {
-      throw openingRefusal(
-        409,
-        "inventory_opening_item_revalued",
-        "this item's standard cost has changed since inventory posting began, and the revaluation already valued " +
-          "some or all of the stock that was there before; post its opening value by journal entry at the standard " +
-          "cost the item carried before its first revaluation",
-      );
+    const revalued = await itemHasRevaluation(input, itemId);
+    // The cost the opening stock is valued at (ADR-0599). A revaluation multiplies the change in
+    // standard cost by everything on hand — the stock that predates inventory posting included — so
+    // that stock's value is the cost it carried before the first revaluation plus what each
+    // revaluation since already posted. Valuing it at today's standard would count the revaluations
+    // twice; valuing it at the cost before the first one counts them once. That cost is in no record
+    // the server can read (a revaluation posts the difference, not the figures), so the
+    // administrator names it, and only where it is the right basis.
+    let basis: bigint;
+    if (revalued) {
+      if (supplied === null) {
+        throw openingRefusal(
+          409,
+          "inventory_opening_item_revalued",
+          "this item's standard cost has changed since inventory posting began, and the revaluation already valued " +
+            "some or all of the stock that was there before; name the standard cost the item carried before its " +
+            `first revaluation in ${INVENTORY_OPENING_PRE_REVALUATION_COST_FIELD}, and the opening value is posted at it`,
+        );
+      }
+      if (supplied === 0n) {
+        throw openingRefusal(
+          422,
+          "inventory_opening_nothing_to_value",
+          "at a cost of zero before the first revaluation, that revaluation already valued this stock at the item's " +
+            "first standard cost, so there is no opening value left to post",
+        );
+      }
+      basis = supplied;
+    } else {
+      if (supplied !== null) {
+        throw openingRefusal(
+          422,
+          "inventory_opening_cost_basis_not_applicable",
+          "this item's standard cost has never been revalued, so its opening stock is valued at its current standard " +
+            `cost; drop ${INVENTORY_OPENING_PRE_REVALUATION_COST_FIELD}, which would value it at a cost no posting since uses`,
+        );
+      }
+      if (item.std === null || item.std === 0n) {
+        throw openingRefusal(
+          422,
+          "inventory_opening_standard_cost_unset",
+          "this item has no standard cost, so its stock cannot be valued; set the item's standard_cost first",
+        );
+      }
+      basis = item.std;
     }
     const movements = await drainAll(
       input,
@@ -1641,7 +1686,7 @@ export function inventoryOpeningBalanceEffect(config: InventoryConfig = {}): Wri
           "inventory posting",
       );
     }
-    const value = openingStockValue(item.std, quantity, item.currency);
+    const value = openingStockValue(basis, quantity, item.currency);
     if (value === 0n) {
       throw openingRefusal(
         422,
@@ -1679,14 +1724,16 @@ export function inventoryOpeningBalanceEffect(config: InventoryConfig = {}): Wri
       input,
       config,
       inventoryOpeningEntryNumber(input.id),
-      "Opening stock value at standard cost",
+      revalued
+        ? "Opening stock value at the standard cost before the first revaluation"
+        : "Opening stock value at standard cost",
       pair(inventory, equity, value, item.currency, ["Opening stock — inventory", "Opening stock — opening balance equity"]),
       nowIso,
       actor,
     );
     await input.store.update(input.tenantId, INVENTORY_OPENING_ENTITY, input.id, {
       opening_quantity: renderUnits(quantity, QTY_SCALE),
-      standard_cost: renderUnits(item.std, STD_SCALE),
+      standard_cost: renderUnits(basis, STD_SCALE),
       opening_value: renderUnits(value, MONEY_SCALE),
       currency: item.currency,
       journal_entry_id: entryId,

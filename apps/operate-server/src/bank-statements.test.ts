@@ -220,4 +220,35 @@ describe("statement balances (ADR-0594)", () => {
   it("states no balance for a CSV export", () => {
     expect(parseBankCsv("Date,Description,Amount\n2026-12-10,Acme,1.00\n").balances).toEqual([]);
   });
+
+  // ADR-0599: a bank that states only the previous statement's booked closing as each statement's
+  // opening (`PRCD`), dated on the previous statement's closing date, never `OPBD`.
+  const prcdOnly = (opening: string, openingDate: string, closing: string) =>
+    CAMT.replace(
+      "<Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct>",
+      `<Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct>
+      <Bal><Tp><CdOrPrtry><Cd>PRCD</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">${opening}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>${openingDate}</Dt></Dt></Bal>
+      <Bal><Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">${closing}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-12-12</Dt></Dt></Bal>`,
+    );
+
+  it("reads a statement that states only PRCD as its opening, on the previous statement's closing date", () => {
+    expect(parseCamt053(prcdOnly("1000.00", "2026-12-08", "2169.50")).balances).toEqual([
+      expect.objectContaining({
+        openingDate: "2026-12-08",
+        openingBalance: "1000.00",
+        closingDate: "2026-12-12",
+        closingBalance: "2169.50",
+        addsUp: true,
+      }),
+    ]);
+  });
+
+  it("prefers OPBD to PRCD when a statement states both", () => {
+    const both = prcdOnly("999.00", "2026-12-08", "2169.50").replace(
+      "<Bal><Tp><CdOrPrtry><Cd>CLBD</Cd>",
+      `<Bal><Tp><CdOrPrtry><Cd>OPBD</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">1000.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-12-09</Dt></Dt></Bal>
+      <Bal><Tp><CdOrPrtry><Cd>CLBD</Cd>`,
+    );
+    expect(parseCamt053(both).balances[0]).toMatchObject({ openingDate: "2026-12-09", openingBalance: "1000.00", addsUp: true });
+  });
 });

@@ -251,7 +251,10 @@ export function buildInventoryOpeningRoutes(
         movementsNet: renderUnits(onHand - quantity, QTY_SCALE),
         openingQuantity: renderUnits(quantity, QTY_SCALE),
         standardCost: std === null ? null : renderUnits(std, STANDARD_COST_SCALE),
-        openingValue: value === null ? null : renderMoney(value, currencyMinorUnits(currency)),
+        // A revalued pair is posted at the cost its poster names (ADR-0599), so the value at today's
+        // standard is not what would be posted and is not offered as if it were.
+        openingValue:
+          value === null || status === "revalued" ? null : renderMoney(value, currencyMinorUnits(currency)),
         currency,
         status,
         openingBalanceId: existingId,
@@ -285,7 +288,20 @@ export function buildInventoryOpeningRoutes(
   const PostBody = z
     .object({
       pairs: z
-        .array(z.object({ itemId: z.string().min(1).max(64), warehouseId: z.string().min(1).max(64) }).strict())
+        .array(
+          z
+            .object({
+              itemId: z.string().min(1).max(64),
+              warehouseId: z.string().min(1).max(64),
+              // The standard cost the item carried before its first revaluation (ADR-0599), for a
+              // pair the plan reports `revalued`; refused by the effect on an item never revalued.
+              preRevaluationStandardCost: z
+                .string()
+                .regex(/^\d{1,10}(\.\d{1,4})?$/, "preRevaluationStandardCost is a cost with at most four decimal places")
+                .optional(),
+            })
+            .strict(),
+        )
         .min(1)
         .max(INVENTORY_OPENING_LEVEL_CEILING)
         .optional(),
@@ -304,20 +320,22 @@ export function buildInventoryOpeningRoutes(
     if (!body.success) return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
     const rows = await planFor(c);
     const named = body.data.pairs;
-    const targets =
+    const targets: { readonly itemId: string; readonly warehouseId: string; readonly cost?: string }[] =
       named === undefined
         ? rows.filter((r) => r.status === "ready")
-        : named.map(
-            (p) =>
-              rows.find((r) => r.itemId === p.itemId && r.warehouseId === p.warehouseId) ?? {
-                itemId: p.itemId,
-                warehouseId: p.warehouseId,
-              },
-          );
+        : named.map((p) => ({
+            itemId: p.itemId,
+            warehouseId: p.warehouseId,
+            ...(p.preRevaluationStandardCost !== undefined ? { cost: p.preRevaluationStandardCost } : {}),
+          }));
     const postedRows: Rec[] = [];
     const refused: { itemId: string; warehouseId: string; error: string; detail: string | null }[] = [];
     for (const t of targets) {
-      const out = await call(c, "inventoryOpeningBalance.create", {}, { item_id: t.itemId, warehouse_id: t.warehouseId });
+      const out = await call(c, "inventoryOpeningBalance.create", {}, {
+        item_id: t.itemId,
+        warehouse_id: t.warehouseId,
+        ...(t.cost !== undefined ? { pre_revaluation_standard_cost: t.cost } : {}),
+      });
       const r = refusalOf(out);
       if (r !== null) {
         // The caller may not post at all: the same answer for every pair, so it is answered once.
@@ -332,6 +350,7 @@ export function buildInventoryOpeningRoutes(
         itemId: t.itemId,
         warehouseId: t.warehouseId,
         openingQuantity: written?.["opening_quantity"] ?? null,
+        standardCost: written?.["standard_cost"] ?? null,
         openingValue: written?.["opening_value"] ?? null,
         currency: written?.["currency"] ?? null,
         journalEntryId: written?.["journal_entry_id"] ?? null,

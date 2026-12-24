@@ -93,8 +93,19 @@ export const LEDGER_CAUSE_KEYS = [
   "postedAfterStatementDate",
   "postedBeforeStatementLine",
   "otherCurrencyLines",
+  "statementGaps",
 ] as const;
 export type LedgerCauseKey = (typeof LEDGER_CAUSE_KEYS)[number];
+
+/** Where a posting with no statement line came from, summed per source (ADR-0599). */
+export interface LedgerWithoutLineGroup {
+  /** `other_bank_account`, `payment_without_line`, `manual_journal`, or the entry's own source. */
+  readonly group: string;
+  readonly bankAccountId: string | null;
+  readonly bankAccountName: string | null;
+  readonly total: string;
+  readonly count: number;
+}
 
 /** A bank account's ledger balance against the closing balance of its latest statement. */
 export interface LedgerReconciliation {
@@ -114,13 +125,52 @@ export interface LedgerReconciliation {
   readonly difference?: string;
   readonly explained?: string;
   readonly unexplained?: string;
-  readonly causes?: Readonly<Record<LedgerCauseKey, LedgerCause>>;
+  readonly causes?: Readonly<Record<Exclude<LedgerCauseKey, "ledgerWithoutLine">, LedgerCause>> & {
+    readonly ledgerWithoutLine: LedgerCause & { readonly bySource?: readonly LedgerWithoutLineGroup[] };
+  };
 }
 
-/** Compares the account's ledger balance with its latest statement on or before `asOf` (today if unset). */
-export function ledgerReconciliation(bankAccountId: string, asOf?: string): Promise<LedgerReconciliation> {
-  const q = new URLSearchParams({ bankAccountId, ...(asOf === undefined || asOf === "" ? {} : { asOf }) });
+/**
+ * Compares the account's ledger balance with a statement: the one named by `statementId`, or the
+ * latest on or before `asOf` (today if neither is given). The server refuses both at once.
+ */
+export function ledgerReconciliation(
+  bankAccountId: string,
+  pick: { readonly asOf?: string; readonly statementId?: string } = {},
+): Promise<LedgerReconciliation> {
+  const q = new URLSearchParams({ bankAccountId });
+  if (pick.statementId !== undefined && pick.statementId !== "") q.set("statementId", pick.statementId);
+  else if (pick.asOf !== undefined && pick.asOf !== "") q.set("asOf", pick.asOf);
   return call("GET", `/api/v1/bank-statements/ledger-reconciliation?${q.toString()}`);
+}
+
+/** How a recorded statement chains to the one before it (ADR-0599). */
+export type StatementContinuity = "first" | "continuous" | "balance_break" | "date_gap" | "opening_unstated";
+
+/** One recorded statement of a bank account, newest first. */
+export interface RecordedStatement {
+  readonly id: string;
+  readonly reference: string | null;
+  readonly fileFormat: string | null;
+  readonly openingDate: string | null;
+  readonly openingBalance: string | null;
+  readonly closingDate: string;
+  readonly closingBalance: string;
+  readonly linesAddUp: boolean | null;
+  readonly continuity: StatementContinuity;
+  readonly previousStatementId: string | null;
+  readonly breakAmount: string | null;
+  readonly uncoveredDays: number;
+  readonly uncoveredFrom: string | null;
+  readonly uncoveredTo: string | null;
+}
+
+/** The account's recorded statements, newest first, for picking which one to compare against. */
+export function recordedStatements(
+  bankAccountId: string,
+): Promise<{ readonly served: boolean; readonly data: readonly RecordedStatement[] }> {
+  const q = new URLSearchParams({ bankAccountId });
+  return call("GET", `/api/v1/bank-statements/statements?${q.toString()}`);
 }
 
 export interface MatchCandidate {

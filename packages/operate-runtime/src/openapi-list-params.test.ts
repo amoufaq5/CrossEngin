@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { buildAssociationListHandler, manifestAssociationRoutes } from "./association.js";
 import {
   DEFAULT_PAGE_SIZE,
+  ID_FILTER_OPS,
   MAX_PAGE_SIZE,
   RESERVED_LIST_PARAMS,
   listConfigForEntity,
@@ -73,8 +74,12 @@ function addressed(name: string): { readonly field: string; readonly op: string 
 const filterParams = (params: readonly ParameterDoc[], config: ListConfig): readonly ParameterDoc[] =>
   params.filter((p) => config.filterableFields.includes(addressed(p.name).field));
 
+// The record's own `id` filter (ADR-0599) is a filter on every entity, not a fixed parameter.
 const fixedParams = (params: readonly ParameterDoc[], config: ListConfig): readonly ParameterDoc[] =>
-  params.filter((p) => !config.filterableFields.includes(addressed(p.name).field));
+  params.filter((p) => {
+    const field = addressed(p.name).field;
+    return !config.filterableFields.includes(field) && field !== "id";
+  });
 
 /** A representative value for a fixed parameter — `?q=` must be non-blank to be read at all. */
 const probeValue = (name: string): string => (name === "q" ? "term" : "x");
@@ -111,8 +116,9 @@ describe("listQueryParameters — every emitted parameter is one the parser serv
     // and 2,006 until ADR-0539's `Invoice.debit_note_of` (indexed, so filterable) added nine,
     // and 2,015 until ADR-0556's `Invoice.preceding_invoice_id` (indexed too) added nine more.
     // 2024 over 54 entities until ADR-0565's Activity and Lead conversion links and ADR-0564's
-    // recruiting four; 2,403 over 59 until ADR-0594's BankStatementBalance and InventoryOpeningBalance.
-    expect(examined).toBe(2447);
+    // recruiting four; 2,403 over 59 until ADR-0594's BankStatementBalance and InventoryOpeningBalance;
+    // 2,447 until ADR-0599 described `id`, `id[eq]` and `id[in]` on every one of the 61.
+    expect(examined).toBe(2630);
     expect(CONFIGS.length).toBe(61);
   });
 
@@ -188,10 +194,13 @@ describe("listQueryParameters — the complement is omitted and refused, not omi
   const names = new Set(listQueryParameters(config).map((p) => p.name));
 
   it("omits a declared field this entity declines to filter, and the parser refuses it", () => {
-    const declined = config.fields.filter((f) => !config.filterableFields.includes(f));
-    // Measured: 15 of `Invoice`'s 22 declared fields are not filterable, `id` among them.
+    // `id` is filtered on every entity since ADR-0599 (with `eq` and `in` only), so it is not
+    // among the declined.
+    const declined = config.fields.filter((f) => !config.filterableFields.includes(f) && f !== "id");
     expect(declined.length).toBeGreaterThan(5);
-    expect(declined).toContain("id");
+    expect(names.has("id")).toBe(true);
+    expect(names.has("id[in]")).toBe(true);
+    expect(names.has("id[gt]")).toBe(false);
     for (const field of declined) {
       expect(names.has(field)).toBe(false);
       for (const op of FILTER_OPS) expect(names.has(`${field}[${op}]`)).toBe(false);
@@ -349,8 +358,11 @@ describe("a filterable field gets the bare form plus one parameter per served op
       expect(filterParams(params, config).length, entity).toBe(
         config.filterableFields.length * perField,
       );
+      // Plus the record's own id (ADR-0599): the bare form and one per `ID_FILTER_OPS` member.
+      const idParams = params.filter((p) => addressed(p.name).field === "id").map((p) => p.name);
+      expect(idParams, entity).toEqual(["id", ...ID_FILTER_OPS.map((op) => `id[${op}]`)]);
       expect(params.length, entity).toBe(
-        fixedParams(params, config).length + config.filterableFields.length * perField,
+        fixedParams(params, config).length + config.filterableFields.length * perField + idParams.length,
       );
     }
   });
@@ -622,7 +634,17 @@ describe("LIST_PARAMETER_COMPLEMENT_NOTE — each clause against the parser and 
   it("names the error code `handlers.ts` really emits for a non-filterable field", () => {
     expect(codeFor("not_filterable")).toBe("filter_not_served");
     expect(LIST_PARAMETER_COMPLEMENT_NOTE).toContain("filter_not_served");
-    expect(parseListQuery({ id: "x" }, config).unserved[0]!.reason).toBe("not_filterable");
+    // `id` is filtered on every entity since ADR-0599, so a declared field the view does not
+    // expose stands in: Invoice declares `notes` and no view column for it.
+    expect(config.fields).toContain("notes");
+    expect(config.filterableFields).not.toContain("notes");
+    expect(parseListQuery({ notes: "x" }, config).unserved[0]!.reason).toBe("not_filterable");
+  });
+
+  it("names the operators an `id` filter serves, and refuses the rest by name (ADR-0599)", () => {
+    expect(LIST_PARAMETER_COMPLEMENT_NOTE).toContain("`id` with any operator but `eq` and `in`");
+    expect(parseListQuery({ "id[in]": "a,b" }, config).unserved).toEqual([]);
+    expect(parseListQuery({ "id[gt]": "a" }, config).unserved[0]).toMatchObject({ reason: "operator_not_served", field: "id" });
   });
 
   it("names the error code `handlers.ts` really emits for an unserved operator", () => {

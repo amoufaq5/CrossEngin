@@ -59,6 +59,11 @@ export interface UnservedListSurface {
   readonly reason: UnservedListReason;
   /** The field asked for; `null` for `?q`, which names no single field. */
   readonly field: string | null;
+  /**
+   * The operators this field does serve, when they are narrower than `FILTER_OPS` — set for the
+   * record's own `id` (ADR-0599), whose refusal must not name operators it would also refuse.
+   */
+  readonly servedOperators?: readonly FilterOp[];
 }
 
 /** The resolved query, plus every surface the caller asked for that the entity does not serve. */
@@ -83,6 +88,23 @@ export const RESERVED_LIST_PARAMS = ["limit", "cursor", "sort", "order", "fields
 export type ReservedListParam = (typeof RESERVED_LIST_PARAMS)[number];
 
 const RESERVED_PARAMS: ReadonlySet<string> = new Set(RESERVED_LIST_PARAMS);
+
+/**
+ * The operators a filter on the record's own `id` serves on every entity (ADR-0599): equality and
+ * membership, which is what a caller holding ids asks — "this record" and "these records". It is
+ * served whether or not a list view declares the column, because `id` is not a domain field a view
+ * chooses to expose: every record has one, both Postgres stores hold it in an indexed key column
+ * (`record_id` beside `(tenant_id, entity)` on the document store, the primary key on the column
+ * store) and the in-memory store reads it off the record.
+ *
+ * Only these two, deliberately. An ordering or substring comparison over an opaque generated id
+ * answers a question nobody can mean, so `?id[gt]=…` and `?id[contains]=…` are refused
+ * `filter_operator_not_served` rather than served — ADR-0359's rule, since serving them would
+ * commit every store to an id ordering that nothing documents. A view that declares `id` as a
+ * filterable column keeps every operator, as it did before.
+ */
+export const ID_FILTER_OPS = ["eq", "in"] as const satisfies readonly FilterOp[];
+const ID_FILTER_OP_SET: ReadonlySet<string> = new Set(ID_FILTER_OPS);
 
 /**
  * Parses a `?fields=a,b,c` projection into a field list, or null when absent
@@ -369,6 +391,25 @@ export function parseListQuery(
     if (RESERVED_PARAMS.has(key)) continue;
     const parsed = parseFilterKey(key);
     if (parsed === null) continue;
+    if (parsed.field === "id" && !filterable.has("id")) {
+      // The record's own id (ADR-0599): served on every entity with `eq` and `in`, and any other
+      // operator refused by name rather than dropped, so `?id[gt]=x` cannot answer every row.
+      if (parsed.op === null || !ID_FILTER_OP_SET.has(parsed.op)) {
+        unserved.push({ surface: "filter", reason: "operator_not_served", field: "id", servedOperators: ID_FILTER_OPS });
+        continue;
+      }
+      if (parsed.op === "in") {
+        // An empty value is nothing supplied, as on every other field (a form serialises an unset
+        // field as `?k=`, ADR-0365), so it filters nothing; a caller asking for no records sends
+        // no request.
+        const values = inValues(value);
+        if (values.length > 0) filters.push({ field: "id", op: "in", value: values });
+        continue;
+      }
+      const v = firstValue(value);
+      if (v !== undefined) filters.push({ field: "id", op: "eq", value: v });
+      continue;
+    }
     if (!filterable.has(parsed.field)) {
       // Only when it names a real field of the entity. `?utm_source=x` names nothing and is left
       // alone; `?tax_id=X` on an entity that has `tax_id` and declines to filter it is refused.

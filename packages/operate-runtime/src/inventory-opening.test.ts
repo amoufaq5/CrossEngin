@@ -252,6 +252,43 @@ describe("an opening stock value through the gateway", () => {
     );
   });
 
+  it("posts a revalued item's opening stock at the standard cost it carried before its first revaluation (ADR-0599)", async () => {
+    const h = await harness();
+    const { itemId, warehouseId } = await h.preexisting("5");
+    // The revaluation multiplies the change by everything on hand, the unvalued five included.
+    await h.ok("item.update", { params: { id: itemId }, body: { standard_cost: "12.0000" } });
+    expect(await h.balance("1200")).toBe(10_000);
+    const created = await h.ok("inventoryOpeningBalance.create", {
+      body: { item_id: itemId, warehouse_id: warehouseId, pre_revaluation_standard_cost: "10.0000" },
+    });
+    const stored = await h.store.get(TENANT, "InventoryOpeningBalance", String(created["id"]));
+    expect(stored).toMatchObject({ opening_quantity: "5.000", standard_cost: "10.0000", opening_value: "50.000" });
+    const entry = await h.store.get(TENANT, "JournalEntry", String(stored?.["journal_entry_id"]));
+    expect(String(entry?.["memo"])).toMatch(/before the first revaluation/);
+    // Five on hand at today's standard: the opening value and the revaluation, each counted once.
+    expect(await h.balance("1200")).toBe(60_000);
+  });
+
+  it("refuses a pre-revaluation cost for an item never revalued, and a zero one for an item that was", async () => {
+    const h = await harness();
+    const { itemId, warehouseId } = await h.preexisting("5");
+    expect(
+      await h.refused("inventoryOpeningBalance.create", {
+        body: { item_id: itemId, warehouse_id: warehouseId, pre_revaluation_standard_cost: "9.0000" },
+      }),
+    ).toEqual({ status: 422, error: "inventory_opening_cost_basis_not_applicable" });
+    expect(await h.store.list(TENANT, "JournalEntry")).toEqual([]);
+    await h.ok("item.update", { params: { id: itemId }, body: { standard_cost: "12.0000" } });
+    expect(
+      (
+        await h.refused("inventoryOpeningBalance.create", {
+          body: { item_id: itemId, warehouse_id: warehouseId, pre_revaluation_standard_cost: "0" },
+        })
+      ).error,
+    ).toBe("inventory_opening_nothing_to_value");
+    expect(await h.store.list(TENANT, "InventoryOpeningBalance")).toEqual([]);
+  });
+
   it("does not take the figures from the caller", async () => {
     const h = await harness();
     const { itemId, warehouseId } = await h.preexisting("5");

@@ -120,6 +120,7 @@ export const INVENTORY_OPENING_BALANCE_PERMISSIONS: EntityPermissions = {
   delete: { roles: ADMIN_ONLY },
   fields: {
     standard_cost: OPENING_STOCK_FIGURE,
+    pre_revaluation_standard_cost: OPENING_STOCK_FIGURE,
     opening_value: OPENING_STOCK_FIGURE,
   },
 };
