@@ -225,8 +225,10 @@ describe("ServingMetrics — gauges", () => {
       jobs: { pending: 3, running: 1, "dead-lettered": 2 },
       dispatches: { queued: 7, rendering: 0, rendered: 0, sending: 1 },
       readAtMs: 9_000,
+      durationMs: 1_250,
     });
     let s = samples(m.render());
+    expect(s.get("crossengin_queue_read_duration_seconds")).toBe(1.25);
     expect(s.get('crossengin_queue_read_mode{mode="per_tenant"}')).toBe(1);
     expect(s.get("crossengin_queue_read_complete")).toBe(0);
     expect(s.get("crossengin_queue_tenants_read")).toBe(500);
@@ -260,6 +262,35 @@ describe("ServingMetrics — gauges", () => {
     expect(s.get("crossengin_integrity_proof_skipped_total")).toBe(1);
     expect(s.get("crossengin_integrity_proof_errors_total")).toBe(1);
     expect(text).not.toContain(TENANT);
+  });
+
+  it("forgets a scope the latest complete pass did not walk, so a retired verdict stops counting", () => {
+    const { m } = metrics();
+    m.integrityProofWired();
+    const retired = "00000000-0000-4000-8000-000000000009";
+    m.recordIntegrityVerdict(TENANT, "verified");
+    m.recordIntegrityVerdict(retired, "compromised");
+    m.recordIntegrityVerdict(null, "verified");
+    expect(samples(m.render()).get('crossengin_integrity_proof_scopes{verdict="compromised"}')).toBe(1);
+    // The next pass's scope list no longer names the retired tenant (its status left the set).
+    m.retainIntegrityScopes([TENANT, null]);
+    const s = samples(m.render());
+    expect(s.get('crossengin_integrity_proof_scopes{verdict="compromised"}')).toBe(0);
+    expect(s.get('crossengin_integrity_proof_scopes{verdict="verified"}')).toBe(2);
+    // The platform scope is kept by its own key, and an empty list (a pass over nothing) forgets all.
+    m.retainIntegrityScopes([]);
+    expect(samples(m.render()).get('crossengin_integrity_proof_scopes{verdict="verified"}')).toBe(0);
+  });
+
+  it("renders the span exporter's counters only when an exporter is configured", () => {
+    const { m } = metrics();
+    expect(m.render()).not.toContain("crossengin_trace_");
+    m.setTraceExportSource(() => ({ exported: 10, dropped: 2, failedBatches: 1, queued: 3 }));
+    const s = samples(m.render());
+    expect(s.get("crossengin_trace_spans_exported_total")).toBe(10);
+    expect(s.get("crossengin_trace_spans_dropped_total")).toBe(2);
+    expect(s.get("crossengin_trace_export_failures_total")).toBe(1);
+    expect(s.get("crossengin_trace_spans_queued")).toBe(3);
   });
 
   it("gives every family a HELP and a TYPE line", () => {

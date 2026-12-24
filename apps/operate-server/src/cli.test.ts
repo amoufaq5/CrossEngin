@@ -883,6 +883,35 @@ describe("parseServeArgs", () => {
   });
 });
 
+describe("parseServeArgs — span export (ADR-0603)", () => {
+  it("is off unless --otlp-endpoint is given, and takes an http or https URL", () => {
+    expect(parseServeArgs(["--pack", "erp-core"]).otlpEndpoint).toBeNull();
+    expect(parseServeArgs(["--pack", "erp-core", "--otlp-endpoint", "http://collector:4318"]).otlpEndpoint).toBe(
+      "http://collector:4318",
+    );
+    expect(parseServeArgs(["--pack", "erp-core", "--otlp-endpoint=https://otel.example/v1/traces"]).otlpEndpoint).toBe(
+      "https://otel.example/v1/traces",
+    );
+  });
+
+  it("refuses a non-http URL, credentials on argv and a repeat, without echoing a credential", () => {
+    expect(() => parseServeArgs(["--pack", "erp-core", "--otlp-endpoint", "grpc://collector:4317"])).toThrow(
+      /http or https/,
+    );
+    let message = "";
+    try {
+      parseServeArgs(["--pack", "erp-core", "--otlp-endpoint", "https://u:hunter2@otel.example"]);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toMatch(/OTEL_EXPORTER_OTLP_HEADERS/);
+    expect(message).not.toContain("hunter2");
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--otlp-endpoint", "http://a:4318", "--otlp-endpoint", "http://b:4318"]),
+    ).toThrow(/more than once/);
+  });
+});
+
 describe("parseServeArgs — metrics listener (ADR-0597)", () => {
   it("is off unless --metrics-port is given, and binds loopback by default", () => {
     const off = parseServeArgs(["--pack", "erp-core"]);

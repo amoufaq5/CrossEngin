@@ -3,6 +3,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { PipelineExecution } from "@crossengin/api-gateway";
 import type { PgPoolStats } from "@crossengin/kernel-pg";
 
+import type { OtlpExporterStats } from "./otlp-exporter.js";
+
 import type { IntegrityVerdict } from "./integrity-proof.js";
 import { INTEGRITY_VERDICTS } from "./integrity-proof.js";
 
@@ -22,11 +24,12 @@ import { INTEGRITY_VERDICTS } from "./integrity-proof.js";
  * a request**: not a tenant id, not an email, not a path (paths carry record ids), not a request id.
  * Every label here is drawn from a set fixed before the first request:
  *
- * - `operation` — a route's operationId, **only if the deployment's own route registry declared it at
- *   boot** (`declareOperations`). Anything else becomes `other`. That is the cardinality bound and the
- *   tenant-data bound at once: a tenant serving its own activated design has operationIds named
- *   after the entities *it* authored, which are tenant data and unbounded across tenants, and an
- *   industry pack's routes are not in the boot registry either — both read `other`. Four sentinels
+ * - `operation` — a route's operationId, **only if it was declared at boot** (`declareOperations`):
+ *   the deployment's own route registry, plus the manifest-derived routes of every industry pack it
+ *   can sell (ADR-0603; built-in, so neither tenant data nor unbounded). Anything else becomes
+ *   `other`. That is the cardinality bound and the tenant-data bound at once: a tenant serving its
+ *   own activated design has operationIds named after the entities *it* authored, which are tenant
+ *   data and unbounded across tenants, so they read `other`. Four sentinels
  *   complete it: `unmatched` (the gateway matched and no route fitted), `before_route` (the gateway
  *   refused before route matching — every 401), `outside_gateway` (the request
  *   was answered before the gateway — health probes, the login, webhooks, a pre-auth 429, a 413), and
@@ -69,7 +72,7 @@ export const UNMATCHED_OPERATION = "unmatched";
 export const BEFORE_ROUTE_OPERATION = "before_route";
 /** The request was answered before it reached the gateway. */
 export const OUTSIDE_GATEWAY_OPERATION = "outside_gateway";
-/** An operationId the boot registry did not declare — a tenant's own design, an industry pack. */
+/** An operationId not declared at boot — a tenant's own design. */
 export const OTHER_OPERATION = "other";
 
 export const STATUS_CLASSES = ["1xx", "2xx", "3xx", "4xx", "5xx", "other"] as const;
@@ -104,13 +107,19 @@ export type QueueReadMode = (typeof QUEUE_READ_MODES)[number];
 
 export interface QueueSnapshot {
   readonly mode: QueueReadMode;
-  /** `false` when a per-tenant read stopped at its tenant ceiling, so the sums are a lower bound. */
+  /**
+   * `false` when a per-tenant read stopped at a caller-supplied tenant ceiling, so the sums are a
+   * lower bound. The serving process passes none (ADR-0603), so this is `true` for every read that
+   * finished.
+   */
   readonly complete: boolean;
   readonly tenantsRead: number;
   readonly jobs: Readonly<Record<(typeof QUEUE_JOB_STATUSES)[number], number>> | null;
   readonly dispatches: Readonly<Record<(typeof QUEUE_DISPATCH_STATUSES)[number], number>> | null;
   /** Epoch milliseconds of the read this snapshot came from. */
   readonly readAtMs: number;
+  /** How long the read took, so its cost on a large deployment is a figure rather than a guess. */
+  readonly durationMs?: number;
 }
 
 /** One request, from the listener's first byte to its last. */
@@ -174,6 +183,7 @@ export class ServingMetrics implements RequestObserver {
   private integrityErrors = 0;
   private integritySkipped = 0;
   private integrityWired = false;
+  private traceSource: (() => OtlpExporterStats) | null = null;
 
   constructor(private readonly opts: ServingMetricsOptions) {
     this.nowMs = opts.nowMs ?? Date.now;
@@ -254,6 +264,25 @@ export class ServingMetrics implements RequestObserver {
     this.integrityLastPassMs = this.nowMs();
   }
 
+  /**
+   * Forgets every scope the latest complete pass did not walk (ADR-0603). A scope leaves the proof's
+   * set when its tenant does — a status the configured `tenantStatuses` no longer covers, a static
+   * scope removed — and its last verdict would otherwise keep counting until restart, which for a
+   * `compromised` scope is an alert that cannot clear. Under the default (every status, ADR-0406) an
+   * erased tenant's chain is retained and still proved, so its scope is live and correctly kept.
+   */
+  retainIntegrityScopes(scopes: readonly (string | null)[]): void {
+    const keep = new Set(scopes.map((s) => s ?? "\u0000platform"));
+    for (const key of [...this.integrityByScope.keys()]) {
+      if (!keep.has(key)) this.integrityByScope.delete(key);
+    }
+  }
+
+  /** The span exporter's counters, rendered when `--otlp-endpoint` is configured. */
+  setTraceExportSource(source: () => OtlpExporterStats): void {
+    this.traceSource = source;
+  }
+
   recordIntegrityError(): void {
     this.integrityErrors += 1;
   }
@@ -263,9 +292,7 @@ export class ServingMetrics implements RequestObserver {
   }
 
   private operationLabel(operation: string | null): string {
-    if (operation === null) return OUTSIDE_GATEWAY_OPERATION;
-    if (operation === UNMATCHED_OPERATION || operation === BEFORE_ROUTE_OPERATION) return operation;
-    return this.declared.has(operation) ? operation : OTHER_OPERATION;
+    return labelForOperation(this.declared, operation);
   }
 
   private recordRequest(operation: string, status: number, durationMs: number): void {
@@ -389,6 +416,14 @@ export class ServingMetrics implements RequestObserver {
       );
       out.push(sample("crossengin_queue_last_read_timestamp_seconds", {}, this.queueLastSuccessMs / 1000));
     }
+    if (this.queue.mode !== "unavailable" && this.queue.durationMs !== undefined) {
+      family(
+        "crossengin_queue_read_duration_seconds",
+        "gauge",
+        "How long the last successful queue read took (per_tenant reads grow with the tenant count).",
+      );
+      out.push(sample("crossengin_queue_read_duration_seconds", {}, this.queue.durationMs / 1000));
+    }
     if (this.queue.mode === "per_tenant") {
       family("crossengin_queue_tenants_read", "gauge", "Tenants the last per-tenant queue read counted.");
       out.push(sample("crossengin_queue_tenants_read", {}, this.queue.tenantsRead));
@@ -440,8 +475,33 @@ export class ServingMetrics implements RequestObserver {
       );
       out.push(sample("crossengin_integrity_proof_skipped_total", {}, this.integritySkipped));
     }
+    const trace = this.traceSource?.() ?? null;
+    if (trace !== null) {
+      family("crossengin_trace_spans_exported_total", "counter", "Spans the OTLP exporter delivered.");
+      out.push(sample("crossengin_trace_spans_exported_total", {}, trace.exported));
+      family(
+        "crossengin_trace_spans_dropped_total",
+        "counter",
+        "Spans dropped: the queue was full, a batch failed, or shutdown came first.",
+      );
+      out.push(sample("crossengin_trace_spans_dropped_total", {}, trace.dropped));
+      family("crossengin_trace_export_failures_total", "counter", "OTLP export batches that failed.");
+      out.push(sample("crossengin_trace_export_failures_total", {}, trace.failedBatches));
+      family("crossengin_trace_spans_queued", "gauge", "Spans waiting for the next export batch.");
+      out.push(sample("crossengin_trace_spans_queued", {}, trace.queued));
+    }
     return `${out.join("\n")}\n`;
   }
+}
+
+/**
+ * The bounded label for a request's operation, shared by the metrics surface and the span names
+ * (ADR-0603): a declared operationId, one of the sentinels, or `other`.
+ */
+export function labelForOperation(declared: ReadonlySet<string>, operation: string | null): string {
+  if (operation === null) return OUTSIDE_GATEWAY_OPERATION;
+  if (operation === UNMATCHED_OPERATION || operation === BEFORE_ROUTE_OPERATION) return operation;
+  return declared.has(operation) && LABEL_SAFE.test(operation) ? operation : OTHER_OPERATION;
 }
 
 /** The characters an operationId must be made of to be used as a label (it always is today). */

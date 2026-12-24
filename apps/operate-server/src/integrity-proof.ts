@@ -933,6 +933,12 @@ export interface IntegrityProofSchedulerOptions {
    * for as long as it has not run.
    */
   readonly onPassSkipped: (reason: IntegrityPassSkipReason) => void;
+  /**
+   * Fired once a pass has walked its whole scope list, with that list (ADR-0603). Not fired when
+   * the scope source itself failed, because then nothing is known about which scopes exist, and a
+   * reader pruning on it would forget every scope at once.
+   */
+  readonly onPassComplete?: (scopes: readonly (string | null)[]) => void;
 }
 
 /**
@@ -1062,6 +1068,11 @@ export class IntegrityProofScheduler {
         this.opts.onError?.(err);
         results.push({ scope, outcome: "error", error: err });
       }
+    }
+    try {
+      this.opts.onPassComplete?.(scopes);
+    } catch (err) {
+      this.opts.onError?.(err);
     }
     return results;
   }
@@ -1383,6 +1394,7 @@ export interface IntegrityProofLifecycleOptions {
   readonly onError?: (err: unknown) => void;
   /** Required here too, so the compile error reaches the one non-test construction site. */
   readonly onPassSkipped: (reason: IntegrityPassSkipReason) => void;
+  readonly onPassComplete?: (scopes: readonly (string | null)[]) => void;
   readonly now?: () => Date;
 }
 
@@ -1512,6 +1524,7 @@ export function buildIntegrityProofLifecycle(
     ...(opts.onFinding !== undefined ? { onFinding: opts.onFinding } : {}),
     ...(opts.escalate !== undefined ? { escalate: opts.escalate } : {}),
     ...(opts.onError !== undefined ? { onError: opts.onError } : {}),
+    ...(opts.onPassComplete !== undefined ? { onPassComplete: opts.onPassComplete } : {}),
     // Not a conditional spread: required on both interfaces, so there is no absent case — and a
     // spread here is the shape ADR-0386 found silently dropping a field past the excess-property
     // check.

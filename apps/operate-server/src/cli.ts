@@ -127,6 +127,7 @@ import type { RekeyOptions } from "./rekey.js";
 import type { BillWithholdingBackfillOptions } from "./bill-withholding-backfill.js";
 import { REPLAY_SUBSYSTEMS, type ReplaySubsystem } from "./replay.js";
 import { DEFAULT_AI_OVERAGE_CEILING_USD } from "./module-billing.js";
+import { OtlpConfigError, resolveOtlpTracesUrl } from "./otlp-exporter.js";
 import {
   FX_RATES_SOURCES,
   parseUsdPegSpec,
@@ -155,6 +156,11 @@ export interface ServeOptions {
   readonly metricsPort: number | null;
   /** The metrics listener's bind address; loopback unless an operator names another. */
   readonly metricsHost: string;
+  /**
+   * The OTLP/HTTP collector base URL spans are exported to (ADR-0603), or `null` for none. Headers
+   * (a collector token) come from `OTEL_EXPORTER_OTLP_HEADERS`, never argv.
+   */
+  readonly otlpEndpoint: string | null;
   readonly pack: string | null;
   readonly manifestPath: string | null;
   readonly store: StoreKind;
@@ -1129,6 +1135,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   let port = DEFAULT_PORT;
   let metricsPort: number | null = null;
   let metricsHost: string | null = null;
+  let otlpEndpoint: string | null = null;
   let pack: string | null = null;
   let manifestPath: string | null = null;
   let store: StoreKind = "memory";
@@ -1397,6 +1404,16 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       if (metricsHost !== null) throw new CliUsageError("--metrics-host given more than once");
       metricsHost = raw;
+      i += consumed();
+    } else if (arg === "--otlp-endpoint" || arg.startsWith("--otlp-endpoint=")) {
+      const raw = takeValue(arg, next, "--otlp-endpoint");
+      try {
+        resolveOtlpTracesUrl(raw);
+      } catch (err) {
+        throw new CliUsageError(err instanceof OtlpConfigError ? err.message : `invalid --otlp-endpoint`);
+      }
+      if (otlpEndpoint !== null) throw new CliUsageError("--otlp-endpoint given more than once");
+      otlpEndpoint = raw;
       i += consumed();
     } else if (arg === "--pack" || arg.startsWith("--pack=")) {
       pack = takeValue(arg, next, "--pack");
@@ -3809,6 +3826,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     port,
     metricsPort,
     metricsHost: metricsHost ?? DEFAULT_METRICS_HOST,
+    otlpEndpoint,
     pack,
     manifestPath,
     store,
@@ -4520,6 +4538,11 @@ Options:
                        record or path appears in any label (ADR-0597)
   --metrics-host <ip>  Address the metrics listener binds to (default 127.0.0.1); a non-loopback
                        address is warned about at boot. Needs --metrics-port
+  --otlp-endpoint <url>
+                       Export sampled request and outbound-call spans to an OpenTelemetry
+                       collector over OTLP/HTTP JSON (<url>/v1/traces). Off unless given; headers
+                       (a collector token) come from OTEL_EXPORTER_OTLP_HEADERS, never argv. No
+                       tenant, user, record, path or host appears in a span (ADR-0603)
   --store <kind>       Entity store: memory | pg (JSONB) | pg-columns (typed
                        per-entity tables) (default memory)
   --allow-plaintext-phi

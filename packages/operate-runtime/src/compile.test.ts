@@ -13,7 +13,13 @@ import { ERP_CORE_PACK_SLUG, buildErpCorePack } from "@crossengin/pack-erp-core"
 import { buildErpRetailPack } from "@crossengin/pack-erp-retail";
 import { describe, expect, it } from "vitest";
 
-import { buildOperateGateway, compileOperateServer, defaultEffectStamps } from "./compile.js";
+import {
+  MANIFEST_REPORT_OPERATION_IDS,
+  buildOperateGateway,
+  compileOperateServer,
+  defaultEffectStamps,
+  manifestDerivedOperationIds,
+} from "./compile.js";
 import { isApproveClassTransition } from "./maker-checker.js";
 import { InMemorySettingsStore, type FinanceSettings, type OperationalDefaults } from "./settings.js";
 import { InMemoryEntityStore, type EntityRecord } from "./store.js";
@@ -365,6 +371,35 @@ const packRegistry: ManifestRegistry = {
   },
 };
 const resolved = await resolveManifest(buildErpRetailPack(), { registry: packRegistry });
+
+describe("manifestDerivedOperationIds", () => {
+  // The fence for ADR-0603: every operationId the compiled registry holds is either one this
+  // function derives from the manifest, one of the fixed report ids, or one the same options register
+  // for a manifest with no entities at all — so a new manifest-derived route family cannot be missed
+  // silently.
+  const options = { store: new InMemoryEntityStore(), principalRoles: () => ({ primaryRole: "cashier" }) };
+  const derived = new Set(manifestDerivedOperationIds(resolved));
+  const baseline = new Set(
+    compileOperateServer({ ...resolved, entities: [], relations: [], workflows: {}, permissions: {} }, options)
+      .routes.list()
+      .map((r) => r.operationId),
+  );
+
+  it("covers every manifest-derived route the compiled registry holds", () => {
+    const compiled = compileOperateServer(resolved, options);
+    const missing = compiled.routes
+      .list()
+      .map((r) => r.operationId)
+      .filter((id) => !derived.has(id) && !baseline.has(id) && !MANIFEST_REPORT_OPERATION_IDS.includes(id));
+    expect(missing).toEqual([]);
+    expect(derived.size).toBeGreaterThan(100);
+  });
+
+  it("derives nothing the compiled registry does not serve", () => {
+    const served = new Set(compileOperateServer(resolved, options).routes.list().map((r) => r.operationId));
+    expect([...derived].filter((id) => !served.has(id))).toEqual([]);
+  });
+});
 
 describe("compileOperateServer — coverage over a real pack", () => {
   const compiled = compileOperateServer(resolved, {

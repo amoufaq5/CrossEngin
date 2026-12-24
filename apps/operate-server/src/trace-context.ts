@@ -1,0 +1,352 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes } from "node:crypto";
+
+import type { PipelineExecution } from "@crossengin/api-gateway";
+
+import type { OutboundSender } from "./integrations-transport.js";
+import { labelForOperation } from "./metrics.js";
+import type { SpanRecord, SpanSink } from "./otlp-exporter.js";
+import { SPAN_KIND } from "./otlp-exporter.js";
+
+/**
+ * W3C Trace Context for the serving process (ADR-0603).
+ *
+ * Every request gets a trace context: the caller's `traceparent` when it sent a valid one (this
+ * process becomes a child span of it), otherwise a fresh trace. The context lives in an
+ * `AsyncLocalStorage` slot for the length of the request, which is what lets three things read it
+ * without any of the ~thousands of call sites being edited:
+ *
+ * - **log lines** — `installTraceLogContext` decorates the `console` methods once, so every line a
+ *   request's async work prints ends with `trace_id=… span_id=…`. A line printed outside a request
+ *   (boot, a scheduler tick) carries none, because it belongs to no trace. ADR-0597 refused doing
+ *   this per call site because a half-done version gives trace ids on some lines and not others;
+ *   decorating the sink is what makes it all-or-nothing.
+ * - **outbound HTTP** — `installTraceFetchPropagation` wraps `globalThis.fetch`, so an AI provider,
+ *   a webhook, a notification provider, Stripe or object storage call carries a `traceparent` naming
+ *   a fresh client span of the current trace. Every client in this binary resolves `fetch` either at
+ *   call time or when it is constructed inside `serve()`, which runs after the wrapper is installed.
+ *   A caller that sets its own `traceparent` keeps it. A call made with no request in context (a
+ *   background drain) gets a fresh root trace of its own, so the receiver still has an id the
+ *   exported client span can be found by.
+ * - **the response** — `traceresponse` (W3C Trace Context Level 2) names this process's server span,
+ *   so a caller that sent no `traceparent` can still quote the trace.
+ *
+ * Nothing here carries tenant data. The ids are random (or the caller's), the span names are the
+ * metrics surface's bounded operation labels, and the only attributes are the method and the status.
+ * `tracestate` is neither read nor forwarded: this process adds no vendor entry, and forwarding a
+ * caller's opaque state to third-party APIs would hand them whatever the caller put there.
+ */
+
+export const TRACEPARENT_HEADER = "traceparent";
+export const TRACERESPONSE_HEADER = "traceresponse";
+
+const HEX32_ZERO = "0".repeat(32);
+const HEX16_ZERO = "0".repeat(16);
+
+export interface ParsedTraceparent {
+  readonly traceId: string;
+  readonly parentSpanId: string;
+  readonly sampled: boolean;
+}
+
+/**
+ * Parses a `traceparent` strictly, per W3C Trace Context §3.2: lowercase hex, version `ff`
+ * refused, an all-zero trace or parent id refused, version `00` with exactly four fields, and a
+ * later version read by its first four fields (forward compatibility). A header sent twice arrives
+ * joined with a comma and fails the pattern, which is what the spec asks (restart the trace). Any
+ * failure answers `null`, so the caller starts a new trace rather than refusing the request.
+ */
+export function parseTraceparent(value: string | readonly string[] | undefined | null): ParsedTraceparent | null {
+  if (typeof value !== "string") return null;
+  if (value.length > 512) return null;
+  const m = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(-[^\s]*)?$/.exec(value.trim());
+  if (m === null) return null;
+  const version = m[1];
+  const traceId = m[2];
+  const parentSpanId = m[3];
+  const flags = m[4];
+  if (version === undefined || traceId === undefined || parentSpanId === undefined || flags === undefined) return null;
+  if (version === "ff") return null;
+  if (version === "00" && m[5] !== undefined) return null;
+  if (traceId === HEX32_ZERO || parentSpanId === HEX16_ZERO) return null;
+  return { traceId, parentSpanId, sampled: (parseInt(flags, 16) & 1) === 1 };
+}
+
+export function formatTraceparent(traceId: string, spanId: string, sampled: boolean): string {
+  return `00-${traceId}-${spanId}-${sampled ? "01" : "00"}`;
+}
+
+/** A random, non-zero 16-byte trace id, lowercase hex. */
+export function newTraceId(): string {
+  for (;;) {
+    const id = randomBytes(16).toString("hex");
+    if (id !== HEX32_ZERO) return id;
+  }
+}
+
+/** A random, non-zero 8-byte span id, lowercase hex. */
+export function newSpanId(): string {
+  for (;;) {
+    const id = randomBytes(8).toString("hex");
+    if (id !== HEX16_ZERO) return id;
+  }
+}
+
+/** The trace context one request runs in. `operation` is filled in by the gateway's sink. */
+export interface TraceContext {
+  readonly traceId: string;
+  /** This process's server span for the request. */
+  readonly spanId: string;
+  /** The caller's span, when it sent a valid `traceparent`. */
+  readonly parentSpanId: string | null;
+  readonly sampled: boolean;
+  operation: string | null;
+}
+
+export interface RequestTracingOptions {
+  /** Where finished, sampled spans go; `null` when no exporter is configured. */
+  readonly sink: SpanSink | null;
+  /** Epoch nanoseconds now; injectable for tests. */
+  readonly nowNs?: () => bigint;
+}
+
+/** Epoch nanoseconds with sub-millisecond resolution from the monotonic clock. */
+export function epochNanos(): bigint {
+  return BigInt(Math.round((performance.timeOrigin + performance.now()) * 1_000_000));
+}
+
+/** One request's trace, from the listener's first byte to its response. */
+export interface RequestSpan {
+  readonly context: TraceContext;
+  /** Runs `fn` with this context current. */
+  within<T>(fn: () => Promise<T>): Promise<T>;
+  /** Ends the server span once; a second call is ignored. */
+  end(method: string, status: number): void;
+  /** The `traceresponse` header value. */
+  readonly responseHeader: string;
+}
+
+const KNOWN_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE"]);
+
+/** An HTTP method as a span attribute: the method if it is a standard one, else `_OTHER` (semconv). */
+export function spanMethod(method: string | undefined): string {
+  const m = (method ?? "GET").toUpperCase();
+  return KNOWN_METHODS.has(m) ? m : "_OTHER";
+}
+
+/**
+ * The process's tracing: the context slot, the gateway sink that names a request's operation, and
+ * the spans handed to the exporter when one is configured.
+ */
+export class RequestTracing {
+  private readonly slot = new AsyncLocalStorage<TraceContext>();
+  private declared: ReadonlySet<string> = new Set();
+  private readonly nowNs: () => bigint;
+
+  constructor(private readonly opts: RequestTracingOptions) {
+    this.nowNs = opts.nowNs ?? epochNanos;
+  }
+
+  /** Whether spans are exported; when not, new root traces are marked not sampled. */
+  get exporting(): boolean {
+    return this.opts.sink !== null;
+  }
+
+  /** The operationIds a span may be named after: the same declared set the metrics surface uses. */
+  declareOperations(ids: Iterable<string>): void {
+    this.declared = new Set(ids);
+  }
+
+  current(): TraceContext | undefined {
+    return this.slot.getStore();
+  }
+
+  /**
+   * Opens the server span for one request. A valid incoming `traceparent` makes it a child and
+   * inherits the caller's sampling decision (parent-based); otherwise it is a new root, sampled
+   * exactly when an exporter is configured, so `traceresponse` never claims a recording nobody made.
+   */
+  beginRequest(traceparent: string | readonly string[] | undefined): RequestSpan {
+    const parent = parseTraceparent(traceparent);
+    const context: TraceContext = {
+      traceId: parent?.traceId ?? newTraceId(),
+      spanId: newSpanId(),
+      parentSpanId: parent?.parentSpanId ?? null,
+      sampled: parent !== null ? parent.sampled : this.exporting,
+      operation: null,
+    };
+    const startNs = this.nowNs();
+    let ended = false;
+    return {
+      context,
+      responseHeader: formatTraceparent(context.traceId, context.spanId, context.sampled),
+      within: (fn) => this.slot.run(context, fn),
+      end: (method, status) => {
+        if (ended) return;
+        ended = true;
+        if (!context.sampled || this.opts.sink === null) return;
+        this.emit({
+          traceId: context.traceId,
+          spanId: context.spanId,
+          parentSpanId: context.parentSpanId,
+          name: labelForOperation(this.declared, context.operation),
+          kind: SPAN_KIND.server,
+          startNs,
+          endNs: this.nowNs(),
+          attributes: [
+            ["http.request.method", spanMethod(method)],
+            ["http.response.status_code", status],
+          ],
+          error: status >= 500,
+        });
+      },
+    };
+  }
+
+  /** The gateway's execution sink: names the current request's operation. Never throws. */
+  readonly executionSink = (execution: PipelineExecution): void => {
+    try {
+      const ctx = this.slot.getStore();
+      if (ctx === undefined) return;
+      ctx.operation =
+        execution.routeOperationId ??
+        (execution.routeMatchOutcome === null ? "before_route" : "unmatched");
+    } catch {
+      // Observation must never break serving.
+    }
+  };
+
+  /**
+   * The `traceparent` for one outbound call, and a function that finishes its client span. Inside a
+   * request it is a child of the request's server span; outside one it is a new root trace.
+   */
+  beginClientCall(method: string | undefined): { header: string; end: (status: number | null) => void } {
+    const ctx = this.slot.getStore();
+    const traceId = ctx?.traceId ?? newTraceId();
+    const sampled = ctx !== undefined ? ctx.sampled : this.exporting;
+    const spanId = newSpanId();
+    const startNs = this.nowNs();
+    let ended = false;
+    return {
+      header: formatTraceparent(traceId, spanId, sampled),
+      end: (status) => {
+        if (ended) return;
+        ended = true;
+        if (!sampled || this.opts.sink === null) return;
+        this.emit({
+          traceId,
+          spanId,
+          parentSpanId: ctx?.spanId ?? null,
+          name: `HTTP ${spanMethod(method)}`,
+          kind: SPAN_KIND.client,
+          startNs,
+          endNs: this.nowNs(),
+          attributes: [
+            ["http.request.method", spanMethod(method)],
+            ...(status !== null ? ([["http.response.status_code", status]] as const) : []),
+            ...(status === null ? ([["error.type", "fetch_failed"]] as const) : []),
+          ],
+          error: status === null || status >= 400,
+        });
+      },
+    };
+  }
+
+  private emit(span: SpanRecord): void {
+    try {
+      this.opts.sink?.add(span);
+    } catch {
+      // A span the exporter cannot take is dropped; it never reaches the request.
+    }
+  }
+}
+
+const LOG_METHODS = ["log", "info", "warn", "error", "debug"] as const;
+const INSTALLED = Symbol.for("crossengin.trace-log-context");
+
+/**
+ * Appends `trace_id=… span_id=…` to every console line printed inside a request's async context.
+ * Returns the function that restores the originals. Installing twice is a no-op that returns a
+ * no-op, so two `serve()` calls in one process (tests) do not stack decorations.
+ */
+export function installTraceLogContext(tracing: RequestTracing, target: Console = console): () => void {
+  const marked = target as Console & { [INSTALLED]?: true };
+  if (marked[INSTALLED] === true) return () => undefined;
+  const originals = new Map<(typeof LOG_METHODS)[number], (...args: unknown[]) => void>();
+  for (const name of LOG_METHODS) {
+    const original = target[name] as (...args: unknown[]) => void;
+    originals.set(name, original);
+    target[name] = (...args: unknown[]): void => {
+      const ctx = tracing.current();
+      if (ctx === undefined) {
+        original.apply(target, args);
+        return;
+      }
+      original.apply(target, [...args, `trace_id=${ctx.traceId} span_id=${ctx.spanId}`]);
+    };
+  }
+  marked[INSTALLED] = true;
+  return () => {
+    for (const [name, original] of originals) target[name] = original as never;
+    delete marked[INSTALLED];
+  };
+}
+
+type FetchFn = typeof globalThis.fetch;
+
+function headersOf(input: Parameters<FetchFn>[0], init: Parameters<FetchFn>[1]): Headers {
+  if (init?.headers !== undefined) return new Headers(init.headers);
+  if (typeof Request !== "undefined" && input instanceof Request) return new Headers(input.headers);
+  return new Headers();
+}
+
+/**
+ * Wraps `globalThis.fetch` so outbound calls carry a `traceparent` and, when exporting, record a
+ * client span. Returns `{ original, uninstall }`: the exporter must send through `original`, or its
+ * own requests would be traced and exported in turn.
+ */
+export function installTraceFetchPropagation(
+  tracing: RequestTracing,
+  target: { fetch: FetchFn } = globalThis,
+): { readonly original: FetchFn; readonly uninstall: () => void } {
+  const original = target.fetch;
+  const wrapped: FetchFn = async (input, init) => {
+    const headers = headersOf(input, init);
+    if (headers.has(TRACEPARENT_HEADER)) return original(input, init);
+    const method =
+      init?.method ?? (typeof Request !== "undefined" && input instanceof Request ? input.method : "GET");
+    const call = tracing.beginClientCall(method);
+    headers.set(TRACEPARENT_HEADER, call.header);
+    try {
+      const res = await original(input, { ...init, headers });
+      call.end(res.status);
+      return res;
+    } catch (err) {
+      call.end(null);
+      throw err;
+    }
+  };
+  target.fetch = wrapped;
+  return {
+    original,
+    uninstall: () => {
+      if (target.fetch === wrapped) target.fetch = original;
+    },
+  };
+}
+
+/**
+ * The same propagation for the outbound integrations transport (webhooks, Slack, Teams), which sends
+ * through `node:http(s)` rather than `fetch` so that it owns the DNS lookup (ADR-0567) and so is not
+ * reached by the `fetch` wrapper. A sender that already set a `traceparent` keeps it. The header is
+ * not covered by the delivery's HMAC signature, which signs the timestamp and body.
+ */
+export function traceOutboundSender(tracing: RequestTracing, send: OutboundSender): OutboundSender {
+  return async (req) => {
+    if (Object.keys(req.headers).some((k) => k.toLowerCase() === TRACEPARENT_HEADER)) return send(req);
+    const call = tracing.beginClientCall("POST");
+    const result = await send({ ...req, headers: { ...req.headers, [TRACEPARENT_HEADER]: call.header } });
+    call.end(result.kind === "answered" ? result.status : null);
+    return result;
+  };
+}

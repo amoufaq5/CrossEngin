@@ -67,6 +67,8 @@ export function buildIntegrations(deps: {
   readonly allowLoopback: boolean;
   readonly consoleUrl: string | null;
   readonly send?: OutboundSender;
+  /** Wraps the sender, e.g. to add a W3C `traceparent` (ADR-0603). */
+  readonly wrapSend?: (send: OutboundSender) => OutboundSender;
   readonly log?: (line: string) => void;
 }): IntegrationsWiring {
   if (deps.conn === undefined || deps.ambient === undefined) {
@@ -80,7 +82,7 @@ export function buildIntegrations(deps: {
     ...deps.schemaOpt,
     onUnreadable: (row) => log(`[integrations] a stored row ${row.identity ?? "(unidentified)"} could not be read: ${row.detail}`),
   });
-  const service = new IntegrationService({ store, secret: secret.secret, send: deps.send ?? nodeOutboundSender(policy), policy, consoleUrl: deps.consoleUrl });
+  const service = new IntegrationService({ store, secret: secret.secret, send: (deps.wrapSend ?? ((x: OutboundSender) => x))(deps.send ?? nodeOutboundSender(policy)), policy, consoleUrl: deps.consoleUrl });
   const ambient = deps.ambient;
   return {
     store,

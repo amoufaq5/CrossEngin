@@ -181,7 +181,29 @@ export interface BuildEdgeFetchHandlerOptions {
 export interface EdgeFetchHandler {
   readonly fetch: FetchHandler;
   readonly gateway: OperateServer;
+  /** What this adapter collects for operators: nothing (ADR-0603). Said so callers need not guess. */
+  readonly observability: typeof EDGE_OBSERVABILITY;
 }
+
+/**
+ * The edge adapter feeds no metrics registry and exports no spans (ADR-0603), and that is a decision.
+ *
+ * - **Metrics:** a Prometheus registry is an in-memory counter set read by a scraper. An edge
+ *   isolate has no listener of its own to scrape, lives for as long as the platform keeps it warm,
+ *   and runs as many copies as the platform chooses, so its counters would reset invisibly and never
+ *   sum to anything. The platform's own request analytics are the honest source there.
+ * - **Tracing:** an isolate cannot hold the exporter's batching timer across requests either, and an
+ *   export per request would put a collector round trip on the request path, which this binary's
+ *   exporter exists to avoid. The gateway still records an incoming `traceparent` on the request.
+ *
+ * The Node listener (`serve()`) is the deployment that ships; the edge adapter is a library entry.
+ */
+export const EDGE_OBSERVABILITY = {
+  metrics: "not_collected",
+  tracing: "not_exported",
+  reason:
+    "an edge isolate has no long-running process to scrape or to batch spans in; use the platform's request analytics",
+} as const;
 
 /**
  * Composes a resolved manifest + store + API keys into a ready Fetch handler.
@@ -199,6 +221,9 @@ export function buildEdgeFetchHandler(options: BuildEdgeFetchHandlerOptions): Ed
     ...(options.jwt !== undefined ? { jwt: options.jwt } : {}),
     ...(options.now !== undefined ? { now: options.now } : {}),
   });
+  console.info(
+    `[edge] metrics ${EDGE_OBSERVABILITY.metrics}, spans ${EDGE_OBSERVABILITY.tracing}: ${EDGE_OBSERVABILITY.reason}`,
+  );
   return {
     fetch: createFetchHandler(
       httpServer,
@@ -206,6 +231,7 @@ export function buildEdgeFetchHandler(options: BuildEdgeFetchHandlerOptions): Ed
       options.maxRequestBodyRoutes ?? [],
     ),
     gateway,
+    observability: EDGE_OBSERVABILITY,
   };
 }
 
